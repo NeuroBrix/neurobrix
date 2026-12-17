@@ -1240,6 +1240,61 @@ class AutoregressiveHandler(FlowHandler):
             return False
         return True
 
+    def _acquire_kv_wrapper(self, executor, kv_session, kv_wrapper, lm_config: Dict[str, Any], device: str, dtype, hardware):
+        """Acquire or reuse the executor's single KV cache wrapper across stateless (prewarm/completions)
+        and served-session (chat) requests, matching triton/flow/autoregressive.py so a prewarm cache in
+        KV_MEMO never stays co-resident beside _kv_served_wrapper on the same device."""
+        from dataclasses import astuple
+        from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
+        from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
+        alone = self.ctx.scope is None or self.ctx.scope.alone()
+        served = executor.__dict__.get("_kv_served_wrapper")
+        if kv_wrapper is None and served is not None and (kv_session is not None or alone):
+            prev = served.cache.holder
+            if self.ctx.kv_tier is not None and prev is not None and not served.cache.spilled and served.cache.tier_length():
+                self.ctx.kv_tier.park(prev.token_ids, served.cache)
+            served.reset_for_new_sequence()
+            served.cache.holder = None
+            kv_wrapper = served
+        _key = astuple(StateCacheFactory.config(self.ctx, lm_config, hardware))
+        _memo = executor.__dict__.setdefault(KV_MEMO, {})
+        if kv_wrapper is None and alone:
+            if kv_session is not None:
+                # Promote an idle prewarm/stateless wrapper from KV_MEMO to _kv_served_wrapper and
+                # release any other idle memo wrappers so two full KV caches never coexist on the card.
+                kv_wrapper = _memo.pop(_key, None)
+                if kv_wrapper is not None:
+                    kv_wrapper.reset_for_new_sequence()
+                for stale in list(_memo.values()):
+                    if hasattr(getattr(stale, "cache", None), "release"):
+                        stale.cache.release()
+                _memo.clear()
+                if kv_wrapper is not None:
+                    self._bind_served_wrapper(executor, kv_wrapper, lm_config)
+            else:
+                kv_wrapper = _memo.get(_key)
+                if kv_wrapper is not None:
+                    kv_wrapper.reset_for_new_sequence()
+                else:
+                    kv_wrapper = _memo[_key] = StateCacheFactory.create(
+                        self.ctx, lm_config, device, dtype, hardware=hardware,
+                    )
+                executor.__dict__[KV_TAKEN] = kv_wrapper
+        if kv_wrapper is None:
+            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=hardware)
+            if kv_session is not None:
+                self._bind_served_wrapper(executor, kv_wrapper, lm_config)
+        return kv_wrapper
+
+    def _bind_served_wrapper(self, executor, kv_wrapper, lm_config: Dict[str, Any]) -> None:
+        """Attach host spill policy and record `kv_wrapper` as the executor's single served wrapper."""
+        from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
+        log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
+                              getattr(self.ctx.plan, 'kv_cache_plan', None),
+                              int(lm_config.get("max_position_embeddings") or 0)))
+        kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
+        executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
         import os as _os_kv
@@ -1272,43 +1327,8 @@ class AutoregressiveHandler(FlowHandler):
         # executor-scoped cache): the conversation it held before is parked in the KV host tier first, when one
         # serves, then the cache is reset - so a conversation that left the cache can come back from the host (a
         # new cache per session parked nothing: the reference GPU host's device cell, 2026-11-10 11:41).
-        served = executor.__dict__.get("_kv_served_wrapper") if kv_session is not None else None
-        if kv_wrapper is None and served is not None:
-            prev = served.cache.holder
-            if self.ctx.kv_tier is not None and prev is not None and not served.cache.spilled and served.cache.tier_length():
-                self.ctx.kv_tier.park(prev.token_ids, served.cache)
-            served.reset_for_new_sequence()
-            served.cache.holder = None
-            kv_wrapper = served
         _hardware = (getattr(executor, 'vendor', None), getattr(executor, 'arch', None))
-        if kv_wrapper is None and kv_session is None:
-            # A request that runs alone on this executor takes the executor's cache for its config (R30 mirror of
-            # triton/flow/autoregressive.py's `_kv_cache_memo`): its layer pools stand for the executor's lifetime,
-            # the contents reset in place, instead of a new cache's pools allocated and freed every request. A
-            # request that starts while another is alive (core/serving/request_scope.py) owns a cache of its own.
-            # The one taken is marked until the request ends (RuntimeExecutor._end_of_request): the others are what
-            # `release_kept_kv_caches` gives back first when the device has no room.
-            from dataclasses import astuple
-            from neurobrix.pytorch.core.runtime.executor import KV_MEMO, KV_TAKEN
-            _key = astuple(StateCacheFactory.config(self.ctx, lm_config, _hardware))
-            _memo = executor.__dict__.setdefault(KV_MEMO, {})
-            if self.ctx.scope is None or self.ctx.scope.alone():
-                kv_wrapper = _memo.get(_key)
-                if kv_wrapper is not None:
-                    kv_wrapper.reset_for_new_sequence()
-                else:
-                    kv_wrapper = _memo[_key] = StateCacheFactory.create(self.ctx, lm_config, device, dtype,
-                                                                        hardware=_hardware)
-                executor.__dict__[KV_TAKEN] = kv_wrapper
-        if kv_wrapper is None:
-            kv_wrapper = StateCacheFactory.create(self.ctx, lm_config, device, dtype, hardware=_hardware)
-            if kv_session is not None:            # a served session: past the plan's cache, the host spill (R30)
-                from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
-                log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
-                                       getattr(self.ctx.plan, 'kv_cache_plan', None),
-                                       int(lm_config.get("max_position_embeddings") or 0)))
-                kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
-                executor.__dict__["_kv_served_wrapper"] = kv_wrapper
+        kv_wrapper = self._acquire_kv_wrapper(executor, kv_session, kv_wrapper, lm_config, device, dtype, _hardware)
         self._place_kv_cache(executor, kv_wrapper, device)
         if kv_session is not None:
             kv_session.bind(executor, kv_wrapper, kv_wrapper.cache)

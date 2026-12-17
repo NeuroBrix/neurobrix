@@ -60,12 +60,17 @@ def _scalar_fill(ops: Dict[str, Any], uid: Optional[str]):
                  if isinstance(a, dict) and a.get("type") == "scalar"), None)
 
 
-def _keeps_main_diagonal(tril: Dict[str, Any]) -> bool:
-    """The tril's diagonal is 0 (absent, or stated 0 by position or by name)."""
-    attrs = tril.get("attributes") or {}
+def _triangular_diagonal(op: Dict[str, Any]) -> Any:
+    """The diagonal argument of a tril/triu op (defaults to 0 when omitted)."""
+    attrs = op.get("attributes") or {}
     args = attrs.get("args") or []
     given = args[1] if len(args) > 1 else (attrs.get("kwargs") or {}).get("diagonal", 0)
-    return (given.get("value") if isinstance(given, dict) else given) == 0
+    return given.get("value") if isinstance(given, dict) else given
+
+
+def _keeps_main_diagonal(tril: Dict[str, Any]) -> bool:
+    """The tril's diagonal is 0 (absent, or stated 0 by position or by name)."""
+    return _triangular_diagonal(tril) == 0
 
 
 def _square_dim(d: Any) -> Any:
@@ -100,9 +105,40 @@ def _upstream(ops: Dict[str, Any], producer: Dict[str, str], tid: Optional[str],
     return uid if uid is not None and (ops.get(uid) or {}).get("op_type") == op_type else None
 
 
+def _match_triangular_cond(
+    cond_tid: Optional[str],
+    ops: Dict[str, Any],
+    producer: Dict[str, str],
+    *,
+    selects_upper_strict: bool,
+) -> Optional[List[str]]:
+    """Match a boolean condition tensor selecting either the strict upper triangle (`selects_upper_strict=True`,
+    i.e. `logical_not(tril(ones([N, N]), 0))` or `triu(ones([N, N]), 1)`) or the lower triangle including the
+    main diagonal (`selects_upper_strict=False`, i.e. `tril(ones([N, N]), 0)` or
+    `logical_not(triu(ones([N, N]), 1))`). Returns the matched upstream op uids, or None."""
+    lnot = _upstream(ops, producer, cond_tid, "aten::logical_not")
+    tri_tid = (ops[lnot].get("input_tensor_ids") or [None])[0] if lnot else cond_tid
+    want_tril = selects_upper_strict if lnot else (not selects_upper_strict)
+    tri_op = "aten::tril" if want_tril else "aten::triu"
+    want_diag = 0 if want_tril else 1
+    tri = _upstream(ops, producer, tri_tid, tri_op)
+    if not tri or _triangular_diagonal(ops[tri]) != want_diag:
+        return None
+    ones = _upstream(ops, producer, (ops[tri].get("input_tensor_ids") or [None])[0], "aten::ones")
+    if not ones or not _is_square(ops[ones]):
+        return None
+    return ([lnot] if lnot else []) + [tri, ones]
+
+
 def _mask_chain(uid: str, ops: Dict[str, Any], producer: Dict[str, str],
                 consumers: Dict[str, List[str]]) -> Optional[List[str]]:
-    """The causal-mask chain feeding attention `uid` (where, its two fills, logical_not, tril, ones), or None."""
+    """The causal-mask chain feeding attention `uid` (where, its two fills, optional logical_not, tril/triu, ones),
+    or None. Recognizes all algebraically equivalent lower-triangular causal spellings:
+      1) where(logical_not(tril(ones([N, N]), 0)), -inf, 0.0)
+      2) where(tril(ones([N, N]), 0), 0.0, -inf)
+      3) where(triu(ones([N, N]), 1), -inf, 0.0)
+      4) where(logical_not(triu(ones([N, N]), 1)), 0.0, -inf)
+    """
     od = ops[uid]
     inputs = od.get("input_tensor_ids", [])
     if len(inputs) <= _MASK_AT or len((od.get("attributes") or {}).get("args") or []) > _MASK_AT + 1:
@@ -115,14 +151,19 @@ def _mask_chain(uid: str, ops: Dict[str, Any], producer: Dict[str, str],
     if len(w_in) < 3:
         return None
     true_v, false_v = _scalar_fill(ops, producer.get(w_in[1])), _scalar_fill(ops, producer.get(w_in[2]))
-    if true_v is None or false_v is None or float(true_v) != float("-inf") or float(false_v) != 0.0:
+    if true_v is None or false_v is None:
         return None
-    lnot = _upstream(ops, producer, w_in[0], "aten::logical_not")
-    tril = lnot and _upstream(ops, producer, (ops[lnot].get("input_tensor_ids") or [None])[0], "aten::tril")
-    ones = tril and _upstream(ops, producer, (ops[tril].get("input_tensor_ids") or [None])[0], "aten::ones")
-    if not ones or not _is_square(ops[ones]) or not _keeps_main_diagonal(ops[tril]):
+    tf, ff = float(true_v), float(false_v)
+    if tf == float("-inf") and ff == 0.0:
+        selects_upper_strict = True
+    elif tf == 0.0 and ff == float("-inf"):
+        selects_upper_strict = False
+    else:
         return None
-    return [where_uid, producer[w_in[1]], producer[w_in[2]], lnot, tril, ones]
+    cond_ops = _match_triangular_cond(w_in[0], ops, producer, selects_upper_strict=selects_upper_strict)
+    if cond_ops is None:
+        return None
+    return [where_uid, producer[w_in[1]], producer[w_in[2]], *cond_ops]
 
 
 def _rewrite_attention(od: Dict[str, Any]) -> None:

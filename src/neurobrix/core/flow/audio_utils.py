@@ -384,9 +384,19 @@ def requested_voice(engine, available) -> str:
 
 
 def _encode_no_special(tokenizer, text: str) -> List[int]:
-    try:
-        ids = tokenizer.encode(text, add_special_tokens=False)
-    except TypeError:
+    ids = None
+    for kwargs in (
+        {"add_special_tokens": False, "padding": False},
+        {"padding": False},
+        {"add_special_tokens": False},
+        {},
+    ):
+        try:
+            ids = tokenizer.encode(text, **kwargs)
+            break
+        except TypeError:
+            continue
+    if ids is None:
         ids = tokenizer.encode(text)
     ids = ids.get("input_ids", ids) if isinstance(ids, dict) else ids
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
