@@ -87,7 +87,10 @@ def place_component_fgp_sequential(
             gpu_weight_mb = 0.0
         if not placed_whole:
             scaled_ks = {k: int(v * dtype_scale) for k, v in blocks.get("key_sizes", {}).items()}
-            placed = place_block_fn(comp_name, bnum, bkeys, scaled_ks, act_per_block, fresh, model_dtype)
+            placed = place_block_fn(
+                comp_name, bnum, bkeys, scaled_ks, act_per_block, fresh, model_dtype,
+                act_reserve_mb=act_reserve_mb,
+            )
             if not placed:
                 return None
             shard_map.update(placed)
@@ -183,3 +186,38 @@ def assign_weight_sharding_shards(
         shard_map[shard_name] = group[i].device_string
         loads[i] += shard_bytes / mib * cost_mult
     return colocate_moe_weight_shards(container, comp_name, shard_map, group, loads, cost_mult)
+
+
+def sharded_weight_share(shard_map: Dict[str, str], key_sizes: Dict[str, int], device_string: str) -> float:
+    """Fraction of a multi-GPU sharded component's weights placed on `device_string`."""
+    distinct_devs = set(shard_map.values())
+    total_bytes = sum(key_sizes.get(k, 0) for k in shard_map)
+    if total_bytes > 0:
+        return sum(key_sizes.get(k, 0) for k, d in shard_map.items() if d == device_string) / total_bytes
+    return 1.0 / max(len(distinct_devs), 1)
+
+
+def place_block_across_gpus(
+    comp_name: str,
+    block_num: int,
+    block_keys: List[str],
+    key_sizes: Dict[str, int],
+    act_budget_mb: float,
+    devices: List,
+    model_dtype: str,
+    act_reserve_mb: float = 0.0,
+) -> Optional[Dict[str, str]]:
+    """Distribute a single oversized block's keys across GPUs while honoring `act_reserve_mb`."""
+    act_per_key = act_budget_mb / max(len(block_keys), 1)
+    shard_map: Dict[str, str] = {}
+    for key in sorted(block_keys, key=lambda k: key_sizes.get(k, 0), reverse=True):
+        key_mb = key_sizes.get(key, 0) / (1024 * 1024)
+        total_key = (devices[0].get_real_block_size(key_mb, model_dtype) + act_per_key) * 1.05
+        candidates = [d for d in devices if d.can_fit(total_key + act_reserve_mb)]
+        if not candidates:
+            return None
+        target = max(candidates, key=lambda d: d.free_mb)
+        target.used_mb += total_key
+        target.components.append(f"{comp_name}.block.{block_num}.key")
+        shard_map[key] = target.device_string
+    return shard_map
