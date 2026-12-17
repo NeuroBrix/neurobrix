@@ -57,8 +57,14 @@ class SpeechCFMLeg(FlowLeg):
 
     # ── component plumbing (dual-write + run, omni-leg idiom) ──
 
-    def _run(self, comp: str, **inputs):
+    def _run(self, comp: str, _direct: bool = False, **inputs):
         self.engine._ensure_weights_loaded(comp)
+        if _direct:
+            raw = self.ctx.executors[comp].run(inputs)
+            out_t = next(iter(raw.values())) if isinstance(raw, dict) else (raw[0] if isinstance(raw, (tuple, list)) else raw)
+            if isinstance(self._dev, int) and needs_move(out_t, self._dev):
+                out_t = transfer_tensor(out_t, self._dev)
+            return out_t
         for name, val in inputs.items():
             self.resolved[f"{comp}.{name}"] = val
             self.resolved[f"global.{name}"] = val
@@ -344,8 +350,8 @@ class SpeechCFMLeg(FlowLeg):
         sp_dsp = resolve_encoder_dsp(sp, "speaker_encoder_dsp")
         sp_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[sp_enc], "_dag", None), sp_dsp)
         sp_kwargs = {k: Tensor.from_numpy(a, device=self._dev).to(getattr(DType, dt, dtype)) for k, a, dt in sp_pairs}
-        xv = self._run(sp_enc, **sp_kwargs)
-        xvec = (xv[0] if isinstance(xv, (tuple, list)) else xv).to(dtype)
+        xv_t = self._run(sp_enc, _direct=True, **sp_kwargs)
+        xvec = xv_t.to(dtype)
         if not self.ctx.persistent_mode:
             self.engine.unload_component_weights(sp_enc)
 
@@ -356,8 +362,7 @@ class SpeechCFMLeg(FlowLeg):
             st_dsp = resolve_encoder_dsp(sp, "speech_tokenizer_dsp")
             st_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[st_comp], "_dag", None), st_dsp)
             st_kwargs = {k: Tensor.from_numpy(a, device=self._dev).to(getattr(DType, dt, dtype)) for k, a, dt in st_pairs}
-            st_out = self._run(st_comp, **st_kwargs)
-            pt_t = st_out[0] if isinstance(st_out, (tuple, list)) else st_out
+            pt_t = self._run(st_comp, _direct=True, **st_kwargs)
             ptoks_np = np.asarray(pt_t.numpy(), dtype=np.int64)
             if ptoks_np.ndim == 1:
                 ptoks_np = ptoks_np[None, :]
