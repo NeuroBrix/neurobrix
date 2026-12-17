@@ -122,30 +122,58 @@ class SampledDevicePeak:
     library (red line R34), and a drift test holds the two equal
     (tests/unit/runtime/test_a_device_without_a_peak_counter_is_sampled.py)."""
 
-    def __init__(self, read, period_s: float = 0.002, cache_read=None):
+    def __init__(self, read, period_s: float = 0.002, cache_read=None, live_read=None):
         import threading
-        self._read, self._period, self._cache_read = read, float(period_s), cache_read
-        self.peak = 0
+        self._read, self._period, self._cache_read, self._live_read = read, float(period_s), cache_read, live_read
+        self._lock = threading.Lock()
+        self.start_peak = self.peak = 0
+        self.live_start = self.live_peak = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="nbx-device-peak", daemon=True)
 
+    @property
+    def peak_excess_start(self) -> Optional[int]:
+        with self._lock:
+            return max(0, self.start_peak - self.live_start) if self.live_start is not None else None
+
+    @property
+    def peak_excess(self) -> Optional[int]:
+        with self._lock:
+            return max(0, self.peak - self.live_peak) if self.live_peak is not None else None
+
+    def _sample_once(self) -> None:
+        d = int(self._read())
+        l = int(self._live_read()) if self._live_read else None
+        c = int(self._cache_read()) if self._cache_read else None
+        with self._lock:
+            self.peak = max(self.peak, d)
+            if l is not None:
+                self.live_peak = max(self.live_peak, l)
+            if c is not None:
+                self.cache_peak = max(self.cache_peak, c)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
-            self.peak = max(self.peak, int(self._read()))
-            self.cache_peak = max(self.cache_peak, int(self._cache_read())) if self._cache_read else None
+            self._sample_once()
             self._stop.wait(self._period)
 
     def start(self) -> "SampledDevicePeak":
-        self.peak = int(self._read())
-        self.cache_start = self.cache_peak = int(self._cache_read()) if self._cache_read else None
+        d = int(self._read())
+        l = int(self._live_read()) if self._live_read else None
+        c = int(self._cache_read()) if self._cache_read else None
+        with self._lock:
+            self.start_peak = self.peak = d
+            self.live_start = self.live_peak = l
+            self.cache_start = self.cache_peak = c
         self._thread.start()
         return self
 
     def stop(self) -> int:
         self._stop.set()
         self._thread.join()
-        self.peak = max(self.peak, int(self._read()))
-        return self.peak
+        self._sample_once()
+        with self._lock:
+            return self.peak
 
 
 def sampled_device_peak() -> Optional[SampledDevicePeak]:
@@ -153,8 +181,8 @@ def sampled_device_peak() -> Optional[SampledDevicePeak]:
     import torch
     if torch.cuda.is_available() or not (hasattr(torch, "mps") and torch.backends.mps.is_available()):
         return None
-    return SampledDevicePeak(torch.mps.driver_allocated_memory, cache_read=lambda: (
-        torch.mps.driver_allocated_memory() - torch.mps.current_allocated_memory())).start()
+    return SampledDevicePeak(torch.mps.driver_allocated_memory,
+                             live_read=torch.mps.current_allocated_memory).start()
 
 
 #: torch's out-of-memory message: the failed ask ("Tried to allocate 4.00 GiB", MPS "... 1.00 GB on private pool") and,

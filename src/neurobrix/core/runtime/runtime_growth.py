@@ -41,8 +41,9 @@ def path(model: str) -> Path:
 #: other process as ours (Allegro-TI2V read 7 430 MB with a second run on its card, 654 MB alone; the maintainer 09:50).
 #: A v2 record (the card's reading) is no longer read: re-measured at the next run.
 METHOD = "triton-process-held-less-allocator-live, run end less before the executor, on real devices (v3, 2026-11-02)"
-#: the compiled engine on MPS: its allocator's cache (driver less live), sampled through the run (`SampledDevicePeak`)
-COMPILED_MPS_METHOD = "mps-driver-less-current-allocated, largest sampled over the run less before the executor (v1, 2026-11-08)"
+#: the compiled engine on MPS: driver peak less live peak (`max(driver) - max(live)`), never counting freed pool buffers
+#: between components as overhead concurrent with the live peak (`SampledDevicePeak.peak_excess`)
+COMPILED_MPS_METHOD = "mps-driver-peak-less-live-peak, peak excess over the run less before the executor (v2, 2026-12-17)"
 METHODS = {"triton": METHOD, "compiled": COMPILED_MPS_METHOD}
 
 
