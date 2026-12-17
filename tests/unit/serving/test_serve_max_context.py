@@ -20,6 +20,7 @@ import pytest
 from neurobrix.cli import create_parser
 from neurobrix.pytorch.torch_dtypes import itemsize
 from neurobrix.core.state.price import (
+    StateUndeclared,
     effective_kv_window,
     kv_cache_size,
     kv_estimate_tokens,
@@ -120,7 +121,12 @@ def test_kv_cache_size_shrinks_proportionally_and_preserves_zero_fallback_hint()
 
     # kv_estimate_tokens also respects max_context
     assert kv_estimate_tokens(KV_200K, 202752, 128, max_context=4096) == 4096
-    assert kv_estimate_tokens(small_kv, 0, 128, max_context=8192) == 2048
+    # Unset max_tokens (0) uses the dynamic admission floor (64) clamped to effective window
+    assert kv_estimate_tokens(small_kv, 0, 128, max_context=8192) == 64
+    assert kv_estimate_tokens({**small_kv, "window": 32}, 0, 128, max_context=8192) == 32
+    assert kv_estimate_tokens(small_kv, 0, 128, max_context=32) == 32
+    with pytest.raises(StateUndeclared):
+        kv_estimate_tokens({**small_kv, "window": 0}, 0, 128, max_context=None)
 
 
 @pytest.mark.parametrize("side", ["pytorch", "triton"])
@@ -286,3 +292,49 @@ def test_ensure_serving_reuses_or_swaps_based_on_max_context(monkeypatch):
     # Different max_context -> swapped and new daemon receives max_context=8192
     assert serve_cmd.ensure_serving("m", hardware_id="hw", mode="triton", max_context=8192) == "swapped"
     assert started == [("m", "hw", "triton", 8192)]
+
+
+@pytest.mark.parametrize("side", ["pytorch", "triton"])
+def test_prism_solver_admits_uncapped_64k_mha_without_max_tokens_at_dynamic_floor(side):
+    """An uncapped 64K MHA model whose defaults omit max_tokens (e.g. 30L x 32kv x 128d = 30.7 GB full KV)
+    must be priced at the 64-position admission floor during strategy selection so GPU placement is admitted
+    and kv_cache_size dynamically sizes max_cache_len to the remaining VRAM."""
+    import importlib
+    solver_mod = importlib.import_module(f"neurobrix.{side}.prism.solver")
+    profiler_mod = importlib.import_module(f"neurobrix.{side}.prism.profiler")
+    PrismSolver = solver_mod.PrismSolver
+    InputConfig = profiler_mod.InputConfig
+
+    kv_64k_mha = {
+        "kind": "kv", "layers": 30, "kv_heads": 32,
+        "k_dim": 128, "v_dim": 128, "window": 65536,
+    }
+    topo = {
+        "components": {"model": {}},
+        "flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model"}},
+        "state": {"model": [kv_64k_mha]},
+    }
+    s = PrismSolver()
+    s._serve_mode = True
+    s._serve_requested = True
+    s._mode = "compiled" if side == "pytorch" else "triton"
+    s._flow_topology = lambda _c: topo
+    s._read_defaults = lambda _c: {}
+    s._kv_sequences = lambda _c: 1
+    s._input_config = InputConfig(max_context=None)
+
+    tb = kv_token_bytes(kv_64k_mha, "float16", 1, itemsize)
+    assert s._kv_min_tokens(object()) == 64
+    assert s._estimate_kv_cache_bytes(object(), "float16") == 64 * tb
+
+    # Dynamic sizing against 2 GiB remaining VRAM succeeds (instead of refusing 30.7 GB up front)
+    remaining_2gb = 2 * (1024 ** 3)
+    kv_plan = s._compute_kv_cache_plan(object(), "float16", remaining_2gb)
+    assert kv_plan is not None
+    assert kv_plan.max_cache_len == remaining_2gb // tb
+    assert kv_plan.max_cache_len >= 4000
+    assert kv_plan.memory_bytes <= remaining_2gb
+
+    # Genuine OOM below the 64-position floor is still refused honestly
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: KV cache budget too small"):
+        s._compute_kv_cache_plan(object(), "float16", 32 * tb)
