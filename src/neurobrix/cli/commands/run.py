@@ -395,7 +395,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     sys.exit(0)
 
 
-def request_decode_bound(args, cached_defaults=None, flow=None):
+def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
     the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
@@ -410,7 +410,8 @@ def request_decode_bound(args, cached_defaults=None, flow=None):
     # (Janus: 576), whatever --max-tokens says
     _gt = (cached_defaults or {}).get('type')
     _vlm = (getattr(flow, 'flow', None) or {}).get('vlm')
-    if _gt != 'autoregressive_text' and not (_gt == 'autoregressive_image' and _vlm and getattr(args, 'mode', None) in ('text', 'chat')):
+    _mode = mode if mode is not None else getattr(args, 'mode', None)
+    if _gt != 'autoregressive_text' and not (_gt == 'autoregressive_image' and _vlm and _mode in ('text', 'chat')):
         return None
     if not asked or any(getattr(args, a, None) for a in ('input_video', 'audio', 'reference_audio')):
         return None
@@ -682,7 +683,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         height=height,
         width=width,
         seq_len=seq_len,
-        max_tokens=request_decode_bound(args, cached_defaults, _flow),
+        max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args)),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=_request_decode_tokens(args, cached_defaults, _flow, resolve_mode(family, args)),
