@@ -34,6 +34,8 @@ def reloads(container_dir: str, component: str, hardware_id: str, engine: str, n
     after its first load, each handed to that run's own writer (`_note_reload`: three steady reloads, their median)."""
     if engine == "triton":
         raise ValueError("arena_probe: the PyTorch Prism probes compiled reloads only (use triton.prism.arena_probe)")
+    from neurobrix import branch_door
+    branch_door.choose(engine)
     import time
     from neurobrix.nbx.container import NBXContainer
     from neurobrix.pytorch.prism import autodetect as AD
