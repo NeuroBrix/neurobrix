@@ -252,3 +252,84 @@ def test_the_rewrite_runs_once():
     again = copy.deepcopy(planned)
     assert eliminate_dead_causal_mask_ops(again["ops"], again["execution_order"]) == 0
     assert again == planned
+
+
+# -- (4) direct positive tril / triu spellings (Qwen3 / canary-qwen-2.5b / GLM-4.7-Flash) -----------------------------
+
+@pytest.mark.parametrize("spelling", ["direct_tril", "direct_triu", "negated_triu"])
+def test_direct_tril_and_triu_causal_spellings_are_eliminated(spelling):
+    from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK, eliminate_dead_causal_mask_ops
+    ops = {
+        "aten.ones::0": _op("aten::ones", [], "t::ones",
+                            args=[{"type": "list", "value": [{"type": "symbol", "id": "s1"}, {"type": "symbol", "id": "s1"}]}]),
+        "aten.scalar_tensor::0": _op("aten::scalar_tensor", [], "t::neg_inf",
+                                     args=[{"type": "scalar", "value": float("-inf")}]),
+        "aten.scalar_tensor::1": _op("aten::scalar_tensor", [], "t::zero",
+                                     args=[{"type": "scalar", "value": 0.0}]),
+    }
+    order = ["aten.ones::0", "aten.scalar_tensor::0", "aten.scalar_tensor::1"]
+    if spelling == "direct_tril":
+        ops["aten.tril::0"] = _op("aten::tril", ["t::ones"], "t::cond")
+        ops["aten.where::0"] = _op("aten::where", ["t::cond", "t::zero", "t::neg_inf"], "t::mask")
+        order += ["aten.tril::0", "aten.where::0"]
+    elif spelling == "direct_triu":
+        ops["aten.triu::0"] = _op("aten::triu", ["t::ones"], "t::cond",
+                                  args=[{"type": "tensor", "tensor_id": "t::ones"}, {"type": "scalar", "value": 1}])
+        ops["aten.where::0"] = _op("aten::where", ["t::cond", "t::neg_inf", "t::zero"], "t::mask")
+        order += ["aten.triu::0", "aten.where::0"]
+    else:
+        ops["aten.triu::0"] = _op("aten::triu", ["t::ones"], "t::triu",
+                                  args=[{"type": "tensor", "tensor_id": "t::ones"}], kwargs={"diagonal": 1})
+        ops["aten.logical_not::0"] = _op("aten::logical_not", ["t::triu"], "t::cond")
+        ops["aten.where::0"] = _op("aten::where", ["t::cond", "t::zero", "t::neg_inf"], "t::mask")
+        order += ["aten.triu::0", "aten.logical_not::0", "aten.where::0"]
+    ops[SDPA] = _op("aten::scaled_dot_product_attention",
+                    ["input::q", "input::k", "input::v", "t::mask"], "t::out",
+                    args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")])
+    order.append(SDPA)
+    assert eliminate_dead_causal_mask_ops(ops, order) == 1
+    assert order == [SDPA]
+    assert ops[SDPA]["attributes"]["kwargs"]["is_causal"] is True
+    assert ops[SDPA]["attributes"][CAUSAL_FROM_MASK] is True
+
+
+@pytest.mark.parametrize("bad_case", [
+    ("aten::tril", 0, float("-inf"), 0.0),   # tril without logical_not and inverted fills (masks lower triangle!)
+    ("aten::tril", 1, 0.0, float("-inf")),   # tril diagonal=1 (not causal)
+    ("aten::triu", 0, float("-inf"), 0.0),   # triu diagonal=0 (masks main diagonal!)
+    ("aten::triu", 1, 0.0, float("-inf")),   # triu without logical_not and inverted fills
+], ids=["tril_inverted_fills", "tril_diag1", "triu_diag0", "triu_inverted_fills"])
+def test_non_causal_tril_and_triu_spellings_are_never_touched(bad_case):
+    from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
+    tri_op, diag, true_fill, false_fill = bad_case
+    ops = {
+        "aten.ones::0": _op("aten::ones", [], "t::ones",
+                            args=[{"type": "list", "value": [S, S]}]),
+        "aten.tri::0": _op(tri_op, ["t::ones"], "t::cond",
+                           args=[{"type": "tensor", "tensor_id": "t::ones"}, {"type": "scalar", "value": diag}]),
+        "aten.scalar_tensor::0": _op("aten::scalar_tensor", [], "t::t", args=[{"type": "scalar", "value": true_fill}]),
+        "aten.scalar_tensor::1": _op("aten::scalar_tensor", [], "t::f", args=[{"type": "scalar", "value": false_fill}]),
+        "aten.where::0": _op("aten::where", ["t::cond", "t::t", "t::f"], "t::mask"),
+        SDPA: _op("aten::scaled_dot_product_attention",
+                  ["input::q", "input::k", "input::v", "t::mask"], "t::out",
+                  args=[{"type": "tensor", "tensor_id": t} for t in ("input::q", "input::k", "input::v", "t::mask")]),
+    }
+    order = ["aten.ones::0", "aten.tri::0", "aten.scalar_tensor::0", "aten.scalar_tensor::1", "aten.where::0", SDPA]
+    before = (copy.deepcopy(ops), list(order))
+    assert eliminate_dead_causal_mask_ops(ops, order) == 0
+    assert (ops, order) == before
+
+
+def test_audio_llm_encode_no_special_disables_default_padding():
+    from neurobrix.core.flow.audio_utils import _encode_no_special
+
+    class _PadByDefaultTok:
+        def encode(self, text: str, max_length=None, padding: bool = True, add_special_tokens: bool = True):
+            base = [10, 20, 30]
+            if add_special_tokens:
+                base = [1] + base + [2]
+            if padding:
+                return base + [0] * (131072 - len(base))
+            return base
+
+    assert _encode_no_special(_PadByDefaultTok(), "Transcribe the speech.") == [10, 20, 30]
