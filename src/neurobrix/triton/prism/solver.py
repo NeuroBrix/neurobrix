@@ -6268,11 +6268,8 @@ class PrismSolver:
                             group = g
                             break
                 loads = [0.0] * n
-                shard_map = {}
-                for shard_name, shard_bytes in comp_shards:
-                    i = loads.index(min(loads))
-                    shard_map[shard_name] = group[i].device_string
-                    loads[i] += shard_bytes / mib * cost_mult
+                from neurobrix.triton.prism.fgp_sequential import assign_weight_sharding_shards
+                shard_map = assign_weight_sharding_shards(container, comp_name, comp_shards, group, loads, cost_mult)
                 if all(loads[i] + act_per_gpu <= self._usable_mb(group[i]) - group[i].used_mb for i in range(n)):
                     chosen = (group, loads, shard_map)
                     break

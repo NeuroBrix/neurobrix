@@ -94,3 +94,92 @@ def place_component_fgp_sequential(
 
     devices_used = list(dict.fromkeys(shard_map.values()))
     return (f"fgp:{','.join(devices_used)}", shard_map) if devices_used else None
+
+
+def _moe_group_key(weight_key: str) -> Optional[str]:
+    import re
+    m = re.match(
+        r"^(.*?\b(?:block|layers?)\.\d+\..*?\bexperts?(?:\.\d+)?)\."
+        r"(?:ffn_gate_up|gate_up_proj|gate_proj|up_proj|down_proj|gate|up|down|w1|w2|w3)"
+        r"(?:\.(?:weight|bias|qweight|scales|qzeros|qmins|weight_scale))?$",
+        weight_key,
+    )
+    return m.group(1) if m else None
+
+
+def colocate_moe_weight_shards(
+    container,
+    comp_name: str,
+    shard_map: Dict[str, str],
+    group: List,
+    loads: List[float],
+    cost_mult: float,
+) -> Dict[str, str]:
+    """Co-locate MoE (in_slab, out_slab) pairs and (gate_i, up_i, down_i) triplets onto one card (#3546)."""
+    import json
+    from pathlib import Path
+
+    cache_path = getattr(container, "path", None) or getattr(container, "cache_path", None)
+    if not cache_path:
+        return shard_map
+    idx_path = Path(cache_path) / "components" / comp_name / "weights_index.json"
+    if not idx_path.is_file():
+        return shard_map
+    raw = json.loads(idx_path.read_text(encoding="utf-8"))
+    index_tensors = raw.get("tensors", raw) if isinstance(raw, dict) else {}
+    if not isinstance(index_tensors, dict) or not index_tensors:
+        return shard_map
+
+    shard_to_dev = {Path(str(p)).name: d for p, d in shard_map.items()}
+    dev_to_idx = {g.device_string: i for i, g in enumerate(group)}
+    groups: Dict[str, List[Tuple[str, str, float]]] = {}
+    mib = 1024.0 * 1024.0
+    for k, info in index_tensors.items():
+        if not isinstance(info, dict):
+            continue
+        dev = shard_to_dev.get(str(info.get("shard") or ""))
+        gk = _moe_group_key(k) if dev is not None else None
+        if gk is not None:
+            nbytes = float(info.get("bytes") or info.get("nbytes") or 0)
+            groups.setdefault(gk, []).append((k, dev, (nbytes / mib) * cost_mult))
+
+    split_groups = {gk: items for gk, items in groups.items() if len({d for _, d, _ in items}) > 1}
+    if not split_groups:
+        return shard_map
+
+    key_map: Dict[str, str] = {}
+    for k, info in index_tensors.items():
+        if isinstance(info, dict):
+            dev = shard_to_dev.get(str(info.get("shard") or ""))
+            if dev is not None:
+                key_map[k] = dev
+
+    for items in split_groups.values():
+        target_i = loads.index(min(loads))
+        target_dev = group[target_i].device_string
+        for k, old_dev, mb in items:
+            if old_dev != target_dev:
+                old_i = dev_to_idx.get(old_dev)
+                if old_i is not None:
+                    loads[old_i] = max(0.0, loads[old_i] - mb)
+                loads[target_i] += mb
+                key_map[k] = target_dev
+    return key_map
+
+
+def assign_weight_sharding_shards(
+    container,
+    comp_name: str,
+    comp_shards: List[Tuple[str, int]],
+    group: List,
+    loads: List[float],
+    cost_mult: float,
+) -> Dict[str, str]:
+    """Deal weight files greedily across `group` and co-locate any split MoE pairs/triplets (#3546)."""
+    mib = 1024 * 1024
+    shard_map: Dict[str, str] = {}
+    for shard_name, shard_bytes in comp_shards:
+        i = loads.index(min(loads))
+        shard_map[shard_name] = group[i].device_string
+        loads[i] += shard_bytes / mib * cost_mult
+    return colocate_moe_weight_shards(container, comp_name, shard_map, group, loads, cost_mult)
