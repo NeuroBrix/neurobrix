@@ -186,3 +186,34 @@ def test_executor_run_vendor_tiling_imports_and_dispatches(monkeypatch):
     z = torch.randn((1, 2, 10, 10), dtype=torch.float32)
     res = rt._run_vendor_tiling("vae", comp_exec, {"z": z}, {})
     assert res.shape == (1, 2, 20, 20)
+
+
+def test_blend_edge_never_allocates_device_float64(monkeypatch):
+    """_blend_edge must compute its 1D float64 ramp on CPU and move the op-dtype weights to tile.device,
+    so non-fp64 backends (such as Apple MPS) never fail with float64 device allocation errors."""
+    import torch
+    from neurobrix.pytorch.core.module import vendor_tiling as vt
+
+    real_arange = torch.arange
+    seen_f64_devices = []
+
+    def guarded_arange(*args, **kwargs):
+        if kwargs.get("dtype") == torch.float64:
+            seen_f64_devices.append(str(kwargs.get("device")))
+            if kwargs.get("device") not in (None, torch.device("cpu"), "cpu"):
+                raise TypeError("Simulated non-fp64 device rejecting float64")
+        return real_arange(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "arange", guarded_arange)
+
+    prev_meta = torch.ones((1, 2, 8, 8), dtype=torch.float16, device="meta")
+    tile_meta = torch.zeros((1, 2, 8, 8), dtype=torch.float16, device="meta")
+    vt._blend_edge(prev_meta, tile_meta, rank=4, axis=2, extent=4)
+    assert seen_f64_devices == ["cpu"]
+
+    prev_tile = torch.ones((1, 2, 8, 8), dtype=torch.float16)
+    tile = torch.zeros((1, 2, 8, 8), dtype=torch.float16)
+    vt._blend_edge(prev_tile, tile, rank=4, axis=2, extent=4)
+    assert seen_f64_devices == ["cpu", "cpu"]
+    expected = torch.tensor([1.0, 0.75, 0.5, 0.25], dtype=torch.float16).reshape(1, 1, 4, 1)
+    assert torch.allclose(tile[:, :, :4, :], expected.expand(1, 2, 4, 8))
