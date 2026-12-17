@@ -36,12 +36,8 @@ from dataclasses import dataclass
 #: 5.1: names the linear-attention block by role: the block and its short convolution take the
 #: 5.0 roles token_mixer and depthwise_conv; adds decay_log, step_bias, out_gate_proj,
 #: decay_gate_proj, beta_proj.
-#: 5.2: extends the vocabulary with per-layer input embeddings, per-layer/per-expert scales,
-#: patch standardisation, and clipped-linear bounds: adds layer_scale, expert_scale, std_bias,
-#: std_scale, per_layer_embed, per_layer_gate, per_layer_proj, per_layer_norm, input_max,
-#: input_min, output_max, output_min; maps embedding_projection -> embed_proj,
-#: patch_embedder -> patch_embed, input_proj -> proj_in, position_embedding_table -> pos_embed,
-#: ffw_layer -> ffn.
+#: 5.2: adds Gemma 4 / MedGemma 2 multimodal, per-layer embedding (PLE), MoE scale, conformer
+#: audio, and clipped-linear canonical vocabulary (additive minor bump).
 NEUROTAX_VERSION = "5.2"
 
 
@@ -827,26 +823,44 @@ class SynonymRegistry:
         "fast_freqs_cis": "fast_freqs_cis",
         "fast": "fast_net",                  # a dual-AR model's fast transformer
 
-        # ===========================================
-        # PER-LAYER EMBEDDINGS, SCALES & CLIPPED BOUNDS (NeuroTax 5.2)
-        # ===========================================
+        # --- Gemma 4 / MedGemma 2 multimodal, PLE, conformer audio & clipped-linear (5.2) -------
+        "language_model": "language_model",
+        "embed_vision": "vision_embed",
+        "embed_audio": "audio_embed",
         "embedding_projection": "embed_proj",
-        "layer_scalar": "layer_scale",
-        "per_expert_scale": "expert_scale",
         "patch_embedder": "patch_embed",
         "input_proj": "proj_in",
-        "position_embedding_table": "pos_embed",
+        "input_proj_linear": "proj_in",
+        "output_proj": "out",
+        "position_embedding_table": "pos_embed_table",
         "std_bias": "std_bias",
         "std_scale": "std_scale",
-        "embed_tokens_per_layer": "per_layer_embed",
-        "per_layer_input_gate": "per_layer_gate",
-        "per_layer_projection": "per_layer_proj",
-        "post_per_layer_input_norm": "per_layer_norm",
-        "ffw_layer": "ffn",
-        "input_max": "input_max",
-        "input_min": "input_min",
-        "output_max": "output_max",
-        "output_min": "output_min",
+        "layer_scalar": "layer_scale",
+        "per_expert_scale": "expert_scale",
+        "per_dim_scale": "dim_scale",
+        "embed_tokens_per_layer": "ple_token_embed",
+        "per_layer_input_gate": "ple_gate",
+        "per_layer_model_projection": "ple_model_proj",
+        "per_layer_projection": "ple_proj",
+        "per_layer_projection_norm": "ple_proj_norm",
+        "post_per_layer_input_norm": "ple_post_norm",
+        "pre_layer_norm": "pre_norm",
+        "post_layer_norm": "post_norm",
+        "norm_pre_attn": "attn_pre_norm",
+        "norm_post_attn": "attn_post_norm",
+        "post": "post",
+        "relative_k_proj": "rel_k_proj",
+        "subsample_conv_projection": "subsample_conv",
+        "conv_norm": "conv_norm",
+        "depthwise_conv1d": "dw_conv1d",
+        "lconv1d": "lconv1d",
+        "linear_start": "proj_in",
+        "linear_end": "out",
+        "ffw_layer": "ffw_layer",            # stem for glued-index ffw_layer_1, ffw_layer_2
+        "input_max": "in_clip_max",
+        "input_min": "in_clip_min",
+        "output_max": "out_clip_max",
+        "output_min": "out_clip_min",
     }
 
     # Patterns that should NEVER be modified
