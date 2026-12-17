@@ -83,11 +83,12 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
     def _run_voice_encoder(self, ve_stage, device_idx: int):
         """Run optional voice encoder on `global.ref_audio` or `--reference-audio`."""
         from neurobrix.core.flow.audio_utils import reference_audio_path
-        from neurobrix.core.flow.speech_cfm import extract_graph_audio_input, reference_audio_encoder_slots
+        from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+        from neurobrix.core.flow.speech_ref_dsp import extract_graph_audio_inputs, l2_mean_partials_np, resolve_encoder_dsp
         resolved = self.ctx.variable_resolver.resolved
         ref_path = reference_audio_path(resolved)
+        sp_cfg = speech_contract(self.ctx) or {}
         if ref_path is not None:
-            sp_cfg = speech_contract(self.ctx) or {}
             reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)
         if ve_stage is None or ve_stage["component"] not in self.ctx.executors:
             return None
@@ -100,17 +101,21 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         start = time.perf_counter()
         self._ensure_weights_loaded(comp_name)
         ve_exec = self.ctx.executors[comp_name]
+        ve_dsp = resolve_encoder_dsp(sp_cfg, "voice_encoder_dsp")
         if ref_audio is not None and _is_tensor(ref_audio):
             in_names = graph_input_names(ve_exec)
-            ve_in = ref_audio
             in_key = in_names[0] if in_names else "mels"
+            resolved[f"{comp_name}.{in_key}"] = resolved[f"global.{in_key}"] = ref_audio
         else:
-            sp_cfg = speech_contract(self.ctx) or {}
-            in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, getattr(ve_exec, "_dag", None), sp_cfg.get("vocoder") or {})
-            dt = getattr(DType, dtype_str, DType.float32)
-            ve_in = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
-        out = ve_exec.run({in_key: ve_in})
-        speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
+            for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(ve_exec, "_dag", None), ve_dsp):
+                dt = getattr(DType, dt_str, DType.float32)
+                t_in = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
+                resolved[f"{comp_name}.{k}"] = resolved[f"global.{k}"] = t_in
+        self._execute_component(comp_name, "forward", None)
+        speaker_emb = self._get_component_output(comp_name)
+        if speaker_emb is not None and str(ve_dsp.get("type") or "").lower() == "ve_linear_mel":
+            mean_np = l2_mean_partials_np(float32_host(speaker_emb))
+            speaker_emb = Tensor.from_numpy(mean_np, device=device_idx)
         _log.debug(f"   [{comp_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms")
         if not self.ctx.persistent_mode:
             self._unload_component_weights(comp_name)
@@ -443,6 +448,38 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 self._unload_component_weights(comp)
             release_flow_memory(self.ctx.primary_device)
 
+    def _resolve_cond_prompt_tokens_np(self, conds: Dict[str, np.ndarray]) -> np.ndarray:
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+        from neurobrix.core.flow.speech_ref_dsp import extract_graph_audio_inputs, resolve_encoder_dsp
+        resolved = self.ctx.variable_resolver.resolved
+        ref_path = reference_audio_path(resolved)
+        sp_cfg = speech_contract(self.ctx) or {}
+        st_dsp = resolve_encoder_dsp(sp_cfg, "speech_tokenizer_dsp")
+        plen = st_dsp.get("t3_cond_prompt_len")
+        if ref_path is not None and plen is not None and int(plen) > 0:
+            st_comp = reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)["speech_tokenizer"]
+            self._ensure_weights_loaded(st_comp)
+            st_exec = self.ctx.executors[st_comp]
+            dev = "cpu" if str(self.ctx.primary_device).lower() == "cpu" else parse_device_idx(self.ctx.primary_device)
+            for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(st_exec, "_dag", None), st_dsp):
+                dt = getattr(DType, dt_str, DType.float32)
+                t_in = Tensor.from_numpy(arr_np, device=dev).to(dt)
+                resolved[f"{st_comp}.{k}"] = resolved[f"global.{k}"] = t_in
+            self._execute_component(st_comp, "forward", None)
+            toks = self._get_component_output(st_comp)
+            if isinstance(toks, (tuple, list)):
+                toks = toks[0]
+            arr = np.asarray(toks.numpy(), dtype=np.int64)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+            resolved["_ref_speech_tokenizer_tokens"] = (ref_path, np.ascontiguousarray(arr))
+            if not self.ctx.persistent_mode:
+                self._unload_component_weights(st_comp)
+                release_flow_memory(self.ctx.primary_device)
+            return np.ascontiguousarray(arr[:, : int(plen)])
+        return conds["t3.cond_prompt_speech_tokens"].astype(np.int64)
+
     def _build_conditioning_via_graph(
         self, speech_emb_np: np.ndarray,
         speech_pos_emb_np: Optional[np.ndarray], speaker_emb,
@@ -469,7 +506,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 "ZERO FALLBACK: missing runtime/default_conditioning.safetensors "
                 "(default-voice inputs for cond_enc).")
 
-        cond_tokens_np = conds["t3.cond_prompt_speech_tokens"].astype(np.int64)
+        cond_tokens_np = self._resolve_cond_prompt_tokens_np(conds)
         # Embedding lookup of cond_tokens via speech_emb + learned speech pos.
         cond_emb_np = speech_emb_np[cond_tokens_np[0]][np.newaxis, :, :]  # [1,L,dim]
         if speech_pos_emb_np is not None:

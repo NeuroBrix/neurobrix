@@ -138,13 +138,15 @@ class TTSLLMEngine(ComponentFlowHandler):
             return None
         # Check if we have reference audio for VE (pre-computed tensor or --reference-audio WAV path)
         from neurobrix.core.flow.audio_utils import reference_audio_path
-        from neurobrix.core.flow.speech_cfm import extract_graph_audio_input
-        ref_audio = self.ctx.variable_resolver.resolved.get("global.ref_audio")
-        ref_path = reference_audio_path(self.ctx.variable_resolver.resolved)
+        from neurobrix.core.flow.speech_ref_dsp import extract_graph_audio_inputs, resolve_encoder_dsp
+        resolved = self.ctx.variable_resolver.resolved
+        ref_audio = resolved.get("global.ref_audio")
+        ref_path = reference_audio_path(resolved)
         if not isinstance(ref_audio, torch.Tensor) and ref_path is None:
             log.debug(f"   [{comp_name}] Skipped (no reference audio)")
             return None
         sp_cfg = speech_contract(self.ctx) or {}
+        ve_dsp = resolve_encoder_dsp(sp_cfg, "voice_encoder_dsp")
         if not isinstance(ref_audio, torch.Tensor):
             from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
             reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)
@@ -155,14 +157,18 @@ class TTSLLMEngine(ComponentFlowHandler):
         if isinstance(ref_audio, torch.Tensor):
             in_names = graph_input_names(ve_exec)
             in_key = in_names[0] if in_names else "mels"
-            ve_in = ref_audio
+            resolved[f"{comp_name}.{in_key}"] = resolved[f"global.{in_key}"] = ref_audio
         else:
-            in_key, arr_np, dtype_str = extract_graph_audio_input(ref_path, getattr(ve_exec, "_dag", None), sp_cfg.get("vocoder") or {})
             dev = getattr(ve_exec, "device", self.ctx.primary_device)
-            dt = getattr(torch, dtype_str, torch.float32) if isinstance(dtype_str, str) else torch.float32
-            ve_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
-        out = ve_exec.run({in_key: ve_in})
-        speaker_emb = next(iter(out.values())) if isinstance(out, dict) else out
+            for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(ve_exec, "_dag", None), ve_dsp):
+                dt = getattr(torch, dt_str, torch.float32) if isinstance(dt_str, str) else torch.float32
+                t_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
+                resolved[f"{comp_name}.{k}"] = resolved[f"global.{k}"] = t_in
+        self._execute_component(comp_name, "forward", None)
+        speaker_emb = self._get_component_output(comp_name)
+        if speaker_emb is not None and str(ve_dsp.get("type") or "").lower() == "ve_linear_mel" and speaker_emb.dim() >= 2:
+            speaker_emb = speaker_emb.float().mean(dim=0, keepdim=True)
+            speaker_emb = speaker_emb / speaker_emb.norm(dim=-1, keepdim=True).clamp_min(1e-12)
         log.debug(f"   [{comp_name}] Done in {(time.perf_counter() - start) * 1000:.0f}ms, speaker_emb: {speaker_emb.shape if speaker_emb is not None else 'None'}")
         if not self.ctx.persistent_mode:
             self._unload_component_weights(comp_name)
@@ -476,6 +482,37 @@ class TTSLLMEngine(ComponentFlowHandler):
         self._default_conditioning_cache = conds
         return conds
 
+    def _resolve_cond_prompt_tokens(self, conds: Dict[str, torch.Tensor], device: str) -> torch.Tensor:
+        from neurobrix.core.flow.audio_utils import reference_audio_path
+        from neurobrix.core.flow.speech_cfm import reference_audio_encoder_slots
+        from neurobrix.core.flow.speech_ref_dsp import extract_graph_audio_inputs, resolve_encoder_dsp
+        resolved = self.ctx.variable_resolver.resolved
+        ref_path = reference_audio_path(resolved)
+        sp_cfg = speech_contract(self.ctx) or {}
+        st_dsp = resolve_encoder_dsp(sp_cfg, "speech_tokenizer_dsp")
+        plen = st_dsp.get("t3_cond_prompt_len")
+        if ref_path is not None and plen is not None and int(plen) > 0:
+            st_comp = reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)["speech_tokenizer"]
+            self._ensure_weights_loaded(st_comp)
+            st_exec = self.ctx.executors[st_comp]
+            for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(st_exec, "_dag", None), st_dsp):
+                dt = getattr(torch, dt_str, torch.float32) if isinstance(dt_str, str) else torch.float32
+                t_in = torch.from_numpy(arr_np).to(device=device, dtype=dt)
+                resolved[f"{st_comp}.{k}"] = resolved[f"global.{k}"] = t_in
+            self._execute_component(st_comp, "forward", None)
+            toks = self._get_component_output(st_comp)
+            if isinstance(toks, (tuple, list)):
+                toks = toks[0]
+            toks = toks.to(device=device, dtype=torch.long)
+            if toks.dim() == 1:
+                toks = toks.unsqueeze(0)
+            resolved["_ref_speech_tokenizer_tokens"] = (ref_path, toks.detach().cpu().numpy().astype(np.int64))
+            if not self.ctx.persistent_mode:
+                self._unload_component_weights(st_comp)
+                release_flow_memory(self.ctx.primary_device)
+            return toks[:, : int(plen)]
+        return conds["t3.cond_prompt_speech_tokens"].to(device)
+
     def _build_conditioning(
         self,
         speaker_emb: Optional[torch.Tensor],
@@ -509,7 +546,7 @@ class TTSLLMEngine(ComponentFlowHandler):
                 "ZERO FALLBACK: speech_emb weight required to embed prompt speech tokens."
             )
 
-        cond_tokens = conds["t3.cond_prompt_speech_tokens"].to(device)
+        cond_tokens = self._resolve_cond_prompt_tokens(conds, device)
         with torch.no_grad():
             cond_prompt_speech_emb = gather_rows(speech_emb_w, cond_tokens, device=device, dtype=dtype)
             # Vendor prepare_conditioning (t3.py:97-100, is_gpt=False) adds learned
