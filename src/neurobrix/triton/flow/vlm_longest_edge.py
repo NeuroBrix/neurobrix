@@ -23,8 +23,9 @@ def validate_visual_inputs(vlm: Dict[str, Any], resolved: Dict[str, Any],
                            has_image: bool, has_video: bool, grid_thw, video_grid_thw) -> bool:
     if has_image and has_video:
         raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, not both.")
+    from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
     le = is_longest_edge_vlm(vlm)
-    if has_image and ((resolved.get("global.image_sizes") is None) if le else (grid_thw is None)):
+    if has_image and not is_fixed_square_vlm(vlm) and ((resolved.get("global.image_sizes") is None) if le else (grid_thw is None)):
         key = "global.image_sizes" if le else (vlm.get("input") or {}).get("grid_variable")
         raise RuntimeError(f"ZERO FALLBACK: image request missing {key}.")
     if has_video and video_grid_thw is None:

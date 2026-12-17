@@ -148,6 +148,8 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         return 2 if scale is not None and scale > threshold else 1
     if kind == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image":
+        if flow.get("vlm") and (resolved or {}).get("global.mode") in ("text", "chat"):
+            return 1
         return 2 if image_guidance_weight(resolved, defaults) > 1.0 else 1
     if kind == "next_token_diffusion":
         cli = (resolved or {}).get("global.guidance_scale")

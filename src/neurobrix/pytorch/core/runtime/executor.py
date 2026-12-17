@@ -183,6 +183,12 @@ class RuntimeExecutor:
             # input's presence. Topologies whose generation block names
             # a non-component (GLM's legacy 'language_model' alias) keep
             # the plain vlm routing - behavior unchanged.
+            if (flow_type == "autoregressive_generation"
+                    and (flow.get("generation") or {}).get("type") == "autoregressive_image"
+                    and flow.get("vlm")
+                    and self.variable_resolver is not None):
+                if self.variable_resolver.resolved.get("global.mode") in ("text", "chat"):
+                    return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = flow.get("generation", {}).get("lm_component")
                 _img_var = (flow.get("vlm", {}).get("input", {})

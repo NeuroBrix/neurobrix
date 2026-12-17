@@ -292,6 +292,13 @@ class FlowBindings:
             sz = np.asarray(sizes.cpu().numpy() if hasattr(sizes, "cpu") else sizes).reshape(-1, 2)
             grid = np.array([[1, int(r[0]) // patch, int(r[1]) // patch] for r in sz], dtype=np.int64)
             return {"pixel_values": tuple(int(d) for d in pix.shape), "grid_thw": grid}
+        if ptype == "pad_square_resize":
+            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
+            if pix is None:
+                raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image - "
+                                 f"missing {in_cfg.get('image_variable', 'global.pixel_values')} for '{comp}'")
+            key = next((str(k)[7:] for k in (self.graph(comp).get("tensors") or {}) if str(k).startswith("input::")), "images")
+            return {key: tuple(int(d) for d in pix.shape)}
         pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
         grid = ins.get(in_cfg.get("grid_variable", "global.image_grid_thw"))
         if pix is None or grid is None:

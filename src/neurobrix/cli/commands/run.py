@@ -408,7 +408,9 @@ def request_decode_bound(args, cached_defaults=None, flow=None):
     asked = getattr(args, 'max_tokens', None)
     # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens
     # (Janus: 576), whatever --max-tokens says
-    if (cached_defaults or {}).get('type') != 'autoregressive_text':
+    _gt = (cached_defaults or {}).get('type')
+    _vlm = (getattr(flow, 'flow', None) or {}).get('vlm')
+    if _gt != 'autoregressive_text' and not (_gt == 'autoregressive_image' and _vlm and getattr(args, 'mode', None) in ('text', 'chat')):
         return None
     if not asked or any(getattr(args, a, None) for a in ('input_video', 'audio', 'reference_audio')):
         return None
@@ -424,9 +426,15 @@ def request_image_positions(flow) -> Optional[int]:
     vision tower is fed a grid: the grid the plan's own read of the build's processor gives
     (`FlowBindings.vision_inputs`) and the merge the container declares (topology `flow.vlm.spatial_merge_size`).
     None for another flow, a request without an image, or a tower fed no grid (the staged contract)."""
+    from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
     vlm = (getattr(flow, "flow", None) or {}).get("vlm") or {}
     comp, merge = vlm.get("vision_component"), vlm.get("spatial_merge_size")
-    if not comp or not merge:
+    if not comp:
+        return None
+    if is_fixed_square_vlm(vlm):
+        n_toks = vlm.get("num_image_tokens")
+        return int(n_toks) if (n_toks and flow.vision_inputs(comp)) else None
+    if not merge:
         return None
     fed = flow.vision_inputs(comp)
     if not fed or fed.get("grid_thw") is None:
@@ -551,6 +559,13 @@ def note_the_size(cached_defaults: dict, args) -> None:
         log.info(line)
 
 
+def _request_decode_tokens(args, cached_defaults, flow, mode):
+    if (cached_defaults or {}).get("type") == "autoregressive_image":
+        if not ((flow or {}).get("vlm") and mode in ("text", "chat")):
+            return None
+    return getattr(args, "max_tokens", None)
+
+
 def request_input_config(args, manifest: dict, family, cache_path):
     """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
     the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
@@ -670,7 +685,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         max_tokens=request_decode_bound(args, cached_defaults, _flow),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
-        decode_tokens=None if (cached_defaults or {}).get("type") == "autoregressive_image" else getattr(args, "max_tokens", None),
+        decode_tokens=_request_decode_tokens(args, cached_defaults, _flow, resolve_mode(family, args)),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
         flow=_flow, speculative=getattr(args, "speculative", None),

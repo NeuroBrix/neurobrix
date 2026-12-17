@@ -36,11 +36,15 @@ from neurobrix.core.module.vision import image_dsp
 class ImageInputProcessor:
     """Routes to the correct image preprocessor based on declared type."""
 
-    SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "native_patch_grid",
+    SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "pad_square_resize", "native_patch_grid",
                  "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid")
     DICT_DSP = {
         "minicpm_adaptive_slice": image_dsp.minicpm_adaptive_slice_np,
         "longest_edge_patch_grid": image_dsp.longest_edge_patch_grid_np,
+    }
+    ARRAY_DSP = {
+        "clip_centercrop": image_dsp.clip_centercrop_np,
+        "pad_square_resize": image_dsp.pad_square_resize_np,
     }
 
     @staticmethod
@@ -117,15 +121,13 @@ class ImageInputProcessor:
             arr = image_dsp.i2v_vae_condition_np(
                 str(image_path), height=height, width=width,
                 pad_to_num_frames=pad_to_num_frames, fit=fit)
-        else:  # clip_centercrop
+        else:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
-                    "ZERO FALLBACK: clip_centercrop requires the embedded "
-                    "preprocessor_config.json contents (dict); the caller "
-                    "reads modules/image_processor/preprocessor_config.json "
-                    "and passes it explicitly."
+                    f"ZERO FALLBACK: {preprocessing_type} requires the embedded "
+                    "preprocessor_config.json or topology.flow.vlm.preprocessing dict."
                 )
-            arr = image_dsp.clip_centercrop_np(
+            arr = ImageInputProcessor.ARRAY_DSP[preprocessing_type](
                 str(image_path), preprocessor_config)
 
         return np.ascontiguousarray(arr)

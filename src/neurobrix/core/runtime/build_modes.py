@@ -12,10 +12,13 @@ _MODE_GENERATION = {"text": "autoregressive_text", "image": "autoregressive_imag
 
 def build_refuses_mode(topology: Dict[str, Any], mode: Optional[str]) -> Optional[str]:
     """The sentence refusing `mode` on this build, or None when the build serves it (or declares no generation type).
-    A build declaring `flow.image_gen` serves `image` through its diffusion leg, whatever its generation type."""
+    A build declaring `flow.image_gen` serves `image` through its diffusion leg, whatever its generation type;
+    symmetrically, a build declaring `flow.vlm` serves `text` through its VLM understanding leg."""
     flow = (topology or {}).get("flow") or {}
     built, asked = (flow.get("generation") or {}).get("type", ""), _MODE_GENERATION.get(mode or "")
-    if not asked or not built or asked == built or (mode == "image" and flow.get("image_gen")):
+    if (not asked or not built or asked == built
+            or (mode == "image" and flow.get("image_gen"))
+            or (mode == "text" and flow.get("vlm"))):
         return None
     served = next((m for m, g in _MODE_GENERATION.items() if g == built), built)
     return (f"this build serves only --mode {served} (its generation type is '{built}'); a container built for "

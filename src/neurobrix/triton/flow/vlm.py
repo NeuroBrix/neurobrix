@@ -55,6 +55,8 @@ from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
+from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
+from .vlm_fixed_square import run_fixed_square_vision
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -203,6 +205,22 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
     # ─── main ────────────────────────────────────────────────────────
 
+    def _dispatch_alt_vlm_contract(self, vlm: Dict[str, Any], vision_name, lm_name):
+        _vis_tensors = {}
+        if vision_name:
+            vp = Path(self.ctx.pkg.cache_path) / "components" / vision_name / "graph.json"
+            if vp.exists():
+                _vis_tensors = json.loads(vp.read_text(encoding="utf-8")).get("tensors", {})
+            if "input::all_pixel_values" in _vis_tensors:
+                return self._execute_staged_splice(vlm), _vis_tensors
+        if lm_name:
+            lp = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
+            if lp.exists():
+                lt = json.loads(lp.read_text(encoding="utf-8")).get("tensors", {})
+                if "input::image_pos_masks" in lt:
+                    return self._execute_mrope_masked_splice(vlm, lt), _vis_tensors
+        return None, _vis_tensors
+
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
         vlm = flow.get("vlm", {})
@@ -221,34 +239,14 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # MiniCPM-o-class vpm graph declares input::all_pixel_values; the
         # omni contract (hidden_states + grid_thw) never does and keeps
         # the legacy path below bit-for-bit. ──
-        if vision_name:
-            _vis_graph_path = (Path(self.ctx.pkg.cache_path) / "components"
-                               / vision_name / "graph.json")
-            _vis_tensors = {}
-            if _vis_graph_path.exists():
-                with open(_vis_graph_path, "r", encoding="utf-8") as _f:
-                    _vis_tensors = json.load(_f).get("tensors", {})
-            if "input::all_pixel_values" in _vis_tensors:
-                return self._execute_staged_splice(vlm)
+        alt, _vis_tensors = self._dispatch_alt_vlm_contract(vlm, vision_name, lm_name)
+        if alt is not None:
+            return alt
 
-        # ── M-RoPE masked-splice contract detection (R30 mirror of the
-        # compiled flow) - the LM graph declares TWO modality pairs
-        # (image_pos_masks/image_embeds + audio_pos_masks/audio_embeds)
-        # with rank-3 M-RoPE positions; the deepstack omni graphs declare
-        # `visual_pos_masks` instead and keep the legacy path below. ──
-        if lm_name:
-            _lm_graph_path0 = (Path(self.ctx.pkg.cache_path) / "components"
-                               / lm_name / "graph.json")
-            _lm_tensors0 = {}
-            if _lm_graph_path0.exists():
-                with open(_lm_graph_path0, "r", encoding="utf-8") as _f:
-                    _lm_tensors0 = json.load(_f).get("tensors", {})
-            if "input::image_pos_masks" in _lm_tensors0:
-                return self._execute_mrope_masked_splice(vlm, _lm_tensors0)
-
+        _fs = is_fixed_square_vlm(vlm)
         image_token_id = vlm.get("image_token_id")
         merge = vlm.get("spatial_merge_size")
-        if not vision_name or not lm_name or image_token_id is None or not merge:
+        if not vision_name or not lm_name or image_token_id is None or (not merge and not _fs):
             raise RuntimeError(
                 "ZERO FALLBACK: topology.flow.vlm must declare "
                 "vision_component, lm_component, image_token_id and "
@@ -324,6 +322,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         elif has_image and _le:
             _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
             modal_embeds, n_modal, (t, h, wgrid) = run_longest_edge_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, resolved.get("global.image_sizes"), dtype, merge, _read_small_ints)
+            span_token_id, span_content_type = image_token_id, "image"
+        elif has_image and _fs:
+            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
+            modal_embeds, n_modal, (t, h, wgrid) = run_fixed_square_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, dtype)
             span_token_id, span_content_type = image_token_id, "image"
         elif has_visual:
             # ── Step 2 (visual): vision encoder forward - the video path
@@ -489,7 +491,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
-        eos_token_id = defaults.get("eos_token_id")
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
         if eos_token_id is None:
             raise RuntimeError(
                 "ZERO FALLBACK: eos_token_id missing from defaults.json.")
@@ -990,7 +992,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
-        eos_token_id = defaults.get("eos_token_id")
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
         if eos_token_id is None:
             raise RuntimeError(
                 "ZERO FALLBACK: eos_token_id missing from defaults.json.")
@@ -1417,7 +1419,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
-        eos_token_id = defaults.get("eos_token_id")
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
         if eos_token_id is None:
             raise RuntimeError(
                 "ZERO FALLBACK: eos_token_id missing from defaults.json.")
@@ -1762,6 +1764,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if tokenizer is None:
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
+        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
+        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
+            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
+            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=True,
+                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))
         from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
         _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
         return tokenize_around_span(tokenizer, prompt, span_token_id, content_type, template_kwargs=_tk)
@@ -1774,6 +1781,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if tokenizer is None:
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
+        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
+        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
+            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
+            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=False,
+                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))[0]
         messages = [{
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
@@ -1842,6 +1854,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"'{head_name}' holds no 2-D weight (held: {sorted(executor._weights or {})}); "
                 f"projecting with the token embedding instead would decode another model's logits.")
         if embed_weight is not None:
+            emb_shape = getattr(embed_weight, "shape", None)
+            if emb_shape is not None and len(emb_shape) == 2:
+                vocab_dim, hidden_dim = int(emb_shape[0]), int(emb_shape[1])
+                if int(last_hidden.shape[-1]) == vocab_dim and vocab_dim != hidden_dim:
+                    return last_hidden
             return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
         raise RuntimeError(
             "ZERO FALLBACK: no lm_head weight and no embed weight - "

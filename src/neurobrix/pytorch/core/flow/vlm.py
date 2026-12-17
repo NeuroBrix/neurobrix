@@ -49,6 +49,8 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
+from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
+from .vlm_fixed_square import run_fixed_square_vision
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 import logging
 _log = logging.getLogger(__name__)
@@ -152,6 +154,16 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     # ─── main ────────────────────────────────────────────────────────────
 
+    def _dispatch_alt_vlm_contract(self, vlm: Dict[str, Any], vision_name, lm_name):
+        _vis_exec = self.ctx.executors.get(vision_name) if vision_name else None
+        _vis_tensors = (getattr(_vis_exec, "_dag", None) or {}).get("tensors", {})
+        if "input::all_pixel_values" in _vis_tensors:
+            return self._execute_staged_splice(vlm), _vis_tensors
+        _lm_exec0 = self.ctx.executors.get(lm_name) if lm_name else None
+        if "input::image_pos_masks" in ((getattr(_lm_exec0, "_dag", None) or {}).get("tensors", {})):
+            return self._execute_mrope_masked_splice(vlm), _vis_tensors
+        return None, _vis_tensors
+
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
         vlm = flow.get("vlm", {})
@@ -172,33 +184,14 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # masked_scatter. The omni contract (vision graph fed
         # hidden_states + grid_thw) keeps the legacy path below
         # bit-for-bit - its graphs never declare all_pixel_values.
-        _vis_exec = self.ctx.executors.get(vision_name) if vision_name else None
-        _vis_tensors = (getattr(_vis_exec, "_dag", None) or {}).get(
-            "tensors", {})
-        if "input::all_pixel_values" in _vis_tensors:
-            return self._execute_staged_splice(vlm)
+        alt, _vis_tensors = self._dispatch_alt_vlm_contract(vlm, vision_name, lm_name)
+        if alt is not None:
+            return alt
 
-        # ── M-RoPE masked-splice contract detection (data-driven) ──
-        # A bailingmm-class LM graph declares TWO modality pairs as
-        # inputs - image_pos_masks/image_embeds AND
-        # audio_pos_masks/audio_embeds - plus rank-3 M-RoPE
-        # position_ids: both the placeholder splice (masked_scatter) and
-        # the per-modality MoE router gating live IN-GRAPH, and the flow
-        # only supplies the four tensors. Discriminator = the declared
-        # input NAME `image_pos_masks`, which is the contract itself:
-        # the deepstack omni graphs declare `visual_pos_masks` +
-        # `deepstack_visual_embeds.N`, the staged (MiniCPM) graphs
-        # declare `visual_pos_masks` + `vision_hidden_states` and are
-        # already routed above, and the GLM-class graphs declare neither.
-        _lm_exec0 = self.ctx.executors.get(lm_name) if lm_name else None
-        _lm_tensors0 = (getattr(_lm_exec0, "_dag", None) or {}).get(
-            "tensors", {})
-        if "input::image_pos_masks" in _lm_tensors0:
-            return self._execute_mrope_masked_splice(vlm)
-
+        _fs = is_fixed_square_vlm(vlm)
         image_token_id = vlm.get("image_token_id")
         merge = vlm.get("spatial_merge_size")
-        if not vision_name or not lm_name or image_token_id is None or not merge:
+        if not vision_name or not lm_name or image_token_id is None or (not merge and not _fs):
             raise RuntimeError(
                 "ZERO FALLBACK: topology.flow.vlm must declare vision_component, "
                 "lm_component, image_token_id and spatial_merge_size.")
@@ -276,6 +269,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         elif has_image and _le:
             _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
             modal_embeds, n_modal, (t, h, w) = run_longest_edge_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, resolved.get("global.image_sizes"), device, dtype, merge)
+            span_token_id, span_content_type = image_token_id, "image"
+        elif has_image and _fs:
+            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
+            modal_embeds, n_modal, (t, h, w) = run_fixed_square_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, device, dtype)
             span_token_id, span_content_type = image_token_id, "image"
         elif has_visual:
             # ── Step 2 (visual): vision encoder forward - the video path
@@ -437,7 +434,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id")
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
         if eos_token_id is None:
             raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
@@ -1425,7 +1422,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id")
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
         if eos_token_id is None:
             raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
@@ -1805,6 +1802,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         (start/end markers stay in the text halves when the template
         emits them outside the span)."""
         tokenizer = self._get_tokenizer()
+        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
+        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
+            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
+            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=True,
+                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))
         messages = [{
             "role": "user",
             "content": [
@@ -1846,6 +1848,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         text-only→speech form of the deepstack class. Same template
         machinery as _tokenize_around_span, text content only."""
         tokenizer = self._get_tokenizer()
+        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
+        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
+            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
+            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=False,
+                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))[0]
         messages = [{
             "role": "user",
             "content": [{"type": "text", "text": prompt}],
@@ -1927,6 +1934,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 f"'{head_name}' holds no 2-D weight (held: {sorted(executor._weights or {})}); "
                 f"projecting with the token embedding instead would decode another model's logits.")
         if embed_weight is not None:
+            emb_shape = getattr(embed_weight, "shape", None)
+            if emb_shape is not None and len(emb_shape) == 2:
+                vocab_dim, hidden_dim = int(emb_shape[0]), int(emb_shape[1])
+                if int(last_hidden.shape[-1]) == vocab_dim and vocab_dim != hidden_dim:
+                    return last_hidden
             if hasattr(embed_weight, "stream_logits"):
                 return embed_weight.stream_logits(last_hidden)
             return self._head_logits(last_hidden, embed_weight)

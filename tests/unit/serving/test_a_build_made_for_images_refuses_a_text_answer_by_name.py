@@ -34,3 +34,20 @@ def test_the_serving_door_reads_the_loaded_build():
     served._engine = SimpleNamespace(package=SimpleNamespace(topology=IMAGE_BUILD))
     assert "only --mode image" in served.refusal("text")
     assert served.refusal("image") is None
+
+
+def test_dual_image_and_vlm_build_serves_both_text_and_image():
+    dual = {
+        "flow": {
+            "type": "autoregressive_generation",
+            "generation": {"type": "autoregressive_image"},
+            "vlm": {
+                "vision_encoder": "vision_model",
+                "projector": "aligner",
+                "lm_component": "language_model",
+            },
+        }
+    }
+    assert build_refuses_mode(dual, "image") is None
+    assert build_refuses_mode(dual, "text") is None
+    assert build_refuses_mode(dual, "chat") is None
