@@ -128,8 +128,14 @@ def test_peak_excess_read_is_atomic_while_sampler_thread_runs():
 
     s = SampledDevicePeak(read_driver, period_s=0.0001, live_read=read_live).start()
     try:
-        for _ in range(500):
+        deadline = time.monotonic() + 0.5
+        reads = 0
+        while step[0] < 10 or reads < 500:
             # driver - live is always exactly 100 MB; a torn read would spike above 100 MB
             assert s.peak_excess == 100 * mb
+            reads += 1
+            if time.monotonic() > deadline:
+                break
+        assert step[0] >= 10, f"sampler thread did not advance (step={step[0]})"
     finally:
         s.stop()
