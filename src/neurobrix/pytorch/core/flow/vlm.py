@@ -219,18 +219,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
         has_image = pixel_values is not None
         has_video = pixel_values_videos is not None
-        if has_image and has_video:
-            raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request - provide "
-                "--input-image or --input-video, not both.")
-        if has_image and grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: image request missing the grid input "
-                f"({in_cfg.get('grid_variable')}).")
-        if has_video and video_grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: video request missing the grid input "
-                "(global.video_grid_thw).")
+        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw)
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class): a --mode audio
         # request on a build declaring the generative-speech contract
@@ -283,6 +272,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             modal_embeds = None
             span_token_id = None
             span_content_type = None
+        elif has_image and _le:
+            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
+            modal_embeds, n_modal, (t, h, w) = run_longest_edge_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, resolved.get("global.image_sizes"), device, dtype, merge)
+            span_token_id, span_content_type = image_token_id, "image"
         elif has_visual:
             # ── Step 2 (visual): vision encoder forward - the video path
             # rides the SAME tower with its own patch stream and grid
