@@ -281,3 +281,12 @@ def test_is_conditioning_image_recognizes_top_level_vlm_preprocessing(tmp_path):
     flow = SimpleNamespace(flow=janus_topo["flow"], vision_inputs=lambda c: {"pixel_values": (1, 3, 384, 384)})
     args = SimpleNamespace(max_tokens=64, mode=None, input_image="apple.png", prompt="hi", system=None)
     assert request_decode_bound(args, {"type": "autoregressive_image"}, flow, mode="text") == 64 + 576 + 2
+
+
+def test_request_decode_tokens_accepts_flow_bindings_object():
+    from neurobrix.cli.commands.run import _request_decode_tokens
+
+    fb = SimpleNamespace(flow={"type": "autoregressive_generation", "vlm": {"vision_component": "vision_model"}})
+    args = SimpleNamespace(max_tokens=64)
+    assert _request_decode_tokens(args, {"type": "autoregressive_image"}, fb, "text") == 64
+    assert _request_decode_tokens(args, {"type": "autoregressive_image"}, fb, "image") is None

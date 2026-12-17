@@ -562,7 +562,8 @@ def note_the_size(cached_defaults: dict, args) -> None:
 
 def _request_decode_tokens(args, cached_defaults, flow, mode):
     if (cached_defaults or {}).get("type") == "autoregressive_image":
-        if not ((flow or {}).get("vlm") and mode in ("text", "chat")):
+        _f = flow.flow if hasattr(flow, "flow") else flow
+        if not ((_f or {}).get("vlm") and mode in ("text", "chat")):
             return None
     return getattr(args, "max_tokens", None)
 
