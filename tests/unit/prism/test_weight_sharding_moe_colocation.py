@@ -94,3 +94,42 @@ def test_pytorch_colocate_moe_weight_shards(tmp_path):
     ]
     assert len({out_map[k] for k in qkeys}) == 1
     assert abs(sum(loads) - 681.0) < 1e-3
+
+
+def test_colocate_moe_weight_shards_reads_size_bytes_and_balances_48_blocks(tmp_path):
+    """#3560: real nbx-weights-index uses size_bytes; 48 split MoE blocks must stay balanced across 2 GPUs."""
+    from neurobrix.triton.prism.fgp_sequential import colocate_moe_weight_shards as tr_colocate
+
+    wdir = tmp_path / "components" / "model.language_model"
+    wdir.mkdir(parents=True)
+    tensors = {}
+    shard_map = {}
+    gate_up_bytes = 768 * 1024 * 1024
+    down_bytes = 384 * 1024 * 1024
+    for b in range(48):
+        s_gu = f"shard_{b // 2:03d}.safetensors"
+        s_dn = f"shard_{24 + b // 4:03d}.safetensors"
+        shard_map[s_gu] = "cuda:0" if b < 32 else "cuda:1"
+        shard_map[s_dn] = "cuda:1" if b < 32 else "cuda:0"
+        tensors[f"block.{b}.ffn.expert.ffn_gate_up"] = {"shard": s_gu, "size_bytes": gate_up_bytes}
+        tensors[f"block.{b}.ffn.expert.down"] = {"shard": s_dn, "size_bytes": down_bytes}
+    (wdir / "weights_index.json").write_text(json.dumps({"tensors": tensors}), encoding="utf-8")
+    ctr = SimpleNamespace(path=tmp_path)
+
+    init_0 = 32 * 768.0 + 16 * 384.0
+    init_1 = 16 * 768.0 + 32 * 384.0
+    group = [SimpleNamespace(device_string="cuda:0"), SimpleNamespace(device_string="cuda:1")]
+
+    funcs = [tr_colocate]
+    if importlib.util.find_spec("torch") is not None:
+        from neurobrix.pytorch.prism.fgp_sequential import colocate_moe_weight_shards as pt_colocate
+        funcs.append(pt_colocate)
+
+    for fn in funcs:
+        loads = [init_0, init_1]
+        out_map = fn(ctr, "model.language_model", shard_map, group, loads, 1.0)
+        for b in range(48):
+            assert out_map[f"block.{b}.ffn.expert.ffn_gate_up"] == out_map[f"block.{b}.ffn.expert.down"]
+        assert max(loads) <= 29000.0, f"Unbalanced loads after co-location: {loads}"
+        assert abs(loads[0] - loads[1]) <= 1152.0 + 1e-3, f"Load skew exceeds 1 MoE block: {loads}"
+        assert abs(sum(loads) - (init_0 + init_1)) < 1e-3

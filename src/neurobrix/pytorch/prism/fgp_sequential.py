@@ -143,7 +143,7 @@ def colocate_moe_weight_shards(
         dev = shard_to_dev.get(str(info.get("shard") or ""))
         gk = _moe_group_key(k) if dev is not None else None
         if gk is not None:
-            nbytes = float(info.get("bytes") or info.get("nbytes") or 0)
+            nbytes = float(info.get("size_bytes") or info.get("bytes") or info.get("nbytes") or 0)
             groups.setdefault(gk, []).append((k, dev, (nbytes / mib) * cost_mult))
 
     split_groups = {gk: items for gk, items in groups.items() if len({d for _, d, _ in items}) > 1}
@@ -157,8 +157,14 @@ def colocate_moe_weight_shards(
             if dev is not None:
                 key_map[k] = dev
 
-    for items in split_groups.values():
-        target_i = loads.index(min(loads))
+    for _, items in sorted(split_groups.items(), key=lambda kv: (-sum(mb for _, _, mb in kv[1]), kv[0])):
+        group_mb = sum(mb for _, _, mb in items)
+        on_dev: Dict[int, float] = {}
+        for _, d, mb in items:
+            di = dev_to_idx.get(d)
+            if di is not None:
+                on_dev[di] = on_dev.get(di, 0.0) + mb
+        target_i = min(range(len(group)), key=lambda i: loads[i] + group_mb - on_dev.get(i, 0.0))
         target_dev = group[target_i].device_string
         for k, old_dev, mb in items:
             if old_dev != target_dev:
