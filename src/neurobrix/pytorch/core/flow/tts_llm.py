@@ -154,18 +154,21 @@ class TTSLLMEngine(ComponentFlowHandler):
         start = time.perf_counter()
         self._ensure_weights_loaded(comp_name)
         ve_exec = self.ctx.executors[comp_name]
+        ve_inputs: Dict[str, torch.Tensor] = {}
         if isinstance(ref_audio, torch.Tensor):
             in_names = graph_input_names(ve_exec)
             in_key = in_names[0] if in_names else "mels"
-            resolved[f"{comp_name}.{in_key}"] = resolved[f"global.{in_key}"] = ref_audio
+            ve_inputs[in_key] = ref_audio
         else:
             dev = getattr(ve_exec, "device", self.ctx.primary_device)
             for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(ve_exec, "_dag", None), ve_dsp):
                 dt = getattr(torch, dt_str, torch.float32) if isinstance(dt_str, str) else torch.float32
-                t_in = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
-                resolved[f"{comp_name}.{k}"] = resolved[f"global.{k}"] = t_in
-        self._execute_component(comp_name, "forward", None)
-        speaker_emb = self._get_component_output(comp_name)
+                ve_inputs[k] = torch.from_numpy(arr_np).to(device=dev, dtype=dt)
+        raw_out = ve_exec.run(ve_inputs)
+        speaker_emb = (
+            next(iter(raw_out.values())) if isinstance(raw_out, dict)
+            else (raw_out[0] if isinstance(raw_out, (tuple, list)) else raw_out)
+        )
         if speaker_emb is not None and str(ve_dsp.get("type") or "").lower() == "ve_linear_mel" and speaker_emb.dim() >= 2:
             speaker_emb = speaker_emb.float().mean(dim=0, keepdim=True)
             speaker_emb = speaker_emb / speaker_emb.norm(dim=-1, keepdim=True).clamp_min(1e-12)
@@ -495,14 +498,15 @@ class TTSLLMEngine(ComponentFlowHandler):
             st_comp = reference_audio_encoder_slots(sp_cfg.get("components") or {}, self.ctx.executors)["speech_tokenizer"]
             self._ensure_weights_loaded(st_comp)
             st_exec = self.ctx.executors[st_comp]
+            st_inputs: Dict[str, torch.Tensor] = {}
             for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(st_exec, "_dag", None), st_dsp):
                 dt = getattr(torch, dt_str, torch.float32) if isinstance(dt_str, str) else torch.float32
-                t_in = torch.from_numpy(arr_np).to(device=device, dtype=dt)
-                resolved[f"{st_comp}.{k}"] = resolved[f"global.{k}"] = t_in
-            self._execute_component(st_comp, "forward", None)
-            toks = self._get_component_output(st_comp)
-            if isinstance(toks, (tuple, list)):
-                toks = toks[0]
+                st_inputs[k] = torch.from_numpy(arr_np).to(device=device, dtype=dt)
+            raw_toks = st_exec.run(st_inputs)
+            toks = (
+                next(iter(raw_toks.values())) if isinstance(raw_toks, dict)
+                else (raw_toks[0] if isinstance(raw_toks, (tuple, list)) else raw_toks)
+            )
             toks = toks.to(device=device, dtype=torch.long)
             if toks.dim() == 1:
                 toks = toks.unsqueeze(0)

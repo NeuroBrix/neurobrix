@@ -102,17 +102,20 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         self._ensure_weights_loaded(comp_name)
         ve_exec = self.ctx.executors[comp_name]
         ve_dsp = resolve_encoder_dsp(sp_cfg, "voice_encoder_dsp")
+        ve_inputs: Dict[str, Any] = {}
         if ref_audio is not None and _is_tensor(ref_audio):
             in_names = graph_input_names(ve_exec)
             in_key = in_names[0] if in_names else "mels"
-            resolved[f"{comp_name}.{in_key}"] = resolved[f"global.{in_key}"] = ref_audio
+            ve_inputs[in_key] = ref_audio
         else:
             for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(ve_exec, "_dag", None), ve_dsp):
                 dt = getattr(DType, dt_str, DType.float32)
-                t_in = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
-                resolved[f"{comp_name}.{k}"] = resolved[f"global.{k}"] = t_in
-        self._execute_component(comp_name, "forward", None)
-        speaker_emb = self._get_component_output(comp_name)
+                ve_inputs[k] = Tensor.from_numpy(arr_np, device=device_idx).to(dt)
+        raw_out = ve_exec.run(ve_inputs)
+        speaker_emb = (
+            next(iter(raw_out.values())) if isinstance(raw_out, dict)
+            else (raw_out[0] if isinstance(raw_out, (tuple, list)) else raw_out)
+        )
         if speaker_emb is not None and str(ve_dsp.get("type") or "").lower() == "ve_linear_mel":
             mean_np = l2_mean_partials_np(float32_host(speaker_emb))
             speaker_emb = Tensor.from_numpy(mean_np, device=device_idx)
@@ -462,14 +465,15 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             self._ensure_weights_loaded(st_comp)
             st_exec = self.ctx.executors[st_comp]
             dev = "cpu" if str(self.ctx.primary_device).lower() == "cpu" else parse_device_idx(self.ctx.primary_device)
+            st_inputs: Dict[str, Any] = {}
             for k, arr_np, dt_str in extract_graph_audio_inputs(ref_path, getattr(st_exec, "_dag", None), st_dsp):
                 dt = getattr(DType, dt_str, DType.float32)
-                t_in = Tensor.from_numpy(arr_np, device=dev).to(dt)
-                resolved[f"{st_comp}.{k}"] = resolved[f"global.{k}"] = t_in
-            self._execute_component(st_comp, "forward", None)
-            toks = self._get_component_output(st_comp)
-            if isinstance(toks, (tuple, list)):
-                toks = toks[0]
+                st_inputs[k] = Tensor.from_numpy(arr_np, device=dev).to(dt)
+            raw_toks = st_exec.run(st_inputs)
+            toks = (
+                next(iter(raw_toks.values())) if isinstance(raw_toks, dict)
+                else (raw_toks[0] if isinstance(raw_toks, (tuple, list)) else raw_toks)
+            )
             arr = np.asarray(toks.numpy(), dtype=np.int64)
             if arr.ndim == 1:
                 arr = arr[None, :]
