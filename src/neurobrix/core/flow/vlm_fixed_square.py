@@ -33,9 +33,15 @@ def _encode_no_special(tokenizer: Any, text: str) -> List[int]:
     if not text:
         return []
     try:
-        return list(tokenizer.encode(text, add_special_tokens=False))
+        ids = tokenizer.encode(text, padding=False, add_special_tokens=False)
     except TypeError:
-        return list(tokenizer.encode(text))
+        try:
+            ids = tokenizer.encode(text, add_special_tokens=False)
+        except TypeError:
+            ids = tokenizer.encode(text)
+    if hasattr(ids, "input_ids"):
+        ids = ids.input_ids
+    return [int(i) for i in (ids[0] if ids and isinstance(ids[0], (list, tuple)) else ids)]
 
 
 def _msg_text(msg: Mapping[str, Any]) -> str:

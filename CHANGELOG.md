@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- `core/flow/vlm_fixed_square._encode_no_special` passes `padding=False` to `tokenizer.encode` (unwrapping `.input_ids`/nested lists), preventing embedded tokenizers from padding each half of a fixed-square VLM prompt to `model_max_length` (16384 -> 33347 positions) (#3537).
 - Prism `_place_component_fgp` and `_build_plan` in both `pytorch/` and `triton/` apply compute-dtype scaling (`QP.blocks_at_held_width` + `_dtype_scale`), single `packing_overhead = 1/fgp_target`, balanced sequential `pipeline_parallel` block fill, and `fgp:<devices>` -> `pipeline_parallel` under `lazy_sequential` (#3533).
 - `VLMEngine.execute` and `TritonVLMEngine.execute` guard M-RoPE `h // merge` segment math on `merge is not None`, preventing `TypeError` on 1-D RoPE fixed-square VLMs (e.g. `Janus-Pro-7B --mode text --input-image`) that declare no `spatial_merge_size` (#3535).
 - `_request_decode_tokens` unwraps `FlowBindings.flow` before checking `flow.vlm`, fixing `AttributeError` on dual-mode `autoregressive_image` + `flow.vlm` `--mode text` CLI runs (#3530).
