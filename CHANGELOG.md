@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- `InputSynthesizer._symbolic_dims` reads `dag.tensors['input::<name>'].symbolic_shape` (and `input_name` matches in `input_tensor_ids`) directly instead of failing when `topology.components.<comp>.shapes` differs from the bipoint trace concrete shape, preventing false truncation of symbolic inputs such as `thinker.model.visual_pos_masks` on `Qwen3-Omni-30B-A3B-Instruct` (#3541).
 - `core/flow/vlm_fixed_square._encode_no_special` passes `padding=False` to `tokenizer.encode` (unwrapping `.input_ids`/nested lists), preventing embedded tokenizers from padding each half of a fixed-square VLM prompt to `model_max_length` (16384 -> 33347 positions) (#3537).
 - Prism `_place_component_fgp` and `_build_plan` in both `pytorch/` and `triton/` apply compute-dtype scaling (`QP.blocks_at_held_width` + `_dtype_scale`), single `packing_overhead = 1/fgp_target`, balanced sequential `pipeline_parallel` block fill, and `fgp:<devices>` -> `pipeline_parallel` under `lazy_sequential` (#3533).
 - `VLMEngine.execute` and `TritonVLMEngine.execute` guard M-RoPE `h // merge` segment math on `merge is not None`, preventing `TypeError` on 1-D RoPE fixed-square VLMs (e.g. `Janus-Pro-7B --mode text --input-image`) that declare no `spatial_merge_size` (#3535).
