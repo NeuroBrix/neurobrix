@@ -34,3 +34,8 @@ def fp16_need_fp32_always_ops() -> FrozenSet[str]:
 def fp16_need_fp32_ops() -> FrozenSet[str]:
     """Full set of AMP_FP16_OPS that require fp32 output protection on fp16-only hardware."""
     return fp16_gemm_ops() | fp16_need_fp32_always_ops()
+
+
+def fp16_conv_wider_graph_ops() -> FrozenSet[str]:
+    """Convolution contractions that store fp32 on fp16-only hardware when a wider-dtype graph runs without calibration."""
+    return frozenset(_load_autocast_doc()["fp16_conv_wider_graph_fp32_out"])

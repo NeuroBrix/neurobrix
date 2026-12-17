@@ -127,10 +127,10 @@ def _block(graph="float32"):
 
 
 def test_an_uncontracted_rms_norm_keeps_fp32_and_the_residual_follows():
-    """Triton, C=fp16, no record: rms_norm (AMP_FP32) keeps fp32 (triton/dtype.py:476-483,
-    642-659); the permute keeps it; the residual add takes the wider operand
-    (wrappers.py:567-574); the next conv resets to C; the second add is fp32 again."""
-    w = _w(_block())
+    """Triton, C=fp16 on a native fp16 graph, no record: rms_norm (AMP_FP32) keeps fp32
+    (triton/dtype.py:476-483, 642-659); the permute keeps it; the residual add takes the
+    wider operand (wrappers.py:567-574); the next conv resets to C; the second add is fp32 again."""
+    w = _w(_block("float16"))
     assert w["input::z"] == "float16"                       # a component input enters at C
     assert [w[t] for t in ("c0", "p0", "r0", "p1", "a0", "c1", "a1")] == [
         "float16", "float16", "float32", "float32", "float32", "float16", "float32"]
@@ -158,10 +158,10 @@ def test_triton_sequential_rms_norm_is_reached_by_the_flag_only():
 
 
 def test_a_conv_resets_to_c():
-    w = _w(_block())
+    w = _w(_block("float16"))
     assert w["a0"] == "float32" and w["c1"] == "float16"
     assert _w(_block(), c="bfloat16")["c1"] == "bfloat16"
-    assert _w(_block(), "compiled")["c1"] == "float16"
+    assert _w(_block("float16"), "compiled")["c1"] == "float16"
 
 
 def test_an_island_is_fp32_whatever_its_class():
@@ -183,7 +183,7 @@ def _fused():
 def test_a_fused_conv_writes_at_its_pre_input_s_width():
     """`tiled_upsample_conv2d` allocates at pre_input.dtype
     (kernels/ops/fused_upsample_conv.py:804-807); the torch variant at weight.dtype (:299-303)."""
-    g = _fused()
+    g = _graph(_fused(), "float16")
     assert _w(g)["r"] == "float32" and _w(g)["up"] == "float32"
     assert _w(g)["cv"] == "float32"                          # plan unknown: the wider
     fused = TilingView(fusion_convs={"conv::0": "upsample::0"}, tiled_ops=frozenset())
@@ -262,7 +262,7 @@ def test_triton_and_compiled_differ_where_their_tables_differ():
     """custom::rms_norm: Triton AMP_FP32 -> fp32; ATen `rms_norm_fp32` -> the weight's dtype
     (pytorch/core/dtype/engine.py:26-50). upsample_nearest: Triton dtype passthrough (self-managed);
     ATen AMP_FP32 -> fp32."""
-    g = _block()
+    g = _block("float16")
     assert _w(g, "triton")["r0"] == "float32"
     assert _w(g, "compiled")["r0"] == "float16"
     T = {"input::x": _t([1, 8, 2, 2], is_input=True), "up": _t([1, 8, 4, 4])}
@@ -342,7 +342,7 @@ def test_an_in_place_add_into_a_narrower_buffer_is_a_new_buffer():
          _op("exp::0", "aten::exp", ["input::x"], ["e"]),
          _op("add::0", "aten::add", ["c", "e"], ["a"]),
          _op("neg::0", "aten::neg", ["a"], ["n"])]
-    g = _dag(T, O, ["input::x"], ["n"])
+    g = _dag(T, O, ["input::x"], ["n"], graph="float16")
     w = runtime_widths(g, "float16", "triton", attention_operands="narrowest", has_native_bf16=False, stores_fp64=False, contract=NONE)
     assert (w["c"], w["e"], w["a"]) == (2, 4, 4)
     p = ActivationProfiler(g)
@@ -748,3 +748,17 @@ def test_a_gemm_under_native_bf16_stores_a_decode_row_fp32():
         T = {"input::x": _t([rows, 64], dtype="float32", is_input=True), "param::w": _t([64, 32]), "y": _t([rows, 32])}
         dag = _dag(T, [_op("mm::0", "aten::mm", ["input::x", "param::w"], ["y"])], ["input::x"], ["y"])
         assert _w(dag, c="bfloat16", bf16=True)["y"] == want, rows
+
+
+def test_wider_graph_conv_widens_to_fp32_on_fp16_conservative_path():
+    """A float32 or bfloat16 graph coerced to float16 without calibration widens convolution
+    outputs to float32 in both engines to prevent fp16 store overflow (> 65504), and narrows
+    back to float16 once a precision contract proves activations fit."""
+    from neurobrix.triton.prism.runtime_widths import PrecisionContract
+    safe = PrecisionContract(True, frozenset(), frozenset(), "test: calibrated")
+    for graph in ("float32", "bfloat16"):
+        g = _block(graph)
+        for engine in ("triton", "compiled"):
+            assert _w(g, engine=engine, c="float16", contract=NONE)["c0"] == "float32"
+            assert _w(g, engine=engine, c="float16", contract=safe)["c0"] == "float16"
+            assert _w(g, engine=engine, c="bfloat16", bf16=True, contract=NONE)["c0"] == "bfloat16"

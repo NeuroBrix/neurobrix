@@ -734,6 +734,8 @@ class _AtenRules(_Rules):
                     if contract and (name in ATEN_FP16_GEMM_OPS or uid in self.contract.narrow_op_uids):
                         return to(c)
                     return fp32_gemm() if name in ATEN_FP16_GEMM_OPS else fp32()
+                if c == "float16" and not contract and self.graph_dtype and self.graph_dtype != "float16" and name in _CONV:
+                    return fp32()
                 return to(c)
             if name in ATEN_AMP_PROMOTE_OPS:
                 widest = self.widest([(t, d, False) for t, d in fl])
@@ -808,6 +810,8 @@ class _AtenRules(_Rules):
                         return c
                     if contract and uid in self.contract.narrow_op_uids:
                         return c                                            # div, narrowed
+                    return "float32"
+                if c == "float16" and not contract and self.graph_dtype and self.graph_dtype != "float16" and name in _CONV:
                     return "float32"
                 return c
             if name in ATEN_AMP_PROMOTE_OPS:                                # :792-793

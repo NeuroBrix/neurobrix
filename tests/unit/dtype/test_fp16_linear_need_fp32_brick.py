@@ -64,3 +64,26 @@ def test_pytorch_dtype_engine_reads_brick_and_holds_fp32_on_linear_and_matmul():
     fn_mm_fp16 = eng_safe_true.compile_op("aten::matmul", torch.matmul, {})
     assert fn_lin_fp16(x, w).dtype == torch.float16
     assert fn_mm_fp16(x, w.t()).dtype == torch.float16
+
+
+def test_pytorch_dtype_engine_holds_fp32_on_wider_graph_convolution_conservative_path():
+    from neurobrix.core.dtype.op_classes import fp16_conv_wider_graph_ops
+    assert "convolution" in fp16_conv_wider_graph_ops()
+    assert "conv2d" in fp16_conv_wider_graph_ops()
+
+    x = torch.randn(1, 4, 8, 8, dtype=torch.float16)
+    w = torch.randn(4, 4, 3, 3, dtype=torch.float16)
+
+    # Wider graph (fp32 or bf16) on fp16 conservative path -> fp32
+    eng_fp32 = DtypeEngine(torch.float16, graph_dtype=torch.float32, activations_fp16_safe=False)
+    assert eng_fp32.compile_op("aten::conv2d", torch.nn.functional.conv2d, {})(x, w).dtype == torch.float32
+    eng_bf16 = DtypeEngine(torch.float16, graph_dtype=torch.bfloat16, activations_fp16_safe=False)
+    assert eng_bf16.compile_op("aten::conv2d", torch.nn.functional.conv2d, {})(x, w).dtype == torch.float32
+
+    # Native fp16 graph stays fp16 (VRAM-preserving)
+    eng_native = DtypeEngine(torch.float16, graph_dtype=torch.float16, activations_fp16_safe=False)
+    assert eng_native.compile_op("aten::conv2d", torch.nn.functional.conv2d, {})(x, w).dtype == torch.float16
+
+    # Calibrated fp32 graph narrows back to fp16
+    eng_cal = DtypeEngine(torch.float16, graph_dtype=torch.float32, activations_fp16_safe=True)
+    assert eng_cal.compile_op("aten::conv2d", torch.nn.functional.conv2d, {})(x, w).dtype == torch.float16

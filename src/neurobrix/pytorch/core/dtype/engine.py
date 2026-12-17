@@ -22,6 +22,7 @@ import torch
 from neurobrix.core.dtype.built_island import is_built_fp32_island
 from neurobrix.core.dtype.op_classes import (
     fp16_gemm_ops as _fp16_gemm_ops,
+    fp16_conv_wider_graph_ops as _fp16_conv_wider_graph_ops,
     fp16_need_fp32_ops as _fp16_need_fp32_ops,
 )
 from typing import Callable, Optional, Dict, Any, FrozenSet
@@ -416,6 +417,7 @@ AMP_FP16_OPS: FrozenSet[str] = _OP_CLASSES["lower"]   # config/autocast_op_class
 # On bf16 hardware, these stay in bf16 (bf16 exponent = fp32 exponent → no overflow).
 # NOT a separate concept - this is a conditional refinement of AMP_FP16_OPS.
 _FP16_NEED_FP32: FrozenSet[str] = _fp16_need_fp32_ops()
+_FP16_CONV_WIDER_GRAPH_OPS: FrozenSet[str] = _fp16_conv_wider_graph_ops()
 
 # The matmul/linear members of _FP16_NEED_FP32. Their fp32 upcast is lifted per
 # component when the vendor's precision contract says the activations fit
@@ -585,6 +587,15 @@ class DtypeEngine:
     # PUBLIC API
     # ========================================================================
 
+    def _conv_needs_fp32(self, op_name: str) -> bool:
+        return (
+            self.compute_dtype == torch.float16
+            and not self.activations_fp16_safe
+            and self.graph_dtype is not None
+            and self.graph_dtype != torch.float16
+            and op_name in _FP16_CONV_WIDER_GRAPH_OPS
+        )
+
     def set_precision_contract(self, activations_fp16_safe: bool,
                                fp32_op_uids=None, narrow_op_uids=None) -> None:
         """Install the component's precision contract (the calibration
@@ -731,7 +742,7 @@ class DtypeEngine:
                     return self._make_fp32_wrapper(func)
                 # fp16 hardware: certain FP16 ops need fp32 for numerical safety.
                 # bf16 hardware: all FP16 ops run clean (bf16 range = fp32 range).
-                if self.compute_dtype == torch.float16 and op_name in _FP16_NEED_FP32:
+                if self.compute_dtype == torch.float16 and (op_name in _FP16_NEED_FP32 or self._conv_needs_fp32(op_name)):
                     # Declared-safe component: PyTorch AMP's own rule for the
                     # matmuls (fp16 in, fp32 accumulate, fp16 out); `div`
                     # keeps its fp32 compute and stores fp16.
@@ -1235,7 +1246,7 @@ class DtypeEngine:
             pinned = ((op_uid is not None and op_uid in self.fp32_op_uids)
                       or is_built_fp32_island(op_record, _dtype_name(self.graph_dtype)))   # compile_op's rule
             gemm_ok = (op_name in _FP16_GEMM_OPS and contract and not pinned)
-            if pinned or (self.compute_dtype == torch.float16
+            if pinned or self._conv_needs_fp32(op_name) or (self.compute_dtype == torch.float16
                           and op_name in _FP16_NEED_FP32 and not gemm_ok):
                 return [
                     a.float().contiguous()

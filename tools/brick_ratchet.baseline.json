@@ -999,7 +999,7 @@
     5
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.run": [
-    72,
+    66,
     3
    ],
    "src/neurobrix/triton/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
@@ -1030,7 +1030,7 @@
    "src/neurobrix/pytorch/prism/solver.py": 5512,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
    "src/neurobrix/triton/prism/solver.py": 6046,
-   "src/neurobrix/triton/sequence.py": 1904
+   "src/neurobrix/triton/sequence.py": 1898
   },
   "mute": [
    "src/neurobrix/core/runtime/loader.py",

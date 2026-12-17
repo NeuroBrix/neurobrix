@@ -833,3 +833,18 @@ class TritonDtypeEngine:
         return promoted_op
 
 
+
+
+def push_compute_context(compute_dtype, activations_fp16_safe: bool, graph_dtype_name_str=None):
+    """Bind compute_dtype, activations_fp16_safe, and graph_dtype on nbxtensor and return previous tuple."""
+    from nbxtensor.dtype import compute, set_compute
+    prev = compute()
+    gd = parse_dtype(graph_dtype_name_str) if graph_dtype_name_str else None
+    set_compute(dtype=compute_dtype, activations_fp16_safe=bool(activations_fp16_safe), graph_dtype=gd)
+    return (prev.dtype, prev.activations_fp16_safe, prev.graph_dtype)
+
+
+def pop_compute_context(prev) -> None:
+    """Restore the (dtype, activations_fp16_safe, graph_dtype) tuple saved by push_compute_context."""
+    from nbxtensor.dtype import set_compute
+    set_compute(dtype=prev[0], activations_fp16_safe=bool(prev[1]), graph_dtype=prev[2])
