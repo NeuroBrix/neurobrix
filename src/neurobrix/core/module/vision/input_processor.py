@@ -37,7 +37,11 @@ class ImageInputProcessor:
     """Routes to the correct image preprocessor based on declared type."""
 
     SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "native_patch_grid",
-                 "native_patch_grid_video", "minicpm_adaptive_slice")
+                 "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid")
+    DICT_DSP = {
+        "minicpm_adaptive_slice": image_dsp.minicpm_adaptive_slice_np,
+        "longest_edge_patch_grid": image_dsp.longest_edge_patch_grid_np,
+    }
 
     @staticmethod
     def process(
@@ -71,18 +75,12 @@ class ImageInputProcessor:
         if not Path(image_path).exists():
             raise FileNotFoundError(f"Image file not found: {image_path}")
 
-        if preprocessing_type == "minicpm_adaptive_slice":
+        if preprocessing_type in ImageInputProcessor.DICT_DSP:
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
-                    "ZERO FALLBACK: minicpm_adaptive_slice requires the "
-                    "model's preprocessing config (dict) - the "
-                    "topology.flow.vlm.preprocessing block."
+                    f"ZERO FALLBACK: {preprocessing_type} requires topology.flow.vlm.preprocessing dict."
                 )
-            out = image_dsp.minicpm_adaptive_slice_np(
-                str(image_path), preprocessor_config)
-            # Keys mirror the built vpm graph's input:: names; dtypes are
-            # the graph contract (float32 / bool / int32 - tgt_sizes values
-            # feed in-graph position arithmetic and must stay exact ints).
+            out = ImageInputProcessor.DICT_DSP[preprocessing_type](str(image_path), preprocessor_config)
             return {k: np.ascontiguousarray(v) for k, v in out.items()}
 
         if preprocessing_type == "native_patch_grid":
@@ -302,11 +300,13 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
 
     inputs: dict = {}
     vlm_blk = (topology.get("flow", {}) or {}).get("vlm") or {}
-    vlm_input = vlm_blk.get("input", {})
-    if vlm_input.get("preprocessing"):
-        vis = ImageInputProcessor.process(
-            vlm_input["preprocessing"], image_path,
-            preprocessor_config=(vlm_blk.get("preprocessing") or {}))
+    vlm_input, vlm_prep = vlm_blk.get("input", {}), vlm_blk.get("preprocessing") or {}
+    prep_type = (vlm_prep.get("type") if isinstance(vlm_prep, dict) else None) or vlm_input.get("preprocessing")
+    if prep_type:
+        prep_cfg = dict(vlm_prep) if isinstance(vlm_prep, dict) else {}
+        if prep_type == "longest_edge_patch_grid" and "merge_size" not in prep_cfg and vlm_blk.get("spatial_merge_size"):
+            prep_cfg["merge_size"] = vlm_blk["spatial_merge_size"]
+        vis = ImageInputProcessor.process(prep_type, image_path, preprocessor_config=prep_cfg)
         if isinstance(vis, dict):
             for k, v in vis.items():
                 inputs[f"global.{k}"] = v

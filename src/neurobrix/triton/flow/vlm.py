@@ -54,6 +54,7 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -274,18 +275,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: vlm flow requires a text prompt.")
         has_image = pixel_values is not None
         has_video = pixel_values_videos is not None
-        if has_image and has_video:
-            raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request - provide "
-                "--input-image or --input-video, not both.")
-        if has_image and grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: image request missing the grid input "
-                f"({in_cfg.get('grid_variable')}).")
-        if has_video and video_grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: video request missing the grid input "
-                "(global.video_grid_thw).")
+        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw)
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class) - R30 mirror of
         # pytorch/core/flow/vlm.py: a --mode audio request on a build declaring
@@ -331,6 +321,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             modal_embeds = None
             span_token_id = None
             span_content_type = None
+        elif has_image and _le:
+            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
+            modal_embeds, n_modal, (t, h, wgrid) = run_longest_edge_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, resolved.get("global.image_sizes"), dtype, merge, _read_small_ints)
+            span_token_id, span_content_type = image_token_id, "image"
         elif has_visual:
             # ── Step 2 (visual): vision encoder forward - the video path
             # rides the SAME tower with its own patch stream and grid

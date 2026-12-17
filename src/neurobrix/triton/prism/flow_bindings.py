@@ -280,6 +280,19 @@ class FlowBindings:
                                  f"image - no {missing} for the staged vision tower '{comp}'")
             return {n: np.asarray(ins[f"global.{n}"].cpu().numpy() if hasattr(ins[f"global.{n}"], "cpu")
                                   else ins[f"global.{n}"]) for n in names}
+        prep = v.get("preprocessing") or {}
+        if (isinstance(prep, dict) and prep.get("type") == "longest_edge_patch_grid") or (
+            in_cfg.get("preprocessing") == "longest_edge_patch_grid"
+        ):
+            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
+            sizes = ins.get("global.image_sizes")
+            patch = prep.get("patch_size") if isinstance(prep, dict) else None
+            if pix is None or sizes is None or not isinstance(patch, int) or patch <= 0:
+                raise ValueError(f"ZERO FALLBACK: longest_edge_patch_grid requires pixel_values, image_sizes and "
+                                 f"positive patch_size for vision tower '{comp}' (got {sorted(ins)}, patch_size={patch!r})")
+            sz = np.asarray(sizes.cpu().numpy() if hasattr(sizes, "cpu") else sizes).reshape(-1, 2)
+            grid = np.array([[1, int(r[0]) // patch, int(r[1]) // patch] for r in sz], dtype=np.int64)
+            return {"pixel_values": tuple(int(d) for d in pix.shape), "grid_thw": grid}
         pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
         grid = ins.get(in_cfg.get("grid_variable", "global.image_grid_thw"))
         if pix is None or grid is None:

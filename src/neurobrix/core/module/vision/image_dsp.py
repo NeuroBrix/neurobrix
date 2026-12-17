@@ -682,3 +682,61 @@ def v2v_vae_condition_np(
     arrs = [sampled[i] for i in indices]
     clip = np.stack(arrs, axis=0).transpose(3, 0, 1, 2)[None, ...]
     return np.ascontiguousarray(clip, dtype=np.float32)
+
+
+_PIL_RESAMPLE_CODES = {0: "NEAREST", 1: "LANCZOS", 2: "BILINEAR", 3: "BICUBIC"}
+
+
+def _parse_longest_edge_cfg(preprocessing: dict) -> tuple:
+    if not isinstance(preprocessing, dict):
+        raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid requires a preprocessing dict.")
+    size_cfg = preprocessing.get("size")
+    longest_edge = size_cfg.get("longest_edge") if isinstance(size_cfg, dict) else preprocessing.get("longest_edge")
+    if longest_edge is None or int(longest_edge) <= 0:
+        raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid requires preprocessing.size.longest_edge > 0.")
+    patch_size = preprocessing.get("patch_size")
+    if patch_size is None or int(patch_size) <= 0:
+        raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid requires preprocessing.patch_size > 0.")
+    merge_size = int(preprocessing.get("merge_size") or preprocessing.get("spatial_merge_size") or 1)
+    if merge_size <= 0:
+        raise RuntimeError(f"ZERO FALLBACK: invalid merge_size={merge_size!r} in longest_edge_patch_grid.")
+    do_rescale = bool(preprocessing.get("do_rescale", True))
+    rescale_factor = preprocessing.get("rescale_factor")
+    if do_rescale and rescale_factor is None:
+        raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid with do_rescale=True requires rescale_factor.")
+    do_normalize = bool(preprocessing.get("do_normalize", True))
+    mean, std = preprocessing.get("image_mean"), preprocessing.get("image_std")
+    if do_normalize and (not isinstance(mean, (list, tuple)) or len(mean) != 3
+                         or not isinstance(std, (list, tuple)) or len(std) != 3):
+        raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid requires 3-element image_mean and image_std.")
+    return (int(longest_edge), int(patch_size), merge_size, do_rescale,
+            float(rescale_factor) if rescale_factor is not None else 1.0,
+            do_normalize, mean, std, preprocessing.get("resample", 3))
+
+
+def longest_edge_patch_grid_np(image_path: str, preprocessing: dict) -> dict:
+    """Variable-aspect 2-D NCHW patch-grid DSP returning pixel_values [1,3,H,W] + image_sizes [[H,W]]."""
+    import math
+    from PIL import Image
+
+    longest_edge, patch_size, merge_size, do_rescale, rf, do_norm, mean, std, rcode = _parse_longest_edge_cfg(preprocessing)
+    im = _load_rgb(image_path)
+    orig_w, orig_h = im.size
+    ratio = max(orig_h / float(longest_edge), orig_w / float(longest_edge))
+    new_h, new_w = (math.ceil(orig_h / ratio), math.ceil(orig_w / ratio)) if ratio > 1.0 else (orig_h, orig_w)
+    unit = patch_size * merge_size
+    max_u = max(1, longest_edge // unit)
+    th = min(max_u, max(1, math.ceil(new_h / float(unit)))) * unit
+    tw = min(max_u, max(1, math.ceil(new_w / float(unit)))) * unit
+    filt = _PIL_RESAMPLE_CODES.get(int(rcode), "BICUBIC") if isinstance(rcode, (int, float)) else "BICUBIC"
+    if (orig_w, orig_h) != (tw, th):
+        im = im.resize((tw, th), resample=getattr(Image.Resampling, filt, Image.Resampling.BICUBIC))
+    arr = np.asarray(im, dtype=np.float32)
+    if do_rescale:
+        arr = arr * rf
+    if do_norm:
+        arr = (arr - np.asarray(mean, dtype=np.float32).reshape(1, 1, 3)) / np.asarray(std, dtype=np.float32).reshape(1, 1, 3)
+    return {
+        "pixel_values": np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...], dtype=np.float32),
+        "image_sizes": np.ascontiguousarray(np.array([[th, tw]], dtype=np.int64)),
+    }
