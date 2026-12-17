@@ -15,9 +15,8 @@ _log = logging.getLogger(__name__)
 
 def is_longest_edge_vlm(vlm: Dict[str, Any]) -> bool:
     prep = vlm.get("preprocessing") or {}
-    return (isinstance(prep, dict) and prep.get("type") == "longest_edge_patch_grid") or (
-        (vlm.get("input") or {}).get("preprocessing") == "longest_edge_patch_grid"
-    )
+    ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else (vlm.get("input") or {}).get("preprocessing")
+    return ptype == "longest_edge_patch_grid"
 
 
 def validate_visual_inputs(vlm: Dict[str, Any], resolved: Dict[str, Any],

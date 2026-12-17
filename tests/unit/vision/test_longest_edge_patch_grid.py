@@ -79,3 +79,61 @@ def test_input_processor_and_prepare_image_inputs_propagate_spatial_merge_size(t
     assert (h, w) == (224, 224)  # ceil(200/28)*28 = 224
     assert res["global.pixel_values"].shape == (1, 3, 224, 224)
     assert "longest_edge_patch_grid" in ImageInputProcessor.SUPPORTED
+
+
+_CFG = {
+    "type": "longest_edge_patch_grid",
+    "size": {"longest_edge": 1540},
+    "patch_size": 14,
+    "merge_size": 2,
+    "do_rescale": True,
+    "rescale_factor": 1.0 / 255.0,
+    "do_normalize": True,
+    "image_mean": [0.5, 0.5, 0.5],
+    "image_std": [0.5, 0.5, 0.5],
+    "resample": 3,
+}
+
+
+def _make_img(path, w: int, h: int) -> None:
+    from PIL import Image
+    Image.new("RGB", (w, h), (120, 80, 40)).save(path)
+
+
+def test_explicit_zero_merge_size_refused(tmp_path):
+    img = tmp_path / "sq.png"
+    _make_img(img, 56, 56)
+    cfg = {**_CFG, "merge_size": 0}
+    with pytest.raises(RuntimeError, match="merge_size"):
+        longest_edge_patch_grid_np(str(img), cfg)
+
+
+def test_longest_edge_smaller_than_alignment_unit_refused(tmp_path):
+    img = tmp_path / "tiny.png"
+    _make_img(img, 27, 27)
+    cfg = {**_CFG, "size": {"longest_edge": 27}}
+    with pytest.raises(RuntimeError, match="smaller than patch_size"):
+        longest_edge_patch_grid_np(str(img), cfg)
+
+
+def test_resample_box_supported_and_invalid_refused(tmp_path):
+    img = tmp_path / "r.png"
+    _make_img(img, 60, 60)
+    out = longest_edge_patch_grid_np(str(img), {**_CFG, "resample": 4})
+    assert out["pixel_values"].shape == (1, 3, 84, 84)
+    with pytest.raises(RuntimeError, match="unsupported resample"):
+        longest_edge_patch_grid_np(str(img), {**_CFG, "resample": 999})
+
+
+def test_non_finite_pixels_refused(tmp_path):
+    img = tmp_path / "nf.png"
+    _make_img(img, 56, 56)
+    cfg = {**_CFG, "image_std": [0.0, 1.0, 1.0]}
+    with pytest.raises(RuntimeError, match="non-finite"):
+        longest_edge_patch_grid_np(str(img), cfg)
+
+
+def test_is_longest_edge_vlm_precedence():
+    from neurobrix.triton.flow.vlm_longest_edge import is_longest_edge_vlm
+    assert not is_longest_edge_vlm({"preprocessing": {"type": "qwen2_vl"}, "input": {"preprocessing": "longest_edge_patch_grid"}})
+    assert is_longest_edge_vlm({"preprocessing": {"type": "longest_edge_patch_grid"}, "input": {"preprocessing": "other"}})

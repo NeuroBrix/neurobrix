@@ -684,7 +684,7 @@ def v2v_vae_condition_np(
     return np.ascontiguousarray(clip, dtype=np.float32)
 
 
-_PIL_RESAMPLE_CODES = {0: "NEAREST", 1: "LANCZOS", 2: "BILINEAR", 3: "BICUBIC"}
+_PIL_RESAMPLE_CODES = {0: "NEAREST", 1: "LANCZOS", 2: "BILINEAR", 3: "BICUBIC", 4: "BOX"}
 
 
 def _parse_longest_edge_cfg(preprocessing: dict) -> tuple:
@@ -697,9 +697,14 @@ def _parse_longest_edge_cfg(preprocessing: dict) -> tuple:
     patch_size = preprocessing.get("patch_size")
     if patch_size is None or int(patch_size) <= 0:
         raise RuntimeError("ZERO FALLBACK: longest_edge_patch_grid requires preprocessing.patch_size > 0.")
-    merge_size = int(preprocessing.get("merge_size") or preprocessing.get("spatial_merge_size") or 1)
-    if merge_size <= 0:
-        raise RuntimeError(f"ZERO FALLBACK: invalid merge_size={merge_size!r} in longest_edge_patch_grid.")
+    raw_merge = preprocessing["merge_size"] if "merge_size" in preprocessing else preprocessing.get("spatial_merge_size", 1)
+    if raw_merge is None or isinstance(raw_merge, bool) or int(raw_merge) <= 0:
+        raise RuntimeError(f"ZERO FALLBACK: invalid merge_size={raw_merge!r} in longest_edge_patch_grid.")
+    merge_size = int(raw_merge)
+    if int(longest_edge) < int(patch_size) * merge_size:
+        raise RuntimeError(
+            f"ZERO FALLBACK: longest_edge={longest_edge} is smaller than patch_size*merge_size={int(patch_size) * merge_size}."
+        )
     do_rescale = bool(preprocessing.get("do_rescale", True))
     rescale_factor = preprocessing.get("rescale_factor")
     if do_rescale and rescale_factor is None:
@@ -725,17 +730,24 @@ def longest_edge_patch_grid_np(image_path: str, preprocessing: dict) -> dict:
     ratio = max(orig_h / float(longest_edge), orig_w / float(longest_edge))
     new_h, new_w = (math.ceil(orig_h / ratio), math.ceil(orig_w / ratio)) if ratio > 1.0 else (orig_h, orig_w)
     unit = patch_size * merge_size
-    max_u = max(1, longest_edge // unit)
+    max_u = longest_edge // unit
     th = min(max_u, max(1, math.ceil(new_h / float(unit)))) * unit
     tw = min(max_u, max(1, math.ceil(new_w / float(unit)))) * unit
-    filt = _PIL_RESAMPLE_CODES.get(int(rcode), "BICUBIC") if isinstance(rcode, (int, float)) else "BICUBIC"
+    if isinstance(rcode, bool) or not isinstance(rcode, (int, float)) or int(rcode) not in _PIL_RESAMPLE_CODES:
+        raise RuntimeError(f"ZERO FALLBACK: unsupported resample code {rcode!r} in longest_edge_patch_grid.")
+    filt = _PIL_RESAMPLE_CODES[int(rcode)]
+    resampler = getattr(Image.Resampling, filt, None)
+    if resampler is None:
+        raise RuntimeError(f"ZERO FALLBACK: PIL Image.Resampling lacks filter {filt!r}.")
     if (orig_w, orig_h) != (tw, th):
-        im = im.resize((tw, th), resample=getattr(Image.Resampling, filt, Image.Resampling.BICUBIC))
+        im = im.resize((tw, th), resample=resampler)
     arr = np.asarray(im, dtype=np.float32)
     if do_rescale:
         arr = arr * rf
     if do_norm:
         arr = (arr - np.asarray(mean, dtype=np.float32).reshape(1, 1, 3)) / np.asarray(std, dtype=np.float32).reshape(1, 1, 3)
+    if not np.isfinite(arr).all():
+        raise RuntimeError("ZERO FALLBACK: non-finite pixel values produced by longest_edge_patch_grid.")
     return {
         "pixel_values": np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...], dtype=np.float32),
         "image_sizes": np.ascontiguousarray(np.array([[th, tw]], dtype=np.int64)),
