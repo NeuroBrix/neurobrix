@@ -6921,78 +6921,15 @@ class PrismSolver:
         devices: List[DeviceState],
         model_dtype: str,
     ) -> Optional[Tuple[str, Dict[str, str]]]:
-        """
-        FGP placement for a single component: distribute blocks across GPUs.
-
-        If a single block is too large for any GPU, falls back to block-level
-        cascade (_place_block_across_gpus) which splits the block's keys.
-
-        Returns (device_string, shard_map) or None.
-        """
-        blocks = self._parse_blocks(container, comp_name)
-        if not blocks['blocks']:
+        """Sequential pipeline_parallel FGP placement for one component across >=2 GPUs (#3533)."""
+        if len(devices) < 2:
             return None
-
-        fgp_target = PRISM_DEFAULTS["fgp_utilization_target"]
-        block_devices = [
-            DeviceState(
-                device_string=d.device_string,
-                capacity_mb=d.capacity_mb * fgp_target,
-                used_mb=0.0, external_used_mb=getattr(d, "external_used_mb", 0.0), components=[], spec=d.spec
-            )
-            for d in self._fresh_devices(devices)
-        ]
-
-        # Check total FGP capacity
-        cost_mult = block_devices[0].get_cost_multiplier(model_dtype)
-        real_weight = mem.weight_mb * cost_mult
-        total_capacity = sum(d.capacity_mb for d in block_devices)
-        if real_weight + mem.activation_mb > total_capacity:
-            return None
-
-        n_blocks = len(blocks['blocks'])
-        act_per_block = mem.activation_mb / n_blocks
-        non_block_keys = blocks.get('non_block_keys', [])
-        non_block_mb = blocks.get('non_block_mb', 0)
-
-        # Reserve non-block space on largest-capacity GPU BEFORE blocks
-        primary = max(block_devices, key=lambda d: d.capacity_mb)
-        real_non_block = primary.get_real_block_size(non_block_mb, model_dtype) * 1.05
-        primary.used_mb += real_non_block
-
-        # Allocate blocks across GPUs (best-fit)
-        shard_map: Dict[str, str] = {}
-        for block_num in sorted(blocks['blocks'].keys()):
-            block_keys = blocks['blocks'][block_num]
-            base_block = blocks['block_sizes'][block_num]
-            real_block = block_devices[0].get_real_block_size(base_block, model_dtype)
-            total_block = (real_block + act_per_block) * 1.05
-
-            # Try to fit entire block on one GPU
-            candidates = [d for d in block_devices if d.can_fit(total_block)]
-            if candidates:
-                target = max(candidates, key=lambda d: d.free_mb)
-                target.used_mb += total_block
-                target.components.append(f"{comp_name}.block.{block_num}")
-                for key in block_keys:
-                    shard_map[key] = target.device_string
-            else:
-                # Block-level cascade: block too large for any single GPU
-                # Split the block's keys across multiple GPUs by individual key size
-                placed = self._place_block_across_gpus(
-                    comp_name, block_num, block_keys,
-                    blocks.get('key_sizes', {}), act_per_block,
-                    block_devices, model_dtype
-                )
-                if not placed:
-                    return None
-                shard_map.update(placed)
-
-        # Assign non-block keys to primary
-        for key in non_block_keys:
-            shard_map[key] = primary.device_string
-
-        return (primary.device_string, shard_map)
+        from neurobrix.pytorch.prism.fgp_sequential import place_component_fgp_sequential
+        blocks = QP.blocks_at_held_width(self._parse_blocks(container, comp_name), getattr(mem, "weight_quant", None))
+        return place_component_fgp_sequential(
+            comp_name, mem, blocks, self._fresh_devices(devices),
+            model_dtype, PRISM_DEFAULTS["fgp_utilization_target"], self._place_block_across_gpus,
+        )
 
     def _place_block_across_gpus(
         self,
@@ -9074,8 +9011,8 @@ class PrismSolver:
 
             if device_str.startswith("fgp:"):
                 device_list = device_str[4:].split(",")
-                # fgp: prefix is used by both pipeline_parallel and block_scatter
-                comp_strategy = strategy if strategy in ("pipeline_parallel", "block_scatter") else "block_scatter"
+                # fgp: prefix is used by pipeline_parallel (including sequential FGP under lazy_sequential) and block_scatter
+                comp_strategy = "pipeline_parallel" if strategy in ("pipeline_parallel", "lazy_sequential") else "block_scatter"
             elif device_str.startswith("tp:"):
                 device_list = device_str[3:].split(",")
                 comp_strategy = "weight_sharding"
