@@ -425,6 +425,16 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
     gen = flow.get("generation") or {}
     gtype = gen.get("type")
     if gtype == "autoregressive_image":
+        if flow.get("vlm"):
+            if served:
+                return set()
+            if mode in ("text", "chat"):
+                vlm_out = _vlm_unloaded(flow, mode, served, inputs)
+                vlm_blk = flow.get("vlm") or {}
+                vlm_names = {v for v in vlm_blk.values() if isinstance(v, str)}
+                img_only_keys = ("decoder_component", "head_component", "embed_component", "aligner_component")
+                img_only = {gen[k] for k in img_only_keys if isinstance(gen.get(k), str)} - vlm_names
+                return vlm_out | img_only
         keys = ("lm_component", "decoder_component", "head_component", "embed_component", "aligner_component")
         if not all(gen.get(k) for k in keys):
             return set()

@@ -71,7 +71,7 @@
     2
    ],
    "src/neurobrix/core/module/vision/input_processor.py::ImageInputProcessor.process": [
-    70,
+    68,
     2
    ],
    "src/neurobrix/core/module/vision/input_processor.py::load_upscale_image": [
@@ -279,7 +279,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine.execute": [
-    379,
+    377,
     4
    ],
    "src/neurobrix/pytorch/core/io/weight_loader.py::WeightLoader._load_component_fgp": [
@@ -739,7 +739,7 @@
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine.execute": [
-    411,
+    401,
     5
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::_certify_loop": [

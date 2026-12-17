@@ -752,3 +752,48 @@ def longest_edge_patch_grid_np(image_path: str, preprocessing: dict) -> dict:
         "pixel_values": np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...], dtype=np.float32),
         "image_sizes": np.ascontiguousarray(np.array([[th, tw]], dtype=np.int64)),
     }
+
+
+def pad_square_resize_np(image_path: str, cfg: dict) -> np.ndarray:
+    """Resize longest edge to `image_size`, pad to square with `background_color`,
+    rescale by `rescale_factor`, and normalize `(x - image_mean) / image_std`.
+
+    Universal fixed-square VLM vision preprocessing (e.g. SigLIP-L/16 384x384).
+    All parameters are read strictly from `cfg` (ZERO FALLBACK on missing keys).
+    Returns contiguous float32 `[1, 3, image_size, image_size]` CHW array.
+    """
+    required = ("image_size", "background_color", "rescale_factor", "image_mean", "image_std")
+    missing = [k for k in required if k not in cfg or cfg[k] is None]
+    if missing:
+        raise RuntimeError(
+            f"ZERO FALLBACK: pad_square_resize preprocessing config missing {missing}; "
+            "topology.flow.vlm.preprocessing or embedded preprocessor_config.json must declare them."
+        )
+    image_size = int(cfg["image_size"])
+    if image_size <= 0:
+        raise RuntimeError(f"ZERO FALLBACK: pad_square_resize requires positive image_size, got {image_size}.")
+    bg = tuple(int(c) for c in cfg["background_color"])
+    if len(bg) != 3:
+        raise RuntimeError(f"ZERO FALLBACK: pad_square_resize background_color must have 3 RGB ints, got {bg}.")
+    rescale = float(cfg["rescale_factor"])
+    mean = np.asarray(cfg["image_mean"], dtype=np.float32)
+    std = np.asarray(cfg["image_std"], dtype=np.float32)
+    if mean.shape != (3,) or std.shape != (3,):
+        raise RuntimeError(f"ZERO FALLBACK: pad_square_resize image_mean/std must have 3 values.")
+
+    from PIL import Image
+    img = _load_rgb(image_path)
+    w, h = img.size
+    if w >= h:
+        new_w = image_size
+        new_h = max(1, int(round(h * image_size / w)))
+    else:
+        new_h = image_size
+        new_w = max(1, int(round(w * image_size / h)))
+    img = img.resize((new_w, new_h), Image.Resampling.BICUBIC)
+    canvas = Image.new("RGB", (image_size, image_size), bg)
+    canvas.paste(img, ((image_size - new_w) // 2, (image_size - new_h) // 2))
+    arr = np.asarray(canvas, dtype=np.float32) * rescale
+    arr = (arr - mean) / std
+    arr = arr.transpose(2, 0, 1)[np.newaxis]
+    return np.ascontiguousarray(arr, dtype=np.float32)
