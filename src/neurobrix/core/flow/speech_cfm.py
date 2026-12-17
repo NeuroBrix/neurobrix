@@ -205,7 +205,9 @@ def extract_reference_mel_np(wav_path: str, voc: Dict[str, Any]) -> Tuple[np.nda
     win = int(voc["ref_win_length"]) if voc.get("ref_win_length") is not None else n_fft
     pcm = mel_dsp.load_audio(wav_path, sr).astype(np.float32)
     power = mel_dsp.stft_power(pcm, n_fft, win, hop)
-    fb = mel_dsp.mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney")
+    fmin = float(voc["ref_fmin"]) if voc.get("ref_fmin") is not None else 0.0
+    fmax = float(voc["ref_fmax"]) if voc.get("ref_fmax") is not None else None
+    fb = mel_dsp.mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney", fmin=fmin, fmax=fmax)
     mel_spec = np.maximum(fb @ power, 1e-10)
     log_mel = np.log(mel_spec).T.astype(np.float32)
     return pcm, np.ascontiguousarray(log_mel)

@@ -174,6 +174,9 @@ class ComponentFlowHandler(FlowHandler):
         self._ensure_weights_loaded = ensure_weights_fn
         self._unload_component_weights = unload_weights_fn
 
+    def unload_component_weights(self, comp_name: str) -> None:
+        self._unload_component_weights(comp_name)
+
 
 class FlowLeg:
     """A leg a handler runs inside its own flow (the VLM handler's image_gen, speech and CFM speech legs): its engine's
