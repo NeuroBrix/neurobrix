@@ -504,7 +504,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         segments: List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]] = []
         if prefix_ids:
             segments.append(("text", len(prefix_ids), None))
-        if has_visual:
+        if has_visual and merge is not None:
             segments.append(("visual", n_modal,
                              (t, h // merge, w // merge, _t_scale)))
         elif n_modal:
