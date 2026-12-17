@@ -84,7 +84,6 @@ def test_the_width_model_derives_the_op_after_an_island_at_the_compute_dtype():
 
 
 def test_the_triton_wrap_narrows_a_self_managed_op_under_calibrated_fp16(monkeypatch):
-    pytest.importorskip("triton")
     from nbxtensor import DType
     from neurobrix.triton import dtype as T
     eng = T.TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
@@ -126,3 +125,26 @@ def test_the_width_model_derives_a_spatial_addmm_after_fp32_at_fp16_under_safe_c
     d_cons = runtime_dtypes(dag, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
                             stores_fp64=False, contract=conservative_contract("t"), tiling=None)
     assert d_cons["y"] == "float32", d_cons
+
+
+def test_the_width_model_prices_bmm_post_cast_fp32_copy_under_calibrated_fp16():
+    from neurobrix.triton.prism.runtime_widths import PrecisionContract
+    T = {
+        "input::x": _t([2, 8, 16], "float32"),
+        "fp32_a": _t([2, 8, 16], "float32"),
+        "param::b": _t([2, 16, 8], "float16"),
+        "y": _t([2, 8, 8], "float32"),
+    }
+    O = [
+        _op("aten.add::0", "aten::add", ["input::x", "input::x"], ["fp32_a"], ["float32", "float32"], ["float32"]),
+        _op("aten.bmm::0", "aten::bmm", ["fp32_a", "param::b"], ["y"], ["float32", "float16"], ["float32"]),
+    ]
+    dag = {"tensors": T, "ops": {o["op_uid"]: o for o in O}, "execution_order": [o["op_uid"] for o in O],
+           "input_tensor_ids": ["input::x"], "output_tensor_ids": ["y"], "torch_dtype": "float32"}
+    casts = {}
+    safe = PrecisionContract(safe=True, fp32_op_uids=frozenset({"aten.add::0"}), narrow_op_uids=frozenset(), why="measured")
+    runtime_dtypes(dag, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
+                   stores_fp64=False, contract=safe, tiling=None, casts=casts)
+    bmm_casts = casts.get("aten.bmm::0", [])
+    assert ("fp32_a", "float16") in bmm_casts, bmm_casts
+    assert ("fp32_a", "float32") in bmm_casts, bmm_casts
