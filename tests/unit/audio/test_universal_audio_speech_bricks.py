@@ -276,12 +276,8 @@ def test_has_shipped_voicepack_false_without_dir_while_shipped_voices_stays_stri
     assert shipped_voices(tmp_path)[1] == ["af_heart"]
 
 
-def test_preprocess_text_input_no_voicepack_dir_succeeds_both_branches(tmp_path, monkeypatch):
-    """Both pytorch and triton preprocess_text_input work when a TTS container has no modules/voices."""
+def _make_no_voicepack_ctx(tmp_path, is_triton: bool):
     from types import SimpleNamespace
-    import neurobrix.core.runtime.resolution.variable_resolver as vr_mod
-
-    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: arr)
 
     class _DummyTokenizer:
         def __init__(self):
@@ -291,33 +287,46 @@ def test_preprocess_text_input_no_voicepack_dir_succeeds_both_branches(tmp_path,
             self.seen.append(text)
             return [1, 2, len(text)]
 
-    def _make_ctx(is_triton: bool):
-        tok = _DummyTokenizer()
-        vr = SimpleNamespace(resolved={"global.prompt": "Hello world", "global.speaker": "0"})
-        pkg = SimpleNamespace(defaults={"tts_prompt_template": "<|speaker:{voice}|>{text}"})
-        return tok, SimpleNamespace(
-            nbx_path_str=str(tmp_path),
-            pkg=pkg,
-            variable_resolver=vr,
-            modules={"tokenizer": tok},
-            primary_device="cpu",
-            device="cpu",
-            mode="triton" if is_triton else "compiled",
-            _is_triton=is_triton,
-        )
+    tok = _DummyTokenizer()
+    vr = SimpleNamespace(resolved={"global.prompt": "Hello world", "global.speaker": "0"})
+    pkg = SimpleNamespace(defaults={"tts_prompt_template": "<|speaker:{voice}|>{text}"})
+    return tok, SimpleNamespace(
+        nbx_path_str=str(tmp_path),
+        pkg=pkg,
+        variable_resolver=vr,
+        modules={"tokenizer": tok},
+        primary_device="cpu",
+        device="cpu",
+        mode="triton" if is_triton else "compiled",
+        _is_triton=is_triton,
+    )
 
+
+def test_preprocess_text_input_no_voicepack_dir_triton(tmp_path, monkeypatch):
+    """Triton preprocess_text_input works when a TTS container has no modules/voices."""
+    import neurobrix.core.runtime.resolution.variable_resolver as vr_mod
     from neurobrix.triton.core.flow.audio_utils import preprocess_text_input as triton_prep
-    tok_tr, ctx_tr = _make_ctx(is_triton=True)
+
+    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: arr)
+    tok_tr, ctx_tr = _make_no_voicepack_ctx(tmp_path, is_triton=True)
     triton_prep(ctx_tr)
     assert tok_tr.seen == ["<|speaker:0|>Hello world"]
     assert ctx_tr.variable_resolver.resolved["global.input_ids"].shape == (1, 3)
 
-    try:
-        import torch  # noqa: F401
-    except ImportError:
-        return
+
+def test_preprocess_text_input_no_voicepack_dir_pytorch(tmp_path, monkeypatch):
+    """PyTorch preprocess_text_input works when a TTS container has no modules/voices."""
+    import importlib.util
+    import pytest
+
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch not installed")
+
+    import neurobrix.core.runtime.resolution.variable_resolver as vr_mod
     from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_prep
-    tok_pt, ctx_pt = _make_ctx(is_triton=False)
+
+    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: arr)
+    tok_pt, ctx_pt = _make_no_voicepack_ctx(tmp_path, is_triton=False)
     pt_prep(ctx_pt)
     assert tok_pt.seen == ["<|speaker:0|>Hello world"]
     assert ctx_pt.variable_resolver.resolved["global.input_ids"].shape == (1, 3)
