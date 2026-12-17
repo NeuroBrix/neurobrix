@@ -36,7 +36,13 @@ from dataclasses import dataclass
 #: 5.1: names the linear-attention block by role: the block and its short convolution take the
 #: 5.0 roles token_mixer and depthwise_conv; adds decay_log, step_bias, out_gate_proj,
 #: decay_gate_proj, beta_proj.
-NEUROTAX_VERSION = "5.1"
+#: 5.2: extends the vocabulary with per-layer input embeddings, per-layer/per-expert scales,
+#: patch standardisation, and clipped-linear bounds: adds layer_scale, expert_scale, std_bias,
+#: std_scale, per_layer_embed, per_layer_gate, per_layer_proj, per_layer_norm, input_max,
+#: input_min, output_max, output_min; maps embedding_projection -> embed_proj,
+#: patch_embedder -> patch_embed, input_proj -> proj_in, position_embedding_table -> pos_embed,
+#: ffw_layer -> ffn.
+NEUROTAX_VERSION = "5.2"
 
 
 def _neurotax_major_minor(version) -> Tuple[int, int]:
@@ -820,6 +826,27 @@ class SynonymRegistry:
         "trim_fade": "fade_window",
         "fast_freqs_cis": "fast_freqs_cis",
         "fast": "fast_net",                  # a dual-AR model's fast transformer
+
+        # ===========================================
+        # PER-LAYER EMBEDDINGS, SCALES & CLIPPED BOUNDS (NeuroTax 5.2)
+        # ===========================================
+        "embedding_projection": "embed_proj",
+        "layer_scalar": "layer_scale",
+        "per_expert_scale": "expert_scale",
+        "patch_embedder": "patch_embed",
+        "input_proj": "proj_in",
+        "position_embedding_table": "pos_embed",
+        "std_bias": "std_bias",
+        "std_scale": "std_scale",
+        "embed_tokens_per_layer": "per_layer_embed",
+        "per_layer_input_gate": "per_layer_gate",
+        "per_layer_projection": "per_layer_proj",
+        "post_per_layer_input_norm": "per_layer_norm",
+        "ffw_layer": "ffn",
+        "input_max": "input_max",
+        "input_min": "input_min",
+        "output_max": "output_max",
+        "output_min": "output_min",
     }
 
     # Patterns that should NEVER be modified
