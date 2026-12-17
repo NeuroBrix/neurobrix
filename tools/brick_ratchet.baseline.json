@@ -1027,9 +1027,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1779,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2133,
    "src/neurobrix/pytorch/prism/autodetect.py": 1765,
-   "src/neurobrix/pytorch/prism/solver.py": 5512,
+   "src/neurobrix/pytorch/prism/solver.py": 5471,
    "src/neurobrix/triton/prism/autodetect.py": 1810,
-   "src/neurobrix/triton/prism/solver.py": 6046,
+   "src/neurobrix/triton/prism/solver.py": 6005,
    "src/neurobrix/triton/sequence.py": 1898
   },
   "mute": [
@@ -1139,6 +1139,7 @@
    "src/neurobrix/triton/prism/disk_stream_plan.py": "src/neurobrix/pytorch/prism/disk_stream_plan.py",
    "src/neurobrix/triton/prism/expert_topology.py": "src/neurobrix/pytorch/prism/expert_topology.py",
    "src/neurobrix/triton/prism/facts_probe.py": "src/neurobrix/pytorch/prism/facts_probe.py",
+   "src/neurobrix/triton/prism/fgp_sequential.py": "src/neurobrix/pytorch/prism/fgp_sequential.py",
    "src/neurobrix/triton/prism/flow_bindings.py": "src/neurobrix/pytorch/prism/flow_bindings.py",
    "src/neurobrix/triton/prism/hardware_facts.py": "src/neurobrix/pytorch/prism/hardware_facts.py",
    "src/neurobrix/triton/prism/host_footprint.py": "src/neurobrix/pytorch/prism/host_footprint.py",
