@@ -213,6 +213,17 @@ def shipped_voices(nbx_path) -> Tuple[Path, List[str]]:
     return vdir, index.names if index is not None else sorted(p.stem for p in vdir.glob("*.pt"))
 
 
+def has_shipped_voicepack(nbx_path) -> bool:
+    """True when the container ships a non-empty `modules/voices` voicepack directory.
+
+    Unlike `shipped_voices`, returns False rather than raising when `modules/voices` is
+    absent, so prompt-templated TTS flows (speaker-tag / dual_ar models) can query
+    voicepack presence without crashing while voice-style frontends keep strict checks.
+    """
+    vdir = Path(nbx_path) / "modules" / "voices"
+    return vdir.is_dir() and bool(shipped_voices(nbx_path)[1])
+
+
 def declared_voice(defaults):
     """What the container's `runtime/defaults.json` declares as its voice: ("name", voice) for a voice name,
     ("clip_required", None) for `{"reference_clip_required": true}` (a model that speaks only in a voice cloned from a
