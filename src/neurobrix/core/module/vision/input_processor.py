@@ -239,7 +239,12 @@ def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
     if manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler":
         return False
     vlm_blk = ((topology or {}).get("flow", {}) or {}).get("vlm") or {}
-    return not (vlm_blk.get("input") or {}).get("preprocessing")
+    vlm_prep = vlm_blk.get("preprocessing")
+    has_vlm_prep = bool(
+        (vlm_prep.get("type") if isinstance(vlm_prep, dict) else vlm_prep)
+        or (vlm_blk.get("input") or {}).get("preprocessing")
+    )
+    return not has_vlm_prep
 
 
 def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[int],

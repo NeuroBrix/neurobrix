@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- `is_conditioning_image` recognizes top-level `topology.flow.vlm.preprocessing` dicts (in addition to `flow.vlm.input.preprocessing`) and `request_decode_bound` receives `resolve_mode(family, args)`, unblocking `--mode text --input-image` on dual-mode `autoregressive_image` + `flow.vlm` containers (#3528).
 - Prism arena_probe subprocesses explicitly bind `branch_door.choose(engine)` before importing `core`/`pytorch`/`triton` modules, preventing PyTorch `--compiled` probes from defaulting to `triton` and importing `nbxtensor` (#3523).
 - Universal dual-mode `autoregressive_image` + `flow.vlm` readiness (#3517): `build_refuses_mode`, `/v1/capabilities`, `unloaded_by_request`, `decode_sequences`, `cli/commands/run.py`, `pad_square_resize` vision preprocessing, symmetric `pytorch/` + `triton/` executor dispatch to VLM on `--mode text`/`chat`, and direct-logits `[B, S, V]` backbone support in both `VLMEngine._compute_logits` and `TritonVLMEngine._compute_logits`.
 - Data-driven multi-encoder `--reference-audio` DSP (`ve_linear_mel`, `kaldi_fbank`, `whisper_log_mel` with 1- or 2-input graphs, `ref_fmin`/`ref_fmax`, `up_rate` prompt mel/token alignment, and `speech_tokenizer_dsp.t3_cond_prompt_len` -> `cond_enc`) across `core/`, `pytorch/`, and `triton/` (#3525).

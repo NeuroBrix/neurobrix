@@ -258,3 +258,26 @@ def test_b1_b2_b3_flow_bindings_decode_bound_and_generic_multiturn(tmp_path):
         args_img = SimpleNamespace(max_tokens=256, mode="image", input_image=None, prompt="fox", system="",
                                    input_video=None, audio=None, reference_audio=None)
         assert request_decode_bound(args_img, {"type": "autoregressive_image"}, fb_pt) is None
+
+
+def test_is_conditioning_image_recognizes_top_level_vlm_preprocessing(tmp_path):
+    from neurobrix.core.module.vision.input_processor import is_conditioning_image
+    from neurobrix.cli.commands.run import request_decode_bound
+
+    janus_topo = {
+        "flow": {
+            "type": "autoregressive_generation",
+            "vlm": {
+                "vision_component": "vision_model",
+                "num_image_tokens": 576,
+                "input": {"image_variable": "global.images"},
+                "preprocessing": {"type": "pad_square_resize", "image_size": 384},
+            },
+        }
+    }
+    assert is_conditioning_image(janus_topo, tmp_path) is False
+    assert is_conditioning_image({"flow": {"type": "iterative_process"}}, tmp_path) is True
+
+    flow = SimpleNamespace(flow=janus_topo["flow"], vision_inputs=lambda c: {"pixel_values": (1, 3, 384, 384)})
+    args = SimpleNamespace(max_tokens=64, mode=None, input_image="apple.png", prompt="hi", system=None)
+    assert request_decode_bound(args, {"type": "autoregressive_image"}, flow, mode="text") == 64 + 576 + 2
