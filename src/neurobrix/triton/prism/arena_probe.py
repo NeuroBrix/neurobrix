@@ -105,6 +105,8 @@ def _inputs(dag: Dict[str, Any], scale: int) -> Dict[str, Any]:
 def measure(container_dir: str, component: str, hardware_id: str, scale: int = 1) -> Dict[str, Any]:
     """One probe: the component's hold and its priced walk, in bytes. The request = the graph's own built extents,
     named by its symbols, scaled like the inputs: Prism prices the binding the run makes."""
+    from neurobrix import branch_door
+    branch_door.choose("triton")
     from neurobrix.nbx.container import NBXContainer
     from neurobrix.triton.prism.loader import load_profile
     from neurobrix.triton.prism.profiler import InputConfig
@@ -236,6 +238,8 @@ def factor_on_card(usable_bytes: int, weight_bytes: int, run, reps: int, steady:
 
 
 if __name__ == "__main__":
+    from neurobrix import branch_door
+    branch_door.choose("triton")
     _reload = bool(sys.argv[4:5]) and sys.argv[4] in ("triton", "compiled")  # the reload probe: `<dir> <comp> <hw> <engine>`
     try:
         out = (reloads(*sys.argv[1:5]) if _reload
