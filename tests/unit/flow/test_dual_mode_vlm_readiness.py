@@ -290,3 +290,13 @@ def test_request_decode_tokens_accepts_flow_bindings_object():
     args = SimpleNamespace(max_tokens=64)
     assert _request_decode_tokens(args, {"type": "autoregressive_image"}, fb, "text") == 64
     assert _request_decode_tokens(args, {"type": "autoregressive_image"}, fb, "image") is None
+
+
+def test_vlm_1d_rope_segment_guard_present_in_both_branches():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
+    pt_src = (root / "pytorch" / "core" / "flow" / "vlm.py").read_text(encoding="utf-8") if (root / "pytorch").exists() else ""
+    tr_src = (root / "triton" / "flow" / "vlm.py").read_text(encoding="utf-8")
+    if pt_src:
+        assert "if has_visual and merge is not None:" in pt_src
+    assert "if has_visual and merge is not None:" in tr_src
