@@ -81,3 +81,48 @@ def test_the_width_model_derives_the_op_after_an_island_at_the_compute_dtype():
     d16 = runtime_dtypes(dag16, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
                          stores_fp64=False, contract=conservative_contract("t"), tiling=None)
     assert d16["y"] == "float32"
+
+
+def test_the_triton_wrap_narrows_a_self_managed_op_under_calibrated_fp16(monkeypatch):
+    pytest.importorskip("triton")
+    from nbxtensor import DType
+    from neurobrix.triton import dtype as T
+    eng = T.TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
+    eng.set_precision_contract(True, fp32_op_uids=("aten.addmm::pinned",))
+    monkeypatch.setattr(eng, "_wrap_fp32", lambda f: "fp32")
+    monkeypatch.setattr(eng, "_wrap_lower_precision", lambda f: "lower")
+    f = lambda *a: None
+    half16 = {"input_dtypes": ["float16", "float16"], "output_dtypes": ["float16"]}
+    for op in ("mm", "bmm", "addmm", "mm_epilogue", "addmm_epilogue", "conv2d", "_convolution"):
+        assert eng.wrap_op(op, f, op_uid=f"aten.{op}::1", op_record=half16) == "lower", op
+        assert eng.wrap_op(op, f, op_uid=f"aten.{op}::0", op_record=ISLAND) == "fp32", op
+    assert eng.wrap_op("addmm", f, op_uid="aten.addmm::pinned", op_record=half16) == "fp32"
+    assert eng.wrap_op("upsample_nearest2d", f, op_uid="aten.upsample_nearest2d::0", op_record=half16) is f
+
+
+def test_the_width_model_derives_a_spatial_addmm_after_fp32_at_fp16_under_safe_contract():
+    from neurobrix.triton.prism.runtime_widths import PrecisionContract
+    T = {
+        "input::x": _t([64, 32], "float32"),
+        "fp32_act": _t([64, 32], "float32"),
+        "param::w": _t([32, 64], "float32"),
+        "param::b": _t([64], "float32"),
+        "y": _t([64, 64], "float32"),
+    }
+    O = [
+        _op("aten.add::0", "aten::add", ["input::x", "input::x"], ["fp32_act"], ["float32", "float32"], ["float32"]),
+        _op("aten.addmm::0", "aten::addmm", ["param::b", "fp32_act", "param::w"], ["y"],
+            ["float32", "float32", "float32"], ["float32"]),
+    ]
+    dag = {"tensors": T, "ops": {o["op_uid"]: o for o in O}, "execution_order": [o["op_uid"] for o in O],
+           "input_tensor_ids": ["input::x"], "output_tensor_ids": ["y"], "torch_dtype": "float32"}
+    casts = {}
+    safe = PrecisionContract(safe=True, fp32_op_uids=frozenset({"aten.add::0"}), narrow_op_uids=frozenset(), why="measured")
+    d_safe = runtime_dtypes(dag, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
+                            stores_fp64=False, contract=safe, tiling=None, casts=casts)
+    assert d_safe["fp32_act"] == "float32"
+    assert d_safe["y"] == "float16", d_safe
+    assert ("fp32_act", "float16") in casts.get("aten.addmm::0", []), casts
+    d_cons = runtime_dtypes(dag, "float16", "triton", attention_operands="narrowest", has_native_bf16=False,
+                            stores_fp64=False, contract=conservative_contract("t"), tiling=None)
+    assert d_cons["y"] == "float32", d_cons

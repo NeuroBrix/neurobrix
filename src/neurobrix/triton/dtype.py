@@ -591,14 +591,16 @@ class TritonDtypeEngine:
         if op_name == "where":
             return self._wrap_where_saturate(func)
         if (op_name in _SELF_MANAGED_OPS and op_name in AMP_FP16_OPS
-                and self.compute_dtype == DType.bfloat16 and self.has_native_bf16):
+                and ((self.compute_dtype == DType.bfloat16 and self.has_native_bf16)
+                     or (self.compute_dtype == DType.float16
+                         and getattr(self, "_activations_fp16_safe", False)))):
             # ONE precision contract (the owner, 2026-10-25 15:26): self-management covers the LAUNCH (the in-kernel
             # promotion `launch_keys.mm_dtypes` and its kin decide), not the operands' dtype nor the store. On hardware
-            # that computes bf16 natively the compiled branch casts a GEMM's or a conv's float operands to bf16
-            # (`_wrap_lower_precision`); the Triton wrapper took them as they came, so an island's fp32 output stayed
-            # fp32 through every self-managed op after it (2 017 policy sites on Sana's transformer, Apple silicon, 06:40).
-            # An island - the build's or the calibration's (returned above) - keeps fp32. Under fp16 compute without
-            # native bf16 nothing changes: the in-kernel widening IS the compiled branch's fp32-internal rule there.
+            # that computes bf16 natively, or under calibrated fp16 (`activations_fp16_safe=True`, #3315), the compiled
+            # branch casts a GEMM's or a conv's float operands to compute_dtype (`_wrap_lower_precision`); otherwise an
+            # upstream fp32 island or decode-row output (e.g. M=1 time_embed) stays fp32 through every downstream
+            # self-managed GEMM and forces SDPA into fp32_split. An island - the build's or the calibration's - keeps
+            # fp32; uncalibrated or unsafe fp16 components (`_activations_fp16_safe=False`) stay untouched.
             from neurobrix.core.dtype.built_island import is_built_fp32_island
             if is_built_fp32_island(op_record, self.graph_dtype):
                 return self._wrap_fp32(func)

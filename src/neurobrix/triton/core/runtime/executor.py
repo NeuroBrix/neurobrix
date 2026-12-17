@@ -519,22 +519,29 @@ class RuntimeExecutor:
         self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
         handler = self._create_flow_handler(flow_type, ctx)
+        completed = None
         try:
             if not hasattr(handler, "execute_steps"):
-                return handler.execute()              # a flow without units: the whole request is one
+                completed = handler.execute()         # a flow without units: the whole request is one
+                return completed
             from neurobrix.core.runtime.steps import in_context
-            return (yield from in_context(handler.execute_steps(), handler.unit_context))
+            completed = yield from in_context(handler.execute_steps(), handler.unit_context)
+            return completed
         finally:
-            self._end_of_request(scope)
+            self._end_of_request(scope, completed)
 
-    def _end_of_request(self, scope: Any) -> None:
+    def _end_of_request(self, scope: Any, completed: Optional[Dict[str, Any]] = None) -> None:
         """What ends with a request, in whatever way it ends."""
         # The invariant state each repeated component kept for this request (state engine step 4) ends with it,
         # when no other request is alive to use it (the last one out drops it).
-        for _ex in (self.executors or {}).values() if scope.alone() else ():
+        alone = scope.alone()
+        for _ex in (self.executors or {}).values() if alone else ():
             _rel = getattr(_ex, "release_invariant_state", None)
             if _rel is not None:
                 _rel()
+        from neurobrix.core.dtype import calibration as _cal
+        if alone and _cal.measuring():
+            self._write_measured_records(completed)
         from nbxtensor import tuning as _tuning
         _cert = _tuning.certified()
         _served = _cert.served()
@@ -542,6 +549,16 @@ class RuntimeExecutor:
             logger.debug(f"[autotune] certified directory: {_served['certified']} key(s) served without a sweep, "
                          f"{_served['swept']} swept at runtime (kept locally), {_served.get('local', 0)} from the local "
                          f"replay cache")
+
+    def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
+        """Write precision records measured during this conservative Triton run (`precision_contract.resolve(measure=True)`)."""
+        from neurobrix.core.dtype import calibration as cal
+        identity = self._container_identity()
+        taken = cal.take_enrolled(identity)
+        if not taken or completed is None:
+            return
+        for component, census in taken.items():
+            cal.write_measured(identity, component, census, self.mode)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults from family config, pkg defaults, and user inputs."""

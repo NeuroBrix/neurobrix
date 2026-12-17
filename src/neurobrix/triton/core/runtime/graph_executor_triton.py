@@ -1332,7 +1332,7 @@ def _ensure_triton_compiled(self, device_idx: int):
     # narrowable ops exactly as the compiled one (R30;
     # D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
     _safe, _pins, _narrow = self.precision_contract(
-        "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32", at_compile=True)
+        "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32", at_compile=True, measure=True)
     self._triton_seq.set_precision_contract(bool(_safe), _pins, _narrow)
 
     self._triton_seq._consumed_input_tids = self._consumed_input_tids

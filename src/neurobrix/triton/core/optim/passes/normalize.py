@@ -195,6 +195,9 @@ def normalize_for_container(
         from neurobrix.triton.prism.runtime_widths import plan_time_contract
 
         fp32_uids = plan_time_contract(cache_path, component_name, graph, compute_dtype).fp32_op_uids
+    from neurobrix.core.runtime.precision_contract import measured_by_this_run
+    skip = skip_fusion_store_for_component(component_name) or (
+        bool(cache_path) and measured_by_this_run(cache_path, component_name, graph, compute_dtype))
     return normalize_for_branch(
         graph, mode, family, fp32_op_uids=fp32_uids,
-        skip_fusion_store=skip_fusion_store_for_component(component_name))
+        skip_fusion_store=skip)

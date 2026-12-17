@@ -828,8 +828,9 @@ class _TritonRules(_Rules):
             return self._copies(fl, "float32")
         if name in _tdt.AMP_SCALAR_FILL_OPS or name in _tdt.AMP_CREATION_FILL_OPS or name == "where":
             return []
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
+        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS
+                and ((c == "bfloat16" and self.native_bf16)
+                     or (c == "float16" and self.contract.safe))):
             if is_built_fp32_island(op, self.graph_dtype):
                 return self._copies(fl, "float32")
             return self._copies(fl, c)                              # the one precision contract: operands at C
@@ -880,10 +881,12 @@ class _TritonRules(_Rules):
         if name == "where":
             # `where_wrapper` allocates `empty_like(x)` (wrappers.py:1491-1504).
             return self.first(fl) or self.default(op, fl)
-        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS and c == "bfloat16"
-                and self.native_bf16):
-            # the one precision contract: a self-managed GEMM / conv under native bf16 takes its operands at C
-            # (`_wrap_lower_precision`) and stores by the launcher's rule - an island keeps fp32 (handled above)
+        if (name in _tdt._SELF_MANAGED_OPS and name in _tdt.AMP_FP16_OPS
+                and ((c == "bfloat16" and self.native_bf16)
+                     or (c == "float16" and self.contract.safe))):
+            # the one precision contract: a self-managed GEMM / conv under native bf16 or calibrated
+            # fp16 takes its operands at C (`_wrap_lower_precision`) and stores by the launcher's rule -
+            # an island keeps fp32 (handled above)
             if is_built_fp32_island(op, self.graph_dtype):
                 return "float32"
             return self._lower_precision(uid, op, name, [(t, c, z) for t, _d, z in fl], ins)
