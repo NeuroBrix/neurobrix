@@ -48,6 +48,7 @@ from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 import logging
 _log = logging.getLogger(__name__)

@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Tuple
 
-from neurobrix.core.module.vision.position_grid import image_positions
-from neurobrix.triton.core.memory import release_flow_memory
+from neurobrix.core.runtime.prompt_length import image_positions
+from nbxtensor.memory import release_flow_memory
 
 _log = logging.getLogger(__name__)
 

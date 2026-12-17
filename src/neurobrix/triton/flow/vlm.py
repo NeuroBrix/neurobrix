@@ -54,6 +54,7 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging

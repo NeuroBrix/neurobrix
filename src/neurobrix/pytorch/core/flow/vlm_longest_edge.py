@@ -7,8 +7,8 @@ from typing import Any, Callable, Dict, Tuple
 
 import torch
 
-from neurobrix.core.module.vision.position_grid import image_positions
-from neurobrix.pytorch.core.memory import release_flow_memory
+from neurobrix.core.runtime.prompt_length import image_positions
+from neurobrix.core.memory.manager import release_flow_memory
 
 _log = logging.getLogger(__name__)
 
