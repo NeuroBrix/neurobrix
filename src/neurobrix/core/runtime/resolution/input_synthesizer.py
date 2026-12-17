@@ -427,14 +427,25 @@ class InputSynthesizer:
                     dims.add(int(src[len(prefix):]))
                 except ValueError:
                     pass
-        shapes = self._topology.get("components", {}).get(comp_name, {}).get("shapes", {}) or {}
-        names, ids = list(shapes), list(dag.get("input_tensor_ids") or [])
-        if len(names) == len(ids) and input_name in names:
-            spec = (dag.get("tensors") or {}).get(str(ids[names.index(input_name)])) or {}
-            if list(spec.get("shape") or []) == list(shapes.get(input_name) or []):
-                for i, d in enumerate(((spec.get("symbolic_shape") or {}).get("dims")) or []):
-                    if isinstance(d, dict) and d.get("type") == "symbol":
-                        dims.add(i)
+        tensors = dag.get("tensors") or {}
+        spec = tensors.get(f"input::{input_name}")
+        if not isinstance(spec, dict):
+            for tid in (dag.get("input_tensor_ids") or []):
+                cand = tensors.get(str(tid))
+                if isinstance(cand, dict) and cand.get("input_name") == input_name:
+                    spec = cand
+                    break
+        if not isinstance(spec, dict):
+            shapes = self._topology.get("components", {}).get(comp_name, {}).get("shapes", {}) or {}
+            names, ids = list(shapes), list(dag.get("input_tensor_ids") or [])
+            if len(names) == len(ids) and input_name in names:
+                cand = tensors.get(str(ids[names.index(input_name)])) or {}
+                if list(cand.get("shape") or []) == list(shapes.get(input_name) or []):
+                    spec = cand
+        if isinstance(spec, dict):
+            for i, d in enumerate(((spec.get("symbolic_shape") or {}).get("dims")) or []):
+                if isinstance(d, dict) and d.get("type") in ("symbol", "expr"):
+                    dims.add(i)
         return dims
 
     def apply_shape_transforms(
