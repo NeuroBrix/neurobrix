@@ -1,0 +1,52 @@
+"""Unit tests for NeuroTax 5.4 vocabulary additions (#3597): dense-Swin RDG adjust1..5 and swin1..5 stems, fixed-point, sha256 pin & twin identity."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+CANONICAL_SHA256 = "5fa5ff56e7537ed6a650930cf91a4df8392178850cc66f7070deb35ec2b18984"
+
+EXPECTED_5_4 = {
+    "adjust1": "adjust_conv1",
+    "adjust2": "adjust_conv2",
+    "adjust3": "adjust_conv3",
+    "adjust4": "adjust_conv4",
+    "adjust5": "adjust_conv5",
+    "swin1": "swin_block1",
+    "swin2": "swin_block2",
+    "swin3": "swin_block3",
+    "swin4": "swin_block4",
+    "swin5": "swin_block5",
+}
+
+
+def _check_module(mod):
+    assert mod.NEUROTAX_VERSION == "5.4"
+    for vendor, canon in EXPECTED_5_4.items():
+        key = f"block.0.{vendor}.weight"
+        got = mod.normalize_tensor_name_strict(key)
+        assert got == f"block.0.{canon}.weight", (vendor, got)
+        assert mod.normalize_tensor_name_strict(got) == got, (vendor, got)
+
+
+def test_triton_neurotax_5_4_vocabulary_and_sha256_pin():
+    from neurobrix.triton import neurotax as tr_nt
+    _check_module(tr_nt)
+    raw = Path(tr_nt.__file__).read_bytes()
+    assert b"\xe2\x80\x94" not in raw
+    assert hashlib.sha256(raw).hexdigest() == CANONICAL_SHA256
+
+
+def test_pytorch_neurotax_5_4_vocabulary_and_twin_bytes():
+    if importlib.util.find_spec("torch") is None:
+        pytest.skip("torch not installed")
+    from neurobrix.pytorch import neurotax as pt_nt
+    from neurobrix.triton import neurotax as tr_nt
+    _check_module(pt_nt)
+    pt_bytes = Path(pt_nt.__file__).read_bytes()
+    tr_bytes = Path(tr_nt.__file__).read_bytes()
+    assert pt_bytes == tr_bytes
+    assert hashlib.sha256(pt_bytes).hexdigest() == CANONICAL_SHA256
