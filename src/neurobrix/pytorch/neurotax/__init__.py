@@ -40,7 +40,9 @@ from dataclasses import dataclass
 #: audio, and clipped-linear canonical vocabulary (additive minor bump).
 #: 5.3: adds Gemma 4 vision embedder canonical vocabulary (`multimodal_embedder`, `patch_dense`,
 #: `patch_ln` stem for `patch_ln1`/`patch_ln2`, `pos_norm`; additive minor bump).
-NEUROTAX_VERSION = "5.3"
+#: 5.4: adds dense-Swin RDG canonical stems (`adjust` -> `adjust_conv`, `swin` -> `swin_block`
+#: for glued-index `adjust1..`/`swin1..`; additive minor bump).
+NEUROTAX_VERSION = "5.4"
 
 
 def _neurotax_major_minor(version) -> Tuple[int, int]:
@@ -869,6 +871,10 @@ class SynonymRegistry:
         "patch_dense": "patch_proj",
         "patch_ln": "patch_norm",            # stem for glued-index patch_ln1, patch_ln2
         "pos_norm": "pos_norm",
+
+        # --- Dense-Swin RDG canonical stems (5.4) ---------------------------------------------
+        "adjust": "adjust_conv",             # stem for glued-index adjust1..adjust5 (1x1 channel adjust conv)
+        "swin": "swin_block",                # stem for glued-index swin1..swin5 (SwinTransformerBlock)
     }
 
     # Patterns that should NEVER be modified
