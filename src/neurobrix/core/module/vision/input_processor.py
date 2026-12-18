@@ -38,7 +38,7 @@ class ImageInputProcessor:
 
     SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "pad_square_resize", "native_patch_grid",
                  "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid",
-                 "patch_pos_grid", "Gemma4ImageProcessor")
+                 "patch_pos_grid", "Gemma4ImageProcessor", "Qwen2VLImageProcessorFast")
     DICT_DSP = {
         "minicpm_adaptive_slice": image_dsp.minicpm_adaptive_slice_np,
         "longest_edge_patch_grid": image_dsp.longest_edge_patch_grid_np,
@@ -90,7 +90,7 @@ class ImageInputProcessor:
             out = ImageInputProcessor.DICT_DSP[preprocessing_type](str(image_path), preprocessor_config)
             return {k: np.ascontiguousarray(v) for k, v in out.items()}
 
-        if preprocessing_type == "native_patch_grid":
+        if preprocessing_type in ("native_patch_grid", "Qwen2VLImageProcessorFast"):
             if not isinstance(preprocessor_config, dict):
                 raise RuntimeError(
                     "ZERO FALLBACK: native_patch_grid requires the model's "
