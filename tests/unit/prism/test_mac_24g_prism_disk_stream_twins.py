@@ -194,3 +194,27 @@ def test_disk_stream_embed_ref_shape_and_ple_disambiguation_twin_branches():
     ple = steps._get_ple_embed_weight("model.language_model")
     assert emb is not None and emb.shape == (262144, 2560)
     assert ple is not None and ple.shape == (262144, 10752)
+
+
+def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bounded(tmp_path: Path):
+    from neurobrix.pytorch.prism.solver import PrismSolver as PTSolver
+    from neurobrix.triton.prism.solver import PrismSolver as TRSolver
+
+    proc_dir = tmp_path / "modules" / "processor"
+    proc_dir.mkdir(parents=True)
+    (proc_dir / "processor_config.json").write_text("{corrupt json", encoding="utf-8")
+    ctr = SimpleNamespace(cache_path=tmp_path)
+    for cls in (PTSolver, TRSolver):
+        s = cls()
+        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+            s._effective_prompt_margin(ctr, {})
+
+    (proc_dir / "processor_config.json").write_text(
+        json.dumps({"image_processor": {"max_soft_tokens": 1120}}), encoding="utf-8"
+    )
+    for cls in (PTSolver, TRSolver):
+        s = cls()
+        s._serve_mode = True
+        s._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}
+        s._kv_declared = lambda _c: ("model.language_model", 1024)
+        assert s._kv_min_tokens(ctr) == 1024

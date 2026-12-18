@@ -5080,10 +5080,12 @@ class PrismSolver:
                     _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
                     _ip = _pc.get("image_processor") or {}
                     _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
-                    if _soft > 0:
-                        prompt_margin += _soft
-                except Exception:
-                    pass
+                except (OSError, ValueError, TypeError) as exc:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: failed to read VLM soft-token budget from {_pc_path}: {exc}"
+                    ) from exc
+                if _soft > 0:
+                    prompt_margin += _soft
         return prompt_margin
 
     def _kv_effective_dtype(self, container, dtype_str: str) -> str:
@@ -5114,6 +5116,9 @@ class PrismSolver:
         prompt_margin = self._effective_prompt_margin(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
         tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
+        declared = self._kv_declared(container)
+        if declared is not None and declared[1] > 0:
+            tokens = min(tokens, int(declared[1]))
         return min(tokens, self._max_context()) if self._max_context() is not None else tokens
 
     def _request_max_tokens(self, defaults) -> int:
