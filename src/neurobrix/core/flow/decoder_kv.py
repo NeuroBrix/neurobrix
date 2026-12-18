@@ -84,11 +84,15 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
     inputs = list(dag.get("input_tensor_ids") or [])
     self_uids, cross_uids = attention_kinds(dag)
     num_heads = head_dim = kv_heads_at_op = v_head_dim = None
+    layer_k_dims: List[int] = []
+    layer_v_dims: List[int] = []
     for uid in self_uids:
         op = ops[uid]
         shapes = op.get("input_shapes") or []
+        lkd = lvd = None
         if shapes and len(shapes[0]) == 4:
             nh, hd = int(shapes[0][1]), int(shapes[0][3])
+            lkd = hd
             if num_heads is None:
                 num_heads, head_dim = nh, hd
             else:
@@ -100,10 +104,13 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
             if len(shapes) >= 3 and len(shapes[1]) == 4 and len(shapes[2]) == 4:
                 kvh = int(shapes[1][1])
                 vd = int(shapes[2][2] if attrs.get("nbx_v_pre_transposed") else shapes[2][3])
+                lvd = vd
                 if kv_heads_at_op is None:
                     kv_heads_at_op, v_head_dim = kvh, vd
                 else:
                     v_head_dim = max(v_head_dim, vd)
+        layer_k_dims.append(lkd if lkd is not None else (head_dim or 0))
+        layer_v_dims.append(lvd if lvd is not None else (lkd if lkd is not None else (v_head_dim or head_dim or 0)))
     if not self_uids:
         return None
     if num_heads is None:
@@ -122,6 +129,7 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
     return {
         "num_layers": len(self_uids), "num_heads": num_heads, "head_dim": head_dim,
         "kv_heads_at_op": kv_heads_at_op, "v_head_dim": v_head_dim,
+        "layer_k_dims": layer_k_dims, "layer_v_dims": layer_v_dims,
         "self_attn_uids": self_uids, "cross_attn_uids": cross_uids,
         "arange_uids": arange_uids, "position_slice_uids": position_slice_uids,
         "position_cumsum_uids": position_cumsum_uids, "positions_input": positions_input,

@@ -31,6 +31,17 @@ def observe(census, op_uid: str, result: Any) -> None:
         x = x.view_as_real()
     if x.nbx_dtype not in _FLOATING:
         return
+    if getattr(x, "is_cpu", False) or str(getattr(x, "device", "")).startswith("cpu"):
+        import numpy as np
+        arr = np.abs(x.numpy().astype(np.float32, copy=False))
+        if arr.size == 0:
+            return
+        m = float(np.max(arr))
+        nonfinite = not math.isfinite(m)
+        if nonfinite:
+            m = float(np.max(np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)))
+        census.observe_host(op_uid, m, nonfinite)
+        return
     a = nt.abs(x)
     m = float(nt.amax(a).item())
     nonfinite = not math.isfinite(m)

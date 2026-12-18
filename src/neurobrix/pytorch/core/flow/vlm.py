@@ -323,6 +323,15 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             # merged-token sanity: placeholder count must equal t*h*w/merge²
             t, h, w = (int(x) for x in vis_grid.reshape(-1)[:3])
             expected = image_positions([(t, h, w)], merge)
+            if n_modal != expected and not has_deepstack:
+                # Vision towers returning BaseModelOutputWithPooling(last_hidden_state, pooler_output)
+                # emit unmerged patch tokens on output_0 and merged LM-dim tokens on output_1.
+                alt = resolved.get(f"{vision_name}.output_1")
+                if alt is not None and hasattr(alt, "dim") and alt.dim() in (2, 3):
+                    alt_n = alt.shape[0] if alt.dim() == 2 else alt.shape[1]
+                    if alt_n == expected:
+                        modal_embeds = (alt.unsqueeze(0) if alt.dim() == 2 else alt).to(dtype=dtype)
+                        n_modal = modal_embeds.shape[1]
             if n_modal != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: vision output has {n_modal} tokens but "

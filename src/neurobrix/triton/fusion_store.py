@@ -51,6 +51,23 @@ def _resolve_fused_adaln_modulate(x_normed, scale, shift):
     return nbxtensor.fused_adaln_modulate(x_normed, scale, shift)
 
 
+def _resolve_fused_indexed_bmm(weight, indices, x):
+    """Compute ``nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x)`` in bounded <=64 MB chunks."""
+    import nbxtensor
+
+    n = int(indices.shape[0])
+    m, k = int(weight.shape[1]), int(weight.shape[2])
+    elem_bytes = max(1, int(getattr(getattr(weight, "nbx_dtype", None), "itemsize", 2)))
+    chunk = max(1, min(n, (64 * 1024 * 1024) // max(1, m * k * elem_bytes)))
+    if n <= chunk:
+        return nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x)
+    parts = []
+    for s in range(0, n, chunk):
+        e = min(s + chunk, n)
+        parts.append(nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices[s:e]), x[s:e]))
+    return nbxtensor.cat(parts, dim=0)
+
+
 FUSION_KERNEL_STORE: Dict[str, Callable[..., Any]] = {
     "custom::adaln_modulate_fused": _resolve_fused_adaln_modulate,
     "adaln_modulate_fused": _resolve_fused_adaln_modulate,
@@ -60,6 +77,8 @@ FUSION_KERNEL_STORE: Dict[str, Callable[..., Any]] = {
     "geglu_fused": _resolve_fused_geglu,
     "custom::residual_rms_norm_fused": _resolve_fused_residual_rms_norm,
     "residual_rms_norm_fused": _resolve_fused_residual_rms_norm,
+    "custom::indexed_bmm": _resolve_fused_indexed_bmm,
+    "indexed_bmm": _resolve_fused_indexed_bmm,
 }
 
 
