@@ -178,6 +178,11 @@ class DiskStreamEmbedRef:
         spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
         return _resolve_target_dtype(spec["sf_dtype"], self.compute_dtype)
 
+    @property
+    def shape(self) -> tuple:
+        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
+        return tuple(int(d) for d in spec["shape"])
+
     def stream_ids(self, ids: Sequence[int]) -> torch.Tensor:
         out = self.strategy.run_disk_stream_embed(
             self.specs, ids, device=self.device, compute_dtype=self.compute_dtype

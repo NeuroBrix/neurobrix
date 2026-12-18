@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, List, Mapping, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -4516,10 +4516,12 @@ class PrismSolver:
                     _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
                     _ip = _pc.get("image_processor") or {}
                     _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
-                    if _soft > 0:
-                        prompt_margin += _soft
-                except Exception:
-                    pass
+                except (OSError, ValueError, TypeError) as exc:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: failed to read VLM soft-token budget from {_pc_path}: {exc}"
+                    ) from exc
+                if _soft > 0:
+                    prompt_margin += _soft
         return prompt_margin
 
     def _kv_effective_dtype(self, container, dtype_str: str) -> str:
@@ -4550,6 +4552,9 @@ class PrismSolver:
         prompt_margin = self._effective_prompt_margin(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
         tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
+        declared = self._kv_declared(container)
+        if declared is not None and declared[1] > 0:
+            tokens = min(tokens, int(declared[1]))
         return min(tokens, self._max_context()) if self._max_context() is not None else tokens
 
     def _request_max_tokens(self, defaults) -> int:
@@ -8235,8 +8240,10 @@ class PrismSolver:
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            _auto_mb = min(128, max(16, int(_avail_flow // (16 * _mb)))) if (self.ssd_stream_budget_mb == 0 and _avail_flow > 0 and can_drop_pages()) else 0
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = _dsp.resolve_flow_read_budget(
                 _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb,
+                auto_budget_mb=_auto_mb, container=container,
                 defer_to_crowding=_dsp.has_promotable_beside(resident_beside, sorted_comps, streamed, tiled, unstreamable, graphs, _sized, lambda s: self._resident_beside_streamed(container, sorted_comps, s, cost=cost)))
             if segment_budget <= 0:
                 return _no(
