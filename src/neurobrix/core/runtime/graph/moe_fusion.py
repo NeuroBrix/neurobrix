@@ -247,7 +247,51 @@ def unfused_routers(dag: Dict[str, Any]) -> List[str]:
         op = ops.get(uid) or {}
         if op.get("op_type") == "custom::moe_fused":
             covered.update((op.get("attributes") or {}).get("gate_group") or [])
-    return [uid for uid in wide if uid not in covered]
+    tensors = dag.get("tensors", {})
+    cons_map = _build_consumer_map(ops, order)
+    return [
+        uid for uid in wide
+        if uid not in covered and not _is_vectorized_index_moe_router(uid, ops, tensors, cons_map)
+    ]
+
+
+def _is_vectorized_index_moe_router(
+    topk_uid: str, ops: Dict[str, Any], tensors: Dict[str, Any], consumer_map: Dict[str, List[str]]
+) -> bool:
+    """True when topk_uid dynamically gathers top-k experts from a 3D stacked expert parameter via aten::index."""
+    tk = ops.get(topk_uid) or {}
+    outs = tk.get("output_tensor_ids") or []
+    if len(outs) < 2:
+        return False
+    frontier = [outs[1]]
+    seen = set(frontier)
+    for _ in range(4):
+        nxt = []
+        for tid in frontier:
+            for cid in consumer_map.get(tid, ()):
+                cop = ops.get(cid) or {}
+                ot = cop.get("op_type")
+                if ot == "aten::index":
+                    in_tids = cop.get("input_tensor_ids") or []
+                    if in_tids and str(in_tids[0]).startswith("param::"):
+                        p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
+                        if len(p_shape) == 3:
+                            g_outs = cop.get("output_tensor_ids") or ()
+                            if any(
+                                (ops.get(gc) or {}).get("op_type") == "aten::bmm"
+                                for go in g_outs
+                                for gc in consumer_map.get(go, ())
+                            ):
+                                return True
+                elif ot in ("aten::view", "aten::reshape", "aten::clamp", "aten::flatten", "aten::_to_copy"):
+                    for otid in cop.get("output_tensor_ids") or ():
+                        if otid not in seen:
+                            seen.add(otid)
+                            nxt.append(otid)
+        frontier = nxt
+        if not frontier:
+            break
+    return False
 
 
 def _wide_topks(ops: Dict[str, Any], order: List[str]) -> List[str]:

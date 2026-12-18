@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Register `Qwen2VLImageProcessorFast` in `ImageInputProcessor` (native patch grid).
+- Solve tiny UniPC order-2/3 linear systems on CPU in `unipc_multistep.py` to avoid `CUSOLVER_STATUS_INTERNAL_ERROR` on full GPUs.
+- Recognize dynamic vectorized 3D expert-parameter `aten::index` MoE routing in `moe_fusion.unfused_routers`.
+
+
 ### Added
 - Patch-position vision preprocessing (`patch_pos_grid_np` / `Gemma4ImageProcessor`) and Per-Layer Embeddings (PLE) VLM flow twins across `core`, `pytorch/`, and `triton/` (zero Torch in `triton/`).
 
