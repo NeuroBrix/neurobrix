@@ -38,7 +38,9 @@ from dataclasses import dataclass
 #: decay_gate_proj, beta_proj.
 #: 5.2: adds Gemma 4 / MedGemma 2 multimodal, per-layer embedding (PLE), MoE scale, conformer
 #: audio, and clipped-linear canonical vocabulary (additive minor bump).
-NEUROTAX_VERSION = "5.2"
+#: 5.3: adds Gemma 4 vision embedder canonical vocabulary (`multimodal_embedder`, `patch_dense`,
+#: `patch_ln` stem for `patch_ln1`/`patch_ln2`, `pos_norm`; additive minor bump).
+NEUROTAX_VERSION = "5.3"
 
 
 def _neurotax_major_minor(version) -> Tuple[int, int]:
@@ -861,6 +863,12 @@ class SynonymRegistry:
         "input_min": "in_clip_min",
         "output_max": "out_clip_max",
         "output_min": "out_clip_min",
+
+        # --- Gemma 4 vision embedder canonical vocabulary (5.3) -------------------------------
+        "multimodal_embedder": "multimodal_embed",
+        "patch_dense": "patch_proj",
+        "patch_ln": "patch_norm",            # stem for glued-index patch_ln1, patch_ln2
+        "pos_norm": "pos_norm",
     }
 
     # Patterns that should NEVER be modified
