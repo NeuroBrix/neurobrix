@@ -74,8 +74,8 @@ class VLMSteps:
         if executor is None:
             return None
         for key in executor._weights:
-            if ("embed_tokens" in key or "token_embed" in key
-                    or key == "embed.weight"):
+            if ("ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key
+                    or key == "embed.weight")):
                 return executor._weights[key]
         # Second pass (R30 mirror) - the NeuroTax substring rule
         # ("embed" in key) with the declared vocab_size as the
@@ -87,11 +87,21 @@ class VLMSteps:
         if vocab is None:
             return _disk_stream_embed_ref(executor)
         for key, tensor in executor._weights.items():
-            if ("embed" in key and tensor is not None
+            if ("ple_token_embed" not in key and "embed" in key and tensor is not None
                     and getattr(tensor, "ndim", 0) == 2
                     and int(tensor.shape[0]) == int(vocab)):
                 return tensor
         return _disk_stream_embed_ref(executor)
+
+    def _get_ple_embed_weight(self, comp_name: str):
+        """Return the packed per-layer token embedding weight (`ple_token_embed.weight`) when declared."""
+        executor = self.ctx.executors.get(comp_name)
+        if executor is None:
+            return None
+        for key in executor._weights:
+            if "ple_token_embed" in key or "embed_tokens_per_layer" in key:
+                return executor._weights[key]
+        return None
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
@@ -125,7 +135,7 @@ class AudioLLMSteps:
         executor = self.ctx.executors.get(comp_name)
         if executor is not None:
             for key in executor._weights:
-                if "embed_tokens" in key or "token_embed" in key:
+                if "ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key):
                     return executor._weights[key]
         ref = _disk_stream_embed_ref(executor) if executor is not None else None
         if ref is not None:
@@ -475,3 +485,4 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
     for tied_name in ("head.weight", "model.token_embed.weight"):
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
+

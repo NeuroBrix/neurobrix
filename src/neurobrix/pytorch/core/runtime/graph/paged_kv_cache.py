@@ -138,11 +138,19 @@ class PagedKVCache:
             raise ValueError(f"ZERO FALLBACK: int4_asymmetric requires even head_dim, got {dim}")
         return torch.uint8, dim // 2
 
-    def _layer_pools(self, layer_idx: int, device) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _layer_pools(self, layer_idx: int, device, k_head_dim: Optional[int] = None,
+                     v_head_dim: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
         """The layer's pools on its device, extended to the pool's page count (pages added by `grow`)."""
         n = self.pool.num_pages
-        k_dtype, k_dim = self._storage_dtype_and_dim(self.config.k_head_dim)
-        v_dtype, v_dim = self._storage_dtype_and_dim(self.config.v_head_dim)
+        kd = int(k_head_dim) if k_head_dim is not None else self.config.k_head_dim
+        vd = int(v_head_dim) if v_head_dim is not None else self.config.v_head_dim
+        if kd > self.config.k_head_dim or vd > self.config.v_head_dim:
+            raise RuntimeError(
+                f"ZERO FALLBACK: layer {layer_idx} head dims ({kd}, {vd}) exceed planned KV cache "
+                f"({self.config.k_head_dim}, {self.config.v_head_dim})"
+            )
+        k_dtype, k_dim = self._storage_dtype_and_dim(kd)
+        v_dtype, v_dim = self._storage_dtype_and_dim(vd)
         kp, vp = self.k_pools.get(layer_idx), self.v_pools.get(layer_idx)
         if kp is None:
             kp = torch.zeros((n, self.config.num_kv_heads, self.page_tokens, k_dim), dtype=k_dtype, device=device)
@@ -269,7 +277,7 @@ class PagedKVCache:
                 raise RuntimeError(f"ZERO FALLBACK: writing up to position {end} with {self.spilled} spilled and the "
                                    f"card's {self.card_pages} pages of {self.page_tokens} - a prompt past the card's "
                                    f"reach (its chunks would attend over spilled positions)")
-        kp, vp = self._layer_pools(layer_idx, k.device)
+        kp, vp = self._layer_pools(layer_idx, k.device, k_head_dim=int(k.shape[3]), v_head_dim=int(v.shape[3]))
         tpp = self.page_tokens
         # the card's positions of this step (the first `spilled` live on the host)
         start, end = start - self.spilled, end - self.spilled
@@ -435,8 +443,8 @@ class PagedKVCache:
         """(layers, K page bytes, V page bytes) of one page index, once every layer's pools exist."""
         if len(self.k_pools) != self.config.num_layers:
             raise RuntimeError("ZERO FALLBACK: the KV host tier read the cache's layout before every layer prefilled")
-        kb = self._pool_page_bytes(self.k_pools[0], self.k_scales.get(0), self.k_zps.get(0))
-        vb = self._pool_page_bytes(self.v_pools[0], self.v_scales.get(0), self.v_zps.get(0))
+        kb = max(self._pool_page_bytes(self.k_pools[i], self.k_scales.get(i), self.k_zps.get(i)) for i in range(self.config.num_layers))
+        vb = max(self._pool_page_bytes(self.v_pools[i], self.v_scales.get(i), self.v_zps.get(i)) for i in range(self.config.num_layers))
         return self.config.num_layers, kb, vb
 
     def tier_length(self) -> int:
@@ -466,7 +474,7 @@ class PagedKVCache:
                 if zp is not None:
                     parts.append(zp[idx].reshape(len(pages), -1).view(torch.uint8).cpu().numpy())
                 packed = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
-                rows[:, off:off + nb] = packed
+                rows[:, off:off + packed.shape[1]] = packed
                 off += nb
         for i, hp in enumerate(host_pages):
             host.page_view(hp)[:] = rows[i]

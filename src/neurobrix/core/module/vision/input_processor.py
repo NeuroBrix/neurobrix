@@ -37,10 +37,13 @@ class ImageInputProcessor:
     """Routes to the correct image preprocessor based on declared type."""
 
     SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "pad_square_resize", "native_patch_grid",
-                 "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid")
+                 "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid",
+                 "patch_pos_grid", "Gemma4ImageProcessor")
     DICT_DSP = {
         "minicpm_adaptive_slice": image_dsp.minicpm_adaptive_slice_np,
         "longest_edge_patch_grid": image_dsp.longest_edge_patch_grid_np,
+        "patch_pos_grid": image_dsp.patch_pos_grid_np,
+        "Gemma4ImageProcessor": image_dsp.patch_pos_grid_np,
     }
     ARRAY_DSP = {
         "clip_centercrop": image_dsp.clip_centercrop_np,
@@ -241,7 +244,7 @@ def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
     vlm_blk = ((topology or {}).get("flow", {}) or {}).get("vlm") or {}
     vlm_prep = vlm_blk.get("preprocessing")
     has_vlm_prep = bool(
-        (vlm_prep.get("type") if isinstance(vlm_prep, dict) else vlm_prep)
+        ((vlm_prep.get("type") or vlm_prep.get("image_processor_type")) if isinstance(vlm_prep, dict) else vlm_prep)
         or (vlm_blk.get("input") or {}).get("preprocessing")
     )
     return not has_vlm_prep
@@ -308,9 +311,19 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     inputs: dict = {}
     vlm_blk = (topology.get("flow", {}) or {}).get("vlm") or {}
     vlm_input, vlm_prep = vlm_blk.get("input", {}), vlm_blk.get("preprocessing") or {}
-    prep_type = (vlm_prep.get("type") if isinstance(vlm_prep, dict) else None) or vlm_input.get("preprocessing")
+    prep_type = (
+        (vlm_prep.get("type") or vlm_prep.get("image_processor_type"))
+        if isinstance(vlm_prep, dict) else None
+    ) or vlm_input.get("preprocessing")
     if prep_type:
-        prep_cfg = dict(vlm_prep) if isinstance(vlm_prep, dict) else {}
+        prep_cfg = {}
+        proc_json = Path(cache_path) / "modules" / "processor" / "processor_config.json"
+        if proc_json.exists():
+            _pdoc = json.loads(proc_json.read_text(encoding="utf-8")) or {}
+            if isinstance(_pdoc.get("image_processor"), dict):
+                prep_cfg.update(_pdoc["image_processor"])
+        if isinstance(vlm_prep, dict):
+            prep_cfg.update(vlm_prep)
         if prep_type == "longest_edge_patch_grid" and "merge_size" not in prep_cfg and vlm_blk.get("spatial_merge_size"):
             prep_cfg["merge_size"] = vlm_blk["spatial_merge_size"]
         vis = ImageInputProcessor.process(prep_type, image_path, preprocessor_config=prep_cfg)

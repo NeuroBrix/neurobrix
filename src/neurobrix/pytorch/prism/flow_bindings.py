@@ -270,6 +270,18 @@ class FlowBindings:
         import numpy as np
         in_cfg = v.get("input") or {}
         ins = prepare_image_inputs(self.topology, self.container_name, str(self.image_path), self.cache_path)
+        if "input::pixel_position_ids" in (self.graph(comp).get("tensors") or {}):
+            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
+            pos = ins.get("global.pixel_position_ids")
+            if pix is None or pos is None:
+                raise ValueError(
+                    f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's "
+                    f"image - missing pixel_values/pixel_position_ids for '{comp}'"
+                )
+            return {
+                "pixel_values": tuple(int(d) for d in pix.shape),
+                "pixel_position_ids": tuple(int(d) for d in pos.shape),
+            }
         if "input::all_pixel_values" in (self.graph(comp).get("tensors") or {}):
             # the STAGED contract (the flow's own detection, TritonVLMEngine._execute_staged_splice): the tower
             # takes the processor's three outputs, `tgt_sizes` binding by its values (MiniCPM-o-4_5)
