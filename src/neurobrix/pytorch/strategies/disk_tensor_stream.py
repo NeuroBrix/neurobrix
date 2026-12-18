@@ -174,6 +174,11 @@ class DiskStreamEmbedRef:
         self.compute_dtype = compute_dtype
 
     @property
+    def shape(self) -> Tuple[int, ...]:
+        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
+        return tuple(int(d) for d in spec["shape"])
+
+    @property
     def dtype(self):
         spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
         return _resolve_target_dtype(spec["sf_dtype"], self.compute_dtype)

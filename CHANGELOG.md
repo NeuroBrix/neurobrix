@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Exposed `DiskStreamEmbedRef.shape` on both PyTorch and Triton branches, enforced zero-fallback error reporting on unreadable `processor_config.json`, and capped `_kv_min_tokens` by the decoder declared KV window.
 - Unified VLM soft-token prompt margin (`processor_config.json`) across Prism KV reservation and KV cache sizing on both PyTorch and Triton branches, and enabled multi-table 2D embedding disk streaming (including `ple_token_embed.weight`) for 24 GB unified-memory devices.
 - Fused single-consumer vectorized 3D-expert `aten::index -> aten::bmm` into chunked `custom::indexed_bmm` on PyTorch and Triton, selected `pooler_output` (`output_1`) for `BaseModelOutputWithPooling` vision towers, used per-layer KV head dims in Triton private KV pool restore, and guarded CPU-resident tensors in `triton/range_census.py`.
 - Register `Qwen2VLImageProcessorFast` in `ImageInputProcessor` (native patch grid).
