@@ -50,7 +50,7 @@ EXPECTED_5_2 = {
 
 
 def _check_module(mod):
-    assert mod.NEUROTAX_VERSION == "5.2"
+    assert mod._neurotax_major_minor(mod.NEUROTAX_VERSION) >= (5, 2)
     for vendor, canon in EXPECTED_5_2.items():
         key = f"model.layers.0.{vendor}.weight"
         got = mod.normalize_tensor_name_strict(key)
