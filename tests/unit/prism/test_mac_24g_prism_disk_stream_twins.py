@@ -216,5 +216,5 @@ def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bou
         s = cls()
         s._serve_mode = True
         s._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}
-        s._kv_declared = lambda _c: ("model.language_model", 1024)
+        s._kv_declared = lambda _c: ("model.language_model", {"window": 1024})
         assert s._kv_min_tokens(ctr) == 1024
