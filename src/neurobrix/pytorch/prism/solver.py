@@ -4547,15 +4547,15 @@ class PrismSolver:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
         serving, 64 without max_tokens, bounded by --max-context when set. One authority: `_try_layer_streaming`
         reserves at least this beside its segments, or the plan it cuts is refused."""
-        from neurobrix.core.state.price import kv_min_tokens
+        from neurobrix.core.state.price import effective_kv_window, kv_min_tokens
         defaults = self._read_defaults(container) or {}
         prompt_margin = self._effective_prompt_margin(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
         tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
         declared = self._kv_declared(container)
-        if declared is not None and declared[1] > 0:
-            tokens = min(tokens, int(declared[1]))
-        return min(tokens, self._max_context()) if self._max_context() is not None else tokens
+        window = int((declared[1] or {}).get("window") or 0) if declared is not None else 0
+        eff = effective_kv_window(window, self._max_context())
+        return min(tokens, eff) if eff else tokens
 
     def _request_max_tokens(self, defaults) -> int:
         """The tokens the KV floor and estimate are priced for: a run's own request (`InputConfig.max_tokens`, the
