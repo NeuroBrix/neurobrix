@@ -16,26 +16,39 @@ def test_unipc_solves_small_linear_system_on_cpu():
         assert ".cpu()" in src, f"{fn.__name__} must solve tiny R/b system on CPU"
 
 
-def test_unfused_routers_recognizes_vectorized_3d_index_moe():
-    dag = {
-        "execution_order": ["aten.topk::0", "aten.view::0", "aten.clamp::0", "aten.index::0"],
-        "tensors": {
-            "param::block.0.expert.ffn_gate_up": {"shape": [128, 1408, 2816]},
+def test_unfused_routers_recognizes_vectorized_3d_index_bmm_moe():
+    base_ops = {
+        "aten.topk::0": {
+            "op_type": "aten::topk",
+            "input_tensor_ids": ["logits"],
+            "output_tensor_ids": ["w", "idx"],
+            "attributes": {"k": 8},
         },
+        "aten.view::0": {"op_type": "aten::view", "input_tensor_ids": ["idx"], "output_tensor_ids": ["idx_flat"]},
+        "aten.clamp::0": {"op_type": "aten::clamp", "input_tensor_ids": ["idx_flat"], "output_tensor_ids": ["idx_clamped"]},
+        "aten.index::0": {
+            "op_type": "aten::index",
+            "input_tensor_ids": ["param::block.0.expert.ffn_gate_up", "idx_clamped"],
+            "output_tensor_ids": ["gathered"],
+        },
+    }
+    dag_no_bmm = {
+        "execution_order": ["aten.topk::0", "aten.view::0", "aten.clamp::0", "aten.index::0"],
+        "tensors": {"param::block.0.expert.ffn_gate_up": {"shape": [128, 1408, 2816]}},
+        "ops": dict(base_ops),
+    }
+    assert unfused_routers(dag_no_bmm) == ["aten.topk::0"]
+
+    dag_with_bmm = {
+        "execution_order": ["aten.topk::0", "aten.view::0", "aten.clamp::0", "aten.index::0", "aten.bmm::0"],
+        "tensors": {"param::block.0.expert.ffn_gate_up": {"shape": [128, 1408, 2816]}},
         "ops": {
-            "aten.topk::0": {
-                "op_type": "aten::topk",
-                "input_tensor_ids": ["logits"],
-                "output_tensor_ids": ["w", "idx"],
-                "attributes": {"k": 8},
-            },
-            "aten.view::0": {"op_type": "aten::view", "input_tensor_ids": ["idx"], "output_tensor_ids": ["idx_flat"]},
-            "aten.clamp::0": {"op_type": "aten::clamp", "input_tensor_ids": ["idx_flat"], "output_tensor_ids": ["idx_clamped"]},
-            "aten.index::0": {
-                "op_type": "aten::index",
-                "input_tensor_ids": ["param::block.0.expert.ffn_gate_up", "idx_clamped"],
-                "output_tensor_ids": ["gathered"],
+            **base_ops,
+            "aten.bmm::0": {
+                "op_type": "aten::bmm",
+                "input_tensor_ids": ["gathered", "x_exp"],
+                "output_tensor_ids": ["out"],
             },
         },
     }
-    assert unfused_routers(dag) == []
+    assert unfused_routers(dag_with_bmm) == []

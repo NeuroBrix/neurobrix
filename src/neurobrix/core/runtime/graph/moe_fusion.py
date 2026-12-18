@@ -276,7 +276,13 @@ def _is_vectorized_index_moe_router(
                     if in_tids and str(in_tids[0]).startswith("param::"):
                         p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
                         if len(p_shape) == 3:
-                            return True
+                            g_outs = cop.get("output_tensor_ids") or ()
+                            if any(
+                                (ops.get(gc) or {}).get("op_type") == "aten::bmm"
+                                for go in g_outs
+                                for gc in consumer_map.get(go, ())
+                            ):
+                                return True
                 elif ot in ("aten::view", "aten::reshape", "aten::clamp", "aten::flatten", "aten::_to_copy"):
                     for otid in cop.get("output_tensor_ids") or ():
                         if otid not in seen:
