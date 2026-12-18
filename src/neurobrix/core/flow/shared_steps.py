@@ -101,7 +101,7 @@ class VLMSteps:
         for key in executor._weights:
             if "ple_token_embed" in key or "embed_tokens_per_layer" in key:
                 return executor._weights[key]
-        return None
+        return _disk_stream_embed_ref(executor, ple=True)
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
@@ -117,11 +117,23 @@ def _joint_keys() -> dict:
     return {normalize(vendor): role for vendor, role in _JOINT_VENDOR}
 
 
-def _disk_stream_embed_ref(executor):
+def _disk_stream_embed_ref(executor, *, ple: bool = False):
     specs = getattr(executor, "disk_stream_specs", None) or {}
     strat = getattr(executor, "disk_stream_strategy", None)
-    if strat is not None and any(s.get("kind") == "embed" for s in specs.values()):
-        return strat.make_disk_stream_embed_ref(specs, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
+    if strat is None:
+        return None
+    if ple:
+        sub = {
+            k: v for k, v in specs.items()
+            if v.get("kind") == "embed" and ("ple_token_embed" in k or "embed_tokens_per_layer" in k)
+        }
+    else:
+        sub = {
+            k: v for k, v in specs.items()
+            if v.get("kind") == "embed" and "ple_token_embed" not in k and "embed_tokens_per_layer" not in k
+        }
+    if sub:
+        return strat.make_disk_stream_embed_ref(sub, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
     return None
 
 
