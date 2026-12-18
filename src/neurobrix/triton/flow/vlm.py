@@ -375,6 +375,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
             t, h, wgrid = _read_small_ints(vis_grid, 3)
             expected = image_positions([(t, h, wgrid)], merge)
+            if n_modal != expected and not has_deepstack:
+                # Vision towers returning BaseModelOutputWithPooling(last_hidden_state, pooler_output)
+                # emit unmerged patch tokens on output_0 and merged LM-dim tokens on output_1.
+                alt = resolved.get(f"{vision_name}.output_1")
+                if isinstance(alt, Tensor) and alt.ndim in (2, 3):
+                    alt_n = alt.shape[0] if alt.ndim == 2 else alt.shape[1]
+                    if alt_n == expected:
+                        if alt.ndim == 2:
+                            n_a, h_a = alt.shape
+                            alt = alt.reshape(1, n_a, h_a)
+                        modal_embeds = alt.to(dtype)
+                        n_modal = modal_embeds.shape[1]
             if n_modal != expected:
                 raise RuntimeError(
                     f"ZERO FALLBACK: vision output has {n_modal} tokens but "

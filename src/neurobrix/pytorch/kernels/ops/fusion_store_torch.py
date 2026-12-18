@@ -89,9 +89,25 @@ def fused_rope(q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor,
     return _rope_apply(q, m), _rope_apply(k, m)
 
 
+def fused_indexed_bmm(weight: torch.Tensor, indices: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Compute ``torch.bmm(weight.index_select(0, indices), x)`` in bounded <=64 MB chunks."""
+    n = int(indices.shape[0])
+    m, k = int(weight.shape[1]), int(weight.shape[2])
+    elem_bytes = max(1, int(weight.element_size()))
+    chunk = max(1, min(n, (64 * 1024 * 1024) // max(1, m * k * elem_bytes)))
+    if n <= chunk:
+        return torch.bmm(weight.index_select(0, indices), x)
+    out = torch.empty((n, m, int(x.shape[2])), dtype=x.dtype, device=x.device)
+    for s in range(0, n, chunk):
+        e = min(s + chunk, n)
+        out[s:e] = torch.bmm(weight.index_select(0, indices[s:e]), x[s:e])
+    return out
+
+
 #: the fused ops `CompiledOpResolver` hands to `resolve_fused_op`
 FUSED_OP_NAMES = frozenset({"custom::swiglu", "swiglu", "custom::geglu", "geglu", "custom::residual_rms_norm",
-                            "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate", "custom::rope_fused"})
+                            "residual_rms_norm", "custom::adaln_modulate", "adaln_modulate", "custom::rope_fused",
+                            "custom::indexed_bmm", "indexed_bmm"})
 
 
 #: the fused ops a vendor file may name in `precision.compiled_inductor_fusions`, each its eager function: the name says
@@ -160,6 +176,8 @@ def resolve_fused_op(op_name: str, attrs: Dict[str, Any],
         return _fused("adaln_modulate", compiled)
     if op_name == "custom::rope_fused":
         return fused_rope
+    if op_name in ("custom::indexed_bmm", "indexed_bmm"):
+        return fused_indexed_bmm
     if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
         eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
         if "residual_rms_norm" not in compiled:

@@ -206,6 +206,8 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
     # none) looked at it. A router is covered when its topk left the order (its
     # layer was fused) or a fused op names it in its gate group (a multi-gate
     # layer keeps its gates in the graph and binds their blend).
+    _fuse_indexed_bmm_pairs(ops, execution_order, tensors)
+
     if declared:
         left = unfused_routers({"ops": ops, "execution_order": execution_order,
                                 "tensors": tensors})
@@ -271,7 +273,13 @@ def _is_vectorized_index_moe_router(
             for cid in consumer_map.get(tid, ()):
                 cop = ops.get(cid) or {}
                 ot = cop.get("op_type")
-                if ot == "aten::index":
+                if ot == "custom::indexed_bmm":
+                    in_tids = cop.get("input_tensor_ids") or []
+                    if in_tids and str(in_tids[0]).startswith("param::"):
+                        p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
+                        if len(p_shape) == 3:
+                            return True
+                elif ot == "aten::index":
                     in_tids = cop.get("input_tensor_ids") or []
                     if in_tids and str(in_tids[0]).startswith("param::"):
                         p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
@@ -2267,3 +2275,76 @@ def _unfused(dag: dict, family: str, declared: bool) -> dict:
             "built with. The fused routing is the only runnable form of this graph; its reference is the per-token "
             "oracle (nbxtensor tests/test_the_moe_route_prefill_on_a_device_is_each_token_routed_alone.py)")
     return dag
+
+
+def _fuse_indexed_bmm_pairs(
+    ops: Dict[str, Any], execution_order: List[str], tensors: Dict[str, Any]
+) -> int:
+    """Fuse single-consumer ``aten::index(W[E, M, K], [idx[N]]) -> aten::bmm(w_sel, x[N, K, P])``
+    into ``custom::indexed_bmm(W, idx, x)`` so prefill never materializes ``[N, M, K]``."""
+    cons = _build_consumer_map(ops, execution_order)
+    remove_uids: Set[str] = set()
+    fused = 0
+    for idx_uid in list(execution_order):
+        idx_op = ops.get(idx_uid)
+        if not idx_op or idx_op.get("op_type") != "aten::index":
+            continue
+        in_tids = idx_op.get("input_tensor_ids") or []
+        out_tids = idx_op.get("output_tensor_ids") or []
+        if len(in_tids) != 2 or len(out_tids) != 1:
+            continue
+        w_tid, i_tid = in_tids[0], in_tids[1]
+        w_shape = (tensors.get(w_tid) or {}).get("shape") or []
+        i_shape = (tensors.get(i_tid) or {}).get("shape") or []
+        if len(w_shape) != 3 or len(i_shape) != 1:
+            continue
+        idx_out = out_tids[0]
+        bmm_consumers = cons.get(idx_out) or []
+        if len(bmm_consumers) != 1:
+            continue
+        bmm_uid = bmm_consumers[0]
+        bmm_op = ops.get(bmm_uid)
+        if not bmm_op or bmm_op.get("op_type") != "aten::bmm":
+            continue
+        bmm_ins = bmm_op.get("input_tensor_ids") or []
+        if len(bmm_ins) != 2 or bmm_ins[0] != idx_out:
+            continue
+        x_tid = bmm_ins[1]
+        x_shape = (tensors.get(x_tid) or {}).get("shape") or (
+            (bmm_op.get("input_shapes") or [None, []])[1]
+        )
+        w_dtype = (tensors.get(w_tid) or {}).get("dtype") or (
+            (idx_op.get("input_dtypes") or [None, None])[0]
+        )
+        i_dtype = (tensors.get(i_tid) or {}).get("dtype") or (
+            (idx_op.get("input_dtypes") or [None, None])[1]
+        )
+        x_dtype = (tensors.get(x_tid) or {}).get("dtype") or (
+            (bmm_op.get("input_dtypes") or [None, None])[1]
+        )
+        bmm_op["op_type"] = "custom::indexed_bmm"
+        bmm_op["input_tensor_ids"] = [w_tid, i_tid, x_tid]
+        bmm_op["input_shapes"] = [list(w_shape), list(i_shape), list(x_shape)]
+        bmm_op["input_dtypes"] = [w_dtype, i_dtype, x_dtype]
+        bmm_op["attributes"] = {
+            "args": [
+                {"type": "tensor", "tensor_id": w_tid},
+                {"type": "tensor", "tensor_id": i_tid},
+                {"type": "tensor", "tensor_id": x_tid},
+            ],
+            "kwargs": {},
+        }
+        for t_ref in (w_tid, i_tid):
+            t_meta = tensors.get(t_ref)
+            if isinstance(t_meta, dict) and isinstance(t_meta.get("consumer_op_uids"), list):
+                t_meta["consumer_op_uids"] = [
+                    bmm_uid if c == idx_uid else c for c in t_meta["consumer_op_uids"]
+                ]
+        tensors.pop(idx_out, None)
+        remove_uids.add(idx_uid)
+        fused += 1
+    if remove_uids:
+        for u in remove_uids:
+            ops.pop(u, None)
+        execution_order[:] = [u for u in execution_order if u not in remove_uids]
+    return fused
