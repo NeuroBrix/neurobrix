@@ -583,8 +583,26 @@ class Zero3Strategy(TritonStrategy):
         nonblock = blocks.get(-1)
         if nonblock is not None and nonblock.get('weight_tensor_ids'):
             cpu_originals.update(self._snapshot_cpu_originals(executor, {-1: nonblock}))
+        # Flow-only non-block weights (e.g. token_embed, ple_token_embed) are loaded onto
+        # the GPU arena by weight_loader without appearing in graph op inputs, so `nonblock`
+        # misses them. Count every GPU-resident weight outside `real_blocks` against `budget`.
+        block_tids = {tid for entry in real_blocks.values() for tid in entry.get('weight_tensor_ids', ())}
+        nonblock_tids = set(nonblock.get('weight_tensor_ids', ())) if nonblock is not None else set()
+        seen_ids = {id(cpu_originals[tid]) for tid in nonblock_tids if tid in cpu_originals}
+        extra_on_card = 0
+        for wname, wt in (getattr(executor, "_weights", None) or getattr(executor, "weights", None) or {}).items():
+            if wname == "_arenas" or f"param::{wname}" in block_tids or wname in block_tids:
+                continue
+            dev = getattr(wt, "device", None)
+            if dev is not None and getattr(dev, "kind", None) != "cpu" and id(wt) not in seen_ids:
+                nbytes_fn = getattr(wt, "nbytes", None)
+                if callable(nbytes_fn):
+                    extra_on_card += int(nbytes_fn())
+                    seen_ids.add(id(wt))
         budget = int(self._resident_budget_mb(component_name) * 1024 * 1024)
-        resident, resident_bytes = self._resident_blocks(nonblock, real_blocks, cpu_originals, budget)
+        resident, resident_bytes = self._resident_blocks(
+            nonblock, real_blocks, cpu_originals, budget, extra_on_card=extra_on_card
+        )
         state_blocks = {**real_blocks, **({-1: nonblock} if -1 in resident else {})}
 
         state: Dict[str, Any] = {
@@ -646,7 +664,8 @@ class Zero3Strategy(TritonStrategy):
 
     @classmethod
     def _resident_blocks(cls, nonblock: Optional[Dict[str, Any]], real_blocks: Dict[int, Dict[str, Any]],
-                         cpu_originals: Dict[str, Any], budget: int) -> Tuple[Set[int], int]:
+                         cpu_originals: Dict[str, Any], budget: int,
+                         extra_on_card: int = 0) -> Tuple[Set[int], int]:
         """The blocks the plan keeps RESIDENT across passes (`resident_weight_mb`, the room its plan leaves on
         the card beside everything it holds with this component), and the bytes they spend: the non-block
         weights first - every pass reads them, op by op - then the blocks in execution order, each whole,
@@ -657,7 +676,7 @@ class Zero3Strategy(TritonStrategy):
         component against it. Before, the grant went to blocks alone and the non-block weights sat beside
         it unpriced - Qwen2.5-Coder-14B --triton on one V100-16GB: 9 blocks resident on top of them, out of
         memory at the second pass, short by 38 MB (2026-11-12 23:08)."""
-        spent = cls._host_bytes(nonblock, cpu_originals, on_card=True) if nonblock is not None else 0
+        spent = (cls._host_bytes(nonblock, cpu_originals, on_card=True) if nonblock is not None else 0) + int(extra_on_card)
         resident: Set[int] = set()
         for bidx in ([-1] if nonblock is not None else []) + sorted(real_blocks):
             nbytes = cls._host_bytes(nonblock if bidx == -1 else real_blocks[bidx], cpu_originals)

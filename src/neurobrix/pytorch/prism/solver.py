@@ -4604,7 +4604,19 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         kv_dtype = self._component_dtypes.get(decoder) or target_dtype
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
-        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
+        prompt_margin = defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN)
+        if container is not None and getattr(container, "cache_path", None):
+            _pc_path = container.cache_path / "modules" / "processor" / "processor_config.json"
+            if _pc_path.exists():
+                try:
+                    _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
+                    _ip = _pc.get("image_processor") or {}
+                    _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
+                    if _soft > 0:
+                        prompt_margin = int(prompt_margin) + _soft
+                except Exception:
+                    pass
+        common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
         size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, **room)

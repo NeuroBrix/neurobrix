@@ -87,15 +87,23 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
     for uid in self_uids:
         op = ops[uid]
         shapes = op.get("input_shapes") or []
-        if shapes and len(shapes[0]) == 4 and num_heads is None:
-            num_heads, head_dim = int(shapes[0][1]), int(shapes[0][3])
+        if shapes and len(shapes[0]) == 4:
+            nh, hd = int(shapes[0][1]), int(shapes[0][3])
+            if num_heads is None:
+                num_heads, head_dim = nh, hd
+            else:
+                head_dim = max(head_dim, hd)
             attrs = op.get("attributes") or {}
             # the keys and values as the graph hands them to the op: their head axis (grouped keys may
             # already be expanded to the query heads by the graph) and the value's head dim (a value
             # handed pre-transposed, [B, H, D, S], carries it on axis 2)
             if len(shapes) >= 3 and len(shapes[1]) == 4 and len(shapes[2]) == 4:
-                kv_heads_at_op = int(shapes[1][1])
-                v_head_dim = int(shapes[2][2] if attrs.get("nbx_v_pre_transposed") else shapes[2][3])
+                kvh = int(shapes[1][1])
+                vd = int(shapes[2][2] if attrs.get("nbx_v_pre_transposed") else shapes[2][3])
+                if kv_heads_at_op is None:
+                    kv_heads_at_op, v_head_dim = kvh, vd
+                else:
+                    v_head_dim = max(v_head_dim, vd)
     if not self_uids:
         return None
     if num_heads is None:

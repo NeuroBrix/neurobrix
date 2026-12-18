@@ -797,3 +797,89 @@ def pad_square_resize_np(image_path: str, cfg: dict) -> np.ndarray:
     arr = (arr - mean) / std
     arr = arr.transpose(2, 0, 1)[np.newaxis]
     return np.ascontiguousarray(arr, dtype=np.float32)
+
+
+def patch_pos_grid_np(image_path: str, cfg: dict) -> dict:
+    """Aspect-ratio-preserving patch grid with 2D (x, y) patch coordinates.
+
+    Data-driven implementation of the Gemma4ImageProcessor contract: resizes
+    to the largest (H, W) divisible by pooling_kernel_size * patch_size within
+    max_soft_tokens * pooling_kernel_size**2 patches, rescales/normalizes per
+    declared config, patchifies to [1, N, P*P*3] float32, and emits 2D patch
+    coordinates pixel_position_ids [1, N, 2] int64. ZERO FALLBACK on missing
+    required parameters.
+    """
+    import math
+    from PIL import Image
+
+    missing = [k for k in ("patch_size", "pooling_kernel_size", "max_soft_tokens", "rescale_factor")
+               if cfg.get(k) is None]
+    if missing:
+        raise RuntimeError(
+            f"ZERO FALLBACK: patch_pos_grid requires {missing} in "
+            "topology.flow.vlm.preprocessing or modules/processor/processor_config.json."
+        )
+    patch_size = int(cfg["patch_size"])
+    pool_k = int(cfg["pooling_kernel_size"])
+    max_soft = int(cfg["max_soft_tokens"])
+    rescale = float(cfg["rescale_factor"])
+    do_resize = bool(cfg.get("do_resize", True))
+    do_rescale = bool(cfg.get("do_rescale", True))
+    do_normalize = bool(cfg.get("do_normalize", False))
+    resample_code = int(cfg.get("resample", 3))
+    resample_map = {
+        0: Image.Resampling.NEAREST,
+        1: Image.Resampling.LANCZOS,
+        2: Image.Resampling.BILINEAR,
+        3: Image.Resampling.BICUBIC,
+        4: Image.Resampling.BOX,
+        5: Image.Resampling.HAMMING,
+    }
+    resample = resample_map.get(resample_code, Image.Resampling.BICUBIC)
+
+    img = _load_rgb(image_path)
+    width, height = img.size
+    if do_resize:
+        max_patches = max_soft * (pool_k ** 2)
+        side_mult = pool_k * patch_size
+        factor = math.sqrt((max_patches * (patch_size ** 2)) / float(height * width))
+        target_h = int(math.floor((factor * height) / side_mult)) * side_mult
+        target_w = int(math.floor((factor * width) / side_mult)) * side_mult
+        if target_h == 0 and target_w == 0:
+            raise RuntimeError(
+                f"ZERO FALLBACK: image ({height}x{width}) resized to 0x0 under side_mult={side_mult}."
+            )
+        if target_h == 0:
+            target_h = side_mult
+            target_w = max(side_mult, min(
+                int(math.floor((width / float(height)) * target_h / side_mult)) * side_mult,
+                (max_patches // (target_h // patch_size)) * patch_size,
+            ))
+        elif target_w == 0:
+            target_w = side_mult
+            target_h = max(side_mult, min(
+                int(math.floor((height / float(width)) * target_w / side_mult)) * side_mult,
+                (max_patches // (target_w // patch_size)) * patch_size,
+            ))
+        if target_h != height or target_w != width:
+            img = img.resize((target_w, target_h), resample)
+
+    arr = np.asarray(img, dtype=np.float32)
+    if do_rescale:
+        arr = arr * rescale
+    if do_normalize:
+        mean = np.asarray(cfg.get("image_mean", [0.0, 0.0, 0.0]), dtype=np.float32)
+        std = np.asarray(cfg.get("image_std", [1.0, 1.0, 1.0]), dtype=np.float32)
+        arr = (arr - mean) / std
+
+    # HWC -> CHW -> patches [N_patches, P*P*C]
+    chw = arr.transpose(2, 0, 1)
+    c, h, w = chw.shape
+    ph, pw = h // patch_size, w // patch_size
+    patches = chw.reshape(c, ph, patch_size, pw, patch_size).transpose(1, 3, 2, 4, 0).reshape(ph * pw, -1)
+    grid_x, grid_y = np.meshgrid(np.arange(pw, dtype=np.int64), np.arange(ph, dtype=np.int64), indexing="xy")
+    pos_ids = np.stack([grid_x, grid_y], axis=-1).reshape(ph * pw, 2)
+    return {
+        "pixel_values": np.ascontiguousarray(patches[np.newaxis], dtype=np.float32),
+        "pixel_position_ids": np.ascontiguousarray(pos_ids[np.newaxis], dtype=np.int64),
+    }

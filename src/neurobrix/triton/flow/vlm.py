@@ -213,12 +213,15 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 _vis_tensors = json.loads(vp.read_text(encoding="utf-8")).get("tensors", {})
             if "input::all_pixel_values" in _vis_tensors:
                 return self._execute_staged_splice(vlm), _vis_tensors
+        _lm_tensors = {}
         if lm_name:
             lp = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
             if lp.exists():
-                lt = json.loads(lp.read_text(encoding="utf-8")).get("tensors", {})
-                if "input::image_pos_masks" in lt:
-                    return self._execute_mrope_masked_splice(vlm, lt), _vis_tensors
+                _lm_tensors = json.loads(lp.read_text(encoding="utf-8")).get("tensors", {})
+                if "input::image_pos_masks" in _lm_tensors:
+                    return self._execute_mrope_masked_splice(vlm, _lm_tensors), _vis_tensors
+        if "input::pixel_position_ids" in _vis_tensors or "input::per_layer_inputs" in _lm_tensors:
+            return self._execute_patch_pos_ple_vlm(vlm, _vis_tensors, _lm_tensors), _vis_tensors
         return None, _vis_tensors
 
     def execute(self) -> Dict[str, Any]:
@@ -1863,3 +1866,227 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         raise RuntimeError(
             "ZERO FALLBACK: no lm_head weight and no embed weight - "
             "cannot project hidden states to logits.")
+
+    def _execute_patch_pos_ple_vlm(
+        self, vlm: Dict[str, Any], vis_tensors: Dict[str, Any], lm_tensors: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Data-driven patch-position vision + optional Per-Layer Embeddings (PLE) VLM flow.
+
+        Triggered when the vision graph declares `input::pixel_position_ids` or the LM graph
+        declares `input::per_layer_inputs`. Zero Torch; all parameters come from the container.
+        """
+        import math
+        defaults = self.ctx.pkg.defaults
+        resolved = self.ctx.variable_resolver.resolved
+        dtype = self._compute_dtype()
+
+        vision_name = vlm.get("vision_component")
+        proj_name = vlm.get("vision_projection_component")
+        lm_name = vlm.get("lm_component")
+        head_name = vlm.get("head_component")
+        image_token_id = vlm.get("image_token_id")
+        if not lm_name:
+            raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
+
+        in_cfg = vlm.get("input", {})
+        prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))
+        if not prompt:
+            raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
+        pixel_values = resolved.get(in_cfg.get("image_variable", "global.pixel_values"))
+        pixel_pos_ids = resolved.get("global.pixel_position_ids")
+        has_image = pixel_values is not None
+
+        modal_embeds: Optional[Tensor] = None
+        n_soft = 0
+        if has_image:
+            if not vision_name or not proj_name:
+                raise RuntimeError(
+                    "ZERO FALLBACK: patch-pos image path requires vision_component and vision_projection_component."
+                )
+            if pixel_pos_ids is None:
+                raise RuntimeError(
+                    "ZERO FALLBACK: vision graph declares pixel_position_ids but preprocessing emitted none."
+                )
+            self._ensure_weights_loaded(vision_name)
+            resolved["global.pixel_values"] = pixel_values
+            resolved[f"{vision_name}.pixel_values"] = pixel_values
+            resolved["global.pixel_position_ids"] = pixel_pos_ids
+            resolved[f"{vision_name}.pixel_position_ids"] = pixel_pos_ids
+            self._execute_component(vision_name, "forward", None)
+            vis_hidden = self._get_component_output(vision_name)
+            if vis_hidden is None:
+                raise RuntimeError(f"ZERO FALLBACK: vision component '{vision_name}' produced no output.")
+            if vis_hidden.ndim == 2:
+                vis_hidden = vis_hidden.reshape(1, int(vis_hidden.shape[0]), int(vis_hidden.shape[1]))
+            if not self.ctx.persistent_mode:
+                self._unload_component_weights(vision_name)
+                release_flow_memory(self.ctx.primary_device)
+
+            self._ensure_weights_loaded(proj_name)
+            resolved["global.inputs_embeds"] = vis_hidden
+            resolved[f"{proj_name}.inputs_embeds"] = vis_hidden
+            self._execute_component(proj_name, "forward", None)
+            modal_embeds = self._get_component_output(proj_name)
+            if modal_embeds is None:
+                raise RuntimeError(f"ZERO FALLBACK: vision projection '{proj_name}' produced no output.")
+            if modal_embeds.ndim == 2:
+                modal_embeds = modal_embeds.reshape(1, int(modal_embeds.shape[0]), int(modal_embeds.shape[1]))
+            n_soft = int(modal_embeds.shape[1])
+            if not self.ctx.persistent_mode:
+                self._unload_component_weights(proj_name)
+                release_flow_memory(self.ctx.primary_device)
+
+        tokenizer = self.ctx.modules.get("tokenizer")
+        if tokenizer is None:
+            raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
+        tc_path = Path(self.ctx.pkg.cache_path) / "modules" / "tokenizer" / "tokenizer_config.json"
+        tc = json.loads(tc_path.read_text(encoding="utf-8")) if tc_path.exists() else {}
+        pad_id = getattr(tokenizer, "pad_token_id", None)
+        if pad_id is None and tc.get("pad_token"):
+            _pt = tokenizer.encode(tc["pad_token"], add_special_tokens=False)
+            if isinstance(_pt, list) and len(_pt) == 1:
+                pad_id = int(_pt[0])
+        if pad_id is None:
+            _rp = defaults.get("pad_token_id", 0)
+            pad_id = int(_rp[0] if isinstance(_rp, list) and _rp else (_rp or 0))
+        if has_image:
+            if image_token_id is None:
+                raise RuntimeError("ZERO FALLBACK: topology.flow.vlm must declare image_token_id.")
+            img_tok_str = tc.get("image_token") or tokenizer.decode([int(image_token_id)], skip_special_tokens=False)
+            boi = tc.get("boi_token") or ""
+            eoi = tc.get("eoi_token") or ""
+            content = f"{boi}{img_tok_str * n_soft}{eoi}{prompt}"
+        else:
+            content = prompt
+
+        messages = [{"role": "user", "content": content}]
+        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
+        ids_raw = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, **_tk)
+        if hasattr(ids_raw, "input_ids"):
+            ids_raw = ids_raw.input_ids
+        ids = [int(x) for x in (ids_raw[0] if ids_raw and isinstance(ids_raw[0], (list, tuple)) else ids_raw)]
+
+        span_lo, span_hi = 0, 0
+        if has_image:
+            pos = [i for i, tid in enumerate(ids) if tid == int(image_token_id)]
+            if len(pos) != n_soft or pos != list(range(pos[0], pos[-1] + 1)):
+                raise RuntimeError(
+                    f"ZERO FALLBACK: expected contiguous run of {n_soft} image_token_id={image_token_id}, "
+                    f"got {len(pos)} positions after chat templating."
+                )
+            span_lo, span_hi = pos[0], pos[-1] + 1
+
+        max_tokens = int(resolved.get("global.max_tokens") or defaults.get("max_new_tokens") or 128)
+        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
+        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
+        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
+        if eos_token_id is None:
+            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
+
+        self._ensure_weights_loaded(lm_name)
+        embed_weight = self._get_embed_weight(lm_name)
+        if embed_weight is None:
+            raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' requires token_embed weight.")
+
+        has_ple = "input::per_layer_inputs" in lm_tensors
+        ple_weight = None
+        ple_layers, ple_dim = 0, 0
+        if has_ple:
+            ple_weight = self._get_ple_embed_weight(lm_name)
+            if ple_weight is None:
+                raise RuntimeError(
+                    f"ZERO FALLBACK: LM graph declares input::per_layer_inputs but '{lm_name}' "
+                    "has no ple_token_embed.weight."
+                )
+            ple_shape = lm_tensors["input::per_layer_inputs"].get("shape") or []
+            if len(ple_shape) != 4:
+                raise RuntimeError(f"ZERO FALLBACK: expected 4D per_layer_inputs shape, got {ple_shape}.")
+            ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
+
+        hidden_size = int(embed_weight.shape[1])
+        embed_scale = math.sqrt(float(hidden_size)) if has_ple else 1.0
+        ple_scale = math.sqrt(float(ple_dim)) if has_ple else 1.0
+
+        def _embed_text(tok_ids: List[int]) -> Tensor:
+            e = self._embed_ids(tok_ids, embed_weight, dtype)
+            if embed_scale != 1.0:
+                e = e * embed_scale
+            return e.to(dtype)
+
+        def _embed_ple(tok_ids: List[int]) -> Tensor:
+            pe = self._embed_ids(tok_ids, ple_weight, dtype)
+            if ple_scale != 1.0:
+                pe = pe * ple_scale
+            return pe.reshape(1, len(tok_ids), ple_layers, ple_dim).to(dtype)
+
+        if has_image:
+            parts: List[Tensor] = []
+            if span_lo > 0:
+                parts.append(_embed_text(ids[:span_lo]))
+            parts.append(modal_embeds.to(dtype))
+            if span_hi < len(ids):
+                parts.append(_embed_text(ids[span_hi:]))
+            context_embeds = nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        else:
+            context_embeds = _embed_text(ids)
+
+        ple_hist: Optional[List[Tensor]] = None
+        if has_ple:
+            ple_ids = [pad_id if (has_image and span_lo <= i < span_hi) else t for i, t in enumerate(ids)]
+            ple_hist = [_embed_ple(ple_ids)]
+
+        logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
+        generated_ids: List[int] = []
+        from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
+
+        for _step in range(max_tokens):
+            S = _ctx_buf.seq_len
+            feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
+            _s = int(feed_embeds.shape[1])
+            position_ids = Tensor.from_numpy(np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
+            resolved["inputs_embeds"] = feed_embeds
+            resolved["global.inputs_embeds"] = feed_embeds
+            resolved["position_ids"] = position_ids
+            resolved["global.position_ids"] = position_ids
+            if has_ple and ple_hist is not None:
+                feed_ple = ple_hist[-1] if _steps.one_token else (
+                    nbxtensor.cat(ple_hist, dim=1) if len(ple_hist) > 1 else ple_hist[0]
+                )
+                resolved["per_layer_inputs"] = feed_ple
+                resolved["global.per_layer_inputs"] = feed_ple
+
+            _steps.before_run()
+            self._execute_component(lm_name, "forward", None)
+            _steps.after_run()
+            output = self._get_component_output(lm_name)
+            if output is None:
+                break
+            logits = self._compute_logits(output, embed_weight, logits_source, head_name)
+            _maybe_log_topk(logits, len(generated_ids))
+            next_token = sample_next_id(sampler, logits, generated_ids)
+            generated_ids.append(next_token)
+            _stop = next_token not in eos_ids and decode_stop.requested(len(generated_ids))
+            decode_progress.emit(len(generated_ids) - 1, len(generated_ids),
+                                 int(next_token), next_token in eos_ids or _stop)
+            if next_token in eos_ids or _stop:
+                break
+            _ctx_buf.append(_embed_text([next_token]))
+            if has_ple and ple_hist is not None:
+                ple_hist.append(_embed_ple([next_token]))
+
+        resolved["global.generated_token_ids"] = generated_ids
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(lm_name)
+            release_flow_memory(self.ctx.primary_device)
+
+        from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
+        postprocess_text_output(self.ctx)
+        out_var = vlm.get("output", {}).get("variable", "global.generated_text")
+        if out_var and resolved.get("global.transcription") is not None:
+            resolved[out_var] = resolved["global.transcription"]
+        return self._resolved_with_the_prefilled_ids(ids)
