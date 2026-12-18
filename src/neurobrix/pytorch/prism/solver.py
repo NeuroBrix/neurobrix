@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, List, Mapping, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -8235,8 +8235,10 @@ class PrismSolver:
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            _auto_mb = min(128, max(16, int(_avail_flow // (16 * _mb)))) if (self.ssd_stream_budget_mb == 0 and _avail_flow > 0 and can_drop_pages()) else 0
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = _dsp.resolve_flow_read_budget(
                 _read, sizes_by_comp, is_block_key, _avail_flow, ssd_stream_budget_mb=self.ssd_stream_budget_mb,
+                auto_budget_mb=_auto_mb, container=container,
                 defer_to_crowding=_dsp.has_promotable_beside(resident_beside, sorted_comps, streamed, tiled, unstreamable, graphs, _sized, lambda s: self._resident_beside_streamed(container, sorted_comps, s, cost=cost)))
             if segment_budget <= 0:
                 return _no(

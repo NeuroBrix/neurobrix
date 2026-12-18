@@ -46,7 +46,7 @@ from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
 from neurobrix.triton.prism import load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP
 from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
-from neurobrix.triton.prism.disk_stream_plan import resolve_flow_read_budget, validate_ssd_stream_budget_mb
+from neurobrix.triton.prism.disk_stream_plan import has_promotable_beside, is_fully_disk_streamed, resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
 from nbxtensor.memory import host_memory_state as memory_state
 from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _budget_mb, tile_rung_mb as _tile_rung_mb,
@@ -8943,18 +8943,8 @@ class PrismSolver:
                 return _no(
                     f"{_unsized} must be streamed and their weights index gives no sizes: the weights "
                     f"their flow reads by name, held beside the pieces, cannot be reserved")
-            # The base's flow-read weights are themselves ONE arena per streamed component, held
-            # beside every piece: over the device's largest allocation, no cut of the blocks helps.
-            if _cap_mb is not None:
-                for name in _read:
-                    _base_mb = (sum(int(size) for key, size in sizes_by_comp[name].items()
-                                    if not is_block_key(key)) / _mb
-                                * target.get_cost_multiplier(self._get_component_dtype(container, name)))
-                    if _base_mb > _cap_mb:
-                        return _no(f"'{name}' streamed holds the weights its flow reads by name as one "
-                                   f"arena of {_base_mb:,.0f} MB beside its pieces, over the {_cap_mb:,} MB "
-                                   f"{target.device_string} grants in a single allocation (the profile's "
-                                   f"max_allocation_mb)", comp=name)
+            # Base flow-read arena cap is checked after resolve_flow_read_budget so disk-streamed
+            # oversized embeddings/heads are excluded from the single-arena limit.
             # And the KV CACHE, for the same reason and with the same blind spot. It is
             # inside the streamed component's `total_bytes` - which is why that component
             # is correctly classified as streamed - but the PARTITIONER sizes segments from
@@ -8985,9 +8975,24 @@ class PrismSolver:
                         "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
+            _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
+            _auto_mb = min(128, max(16, int(_avail_flow // (16 * _mb)))) if (self.ssd_stream_budget_mb == 0 and _avail_flow > 0 and can_drop_pages()) else 0
             flow_read_bytes, self._layer_stream_disk_tensors, segment_budget = resolve_flow_read_budget(
-                _read, sizes_by_comp, is_block_key, budget_bytes - resident_beside - constant_bytes - kv_bytes,
-                ssd_stream_budget_mb=self.ssd_stream_budget_mb, container=container)
+                _read, sizes_by_comp, is_block_key, _avail_flow,
+                ssd_stream_budget_mb=self.ssd_stream_budget_mb, auto_budget_mb=_auto_mb,
+                defer_to_crowding=has_promotable_beside(resident_beside, sorted_comps, streamed, tiled, unstreamable, graphs, _sized, lambda s: self._resident_beside_streamed(container, sorted_comps, s, cost=cost)),
+                container=container)
+            if _cap_mb is not None:
+                for name in _read:
+                    _ds_keys = (self._layer_stream_disk_tensors or {}).get(name) or {}
+                    _base_mb = (sum(int(size) for key, size in sizes_by_comp[name].items()
+                                    if not is_block_key(key) and key not in _ds_keys) / _mb
+                                * target.get_cost_multiplier(self._get_component_dtype(container, name)))
+                    if _base_mb > _cap_mb:
+                        return _no(f"'{name}' streamed holds the weights its flow reads by name as one "
+                                   f"arena of {_base_mb:,.0f} MB beside its pieces, over the {_cap_mb:,} MB "
+                                   f"{target.device_string} grants in a single allocation (the profile's "
+                                   f"max_allocation_mb)", comp=name)
             if segment_budget <= 0:
                 return _no(
                     f"no room for a single segment: the usable {budget_bytes / _mb:.0f} MB of the "
@@ -8997,7 +9002,7 @@ class PrismSolver:
                     f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB", crowded=True)
             partitions, fingerprints, moe_declared = {}, {}, {}
             for comp_name, mem in sorted_comps:
-                if comp_name not in streamed:
+                if comp_name not in streamed or is_fully_disk_streamed(comp_name, sizes_by_comp, self._layer_stream_disk_tensors, is_block_key):
                     continue
                 graph = graphs.get(comp_name)
                 if graph is None:

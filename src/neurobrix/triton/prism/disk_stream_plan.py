@@ -128,10 +128,12 @@ def resolve_flow_read_budget(
     budget_fraction: float = 1.0,
     ssd_stream_budget_mb: int = 0,
     defer_to_crowding: bool = False,
+    auto_budget_mb: int = 0,
     container: Any = None,
 ) -> Tuple[int, Dict[str, Dict[str, Any]], int]:
     """Compute `(flow_read_bytes, disk_stream_tensors, segment_budget)` for `layer_streaming`."""
     budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
+    auto_mb = validate_ssd_stream_budget_mb(auto_budget_mb)
     flow_read_bytes = sum(
         int(size) for name in read_components
         for key, size in (sizes_by_comp.get(name) or {}).items()
@@ -139,10 +141,18 @@ def resolve_flow_read_budget(
     )
     segment_budget = avail_for_flow - flow_read_bytes
     disk_stream_tensors: Dict[str, Dict[str, Any]] = {}
-    if budget_mb > 0 and segment_budget <= 0 and flow_read_bytes > 0 and avail_for_flow > 0 and not defer_to_crowding:
+    explicit_trigger = budget_mb > 0 and segment_budget <= 0 and not defer_to_crowding
+    auto_trigger = (
+        budget_mb == 0
+        and auto_mb > 0
+        and ((segment_budget <= 0 and not defer_to_crowding) or (segment_budget > 0 and flow_read_bytes > avail_for_flow // 2))
+    )
+    if (explicit_trigger or auto_trigger) and flow_read_bytes > 0 and avail_for_flow > 0:
+        eff_budget_mb = budget_mb if explicit_trigger else auto_mb
+        target_avail = avail_for_flow if explicit_trigger else min(avail_for_flow, max(1, avail_for_flow // 4))
         promoted, effective_bytes = plan_disk_stream_for_components(
-            read_components, sizes_by_comp, is_block_key, avail_for_flow,
-            budget_fraction=budget_fraction, budget_mb=budget_mb,
+            read_components, sizes_by_comp, is_block_key, target_avail,
+            budget_fraction=budget_fraction, budget_mb=eff_budget_mb,
         )
         if promoted and getattr(container, "cache_path", None) is not None:
             from neurobrix.triton.disk_stream_specs import build_disk_stream_specs

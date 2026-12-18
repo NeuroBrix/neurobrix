@@ -315,11 +315,53 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
         return None   # the handler refuses such a flow; nothing is declared to read
     towers = [vlm.get(k) for k in ("vision_component", "vision_projection_component",
                                    "audio_component", "audio_projection_component")]
+    for st in (vlm.get("stages") or []):
+        if isinstance(st, dict) and st.get("execution") == "forward":
+            comp = st.get("component")
+            if isinstance(comp, str) and comp and comp not in towers:
+                towers.append(comp)
     speech = {c for c in ((flow.get("speech") or {}).get("components") or {}).values() if isinstance(c, str)}
     head = vlm.get("head_component")
     decode = {lm} | ({head} if head else set()) | speech
     left = (decode - {lm}) if served else set()   # what a request leaves loaded for the next
-    return [{t} | left for t in towers if t and t not in decode] + [decode]
+    phases = [{t} | left for t in towers if t and t not in decode] + [decode]
+    img_gen = {
+        c for c in ((flow.get("image_gen") or {}).get("components") or {}).values()
+        if isinstance(c, str) and c not in decode and c not in towers
+    }
+    if img_gen:
+        phases.append(img_gen | left)
+    return phases
+
+
+def _audio_llm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool = False) -> Optional[List[set]]:
+    # Both engines' audio_llm handlers (core/flow/audio_llm.py, triton/flow/audio_llm.py) run each
+    # forward encoder/projection stage sequentially and unload it right after unless persistent.
+    audio_llm = flow.get("audio_llm") or {}
+    stages = list(audio_llm.get("stages") or [])
+    lm = audio_llm.get("lm_component")
+    if not lm:
+        for st in stages:
+            if isinstance(st, dict) and st.get("execution") == "autoregressive":
+                lm = st.get("component")
+                break
+    if not lm:
+        return None
+    head = audio_llm.get("head_component")
+    embed = audio_llm.get("embed_component")
+    decode = {lm} | ({head} if head else set()) | ({embed} if embed else set())
+    fwd = []
+    for st in stages:
+        if isinstance(st, dict) and st.get("execution") == "forward":
+            comp = st.get("component")
+            if isinstance(comp, str) and comp and comp not in decode and comp not in fwd:
+                fwd.append(comp)
+    for k in ("audio_component", "audio_projection_component", "encoder_component", "projection_component"):
+        comp = audio_llm.get(k)
+        if isinstance(comp, str) and comp and comp not in decode and comp not in fwd:
+            fwd.append(comp)
+    left = (decode - {lm}) if served else set()
+    return [{c} | left for c in fwd] + [decode]
 
 
 #: The request mode whose output is speech (the multimodal family's `modes.supported`): the only mode
@@ -482,6 +524,7 @@ RESIDENT_PHASES = {
     "iterative_process": _iterative_phases,
     "autoregressive_generation": _autoregressive_phases,
     "vlm": _vlm_phases,
+    "audio_llm": _audio_llm_phases,
 }
 
 
