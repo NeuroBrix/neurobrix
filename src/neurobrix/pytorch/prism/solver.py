@@ -4505,25 +4505,51 @@ class PrismSolver:
         """Return validated `--max-context` cap, or None."""
         return extract_max_context(getattr(self, "_input_config", None))
 
+    def _effective_prompt_margin(self, container, defaults: Dict[str, Any]) -> int:
+        """Single authority for prompt margin: container default plus VLM soft-token budget from processor_config.json."""
+        from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
+        prompt_margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
+        if container is not None and getattr(container, "cache_path", None):
+            _pc_path = container.cache_path / "modules" / "processor" / "processor_config.json"
+            if _pc_path.exists():
+                try:
+                    _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
+                    _ip = _pc.get("image_processor") or {}
+                    _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
+                    if _soft > 0:
+                        prompt_margin += _soft
+                except Exception:
+                    pass
+        return prompt_margin
+
+    def _kv_effective_dtype(self, container, dtype_str: str) -> str:
+        declared = self._kv_declared(container)
+        if declared is None:
+            return dtype_str
+        return self._component_dtypes.get(declared[0]) or dtype_str
+
     def _estimate_kv_cache_bytes(self, container, target_dtype_str: str) -> int:
         """The KV bytes a strategy is priced for before the cache is sized (core/state/price.py): max_tokens + margin
         positions, else the declared window, at the compute dtype, across every sequence. 0 when the flow decodes
         nothing. The cache itself is sized later by `_compute_kv_cache_plan`, within the remaining budget."""
-        from neurobrix.core.state.price import kv_estimate_tokens, DEFAULT_PROMPT_MARGIN
+        from neurobrix.core.state.price import kv_estimate_tokens
         declared = self._kv_declared(container)
         if declared is None:
             return 0
         defaults = self._read_defaults(container) or {}
-        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN), max_context=self._max_context())
-        return tokens * self._kv_token_bytes(container, target_dtype_str)
+        prompt_margin = self._effective_prompt_margin(container, defaults)
+        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context())
+        return tokens * self._kv_token_bytes(container, self._kv_effective_dtype(container, target_dtype_str))
 
     def _kv_min_tokens(self, container) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
         serving, 64 without max_tokens, bounded by --max-context when set. One authority: `_try_layer_streaming`
         reserves at least this beside its segments, or the plan it cuts is refused."""
-        from neurobrix.core.state.price import kv_min_tokens, DEFAULT_PROMPT_MARGIN
+        from neurobrix.core.state.price import kv_min_tokens
         defaults = self._read_defaults(container) or {}
-        tokens = kv_min_tokens(self._request_max_tokens(defaults), defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN), bool(self._serve_requested))
+        prompt_margin = self._effective_prompt_margin(container, defaults)
+        serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
+        tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
         return min(tokens, self._max_context()) if self._max_context() is not None else tokens
 
     def _request_max_tokens(self, defaults) -> int:
@@ -4540,7 +4566,7 @@ class PrismSolver:
 
     def _kv_min_bytes(self, container, dtype_str: str) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
-        return self._kv_min_tokens(container) * self._kv_token_bytes(container, dtype_str)
+        return self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_effective_dtype(container, dtype_str))
 
     def _state_policy_for(self, container, target_dtype: str, room_bytes: int, discrete: bool = False,
                           host_bytes: int = 0):
@@ -4604,18 +4630,7 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         kv_dtype = self._component_dtypes.get(decoder) or target_dtype
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
-        prompt_margin = defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN)
-        if container is not None and getattr(container, "cache_path", None):
-            _pc_path = container.cache_path / "modules" / "processor" / "processor_config.json"
-            if _pc_path.exists():
-                try:
-                    _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
-                    _ip = _pc.get("image_processor") or {}
-                    _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
-                    if _soft > 0:
-                        prompt_margin = int(prompt_margin) + _soft
-                except Exception:
-                    pass
+        prompt_margin = self._effective_prompt_margin(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()

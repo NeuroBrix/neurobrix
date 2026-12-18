@@ -857,15 +857,15 @@ class LayerStreamingStrategy(ExecutionStrategy):
         streamed_keys: Mapping[str, int],
         tensors_meta: Mapping[str, Mapping[str, Any]],
         topology: Optional[Mapping[str, Any]],
-    ) -> Tuple[Optional[str], Optional[str]]:
-        """Resolve `(embed_key, head_key)` from container `semantic` metadata and flow/graph facts."""
-        embed_key: Optional[str] = None
+    ) -> Tuple[List[str], Optional[str]]:
+        """Resolve `(embed_keys, head_key)` from container `semantic` metadata and flow/graph facts."""
+        embed_keys: List[str] = []
         head_key: Optional[str] = None
         for key in sorted(streamed_keys):
             sem = (tensors_meta.get(key) or {}).get("semantic") or {}
             btype = str(sem.get("block_type") or "").strip().lower()
-            if btype == "emb" and embed_key is None:
-                embed_key = key
+            if btype == "emb" and len((tensors_meta.get(key) or {}).get("shape") or ()) == 2:
+                embed_keys.append(key)
             elif btype in ("head", "lm_head") and head_key is None:
                 head_key = key
 
@@ -881,12 +881,12 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 for tid in dag_tensors
                 if tid.startswith("param::")
                 and tid[len("param::"):] in streamed_keys
-                and tid[len("param::"):] != embed_key
+                and tid[len("param::"):] not in embed_keys
                 and len((tensors_meta.get(tid[len("param::"):]) or {}).get("shape") or ()) == 2
             ]
             if len(dag_2d) == 1:
                 head_key = dag_2d[0]
-        return embed_key, head_key
+        return embed_keys, head_key
 
     def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
         """Populate disk-stream attributes and the streamed tensors' disk-stream specs on `executor`."""
@@ -906,14 +906,14 @@ class LayerStreamingStrategy(ExecutionStrategy):
         with open(index_path, encoding="utf-8") as f:
             tensors_meta = (json.load(f).get("tensors") or {})
 
-        embed_key, head_key = self._role_keys_from_facts(
+        embed_keys, head_key = self._role_keys_from_facts(
             component_name,
             executor,
             streamed_keys,
             tensors_meta,
             getattr(self.context, "topology", None),
         )
-        resolved_roles = {k for k in (embed_key, head_key) if k is not None}
+        resolved_roles = set(embed_keys) | ({head_key} if head_key is not None else set())
         unresolved = sorted(k for k in streamed_keys if k not in resolved_roles)
         if unresolved:
             raise RuntimeError(
@@ -921,9 +921,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 f"{unresolved} with no resolvable embedding or head streaming role"
             )
 
-        roles = {}
-        if embed_key is not None:
-            roles[embed_key] = "embed"
+        roles = {ek: "embed" for ek in embed_keys}
         bias_key = None
         if head_key is not None:
             roles[head_key] = "lm_head"

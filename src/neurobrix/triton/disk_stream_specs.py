@@ -33,7 +33,7 @@ def _role_from_facts(comp: str, entry: Mapping[str, Any], head_component: Option
     sem = entry.get("semantic") or {}
     block_type = sem.get("block_type")
     module = sem.get("module")
-    if block_type == "emb" and module == "token":
+    if block_type == "emb" and (module in (None, "", "token")):
         return "embed"
     if block_type == "head" or (head_component and comp == head_component):
         return "lm_head"
