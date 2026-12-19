@@ -39,6 +39,11 @@ memory:
   # computing and the ones loading ahead of it on a transfer stream (`pytorch/prism/layer_partition.prefetch_depth`).
   # 1: one piece at a time, each loaded when its turn comes. A deeper window is written here once measured on the device.
   layer_stream_prefetch_depth: 1
+  # Maximum fraction of post-dense unified-memory room granted to ExpertStore
+  # cache buffers (never below floor_mb). MEASURED 2026-12-19 on this M4 Pro
+  # 24 GB (DeepSeek-Coder-V2-Lite-Instruct): 1.0 (6996 MB / 424 slots) hit
+  # Metal OOM at Turn 4; 0.5 (~3498 MB / ~212 slots) passes all 5 turns.
+  unified_expert_store_room_fraction: 0.5
   # The compiled engine's device out-of-memory as MPS raises it: untyped (a plain TORCH_CHECK in MPSAllocator.mm
   # alloc_buffer_block, read on pytorch main 2026-11-08; CUDA's allocator raises torch.OutOfMemoryError), so a run
   # recognises it by this message to re-plan after it (core/runtime/replan.py, cli/commands/run.py arm_replan).

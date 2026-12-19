@@ -1394,16 +1394,6 @@ class PrismSolver:
             weight_mb = plan.component_memory[name].weight_mb * mult
             store = store_budget_with_peers(ops, z3, name, plan, by_name, dev, profile, container, granted, lm,
                                             kv_priced, kv_planned, room_mb, window_mb, weight_mb, mult, granted_windows=granted_windows)
-            if unified and store is not None:
-                _dense_mb, _cache_mb = store
-                _floor = self._expert_store_floor(name, weight_mb, mult)
-                _floor_mb = _floor[1] if _floor is not None else 0.0
-                # On unified memory (e.g. Apple Silicon Metal), wired expert-cache buffers
-                # compete directly with multi-turn KV growth, SDPA command buffers, and OS
-                # headroom; cap the cache at 50% of the post-dense room (never below floor_mb).
-                _unified_cap_mb = max(_floor_mb, max(0.0, room_mb - _dense_mb) * 0.5)
-                if _cache_mb > _unified_cap_mb:
-                    store = (_dense_mb, float(_unified_cap_mb))
             if unified:
                 self._refuse_unheld_expert_files(container, name, alloc)
                 apply_unified_expert_files(alloc, plan, name, store, self._usable_mb(dev), held_mb, room_mb,
