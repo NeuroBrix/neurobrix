@@ -2018,9 +2018,24 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(f"ZERO FALLBACK: expected 4D per_layer_inputs shape, got {ple_shape}.")
             ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
 
+        from neurobrix.core.flow.shared_steps import resolve_vlm_embed_scale
         hidden_size = int(embed_weight.shape[1])
-        embed_scale = math.sqrt(float(hidden_size)) if has_ple else 1.0
-        ple_scale = math.sqrt(float(ple_dim)) if has_ple else 1.0
+        embed_scale = resolve_vlm_embed_scale(
+            lm_tensors,
+            "param::token_embed.embed_scale",
+            default_when_present=math.sqrt(float(hidden_size)),
+            fallback_if_missing=math.sqrt(float(hidden_size)) if has_ple else 1.0,
+        )
+        ple_scale = (
+            resolve_vlm_embed_scale(
+                lm_tensors,
+                "param::ple_token_embed.embed_scale",
+                default_when_present=math.sqrt(float(ple_dim)),
+                fallback_if_missing=math.sqrt(float(ple_dim)),
+            )
+            if has_ple
+            else 1.0
+        )
 
         def _embed_text(tok_ids: List[int]) -> Tensor:
             e = self._embed_ids(tok_ids, embed_weight, dtype)

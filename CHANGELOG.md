@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Fixed VLM `_execute_patch_pos_ple_vlm` (PyTorch and Triton twins) to read unconsumed container-declared `param::token_embed.embed_scale` scalars even when `per_layer_inputs` is absent.
 - Auto-stream oversized flow-read non-block embedding/head tables under tight unified memory in twin Prism branches (`pytorch/` and `triton/`), add `DiskStreamEmbedRef.shape`, and register sequential `audio_llm` and VLM stage/image_gen residency phases.
 - Unified VLM soft-token prompt margin (`processor_config.json`) across Prism KV reservation and KV cache sizing on both PyTorch and Triton branches, and enabled multi-table 2D embedding disk streaming (including `ple_token_embed.weight`) for 24 GB unified-memory devices.
 - Fused single-consumer vectorized 3D-expert `aten::index -> aten::bmm` into chunked `custom::indexed_bmm` on PyTorch and Triton, selected `pooler_output` (`output_1`) for `BaseModelOutputWithPooling` vision towers, used per-layer KV head dims in Triton private KV pool restore, and guarded CPU-resident tensors in `triton/range_census.py`.
