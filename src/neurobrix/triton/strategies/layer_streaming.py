@@ -651,6 +651,14 @@ class LayerStreamingStrategy(TritonStrategy):
                            f"returned={sorted(out)[:4]}; "
                            f"kept={sorted(kept & produced)[:4]}")
             values.update(out)
+            # A segment output that is also a declared component output with an
+            # output_name (e.g. hidden_tap on aten.add::218::out_0) is keyed by
+            # its output_name in `out`, while downstream segments request it by
+            # its tensor id (`segment_input_names`). Alias both keys in `values`.
+            for _tid in sub.get("output_tensor_ids") or ():
+                _key = output_key(tensors.get(_tid), _tid)
+                if _key != _tid and _key in out:
+                    values[_tid] = out[_key]
             # `values` is now the only holder of what this piece made: kept bound to the end of the next piece's run,
             # this piece's own result dict held every output on the device beside it, the ones parked on the host
             # included (HAT-S at 2048 px on 16 GB: piece 1 held piece 0's 4 096 MB attention mask and two 2 304 MB maps
