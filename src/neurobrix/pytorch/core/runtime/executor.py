@@ -1212,13 +1212,42 @@ class RuntimeExecutor:
             self.replan.consent(new_plan)       # a slower plan runs only with the user's consent, as a planned one does
         return new_plan, changed
 
+    def _observed_activation_mb(self, comp_name: str, demand_mb: float) -> tuple:
+        """Activation+KV floor (MB) implied by `demand_mb` after subtracting `comp_name`'s own weights on the card
+        and its overhead. Returns `(activation_mb, is_streamed)`."""
+        alloc = (getattr(self.plan, "components", None) or {}).get(comp_name)
+        mem = (getattr(self.plan, "component_memory", None) or {}).get(comp_name)
+        overhead_mb = float(getattr(mem, "overhead_bytes", 0) or 0) / (1024 * 1024)
+        strat = getattr(alloc, "strategy", None)
+        if strat in ("zero3", "expert_store"):
+            ratchet = ((getattr(self.strategy, "_ratchet", None) or {}).get(comp_name)
+                       if getattr(self, "strategy", None) is not None else None)
+            if isinstance(ratchet, dict) and "resident_bytes" in ratchet:
+                on_card_mb = (int(ratchet["resident_bytes"]) + int(ratchet.get("window_bytes", 0))) / (1024 * 1024)
+            else:
+                on_card_mb = (float(getattr(alloc, "resident_weight_mb", 0.0) or 0.0)
+                              + float(getattr(alloc, "expert_cache_mb", 0.0) or 0.0))
+            return max(0.0, float(demand_mb) - on_card_mb - overhead_mb), True
+        weight_mb = float(getattr(mem, "weight_mb", 0.0) or 0.0)
+        return max(0.0, float(demand_mb) - weight_mb - overhead_mb), False
+
     def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
         """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache
         released, Prism asked again; its plan applied where it changes a component left, else (or on Prism's refusal)
         the run's named refusal."""
         from neurobrix.core.runtime.replan import held_state
         if demand_mb is not None:
-            self._oom_observed[comp_name] = max(demand_mb, self._oom_observed.get(comp_name, 0.0))
+            obs_act_mb, is_streamed = self._observed_activation_mb(comp_name, demand_mb)
+            if is_streamed and obs_act_mb > 0.0:
+                prev = self._oom_observed.get(comp_name)
+                prev_act = float(prev.get("activation_mb", 0.0)) if isinstance(prev, dict) else 0.0
+                self._oom_observed[comp_name] = {"activation_mb": max(obs_act_mb, prev_act)}
+            else:
+                prev = self._oom_observed.get(comp_name)
+                prev_val = float(prev.get("demand_mb", 0.0)) if isinstance(prev, dict) else float(prev or 0.0)
+                self._oom_observed[comp_name] = max(demand_mb, prev_val)
+            if self.replan.record_observed is not None and obs_act_mb > 0.0:
+                self.replan.record_observed(comp_name, obs_act_mb)
         again = comp_name in self._replanned           # reached only with the user's consent (`_execute_component`)
         self._replanned.add(comp_name)
         grown = self.replan.record_growth()

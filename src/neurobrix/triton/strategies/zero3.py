@@ -623,6 +623,13 @@ class Zero3Strategy(TritonStrategy):
             'primed': False,
             'executor': executor,
             'resident': resident,
+            'resident_bytes': int(resident_bytes),
+            'window_bytes': int(sum(sorted((
+                sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
+                        else getattr(cpu_originals[t], "nbytes", 0))
+                    for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
+                for b in real_blocks if b not in resident
+            ), reverse=True)[:2])),
             'streamed': [b for b in sorted(real_blocks) if b not in resident],
             'fresh_pass': False,
         }
