@@ -94,6 +94,15 @@ class LazySequentialStrategy(LazySequentialSteps, ExecutionStrategy):
                 self.context, strategy_name="lazy_sequential+zero3")
         self._zero3_brick.install_for_executor(component_name, executor)
 
+    def uninstall_for_executor(self, component_name: str, executor: Any = None) -> None:
+        """Lifecycle mirror of install_for_executor: tear down the zero3 ratchet and
+        release its ExpertStore before executor.unload_weights()."""
+        brick = getattr(self, "_zero3_brick", None)
+        if brick is not None:
+            brick.uninstall_for_executor(component_name, executor)
+        self._loaded_components.discard(component_name)
+        self._pinned_components.discard(component_name)
+
 
     def _pin_cpu_weights(self, component_name: str, executor: Any) -> None:
         """Pin CPU weights for zero3 sub-components - never a unified expert store's experts, which
