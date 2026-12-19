@@ -150,6 +150,17 @@ def _load_slab_size(seq, sig: tuple) -> Optional[int]:
         return None
 
 
+def retire_component_size_cache(comp_name: str) -> bool:
+    """Remove the persisted slab-size cache for `comp_name` after a device OOM so the next process does not
+    skip measurement and pre-size an over-budget replay slab on warm restart."""
+    path = os.path.join(_SIZE_CACHE_DIR, f"{comp_name}.json")
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
 def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
     import json
     try:

@@ -3876,7 +3876,14 @@ class PrismSolver:
         to CPU offload, then the CPU (the owner's rule 11: with the user's consent a run is never refused).
         `observed`: {component: MB} what a component was seen to need where it ran out of device memory in this run -
         its price is never below it (`observed_demand`)."""
-        self._oom_declined, self._oom_observed = frozenset(declined or ()), dict(observed or {})
+        from neurobrix.core.memory.observed_demand import load_persisted as _load_obs, merge_observed as _merge_obs
+        from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
+        _cp = getattr(container, "cache_path", None)
+        _model_key = _rmn(_cp) if _cp else None
+        _arch_key = str(profile.devices[0].architecture) if getattr(profile, "devices", None) else ""
+        _persisted_obs = _load_obs(_model_key, engine_of(mode), _arch_key) if (_model_key and _arch_key) else {}
+        self._oom_declined = frozenset(declined or ())
+        self._oom_observed = _merge_obs(_persisted_obs, observed)
         init_solve_caches(self)
         try:
             plan = self.solve(container, profile, input_config, serve_mode=serve_mode, mode=mode)

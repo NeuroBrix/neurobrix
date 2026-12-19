@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fix Triton cold-serving lifecycle: delegate `LazySequentialStrategy.uninstall_for_executor` to its zero3 brick (both Triton and PyTorch twins), clear `NBXExpertStore.hosts`/`host_homes` on release, and use public `Tensor.is_cpu` in `_bind_fp32_constants` (#3635).
+- RuntimeExecutor and Prism (PyTorch and Triton): persist per-component OOM activation floors beside `runtime_growth.json` (subtracting actual on-card resident+window weights for `zero3`/`expert_store` instead of full component weights), load them in `PrismSolver.solve_smart`, and retire the Triton replay size cache for any component that hits device OOM (#3636).
 - DtypeEngine (PyTorch and Triton): promote fp16 tensors multiplied by a scalar with `|s| > 1.0` to `float32` on fp16-only hardware (Volta), preventing `+-inf` overflow and downstream RMSNorm `NaN` in bfloat16-trained vision towers (e.g. Gemma 4 26B/31B).
 - Prism unified-memory ExpertStore (PyTorch and Triton): cap expert cache at 50% of post-dense room (never below floor_mb) so wired Metal buffers leave headroom for multi-turn KV growth and SDPA activations.
 - Triton `custom::gated_delta_rule`: promote narrowed `g` (decay) and recurrent `state` tensors to `float32` before calling `nbxtensor.nn.functional.gated_delta_rule`.
