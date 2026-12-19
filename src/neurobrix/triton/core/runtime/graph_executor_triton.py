@@ -336,7 +336,7 @@ def _bind_fp32_constants(self, narrow=None, islands=None, names=None) -> None:
             continue
         w = self._weights.get(key)
         if isinstance(w, Tensor) and w.nbx_dtype in (DType.float16, DType.bfloat16) \
-                and getattr(w, "_device", "cuda") == "cuda":
+                and not w.is_cpu:
             self._weights[key] = w.to(DType.float32)
             n += 1
             bound.add(name)

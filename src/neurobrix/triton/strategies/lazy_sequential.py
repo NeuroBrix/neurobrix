@@ -121,6 +121,15 @@ class LazySequentialStrategy(LazySequentialSteps, TritonStrategy):
                 self.context, strategy_name="triton_lazy_sequential+zero3")
         self._zero3_brick.install_for_executor(component_name, executor)
 
+    def uninstall_for_executor(self, component_name: str, executor: Any = None) -> None:
+        """Lifecycle mirror of install_for_executor: tear down the zero3 ratchet and
+        release its ExpertStore BEFORE executor.unload_weights() unmaps shard files."""
+        brick = getattr(self, "_zero3_brick", None)
+        if brick is not None:
+            brick.uninstall_for_executor(component_name, executor)
+        self._loaded_components.discard(component_name)
+        self._pinned_components.discard(component_name)
+
 
     def cleanup(self) -> None:
         brick = getattr(self, "_zero3_brick", None)
