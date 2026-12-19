@@ -257,3 +257,35 @@ def test_embed_lookups_ignore_0d_embed_scale_buffers_and_fall_through_to_disk_st
     aud.ctx = ctx
     aud_emb = aud._get_embed_weight("model.language_model")
     assert aud_emb is not None and aud_emb.shape == (262144, 2560)
+
+
+def test_detect_and_fuse_moe_fuses_indexed_bmm_for_multimodal_family():
+    from neurobrix.core.runtime.graph.moe_fusion import detect_and_fuse_moe
+    from neurobrix.pytorch.neurotax import moe_tokens
+
+    dag = {
+        "tensors": {
+            "param::block.0.expert.ffn_gate_up": {"shape": [8, 16, 32], "dtype": "bfloat16", "consumer_op_uids": ["aten.index::1"]},
+            "idx": {"shape": [12], "dtype": "int64", "consumer_op_uids": ["aten.index::1"]},
+            "w_sel": {"shape": [12, 16, 32], "dtype": "bfloat16", "consumer_op_uids": ["aten.bmm::1"]},
+            "x": {"shape": [12, 32, 1], "dtype": "bfloat16", "consumer_op_uids": ["aten.bmm::1"]},
+            "out": {"shape": [12, 16, 1], "dtype": "bfloat16", "consumer_op_uids": []},
+        },
+        "ops": {
+            "aten.index::1": {
+                "op_type": "aten::index",
+                "input_tensor_ids": ["param::block.0.expert.ffn_gate_up", "idx"],
+                "output_tensor_ids": ["w_sel"],
+            },
+            "aten.bmm::1": {
+                "op_type": "aten::bmm",
+                "input_tensor_ids": ["w_sel", "x"],
+                "output_tensor_ids": ["out"],
+            },
+        },
+        "execution_order": ["aten.index::1", "aten.bmm::1"],
+    }
+    detect_and_fuse_moe(dag, "multimodal", tokens=moe_tokens())
+    assert "aten.index::1" not in dag["ops"]
+    assert dag["ops"]["aten.bmm::1"]["op_type"] == "custom::indexed_bmm"
+    assert dag["ops"]["aten.bmm::1"]["input_tensor_ids"] == ["param::block.0.expert.ffn_gate_up", "idx", "x"]
