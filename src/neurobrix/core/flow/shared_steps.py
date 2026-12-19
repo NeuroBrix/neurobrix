@@ -6,7 +6,7 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Mapping, Any, Dict, List, Optional, Tuple
 
 from neurobrix import branch_door as _branch_door
 
@@ -543,3 +543,65 @@ def resolve_vlm_embed_scale(
         if dt in ("float64", "fp64"):
             return float(struct.unpack("<d", raw)[0])
     return float(default_when_present)
+
+
+def prepare_patch_pos_vlm_prompt_ids(
+    ctx: Any,
+    prompt: str,
+    defaults: Mapping[str, Any],
+    *,
+    has_image: bool,
+    image_token_id: Optional[int],
+    n_soft: int,
+) -> Tuple[List[int], int, int, int]:
+    """Pure-Python VLM prompt tokenization, image-placeholder expansion, and contiguous-span check.
+
+    Shared by both ``pytorch/core/flow/vlm.py`` and ``triton/flow/vlm.py``
+    (zero tensor ops; one common brick in ``core/``).
+
+    Returns ``(ids, pad_id, span_lo, span_hi)``.
+    """
+    import json
+    from pathlib import Path
+    from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+
+    tokenizer = ctx.modules.get("tokenizer")
+    if tokenizer is None:
+        raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
+    tc_path = Path(ctx.pkg.cache_path) / "modules" / "tokenizer" / "tokenizer_config.json"
+    tc = json.loads(tc_path.read_text(encoding="utf-8")) if tc_path.exists() else {}
+    pad_id = getattr(tokenizer, "pad_token_id", None)
+    if pad_id is None and tc.get("pad_token"):
+        _pt = tokenizer.encode(tc["pad_token"], add_special_tokens=False)
+        if isinstance(_pt, list) and len(_pt) == 1:
+            pad_id = int(_pt[0])
+    if pad_id is None:
+        _rp = defaults.get("pad_token_id", 0)
+        pad_id = int(_rp[0] if isinstance(_rp, list) and _rp else (_rp or 0))
+    if has_image:
+        if image_token_id is None:
+            raise RuntimeError("ZERO FALLBACK: topology.flow.vlm must declare image_token_id.")
+        img_tok_str = tc.get("image_token") or tokenizer.decode([int(image_token_id)], skip_special_tokens=False)
+        boi = tc.get("boi_token") or ""
+        eoi = tc.get("eoi_token") or ""
+        content = f"{boi}{img_tok_str * n_soft}{eoi}{prompt}"
+    else:
+        content = prompt
+
+    messages = [{"role": "user", "content": content}]
+    _tk = vlm_thinking_template_kwargs(ctx, tokenizer)
+    ids_raw = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True, **_tk)
+    if hasattr(ids_raw, "input_ids"):
+        ids_raw = ids_raw.input_ids
+    ids = [int(x) for x in (ids_raw[0] if ids_raw and isinstance(ids_raw[0], (list, tuple)) else ids_raw)]
+
+    span_lo, span_hi = 0, 0
+    if has_image:
+        pos = [i for i, tid in enumerate(ids) if tid == int(image_token_id)]
+        if len(pos) != n_soft or pos != list(range(pos[0], pos[-1] + 1)):
+            raise RuntimeError(
+                f"ZERO FALLBACK: expected contiguous run of {n_soft} image_token_id={image_token_id}, "
+                f"got {len(pos)} positions after chat templating."
+            )
+        span_lo, span_hi = pos[0], pos[-1] + 1
+    return ids, int(pad_id), int(span_lo), int(span_hi)

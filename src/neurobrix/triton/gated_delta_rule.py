@@ -39,12 +39,21 @@ def execute_gated_delta_rule(
                 "GPU Tensor operands (CPU fallback is refused)"
             )
 
-    # Op contract: decay `g` and recurrent `state` must be float32 even if DtypeEngine
-    # narrowed an upstream producer (e.g. float16 on Volta after precision calibration).
-    if getattr(g, "nbx_dtype", getattr(g, "dtype", None)) != DType.float32:
-        g = g.to(DType.float32)
-    if state is not None and getattr(state, "nbx_dtype", getattr(state, "dtype", None)) != DType.float32:
-        state = state.to(DType.float32)
+    # ZERO FALLBACK: DtypeEngine precision contract guarantees decay `g` and
+    # recurrent `state` arrive in float32 (core/dtype/calibration.FP32_INPUT_SLOT_CONSUMERS).
+    g_dt = getattr(g, "nbx_dtype", getattr(g, "dtype", None))
+    if g_dt is not None and g_dt != DType.float32:
+        raise RuntimeError(
+            f"ZERO FALLBACK: custom::gated_delta_rule requires float32 decay g, got {g_dt} "
+            "(DtypeEngine precision contract violated)"
+        )
+    if state is not None:
+        st_dt = getattr(state, "nbx_dtype", getattr(state, "dtype", None))
+        if st_dt is not None and st_dt != DType.float32:
+            raise RuntimeError(
+                f"ZERO FALLBACK: custom::gated_delta_rule requires float32 recurrent state, got {st_dt} "
+                "(DtypeEngine precision contract violated)"
+            )
 
     dk = int(q.shape[-1])
     eff_scale = float(dk ** -0.5) if scale is None else float(scale)

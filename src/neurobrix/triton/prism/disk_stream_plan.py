@@ -6,6 +6,9 @@ by tight host/unified memory.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import mmap
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -119,6 +122,49 @@ def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:
     return _validate(ssd_stream_budget_mb)
 
 
+def _streamable_non_block_sizes(
+    container: Any,
+    read_components: Sequence[str],
+    sizes_by_comp: Mapping[str, Mapping[str, int]],
+    is_block_key: Callable[[str], bool],
+) -> Tuple[Dict[str, Dict[str, int]], int]:
+    """Split non-block sizes into `(streamable_by_comp, pinned_bytes)` using container semantic facts."""
+    base = getattr(container, "cache_path", None)
+    if base is None:
+        return {c: dict(sizes_by_comp.get(c) or {}) for c in read_components}, 0
+    base_dir = Path(base)
+    head_comp: Optional[str] = None
+    topo_path = base_dir / "topology.json"
+    if topo_path.is_file():
+        topo = json.loads(topo_path.read_text(encoding="utf-8"))
+        flow = topo.get("flow") or {}
+        hc = (flow.get("vlm") or {}).get("head_component") or (flow.get("generation") or {}).get("head_component")
+        head_comp = str(hc) if hc else None
+
+    streamable: Dict[str, Dict[str, int]] = {}
+    pinned_bytes = 0
+    for comp in read_components:
+        wi_path = base_dir / "components" / comp / "weights_index.json"
+        tensors = json.loads(wi_path.read_text(encoding="utf-8")).get("tensors") or {} if wi_path.is_file() else {}
+        for key, size in (sizes_by_comp.get(comp) or {}).items():
+            if is_block_key(key):
+                continue
+            entry = tensors.get(key) or {}
+            sem = entry.get("semantic") or {}
+            btype = str(sem.get("block_type") or "").strip().lower()
+            shape = entry.get("shape") or ()
+            is_role = (
+                btype == "emb"
+                or btype in ("head", "lm_head")
+                or (head_comp is not None and comp == head_comp and len(shape) == 2)
+            )
+            if is_role:
+                streamable.setdefault(comp, {})[key] = int(size)
+            else:
+                pinned_bytes += int(size)
+    return streamable, pinned_bytes
+
+
 def resolve_flow_read_budget(
     read_components: Sequence[str],
     sizes_by_comp: Mapping[str, Mapping[str, int]],
@@ -149,19 +195,22 @@ def resolve_flow_read_budget(
     )
     if (explicit_trigger or auto_trigger) and flow_read_bytes > 0 and avail_for_flow > 0:
         eff_budget_mb = budget_mb if explicit_trigger else auto_mb
+        cand_sizes, pinned_bytes = _streamable_non_block_sizes(container, read_components, sizes_by_comp, is_block_key)
         target_avail = avail_for_flow if explicit_trigger else min(avail_for_flow, max(1, avail_for_flow // 4))
-        promoted, effective_bytes = plan_disk_stream_for_components(
-            read_components, sizes_by_comp, is_block_key, target_avail,
-            budget_fraction=budget_fraction, budget_mb=eff_budget_mb,
-        )
-        if promoted and getattr(container, "cache_path", None) is not None:
-            from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
-            disk_stream_tensors, skipped_bytes = build_disk_stream_specs(
-                container, promoted, sizes_by_comp
+        target_for_streamable = max(0, target_avail - pinned_bytes)
+        if cand_sizes:
+            promoted, eff_streamable = plan_disk_stream_for_components(
+                read_components, cand_sizes, is_block_key, target_for_streamable,
+                budget_fraction=budget_fraction, budget_mb=eff_budget_mb,
             )
-            if disk_stream_tensors:
-                flow_read_bytes = effective_bytes + skipped_bytes
-                segment_budget = avail_for_flow - flow_read_bytes
+            if promoted and getattr(container, "cache_path", None) is not None:
+                from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
+                disk_stream_tensors, skipped_bytes = build_disk_stream_specs(
+                    container, promoted, cand_sizes
+                )
+                if disk_stream_tensors:
+                    flow_read_bytes = eff_streamable + pinned_bytes + skipped_bytes
+                    segment_budget = avail_for_flow - flow_read_bytes
     return flow_read_bytes, disk_stream_tensors, segment_budget
 
 
