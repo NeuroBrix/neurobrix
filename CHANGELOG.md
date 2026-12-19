@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Prism unified-memory ExpertStore (PyTorch and Triton): cap expert cache at 50% of post-dense room (never below floor_mb) so wired Metal buffers leave headroom for multi-turn KV growth and SDPA activations.
+- Triton `custom::gated_delta_rule`: promote narrowed `g` (decay) and recurrent `state` tensors to `float32` before calling `nbxtensor.nn.functional.gated_delta_rule`.
 - Fixed VLM `_execute_patch_pos_ple_vlm` (PyTorch and Triton twins) to read unconsumed container-declared `param::token_embed.embed_scale` scalars even when `per_layer_inputs` is absent.
 - Auto-stream oversized flow-read non-block embedding/head tables under tight unified memory in twin Prism branches (`pytorch/` and `triton/`), add `DiskStreamEmbedRef.shape`, and register sequential `audio_llm` and VLM stage/image_gen residency phases.
 - Unified VLM soft-token prompt margin (`processor_config.json`) across Prism KV reservation and KV cache sizing on both PyTorch and Triton branches, and enabled multi-table 2D embedding disk streaming (including `ple_token_embed.weight`) for 24 GB unified-memory devices.
