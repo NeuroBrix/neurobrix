@@ -134,15 +134,21 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
     tok = _Tokens.of(tokens)
     if os.environ.get("NBX_DISABLE_MOE_FUSION"):
         return _unfused(dag, family, declared)
-    if family != "llm" and not declared:
-        return dag
-
     ops, execution_order, tensors = dag.get("ops", {}), dag.get("execution_order", []), dag.get("tensors", {})
+
+    if family != "llm" and not declared:
+        if _fuse_indexed_bmm_pairs(ops, execution_order, tensors):
+            dag["ops"] = ops
+            dag["execution_order"] = execution_order
+        return dag
 
     # Single O(N) pass: find all topk ops with k > 1
     moe_topk_uids = _wide_topks(ops, execution_order)
 
     if not moe_topk_uids:
+        if _fuse_indexed_bmm_pairs(ops, execution_order, tensors):
+            dag["ops"] = ops
+            dag["execution_order"] = execution_order
         return dag  # Not MoE - unchanged
 
     # Build maps ONCE, then update incrementally after each fusion
