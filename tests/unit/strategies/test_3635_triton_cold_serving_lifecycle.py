@@ -81,7 +81,8 @@ def test_lazy_sequential_uninstall_releases_zero3_expert_store_across_five_cycle
             store.trace = None
             store.residency = _FakeResidency(n_slots=4)
             store.hosts = {0: object()}
-            store.host_homes = {0: {0: "file", 1: "file"}}
+            plan_host_homes = {0: {0: "file", 1: "file"}}
+            store.host_homes = plan_host_homes
 
             ex = SimpleNamespace(
                 _persistent_pre_op_callback=lambda *a: None,
@@ -108,6 +109,7 @@ def test_lazy_sequential_uninstall_releases_zero3_expert_store_across_five_cycle
 
             assert store.hosts == {}
             assert store.host_homes == {}
+            assert plan_host_homes == {0: {0: "file", 1: "file"}}
             assert store.residency.cleared is True
             assert ex._expert_store is None
             assert ex._triton_seq._expert_store is None
