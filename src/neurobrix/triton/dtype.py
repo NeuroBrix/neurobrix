@@ -636,7 +636,26 @@ class TritonDtypeEngine:
         if op_name in AMP_PROMOTE_OPS:
             return self._wrap_promote(func)
 
+        if op_name == "mul" and self.compute_dtype == DType.float16:
+            return self._wrap_mul_safe(func)
+
         return func
+
+    @staticmethod
+    def _wrap_mul_safe(func: Callable) -> Callable:
+        """fp16-only overflow guard for squaring (x * x) and large scalar amplification
+        (x * s with |s| > 1.0), matching pytorch/core/dtype/engine.py _make_mul_safe."""
+        def mul_safe(a, b, *args, **kwargs):
+            if a is b and _is_float_tensor(a) and _get_nbx_dtype(a) == DType.float16:
+                return func(a.to(DType.float32), b.to(DType.float32), *args, **kwargs)
+            if (_is_float_tensor(a) and _get_nbx_dtype(a) == DType.float16
+                    and isinstance(b, (int, float)) and not isinstance(b, bool) and abs(b) > 1.0):
+                return func(a.to(DType.float32), b, *args, **kwargs)
+            if (_is_float_tensor(b) and _get_nbx_dtype(b) == DType.float16
+                    and isinstance(a, (int, float)) and not isinstance(a, bool) and abs(a) > 1.0):
+                return func(a, b.to(DType.float32), *args, **kwargs)
+            return func(a, b, *args, **kwargs)
+        return mul_safe
 
     @staticmethod
     def _wrap_scalar_fill(func: Callable) -> Callable:

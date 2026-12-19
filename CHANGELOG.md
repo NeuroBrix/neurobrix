@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- DtypeEngine (PyTorch and Triton): promote fp16 tensors multiplied by a scalar with `|s| > 1.0` to `float32` on fp16-only hardware (Volta), preventing `+-inf` overflow and downstream RMSNorm `NaN` in bfloat16-trained vision towers (e.g. Gemma 4 26B/31B).
 - Prism unified-memory ExpertStore (PyTorch and Triton): cap expert cache at 50% of post-dense room (never below floor_mb) so wired Metal buffers leave headroom for multi-turn KV growth and SDPA activations.
 - Triton `custom::gated_delta_rule`: promote narrowed `g` (decay) and recurrent `state` tensors to `float32` before calling `nbxtensor.nn.functional.gated_delta_rule`.
 - Fixed VLM `_execute_patch_pos_ple_vlm` (PyTorch and Triton twins) to read unconsumed container-declared `param::token_embed.embed_scale` scalars even when `per_layer_inputs` is absent.

@@ -978,6 +978,15 @@ class DtypeEngine:
         def mul_safe(a, b, *args, **kwargs):
             if a is b and isinstance(a, torch.Tensor) and a.dtype == torch.float16:
                 return func(a.float(), b.float(), *args, **kwargs)
+            # Large scalar amplification on fp16 (e.g. sqrt(hidden_size) scaling in
+            # bfloat16-trained vision towers): any |x| > 65504 / |s| saturates to +-inf
+            # in fp16 and turns downstream RMSNorm into NaN. Promote to fp32.
+            if (isinstance(a, torch.Tensor) and a.dtype == torch.float16
+                    and isinstance(b, (int, float)) and not isinstance(b, bool) and abs(b) > 1.0):
+                return func(a.float(), b, *args, **kwargs)
+            if (isinstance(b, torch.Tensor) and b.dtype == torch.float16
+                    and isinstance(a, (int, float)) and not isinstance(a, bool) and abs(a) > 1.0):
+                return func(a, b.float(), *args, **kwargs)
             # A complex scalar beside a bf16 tensor: promote the tensor, not
             # the scalar. Narrow enough that nothing else changes shape or
             # dtype, and it only fires where the call would otherwise raise.
