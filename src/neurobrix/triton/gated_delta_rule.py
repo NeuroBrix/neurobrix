@@ -39,6 +39,13 @@ def execute_gated_delta_rule(
                 "GPU Tensor operands (CPU fallback is refused)"
             )
 
+    # Op contract: decay `g` and recurrent `state` must be float32 even if DtypeEngine
+    # narrowed an upstream producer (e.g. float16 on Volta after precision calibration).
+    if getattr(g, "nbx_dtype", getattr(g, "dtype", None)) != DType.float32:
+        g = g.to(DType.float32)
+    if state is not None and getattr(state, "nbx_dtype", getattr(state, "dtype", None)) != DType.float32:
+        state = state.to(DType.float32)
+
     dk = int(q.shape[-1])
     eff_scale = float(dk ** -0.5) if scale is None else float(scale)
 
