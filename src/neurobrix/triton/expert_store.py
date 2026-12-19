@@ -63,5 +63,5 @@ class NBXExpertStore(ExpertSlotStore):
         if self.residency.hits or self.residency.misses:
             logging.getLogger(__name__).debug(f"   {self.summary()}")
         self.hosts.clear()
-        self.host_homes.clear()
+        self.host_homes = {}
         super().release()
