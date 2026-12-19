@@ -70,6 +70,14 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                f"{len(plan['position_cumsum_uids'])} count offset")
         _log.debug(f"   [{dec_name}] KV cache (triton): {plan['num_layers']} self-attention layers cached, "
                    f"{len(plan['cross_attn_uids'])} cross-attentions native, max={kv.max_cache_len}, {how}")
+    rec = getattr(executor, "_decoder_recurrent_state", None)
+    if rec is None:
+        from neurobrix.triton.recurrent_state import attach_triton_recurrent_state
+        rec = attach_triton_recurrent_state(executor, dag)
+        if rec is not None:
+            executor._decoder_recurrent_state = rec
+    if rec is not None:
+        rec.reset()
     interceptor.reset()
     return interceptor
 
