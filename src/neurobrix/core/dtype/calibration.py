@@ -141,6 +141,68 @@ def has_floating_output(output_tensor_ids: Any, tensors: Dict[str, Any]) -> bool
     return False
 
 
+# Ops with per-input-slot FP32 precision contracts (zero-indexed input_tensor_ids).
+# custom::gated_delta_rule requires float32 decay `g` (slot 3) and recurrent
+# `state` (slot 5) for numerical stability; q/k/v/beta (slots 0, 1, 2, 4) may
+# remain in the compute dtype.
+FP32_INPUT_SLOT_CONSUMERS: Dict[str, FrozenSet[int]] = {
+    "custom::gated_delta_rule": frozenset({3, 5}),
+    "gated_delta_rule": frozenset({3, 5}),
+}
+
+
+def fp32_contract_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
+    """Return pinnable producer op_uids that MUST compute and store in fp32
+    because they feed an op input slot with an unconditional fp32 contract
+    (e.g. ``custom::gated_delta_rule`` decay ``g`` at slot 3 and recurrent
+    ``state`` at slot 5).
+
+    Walks backward from each protected input slot through non-pinnable
+    metadata/view ops so the upstream compute producer is pinned regardless of
+    observed magnitude or whether a calibration record exists.
+    """
+    ops = (dag or {}).get("ops") or {}
+    if not ops:
+        return frozenset()
+    producer_of: Dict[str, str] = {}
+    for uid, op in ops.items():
+        for tid in op.get("output_tensor_ids") or ():
+            producer_of[tid] = uid
+
+    pinned: set = set()
+    worklist: list = []
+    for uid, op in ops.items():
+        op_type = op.get("op_type", "")
+        bare = op_type[6:] if op_type.startswith("aten::") else op_type
+        slots = FP32_INPUT_SLOT_CONSUMERS.get(op_type) or FP32_INPUT_SLOT_CONSUMERS.get(bare)
+        if not slots:
+            continue
+        ins = op.get("input_tensor_ids") or ()
+        for idx in slots:
+            if idx < len(ins) and ins[idx]:
+                prod = producer_of.get(ins[idx])
+                if prod is not None:
+                    worklist.append(prod)
+
+    seen: set = set()
+    while worklist:
+        cur = worklist.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        op = ops.get(cur)
+        if op is None:
+            continue
+        if pinnable(op.get("op_type", "")):
+            pinned.add(cur)
+        else:
+            for tid in op.get("input_tensor_ids") or ():
+                prod = producer_of.get(tid)
+                if prod is not None and prod not in seen:
+                    worklist.append(prod)
+    return frozenset(pinned)
+
+
 def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
                              bound: float) -> FrozenSet[str]:
     """op_uids to compute AND store in fp32 under the contract.
@@ -171,6 +233,7 @@ def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],
             over.update(outs)
         if pinnable(op_type) and (own or reads_over or unobserved):
             pinned.add(uid)
+    pinned.update(fp32_contract_op_uids(dag))
     return frozenset(pinned)
 
 

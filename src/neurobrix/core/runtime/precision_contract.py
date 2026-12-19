@@ -113,6 +113,10 @@ _CASTING_CONSUMERS = frozenset({
     "scaled_dot_product_attention", "_scaled_dot_product_efficient_attention",
     "_scaled_dot_product_flash_attention", "_scaled_dot_product_cudnn_attention",
     "_scaled_dot_product_attention_math",
+    # gated_delta_rule consumes q/k/v/beta in compute dtype; its fp32-contract
+    # slots (decay g = slot 3, recurrent state = slot 5) are handled via
+    # _cal.FP32_INPUT_SLOT_CONSUMERS in narrowable_op_uids and fp32_contract_op_uids.
+    "custom::gated_delta_rule", "gated_delta_rule",
     # half-IO kernels and fp16 activations: cast their own input under the contract
     "layer_norm", "native_layer_norm", "group_norm", "native_group_norm",
     "softmax", "_softmax", "log_softmax", "_log_softmax",
@@ -140,26 +144,30 @@ def narrowable_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     ops = (dag or {}).get("ops") or {}
     consumers: Dict[str, list] = {}
     for uid, op in ops.items():
-        for tid in op.get("input_tensor_ids") or []:
-            consumers.setdefault(tid, []).append(uid)
+        for idx, tid in enumerate(op.get("input_tensor_ids") or []):
+            consumers.setdefault(tid, []).append((uid, idx))
 
-    def kind(uid: str) -> str:
+    def kind(uid: str, input_idx: Optional[int] = None) -> str:
         t = ops[uid].get("op_type", "")
         n = t[6:] if t.startswith("aten::") else t
+        if input_idx is not None:
+            slots = _cal.FP32_INPUT_SLOT_CONSUMERS.get(t) or _cal.FP32_INPUT_SLOT_CONSUMERS.get(n)
+            if slots and input_idx in slots:
+                return "precision"
         if n in _PRECISION_CONSUMERS:
             return "precision"
-        if n in _CASTING_CONSUMERS:
+        if t in _CASTING_CONSUMERS or n in _CASTING_CONSUMERS:
             return "casting"
         return "passthrough"
 
     island = set()          # ops whose OUTPUT must stay fp32
     for uid, op in ops.items():
         outs = op.get("output_tensor_ids") or []
-        cons = [c for tid in outs for c in consumers.get(tid, [])]
+        cons = [(c, idx) for tid in outs for c, idx in consumers.get(tid, [])]
         if not outs or not cons:
             island.add(uid)  # component output (or dead): keep fp32
             continue
-        if any(kind(c) == "precision" for c in cons):
+        if any(kind(c, idx) == "precision" for c, idx in cons):
             island.add(uid)
     changed = True
     while changed:
@@ -167,11 +175,11 @@ def narrowable_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
         for uid, op in ops.items():
             if uid in island:
                 continue
-            cons = [c for tid in (op.get("output_tensor_ids") or [])
-                    for c in consumers.get(tid, [])]
+            cons = [(c, idx) for tid in (op.get("output_tensor_ids") or [])
+                    for c, idx in consumers.get(tid, [])]
             # a pass-through consumer that is itself an island carries the
-            # value onward in fp32 → this output is part of the island
-            if any(kind(c) == "passthrough" and c in island for c in cons):
+            # value onward in fp32 -> this output is part of the island
+            if any(kind(c, idx) == "passthrough" and c in island for c, idx in cons):
                 island.add(uid)
                 changed = True
     return frozenset(uid for uid in ops if uid not in island)
@@ -235,24 +243,27 @@ def resolve(cache_path: Optional[str], component_name: str,
     if census is not None and dag is not None:
         census.bind(dag)
     compute_dtype = str(compute_dtype).replace("torch.", "")
+    contract_pins = _cal.fp32_contract_op_uids(dag) if supports_op_pins else frozenset()
     if compute_dtype != "float16":
+        if compute_dtype == "bfloat16" and contract_pins:
+            return False, contract_pins, frozenset()
         return False, frozenset(), frozenset()
     forced = _env_force()
     if forced is False:
-        return False, frozenset(), frozenset()
+        return False, contract_pins, frozenset()
     record = load_calibration(cache_path, component_name, dag)
     if record is None:
         if forced is True:
             _log.debug(f"[DtypeEngine] {component_name}: {FLAG_ENV}=1 - contract forced "
-                       f"with no island (no calibration record)")
-            return True, frozenset(), narrowable_op_uids(dag)
+                       f"with no calibration island ({len(contract_pins)} op-contract pin(s))")
+            return True, contract_pins, narrowable_op_uids(dag) - contract_pins
         if measure and dag is not None:
             _measure_on_this_run(cache_path, component_name, dag)
         else:
             _log.debug(f"[DtypeEngine] {component_name}: no calibration record - conservative "
                        f"path (fp32 matmul store); `neurobrix calibrate --model "
                        f"{Path(cache_path).name if cache_path else '<model>'}` measures one")
-        return False, frozenset(), frozenset()
+        return False, contract_pins, frozenset()
     # A measured preference: the calibrate command timed both arms on this
     # hardware profile and found the calibrated arm byte-identical and
     # slower (the record only adds casts on this model) - the conservative
@@ -266,7 +277,7 @@ def resolve(cache_path: Optional[str], component_name: str,
         _log.debug(f"[DtypeEngine] {component_name}: calibration {record.graph_signature} measured on "
                    f"{arch}: the calibrated arm is byte-identical and slower "
                    f"({t.get('calibrated_s')} s vs {t.get('conservative_s')} s) - conservative path kept")
-        return False, frozenset(), frozenset()
+        return False, contract_pins, frozenset()
     policy = get_precision_calibration_policy()
     # Diagnostic (default off): NBX_PRECISION_HEADROOM_BITS=<n> overrides the
     # policy's headroom for one run - the differential for "is the bound the
