@@ -73,10 +73,10 @@ class VLMSteps:
         executor = self.ctx.executors.get(comp_name)
         if executor is None:
             return None
-        for key in executor._weights:
+        for key, tensor in executor._weights.items():
             if ("ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key
-                    or key == "embed.weight")):
-                return executor._weights[key]
+                    or key == "embed.weight") and tensor is not None and getattr(tensor, "ndim", 0) == 2):
+                return tensor
         # Second pass (R30 mirror) - the NeuroTax substring rule
         # ("embed" in key) with the declared vocab_size as the
         # discriminator: a rank-2 weight whose rows equal vocab_size IS
@@ -98,9 +98,10 @@ class VLMSteps:
         executor = self.ctx.executors.get(comp_name)
         if executor is None:
             return None
-        for key in executor._weights:
-            if "ple_token_embed" in key or "embed_tokens_per_layer" in key:
-                return executor._weights[key]
+        for key, tensor in executor._weights.items():
+            if (("ple_token_embed" in key or "embed_tokens_per_layer" in key)
+                    and tensor is not None and getattr(tensor, "ndim", 0) == 2):
+                return tensor
         return _disk_stream_embed_ref(executor, ple=True)
 
 
@@ -146,9 +147,10 @@ class AudioLLMSteps:
         # 1. Check inside the LLM component
         executor = self.ctx.executors.get(comp_name)
         if executor is not None:
-            for key in executor._weights:
-                if "ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key):
-                    return executor._weights[key]
+            for key, tensor in executor._weights.items():
+                if ("ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key)
+                        and tensor is not None and getattr(tensor, "ndim", 0) == 2):
+                    return tensor
         ref = _disk_stream_embed_ref(executor) if executor is not None else None
         if ref is not None:
             return ref
