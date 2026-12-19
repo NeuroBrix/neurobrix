@@ -500,3 +500,46 @@ def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None
         if tied_name not in weights and f"param::{tied_name}" in tensors:
             weights[tied_name] = embed_weight
 
+
+
+def resolve_vlm_embed_scale(
+    lm_tensors: Dict[str, Any],
+    param_key: str,
+    default_when_present: float = 1.0,
+    fallback_if_missing: float = 1.0,
+) -> float:
+    """Read an unconsumed 0D embed_scale parameter from the LM graph record.
+
+    Container-driven (zero model names): if `param_key` is declared in
+    `lm_tensors` with empty `consumer_op_uids` (meaning the flow feeds
+    `inputs_embeds` and must apply the scale itself), decode its exact
+    `constant_inline` scalar; if it is already consumed inside the LM graph,
+    return 1.0 so it is never applied twice.
+    """
+    import struct
+    from neurobrix.core.runtime.stored_constants import inline_constant
+
+    rec = lm_tensors.get(param_key)
+    if not isinstance(rec, dict):
+        return float(fallback_if_missing)
+    if rec.get("consumer_op_uids"):
+        return 1.0
+    if rec.get("constant_inline") is not None:
+        itemsize = {
+            "bfloat16": 2, "bf16": 2,
+            "float16": 2, "fp16": 2,
+            "float32": 4, "fp32": 4,
+            "float64": 8, "fp64": 8,
+        }
+        sc = inline_constant(rec, lambda dt: itemsize[dt])
+        raw = bytes(sc.raw)
+        dt = sc.dtype
+        if dt in ("bfloat16", "bf16"):
+            return float(struct.unpack("<f", b"\x00\x00" + raw)[0])
+        if dt in ("float16", "fp16"):
+            return float(struct.unpack("<e", raw)[0])
+        if dt in ("float32", "fp32"):
+            return float(struct.unpack("<f", raw)[0])
+        if dt in ("float64", "fp64"):
+            return float(struct.unpack("<d", raw)[0])
+    return float(default_when_present)
