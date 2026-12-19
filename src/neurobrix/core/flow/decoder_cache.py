@@ -89,6 +89,16 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
         _log.debug(f"   [{dec_name}] KV cache: {plan['num_layers']} self-attention layers cached, "
                    f"{len(plan['cross_attn_uids'])} cross-attentions native, "
                    f"heads={plan['num_heads']} d={plan['head_dim']} max={kv.max_cache_len}, {how}")
+    rec = getattr(executor, "_decoder_recurrent_state", None)
+    if rec is None:
+        attach_torch_recurrent_state = branch_door.names(
+            "core.runtime.graph.recurrent_state_torch", "", "attach_torch_recurrent_state", mode="compiled"
+        )[0]
+        rec = attach_torch_recurrent_state(executor, dag)
+        if rec is not None:
+            executor._decoder_recurrent_state = rec
+    if rec is not None:
+        rec.reset()
     wrapper.reset_for_new_sequence()
     return wrapper
 
