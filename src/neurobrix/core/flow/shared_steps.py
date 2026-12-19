@@ -6,6 +6,8 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 from __future__ import annotations
 
 from pathlib import Path
+import math
+import struct
 from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix import branch_door as _branch_door
@@ -103,6 +105,96 @@ class VLMSteps:
                     and tensor is not None and getattr(tensor, "ndim", 0) == 2):
                 return tensor
         return _disk_stream_embed_ref(executor, ple=True)
+
+    def _get_embed_scale(self, comp_name: str, hidden_size: int, has_ple: bool) -> float:
+        """Return the token embedding scale declared by the container (`param::token_embed.embed_scale`
+        or 0-D scalar weight), falling back to `sqrt(hidden_size)` for PLE graphs or `1.0` otherwise."""
+        declared = _read_declared_scalar(
+            self.ctx.executors.get(comp_name),
+            ("token_embed.embed_scale", "embed_tokens.embed_scale"),
+        )
+        if declared is not None:
+            return declared
+        return math.sqrt(float(hidden_size)) if has_ple else 1.0
+
+    def _get_ple_embed_scale(self, comp_name: str, ple_dim: int, has_ple: bool) -> float:
+        """Return the per-layer embedding scale declared by the container (`param::ple_token_embed.embed_scale`
+        or 0-D scalar weight), falling back to `sqrt(ple_dim)` when PLE is active or `1.0` otherwise."""
+        if not has_ple:
+            return 1.0
+        declared = _read_declared_scalar(
+            self.ctx.executors.get(comp_name),
+            ("ple_token_embed.embed_scale", "embed_tokens_per_layer.embed_scale"),
+        )
+        if declared is not None:
+            return declared
+        return math.sqrt(float(ple_dim))
+
+
+_SCALAR_ITEMSIZE = {
+    "bfloat16": 2,
+    "bf16": 2,
+    "float16": 2,
+    "fp16": 2,
+    "float32": 4,
+    "fp32": 4,
+    "float64": 8,
+    "fp64": 8,
+}
+
+
+def _unpack_scalar_float(raw: bytes, dtype: str) -> Optional[float]:
+    dt = str(dtype).replace("torch.", "").lower()
+    if dt in ("bfloat16", "bf16") and len(raw) >= 2:
+        return float(struct.unpack("<f", b"\x00\x00" + raw[:2])[0])
+    if dt in ("float16", "fp16") and len(raw) >= 2:
+        return float(struct.unpack("<e", raw[:2])[0])
+    if dt in ("float32", "fp32") and len(raw) >= 4:
+        return float(struct.unpack("<f", raw[:4])[0])
+    if dt in ("float64", "fp64") and len(raw) >= 8:
+        return float(struct.unpack("<d", raw[:8])[0])
+    return None
+
+
+def _read_declared_scalar(executor: Any, param_names: tuple) -> Optional[float]:
+    """Read a container-declared 0-D scalar float from graph constants (`constant_inline`,
+    `constant_key`, `constant_data`) or a loaded 0-D scalar weight in `executor._weights`."""
+    if executor is None:
+        return None
+    tensors = (getattr(executor, "_dag", None) or {}).get("tensors") or {}
+    for name in param_names:
+        rec = tensors.get(f"param::{name}")
+        if isinstance(rec, dict):
+            if rec.get("constant_inline") is not None:
+                from neurobrix.core.runtime.stored_constants import inline_constant
+                dt = str(rec.get("dtype", "")).replace("torch.", "").lower()
+                if dt in _SCALAR_ITEMSIZE:
+                    sc = inline_constant(rec, lambda d: _SCALAR_ITEMSIZE[str(d).replace("torch.", "").lower()])
+                    val = _unpack_scalar_float(bytes(sc.raw), sc.dtype)
+                    if val is not None:
+                        return val
+            elif rec.get("constant_key"):
+                from neurobrix.core.runtime.stored_constants import constants_file, read_constant
+                sc = read_constant(constants_file(executor), rec["constant_key"])
+                val = _unpack_scalar_float(bytes(sc.raw), sc.dtype)
+                if val is not None:
+                    return val
+            elif rec.get("constant_data") is not None:
+                cd = rec["constant_data"]
+                if isinstance(cd, (int, float)):
+                    return float(cd)
+                if isinstance(cd, (list, tuple)) and len(cd) == 1 and isinstance(cd[0], (int, float)):
+                    return float(cd[0])
+    weights = getattr(executor, "_weights", None) or {}
+    for name in param_names:
+        for key, tensor in weights.items():
+            if tensor is None:
+                continue
+            if (key == name or key.endswith("." + name)) and getattr(tensor, "ndim", -1) == 0:
+                item = getattr(tensor, "item", None)
+                if callable(item):
+                    return float(item())
+    return None
 
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).

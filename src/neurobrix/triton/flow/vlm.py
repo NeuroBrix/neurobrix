@@ -1887,7 +1887,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         Triggered when the vision graph declares `input::pixel_position_ids` or the LM graph
         declares `input::per_layer_inputs`. Zero Torch; all parameters come from the container.
         """
-        import math
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         dtype = self._compute_dtype()
@@ -2019,8 +2018,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
 
         hidden_size = int(embed_weight.shape[1])
-        embed_scale = math.sqrt(float(hidden_size)) if has_ple else 1.0
-        ple_scale = math.sqrt(float(ple_dim)) if has_ple else 1.0
+        embed_scale = self._get_embed_scale(lm_name, hidden_size, has_ple)
+        ple_scale = self._get_ple_embed_scale(lm_name, ple_dim, has_ple)
 
         def _embed_text(tok_ids: List[int]) -> Tensor:
             e = self._embed_ids(tok_ids, embed_weight, dtype)

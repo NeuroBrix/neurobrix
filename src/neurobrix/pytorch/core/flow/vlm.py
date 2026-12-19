@@ -1967,7 +1967,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         PyTorch twin of TritonVLMEngine._execute_patch_pos_ple_vlm.
         """
         import json
-        import math
         from pathlib import Path
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         defaults = self.ctx.pkg.defaults
@@ -2106,8 +2105,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
 
         hidden_size = int(embed_weight.shape[1])
-        embed_scale = math.sqrt(float(hidden_size)) if has_ple else 1.0
-        ple_scale = math.sqrt(float(ple_dim)) if has_ple else 1.0
+        embed_scale = self._get_embed_scale(lm_name, hidden_size, has_ple)
+        ple_scale = self._get_ple_embed_scale(lm_name, ple_dim, has_ple)
 
         def _embed_text(tok_ids: List[int]) -> torch.Tensor:
             if hasattr(embed_weight, "stream_ids"):
