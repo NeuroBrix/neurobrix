@@ -218,3 +218,42 @@ def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bou
         s._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}
         s._kv_declared = lambda _c: ("model.language_model", {"window": 1024})
         assert s._kv_min_tokens(ctr) == 1024
+
+
+def test_embed_lookups_ignore_0d_embed_scale_buffers_and_fall_through_to_disk_stream():
+    from neurobrix.core.flow.shared_steps import AudioLLMSteps
+    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskStreamEmbedRef
+
+    tok_spec = {"kind": "embed", "weight_key": "token_embed.weight", "shape": [262144, 2560], "sf_dtype": "BF16"}
+    ple_spec = {"kind": "embed", "weight_key": "ple_token_embed.weight", "shape": [262144, 10752], "sf_dtype": "BF16"}
+
+    class _FakeStrat:
+        def make_disk_stream_embed_ref(self, specs, *, device, compute_dtype=None):
+            return DiskStreamEmbedRef(self, specs, device=device, compute_dtype=compute_dtype)
+
+    scalar_buf = SimpleNamespace(ndim=0, shape=())
+    executor = SimpleNamespace(
+        _weights={
+            "token_embed.embed_scale": scalar_buf,
+            "ple_token_embed.embed_scale": scalar_buf,
+        },
+        device="cpu",
+        dtype=None,
+        disk_stream_strategy=_FakeStrat(),
+        disk_stream_specs={"token_embed.weight": tok_spec, "ple_token_embed.weight": ple_spec},
+    )
+    ctx = SimpleNamespace(
+        executors={"model.language_model": executor},
+        pkg=SimpleNamespace(defaults={"lm_config": {"vocab_size": 262144}}),
+    )
+    vlm = VLMSteps()
+    vlm.ctx = ctx
+    emb = vlm._get_embed_weight("model.language_model")
+    ple = vlm._get_ple_embed_weight("model.language_model")
+    assert emb is not None and emb.shape == (262144, 2560)
+    assert ple is not None and ple.shape == (262144, 10752)
+
+    aud = AudioLLMSteps()
+    aud.ctx = ctx
+    aud_emb = aud._get_embed_weight("model.language_model")
+    assert aud_emb is not None and aud_emb.shape == (262144, 2560)
