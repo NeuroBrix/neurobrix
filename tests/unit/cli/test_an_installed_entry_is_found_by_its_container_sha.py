@@ -172,6 +172,18 @@ def test_same_sizes_other_bytes_are_told_apart(tmp_path):
     assert "not in the container" in names.entry_differs_from_container(extra, archive)
     named = _installed(tmp_path / "f", record={"name": "a/b"})   # the local name record is not container content
     assert names.entry_differs_from_container(named, archive) is None
+    (named / f".{names.RECORD}.123").write_text("tmp")   # record_name's temporary file, at the root: not content
+    assert names.entry_differs_from_container(named, archive) is None
+    deep = _installed(tmp_path / "h", members=_other(**{f"components/x/.{names.RECORD}.payload": "x"}))
+    assert "not in the container" in names.entry_differs_from_container(deep, archive)   # deeper: content
+
+
+def test_a_container_file_named_like_the_record_s_temporary_is_compared(tmp_path):
+    deep = {**MEMBERS, f"components/x/.{names.RECORD}.payload": "x"}
+    with zipfile.ZipFile(archive := tmp_path / "a.nbx", "w") as zf:
+        for member, text in deep.items():
+            zf.writestr(member, text)
+    assert names.entry_differs_from_container(_installed(tmp_path / "c", members=deep), archive) is None
 
 
 

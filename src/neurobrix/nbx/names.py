@@ -131,7 +131,10 @@ def container_files(entry: Path):
     against its hub object, repacks it, or fingerprints it reads this list, never the raw tree."""
     entry = Path(entry)
     record = entry / RECORD
-    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record and not p.name.startswith(f".{RECORD}."))
+    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only: a file of that name
+    # deeper in the tree is the container's
+    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record
+                  and not (p.parent == entry and p.name.startswith(f".{RECORD}.")))
 
 
 def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
