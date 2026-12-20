@@ -3372,6 +3372,9 @@ class PrismSolver:
             # The host pool is set against a plan's whole host side, the process's resident memory included; the free
             # reading excludes what this process already holds, so that is given back to it (`_unified_host_pool_mb`).
             resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
+            _door_mb = getattr(plan, "execution_door_mb", None)
+            if _door_mb and _door_mb.get("device") in caps:
+                caps[_door_mb["device"]] = min(caps[_door_mb["device"]], float(_door_mb["free_mb"]))
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
             self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
@@ -5038,7 +5041,12 @@ class PrismSolver:
             budget = max(0.0, budget - _growth)
             note = f"{note}; {_gnote}" if _gnote else note
             if (_busy := (getattr(self, "_busy_caps", None) or {}).get(dev.get_device_string())) is not None:
-                budget = busy_rung_mb(float(_busy), budget, self._runtime_growth_fact(dev), self.whole_component_fraction)
+                _busy_free = (
+                    min(float(_busy), float(reading.free_mb))
+                    if (reading.measured and not _census_shadow_active())
+                    else float(_busy)
+                )
+                budget = busy_rung_mb(_busy_free, budget, self._runtime_growth_fact(dev), self.whole_component_fraction)
             # The rung a tiled or streamed component sizes its pieces from follows a rung LOWERED below the facts - the
             # unified descent or a busy re-plan: left at the device's nominal rung, mochi-1-preview's VAE kept its
             # [1,2,2] temporal chunks down to the 4 096 MB rung and the busy re-plan refused where 1-frame chunks ran
