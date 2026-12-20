@@ -12,7 +12,7 @@ the user's own file deleted by --no-keep (red), the sha not recorded (red), an e
 An entry found installed with no record is named only once its content is proven to be the hub's container, compared
 member by member with the file given (2026-12-20: a rebuilt tree under the model's
 directory name was recorded with the hub's name and sha256). Injections: `_name_installed_entry` recording without
-comparing - the other-content test goes red; the comparison skipping the CRC - the same-size-other-bytes test goes
+comparing - the other-content and missing-file tests go red; a member missing from the entry ignored - the missing-file tests go red; the comparison skipping the CRC - the same-size-other-bytes test goes
 red; the unrecorded entry named with no file given - the not-named test goes red."""
 from __future__ import annotations
 
@@ -151,11 +151,23 @@ def test_a_verified_container_does_not_name_an_entry_of_other_content(hub, caplo
     assert not (entry / names.RECORD).exists()
 
 
+def test_a_verified_container_does_not_name_an_entry_missing_one_of_its_files(hub, caplog):
+    """An incomplete or rebuilt tree with one file fewer than the hub's container (QA 3659 M7)."""
+    nbx, sha, cache = hub
+    entry = _installed(cache, members={"manifest.json": MEMBERS["manifest.json"]})
+    assert _import(container=str(nbx)) == 1
+    assert sha in caplog.text and "missing from the installed entry" in caplog.text
+    assert not (entry / names.RECORD).exists()
+
+
 def test_same_sizes_other_bytes_are_told_apart(tmp_path):
     archive = _archive(tmp_path / "a.nbx")
     entry = _installed(tmp_path / "c", members=_other(**{"components/x/graph.json": "[]"}))
     assert "other bytes" in names.entry_differs_from_container(entry, archive)
     assert names.entry_differs_from_container(_installed(tmp_path / "d"), archive) is None
+    short = _installed(tmp_path / "g", members={"manifest.json": MEMBERS["manifest.json"]})   # one file fewer
+    assert "components/x/graph.json is in the container and missing from the installed entry" == \
+        names.entry_differs_from_container(short, archive)
     extra = _installed(tmp_path / "e", members=_other(**{"components/x/extra.bin": "x"}))
     assert "not in the container" in names.entry_differs_from_container(extra, archive)
     named = _installed(tmp_path / "f", record={"name": "a/b"})   # the local name record is not container content

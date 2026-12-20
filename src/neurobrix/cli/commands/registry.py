@@ -612,7 +612,7 @@ def _import_body(args):
                        + (f"its sha256 is {_got}, the hub states {hub_sha}." if hub_sha else "the hub states no sha256."))
     # "already installed", asked on every name the record gives the container BEFORE any byte is fetched: on the slug
     # alone (`..._diffusers`), a second import of Sana downloaded 9 GB to learn it (2026-11-08). An entry found with no
-    # name record is named only once its content is proven to be the hub's container, against the file given and
+    # name record is named only once its files match the hub's container, against the file given and
     # verified above (`_name_installed_entry`); with no file it stays as it is, unnamed and usable, nothing downloaded:
     # a rebuilt tree under the model's directory name was recorded with a hub name and sha256 it never came from
     # (2026-12-20).
@@ -839,7 +839,7 @@ def _name_installed_entry(args, entry: Path, archive: Path, hub_name: str, hub_s
                    f"(sha256 {hub_sha}): {why}. Its name is not recorded.",
              f"   Install the hub's container over it with: neurobrix import {hub_name} --force")
     record_name(entry, hub_name, container_sha256=hub_sha)
-    print(f"{hub_name} is already installed; its content is the hub's container and its name is now recorded "
+    print(f"{hub_name} is already installed; its files match the hub's container and its name is now recorded "
           f"(neurobrix list shows it).")
 
 

@@ -136,9 +136,10 @@ def container_files(entry: Path):
 
 def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
     """None when the cache entry holds exactly the members of the `.nbx` `archive` (same paths, sizes and CRC32),
-    else the first difference, in words. The only proof that an installed entry IS a hub container: `import` names an
-    entry it finds installed only once this answers None against an archive verified by the hub's sha256 - the hub
-    states the archive's sha256, never one of an unpacked tree, so the archive is what the entry is compared with."""
+    else the first difference, in words. The check that an installed entry holds a hub container's files: `import`
+    names an entry it finds installed only once this answers None against an archive verified by the hub's sha256 - the
+    hub states the archive's sha256, never one of an unpacked tree, so the archive is what the entry is compared with.
+    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree."""
     import zipfile
     import zlib
     entry = Path(entry)
