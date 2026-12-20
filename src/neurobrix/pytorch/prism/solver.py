@@ -3372,9 +3372,6 @@ class PrismSolver:
             # The host pool is set against a plan's whole host side, the process's resident memory included; the free
             # reading excludes what this process already holds, so that is given back to it (`_unified_host_pool_mb`).
             resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
-            _door_mb = getattr(plan, "execution_door_mb", None)
-            if _door_mb and _door_mb.get("device") in caps:
-                caps[_door_mb["device"]] = min(caps[_door_mb["device"]], float(_door_mb["free_mb"]))
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
             self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
