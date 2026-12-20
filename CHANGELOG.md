@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- Cap Prism busy re-plan `_busy_caps` by the current live `reading.free_mb` in `_prepare_devices()` on both PyTorch and Triton solvers so downward unified-memory `vm_stat` drift with measured `runtime_growth` never shuts the re-plan execution door (#3647).
 - Fix `layer_streaming` cross-segment handoff when an intermediate tensor also carries a declared `output_name` (such as `hidden_tap` in `Qwen3-Omni-30B`), aliasing both `output_name` and tensor id in `values` across both PyTorch and Triton twins (#3643).
 - Decoder cache opener (`core/flow/decoder_cache.py` and `triton/flow/decoder_cache.py`): attach and reset hybrid recurrent state (`custom::gated_delta_rule` + causal `conv1d` rolling buffers) for multimodal VLM decoders that mix self-attention with Gated DeltaNet layers (#3636).
 - Fix `NBXExpertStore.release()` to detach `self.host_homes = {}` instead of clearing the shared Prism plan dictionary in place (#3638).

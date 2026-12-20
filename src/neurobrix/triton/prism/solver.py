@@ -5630,7 +5630,12 @@ class PrismSolver:
             budget = max(0.0, budget - _growth)
             note = f"{note}; {_gnote}" if _gnote else note
             if (_busy := (getattr(self, "_busy_caps", None) or {}).get(dev.get_device_string())) is not None:
-                budget = busy_rung_mb(float(_busy), budget, self._runtime_growth_fact(dev), self.whole_component_fraction)
+                _busy_free = (
+                    min(float(_busy), float(reading.free_mb))
+                    if (reading.measured and not _census_shadow_active())
+                    else float(_busy)
+                )
+                budget = busy_rung_mb(_busy_free, budget, self._runtime_growth_fact(dev), self.whole_component_fraction)
             # The rung a tiled or streamed component sizes its pieces from follows a rung LOWERED below the facts - the
             # unified descent or a busy re-plan: left at the device's nominal rung, mochi-1-preview's VAE kept its
             # [1,2,2] temporal chunks down to the 4 096 MB rung and the busy re-plan refused where 1-frame chunks ran
