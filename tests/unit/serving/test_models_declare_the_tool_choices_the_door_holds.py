@@ -81,3 +81,16 @@ def test_before_the_model_is_loaded_nothing_is_declared(grammar):
 def test_the_installed_check_reads_this_machine():
     import importlib.util
     assert constraint.grammar_engine_installed() is (importlib.util.find_spec("nbxgrammar") is not None)
+
+
+def test_a_choice_withheld_for_want_of_the_grammar_engine_is_named(grammar):
+    """Not a silent downgrade: the record names what is missing (QA 3658). Injection: an empty withheld map - red."""
+    grammar(False)
+    rec = routes.model_record(_door(_QWEN25_TOOLS))
+    assert rec["tool_choice"] == ["auto", "none"] and list(rec["tool_choice_withheld"]) == ["required"]
+    assert "nbxgrammar" in rec["tool_choice_withheld"]["required"]
+    assert set(routes.model_record(_door(_NO_TOOLS))["tool_choice_withheld"]) == {"auto", "required"}
+    grammar(True)
+    assert routes.model_record(_door(_QWEN25_TOOLS))["tool_choice_withheld"] == {}
+    assert routes.model_record(_door(_QWEN25_TOOLS, family="image"))["tool_choice_withheld"] == {}
+    assert routes.model_record(_door(_QWEN25_TOOLS, loaded=False))["tool_choice_withheld"] is None
