@@ -251,10 +251,10 @@ def test_an_import_of_a_model_installed_under_its_own_name_downloads_nothing(tmp
         srv.shutdown()
     assert not any(a.endswith("/download") for a in _Hub.asked), f"a download was asked: {_Hub.asked}"
     assert p.returncode == 0, p.stdout + p.stderr
-    # installed before 0.6.3: the import records the hub's name for it, in one line, with no download
-    assert p.stdout.splitlines() == ["vendor/Model_1B_diffusers is already installed; its name is now recorded "
-                                     "(neurobrix list shows it)."], p.stdout
-    assert json.loads((home / "cache" / "Model_1B" / "name.json").read_text())["name"] == "vendor/Model_1B_diffusers"
+    # installed before 0.6.3, no file given: found with no download, and NOT named - nothing proves its content is the
+    # hub's container (2026-12-20); the one line says how to record it
+    assert len(p.stdout.splitlines()) == 1 and "--container <file.nbx>" in p.stdout and "--force" in p.stdout, p.stdout
+    assert not (home / "cache" / "Model_1B" / "name.json").exists()
 
 
 # ── (5) a configured home that does not exist ────────────────────────────────────────────────────────────────────

@@ -2,8 +2,9 @@
 
 The container carries the name it was built under (`manifest.model_name`, the cache entry's directory); the model's
 public name is its hub name (its Hugging Face or vendor repository's), which only the hub record knows. `import`
-records it in `<entry>/name.json` - when it installs the entry, and when it finds the entry already installed - and
-every user-facing place reads it from there: `neurobrix list`, `--model`, the API's model id.
+records it in `<entry>/name.json` - when it installs the entry, and when it finds the entry already installed and its
+content is the hub's container (`entry_differs_from_container`) - and every user-facing place reads it from there:
+`neurobrix list`, `--model`, the API's model id.
 
 An entry has exactly one name at any time:
   * recorded  - its hub name; the directory name is not accepted as a second one (refused, naming the hub name);
@@ -30,8 +31,8 @@ class NameRefused(LookupError):
 
 
 def migration_note(entry_name: str, hub_name: Optional[str] = None) -> str:
-    return (f"{entry_name} was installed before 0.6.3: run `neurobrix import {hub_name or '<org>/' + entry_name}` "
-            f"once to record its name")
+    return (f"{entry_name} was installed before 0.6.3: run `neurobrix import {hub_name or '<org>/' + entry_name} "
+            f"--container <file.nbx>` once to record its name (the hub's file, checked against the entry)")
 
 
 def recorded_name(entry: Path) -> Optional[str]:
@@ -130,4 +131,36 @@ def container_files(entry: Path):
     against its hub object, repacks it, or fingerprints it reads this list, never the raw tree."""
     entry = Path(entry)
     record = entry / RECORD
-    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record and not p.name.startswith(f".{RECORD}."))
+    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only: a file of that name
+    # deeper in the tree is the container's
+    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record
+                  and not (p.parent == entry and p.name.startswith(f".{RECORD}.")))
+
+
+def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
+    """None when the cache entry holds exactly the members of the `.nbx` `archive` (same paths, sizes and CRC32),
+    else the first difference, in words. The check that an installed entry holds a hub container's files: `import`
+    names an entry it finds installed only once this answers None against an archive verified by the hub's sha256 - the
+    hub states the archive's sha256, never one of an unpacked tree, so the archive is what the entry is compared with.
+    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree."""
+    import zipfile
+    import zlib
+    entry = Path(entry)
+    with zipfile.ZipFile(archive) as zf:
+        members = {i.filename: i for i in zf.infolist() if not i.is_dir()}
+    files = {p.relative_to(entry).as_posix(): p for p in container_files(entry)}
+    for rel in sorted(members.keys() - files.keys()):
+        return f"{rel} is in the container and missing from the installed entry"
+    for rel in sorted(files.keys() - members.keys()):
+        return f"{rel} is in the installed entry and not in the container"
+    for rel in sorted(members):
+        info, path = members[rel], files[rel]
+        if path.stat().st_size != info.file_size:
+            return f"{rel} is {path.stat().st_size} bytes installed, {info.file_size} in the container"
+        crc = 0
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 24):
+                crc = zlib.crc32(chunk, crc)
+        if crc != info.CRC:
+            return f"{rel} holds other bytes than the container's (crc32 {crc:08x}, the container's {info.CRC:08x})"
+    return None
