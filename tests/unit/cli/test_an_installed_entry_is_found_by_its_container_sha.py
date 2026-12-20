@@ -7,7 +7,13 @@ local copy against it and records the name with no download.
 
 All network faked; a request for the download is an assertion error. What this test would do if the code were wrong:
 a download for an entry already installed from the same container (red), a local file of other bytes accepted (red),
-the user's own file deleted by --no-keep (red), the sha not recorded (red), an entry found by sha not recognised (red)."""
+the user's own file deleted by --no-keep (red), the sha not recorded (red), an entry found by sha not recognised (red).
+
+An entry found installed with no record is named only once its content is proven to be the hub's container, compared
+member by member with the file given (2026-12-20: a rebuilt tree under the model's
+directory name was recorded with the hub's name and sha256). Injections: `_name_installed_entry` recording without
+comparing - the other-content test goes red; the comparison skipping the CRC - the same-size-other-bytes test goes
+red; the unrecorded entry named with no file given - the not-named test goes red."""
 from __future__ import annotations
 
 import argparse
@@ -27,10 +33,14 @@ from neurobrix.nbx import names
 ORG, NAME, ENTRY, REGISTRY = "acme", "Wan-Diffusers", "Wan", "https://registry.test"
 
 
+MEMBERS = {"manifest.json": json.dumps({"model_name": ENTRY, "name": ENTRY, "family": "video"}),
+           "components/x/graph.json": "{}"}
+
+
 def _archive(path: Path) -> Path:
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("manifest.json", json.dumps({"model_name": ENTRY, "name": ENTRY, "family": "video"}))
-        zf.writestr("components/x/graph.json", "{}")
+        for member, text in MEMBERS.items():
+            zf.writestr(member, text)
     return path
 
 
@@ -54,10 +64,12 @@ def hub(tmp_path, monkeypatch):
     return nbx, sha, tmp_path / "cache"
 
 
-def _installed(cache: Path, record=None) -> Path:
+def _installed(cache: Path, record=None, members=None) -> Path:
+    """An entry as the hub's container unpacks (MEMBERS), or of the content `members` gives."""
     e = cache / ENTRY
-    (e / "components").mkdir(parents=True)
-    (e / "manifest.json").write_text(json.dumps({"model_name": ENTRY, "family": "video"}))
+    for member, text in (members or MEMBERS).items():
+        (e / member).parent.mkdir(parents=True, exist_ok=True)
+        (e / member).write_text(text)
     if record:
         (e / names.RECORD).write_text(json.dumps(record))
     return e
@@ -125,3 +137,38 @@ def test_a_local_container_of_other_bytes_is_refused_even_when_the_entry_is_name
     assert _import(container=str(other)) == 1
     assert sha in caplog.text
 
+
+
+def _other(**change):
+    return {**MEMBERS, **change}
+
+
+def test_a_verified_container_does_not_name_an_entry_of_other_content(hub, caplog):
+    nbx, sha, cache = hub
+    entry = _installed(cache, members=_other(**{"components/x/graph.json": '{"rebuilt": 1}'}))
+    assert _import(container=str(nbx)) == 1
+    assert sha in caplog.text and "components/x/graph.json" in caplog.text
+    assert not (entry / names.RECORD).exists()
+
+
+def test_same_sizes_other_bytes_are_told_apart(tmp_path):
+    archive = _archive(tmp_path / "a.nbx")
+    entry = _installed(tmp_path / "c", members=_other(**{"components/x/graph.json": "[]"}))
+    assert "other bytes" in names.entry_differs_from_container(entry, archive)
+    assert names.entry_differs_from_container(_installed(tmp_path / "d"), archive) is None
+    extra = _installed(tmp_path / "e", members=_other(**{"components/x/extra.bin": "x"}))
+    assert "not in the container" in names.entry_differs_from_container(extra, archive)
+    named = _installed(tmp_path / "f", record={"name": "a/b"})   # the local name record is not container content
+    assert names.entry_differs_from_container(named, archive) is None
+
+
+
+def test_an_unrecorded_entry_is_not_named_without_the_hub_s_file(hub, capsys):
+    """No file given: found installed under the hub's name, nothing downloaded (the fixture's hub refuses any
+    download), nothing recorded."""
+    nbx, sha, cache = hub
+    entry = _installed(cache).rename(cache / NAME)
+    assert _import() == 0
+    out = capsys.readouterr().out
+    assert "not recorded" in out and "--container" in out and "--force" in out
+    assert not (entry / names.RECORD).exists()

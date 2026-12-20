@@ -611,7 +611,11 @@ def _import_body(args):
             _die(args, f"ERROR: --container {given} cannot be verified as the container the hub serves as {hub_name}: "
                        + (f"its sha256 is {_got}, the hub states {hub_sha}." if hub_sha else "the hub states no sha256."))
     # "already installed", asked on every name the record gives the container BEFORE any byte is fetched: on the slug
-    # alone (`..._diffusers`), a second import of Sana downloaded 9 GB to learn it (2026-11-08)
+    # alone (`..._diffusers`), a second import of Sana downloaded 9 GB to learn it (2026-11-08). An entry found with no
+    # name record is named only once its content is proven to be the hub's container, against the file given and
+    # verified above (`_name_installed_entry`); with no file it stays as it is, unnamed and usable, nothing downloaded:
+    # a rebuilt tree under the model's directory name was recorded with a hub name and sha256 it never came from
+    # (2026-12-20).
     if not args.force:
         # the file's stem without its build stamp: the cache entry never carries one (`_strip_build_stamp`)
         _file_stem = _strip_build_stamp(Path(str(model_data.get("fileUrl") or "")).stem)
@@ -622,9 +626,13 @@ def _import_body(args):
             if _there.exists() and (_there / "manifest.json").exists():
                 log.debug(f"Model already installed under its own name: {_there}")
                 _had = recorded_name(_there)
-                if _had is None:
-                    record_name(_there, hub_name, container_sha256=hub_sha)
-                    print(f"{hub_name} is already installed; its name is now recorded (neurobrix list shows it).")
+                if _had is None and given is None:
+                    print(f"{_as} is installed; its name is not recorded: nothing proves its content is the container "
+                          f"the hub serves as {hub_name}. Record it with `neurobrix import {hub_name} --container "
+                          f"<file.nbx>` (the hub's file, checked against the installed entry), or install the hub's "
+                          f"container over it with --force.")
+                elif _had is None:
+                    _name_installed_entry(args, _there, given, hub_name, hub_sha)
                 else:
                     print(f"{_had} is already installed (--force re-downloads).")
                 _ev(args, "installed", model=f"{org}/{name}", installed_as=_as, cache=str(_there), already=True)
@@ -792,8 +800,9 @@ def _import_body(args):
         if cache_path.exists() and (cache_path / "manifest.json").exists() and not args.force:
             log.debug(f"Model already installed under its own name: {cache_path}")
             if recorded_name(cache_path) is None:
-                record_name(cache_path, hub_name, container_sha256=hub_sha)
-            print(f"{recorded_name(cache_path)} is already installed (--force re-downloads).")
+                _name_installed_entry(args, cache_path, store_path, hub_name, hub_sha)
+            else:
+                print(f"{recorded_name(cache_path)} is already installed (--force re-downloads).")
             _ev(args, "installed", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), already=True)
             _ev(args, "done", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path))
             sys.exit(0)
@@ -816,6 +825,22 @@ def _import_body(args):
     print(_installed_line(hub_name, f"{org}/{name}", cache_path))
     log.debug(f"Remove with: neurobrix remove {_declared}")
     _ev(args, "done", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), **archive)
+
+
+def _name_installed_entry(args, entry: Path, archive: Path, hub_name: str, hub_sha: str) -> None:
+    """Record the hub name on an entry `import` found installed with no name record, once its content is proven to be
+    the hub's container: `archive` is the hub's, already verified by its sha256 (the file given, or the download).
+    An entry of other content is refused by name, its record left unwritten: the name and sha256 recorded say where the
+    entry came from, and `entry_of_container` answers by them."""
+    from neurobrix.nbx.names import entry_differs_from_container, record_name
+    why = entry_differs_from_container(entry, archive)
+    if why is not None:
+        _die(args, f"ERROR: {entry} is installed but is not the container the hub serves as {hub_name} "
+                   f"(sha256 {hub_sha}): {why}. Its name is not recorded.",
+             f"   Install the hub's container over it with: neurobrix import {hub_name} --force")
+    record_name(entry, hub_name, container_sha256=hub_sha)
+    print(f"{hub_name} is already installed; its content is the hub's container and its name is now recorded "
+          f"(neurobrix list shows it).")
 
 
 def _keeps_archive(args) -> bool:

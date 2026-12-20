@@ -6,11 +6,16 @@ Injections (each RED, then GREEN; see the commit message):
   * the record not written when import finds the entry already installed - the already-installed test fails;
   * the directory name accepted beside a recorded hub name (no NameRefused) - the one-name test fails;
   * served_name returning the entry name - the API-id test fails.
+
+An entry found installed with no record is named only against the hub's container (the file given here, verified by
+the hub's sha256; test_an_installed_entry_is_found_by_its_container_sha.py holds the download and refusal cases).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
+import zipfile
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,7 +46,8 @@ def test_a_recorded_entry_has_exactly_one_name(cache):
 def test_an_entry_installed_before_the_record_keeps_its_name_with_the_migration_note(cache):
     entry, note = names.resolve(cache, "Kokoro-82M")
     assert entry == "Kokoro-82M"
-    assert note == "Kokoro-82M was installed before 0.6.3: run `neurobrix import <org>/Kokoro-82M` once to record its name"
+    assert note == ("Kokoro-82M was installed before 0.6.3: run `neurobrix import <org>/Kokoro-82M --container "
+                    "<file.nbx>` once to record its name (the hub's file, checked against the entry)")
     assert names.name_of(cache, "Kokoro-82M") == "Kokoro-82M"
     assert names.resolve(cache, "nobody/none") == ("nobody/none", None)
 
@@ -52,9 +58,17 @@ def test_a_malformed_record_is_refused_by_name_never_read_as_absent(cache):
         names.recorded_name(cache / "Kokoro-82M")
 
 
-def _import_args(ref):
+def _import_args(ref, container=None):
     return SimpleNamespace(model_ref=ref, registry="http://registry.invalid", force=False, no_keep=False,
-                           json=False, yes=True)
+                           json=False, yes=True, container=container)
+
+
+def _hub_copy(entry: Path, nbx: Path) -> str:
+    """The hub's container of the installed `entry` (its members, zipped), and its sha256."""
+    with zipfile.ZipFile(nbx, "w") as zf:
+        for f in sorted(p for p in entry.rglob("*") if p.is_file()):
+            zf.write(f, f.relative_to(entry).as_posix())
+    return hashlib.sha256(nbx.read_bytes()).hexdigest()
 
 
 class _Resp:
@@ -72,12 +86,15 @@ def test_import_records_the_name_when_the_entry_is_already_installed(cache, monk
     import requests
     from neurobrix.cli.commands import registry
     monkeypatch.setattr(registry, "CACHE_DIR", cache)
+    sha = _hub_copy(cache / "Kokoro-82M", nbx := cache.parent / f"{cache.name}_Kokoro-82M.nbx")
     monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(
-        {"model": {"slug": "hexgrad/Kokoro-82M", "name": "Kokoro-82M", "fileUrl": "x/Kokoro-82M.nbx"}}))
+        {"model": {"slug": "hexgrad/Kokoro-82M", "name": "Kokoro-82M", "fileUrl": "x/Kokoro-82M.nbx", "sha256": sha}}))
     with pytest.raises(SystemExit) as e:
-        registry._import_body(_import_args("hexgrad/Kokoro-82M"))
+        registry._import_body(_import_args("hexgrad/Kokoro-82M", container=str(nbx)))
     assert e.value.code == 0
     assert names.recorded_name(cache / "Kokoro-82M") == "hexgrad/Kokoro-82M"
+    assert names.recorded_container_sha256(cache / "Kokoro-82M") == sha
+    nbx.unlink()
     assert "hexgrad/Kokoro-82M" in capsys.readouterr().out
     # a second import answers from the record, with no network
     monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network")))
@@ -115,21 +132,23 @@ def test_the_api_model_id_is_the_recorded_name(cache, monkeypatch):
 def test_an_entry_named_by_the_stamped_file_of_its_hub_record_is_found_installed(cache, monkeypatch, capsys):
     """The hub record's file carries a build stamp (`<name>.<YYYYMMDDTHHMMSS>.nbx`), the cache entry does not: the
     stem is compared without it, so the installed entry is found and nothing is downloaded (Wan2.2-I2V-A14B on the
-    rack, 2026-11-08)."""
+    rack, 2026-11-08). Its name is recorded against the hub's container given as a file, verified, never downloaded."""
     import requests
     from neurobrix.cli.commands import registry
     monkeypatch.setattr(registry, "CACHE_DIR", cache)
     (cache / "Wan2.2-I2V-A14B").mkdir()
     (cache / "Wan2.2-I2V-A14B" / "manifest.json").write_text("{}")
+    sha = _hub_copy(cache / "Wan2.2-I2V-A14B", nbx := cache.parent / f"{cache.name}_Wan.nbx")
     asked = []
 
     def get(url, **kw):
         asked.append(url)
         return _Resp({"model": {"slug": "Wan-AI/Wan2.2-I2V-A14B-Diffusers", "name": "Wan2.2-I2V-A14B-Diffusers",
-                                "fileUrl": "models/Wan-AI/Wan2.2-I2V-A14B.20260912T223015.nbx"}})
+                                "fileUrl": "models/Wan-AI/Wan2.2-I2V-A14B.20260912T223015.nbx", "sha256": sha}})
     monkeypatch.setattr(requests, "get", get)
     with pytest.raises(SystemExit) as e:
-        registry._import_body(_import_args("Wan-AI/Wan2.2-I2V-A14B-Diffusers"))
+        registry._import_body(_import_args("Wan-AI/Wan2.2-I2V-A14B-Diffusers", container=str(nbx)))
+    nbx.unlink()
     assert e.value.code == 0 and len(asked) == 1, asked
     assert names.recorded_name(cache / "Wan2.2-I2V-A14B") == "Wan-AI/Wan2.2-I2V-A14B-Diffusers"
 
