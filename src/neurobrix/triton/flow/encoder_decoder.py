@@ -202,8 +202,11 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         if temperature is None:
             raise RuntimeError("ZERO FALLBACK: temperature missing from defaults.json.")
         from neurobrix.core.module.tokenizer.contract import facts_of
+        from neurobrix.core.config.container_contract import read_fact
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "encoder_decoder (triton)").require("eos_token_id")
-        decoder_start_token_id = defaults.get("decoder_start_token_id", eos_token_id)
+        # contract 2.7.5 (amendment 4): the decoder's first id is the creator's generation fact, never the EOS id
+        decoder_start_token_id = read_fact(defaults, "decoder_start_token_id",
+                                           where="encoder_decoder runtime/defaults.json", kind=int)
         logits_source = decoder_stage.get("logits_source", "embed_weight_tied")
         repetition_penalty = defaults.get("repetition_penalty", 1.0)
 

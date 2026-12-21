@@ -288,11 +288,11 @@ class TTSLLMEngine(ComponentFlowHandler):
         # See core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("tts_llm (compiled)", ("temperature", "top_p", "min_p", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
-        eos_id, bos_id = defaults.get("eos_token_id"), defaults.get("bos_token_id")
-        if eos_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
-        if bos_id is None:
-            raise RuntimeError("ZERO FALLBACK: bos_token_id missing from defaults.json.")
+        # contract 2.7.5 (amendment 4): the T3 speech vocabulary's own start and stop ids, facts of the T3 model and
+        # not of its text tokenizer; each refused by name when absent
+        from neurobrix.core.config.container_contract import read_fact
+        eos_id = read_fact(defaults, "speech_stop_token_id", where="tts_llm runtime/defaults.json", kind=int)
+        bos_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
         # ── CFG via the centralized CFGEngine (single authority) ──
         # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
         # CLI > topology > defaults guidance_scale + threshold) - no inline CFG here.

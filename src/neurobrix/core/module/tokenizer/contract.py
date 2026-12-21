@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
@@ -16,6 +16,8 @@ SIDES = ("left", "right")
 #: the fields of one `added_tokens_decoder` entry, as the creator's file carries them (transformers writes every
 #: AddedToken with its text and its five matching flags); none is defaulted
 ADDED_TOKEN_FLAGS = ("lstrip", "rstrip", "normalized", "single_word", "special")
+#: contract 2.3 (amendment 4): the texts a VLM prompt writes an image with, in the order the prompt spells them
+IMAGE_PROMPT_TEXTS = ("image_token", "boi_token", "eoi_token")
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,21 @@ def added_tokens_decoder(config: Mapping[str, Any], where: str) -> Optional[Dict
         for flag in ADDED_TOKEN_FLAGS:
             read_fact(entry, flag, where=name, kind=bool)
     return table
+
+
+def image_prompt_texts(config: Mapping[str, Any], where: str) -> Tuple[str, str, str]:
+    """Contract 2.3 `image_token`, `boi_token`, `eoi_token` (`str | null`, amendment 4) of one parsed
+    tokenizer_config.json: the image placeholder text and the texts that open and close the image span, for a VLM
+    prompt that carries an image. Each key absent, or null (the creator writes no such text, and this prompt needs
+    it), is refused by name; never an empty string, never the text decoded from an id."""
+    texts = []
+    for key in IMAGE_PROMPT_TEXTS:
+        value = read_fact(config, key, where=where, kind=str, nullable=True)
+        if value is None:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' is null (absent at the creator), "
+                                  f"and a prompt with an image writes it; the engine does not invent one.")
+        texts.append(value)
+    return texts[0], texts[1], texts[2]
 
 
 def read_tokenizer_config(tokenizer_dir: Path) -> dict:
