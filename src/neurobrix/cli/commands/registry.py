@@ -968,7 +968,7 @@ def _named_entries(model_dirs) -> list:
 
 def list_record(args) -> dict:
     """The installed models and the store, as one record (the same walk `list` prints)."""
-    from neurobrix.core.runtime.capabilities import container_specialties
+    from neurobrix.core.runtime.capabilities import container_specialties, installed_manifest
     store_files = {}
     if _store_dir().exists():
         for nbx_file in _store_dir().glob("*.nbx"):
@@ -977,10 +977,7 @@ def list_record(args) -> dict:
     if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
                 [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
-            try:
-                manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                manifest = {}
+            manifest = installed_manifest(model_dir, one_name)
             models.append({"name": one_name, "entry": model_dir.name, "name_recorded": note is None, "note": note,
                            "family": manifest.get("family", "?"),
                            "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),

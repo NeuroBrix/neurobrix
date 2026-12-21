@@ -59,3 +59,14 @@ def test_a_malformed_declaration_is_empty_and_said_on_stderr_only(cache, monkeyp
     key = "entry" if command == "list" else "name"
     assert _by_name(rec["models"], key)["plain-model"] == []
     assert len([ln for ln in err.splitlines() if "plain-model" in ln and "specialties" in ln]) == 1
+
+
+@pytest.mark.parametrize("command", ["list", "info"])
+def test_a_damaged_manifest_is_said_and_never_stops_the_listing(cache, monkeypatch, capsys, command):
+    (cache / "plain-model" / "manifest.json").write_bytes(b"\xff\xfe not utf-8")
+    rec, err = _record([command, "--json"], monkeypatch, capsys)      # no UnicodeDecodeError, one record on stdout
+    key = "entry" if command == "list" else "name"
+    got = _by_name(rec["models"], key)
+    assert got["coder-model"] == ["code", "reasoning"]
+    assert got.get("plain-model", []) == []
+    assert any("plain-model" in ln for ln in err.splitlines())

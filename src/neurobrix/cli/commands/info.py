@@ -52,14 +52,11 @@ def info_record(args) -> dict:
            # the container versions this engine loads, from the constants its loader checks (nbx/spec.py)
            "supported_container_versions": {"min": MIN_SUPPORTED_NBX_CONTAINER_VERSION,
                                             "max": MAX_SUPPORTED_NBX_CONTAINER_VERSION}}
-    from neurobrix.core.runtime.capabilities import container_specialties
+    from neurobrix.core.runtime.capabilities import container_specialties, installed_manifest
     if get_cache_dir().exists():
         for model_dir in sorted(get_cache_dir().iterdir()):
             if model_dir.is_dir() and (model_dir / "manifest.json").exists():
-                try:
-                    manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
-                    manifest = {}
+                manifest = installed_manifest(model_dir, model_dir.name)
                 rec["models"].append({"name": model_dir.name,
                                       "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),
                                       "specialties": container_specialties(manifest, model_dir.name)})

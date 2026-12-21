@@ -34,3 +34,26 @@ def test_a_malformed_value_is_empty_with_one_stderr_line_naming_the_model(capsys
     assert out == ""
     lines = err.splitlines()
     assert len(lines) == 1 and "org/broken-model" in lines[0] and "specialties" in lines[0]
+
+
+@pytest.mark.parametrize("manifest", [[], ["code"], "text", 3])
+def test_a_manifest_that_is_not_an_object_is_empty_and_said(capsys, manifest):
+    assert container_specialties(manifest, "org/odd-manifest") == []
+    out, err = capsys.readouterr()
+    assert out == "" and len(err.splitlines()) == 1 and "org/odd-manifest" in err
+
+
+@pytest.mark.parametrize("raw", [b"\xff\xfe not utf-8", b"{not json", b"[1, 2]"])
+def test_an_unreadable_installed_manifest_is_said_with_the_model_s_name(tmp_path, capsys, raw):
+    from neurobrix.core.runtime.capabilities import installed_manifest
+    (tmp_path / "manifest.json").write_bytes(raw)
+    assert installed_manifest(tmp_path, "org/damaged") == {}
+    out, err = capsys.readouterr()
+    assert out == "" and len(err.splitlines()) == 1 and "org/damaged" in err
+
+
+def test_a_readable_installed_manifest_is_returned_whole(tmp_path, capsys):
+    from neurobrix.core.runtime.capabilities import installed_manifest
+    (tmp_path / "manifest.json").write_text('{"family": "llm", "specialties": ["code"]}')
+    assert installed_manifest(tmp_path, "org/m") == {"family": "llm", "specialties": ["code"]}
+    assert capsys.readouterr().err == ""
