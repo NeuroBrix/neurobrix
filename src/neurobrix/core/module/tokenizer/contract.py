@@ -6,13 +6,16 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
 #: contract 2.3 `tokenizer_class`: the engine's five tokenizer runners
 TOKENIZER_CLASSES = ("HFTokenizer", "SentencePiece", "TiktokenTokenizer", "BPETokenizer", "Tekken")
 SIDES = ("left", "right")
+#: the fields of one `added_tokens_decoder` entry, as the creator's file carries them (transformers writes every
+#: AddedToken with its text and its five matching flags); none is defaulted
+ADDED_TOKEN_FLAGS = ("lstrip", "rstrip", "normalized", "single_word", "special")
 
 
 @dataclass(frozen=True)
@@ -35,7 +38,7 @@ class TokenizerFacts:
     truncation_side: str
     legacy: Optional[bool]
     do_lower_case: Optional[bool]
-    add_prefix_space: Optional[bool]
+    added_tokens_decoder: Optional[Dict[str, Dict[str, Any]]]
     chat_template: Optional[str]
 
     def require(self, field: str) -> Any:
@@ -101,9 +104,28 @@ def tokenizer_facts(config: Mapping[str, Any], where: str) -> TokenizerFacts:
         truncation_side=r("truncation_side", str, allowed=SIDES),
         legacy=r("legacy", bool, nullable=True),
         do_lower_case=r("do_lower_case", bool, nullable=True),
-        add_prefix_space=r("add_prefix_space", bool, nullable=True),
+        added_tokens_decoder=added_tokens_decoder(config, where),
         chat_template=r("chat_template", str, nullable=True),
     )
+
+
+def added_tokens_decoder(config: Mapping[str, Any], where: str) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Contract 2.3 `added_tokens_decoder` (`dict[str, dict] | null`) of one parsed tokenizer_config.json: the
+    vocabulary entries the creator declares outside tokenizer.json, each id a decimal string and each entry its text
+    and its five flags; null, the creator declares none. The key absent, or a malformed entry, is refused by name,
+    never skipped."""
+    table = read_fact(config, "added_tokens_decoder", where=where, kind=dict, nullable=True)
+    if table is None:
+        return None
+    for tid, entry in table.items():
+        if not tid.isdigit():
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'added_tokens_decoder' key {tid!r} is not a "
+                                  f"token id (a decimal string).")
+        name = f"{where} 'added_tokens_decoder'[{tid!r}]"
+        read_fact(entry, "content", where=name, kind=str)
+        for flag in ADDED_TOKEN_FLAGS:
+            read_fact(entry, flag, where=name, kind=bool)
+    return table
 
 
 def read_tokenizer_config(tokenizer_dir: Path) -> dict:

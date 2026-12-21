@@ -69,6 +69,103 @@ _BYTE_DECODER = {v: k for k, v in _BYTE_ENCODER.items()}
 
 
 # ---------------------------------------------------------------------------
+# tokenizer.json step fields (container contract 2.3, Amendment 2): tokenizer.json is the creator's file in the
+# creator's schema. A per-step field takes ONLY the serde default of the pinned HF `tokenizers` release cited below;
+# a field that release requires is refused by name when absent. These are deserializer defaults, not model values.
+# Pinned: tokenizers 0.22.2, https://github.com/huggingface/tokenizers/blob/v0.22.2/tokenizers/src/
+#   ByteLevel, pre_tokenizers/byte_level.rs (one struct for the pre-tokenizer, the decoder and the post-processor,
+#   deserialized by utils/mod.rs:126-180 `impl_serde_type!`, which adds no struct-level default):
+#     add_prefix_space  bool, no serde default (byte_level.rs:60): REQUIRED
+#     trim_offsets      bool, no serde default (byte_level.rs:62): REQUIRED (the decoder and pre-tokenizer do not use
+#                       it; the deserializer still refuses its absence)
+#     use_regex         bool, `#[serde(default = "default_true")]` (byte_level.rs:66-67, default_true :70-72): true
+#   Metaspace, pre_tokenizers/metaspace.rs, its own `Deserialize` impl (metaspace.rs:34-78), shared by the
+#   pre-tokenizer and the decoder (decoders/mod.rs:24,110):
+#     replacement       char, no serde default (metaspace.rs:52): REQUIRED, one character
+#     prepend_scheme    `#[serde(default = "default_prepend_scheme_value")]` = Always (metaspace.rs:44-46,55-56);
+#                       one of "first", "never", "always" (metaspace.rs:5-14, snake_case)
+#     split             Option<bool>, `split.unwrap_or(true)` (metaspace.rs:57,74): true when absent or null
+#     add_prefix_space  Option<bool>, the legacy form (metaspace.rs:54,63-71): `false` sets prepend_scheme to never
+#                       and is refused when prepend_scheme (declared or defaulted) is not "never"; `true`, null or
+#                       absent leaves prepend_scheme as read
+_PINNED_TOKENIZERS = "tokenizers 0.22.2"
+_PREPEND_SCHEMES = ("first", "never", "always")
+
+
+def _step_field(spec: dict, key: str, kind: type, upstream: str):
+    """A field the pinned deserializer requires (no serde default): its value, or a refusal naming the step and key."""
+    if key not in spec:
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json {spec.get('type')} step {spec} has no '{key}'; "
+                           f"{_PINNED_TOKENIZERS} requires it ({upstream}) and the engine does not default it.")
+    value = spec[key]
+    if not isinstance(value, kind):
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json {spec.get('type')} step '{key}' = {value!r} is not a "
+                           f"{kind.__name__} ({_PINNED_TOKENIZERS}, {upstream}).")
+    return value
+
+
+def _bytelevel_fields(spec: dict) -> Tuple[bool, bool, bool]:
+    """A ByteLevel step's (add_prefix_space, trim_offsets, use_regex), as tokenizers 0.22.2 deserializes them."""
+    add_prefix_space = _step_field(spec, "add_prefix_space", bool, "pre_tokenizers/byte_level.rs:60")
+    trim_offsets = _step_field(spec, "trim_offsets", bool, "pre_tokenizers/byte_level.rs:62")
+    use_regex = _step_field(spec, "use_regex", bool, "pre_tokenizers/byte_level.rs:66") if "use_regex" in spec \
+        else True                       # serde default_true, pre_tokenizers/byte_level.rs:66-67,70-72
+    return add_prefix_space, trim_offsets, use_regex
+
+
+def _metaspace_fields(spec: dict) -> Tuple[str, str, bool]:
+    """A Metaspace step's (replacement, prepend_scheme, split), as tokenizers 0.22.2 deserializes them, the legacy
+    `add_prefix_space` folded into prepend_scheme the way metaspace.rs:63-71 does."""
+    replacement = _step_field(spec, "replacement", str, "pre_tokenizers/metaspace.rs:52")
+    if len(replacement) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json Metaspace 'replacement' = {replacement!r} is not one "
+                           f"character ({_PINNED_TOKENIZERS} types it char, pre_tokenizers/metaspace.rs:52).")
+    prepend_scheme = spec["prepend_scheme"] if "prepend_scheme" in spec \
+        else "always"                   # serde default_prepend_scheme_value, pre_tokenizers/metaspace.rs:44-46,55-56
+    if prepend_scheme not in _PREPEND_SCHEMES:
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json Metaspace 'prepend_scheme' = {prepend_scheme!r} is "
+                           f"outside {_PREPEND_SCHEMES} ({_PINNED_TOKENIZERS}, pre_tokenizers/metaspace.rs:5-14).")
+    split = spec.get("split")
+    if split is None:
+        split = True                    # Option<bool>::unwrap_or(true), pre_tokenizers/metaspace.rs:57,74
+    elif not isinstance(split, bool):
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json Metaspace 'split' = {split!r} is not a bool "
+                           f"({_PINNED_TOKENIZERS}, pre_tokenizers/metaspace.rs:57).")
+    legacy = spec.get("add_prefix_space")    # Option<bool>, pre_tokenizers/metaspace.rs:54
+    if legacy is not None and not isinstance(legacy, bool):
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json Metaspace 'add_prefix_space' = {legacy!r} is not a bool "
+                           f"({_PINNED_TOKENIZERS}, pre_tokenizers/metaspace.rs:54).")
+    if legacy is False and prepend_scheme != "never":
+        raise RuntimeError(f"ZERO FALLBACK: tokenizer.json Metaspace step {spec}: add_prefix_space does not match "
+                           f"declared prepend_scheme ({_PINNED_TOKENIZERS} refuses it, pre_tokenizers/metaspace.rs:"
+                           f"63-68).")
+    return replacement, prepend_scheme, split
+
+
+def _check_steps(spec: Optional[dict], nested: str) -> None:
+    """Read every ByteLevel and Metaspace step of a pre-tokenizer or decoder chain once, at load: a field the pinned
+    deserializer requires is refused when the tokenizer is built, as the vendor's library refuses the file."""
+    if spec is None:
+        return
+    t = spec.get("type")
+    if t == "Sequence":
+        for sub in spec.get(nested, []):
+            _check_steps(sub, nested)
+    elif t == "ByteLevel":
+        _bytelevel_fields(spec)
+    elif t == "Metaspace":
+        _metaspace_fields(spec)
+
+
+def _bytelevel_token_bytes(tok: str) -> bytes:
+    """One token through the ByteLevel decoder (pre_tokenizers/byte_level.rs:155-170, tokenizers 0.22.2): its chars'
+    bytes when every char is in the byte map, the token's own UTF-8 otherwise (the whole token, never per char)."""
+    if all(c in _BYTE_DECODER for c in tok):
+        return bytes(_BYTE_DECODER[c] for c in tok)
+    return tok.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
 # Vendor regex -> stdlib re. The vendor engines (Oniguruma behind tokenizer.json,
 # the `regex` module behind tiktoken / Tekken) take syntax stdlib `re` refuses
 # (\p{..} classes, possessive quantifiers, atomic groups) or reads differently
@@ -339,6 +436,7 @@ class _PreTokenizer:
     """
 
     def __init__(self, spec: Optional[dict]):
+        _check_steps(spec, "pretokenizers")
         self.spec = spec
 
     def __call__(self, text: str, at_start: bool = True, prefix_only_at_start: bool = False) -> List[str]:
@@ -528,15 +626,15 @@ class _PreTokenizer:
         return [m.group() for m in rx.finditer(text)]
 
     def _bytelevel_all(self, spec: dict, pieces: List[str]) -> List[str]:
-        add_prefix_space = spec.get("add_prefix_space", False)
-        use_regex = spec.get("use_regex", True)
+        # tokenizers 0.22.2 ByteLevel::pre_tokenize (pre_tokenizers/byte_level.rs:119-150): every split gets the
+        # prefix space when it does not start with ' ' (byte_level.rs:123), then the GPT-2 regex when use_regex
+        add_prefix_space, _trim_offsets, use_regex = _bytelevel_fields(spec)
         out: List[str] = []
-        first = True
         for p in pieces:
             seg = p
-            if add_prefix_space and seg and not seg[0].isspace() and first:
+            if add_prefix_space and seg and not seg.startswith(" "):     # prepend: a no-op on an empty
+                                                                        # string (tokenizer/normalizer.rs:504-515)
                 seg = " " + seg
-            first = False
             if use_regex:
                 subs = self._gpt2_split(seg) if seg else []
             else:
@@ -563,21 +661,18 @@ class _PreTokenizer:
 
     # -- Metaspace ---------------------------------------------------------
     def _metaspace_all(self, spec: dict, pieces: List[str], at_start: bool, prefix_only_at_start: bool) -> List[str]:
-        replacement = spec.get("replacement", "▁")
-        prepend_scheme = spec.get("prepend_scheme", "always")
-        add_prefix_space = spec.get("add_prefix_space", True)
-        split = spec.get("split", True)
+        # tokenizers 0.22.2 Metaspace::pre_tokenize (pre_tokenizers/metaspace.rs:120-147): spaces become the
+        # replacement, then `always` prefixes every split not already starting with it, `first` only the split at
+        # offset 0 of the input, `never` none; the tokenizer that prefixes only the input's start
+        # (`prefix_only_at_start`) reads `always` as `first`
+        replacement, prepend_scheme, split = _metaspace_fields(spec)
+        only_at_offset_0 = prepend_scheme == "first" or (prepend_scheme == "always" and prefix_only_at_start)
         out: List[str] = []
-        first = True
-        if prepend_scheme == "first" or prefix_only_at_start:
-            first = at_start
-        for p in pieces:
-            seg = p
-            if (add_prefix_space or prepend_scheme in ("always", "first")) and first:
-                if not seg.startswith(" "):
-                    seg = " " + seg
-            first = False
-            seg = seg.replace(" ", replacement)
+        for i, p in enumerate(pieces):
+            seg = p.replace(" ", replacement)
+            if (prepend_scheme != "never" and seg and not seg.startswith(replacement)
+                    and (not only_at_offset_0 or (i == 0 and at_start))):
+                seg = replacement + seg
             if split:
                 # split on replacement, keeping it with the following piece
                 parts = re.split(f"(?={re.escape(replacement)})", seg)
@@ -724,6 +819,7 @@ class _BPE:
 # ---------------------------------------------------------------------------
 class _Decoder:
     def __init__(self, spec: Optional[dict]):
+        _check_steps(spec, "decoders")
         self.spec = spec
 
     def decode(self, tokens: List[str]) -> str:
@@ -745,19 +841,8 @@ class _Decoder:
     def _decode_step(self, spec: dict, tokens: List[str]) -> List[str]:
         t = spec.get("type")
         if t == "ByteLevel":
-            joined = "".join(tokens)
-            try:
-                bs = bytearray(_BYTE_DECODER[c] for c in joined)
-                return [bs.decode("utf-8", errors="replace")]
-            except KeyError:
-                # any char not in the byte map: best-effort
-                bs = bytearray()
-                for c in joined:
-                    if c in _BYTE_DECODER:
-                        bs.append(_BYTE_DECODER[c])
-                    else:
-                        bs.extend(c.encode("utf-8"))
-                return [bs.decode("utf-8", errors="replace")]
+            # tokenizers 0.22.2 ByteLevel::decode_chain (pre_tokenizers/byte_level.rs:155-170): reads no step field
+            return [b"".join(_bytelevel_token_bytes(tok) for tok in tokens).decode("utf-8", errors="replace")]
         if t == "Replace":
             pat = spec.get("pattern", {})
             content = spec.get("content", "")
@@ -786,12 +871,11 @@ class _Decoder:
                 out.append(s)
             return out
         if t == "Metaspace":
-            replacement = spec.get("replacement", "▁")
-            out = [tok.replace(replacement, " ") for tok in tokens]
-            # Metaspace decoder strips a single leading space on the first token
-            if out and out[0].startswith(" "):
-                out[0] = out[0][1:]
-            return out
+            # tokenizers 0.22.2 Metaspace::decode_chain (pre_tokenizers/metaspace.rs:150-172): the replacement is a
+            # space, except in the first token where it is dropped unless prepend_scheme is never
+            replacement, prepend_scheme, _split = _metaspace_fields(spec)
+            return [tok.replace(replacement, "" if i == 0 and prepend_scheme != "never" else " ")
+                    for i, tok in enumerate(tokens)]
         if t == "WordPiece":
             prefix = spec.get("prefix", "##")
             cleanup = spec.get("cleanup", True)
@@ -824,14 +908,14 @@ class _Decoder:
             t = st.get("type")
             if t == "Fuse":
                 break
-            if t == "ByteLevel":        # as decode: a char outside the byte map is its own UTF-8
-                return b"".join(bytes([_BYTE_DECODER[c]]) if c in _BYTE_DECODER else c.encode("utf-8") for c in text)
+            if t == "ByteLevel":        # as decode: a token with a char outside the byte map is its own UTF-8
+                return _bytelevel_token_bytes(text)
             if t == "ByteFallback" and len(text) == 6 and text.startswith("<0x") and text.endswith(">"):
                 return bytes([int(text[3:5], 16)])
             if t == "Replace" and "String" in st.get("pattern", {}):
                 text = text.replace(st["pattern"]["String"], st.get("content", ""))
             elif t == "Metaspace":
-                text = text.replace(st.get("replacement", "▁"), " ")
+                text = text.replace(_metaspace_fields(st)[0], " ")
             elif t != "ByteFallback":       # a regex Replace, a Strip before Fuse, any other step: never skipped silently
                 raise RuntimeError(f"ZERO FALLBACK: token_bytes has no per-token rule for the decoder step {t!r} "
                                    f"({st}) before Fuse")
@@ -928,6 +1012,9 @@ class PyTokenizer:
                 node = node.setdefault(ch, {})
             node.setdefault("", []).append(at)
 
+    #: the fields one `added_tokens_decoder` entry carries (contract 2.3; the caller adds its "id")
+    _DECODER_ENTRY_FIELDS = ("id", "content", "lstrip", "rstrip", "normalized", "single_word", "special")
+
     def register_added_token(self, entry: dict) -> bool:
         """Register an added token post-construction (idempotent).
 
@@ -935,9 +1022,14 @@ class PyTokenizer:
         `added_tokens_decoder` entries into the matcher: some vendors (GLM-4V
         class) declare tokens like <|image|> ONLY there, not in
         tokenizer.json's added_tokens - without this they BPE-split into
-        pieces and placeholder scans miss them. Returns True if added."""
-        content = entry.get("content")
-        if not content or content in self._added_content_to_id:
+        pieces and placeholder scans miss them. `entry` is one contract 2.3
+        `added_tokens_decoder` entry with its "id": every field present, none
+        defaulted. Returns True if added (False: its text is already one)."""
+        missing = [k for k in self._DECODER_ENTRY_FIELDS if k not in entry]
+        if missing:
+            raise RuntimeError(f"ZERO FALLBACK: added_tokens_decoder entry {entry} has no {missing}; contract 2.3 "
+                               f"carries every field of the creator's entry and the engine defaults none.")
+        if entry["content"] in self._added_content_to_id:
             return False
         self._add_token(_AddedToken(entry))
         return True

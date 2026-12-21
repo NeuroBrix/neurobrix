@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import yaml
 
 from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
+from neurobrix.core.module.tokenizer.contract import added_tokens_decoder, read_tokenizer_config
 from neurobrix.core.runtime.build_modes import build_refuses_mode
 
 _FAMILIES_DIR = Path(__file__).resolve().parents[2] / "config" / "families"
@@ -142,13 +143,6 @@ def _read_chat_template_text(root: Path, chat_template_text: Optional[str], toke
     return ct if isinstance(ct, str) else ""
 
 
-def _decoder_contents(cfg: Any) -> List[str]:
-    if not isinstance(cfg, dict):
-        return []
-    dec = cfg.get("added_tokens_decoder") or {}
-    return [e["content"] for e in dec.values() if isinstance(e, dict) and isinstance(e.get("content"), str)]
-
-
 def _tokens_from_tokenizer_obj(tokenizer) -> List[str]:
     out: List[str] = []
     if tokenizer is None:
@@ -156,7 +150,6 @@ def _tokens_from_tokenizer_obj(tokenizer) -> List[str]:
     for target in (tokenizer, getattr(tokenizer, "_tokenizer", None)):
         if target is None:
             continue
-        out.extend(_decoder_contents(getattr(target, "_config", None)))
         get_vocab = getattr(target, "get_vocab", None)
         if callable(get_vocab):
             vocab = get_vocab() or {}
@@ -167,7 +160,9 @@ def _tokens_from_tokenizer_obj(tokenizer) -> List[str]:
 def _tokens_from_tokenizer_dir(tok_dir: Path) -> List[str]:
     if not tok_dir.is_dir():
         return []
-    out = _decoder_contents(_load_json(tok_dir / "tokenizer_config.json"))
+    # contract 2.3 `added_tokens_decoder`: the file and the key are required; null, the creator declares no entry
+    table = added_tokens_decoder(read_tokenizer_config(tok_dir), str(tok_dir / "tokenizer_config.json"))
+    out = [] if table is None else [entry["content"] for entry in table.values()]
     out.extend(k for k in _load_json(tok_dir / "added_tokens.json") if isinstance(k, str))
     tj = _load_json(tok_dir / "tokenizer.json")
     out.extend(e["content"] for e in (tj.get("added_tokens") or []) if isinstance(e, dict) and isinstance(e.get("content"), str))

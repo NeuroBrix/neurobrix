@@ -102,6 +102,40 @@ def test_a_special_token_whose_text_and_id_disagree_is_refused(tmp_path):
         load_tokenizer_from_path(folder)
 
 
+IMAGE = {"content": "<|image|>", "lstrip": False, "rstrip": False, "normalized": False, "single_word": False,
+         "special": True}
+
+
+def test_a_null_added_tokens_decoder_is_the_creator_declaring_none():
+    assert facts(added_tokens_decoder=None).added_tokens_decoder is None
+
+
+def test_the_added_tokens_decoder_entries_join_the_vocabulary(tmp_path):
+    tok = load_tokenizer_from_path(_hf_folder(tmp_path, added_tokens_decoder={"50": IMAGE}))
+    assert tok._tokenizer.token_to_id("<|image|>") == 50
+    assert [(s, a.id if a else None) for s, a in tok._tokenizer._split_added("a<|image|>b")] == [
+        ("a", None), ("", 50), ("b", None)]
+
+
+@pytest.mark.parametrize("table,named", [
+    ([IMAGE], "'added_tokens_decoder' = "),                         # a list is not the contract's dict
+    ("<|image|>", "'added_tokens_decoder' = "),
+    ({"image": IMAGE}, "key 'image' is not a token id"),
+    ({"50": "<|image|>"}, r"\['50'\] is not an object"),
+    ({"50": {k: v for k, v in IMAGE.items() if k != "special"}}, r"\['50'\] has no 'special'"),
+    ({"50": {**IMAGE, "lstrip": 0}}, r"\['50'\] 'lstrip' = 0"),
+])
+def test_an_added_tokens_decoder_outside_its_type_is_refused_by_name(table, named):
+    with pytest.raises(ContractRefusal, match=named):
+        facts(added_tokens_decoder=table)
+
+
+def test_a_config_still_carrying_add_prefix_space_is_not_read_for_it():
+    """Amendment 2: `add_prefix_space` left 2.3 (no engine reader); a file that still carries it is not refused."""
+    f = facts(add_prefix_space=True)
+    assert not hasattr(f, "add_prefix_space")
+
+
 def test_the_missing_config_file_is_refused(tmp_path):
     folder = _hf_folder(tmp_path)
     (folder / "tokenizer_config.json").unlink()

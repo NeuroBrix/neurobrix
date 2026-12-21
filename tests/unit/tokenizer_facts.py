@@ -12,7 +12,8 @@ BASE = {
     "unk_token": None, "unk_token_id": None,
     "add_bos_token": False, "add_eos_token": False,
     "padding_side": "right", "truncation_side": "right",
-    "legacy": None, "do_lower_case": None, "add_prefix_space": None,
+    "legacy": None, "do_lower_case": None,
+    "added_tokens_decoder": None,
     "chat_template": None,
 }
 

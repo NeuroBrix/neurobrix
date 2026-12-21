@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from neurobrix.core.module.tokenizer import json_bpe
 from neurobrix.core.module.tokenizer.json_bpe import PyTokenizer
 
@@ -106,7 +108,14 @@ def test_the_splits_are_those_of_the_per_token_loop():
 
 def test_a_token_registered_after_construction_is_split_out():
     t = PyTokenizer(_tokenizer_json(0))
-    assert t.register_added_token({"id": 50, "content": "<|image|>", "special": True})
-    assert not t.register_added_token({"id": 51, "content": "<|image|>"})
+    flags = {"lstrip": False, "rstrip": False, "normalized": False, "single_word": False}
+    assert t.register_added_token({"id": 50, "content": "<|image|>", "special": True, **flags})
+    assert not t.register_added_token({"id": 51, "content": "<|image|>", "special": False, **flags})
     assert [(s, a.id if a else None) for s, a in t._split_added("a<|image|>b<|ima")] == [
         ("a", None), ("", 50), ("b<|ima", None)]
+
+
+def test_a_registered_entry_missing_a_field_is_refused_by_name():
+    t = PyTokenizer(_tokenizer_json(0))
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*\['lstrip', 'rstrip', 'normalized', 'single_word'\]"):
+        t.register_added_token({"id": 50, "content": "<|image|>", "special": True})

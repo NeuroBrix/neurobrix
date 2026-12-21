@@ -534,14 +534,14 @@ class HFTokenizer:
     - apply_chat_template(): Universal HuggingFace chat template (Jinja2)
     """
 
-    def __init__(self, tokenizer_path: str, facts: TokenizerFacts, added_tokens_decoder: Optional[dict] = None):
+    def __init__(self, tokenizer_path: str, facts: TokenizerFacts):
         """
         Initialize from tokenizer.json path and the container's tokenizer facts (contract 2.3).
 
         Args:
             tokenizer_path: Path to tokenizer.json file
-            facts: the tokenizer_config.json facts, read by the container contract
-            added_tokens_decoder: tokenizer_config.json's vocabulary entries declared outside tokenizer.json (data)
+            facts: the tokenizer_config.json facts, read by the container contract (its `added_tokens_decoder`
+                included)
         """
         # R34 (Zero Outsider): pure-Python tokenizer.json interpreter - no Rust
         # `tokenizers` lib. PyTokenizer is byte-exact vs tokenizers.Tokenizer
@@ -556,12 +556,11 @@ class HFTokenizer:
         # the prefix rule of tokenizer.json alone
         self._tokenizer.prefix_only_at_start = facts.legacy is False
 
-        # Merge config-only added tokens (added_tokens_decoder) into the
-        # matcher - PreTrainedTokenizerFast does this at load; some vendors
-        # (GLM-4V class) declare <|image|>/<|video|> ONLY in
-        # tokenizer_config.json, not in tokenizer.json's added_tokens.
-        for tid, entry in (added_tokens_decoder or {}).items():
-            if isinstance(entry, dict) and "content" in entry:
+        # Merge config-only added tokens (contract 2.3 `added_tokens_decoder`) into the matcher, as
+        # PreTrainedTokenizerFast does at load: some vendors (GLM-4V class) declare <|image|>/<|video|> ONLY in
+        # tokenizer_config.json, not in tokenizer.json's added_tokens. Null: the creator declares no such entry.
+        if facts.added_tokens_decoder is not None:
+            for tid, entry in facts.added_tokens_decoder.items():
                 self._tokenizer.register_added_token({**entry, "id": int(tid)})
 
         _check_ids_against_vocab(facts, self._tokenizer.token_to_id)
@@ -922,8 +921,7 @@ def load_tokenizer_from_path(
     if kind == "SentencePiece":
         return SPTokenizer(_one_file(tokenizer_dir, "*.model", where).read_bytes(), facts)
     if kind == "HFTokenizer":
-        return HFTokenizer(str(_file(tokenizer_dir, "tokenizer.json", where)), facts,
-                           config.get("added_tokens_decoder"))
+        return HFTokenizer(str(_file(tokenizer_dir, "tokenizer.json", where)), facts)
     if kind == "BPETokenizer":
         with open(_file(tokenizer_dir, "vocab.json", where), encoding="utf-8") as f:
             vocab = json.load(f)

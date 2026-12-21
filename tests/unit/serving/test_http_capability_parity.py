@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.serving.openai_api import errors, routes
+from tests.unit.tokenizer_facts import config as contract_config
 
 
 def _fake_door(tmp_path, *, family, manifest=None, topology=None, defaults=None,
@@ -21,6 +22,7 @@ def _fake_door(tmp_path, *, family, manifest=None, topology=None, defaults=None,
     if chat_template or added_tokens:
         td = root / "modules" / "tokenizer"
         td.mkdir(parents=True, exist_ok=True)
+        (td / "tokenizer_config.json").write_text(json.dumps(contract_config()), encoding="utf-8")
         if chat_template:
             (td / "chat_template.jinja").write_text(chat_template, encoding="utf-8")
         if added_tokens:
