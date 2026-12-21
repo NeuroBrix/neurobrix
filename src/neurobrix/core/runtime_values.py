@@ -77,19 +77,23 @@ def resolve(name: str,
           "value for it.")
 
 
-def max_tokens_of(request, defaults):
+def max_tokens_of(request, defaults, open_bound=None):
     """A generation's bound: the request's `global.max_tokens` FIRST, the container's `max_tokens` only when the
     request carries none, else refused by name (`require_max_tokens`). The one order of every flow of both branches.
+
+    `open_bound` is the flow's own window bound (`window_bound`), a zero-argument callable consulted only when the
+    container declares `max_tokens: null` (contract 2.7.3, amendment 7: the creator fixes no number and decodes to
+    the window). A flow that passes none refuses a null by name.
 
     The container is asked lazily: `request.get("global.max_tokens", require_max_tokens(defaults))` evaluated the
     default before the lookup, so a container without max_tokens was refused even when the request carried the
     bound - the Triton serve of such a container was refused at its warm-up, which passes `global.max_tokens` 1.
     """
     asked = (request or {}).get("global.max_tokens")
-    return asked if asked is not None else require_max_tokens(defaults)
+    return asked if asked is not None else require_max_tokens(defaults, open_bound)
 
 
-def require_max_tokens(defaults):
+def require_max_tokens(defaults, open_bound=None):
     """`max_tokens` from the container - never a literal (a request's own bound is read first: `max_tokens_of`).
 
     `defaults.get("max_tokens", 512)` stood at five sites and `..., 2048)` at
@@ -101,5 +105,34 @@ def require_max_tokens(defaults):
     whisper 448, TinyLlama through its lm_config), so the value exists; it was
     simply not read as required.
     """
+    if "max_tokens" in (defaults or {}) and defaults["max_tokens"] is None:
+        if open_bound is None:
+            raise MissingRuntimeValue(
+                "ZERO FALLBACK (red line 23): runtime/defaults.json 'max_tokens' is null (the creator decodes to the "
+                "window) and this flow declares no window bound for it; pass --max-tokens with the request. The "
+                "engine does not write a number in its place.")
+        return open_bound()
     return resolve("max_tokens", container=(defaults or {}),
                    why="It bounds this generation.")
+
+
+def window_bound(defaults, prompt_length, times=None):
+    """The bound of a generation whose creator fixes no number (`max_tokens: null`, contract 2.7.3, amendment 7):
+    the tokens the LM window `lm_config.max_position_embeddings` leaves after a prompt of `prompt_length` tokens,
+    tightened to `times * prompt_length` when the creator also bounds it by the prompt (`max_length_times`,
+    VibeVoice `modeling_vibevoice_inference.py:368,371,420`). Refused by name when the window is not declared or
+    leaves nothing to generate."""
+    from neurobrix.core.config.container_contract import read_fact
+    where = "runtime/defaults.json lm_config"
+    lm_config = read_fact(defaults or {}, "lm_config", where="runtime/defaults.json", kind=dict)
+    window = read_fact(lm_config, "max_position_embeddings", where=where, kind=int)
+    n = int(prompt_length)
+    bound = window - n
+    if times is not None:
+        bound = min(bound, int(times) * n)
+    if bound <= 0:
+        raise MissingRuntimeValue(
+            f"ZERO FALLBACK (red line 23): a prompt of {n} tokens leaves no room in the declared window "
+            f"lm_config.max_position_embeddings = {window}" + (f" (max_length_times {times})" if times is not None
+                                                              else "") + "; nothing can be generated.")
+    return bound

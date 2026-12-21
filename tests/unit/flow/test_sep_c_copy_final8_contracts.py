@@ -230,7 +230,8 @@ def test_audio_llm_old_embed_weight_is_collected_after_decoder_call_swap(monkeyp
 @pytest.mark.parametrize(
     "tensors, expected_codebooks",
     [
-        ({"a": {"input_name": "inp", "shape": [1, 2]}, "b": {"input_name": "inp", "shape": [1, 15, 10]}}, 10),
+        # the first `inp` declares no row count: refused by name (red line 23), never the old literal 11
+        ({"a": {"input_name": "inp", "shape": [1, 2]}, "b": {"input_name": "inp", "shape": [1, 15, 10]}}, None),
         ({"a": {"input_name": "inp", "shape": [1, 9, 10]}, "b": {"input_name": "inp", "shape": [1, 15, 10]}}, 8),
     ],
 )
@@ -254,7 +255,13 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
     engine._ensure_weights_loaded = lambda _c: None
     monkeypatch.setattr("neurobrix.core.flow.audio_utils.dual_ar_prompt_ids", lambda *_a, **_kw: [1, 2])
 
-    res = engine._setup_dual_ar([{"component": "model"}], {"max_tokens": 8})
+    defaults = {"max_tokens": 8, "temperature": 0.7, "top_p": 0.7, "repetition_penalty": 1.2,
+                "repetition_window": 16, "codebook_size": 4096, "residual_codebook_size": 1024}
+    if expected_codebooks is None:
+        with pytest.raises(RuntimeError, match="codebook-row"):
+            engine._setup_dual_ar([{"component": "model"}], defaults)
+        return
+    res = engine._setup_dual_ar([{"component": "model"}], defaults)
     assert res[10] == expected_codebooks
 
 

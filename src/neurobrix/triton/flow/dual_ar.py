@@ -7,7 +7,8 @@ then embeds tokens for codec decoder -> waveform.
 No torch imports in hot path.
 """
 
-from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids, request_voice_from_resolved
+from neurobrix.core.flow.audio_utils import (dual_ar_prompt_ids, request_voice_from_resolved, dual_ar_sampling,
+                                              creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
@@ -18,7 +19,7 @@ from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
@@ -75,9 +76,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # defaults, mirroring the compiled dual_ar flow (R30) - --temperature 0 ⇒
         # greedy. Without this the triton flow silently sampled at the default 0.7.
         _ov = self.ctx.variable_resolver.resolved
-        max_tokens = decode_bound(max_tokens_of(_ov, defaults))
-        temperature = _ov.get("global.temperature", defaults.get("temperature", 0.7))
-        top_p = _ov.get("global.top_p", defaults.get("top_p", 0.8))
+        sampling = dual_ar_sampling(_ov, defaults)
+        temperature, top_p = sampling["temperature"], sampling["top_p"]
         # Deterministic shared-seed sampler RNG (R27/R28). Same seed + identical
         # numpy sampling algorithm as the pytorch dual_ar path ⇒ all 4 modes draw
         # the same randoms, so equal (fp16-close) logits sample equal tokens →
@@ -85,7 +85,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         _seed = _ov.get("global.seed")
         sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else _DUALAR_SEED)
 
-        _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
         start = time.perf_counter()
 
         self._ensure_weights_loaded(comp_name)
@@ -95,7 +94,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # The full-grid generation feeds variable length, so the build seq dim is
         # not needed (symbolic seq); only the row count is structural.
         dag = getattr(executor, '_dag', None)
-        n_codebooks = 11
+        n_codebooks = None
         if dag:
             for spec in dag.get("tensors", {}).values():
                 if spec.get("input_name") == "inp":
@@ -103,6 +102,9 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     if len(shape) >= 2 and isinstance(shape[1], int):
                         n_codebooks = shape[1]
                     break
+        if n_codebooks is None:
+            raise RuntimeError(f"ZERO FALLBACK (red line 23): the graph of '{comp_name}' declares no fixed codebook-row "
+                               f"count on its 'inp' input; the dual-AR grid cannot be built.")
 
         # Get tokenized input
         input_ids = self.ctx.variable_resolver.resolved.get("global.input_ids")
@@ -121,7 +123,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         from pathlib import Path as _Path
         n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
         num_codebooks = n_rows - 1           # acoustic codebooks (codec quantizer)
-        acoustic_cb_size = 1024
+        acoustic_cb_size = sampling["residual_codebook_size"]   # contract 2.7.5, amendment 7
 
         st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
         special = _json.load(open(st_path, encoding="utf-8")) if st_path.exists() else {}
@@ -140,10 +142,15 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (triton)").bos_token_id, special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
         _log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
+        # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
+        # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
+        max_tokens = decode_bound(max_tokens_of(_ov, defaults,
+                                                open_bound=lambda: window_bound(defaults, len(prompt_ids))))
+        _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
 
-        rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
-        rep_window = 32
-        sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + 4096
+        rep_pen, rep_window = sampling["repetition_penalty"], sampling["repetition_window"]
+        # the slow head emits only the semantic codebook_size ids or the stop token (contract 2.7.5)
+        sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
 
         import os as _os_dbg
         _fixed_codes_env = _os_dbg.environ.get("NBX_DUALAR_FIXED_CODES", "")
@@ -151,6 +158,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
         acoustic_codes: List[List[int]] = []
         slow_history: List[int] = []
+        residual_history: List[List[int]] = [[] for _ in range(num_codebooks)]   # index 0 unused: codebook 0 is derived
 
         if _fixed_codes_env:
             # Codec-isolation diagnostic: skip slow+fast AR; codes injected in Step 3.
@@ -191,7 +199,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 masked[im_end_id] = slow_logits[im_end_id]
                 slow_token = _sample_token_np(masked, temperature, top_p=top_p,
                                               repetition_penalty=rep_pen,
-                                              seen_ids=slow_history[-rep_window:],
+                                              seen_ids=creator_penalty_window(slow_history, rep_window),
                                               rng=sampler_rng)
                 if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                     _log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
@@ -213,10 +221,15 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     cb_logits = flogits_np[0, read_pos, :acoustic_cb_size]
                     from neurobrix.triton.flow.decode_topk import log_topk as _log_topk
                     _log_topk(cb_logits, len(slow_history), tag=f"codebook:{read_pos}")
+                    # each residual codebook penalized on its own last codes (fish-speech inference.py:154-164)
                     sampled = _sample_token_np(cb_logits.astype(np.float64), temperature, top_p=top_p,
+                                               repetition_penalty=rep_pen,
+                                               seen_ids=creator_penalty_window(residual_history[read_pos], rep_window),
                                                rng=sampler_rng)
                     ctx.append(sampled)
 
+                for k in range(1, num_codebooks):
+                    residual_history[k].append(ctx[k])
                 acoustic_codes.append(ctx)
                 grid_cols.append([slow_token] + ctx)
                 # A census shadow walks the grid by bucket classes, not by columns (the
@@ -225,6 +238,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 if _skip:
                     grid_cols.extend([[slow_token] + list(ctx)] * _skip)
                     slow_history.extend([slow_token] * _skip)
+                    for k in range(1, num_codebooks):
+                        residual_history[k].extend([ctx[k]] * _skip)
                     acoustic_codes.extend([list(ctx)] * _skip)
                     if len(grid_cols) >= max_tokens:
                         break

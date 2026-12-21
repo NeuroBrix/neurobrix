@@ -15,8 +15,9 @@ from typing import Any, Dict, List
 from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch twin of the seeded draw frontier (R30/R34)
 from neurobrix.pytorch.core.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
-from neurobrix.core.runtime_values import max_tokens_of
-from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
+from neurobrix.core.runtime_values import max_tokens_of, window_bound
+from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, dual_ar_sampling,
+                                              creator_penalty_window)
 from neurobrix.core.flow.dual_ar import DUALAR_SEED, log  # this file's pure names: one object, shared state
 
 
@@ -45,9 +46,8 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # CLI sampling overrides (global.*) take precedence over the embedded
         # defaults, mirroring the autoregressive flow - --temperature 0 ⇒ greedy.
         _ov = self.ctx.variable_resolver.resolved
-        max_tokens = decode_bound(max_tokens_of(_ov, defaults))
-        temperature = _ov.get("global.temperature", defaults.get("temperature", 0.7))
-        top_p = _ov.get("global.top_p", defaults.get("top_p", 0.8))
+        sampling = dual_ar_sampling(_ov, defaults)
+        temperature, top_p = sampling["temperature"], sampling["top_p"]
         # Special token ids from the embedded tokenizer (no hardcode): the
         # semantic-codebook offset and the stop token.
         st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
@@ -67,14 +67,17 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._ensure_weights_loaded("model.fast")
         # Slow model input shape [B, N+1, T]
         dag = getattr(slow_exec, '_dag', None)
-        n_rows = 11
+        n_rows = None
         if dag:
             for _tid, spec in dag.get("tensors", {}).items():
                 if spec.get("input_name") == "inp":
                     shape = spec.get("shape", [])
-                    if len(shape) >= 3:
-                        n_rows = shape[1] if isinstance(shape[1], int) else 11
+                    if len(shape) >= 3 and isinstance(shape[1], int):
+                        n_rows = shape[1]
                     break
+        if n_rows is None:
+            raise RuntimeError(f"ZERO FALLBACK (red line 23): the graph of '{comp_name}' declares no fixed codebook-row "
+                               f"count on its 'inp' input; the dual-AR grid cannot be built.")
         num_codebooks = n_rows - 1  # acoustic codebooks (semantic + residual)
         input_ids = _ov.get("global.input_ids")
         if input_ids is None:
@@ -89,13 +92,19 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             voice=request_voice_from_resolved(_ov), defaults=defaults,
         )
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
+        # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
+        # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
+        max_tokens = decode_bound(max_tokens_of(_ov, defaults,
+                                                open_bound=lambda: window_bound(defaults, len(prompt_ids))))
         return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
 
     @staticmethod
     def _run_fast_codebooks(fast_exec, hidden_pos: torch.Tensor, slow_token: int, semantic_begin_id: int,
                             num_codebooks: int, acoustic_cb_size: int, temperature: float, top_p: float,
-                            sampler_rng, step_idx: int, device) -> List[int]:
-        """Generate the N-1 residual codebooks via the fast/depth transformer."""
+                            sampler_rng, step_idx: int, device, *, rep_pen: float,
+                            residual_history: List[List[int]], rep_window: int) -> List[int]:
+        """Generate the N-1 residual codebooks via the fast/depth transformer, each penalized on its own last
+        `rep_window` codes as the creator does (fish-speech inference.py:154-164)."""
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
         # codebook 0 (semantic VQ code) is the slow token mapped into [0, 4096);
         # the fast/depth transformer then generates the N-1 residual codebooks
@@ -110,9 +119,10 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             read_pos = len(ctx)  # depth position predicting the next codebook
             cb_logits = flogits[:, read_pos, :acoustic_cb_size]
             log_topk(cb_logits, step_idx, tag=f"codebook:{read_pos}")
+            seen = creator_penalty_window(residual_history[read_pos], rep_window)
             sampled = draw_from_probabilities(
                 cb_logits[0].detach().float().cpu().numpy().astype(np.float64), temperature,
-                top_p=top_p, rng=sampler_rng)
+                top_p=top_p, repetition_penalty=rep_pen, seen_ids=seen, rng=sampler_rng)
             ctx.append(sampled)
         return ctx
 
@@ -132,9 +142,11 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # Repetition penalty on the slow (semantic) head - vendor uses 1.2 with a
         # sliding window. Without it the AR loop never emits im_end (infinite loop).
         _ov = self.ctx.variable_resolver.resolved
-        rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
+        sampling = dual_ar_sampling(_ov, defaults)
+        rep_pen, rep_window = sampling["repetition_penalty"], sampling["repetition_window"]
+        acoustic_cb_size = sampling["residual_codebook_size"]
         slow_history: List[int] = []
-        rep_window, acoustic_cb_size = 32, 1024  # residual codebook size (codec quantizer)
+        residual_history: List[List[int]] = [[] for _ in range(num_codebooks)]   # index 0 unused: codebook 0 is derived
         # Deterministic shared-seed sampler RNG (R27/R28) - same seed + same numpy
         # algorithm as the triton dual_ar path, so the 4 modes draw identical
         # randoms and (at fp16-close logits) sample identical tokens. Greedy
@@ -142,8 +154,8 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         _seed = _ov.get("global.seed")
         sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else DUALAR_SEED)
         # Constrained decoding: the slow head may only emit semantic tokens or the
-        # stop token (vendor masks non-semantic logits). 4096 semantic ids.
-        sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + 4096
+        # stop token (vendor masks non-semantic logits): the semantic codebook_size ids (contract 2.7.5).
+        sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
         # The slow decoder decodes on its KV cache (core/flow/decoder_cache); NBX_KV_RECOMPUTE=1 keeps
         # the whole-grid oracle.
         _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
@@ -179,14 +191,17 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             mask[:, im_end_id] = slow_logits[:, im_end_id]
             slow_token = draw_from_probabilities(
                 mask[0].detach().float().cpu().numpy().astype(np.float64), temperature, top_p=top_p,
-                repetition_penalty=rep_pen, seen_ids=slow_history[-rep_window:], rng=sampler_rng)
+                repetition_penalty=rep_pen, seen_ids=creator_penalty_window(slow_history, rep_window), rng=sampler_rng)
             if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                 log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
             if slow_token == im_end_id:
                 break
             slow_history.append(slow_token)
             ctx = self._run_fast_codebooks(fast_exec, hidden[:, pos, :], slow_token, semantic_begin_id,
-                                          num_codebooks, acoustic_cb_size, temperature, top_p, sampler_rng, len(slow_history), device)
+                                          num_codebooks, acoustic_cb_size, temperature, top_p, sampler_rng, len(slow_history), device,
+                                          rep_pen=rep_pen, residual_history=residual_history, rep_window=rep_window)
+            for k in range(1, num_codebooks):
+                residual_history[k].append(ctx[k])
             acoustic_codes.append(ctx)
             grid_cols.append([slow_token] + ctx)
         log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {(time.perf_counter() - start) * 1000:.0f}ms")

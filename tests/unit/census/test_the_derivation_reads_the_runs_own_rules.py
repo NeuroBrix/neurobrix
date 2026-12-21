@@ -281,8 +281,11 @@ def test_the_speech_prompt_is_the_flows_own_context():
     import ast
     import inspect
     from neurobrix.triton.flow import next_token_diffusion as NTD
-    ids = NTD.speaker_prompt_ids(_WordTokenizer(), "a b c", 999)
-    base = NTD.speaker_prompt_ids(_WordTokenizer(), "", 999)
+    defaults = {"speech_start_id": 999, "speech_end_id": 998, "speech_diffusion_id": 997,
+                "tts_system_prompt": " system words\n", "tts_text_header": " Text input:\n",
+                "tts_speaker_line": " Speaker {speaker}: {text}\n", "tts_speech_header": " Speech output:\n"}
+    ids = NTD.speaker_prompt_ids(_WordTokenizer(), "a b c", defaults)
+    base = NTD.speaker_prompt_ids(_WordTokenizer(), "", defaults)
     assert ids[0] == 0 and ids[-1] == 999
     assert len(ids) - len(base) == 3
     # the flow builds its prompt by this function, not by a copy of it
