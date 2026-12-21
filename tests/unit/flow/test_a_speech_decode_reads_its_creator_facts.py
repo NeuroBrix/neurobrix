@@ -159,3 +159,48 @@ def test_the_census_prompt_is_the_flows():
     from neurobrix.triton.flow import next_token_diffusion as NTD
     src = textwrap.dedent(inspect.getsource(NTD.speaker_prompt_ids))
     assert "speech_diffusion_prompt_ids" in src
+
+
+def _fast_logits(num_codebooks: int, size: int):
+    """Fast-head logits [1, num_codebooks, size] whose best code is 5 at every depth."""
+    import numpy as np
+    out = np.zeros((1, num_codebooks, size), dtype=np.float32)
+    out[..., 5] = 4.0
+    return out
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_each_residual_draw_joins_its_own_codebooks_history(branch, monkeypatch):
+    """The creator penalizes each residual codebook on ITS OWN last codes (fish-speech inference.py:154-164): every
+    draw joins the history of the codebook it was drawn for, so the next frame's window holds it."""
+    import numpy as np
+    n, size = 4, 16
+    sampling = {"repetition_penalty": 1.1, "repetition_window": 16, "residual_codebook_size": size}
+    history = [[] for _ in range(n)]
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.dual_ar import DualAREngine as Flow
+
+        class Fast:
+            def run(self, _inputs):
+                return {"output": torch.from_numpy(_fast_logits(n, size))}
+        draw = lambda: Flow._run_fast_codebooks(Fast(), torch.zeros(1, 8), 107, 100, n, 0.0, 1.0,  # noqa: E731
+                                                np.random.RandomState(0), 1, "cpu", sampling=sampling,
+                                                residual_history=history)
+    else:
+        from types import SimpleNamespace
+        from neurobrix.triton.flow import dual_ar as triton_dual_ar
+        Flow = triton_dual_ar.TritonDualAREngine
+        # host arrays stand for the library's tensors: no card is read (the draw is host numpy either way)
+        monkeypatch.setattr(triton_dual_ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
+
+        class Fast:
+            def run(self, _inputs):
+                return {"output": _fast_logits(n, size)}
+        draw = lambda: Flow._run_fast_codebooks(Fast(), np.zeros((1, 8), np.float32), 107, 100, n, 0.0, 1.0,  # noqa: E731
+                                                np.random.RandomState(0), 1, sampling=sampling,
+                                                residual_history=history)
+    first, second = draw(), draw()
+    assert first[0] == second[0] == 7                           # codebook 0 is the semantic token's offset
+    assert history[0] == []                                     # it is derived, never drawn
+    assert history[1:] == [[first[k], second[k]] for k in range(1, n)]
