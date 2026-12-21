@@ -148,3 +148,23 @@ def test_a_reasoning_closes_with_the_end_token_the_model_was_trained_on():
     assert _walk(d, "The user wants Paris.</think>\n\n" + call)            # </think> walked as its id (1004)
     spelled = lambda text: [b for b in text.encode()]                       # noqa: E731
     assert reasoning_close("</think>", spelled) == {"until": "</think>"}    # a multi-id marker: its text alone
+
+
+
+@pytest.mark.parametrize("dialect", ["json", "xml"])
+def test_a_call_may_end_the_turn_after_the_separator_its_template_writes(dialect):
+    """#3666: Qwen2.5-Coder-7B-Instruct's creator weights write `</tool_call>` then the newline its template puts
+    between two calls (0.996), then the end of the turn (0.99998; another call 7e-13). With that newline as the
+    repetition's separator our one-path grammar engine could only read it as the opening of another call, and the
+    default `parallel_tool_calls` forced the model to repeat its call to max_tokens. The separator is each call's own
+    optional tail: what the template and the creator write is accepted, nothing more. Mutant: the separator back on
+    the repetition - call + newline + end goes red, in both settings."""
+    parser, call = CASES[dialect]
+    many, one = envelope(parser, TOOLS, encode), envelope(parser, TOOLS, encode, parallel=False)
+    for d in (many, one):
+        assert _walk(d, call), "the template's own form: the call, then the end"
+        assert _walk(d, call + "\n"), "the creator's form: the call, its newline, then the end"
+        assert not _walk(d, call + "\n\n"), "one separator, not any whitespace"
+    assert _walk(many, call + "\n" + call) and _walk(many, call + "\n" + call + "\n"), "calls separated by newlines"
+    assert not _walk(one, call + "\n" + call), "parallel false: one call"
+    assert [c.name for c in parser.parse(call + "\n").calls] == ["get_weather"]

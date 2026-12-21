@@ -7,7 +7,8 @@ format is the one its parser reads back: json (`<tool_call>\\n{"name": ..., "arg
 (`<|tool_call|>[{"name": ..., "arguments": {...}}, ...]`). A marker the tokenizer writes as ONE id is a token step (the
 model emits it only as that id), any other marker its text. The function is chosen by its name, its arguments by the
 tool's own JSON schema. `required`: at least one call; a named function: only that one; `parallel`: False -> one call.
-After the calls, only the end of the turn. The xml dialect writes the required parameters in their declared order
+After each call of a json or xml dialect, the separator the template writes between calls, optionally (a model may
+write it after its last call), then only the end of the turn. The xml dialect writes the required parameters in their declared order
 (stricter than the schema, never looser); a string parameter is free text up to its closing tag, an enum or a const
 one of its values written bare (a string as its text, as the dialect's parser reads it back).
 """
@@ -139,6 +140,20 @@ def _mistral_args(parser, names, chosen, encode, rep) -> Dict[str, Any]:
     return {"repeat": {"seq": [marker(parser.start_marker, encode), _bare_choice(options, "tool names")]}, **rep}
 
 
+def _then_its_separator(call: List[Dict[str, Any]], parser) -> Dict[str, Any]:
+    """One call of a dialect whose calls stand one after another (json, xml), then the separator the template writes
+    between two calls, which may follow the last call too: a model writes it after its last call before the end of its
+    turn (Qwen2.5-Coder-7B-Instruct's creator weights, #3666: after `</tool_call>` the newline at 0.996, then the end of
+    the turn at 0.99998, another call at 7e-13). Written as the call's own optional tail, not as the repetition's
+    separator: our grammar engine decides each byte on one path, so a separator could only open another call and a
+    model ending its turn that way was forced to repeat its call. Each call still reads back, with its tail or without
+    it (the parsers find each call by its markers)."""
+    sep = parser.call_separator
+    if not sep:
+        return {"seq": call}
+    return {"seq": [*call, {"repeat": {"lit": sep}, "min": 0, "max": 1}]}
+
+
 # the dialects whose name is written bare before a marker (the others are written below, in envelope)
 _BARE_NAME_DIALECTS = {"glm": _glm, "mistral_args": _mistral_args}
 
@@ -164,13 +179,12 @@ def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[i
         open_, close = marker(parser.start_marker, encode), marker(parser.end_marker, encode)
         choice = [{"lit": json.dumps(n) + ", ", "then": {"seq": [
             {"lit": "\"arguments\": "}, {"schema": _params(t)}, {"lit": "}\n"}, close]}} for n, t in zip(names, chosen)]
-        return {"repeat": {"seq": [open_, {"lit": "\n{\"name\": "}, {"choice": choice}]}, **rep,
-                "sep": parser.call_separator}
+        return {"repeat": _then_its_separator([open_, {"lit": "\n{\"name\": "}, {"choice": choice}], parser), **rep}
     if dialect == "xml":
         inner, close = parser.inner_markers, marker(parser.end_marker, encode)
         choice = [{"lit": f"{n}>", "then": {"seq": [_xml_call(t, inner), close]}} for n, t in zip(names, chosen)]
         head = [marker(parser.start_marker, encode), {"lit": "\n" + inner[0]}]
-        return {"repeat": {"seq": [*head, {"choice": choice}]}, **rep, "sep": parser.call_separator}
+        return {"repeat": _then_its_separator([*head, {"choice": choice}], parser), **rep}
     if dialect == "json_list":
         choice = [{"lit": "{\"name\": " + json.dumps(n) + ", ", "then": {"seq": [
             {"lit": "\"arguments\": "}, {"schema": _params(t)}, {"lit": "}"}]}} for n, t in zip(names, chosen)]

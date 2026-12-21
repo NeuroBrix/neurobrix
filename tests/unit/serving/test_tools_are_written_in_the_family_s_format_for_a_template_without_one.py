@@ -141,6 +141,8 @@ def test_two_past_calls_are_written_apart_as_the_envelope_separates_them_and_rea
 
 
 def test_the_envelope_separates_calls_with_the_dialect_s_own_separator():
+    """The dialect's separator follows each call as its optional tail (#3666), never a separator of the repetition."""
     from neurobrix.serving.tool_calls.envelope import envelope
     parser = select_parser(_NO_FORMAT, "llm")
-    assert envelope(parser, TOOLS, lambda text: list(text.encode()))["sep"] == parser.call_separator
+    d = envelope(parser, TOOLS, lambda text: list(text.encode()))
+    assert "sep" not in d and d["repeat"]["seq"][-1] == {"repeat": {"lit": parser.call_separator}, "min": 0, "max": 1}
