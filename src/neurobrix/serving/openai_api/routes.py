@@ -468,6 +468,21 @@ def held_tool_choices(engine, template: str) -> List[str]:
     return [*(["auto"] if parser.declared is None or grammar else []), "none", *(["required"] if grammar else [])]
 
 
+#: why a `tool_choice` the model's tool format allows is not held: the one thing it lacks (held_tool_choices)
+_WITHOUT_GRAMMAR = ("the grammar engine is not installed on this machine: nbxgrammar, a dependency of neurobrix "
+                    "(pip install nbxgrammar), shapes this choice")
+
+
+def withheld_tool_choices(held: Optional[List[str]]) -> Optional[Dict[str, str]]:
+    """The `tool_choice` values the model's tool format allows and the door does not hold, each with why: once a model
+    takes tools, every choice it does not hold is one the grammar engine shapes (held_tool_choices), so a client reads
+    the missing dependency by name instead of a silent `auto` (a Linux capture ran an agent on `auto` and the model
+    wrote its calls as a fenced JSON block, 2026-12-20). None before the model is loaded, {} when nothing is withheld."""
+    if held is None:
+        return None
+    return {c: _WITHOUT_GRAMMAR for c in ("auto", "none", "required") if held and c not in held}
+
+
 def model_record(door) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
     from neurobrix.serving.openai_api.media_params import served_capabilities
@@ -486,6 +501,7 @@ def model_record(door) -> Dict[str, Any]:
         "chat_template_kwargs": ctk,
         "context_length": _context_length(engine),
         "tool_choice": choices,
+        "tool_choice_withheld": withheld_tool_choices(choices),
         "neurobrix": {
             "family": engine.family,
             "warm_serving": bool(getattr(engine, "_warm_serving", False)),

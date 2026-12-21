@@ -386,8 +386,11 @@ class ServingDaemon:
         hardware profile, execution mode, idle timeout and HTTP door the parent
         was asked for (the mode flag is the mode's name, `--triton-sequential`
         for `triton_sequential`)."""
+        # the model by its one name; a model given as a directory path is given again by that path, the only
+        # reference that loads it (its one name, the manifest's, is not installed under the cache: names.name_of)
+        given = self._engine.model_name
         cmd = [sys.executable, "-m", "neurobrix", "serve",
-               "--model", self.served_name(),
+               "--model", given if Path(given).name != given else self.served_name(),
                *(["--hardware", self._engine.hardware_id] if self._engine.hardware_id else []),
                f"--{self._engine.mode.replace('_', '-')}",
                "--timeout", str(int(self._idle_timeout)),

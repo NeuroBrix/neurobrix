@@ -94,10 +94,21 @@ def _entries(cache: Path) -> Iterator[Path]:
 
 
 def name_of(cache: Path, entry_name: str) -> str:
-    """The one name of the entry `entry_name`: its recorded hub name, else (no record) its directory name."""
+    """The one name of the entry `entry_name`: its recorded hub name, else (no record) its directory name. A model given
+    as a directory path (`--model /some/dir`, an extracted container outside the cache) is named the same way, its
+    record else the container's own name (its manifest's `model_name`): never the path, which says where this machine
+    keeps it, not what the model is (the API served `/mnt/.../Qwen2.5-Coder-7B-Instruct` as its model id, 2026-12-20)."""
     entry = Path(cache) / entry_name
     rec = recorded_name(entry) if entry.is_dir() else None
-    return rec if rec is not None else entry_name
+    if rec is not None:
+        return rec
+    if Path(entry_name).name != entry_name and (entry / "manifest.json").is_file():
+        declared = json.loads((entry / "manifest.json").read_text(encoding="utf-8")).get("model_name")
+        if not isinstance(declared, str) or not declared:
+            raise RuntimeError(f"ZERO FALLBACK: {entry / 'manifest.json'} declares no model_name: the container "
+                               f"carries no name of its own.")
+        return declared
+    return entry_name
 
 
 def accepted_names(cache: Path) -> list:

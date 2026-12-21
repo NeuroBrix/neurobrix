@@ -154,7 +154,7 @@ def test_the_background_daemon_child_keeps_the_flag():
     """Injection (seen red): `_foreground_command` dropping `--max-concurrent` for the child it starts."""
     from neurobrix.serving.server import ServingDaemon
     d = object.__new__(ServingDaemon)
-    d._engine = SimpleNamespace(hardware_id=None, mode="compiled", max_context=None)
+    d._engine = SimpleNamespace(model_name="m", hardware_id=None, mode="compiled", max_context=None)
     d._idle_timeout, d._keep_alive, d._accept_slow, d._ssd_stream_budget_mb = 300, None, False, 0
     d._http, d._kv_runtime_kw = None, {}
     d.served_name = lambda: "m"
