@@ -1188,10 +1188,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     # another key than the census's (the first dry run: every matmul key mismatched
     # because a bare process reads `has_native_bf16` as True).
     from nbxtensor import DType
-    from nbxtensor.dtype import (
-        get_activations_fp16_safe, get_compute_dtype,
-        set_activations_fp16_safe, set_compute_dtype,
-    )
+    from nbxtensor.dtype import get_compute_dtype, set_compute_dtype
     _prev_dt = get_compute_dtype()
     _out_dt = C.output_dtype(tuner, key)
     _nbx = {"fp16": DType.float16, "bf16": DType.bfloat16, "fp32": DType.float32}.get(_out_dt)
@@ -1212,20 +1209,17 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         # and a reader six months from now could not redo the check.
         #
         # What is measured and not written does not exist.
-        # The other context a wrapper reads: the component's fp16 precision contract
-        # (`nbxtensor.dtype.policy.compute().activations_fp16_safe`, the calibration's verdict) - under it an fp16 GEMM
-        # stores fp16 on hardware without native bf16 (`launch_keys.matmul_out_dtype(contract_half)`),
-        # and the census keys such a component's GEMMs so. The key does not name the flag: it is
-        # tried off first (the plain context), then on - the context that forms THIS key is the one
-        # certified, and the proof says which (2026-10-26: 178 fp16-store keys read unreachable with
-        # the flag never set, the census right and the certifier blind to the contract).
-        _prev_safe = get_activations_fp16_safe()
+        # The store width the engine hands a product: its DtypeEngine's per-op decision, passed to the wrapper as
+        # `contract_half` (`launch_keys.matmul_out_dtype(contract_half)`: an fp16 GEMM stores fp16 on hardware
+        # without native bf16 only when asked), and the census keys such a component's GEMMs so. The key does not
+        # name the argument: the call is tried without it first (conservative), then with it - the argument that
+        # forms THIS key is the one certified, and the proof says which (2026-10-26: 178 fp16-store keys read
+        # unreachable with the contract never passed, the census right and the certifier blind to it).
         for _contract in (False, True):
-            set_activations_fp16_safe(_contract)
             try:
                 with warnings.catch_warnings(record=True) as _caught:
                     warnings.simplefilter("always")
-                    call()
+                    call(contract_half=_contract)
                     fell_back = [str(w.message).splitlines()[0][:120] for w in _caught
                                  if "fall back to CPU" in str(w.message)
                                  or "Metal compilation failed" in str(w.message)]
@@ -1237,10 +1231,6 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     finally:
         C.certifying(False)
         set_compute_dtype(_prev_dt)
-        try:
-            set_activations_fp16_safe(_prev_safe)
-        except NameError:
-            pass
         tuner.run = saved_run
         tuner.nargs = None
     if "config" not in state:

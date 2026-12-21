@@ -167,19 +167,22 @@ def _widening(*args, out_dtype=None, **kwargs):
 _widening._nbx_widens_on_load = True
 
 
+_FLAG = [False]
+
+
 @pytest.fixture
 def flag():
-    """Set `Compute.activations_fp16_safe` for one test and restore it."""
-    from nbxtensor.dtype import policy as _dp
-    prev = _dp.compute().activations_fp16_safe
-    yield lambda v: _dp.set_compute(activations_fp16_safe=v)
-    _dp.set_compute(activations_fp16_safe=prev)
+    """The component's contract flag WITHOUT its islands for one test - the DtypeEngine's store contract
+    (`set_store_contract`, #3667: the library holds no contract any more); `_out` hands it to each engine it builds."""
+    yield lambda v: _FLAG.__setitem__(0, bool(v))
+    _FLAG[0] = False
 
 
 def _out(c, op, func, x_dtype=None, graph="same", **contract):
     """`graph`: the component's graph dtype - by default the compute dtype's (a bf16
     graph run in bf16, an fp16 one in fp16)."""
     eng = T.TritonDtypeEngine(c, graph_dtype=c.name if graph == "same" else graph, stores_fp64=False)
+    eng.set_store_contract(_FLAG[0])
     if contract:
         eng.set_precision_contract(**contract)
     return eng.wrap_op(op, func, op_uid="op::0")(_Fake(x_dtype or c))

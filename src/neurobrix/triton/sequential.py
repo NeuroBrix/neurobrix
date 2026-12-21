@@ -19,7 +19,7 @@ from nbxtensor.nn import functional as _nbx_nn_functional
 
 from .symbols import SymbolResolver
 from neurobrix.core.runtime import symexpr as _symexpr
-from .dtype import TritonDtypeEngine
+from .dtype import STORE_WIDTH_OPS, TritonDtypeEngine, with_store_width
 
 
 class TritonSequentialDispatcher:
@@ -31,11 +31,10 @@ class TritonSequentialDispatcher:
     """
 
     def __init__(self, device_idx: int = 0, compute_dtype: DType = DType.float16,
-                 activations_fp16_safe: bool = False, precision_contract=None,
+                 precision_contract=None,
                  graph_dtype=None, *, stores_fp64: bool):
         self.device_idx = device_idx
         self.compute_dtype = compute_dtype
-        self.activations_fp16_safe = activations_fp16_safe
         # graph_dtype: the component's built `torch_dtype` (the AMP_FP32 cast-back rule
         # reads it under bf16 compute) - the caller hands the DAG's own.
         self._dtype_engine = TritonDtypeEngine(
@@ -48,17 +47,25 @@ class TritonSequentialDispatcher:
         self._saved_context = None
 
     # The wrappers' per-component context (`kernels.wrappers`: the compute dtype `conv2d_wrapper` sizes its output
-    # from, the activations-fp16-safe flag the cast-back wrap reads) is process-wide state. `TritonSequence.run`
+    # from; no precision contract, each store's width is bound into its call) is process-wide state. `TritonSequence.run`
     # sets it at entry and restores it at exit; this dispatcher does the same, as a context manager held by the
     # executor for the run - never in its constructor. A dispatcher that set it at construction left every later
     # fp32 convolution of the process under an fp16 compute dtype (2026-10-18: 27 conv kernels red in the unit
     # suite, each green alone; the leak was a test that merely constructed one).
+    def store_width_kwargs(self, op_type: str, op_uid: Optional[str], op_record: Optional[dict]) -> Dict[str, Any]:
+        """The keyword a product op's callable takes for its store width (`contract_half`, the DtypeEngine's per-op
+        decision), for a callable this dispatcher does not wrap itself (an op-uid or op-type interceptor); empty for
+        any other op."""
+        from neurobrix.kernels.classification import canonical_aten
+        if canonical_aten(op_type.split("::")[-1]) not in STORE_WIDTH_OPS:
+            return {}
+        return {"contract_half": self._dtype_engine.store_half(op_uid, op_record)}
+
     def __enter__(self):
         from neurobrix.triton.dtype import push_compute_context
         if self._saved_context is not None:
             raise RuntimeError("TritonSequentialDispatcher: a run is already open on this dispatcher")
-        self._saved_context = push_compute_context(
-            self.compute_dtype, self.activations_fp16_safe, getattr(self._dtype_engine, "graph_dtype", None))
+        self._saved_context = push_compute_context(self.compute_dtype, getattr(self._dtype_engine, "graph_dtype", None))
         nt.tuning.reset_run_caches()                      # the per-run caches empty (the step's rotary tables widened once)
         return self
 
@@ -251,6 +258,8 @@ class TritonSequentialDispatcher:
             raise RuntimeError(f"[triton-sequential] No kernel for: {op_type}")
         func = self._dtype_engine.wrap_op(base, func, op_uid=op_uid,
                                           op_record=op_record)
+        if base in STORE_WIDTH_OPS:          # the product's store width, the DtypeEngine's per-op decision (#3667)
+            func = with_store_width(func, self._dtype_engine.store_half(op_uid, op_record))
 
         if kwargs:
             return func(*inputs, **kwargs)

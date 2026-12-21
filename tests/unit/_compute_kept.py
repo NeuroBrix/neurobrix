@@ -1,4 +1,4 @@
-"""The library's compute settings (compute dtype, fp16-safe verdict, native bfloat16, hardware profile) are ONE record,
+"""The library's compute settings (compute dtype, native bfloat16, hardware profile) are ONE record,
 `nbxtensor.dtype.policy.Compute`, replaced whole by `set_compute` (library lot 2; the four `ops.wrappers._NBX_*`
 globals the engine tests used to save are gone). A test that changes them keeps the record through its monkeypatch:
 the record in force now comes back when the monkeypatch is undone, as every other patched attribute does.

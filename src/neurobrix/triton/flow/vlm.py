@@ -61,6 +61,7 @@ from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this b
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device
+from neurobrix.triton.dtype import out_of_graph_store_half
 _log = logging.getLogger(__name__)
 
 
@@ -1844,7 +1845,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             # the model's half dtype; the logits come back at the hidden's dtype.
             B, S, H = last_hidden.shape
             a2 = last_hidden.reshape(B * S, H).to(weight.dtype)
-            out = nbxtensor.matmul(a2, weight.transpose(0, 1))
+            out = nbxtensor.matmul(a2, weight.transpose(0, 1), contract_half=out_of_graph_store_half())
             return out.to(last_hidden.dtype).reshape(B, S, out.shape[-1])
 
         if (logits_source == "lm_head" and head_name

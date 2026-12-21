@@ -51,8 +51,10 @@ def _resolve_fused_adaln_modulate(x_normed, scale, shift):
     return nbxtensor.fused_adaln_modulate(x_normed, scale, shift)
 
 
-def _resolve_fused_indexed_bmm(weight, indices, x):
-    """Compute ``nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x)`` in bounded <=64 MB chunks."""
+def _resolve_fused_indexed_bmm(weight, indices, x, contract_half: bool = False):
+    """Compute ``nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x)`` in bounded <=64 MB chunks. The
+    product's store width is the DtypeEngine's decision for the fused op (`contract_half`, bound at compile;
+    conservative without it)."""
     import nbxtensor
 
     n = int(indices.shape[0])
@@ -60,11 +62,12 @@ def _resolve_fused_indexed_bmm(weight, indices, x):
     elem_bytes = max(1, int(getattr(getattr(weight, "nbx_dtype", None), "itemsize", 2)))
     chunk = max(1, min(n, (64 * 1024 * 1024) // max(1, m * k * elem_bytes)))
     if n <= chunk:
-        return nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x)
+        return nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices), x, contract_half=contract_half)
     parts = []
     for s in range(0, n, chunk):
         e = min(s + chunk, n)
-        parts.append(nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices[s:e]), x[s:e]))
+        parts.append(nbxtensor.bmm(nbxtensor.index_select(weight, 0, indices[s:e]), x[s:e],
+                                   contract_half=contract_half))
     return nbxtensor.cat(parts, dim=0)
 
 

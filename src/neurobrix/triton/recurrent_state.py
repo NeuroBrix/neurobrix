@@ -121,6 +121,8 @@ class TritonHybridRecurrentState(HybridRecurrentState):
                 groups = int(rest[3])
             else:
                 groups = int(kwargs.get("groups", default_groups))
+            # the convolution's store width, the DtypeEngine's decision for the op this replaces (bound at compile)
+            store = {"contract_half": kwargs["contract_half"]} if "contract_half" in kwargs else {}
 
             seq_l = int(x.shape[2])
             real = self._active_real_len
@@ -128,7 +130,7 @@ class TritonHybridRecurrentState(HybridRecurrentState):
             prev = self.conv_states.get(op_uid)
 
             if prev is None:
-                y = self._conv1d_fn(x, weight, bias, 1, k_m1, 1, groups)
+                y = self._conv1d_fn(x, weight, bias, 1, k_m1, 1, groups, **store)
                 if real_l >= k_m1:
                     new_cs = self._narrow_clone_fn(x, 2, real_l - k_m1, k_m1)
                 else:
@@ -136,7 +138,7 @@ class TritonHybridRecurrentState(HybridRecurrentState):
                     new_cs = self._pad_fn(x_real, [k_m1 - real_l, 0], 0.0)
             else:
                 x_cat = self._cat_fn([prev, x], 2)
-                y_valid = self._conv1d_fn(x_cat, weight, bias, 1, 0, 1, groups)
+                y_valid = self._conv1d_fn(x_cat, weight, bias, 1, 0, 1, groups, **store)
                 # Right-pad by K-1 so downstream aten::slice(dim=2, 0, -(K-1)) yields y_valid
                 y = self._pad_fn(y_valid, [0, k_m1], 0.0)
                 new_cs = self._narrow_clone_fn(x_cat, 2, real_l, k_m1)

@@ -588,10 +588,27 @@ def conv3d_chunked(input_tensor, weight, bias=None, stride=1, padding=0, dilatio
     # an import that fails here is an error, never a drop to another path
     from nbxtensor.nn.functional import conv3d_chunked as _conv3d_chunked
     return _conv3d_chunked(input_tensor, weight, bias, stride, padding, dilation,
-                           transposed, output_padding, groups)
+                           transposed, output_padding, groups,
+                           contract_half=bool(kwargs.get("contract_half", False)))   # the DtypeEngine's, bound at compile
 
 
 # --- the interceptors the plan wires (the PyTorch twin's, one by one, on the library's kernels) -------------------------
+
+def chain_store_half(graph_executor: Any, chain_uids) -> bool:
+    """The store width of a band-streamed residual chain (`band_streamed_chain`: ONE width for both its convolutions):
+    half only when the DtypeEngine stores EVERY product of the chain half (`TritonDtypeEngine.store_half`), else
+    conservative - and conservative when no compiled sequence holds a DtypeEngine (the op-by-op dispatcher builds its
+    own per run)."""
+    from neurobrix.kernels.classification import canonical_aten
+    from neurobrix.triton.dtype import STORE_WIDTH_OPS
+    engine = getattr(getattr(graph_executor, "_triton_seq", None), "_dtype_engine", None)
+    if engine is None:
+        return False
+    ops = (getattr(graph_executor, "_dag", None) or {}).get("ops") or {}
+    products = [u for u in chain_uids
+                if canonical_aten(str((ops.get(u) or {}).get("op_type", "")).split("::")[-1]) in STORE_WIDTH_OPS]
+    return bool(products) and all(engine.store_half(u, ops.get(u)) for u in products)
+
 
 def make_conv_interceptor(tile_factor: int) -> Callable:
     """The conv of a fusion pair: reads the upsample's proxy and runs the band-streamed fused kernel."""
@@ -603,7 +620,7 @@ def make_conv_interceptor(tile_factor: int) -> Callable:
             input_or_proxy, weight, bias,
             stride=stride, padding=padding, dilation=dilation,
             transposed=transposed, output_padding=output_padding,
-            groups=groups, tile_factor=tile_factor,
+            groups=groups, tile_factor=tile_factor, contract_half=bool(kwargs.get("contract_half", False)),
         )
     return _conv
 
@@ -618,7 +635,7 @@ def make_tiled_conv(tile_factor: int) -> Callable:
             input_tensor, weight, bias,
             stride=stride, padding=padding, dilation=dilation,
             transposed=transposed, output_padding=output_padding,
-            groups=groups, tile_factor=tile_factor,
+            groups=groups, tile_factor=tile_factor, contract_half=bool(kwargs.get("contract_half", False)),
         )
     return _tiled
 
@@ -1510,6 +1527,7 @@ class OpLevelTilingEngine:
                                         # Prism the band factor (`residual_chain_band_factor`).
                                         tile_factor=int(spec_int["tile_factor"]),
                                         halo=int(spec_int["halo"]),
+                                        contract_half=chain_store_half(graph_executor, spec_int["chain_uids"]),
                                     )
                                     _post = _nbx_memory.bytes_in_use(_nbx_device.current()) / 1024**2
                                     logger.debug(f"[S5_CHAIN_OK] {cid} "

@@ -26,6 +26,7 @@ from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both br
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import release_flow_memory
+from neurobrix.triton.dtype import out_of_graph_store_half
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 _log = logging.getLogger(__name__)
@@ -300,7 +301,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             B, S, H = last_hidden.shape
             a2 = last_hidden.reshape(B * S, H)         # [1, H]
             wtT = wt.transpose(0, 1)                   # [H, V]
-            out = nbxtensor.matmul(a2, wtT)            # [1, V]
+            out = nbxtensor.matmul(a2, wtT, contract_half=out_of_graph_store_half())            # [1, V]
             return out.reshape(B, S, out.shape[-1])    # [1, 1, V]
 
         if (logits_source == "lm_head"

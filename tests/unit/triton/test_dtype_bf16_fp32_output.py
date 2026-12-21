@@ -209,47 +209,41 @@ REAL_G_PRODUCER_DAG = {
 
 
 def _run_triton_g_chain(compute: DType, safe: bool = False) -> dict[str, DType]:
-    from nbxtensor.dtype import policy as P
-
-    prev = P.compute().activations_fp16_safe
-    P.set_compute(activations_fp16_safe=safe)
-    try:
-        eng = T.TritonDtypeEngine(
-            compute,
-            has_native_bf16=(compute == DType.bfloat16),
-            graph_dtype="bfloat16",
-            stores_fp64=False,
-        )
-        env = {
-            "param::block.0.token_mixer.decay_log": _Fake(compute),
-            "param::block.0.token_mixer.step_bias": _Fake(compute),
-            "input::decay_gate": _Fake(compute),
-        }
-        raw_impls = {
-            "_to_copy": _to_copy_fp32,
-            "exp": _unary_same,
-            "neg": _unary_same,
-            "add": _binary_promote,
-            "softplus": _unary_same,
-            "mul": _binary_promote,
-        }
-        for uid in (
-            "aten._to_copy::6",
-            "aten.exp::0",
-            "aten.neg::0",
-            "aten._to_copy::7",
-            "aten.add::2",
-            "aten.softplus::0",
-            "aten.mul::4",
-        ):
-            rec = REAL_G_PRODUCER_OPS[uid]
-            bare = rec["op_type"].split("::")[-1]
-            fn = eng.wrap_op(bare, raw_impls[bare], op_uid=uid, op_record=rec)
-            args = [env[tid] for tid in rec["input_tensor_ids"]]
-            env[rec["output_tensor_ids"][0]] = fn(*args)
-        return {k: v.nbx_dtype for k, v in env.items()}
-    finally:
-        P.set_compute(activations_fp16_safe=prev)
+    eng = T.TritonDtypeEngine(
+        compute,
+        has_native_bf16=(compute == DType.bfloat16),
+        graph_dtype="bfloat16",
+        stores_fp64=False,
+    )
+    eng.set_store_contract(safe)          # the contract flag without islands: the engine's (#3667)
+    env = {
+        "param::block.0.token_mixer.decay_log": _Fake(compute),
+        "param::block.0.token_mixer.step_bias": _Fake(compute),
+        "input::decay_gate": _Fake(compute),
+    }
+    raw_impls = {
+        "_to_copy": _to_copy_fp32,
+        "exp": _unary_same,
+        "neg": _unary_same,
+        "add": _binary_promote,
+        "softplus": _unary_same,
+        "mul": _binary_promote,
+    }
+    for uid in (
+        "aten._to_copy::6",
+        "aten.exp::0",
+        "aten.neg::0",
+        "aten._to_copy::7",
+        "aten.add::2",
+        "aten.softplus::0",
+        "aten.mul::4",
+    ):
+        rec = REAL_G_PRODUCER_OPS[uid]
+        bare = rec["op_type"].split("::")[-1]
+        fn = eng.wrap_op(bare, raw_impls[bare], op_uid=uid, op_record=rec)
+        args = [env[tid] for tid in rec["input_tensor_ids"]]
+        env[rec["output_tensor_ids"][0]] = fn(*args)
+    return {k: v.nbx_dtype for k, v in env.items()}
 
 
 def _run_referee_g_chain(compute_name: str, mode: str, safe: bool = False) -> dict[str, object]:

@@ -369,7 +369,7 @@ class TritonSequence(SequenceSteps):
         # `activations_fp16_safe` (the calibration record, resolved in
         # core/runtime/precision_contract). Default False = conservative
         # (under fp16, an AMP_FP32 op's output stays fp32; under bf16 it is
-        # cast back whatever the flag). Set via set_activations_fp16_safe()
+        # cast back whatever the flag). Set via set_store_contract()
         # after construction, before compile/run, by graph_executor.
         self._activations_fp16_safe: bool = False
         self._compiled = False
@@ -410,21 +410,24 @@ class TritonSequence(SequenceSteps):
         islands of the calibration record (the same sets the compiled
         engine honours; D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
         Set after construction, before compile()."""
-        self.set_activations_fp16_safe(safe)
+        self._activations_fp16_safe = bool(safe)
         self._dtype_engine.set_precision_contract(safe, fp32_op_uids, narrow_op_uids)
 
-    def set_activations_fp16_safe(self, safe: bool) -> None:
-        """Set the per-component activations_fp16_safe opt-in flag.
+    def set_store_contract(self, safe: bool) -> None:
+        """The component's contract flag WITHOUT its islands (a const-fold sub-sequence of a component under
+        contract): its stores follow the flag, its operand casts stay those of a component without a record.
 
         Resolved from the component's calibration record at init
         (precision_contract.resolve, flag only). Under an fp16 compute
         dtype, when True, every AMP_FP32 op (and the fp16 `div`) casts its
-        output back to compute_dtype after the fp32 internal compute; the
-        conservative default (False) keeps the fp32 output. Under bf16 the
-        output is cast back whatever the flag (triton/dtype.py
-        `amp_fp32_output_dtype`).
+        output back to compute_dtype after the fp32 internal compute and a
+        product may store half (the DtypeEngine's store contract, bound into
+        each call at compile); the conservative default (False) keeps fp32
+        stores. Under bf16 the output is cast back whatever the flag
+        (triton/dtype.py `amp_fp32_output_dtype`).
         """
         self._activations_fp16_safe = bool(safe)
+        self._dtype_engine.set_store_contract(safe)
 
     def register_op_interceptor(self, op_type: str, interceptor: Callable):
         """Register an interceptor for a specific op type (e.g., SDPA for KV cache)."""
@@ -863,7 +866,7 @@ class TritonSequence(SequenceSteps):
         seq = TritonSequence(sub_dag, self.device_idx, self._compute_dtype,
                              stores_fp64=self._dtype_engine.stores_fp64,
                              drain_cliff_bytes=self._planned_drain_cliff)
-        seq.set_activations_fp16_safe(self._activations_fp16_safe)
+        seq.set_store_contract(self._activations_fp16_safe)
         seq.compile()
         seq.bind_weights(weights)
         seq.run()
@@ -1215,13 +1218,14 @@ class TritonSequence(SequenceSteps):
             self._sdpa_k_layout[op_uid] = bool(attrs["nbx_k_pre_transposed"])
             func = self._bind_sdpa_layout(op_uid, func)
 
-        # The graph's recorded K layout for attention ops travels with the
-        # call rather than being re-derived from shapes: at seq_len ==
-        # head_dim the two layouts are the same shape and the derivation
-        # silently picked the wrong one (GraphExecutor._mark_sdpa_k_layout).
-        if op_type in self._SDPA_OP_TYPES and "nbx_k_pre_transposed" in attrs:
-            self._sdpa_k_layout[op_uid] = bool(attrs["nbx_k_pre_transposed"])
-            func = self._bind_sdpa_layout(op_uid, func)
+        # The store width of a product (mm, bmm, a convolution, an attention, ...): the DtypeEngine decides it for
+        # THIS op from the component's precision contract and the record's islands, and binds it into the call once,
+        # here - whatever path served the op (a kernel, an interceptor, a fused anchor). The library reads no
+        # contract of its own (#3667).
+        from neurobrix.kernels.classification import canonical_aten as _canon
+        from neurobrix.triton.dtype import STORE_WIDTH_OPS, with_store_width
+        if _canon(op_type.split("::")[-1]) in STORE_WIDTH_OPS:
+            func = with_store_width(func, self._dtype_engine.store_half(op_uid, op_data))
 
         # Compile args → dataclasses
         raw_args = attrs.get("args", [])
@@ -2307,15 +2311,14 @@ class TritonSequence(SequenceSteps):
         _nbx_device.select_for_launch(self.device_idx)
 
         # Phase 1 - set per-component dtype context for self-managed wrappers
-        # (conv2d_wrapper reads the library's Compute.dtype for its output dtype, the
-        # opt-in cast-back wrap variant reads the policy's activations_fp16_safe
-        # for rms_norm/div). Restore prior values after to keep nested or
+        # (conv2d_wrapper reads the library's Compute.dtype for its output dtype; the
+        # precision contract is no part of it: each store's width is bound into its
+        # call at compile). Restore prior values after to keep nested or
         # multi-component runs correct. Single-threaded NeuroBrix runtime,
         # safe to use module-level state.
         from nbxtensor.tuning import reset_run_caches
         from neurobrix.triton.dtype import pop_compute_context, push_compute_context
-        _prev_ctx = push_compute_context(
-            self._compute_dtype, self._activations_fp16_safe, getattr(self._dtype_engine, "graph_dtype", None))
+        _prev_ctx = push_compute_context(self._compute_dtype, getattr(self._dtype_engine, "graph_dtype", None))
         reset_run_caches()                                         # the per-run caches empty (the step's rotary tables widened once)
         # RETENTION INSTRUMENT (NBX_RUN_LIVE_DIAG=1, 2026-09-21): what this device holds at the
         # entry and the exit of every invocation - live NBX bytes and bytes parked in the pool -

@@ -28,6 +28,7 @@ from nbxtensor.random import apply_repetition_penalty, draw_from_probabilities
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device
+from neurobrix.triton.dtype import out_of_graph_store_half
 _log = logging.getLogger(__name__)
 
 
@@ -420,9 +421,9 @@ def _compute_logits(
             m = 1
             for d in lead:
                 m *= d
-            out = nbxtensor.mm(last_hidden.reshape(m, hdim), w_t)
+            out = nbxtensor.mm(last_hidden.reshape(m, hdim), w_t, contract_half=out_of_graph_store_half())
             return out.reshape(*lead, out.shape[-1])
-        return nbxtensor.mm(last_hidden, w_t)
+        return nbxtensor.mm(last_hidden, w_t, contract_half=out_of_graph_store_half())
 
     return last_hidden
 
