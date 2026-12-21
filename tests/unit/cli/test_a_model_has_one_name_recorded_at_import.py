@@ -208,3 +208,24 @@ def test_a_model_given_by_its_directory_path_is_named_by_its_container_never_by_
     with pytest.raises(RuntimeError, match="declares no model_name"):
         names.name_of(cache, str(outside))
     assert names.name_of(cache, "Kokoro-82M") == "Kokoro-82M"          # a cache entry keeps its rule
+
+
+def test_a_relative_model_path_is_read_under_the_cache_and_never_served_as_its_id(cache, tmp_path, monkeypatch):
+    """`--model sub/dir` or `--model ./dir`: `find_model` reads every `--model` under the cache. A relative path that
+    leads to an entry inside the cache is named by its container (never the path); one that leads only to a folder of
+    the working directory is not found, so nothing is served under it. Injection: name_of returning entry_name for a
+    path, or find_model resolving against the working directory - red."""
+    from neurobrix.cli import utils
+    monkeypatch.setattr(utils, "get_cache_dir", lambda *a, **k: cache)
+    inside = cache / "lab" / "Qwen2.5-Coder-7B-Instruct"
+    inside.mkdir(parents=True)
+    (inside / "manifest.json").write_text(json.dumps({"model_name": "Qwen2.5-Coder-7B-Instruct", "family": "llm"}))
+    assert utils.find_model("lab/Qwen2.5-Coder-7B-Instruct") == inside
+    assert names.name_of(cache, "lab/Qwen2.5-Coder-7B-Instruct") == "Qwen2.5-Coder-7B-Instruct"
+    here = tmp_path / "work" / "Sana_1600M_1024px_MultiLing"
+    here.mkdir(parents=True)
+    (here / "manifest.json").write_text(json.dumps({"model_name": "Sana_1600M_1024px_MultiLing", "family": "image"}))
+    monkeypatch.chdir(tmp_path)
+    for given in ("work/Sana_1600M_1024px_MultiLing", "./work/Sana_1600M_1024px_MultiLing"):
+        with pytest.raises(FileNotFoundError, match="not found"):
+            utils.find_model(given)
