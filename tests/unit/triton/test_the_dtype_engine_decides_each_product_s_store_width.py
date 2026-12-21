@@ -144,3 +144,27 @@ def test_every_store_width_op_takes_the_keyword_in_the_library():
         assert fn is not None, name
         params = inspect.signature(fn).parameters
         assert "contract_half" in params or any(p.kind is p.VAR_KEYWORD for p in params.values()), name
+
+
+def test_the_compiled_sequence_binds_each_product_s_decision_into_its_call():
+    """The compiled path every real run takes (`TritonSequence._compile_op`) hands the DtypeEngine's per-op decision to
+    the call: a product under the contract binds half, a product the record islands binds fp32, a non-product binds
+    nothing. Without the binding the run would stay conservative everywhere and silently lose the contract."""
+    import neurobrix.triton.sequence as S
+    from neurobrix.triton.dtype import TritonDtypeEngine
+    from nbxtensor import DType
+    seq = object.__new__(S.TritonSequence)
+    seq._op_uid_interceptors, seq._op_interceptors, seq._sdpa_k_layout, seq._tid_to_slot = {}, {}, {}, {}
+    seq.use_quantized_weights, seq.dag = False, {"component_name": "model", "tensors": {}}
+    seq._dtype_engine = TritonDtypeEngine(DType.float16, graph_dtype="float16", stores_fp64=False)
+    seq._dtype_engine.set_precision_contract(True, frozenset({"aten::mm::1"}), frozenset())
+
+    def op(uid, op_type):
+        return {"op_type": op_type, "attributes": {"args": [], "kwargs": {}}, "input_tensor_ids": [],
+                "output_tensor_ids": [f"{uid}::out_0"], "input_dtypes": ["float16", "float16"]}
+    contracted = seq._compile_op("aten::mm::0", op("aten::mm::0", "aten::mm"), {}, ())
+    islanded = seq._compile_op("aten::mm::1", op("aten::mm::1", "aten::mm"), {}, ())
+    plain = seq._compile_op("aten::add::0", op("aten::add::0", "aten::add"), {}, ())
+    assert contracted.func.store_half is True
+    assert islanded.func.store_half is False
+    assert not hasattr(plain.func, "store_half")
