@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -214,9 +215,10 @@ def test_a_branch_outside_the_engine_is_refused_by_name():
 # ---------------------------------------------------------------------------
 
 #: the only places at the home's root a store names: the configuration, the extracted and the downloaded containers, the
-#: work cache, and the old places of the two files a person's choices are kept in (moved once from there, never read)
+#: work cache, and the old places of the files moved once from there (never read): the two files a person's choices
+#: are kept in, and the render checkpoints
 _ROOT_ENTRIES = {"config", "cache", "store", ".cache"}
-_MOVED_ONCE = {"paths.json", "license_acceptances.json"}
+_MOVED_ONCE = {"paths.json", "license_acceptances.json", "checkpoints"}
 
 
 def test_every_store_lives_in_config_or_cache_or_the_store(found):
@@ -227,7 +229,8 @@ def test_every_store_lives_in_config_or_cache_or_the_store(found):
         "a work file among the extracted models"
     for s in ES.STORES:
         if s.keying == ES.BRANCH_DIR and not s.calibration:
-            assert all(p.startswith((".cache/{branch}/", "cache/quant/{branch}")) for p in s.paths), s
+            assert all(p.startswith((".cache/{branch}/", "cache/quant/{branch}")) or p.split("/")[0] in _MOVED_ONCE
+                       for p in s.paths), s
         if s.keying == ES.ONE_BRANCH:
             assert all(p.startswith((f".cache/{s.owner}/", "config/")) for p in s.paths), s
 
@@ -244,39 +247,125 @@ def test_the_layout_is_built_from_the_one_door(monkeypatch, tmp_path):
         assert paths.branch_cache() == tmp_path / ".cache" / b
 
 
-def test_a_persons_choices_are_moved_once_and_their_old_place_is_never_read(monkeypatch, tmp_path):
+@pytest.fixture
+def legacy(monkeypatch, tmp_path):
+    """An upgraded machine: the configuration file at ~/.neurobrix/paths.json (its old place), the doors not yet asked
+    in this process, no environment override."""
     from neurobrix.core import paths
+    root = tmp_path / "root"
+    monkeypatch.setattr(paths, "_ROOT_CONFIG_FILE", root / "paths.json")
+    monkeypatch.setattr(paths, "CONFIG_FILE", root / "config" / "paths.json")
+    monkeypatch.setattr(paths, "_MOVED", [False])
+    for var in ("NEUROBRIX_HOME", "NEUROBRIX_CACHE", "NEUROBRIX_STORE"):
+        monkeypatch.delenv(var, raising=False)
+    root.mkdir()
+    return paths, root
+
+
+def _again(paths, monkeypatch):
+    """A new process: the doors not yet asked."""
+    monkeypatch.setattr(paths, "_MOVED", [False])
+
+
+def test_a_python_caller_that_never_runs_the_cli_reads_the_moved_configuration(legacy, tmp_path):
+    """NBXCache (and every `cache_dir` reader) asks the configuration's door, which moves the old paths.json first: the
+    configured mount is used, not the default, and the file now lives in config/."""
+    paths, root = legacy
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (root / "paths.json").write_text(json.dumps({"cache": str(mount)}), encoding="utf-8")
+    from neurobrix.nbx.cache import NBXCache
+    assert NBXCache().cache_dir == mount
+    assert not (root / "paths.json").exists()
+    assert json.loads((root / "config" / "paths.json").read_text(encoding="utf-8")) == {"cache": str(mount)}
+    assert paths.cache_dir() == mount
+
+
+def test_a_persons_choices_are_moved_once_and_their_old_place_is_never_read(legacy, monkeypatch, tmp_path):
+    paths, root = legacy
     home = tmp_path / "home"
-    old_config, new_config = tmp_path / "root" / "paths.json", tmp_path / "root" / "config" / "paths.json"
-    monkeypatch.setattr(paths, "_ROOT_CONFIG_FILE", old_config)
-    monkeypatch.setattr(paths, "CONFIG_FILE", new_config)
-    monkeypatch.delenv("NEUROBRIX_HOME", raising=False)
-    old_config.parent.mkdir(parents=True)
+    old_config, new_config = root / "paths.json", root / "config" / "paths.json"
     old_config.write_text(json.dumps({"home": str(home)}), encoding="utf-8")
-    (home / paths.LICENSE_ACCEPTANCES).parent.mkdir(parents=True)
+    home.mkdir()
     (home / paths.LICENSE_ACCEPTANCES).write_text('{"m": {}}', encoding="utf-8")
-    assert paths.engine_home() != home                      # the old place is not read
-    paths.move_user_choices_once()
+    (home / "rig_protocol.cuda.json").write_text('{"backend": "cuda"}', encoding="utf-8")
+    (home / "rig_protocol.json").write_text('{"backend": "metal"}', encoding="utf-8")
+    assert paths.engine_home() == home                      # the first read moved it, and reads it at its new place
     assert not old_config.exists() and json.loads(new_config.read_text(encoding="utf-8")) == {"home": str(home)}
-    assert paths.engine_home() == home                      # read at its new place
     assert not (home / paths.LICENSE_ACCEPTANCES).exists()
     assert paths.license_acceptances_file().read_text(encoding="utf-8") == '{"m": {}}'
+    assert sorted(p.name for p in home.glob("rig_protocol*")) == []         # the rig protocols an operator declared
+    assert (home / "config" / "rig_protocol.cuda.json").read_text(encoding="utf-8") == '{"backend": "cuda"}'
+    assert (home / "config" / "rig_protocol.json").read_text(encoding="utf-8") == '{"backend": "metal"}'
     before = {f: f.stat().st_mtime_ns for f in (new_config, paths.license_acceptances_file())}
+    _again(paths, monkeypatch)
     paths.move_user_choices_once()                          # a second start: nothing left to move, nothing changes
     assert {f: f.stat().st_mtime_ns for f in before} == before
-    old_config.write_text("{}", encoding="utf-8")           # a file already moved is kept; the old one left as is
-    paths.move_user_choices_once()
-    assert old_config.exists() and json.loads(new_config.read_text(encoding="utf-8")) == {"home": str(home)}
-    assert paths.engine_home() == home                      # and never read
+    old_config.write_text("{}", encoding="utf-8")           # written at the root by an engine before config/
+    (home / paths.LICENSE_ACCEPTANCES).write_text("{}", encoding="utf-8")
+    _again(paths, monkeypatch)
+    assert paths.engine_home() == home                      # config/ is the authority; the root copy is never read
+    assert old_config.read_text(encoding="utf-8") == "{}" and (home / paths.LICENSE_ACCEPTANCES).exists()
+    assert json.loads(new_config.read_text(encoding="utf-8")) == {"home": str(home)}
+    assert paths.license_acceptances_file().read_text(encoding="utf-8") == '{"m": {}}'
 
 
-def test_the_engine_start_moves_a_persons_choices_before_it_reads_a_path():
-    """`neurobrix` (cli.main) moves them first: a configured home in the old paths.json is read at its new place."""
-    import inspect
-    from neurobrix import cli
-    body = inspect.getsource(cli.main)
-    assert "move_user_choices_once()" in body
-    assert body.index("move_user_choices_once()") < body.index("_build_parser(")
+def test_a_home_named_by_the_environment_moves_its_files_at_the_configuration_s_door(legacy, monkeypatch, tmp_path):
+    """$NEUROBRIX_HOME: paths.json is never read, and `config_dir` still moves the home's own files first."""
+    paths, _ = legacy
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / paths.LICENSE_ACCEPTANCES).write_text('{"m": {}}', encoding="utf-8")
+    monkeypatch.setenv("NEUROBRIX_HOME", str(home))
+    assert paths.license_acceptances_file().read_text(encoding="utf-8") == '{"m": {}}'
+    assert not (home / paths.LICENSE_ACCEPTANCES).exists()
+
+
+def test_a_relative_symlink_is_moved_to_the_file_it_names(legacy, tmp_path):
+    """paths.json -> machine.json (relative): moved as is it would name config/machine.json, which does not exist."""
+    paths, root = legacy
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (root / "machine.json").write_text(json.dumps({"cache": str(mount)}), encoding="utf-8")
+    (root / "paths.json").symlink_to("machine.json")
+    assert paths.read_config() == {"cache": str(mount)}
+    link = root / "config" / "paths.json"
+    assert link.is_symlink() and Path(os.readlink(link)) == (root / "machine.json").resolve()
+    assert not (root / "paths.json").is_symlink() and not (root / "paths.json").exists()
+    assert (root / "machine.json").exists()                 # the file it names is not moved
+
+
+def test_two_movers_of_one_file_move_it_once_and_never_overwrite(tmp_path):
+    from neurobrix.core import paths
+    old, new = tmp_path / "a.json", tmp_path / "config" / "a.json"
+    old.write_text("old", encoding="utf-8")
+    assert paths.move_once(old, new) and not paths.move_once(old, new)
+    assert new.read_text(encoding="utf-8") == "old" and not old.exists()
+    old.write_text("again", encoding="utf-8")
+    assert not paths.move_once(old, new)
+    assert new.read_text(encoding="utf-8") == "old" and old.read_text(encoding="utf-8") == "again"
+
+
+def test_a_render_checkpoint_at_the_old_place_is_resumed_by_its_own_branch_only(monkeypatch):
+    """Its name is its fingerprint, which names the engine that rendered it: the same render of the same branch moves
+    it into that branch's directory; the other branch's render names another file and leaves it."""
+    from neurobrix.core.paths import branch_cache, engine_home
+    from neurobrix.core.runtime import render_checkpoint as rc
+    monkeypatch.delenv("NBX_RENDER_CHECKPOINT", raising=False)
+    old_dir = engine_home() / "checkpoints"
+    old_dir.mkdir(parents=True)
+    name = {b: rc.RenderCheckpoint.from_env(model=MODEL, num_steps=4, extra={"engine": b}).path.name
+            for b in ES.BRANCHES}
+    for f in old_dir.parent.joinpath(".cache").rglob("*.npz"):
+        f.unlink()
+    (old_dir / name["triton"]).write_bytes(b"resume point")
+    _runs("pytorch")
+    assert rc.RenderCheckpoint.from_env(model=MODEL, num_steps=4, extra={"engine": "pytorch"}) is not None
+    assert (old_dir / name["triton"]).exists()
+    _runs("triton")
+    ck = rc.RenderCheckpoint.from_env(model=MODEL, num_steps=4, extra={"engine": "triton"})
+    assert ck.path == branch_cache("triton") / "checkpoints" / name["triton"]
+    assert ck.path.read_bytes() == b"resume point" and not (old_dir / name["triton"]).exists()
 
 
 def test_info_json_names_the_extracted_models_where_they_always_were(monkeypatch, tmp_path):

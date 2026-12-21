@@ -39,7 +39,9 @@ Environment:
 * ``NBX_RENDER_CHECKPOINT=0`` - disable. Any other value is a directory to
   store under; unset means ``checkpoints/`` in the part of the engine home's
   cache of the branch that renders (``~/.neurobrix/.cache/<branch>/checkpoints/``):
-  the other branch never resumes it.
+  the other branch never resumes it. A render's checkpoint left in the old
+  default ``~/.neurobrix/checkpoints/`` is moved there when the same render
+  starts again.
 * ``NBX_RENDER_CHECKPOINT_EVERY=N`` - save every N steps. Setting this is an
   explicit request for step-based saving and it **overrides the time gate**:
   if you asked for every N steps, you get every N steps.
@@ -159,11 +161,12 @@ class RenderCheckpoint:
         if not num_steps or num_steps < 2:
             return None            # nothing to resume into
 
-        directory = (default_dir() if not setting or setting in ("1", "true", "yes")
-                     else Path(setting))
+        default = not setting or setting in ("1", "true", "yes")
+        directory = default_dir() if default else Path(setting)
         parts = {"model": model, "num_steps": num_steps}
         parts.update(extra or {})
         fingerprint = _fingerprint(parts)
+        name = f"{model}-{fingerprint}.npz"
 
         explicit_every = os.environ.get(_ENV_EVERY, "").strip()
         try:
@@ -180,8 +183,13 @@ class RenderCheckpoint:
                 seconds = _DEFAULT_SECONDS
 
         directory.mkdir(parents=True, exist_ok=True)
-        return cls(directory / f"{model}-{fingerprint}.npz", fingerprint,
-                   every, seconds)
+        if default:
+            # This render's resume point where an engine before the .cache/ layout kept it, moved once into this
+            # branch's directory: its name is its fingerprint, which names the engine that rendered it, so only that
+            # branch's same render ever moves it.
+            from neurobrix.core.paths import engine_home, move_once
+            move_once(engine_home() / "checkpoints" / name, directory / name)
+        return cls(directory / name, fingerprint, every, seconds)
 
     # --- read ---------------------------------------------------------------
 

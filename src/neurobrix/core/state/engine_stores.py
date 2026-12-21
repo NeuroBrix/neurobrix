@@ -11,8 +11,9 @@ The home's layout (`core.paths`, 2026-12-21):
     file sits directly in .cache/. The quantized weights stay in cache/quant/<branch>/: for a model imported with
     --drop-original-weights they are its only weights.
 Nothing is read where an engine before this layout kept it: what can be measured again is measured again. The files
-that hold a person's own choices (paths.json, the license acceptances) are moved once at engine start
-(`paths.move_user_choices_once`), which names their old place: those rows declare it beside the new one.
+a person wrote (paths.json, the license acceptances, the rig protocols) are moved once into config/ by the
+configuration's door (`paths.move_user_choices_once`), and a render's checkpoint once into its branch's directory when
+the same render starts again: the rows that name an old place declare it beside the new one.
 
 A store is one of:
   * BRANCH_DIR: what one branch's execution measured or produced, kept in that branch's part of the cache
@@ -67,14 +68,17 @@ class Store:
 
 STORES: Tuple[Store, ...] = (
     # --- config/: what a person chose and what the machine is, common to both branches ---------------------------
-    Store("configuration", NEUTRAL, "the home's settings and machine facts, common to both branches",
-          ("neurobrix.core.paths",), paths=("config",)),
+    Store("configuration", NEUTRAL,
+          "the home's settings and machine facts, common to both branches; a file a person wrote at the root (a rig "
+          "protocol) is moved once into it under its own name",
+          ("neurobrix.core.paths",), paths=("config", "config/{old.name}")),
     Store("machine configuration", NEUTRAL,
           "where the home, models and store are, and the settings a person chose: config/paths.json under "
-          "~/.neurobrix whatever the home (it says where the home is); moved once from the root at engine start",
+          "~/.neurobrix whatever the home (it says where the home is); moved once from the root by the "
+          "configuration's door",
           ("neurobrix.core.paths",), paths=("config/paths.json", "paths.json")),
     Store("license acceptances", NEUTRAL,
-          "the licenses the person accepted, a name record; moved once from the root at engine start",
+          "the licenses the person accepted, a name record; moved once from the root by the configuration's door",
           ("neurobrix.core.paths",), paths=("config/license_acceptances.json", "license_acceptances.json")),
     Store("generated hardware profiles", NEUTRAL,
           "the machine's detected devices, one place per machine whichever branch detected them",
@@ -82,7 +86,8 @@ STORES: Tuple[Store, ...] = (
     Store("setup probe", NEUTRAL, "the machine's quick hardware probe",
           ("neurobrix.core.runtime.setup_resolver",), paths=("config/setup_probe_cache.json",)),
     Store("rig protocol", ONE_BRANCH,
-          "the Triton certification rig's protocol file an operator places in the configuration (read only)",
+          "the Triton certification rig's protocol file an operator places in the configuration (read only); one at "
+          "the home's root is moved once into config/ by the configuration's door",
           ("neurobrix.triton.kernels.autotune_certify",), paths=("config/{name}", "config/rig_protocol.json"),
           owner="triton"),
     # --- .cache/: what the engine writes while it works and can write again ---------------------------------------
@@ -113,8 +118,10 @@ STORES: Tuple[Store, ...] = (
     Store("float16 range scan", BRANCH_DIR,
           "whether one branch's scan found every bfloat16 weight inside float16's range: bf16_safety.json",
           ("neurobrix.pytorch.prism.solver", "neurobrix.triton.prism.solver"), calibration=True),
-    Store("render checkpoints", BRANCH_DIR, "a render's resume point, kept by the branch that rendered it",
-          ("neurobrix.core.runtime.render_checkpoint",), paths=(".cache/{branch}/checkpoints",)),
+    Store("render checkpoints", BRANCH_DIR,
+          "a render's resume point, kept by the branch that rendered it; one left at the old root place is moved once "
+          "into it when the same render (same fingerprint, the engine included) starts again",
+          ("neurobrix.core.runtime.render_checkpoint",), paths=(".cache/{branch}/checkpoints", "checkpoints/{name}")),
     Store("kernel replay cache", ONE_BRANCH,
           "the Triton branch's launch sizes and the library's swept kernel settings beside them (the engine gives the "
           "library this directory)",

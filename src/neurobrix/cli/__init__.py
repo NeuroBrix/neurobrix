@@ -887,7 +887,7 @@ def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
     from neurobrix.cli import terminal
-    from neurobrix.core.paths import PathNotConfigured, move_user_choices_once
+    from neurobrix.core.paths import PathNotConfigured
 
     def _configure(verbose: int, as_json: bool) -> None:
         # ONE terminal handler: developer lines under -v, tracebacks under -vv; --json keeps stderr for what is wrong
@@ -899,7 +899,6 @@ def main():
 
     _configure(terminal.verbosity(sys.argv[1:]), "--json" in sys.argv[1:])   # building the parser reads the paths
     try:
-        move_user_choices_once()        # a person's choices kept at the home's root by an engine before config/, once
         parser = _build_parser(terminal.verbosity(sys.argv[1:]) > 0)
     except PathNotConfigured as e:
         _fail_path(e)

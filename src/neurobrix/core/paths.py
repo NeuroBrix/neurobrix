@@ -37,9 +37,11 @@ THE HOME'S LAYOUT (2026-12-21):
   .cache/<name>      the neutral work files no branch owns (`work_cache`).
 
 Nothing is read where an engine before this layout kept it: what can be
-measured again is measured again. The two files that hold a person's own
-choices are moved ONCE, at engine start (`move_user_choices_once`). Every store
-is declared in `core/state/engine_stores.STORES`.
+measured again is measured again. The files a person wrote (paths.json, the
+license acceptances, the rig protocols) are moved ONCE into config/, by the
+configuration's own door before its first read in the process, whoever the
+caller is (`move_user_choices_once`). Every store is declared in
+`core/state/engine_stores.STORES`.
 
 A CONFIGURED path that does not exist is REFUSED BY NAME. It is not created and
 it is not quietly replaced by the default: a machine told to read its models
@@ -55,6 +57,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Optional
 from neurobrix import branch_door
@@ -139,7 +142,9 @@ def _ensure_default_dir(default: Path, key: str) -> Path:
 
 def read_config() -> dict:
     """The machine's configuration file as one object ({} when there is none): the paths, and the settings a person
-    chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object."""
+    chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object. The configuration's door:
+    a person's files kept at the home's root by an engine before config/ are moved first (`move_user_choices_once`)."""
+    move_user_choices_once()
     try:
         text = CONFIG_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -231,7 +236,9 @@ def engine_home() -> Path:
 
 def config_dir() -> Path:
     """The home's configuration: what a person chose and what the machine is (the license acceptances, the generated
-    hardware profiles, the setup probe), common to both branches. Named, not created: its writer makes it."""
+    hardware profiles, the setup probe), common to both branches. Named, not created: its writer makes it. The
+    configuration's door, as `read_config` (a home named by $NEUROBRIX_HOME never reads paths.json)."""
+    move_user_choices_once()
     return engine_home() / "config"
 
 
@@ -255,19 +262,52 @@ def license_acceptances_file() -> Path:
     return config_dir() / LICENSE_ACCEPTANCES
 
 
+#: the move is done once per process (`move_user_choices_once`); re-entrant: the move reads the configuration it moves
+_MOVE_LOCK = threading.RLock()
+_MOVED = [False]
+
+
 def move_user_choices_once() -> None:
-    """At engine start: the files that hold a person's own choices (the machine's paths.json, the license
-    acceptances), where an engine before the config/ layout kept them at the home's root, moved into config/ once; the
-    old place is never read. Nothing else moves: what an engine measured or wrote while it worked is written again.
-    A file already at its new place is kept and the old one left untouched."""
-    _move_once(_ROOT_CONFIG_FILE, CONFIG_FILE)
-    _move_once(engine_home() / LICENSE_ACCEPTANCES, license_acceptances_file())     # after paths.json: its `home`
+    """The files a person wrote, kept at the home's root by an engine before the config/ layout, moved into config/:
+    the machine's paths.json first (its `home` says where the others are), then the license acceptances and the rig
+    protocols an operator declared (`rig_protocol.<backend>.json`, `rig_protocol.json`). Called by the configuration's
+    doors (`read_config`, `config_dir`) before their first answer in the process, so a Python caller that never runs
+    the CLI (`NBXCache`, `cache_dir`, a client) reads the moved file; done once per process, a no-op afterwards.
+
+    AUTHORITY: once config/ holds a file, the copy at the root is never read. A root file written later (by an engine
+    before this layout) or found beside one already in config/ is left where it is, untouched, and the config/ one is
+    the machine's answer. Nothing is merged and nothing falls back to the root."""
+    with _MOVE_LOCK:
+        if _MOVED[0]:
+            return
+        _MOVED[0] = True
+        move_once(_ROOT_CONFIG_FILE, CONFIG_FILE)
+        move_once(engine_home() / LICENSE_ACCEPTANCES, license_acceptances_file())   # after paths.json: its `home`
+        for old in sorted(engine_home().glob("rig_protocol*.json")):
+            move_once(old, config_dir() / old.name)
 
 
-def _move_once(old: Path, new: Path) -> None:
-    if old.is_file() and not new.exists():
+def move_once(old: Path, new: Path) -> bool:
+    """Move the file `old` to `new` unless `new` is already there: True when this call moved it. Never overwrites, and
+    safe when two processes move the same file at once (the first link wins; the other finds the place taken, or the
+    file gone, and does nothing). A symlink is moved as a link to its resolved absolute target: a relative link moved
+    as is would point at another file from its new directory. A move the file system refuses is refused by name."""
+    if not old.is_file() or new.exists() or new.is_symlink():
+        return False
+    try:
         new.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(old, new)
+        if old.is_symlink():
+            os.symlink(old.resolve(), new)
+        else:
+            os.link(old, new)                     # no-clobber: a destination created meanwhile raises FileExistsError
+    except (FileExistsError, FileNotFoundError):  # another process moved it first
+        return False
+    except OSError as exc:
+        raise PathNotConfigured(
+            f"{old} must move to {new} (the engine home's config/ layout) and the move failed ({exc}). Move it by hand; "
+            f"the engine does not read it at its old place.") from exc
+    old.unlink(missing_ok=True)
+    return True
 
 
 def cache_dir(*, create: bool = True) -> Path:
