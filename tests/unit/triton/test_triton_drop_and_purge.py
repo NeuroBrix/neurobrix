@@ -82,7 +82,7 @@ def test_triton_drop_original_weights_warm_load_and_refusals(tmp_path, monkeypat
     marker = read_dropped_marker(str(nbx_dir), "model")
     assert marker is not None and marker["mode"] == "int8"
 
-    # inspect_quant_disk_cache finds Triton cache under .cache/triton/quant/
+    # inspect_quant_disk_cache finds Triton cache under cache/quant/triton/
     info = inspect_quant_disk_cache(str(nbx_dir))
     assert info["has_original_weights"] is False
     assert info["cached_quant_modes"] == ["int8"]
@@ -117,9 +117,9 @@ def test_purge_quant_caches_scopes_by_model_and_refuses_dropped(tmp_path, monkey
     (m1 / "components" / "model" / "weights" / "a.safetensors").write_bytes(b"A" * 32)
     (m2 / "components" / "model" / "weights" / "b.safetensors").write_bytes(b"B" * 32)
 
-    q_triton_1 = tmp_path / "nbx_home" / ".cache" / "triton" / "quant" / "fp_m1"
-    q_triton_2 = tmp_path / "nbx_home" / ".cache" / "triton" / "quant" / "fp_m2"
-    q_pt_1 = tmp_path / "nbx_home" / ".cache" / "pytorch" / "quant" / "m1_model_abc"
+    q_triton_1 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m1"
+    q_triton_2 = tmp_path / "nbx_home" / "cache" / "quant" / "triton" / "fp_m2"
+    q_pt_1 = tmp_path / "nbx_home" / "cache" / "quant" / "pytorch" / "m1_model_abc"
     for d, nbx, mode in ((q_triton_1, m1, "int4"), (q_triton_2, m2, "int8")):
         d.mkdir(parents=True)
         (d / "manifest.json").write_text(json.dumps({"nbx_path": str(nbx.resolve()), "mode": mode}), encoding="utf-8")
@@ -152,7 +152,7 @@ def test_drop_uses_current_fingerprint_not_stale_sorted_manifest(tmp_path, monke
     (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
 
     # Stale cache dir that sorts alphabetically BEFORE any real fingerprint
-    q_triton = tmp_path / ".cache" / "triton" / "quant"
+    q_triton = tmp_path / "cache" / "quant" / "triton"
     stale_dir = q_triton / "000_stale_bfloat16"
     stale_dir.mkdir(parents=True)
     (stale_dir / "manifest.json").write_text(
@@ -207,12 +207,12 @@ def test_purge_per_dir_bytes_and_remove_all_reports_skipped(tmp_path, monkeypatc
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
 
-    d1 = tmp_path / ".cache" / "pytorch" / "quant" / "ModelPurgeBytes_lm_1"
+    d1 = tmp_path / "cache" / "quant" / "pytorch" / "ModelPurgeBytes_lm_1"
     d1.mkdir(parents=True)
     (d1 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
     (d1 / "a.bin").write_bytes(b"1" * 100)
 
-    d2 = tmp_path / ".cache" / "triton" / "quant" / "ModelPurgeBytes_lm_2"
+    d2 = tmp_path / "cache" / "quant" / "triton" / "ModelPurgeBytes_lm_2"
     d2.mkdir(parents=True)
     (d2 / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "mode": "int8"}), encoding="utf-8")
     (d2 / "b.bin").write_bytes(b"2" * 250)
@@ -297,7 +297,7 @@ def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shar
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
     (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
-    cache = tmp_path / ".cache" / "triton" / "quant" / "fp_evicted"
+    cache = tmp_path / "cache" / "quant" / "triton" / "fp_evicted"
     cache.mkdir(parents=True)
     (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm"}),
                                          encoding="utf-8")

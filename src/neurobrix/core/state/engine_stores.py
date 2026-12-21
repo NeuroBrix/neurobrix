@@ -7,8 +7,9 @@ The home's layout (`core.paths`, 2026-12-21):
     acceptances, the generated hardware profiles, the setup probe);
   * cache/: the extracted containers, one copy for both branches (unchanged); store/: the downloaded containers;
   * .cache/: everything the engine writes while it works and can write again. .cache/<branch>/ holds what one branch
-    wrote (`paths.branch_cache`): its measured records, its replay cache, its quantized weights, its render
-    checkpoints; a neutral work file sits directly in .cache/.
+    wrote (`paths.branch_cache`): its measured records, its replay cache, its render checkpoints; a neutral work
+    file sits directly in .cache/. The quantized weights stay in cache/quant/<branch>/: for a model imported with
+    --drop-original-weights they are its only weights.
 Nothing is read where an engine before this layout kept it: what can be measured again is measured again. The files
 that hold a person's own choices (paths.json, the license acceptances) are moved once at engine start
 (`paths.move_user_choices_once`), which names their old place: those rows declare it beside the new one.
@@ -90,6 +91,10 @@ STORES: Tuple[Store, ...] = (
           ("neurobrix.core.paths", "neurobrix.core.dtype.calibration"), paths=(".cache",)),
     Store("model cache", NEUTRAL, "the extracted containers, as built, one copy for both branches (unchanged)",
           ("neurobrix.core.paths",), paths=("cache",)),
+    Store("quantized weight cache", BRANCH_DIR,
+          "NBXQ1 weights each branch's quantizer wrote: cache/quant/<branch>/ with the extracted models (unchanged), "
+          "never in .cache/: a model imported with --drop-original-weights has no other weights",
+          ("neurobrix.core.state.quant_cache_layout",), paths=("cache/quant/{branch}",)),
     Store("calibration store", BRANCH_DIR,
           "each branch's measured facts of a model: .cache/<branch>/calibration/<model>/ (the rows below)",
           ("neurobrix.core.dtype.calibration",), paths=(".cache/{branch}/calibration/{model_name}",)),
@@ -108,9 +113,6 @@ STORES: Tuple[Store, ...] = (
     Store("float16 range scan", BRANCH_DIR,
           "whether one branch's scan found every bfloat16 weight inside float16's range: bf16_safety.json",
           ("neurobrix.pytorch.prism.solver", "neurobrix.triton.prism.solver"), calibration=True),
-    Store("quantized weight cache", BRANCH_DIR,
-          "NBXQ1 weights each branch's quantizer wrote: .cache/<branch>/quant/",
-          ("neurobrix.core.state.quant_cache_layout",), paths=(".cache/{branch}/quant",)),
     Store("render checkpoints", BRANCH_DIR, "a render's resume point, kept by the branch that rendered it",
           ("neurobrix.core.runtime.render_checkpoint",), paths=(".cache/{branch}/checkpoints",)),
     Store("kernel replay cache", ONE_BRANCH,

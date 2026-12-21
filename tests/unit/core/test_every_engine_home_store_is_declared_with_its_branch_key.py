@@ -222,10 +222,12 @@ _MOVED_ONCE = {"paths.json", "license_acceptances.json"}
 def test_every_store_lives_in_config_or_cache_or_the_store(found):
     at_root = sorted((m, p) for m, p in found if p.split("/")[0] not in _ROOT_ENTRIES | _MOVED_ONCE)
     assert not at_root, f"stores at the engine home's root, outside config/, cache/, store/ and .cache/: {at_root}"
-    assert {p for m, p in found if p.split("/")[0] == "cache"} == {"cache"}, "a work file among the extracted models"
+    # the extracted models, and beside them the quantized weights (a dropped-weight model's only weights)
+    assert {p for m, p in found if p.split("/")[0] == "cache"} == {"cache", "cache/quant/{branch}"}, \
+        "a work file among the extracted models"
     for s in ES.STORES:
         if s.keying == ES.BRANCH_DIR and not s.calibration:
-            assert all(p.startswith(".cache/{branch}/") for p in s.paths), s
+            assert all(p.startswith((".cache/{branch}/", "cache/quant/{branch}")) for p in s.paths), s
         if s.keying == ES.ONE_BRANCH:
             assert all(p.startswith((f".cache/{s.owner}/", "config/")) for p in s.paths), s
 
@@ -386,11 +388,13 @@ def test_a_fact_measured_per_architecture_is_read_by_its_own_engine_only(store, 
     assert od.path(MODEL, writer).parent == rg.path(MODEL, writer).parent == mine
 
 
-def test_the_quant_cache_and_a_render_checkpoint_are_kept_in_their_branch_s_part_of_the_cache(monkeypatch):
-    from neurobrix.core.paths import branch_cache
+def test_the_quant_cache_stays_with_the_models_and_a_render_checkpoint_is_kept_in_its_branch_s_cache(monkeypatch):
+    """The NBXQ1 cache is where an engine before this layout kept it (cache/quant/<branch>/): for a model imported with
+    --drop-original-weights it holds the only weights, so it is not a work file of .cache/."""
+    from neurobrix.core.paths import branch_cache, engine_home
     from neurobrix.core.runtime import render_checkpoint as rc
     from neurobrix.core.state.quant_cache_layout import quant_cache_root
-    assert all(quant_cache_root(b) == branch_cache(b) / "quant" for b in ES.BRANCHES)
+    assert all(quant_cache_root(b) == engine_home() / "cache" / "quant" / b for b in ES.BRANCHES)
     monkeypatch.delenv("NBX_RENDER_CHECKPOINT", raising=False)
     where = {}
     for b in ES.BRANCHES:

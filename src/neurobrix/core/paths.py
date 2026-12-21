@@ -26,11 +26,14 @@ THE HOME'S LAYOUT (2026-12-21):
                      branches: paths.json, the license acceptances, the generated
                      hardware profiles, the setup probe (`config_dir`);
   cache/             the extracted containers, one copy for both branches
-                     (`cache_dir`, unchanged);
+                     (`cache_dir`, unchanged), and each branch's quantized
+                     weights (cache/quant/<branch>/, unchanged: for a model
+                     imported with --drop-original-weights they are its only
+                     weights);
   store/             the downloaded containers (`store_dir`, unchanged);
   .cache/<branch>/   everything one branch writes while it works and can write
-                     again: its measured records, its replay cache, its quantized
-                     weights, its render checkpoints (`branch_cache`);
+                     again: its measured records, its replay cache, its render
+                     checkpoints (`branch_cache`);
   .cache/<name>      the neutral work files no branch owns (`work_cache`).
 
 Nothing is read where an engine before this layout kept it: what can be

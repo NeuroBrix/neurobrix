@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.paths import branch_cache
+from neurobrix.core.paths import engine_home
 from neurobrix.core.state.engine_stores import BRANCHES
 
 try:
@@ -44,11 +44,13 @@ QUANT_CACHE_BRANCHES = BRANCHES
 
 
 def quant_cache_root(branch: str) -> Path:
-    """The NBXQ1 cache root of `branch`: `.cache/<branch>/quant` under the engine home (`paths.branch_cache`), one
-    directory a fingerprint, each holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files."""
+    """The NBXQ1 cache root of `branch`: `engine_home() / cache / quant / <branch>`, one directory a fingerprint, each
+    holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files. Not a work file of `.cache/`: for a
+    model imported with --drop-original-weights these files are its only weights, so they stay with the extracted
+    models."""
     if branch not in QUANT_CACHE_BRANCHES:
         raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
-    return branch_cache(branch) / "quant"
+    return engine_home() / "cache" / "quant" / branch
 
 
 def quant_cache_lock_name(branch: str) -> str:
