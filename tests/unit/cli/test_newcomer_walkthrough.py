@@ -98,7 +98,8 @@ def test_not_found_names_the_directory_it_searched(monkeypatch, tmp_path):
     searches root's cache and reports that a machine full of models has none."""
     from neurobrix.cli import utils
 
-    monkeypatch.setattr(utils, "CACHE_DIR", tmp_path / "empty-cache")
+    (tmp_path / "empty-cache").mkdir()
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(tmp_path / "empty-cache"))       # as a user configures it
 
     with pytest.raises(FileNotFoundError) as excinfo:
         utils.find_model("Swin2SR-Classical-x4")
@@ -115,7 +116,7 @@ def test_not_found_still_lists_installed_models_when_there_are_some(monkeypatch,
     cache = tmp_path / "cache"
     (cache / "SomeModel").mkdir(parents=True)
     (cache / "SomeModel" / "manifest.json").write_text("{}")
-    monkeypatch.setattr(utils, "CACHE_DIR", cache)
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(cache))
 
     with pytest.raises(FileNotFoundError) as excinfo:
         utils.find_model("Missing")

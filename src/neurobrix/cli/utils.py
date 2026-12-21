@@ -29,13 +29,13 @@ from neurobrix.core.paths import store_dir as _store_dir
 
 
 def get_store_dir(*, create: bool = True) -> Path:
-    override = globals().get("STORE_DIR")
-    return override if override is not None else _store_dir(create=create)
+    """The store, asked of the one door (`core.paths`) at each call: never a value frozen at import or by a test."""
+    return _store_dir(create=create)
 
 
 def get_cache_dir(*, create: bool = True) -> Path:
-    override = globals().get("CACHE_DIR")
-    return override if override is not None else _cache_dir(create=create)
+    """The cache, asked of the one door (`core.paths`) at each call: never a value frozen at import or by a test."""
+    return _cache_dir(create=create)
 
 
 def __getattr__(name: str):
