@@ -221,6 +221,40 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
             kwargs[key] = val
 
 
+def _empty_answer(text, tokens) -> Optional[str]:
+    """Why an answer of a text family is refused, or None when it holds visible text. An answer whose decoded text is
+    absent or only whitespace is a failed run, never a success printed as nothing: the cold run, the warm daemon's
+    answer and each `--turns` turn refuse it alike, naming the tokens generated (0: the model ended its answer at
+    once; more: every one was a special or a blank token)."""
+    if text is not None and text.strip():
+        return None
+    if text is None:
+        return "the run produced no text output"
+    return (f"the run produced no visible text: {tokens} token(s) generated, none of them text "
+            f"(the answer ended at once or held only special or blank tokens)")
+
+
+def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
+    """A cold run's text answer: printed, or written to --output; its exit code. An answer with no visible text is
+    refused (`_empty_answer`): nothing printed, nothing written, exit 1."""
+    from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count, resolve_output_path
+    text = extract_text(outputs, executor)
+    tokens = extract_token_count(outputs)
+    refused = _empty_answer(text, tokens)
+    if refused:
+        log.error(f"Error: {refused} (outputs: {list(outputs.keys())}); nothing written")
+        return 1
+    if tokens:
+        log.debug(f"[Output] Generated {tokens} tokens")
+    if args.output:
+        output_path = resolve_output_path(args.output, args.model, family, mode)
+        save_output(outputs, output_path, family, executor, pkg, mode=mode)
+        print(f"SAVED: {output_path}")
+    else:
+        print(text)
+    return 0
+
+
 def _try_warm_path(args) -> bool:
     """Attempt warm-path execution via running daemon. Returns True if handled."""
     from neurobrix.serving.client import DaemonClient
@@ -298,10 +332,13 @@ def _try_warm_path(args) -> bool:
         tokens = result.get("tokens", 0)
         if tokens:
             log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
-        if text:
-            print(text)
-        elif result.get("output_path"):
-            print(f"SAVED: {result['output_path']}")
+        # a text family's answer rides in the reply, never a saved file: the client sends no output path for it and
+        # the daemon saves none (serving/server.py `_call_engine`)
+        refused = _empty_answer(text, tokens)
+        if refused:
+            log.error(f"Error: {refused}; nothing written")
+            sys.exit(1)
+        print(text)
     else:
         saved_path = result.get("output_path")
         if saved_path:
@@ -339,7 +376,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     if getattr(args, "profile_kernels", None) is not None:
         refuse_profile_kernels_for_pytorch(executor.mode, args)
     from neurobrix.serving.session import ConversationSession, compaction_policy, play_turn, session_ceiling
-    from neurobrix.core.runtime.output_dispatch import extract_text
+    from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
     from neurobrix.core.runtime import run_timings
     from neurobrix.core.runtime.prompt_length import declared_context_keeps
@@ -366,8 +403,9 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
         drain()
         run_timings.end_request()
         text = extract_text(outputs, executor)
-        if text is None:
-            raise RuntimeError(f"ZERO FALLBACK: the turn produced no text output ({list(outputs.keys())})")
+        refused = _empty_answer(text, extract_token_count(outputs))
+        if refused:
+            raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
         return {"text": text}
 
     for i, message in enumerate(turns, 1):
@@ -1513,21 +1551,7 @@ def cmd_run(args):
 
     # Text-output families: print to stdout; only write file if --output given.
     if fmt == "txt":
-        from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
-        text = extract_text(outputs, executor)
-        if text is None:
-            log.error(f"Error: the run produced no text output (outputs: {list(outputs.keys())})")
-            sys.exit(1)
-        tokens = extract_token_count(outputs)
-        if tokens:
-            log.debug(f"[Output] Generated {tokens} tokens")
-        if args.output:
-            output_path = resolve_output_path(args.output, args.model, family, mode)
-            save_output(outputs, output_path, family, executor, pkg, mode=mode)
-            print(f"SAVED: {output_path}")
-        else:
-            print(text)
-        sys.exit(0)
+        sys.exit(finish_text(args, outputs, executor, pkg, family, mode, save_output))
 
     # Binary-output families (image, video, audio-wav, multimodal-image)
     output_path = resolve_output_path(args.output, args.model, family, mode)

@@ -299,7 +299,9 @@ def resolve(cache_path: Optional[str], component_name: str,
         and uid not in record.max_abs
         and _cal.has_floating_output(op.get("output_tensor_ids") or [], tensors)
     )
-    _log.debug(f"[DtypeEngine] {component_name}: precision contract from calibration "
+    # info, as the line of a run that measures one: which record a run applied is never a debug detail (Granite
+    # 3.1, 2026-12-21: the second run answered nothing and only -vv showed it ran under a record)
+    _log.info(f"[DtypeEngine] {component_name}: precision contract from calibration "
                f"{record.graph_signature} ({record.passes} pass(es), reference "
                f"{record.reference}): {len(pinned_set)} op(s) islanded fp32 above "
                f"{bound:.6g}, {len(narrow)} narrowable, {unrecorded} compute op(s) "
