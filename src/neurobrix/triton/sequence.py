@@ -9,7 +9,7 @@ Zero torch dependency in the hot loop.
 
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from .fusion_store import apply_sequence_fusion_passes, fuse_swiglu_ops as _store_fuse_swiglu_ops
 
@@ -2276,7 +2276,8 @@ class TritonSequence(SequenceSteps):
                 inputs, self._input_ids, self.dag.get("tensors", {}))
 
     def run(self, skip_kills: bool = False,
-            pre_op_callback: Optional[Callable[[int, 'CompiledOp'], None]] = None):
+            pre_op_callback: Optional[Callable[[int, 'CompiledOp'], None]] = None,
+            decode_step: Union[bool, int] = False):
         """Execute all ops. Zero overhead hot loop.
 
         Args:
@@ -2291,6 +2292,9 @@ class TritonSequence(SequenceSteps):
                 None → no overhead. Honored only by the multi-device
                 path; single-device skips (zero3 is always multi-device-
                 classified because CPU weights differ from the exec GPU).
+            decode_step: the run is one decode step of an autoregressive flow (True, or n for a verify step of n
+                rows; the executor's flag, set by the flow's session): the precision census counts it as one
+                (`RangeCensus.pass_done`), as the PyTorch twin's compiled sequence does.
         """
         # C2: drop the ensure_launch_device fast-path cache at run
         # entry so the line below performs the FULL runtime + Triton
@@ -2381,12 +2385,12 @@ class TritonSequence(SequenceSteps):
                 from neurobrix.kernels import census as _key_census
                 if _key_census.recording():
                     _key_census.set_op(None)
-            # Precision calibration: one pass of this component is complete
-            # (the Triton engine's census - the ATen loop counts its own).
+            # Precision calibration: one pass of this component is complete, a decode step or not (the Triton
+            # engine's census - the ATen loop counts its own); the executor ends the run (`calibration.end_of_run`).
             from neurobrix.core.dtype import calibration as _cal_pass
             _census_pass = _cal_pass.active_census(self.dag.get("component_name"))
             if _census_pass is not None:
-                _census_pass.pass_done()
+                _census_pass.pass_done(decode=decode_step)
         finally:
             pop_compute_context(_prev_ctx)
             if _live_diag:

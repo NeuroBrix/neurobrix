@@ -106,7 +106,7 @@ def _attach_routing_record(component_name: str, executor: Any, store: Any, layer
     _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
     if _model and _rr.load(_model, component_name) is None:
         _n_exp = max(len(ids[0]) for ids in layers.values())
-        store.trace = _rr.ExpertTrace(_model, component_name, top_k, _n_exp)
+        store.trace = _rr.ExpertTrace(_model, component_name, "pytorch", top_k, _n_exp)
 
 
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,

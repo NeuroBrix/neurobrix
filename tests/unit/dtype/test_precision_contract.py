@@ -350,8 +350,9 @@ def test_calibrate_runs_the_census_on_the_engine_asked_for(monkeypatch, tmp_path
                                  output=str(tmp_path / "out.png"), mode=None, time_arms=0)
     assert C.cmd_calibrate(args) == 0
     assert seen["triton"] is True
-    rec = cal.CalibrationRecord.load(tmp_path / "M" / "model.json")
+    rec = cal.CalibrationRecord.load(tmp_path / "M" / "triton" / "model.json")     # the Triton branch's part
     assert rec.reference == "conservative:triton"
+    assert not (tmp_path / "M" / "pytorch").exists()
 
 
 def test_the_contract_can_be_set_after_the_engine_exists():

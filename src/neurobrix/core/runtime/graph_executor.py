@@ -245,7 +245,8 @@ class GraphExecutor:
     decoded_constants: Optional[Dict[str, Any]] = None
     #: The run in flight is one decode step (True or 1 for one token, n for a speculative verify step of n rows),
     #: or one prefill run, of an autoregressive flow (set by the flow around the run): the compiled sequence replays
-    #: it as its phase's device sequence graph where it can (the PyTorch branch's `sequence_graph.SequenceGraph`).
+    #: it as its phase's device sequence graph where it can (the PyTorch branch's `sequence_graph.SequenceGraph`), and
+    #: the precision census of either branch counts a decode step as one (`calibration.end_of_run`).
     #: False: any other run.
     decode_step = prefill_step = False
 

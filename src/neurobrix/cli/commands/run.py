@@ -852,7 +852,7 @@ def arm_replan(executor, execution_mode, container, hw_profile, input_config, ca
             return None
         from neurobrix.core.memory import observed_demand as _od
         from neurobrix.core.runtime.precision_contract import registry_model_name as _rmn
-        engine = "triton" if execution_mode == "triton" else "compiled"
+        engine = _branch_door.engine_of(execution_mode)     # the entry the branch's Prism reads (`engine_of(mode)`)
         return _od.record_persisted(_rmn(cache_path), engine, hw_profile.devices[0].architecture,
                                     comp_name, activation_mb)
 

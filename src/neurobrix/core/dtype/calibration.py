@@ -19,7 +19,9 @@ Three pieces:
     the stimulus it was measured on, the number of passes, and the graph
     signature (execution order + op types) so a rebuilt artifact never
     reads a stale record. Home: the engine store
-    ``~/.neurobrix/calibration/<model>/<component>.json``. Where the record
+    ``~/.neurobrix/calibration/<model>/<branch>/<component>.json``, the part
+    of the branch that measured it (RED_LINES A.3: the other branch never
+    reads it; `core/state/engine_stores`). Where the record
     travels with a distributed artifact (a container field under R18, or a
     hub side channel) is the owner's format decision, tracked in DETTE
     D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT - no container field is read here.
@@ -575,7 +577,7 @@ def end_measurement(before: Dict[str, int], engine: str) -> None:
 
 
 def write_measured(container: Optional[str], component_name: str, census: RangeCensus, engine: str) -> None:
-    """A model run's measured record of `component_name`, written to the engine store by the builder
+    """A model run's measured record of `component_name`, written to the `engine` branch's part of the engine store by the builder
     `neurobrix calibrate` uses (`record_of`), its request's fields as the stimulus; the next load reads it.
     A census that observed no op is a gap of the census: said by name, nothing written, the next run
     measures again. A store that cannot be written is said by name and the run goes on."""
@@ -589,7 +591,7 @@ def write_measured(container: Optional[str], component_name: str, census: RangeC
                      f"run ({record.passes} pass(es), no op observed) - no precision record written; the next run "
                      f"measures it again")
         return
-    path = store_path(model_name, component_name)
+    path = store_path(model_name, component_name, branch_door.side_of(engine))
     try:
         record.save(path)
     except OSError as exc:
@@ -643,7 +645,8 @@ def record_of(model_name: str, component: str, census: "RangeCensus", *, stimulu
     from neurobrix.core.config.loader import get_precision_calibration_policy
     reference = str(get_precision_calibration_policy()["reference"]) + ("" if engine == "compiled" else f":{engine}")
     return CalibrationRecord.build(model_name, component, census.dag, census.finalize(),
-                                   stimulus=stimulus, passes=census.passes, reference=reference,
+                                   stimulus=stimulus, passes=census.passes, decode_steps=census.decode_steps,
+                                   reference=reference,
                                    non_finite=census.non_finite_ops(), graph_signature=census.signature)
 
 
@@ -659,6 +662,7 @@ class CalibrationRecord:
     max_abs: Dict[str, float]
     stimulus: Dict[str, Any] = field(default_factory=dict)
     passes: int = 0
+    decode_steps: int = 0       # the passes that were one decode step of an autoregressive flow (`RangeCensus.pass_done`)
     reference: str = "conservative"
     engine_version: str = ""
     created_at: str = ""
@@ -669,7 +673,7 @@ class CalibrationRecord:
     @classmethod
     def build(cls, model_name: str, component: str, dag: Dict[str, Any],
               max_abs: Dict[str, float], *, stimulus: Dict[str, Any], passes: int,
-              reference: str, non_finite: Optional[list] = None,
+              reference: str, decode_steps: int = 0, non_finite: Optional[list] = None,
               graph_signature: Optional[str] = None) -> "CalibrationRecord":
         try:
             from neurobrix import __version__ as engine_version
@@ -678,8 +682,8 @@ class CalibrationRecord:
         return cls(model_name=model_name, component=component,
                    graph_signature=graph_signature or globals()["graph_signature"](dag),
                    max_abs=dict(max_abs),
-                   stimulus=dict(stimulus), passes=int(passes), reference=reference,
-                   engine_version=str(engine_version),
+                   stimulus=dict(stimulus), passes=int(passes), decode_steps=int(decode_steps),
+                   reference=reference, engine_version=str(engine_version),
                    created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    non_finite=sorted(non_finite or []))
 
@@ -694,7 +698,7 @@ class CalibrationRecord:
     def to_dict(self) -> Dict[str, Any]:
         return {"format": FORMAT, "model_name": self.model_name, "component": self.component,
                 "graph_signature": self.graph_signature, "stimulus": self.stimulus,
-                "passes": self.passes, "reference": self.reference,
+                "passes": self.passes, "decode_steps": self.decode_steps, "reference": self.reference,
                 "engine_version": self.engine_version, "created_at": self.created_at,
                 "non_finite": list(self.non_finite), "timing": dict(self.timing),
                 "prefer": dict(self.prefer), "max_abs": self.max_abs}
@@ -707,7 +711,7 @@ class CalibrationRecord:
                    graph_signature=d["graph_signature"],
                    max_abs={k: float(v) for k, v in (d.get("max_abs") or {}).items()},
                    stimulus=dict(d.get("stimulus") or {}), passes=int(d.get("passes") or 0),
-                   reference=str(d.get("reference") or ""),
+                   decode_steps=int(d.get("decode_steps") or 0), reference=str(d.get("reference") or ""),
                    engine_version=str(d.get("engine_version") or ""),
                    created_at=str(d.get("created_at") or ""),
                    non_finite=list(d.get("non_finite") or []),
@@ -733,8 +737,16 @@ class CalibrationRecord:
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def store_path(model_name: str, component: str) -> Path:
-    return STORE_ROOT / model_name / f"{component}.json"
+def store_dir(model_name: str, branch: Optional[str] = None) -> Path:
+    """`model_name`'s records measured by `branch` (None: the branch this process runs, `branch_door.side()`):
+    `STORE_ROOT/<model>/<branch>/`. A branch never opens the other's (RED_LINES A.3); a record written before the
+    store was keyed by branch (`STORE_ROOT/<model>/<component>.json`) is not read: the next run measures it again."""
+    from neurobrix.core.state.engine_stores import branch_key
+    return STORE_ROOT / model_name / branch_key(branch)
+
+
+def store_path(model_name: str, component: str, branch: Optional[str] = None) -> Path:
+    return store_dir(model_name, branch) / f"{component}.json"
 
 
 EMBED_KEY = "precision_calibration"     # the section of components/<name>/profile.json
@@ -767,8 +779,8 @@ def load_embedded_record(cache_path, component: str) -> Optional[CalibrationReco
 
 
 def load_record(model_name: Optional[str], component: str) -> Optional[CalibrationRecord]:
-    """The component's record from the engine store; None when there is
-    none. A record that EXISTS but cannot be read raises - a silent None
+    """The component's record from the engine store, the part of the branch this process runs (`store_dir`); None
+    when there is none. A record that EXISTS but cannot be read raises - a silent None
     would put the component on the conservative path without a word."""
     if not model_name:
         return None

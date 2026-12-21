@@ -22,6 +22,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict
 
+from neurobrix import branch_door
+
 
 @contextlib.contextmanager
 def _arm(flag: str):
@@ -109,8 +111,10 @@ def cmd_calibrate(args) -> int:
     policy = get_precision_calibration_policy()
 
     # The reference path, whatever record exists today (`_arm("0")` around the run below); the run's
-    # output is kept beside the records (R29: an inspectable artefact of the census).
-    out_dir = cal.STORE_ROOT / model_name
+    # output is kept beside the records, in the part of the branch the census runs on (R29: an inspectable
+    # artefact of the census; RED_LINES A.3: the other branch never reads it).
+    branch = branch_door.side_of(engine)
+    out_dir = cal.store_dir(model_name, branch)
     out_dir.mkdir(parents=True, exist_ok=True)
     if getattr(args, "output", None) is None:
         args.output = str(out_dir / "calibration_output")
@@ -142,7 +146,7 @@ def cmd_calibrate(args) -> int:
         if record is None:
             print(f"[calibrate] {component}: census never bound to a graph - skipped")
             continue
-        path = cal.store_path(model_name, component)
+        path = cal.store_path(model_name, component, branch)
         record.save(path)
         top = max(record.max_abs.values()) if record.max_abs else 0.0
         print(f"[calibrate] {component}: {len(record.max_abs)} op(s) over {record.passes} pass(es), "

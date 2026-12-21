@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from neurobrix.core.paths import engine_home
+from neurobrix.core.state.engine_stores import BRANCHES
 
 try:
     import fcntl as _fcntl
@@ -37,8 +38,9 @@ def triton_quant_cache_limits() -> tuple[int, int]:
     return max(1, int(max_entries)), max(1, int(max_bytes))
 
 
-#: the branches that each keep their own NBXQ1 cache (`<branch>/runtime_quant._quant_cache_root`)
-QUANT_CACHE_BRANCHES = ("pytorch", "triton")
+#: the branches that each keep their own NBXQ1 cache (`<branch>/runtime_quant._quant_cache_root`): the engine's
+#: branches, as every branch-keyed store under the engine home names them (`engine_stores.BRANCHES`)
+QUANT_CACHE_BRANCHES = BRANCHES
 
 
 def quant_cache_root(branch: str) -> Path:

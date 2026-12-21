@@ -28,7 +28,10 @@ MODEL = "ModelM"
 
 @pytest.fixture(autouse=True)
 def _store(tmp_path, monkeypatch):
-    """The store under tmp, no session left behind, no env switch from the caller."""
+    """The store under tmp, no session left behind, no env switch from the caller; the process runs the PyTorch branch
+    (its records are read from that branch's part of the store, RED_LINES A.3; reset by tests/conftest.py)."""
+    from neurobrix import branch_door
+    branch_door._CHOSEN[0] = "pytorch"
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
     monkeypatch.setattr(cal, "_ACTIVE", None)
     monkeypatch.setattr(cal, "_EVERY", False, raising=False)
@@ -435,7 +438,7 @@ def test_the_census_stops_at_the_first_decode_step_that_adds_no_op_and_writes_th
     # decode step 1 observes op_sq (new): still measured; decode step 2 adds nothing: written there, measured no more
     assert seen == [(False, True), (True, False), (True, False), (True, False)]
     rec = cal.CalibrationRecord.load(cal.store_path(MODEL, "model"))
-    assert set(rec.max_abs) == set(_decode_dag()["ops"]) and rec.passes == 3
+    assert set(rec.max_abs) == set(_decode_dag()["ops"]) and rec.passes == 3 and rec.decode_steps == 2
     assert rec.stimulus == {"prompt": "a stimulus", "max_tokens": 8, "seed": 1}
     assert "2 decode step(s), settled" in engine_log()
     assert not cal.measuring()

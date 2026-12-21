@@ -55,16 +55,22 @@ def test_without_the_curve_the_plan_says_what_it_lacks(monkeypatch):
 
 
 def test_the_curve_is_read_from_the_engine_store_as_the_calibration_is(monkeypatch, tmp_path):
-    """No artifact section: the engine store's `<model>/<component>.routing_reuse.json` (the format the expert store
-    writes at the end of a decode, core/runtime/routing_reuse) - the store pinned to a directory this test writes."""
+    """No artifact section: the engine store's `<model>/<branch>/<component>.routing_reuse.json` of this branch (the
+    format the expert store writes at the end of a decode, core/runtime/routing_reuse) - the store pinned to a directory
+    this test writes; the other branch's record is never read (RED_LINES A.3)."""
     import json
     import neurobrix.core.dtype.calibration as calibration
     import neurobrix.core.runtime.precision_contract as pc
+    from neurobrix import branch_door
     monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path)
     monkeypatch.setattr(pc, "registry_model_name", lambda cache_path: "SomeMoE")
-    (tmp_path / "SomeMoE").mkdir()
-    (tmp_path / "SomeMoE" / "model.routing_reuse.json").write_text(json.dumps({"curve": {"8": 0.3, "64": 0.93}}))
+    branch_door._CHOSEN[0] = "pytorch"          # the PyTorch twin's process (reset by tests/conftest.py)
+    (tmp_path / "SomeMoE" / "triton").mkdir(parents=True)
+    (tmp_path / "SomeMoE" / "triton" / "model.routing_reuse.json").write_text(json.dumps({"curve": {"8": 0.5}}))
     art = tmp_path / "artifact"
     (art / "components" / "model").mkdir(parents=True)
+    assert ET.routing_reuse(art, "model") is None
+    (tmp_path / "SomeMoE" / "pytorch").mkdir()
+    (tmp_path / "SomeMoE" / "pytorch" / "model.routing_reuse.json").write_text(json.dumps({"curve": {"8": 0.3, "64": 0.93}}))
     assert ET.routing_reuse(art, "model") == [(8.0, 0.3), (64.0, 0.93)]
     assert ET.routing_reuse(art, "other") is None

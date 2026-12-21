@@ -4,7 +4,8 @@ saved where the reference census goes).
 
 What this test does if the code is wrong:
 1. with no engine flag the record is labelled as the PyTorch reference (no ":triton") while the run took Triton;
-2. with --compiled the record is not the reference's (a suffix), or with --triton-sequential not its own.
+2. with --compiled the record is not the reference's (a suffix), or with --triton-sequential not its own;
+3. the record saved outside the part of the store of the branch that ran (RED_LINES A.3).
 No device, no model: the run and the census are stand-ins; the label is read from the record calibrate builds.
 Run: python -m pytest tests/unit/cli/test_calibrate_records_the_engine_it_ran.py
 """
@@ -28,7 +29,7 @@ def _a_gpu_machine(monkeypatch):
 @pytest.fixture
 def census(tmp_path, monkeypatch):
     from neurobrix.core.dtype import calibration as cal
-    ran, built = [], []
+    ran, built, saved = [], [], []
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
     monkeypatch.setattr("neurobrix.serving.client.DaemonClient.is_running", staticmethod(lambda: False))
     monkeypatch.setattr(C, "_identity_of", lambda m: ("llm", "a-model"))
@@ -44,15 +45,16 @@ def census(tmp_path, monkeypatch):
         return 0
     C_log = __import__("logging").getLogger("t")
     monkeypatch.setattr("neurobrix.cli.commands.run.cmd_run", run)
-    one = SimpleNamespace(dag={}, passes=1, signature="s", finalize=lambda: {}, non_finite_ops=lambda: [])
+    one = SimpleNamespace(dag={}, passes=1, decode_steps=0, signature="s", finalize=lambda: {}, non_finite_ops=lambda: [])
     monkeypatch.setattr(cal, "begin_calibration", lambda: {(None, "lm"): one})
     monkeypatch.setattr(cal, "end_calibration", lambda: None)
 
     def build(*a, **k):
         built.append(k["reference"])
-        return SimpleNamespace(save=lambda p: None, max_abs={}, passes=1, non_finite=[])
+        return SimpleNamespace(save=lambda p: saved.append(p.relative_to(tmp_path)), max_abs={}, passes=1,
+                               non_finite=[])
     monkeypatch.setattr(cal.CalibrationRecord, "build", staticmethod(build))
-    return SimpleNamespace(ran=ran, built=built)
+    return SimpleNamespace(ran=ran, built=built, saved=saved)
 
 
 def _calibrate(*flags):
@@ -69,6 +71,8 @@ def test_the_record_names_the_engine_that_ran(census, flags, engine):
     assert _calibrate(*flags) == 0
     assert census.ran == [engine]                      # what the run took
     assert census.built == [reference if engine == "compiled" else f"{reference}:{engine}"]   # what the record says
+    branch = "pytorch" if engine == "compiled" else "triton"
+    assert [str(p) for p in census.saved] == [f"a-model/{branch}/lm.json"]   # the part of the branch that ran (A.3)
 
 
 def test_hardware_arch_key_reads_device_spec_brand_and_architecture(monkeypatch):
