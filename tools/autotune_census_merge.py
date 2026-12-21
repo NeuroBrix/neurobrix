@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import Path
 
-MACHINE_CACHE = _atelier.root("engine_home") / "replay_cache"
+MACHINE_CACHE = _atelier.root("engine_home") / ".cache" / "triton" / "replay_cache"
 CACHE_FILE = "autotune_configs_cuda-70.json"
 
 

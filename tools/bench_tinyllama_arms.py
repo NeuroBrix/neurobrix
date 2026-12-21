@@ -75,7 +75,7 @@ BASE_ENV = {"NBX_FORCE_RAND_SEED": "1234"}
 # in RESULTS.md that it did.
 _CACHE_DIRS = tuple(_p for _p in (_atelier.optional_root("triton_msl_cache"),
                _atelier.root("triton_cache") / "cache") if _p)
-_CACHE_GLOB = (_atelier.root("engine_home") / "replay_cache", "autotune_configs_*.json")
+_CACHE_GLOB = (_atelier.root("engine_home") / ".cache" / "triton" / "replay_cache", "autotune_configs_*.json")
 
 
 def clear_caches() -> list:

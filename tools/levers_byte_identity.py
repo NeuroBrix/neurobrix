@@ -64,7 +64,7 @@ def clear_caches() -> list:
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
             cleared.append(str(path))
-    replay = home / ".neurobrix" / "replay_cache"
+    replay = home / ".neurobrix" / ".cache" / "triton" / "replay_cache"
     if replay.is_dir():
         for f in replay.glob("autotune_configs_*.json"):
             f.unlink(missing_ok=True)

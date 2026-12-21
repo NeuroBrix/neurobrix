@@ -53,7 +53,7 @@ def test_a_path_inside_the_shared_cache_is_refused():
     shared = Path.home() / ".triton" / "cache" / "run42"
     problems = owned_cache_problems({
         "TRITON_CACHE_DIR": str(shared),
-        "NEUROBRIX_REPLAY_CACHE": str(Path.home() / ".neurobrix" / "replay_cache"),
+        "NEUROBRIX_REPLAY_CACHE": str(Path.home() / ".neurobrix" / ".cache" / "triton" / "replay_cache"),
     })
     assert len(problems) == 2, (
         f"expected both layers refused, got {problems}. There were three\n"

@@ -34,7 +34,7 @@ with the_workshop_configuration():
 def store(tmp_path, monkeypatch):
     """A fake replay cache and a campaign directory."""
     home = tmp_path / "home"
-    (home / ".neurobrix" / "replay_cache").mkdir(parents=True)
+    (home / ".neurobrix" / ".cache" / "triton" / "replay_cache").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
     # the engine's home is the workshop's role `engine_home` (tools/atelier.py), named here for the fake one
     monkeypatch.setenv("NBX_ATELIER_ENGINE_HOME", str(home / ".neurobrix"))
@@ -42,7 +42,7 @@ def store(tmp_path, monkeypatch):
     out = tmp_path / "campaign"
     out.mkdir()
     monkeypatch.setattr(sweep, "CENSUS_KEEP", out)
-    return home / ".neurobrix" / "replay_cache", out
+    return home / ".neurobrix" / ".cache" / "triton" / "replay_cache", out
 
 
 def _write(rc: Path, entries: dict) -> None:

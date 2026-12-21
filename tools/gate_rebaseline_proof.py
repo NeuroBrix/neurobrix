@@ -59,7 +59,7 @@ def _clear_caches() -> list[str]:
         if c.exists():
             shutil.rmtree(c, ignore_errors=True)
         cleared.append(str(c))
-    rc = _atelier.root("engine_home") / "replay_cache"
+    rc = _atelier.root("engine_home") / ".cache" / "triton" / "replay_cache"
     if rc.exists():
         for f in rc.glob(AUTOTUNE_GLOB):
             f.unlink(missing_ok=True)
