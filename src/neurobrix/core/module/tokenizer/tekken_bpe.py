@@ -58,7 +58,7 @@ import re
 
 # the regex and merge machinery tiktoken's reader already carries, read from it (one copy: the engine-slim scan, 2026-10-30)
 from neurobrix.core.module.tokenizer.json_bpe import translate_regex
-from neurobrix.core.module.tokenizer.tiktoken_bpe import PyTiktoken, _byte_pair_merge, _sanitize_surrogates
+from neurobrix.core.module.tokenizer.tiktoken_bpe import PyTiktoken, _sanitize_surrogates
 
 
 # ---------------------------------------------------------------------------
@@ -98,18 +98,9 @@ class PyTekken:
         self._pat = re.compile(translate_regex(pat_str, onig=False))
         self._cache: Dict[bytes, List[int]] = {}
 
-        # special id -> string, and string -> id
-        self._special_id_to_str: Dict[int, str] = {}
-        self._special_str_to_id: Dict[str, int] = {}
-        for rank, token_str in special_tokens:
-            self._special_id_to_str[rank] = token_str
-            self._special_str_to_id[token_str] = rank
+        # special id -> string (decode with keep_special)
+        self._special_id_to_str: Dict[int, str] = {rank: token_str for rank, token_str in special_tokens}
 
-        # Conventional Mistral control ids.
-        self._unk_id = self._special_str_to_id.get("<unk>", 0)
-        self._bos_id = self._special_str_to_id.get("<s>", 1)
-        self._eos_id = self._special_str_to_id.get("</s>", 2)
-        self._pad_id = self._special_str_to_id.get("<pad>", 11)
 
     # ----- construction -----------------------------------------------------
 
@@ -158,20 +149,15 @@ class PyTekken:
     # Byte-level BPE over `text`, before the +num_special offset: the same pieces and merges as PyTiktoken's
     _encode_ordinary = PyTiktoken._encode_ordinary
 
-    def encode(self, text: str, bos: bool = False, eos: bool = False) -> List[int]:
-        """Encode text to Tekken token ids.
+    def encode(self, text: str) -> List[int]:
+        """Encode text to Tekken token ids, with no special token.
 
-        Mirrors ``Tekkenizer.encode(s, bos, eos)``: plain byte-level BPE (no
-        special-string splitting), each regular id offset by ``+num_special``,
-        with optional BOS / EOS.
+        Mirrors ``Tekkenizer.encode(s, bos=False, eos=False)``: plain byte-level BPE (no special-string splitting),
+        each regular id offset by ``+num_special``. The BOS / EOS a model adds are the container's facts
+        (`TekkenTokenizer`, contract 2.3), never this table's conventional names.
         """
         text = _sanitize_surrogates(text)
-        tokens = [t + self._num_special for t in self._encode_ordinary(text)]
-        if bos:
-            tokens = [self._bos_id] + tokens
-        if eos:
-            tokens = tokens + [self._eos_id]
-        return tokens
+        return [t + self._num_special for t in self._encode_ordinary(text)]
 
     # ----- decoding ---------------------------------------------------------
 
@@ -221,20 +207,3 @@ class PyTekken:
     def vocab_size(self) -> int:
         """Total vocabulary size (``default_vocab_size`` = 131072)."""
         return self._vocab_size
-
-
-    @property
-    def bos_id(self) -> int:
-        return self._bos_id
-
-    @property
-    def eos_id(self) -> int:
-        return self._eos_id
-
-    @property
-    def pad_id(self) -> int:
-        return self._pad_id
-
-    @property
-    def unk_id(self) -> int:
-        return self._unk_id

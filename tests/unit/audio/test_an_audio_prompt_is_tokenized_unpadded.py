@@ -1,11 +1,12 @@
 """The audio flow tokenizes an LLM prompt as `encode(prompt, add_special_tokens=..., padding=False)` and builds its own
 tensor from the list of ids. The Tiktoken and Tekken wrappers answer that call with the same ids as a bare encode:
 unpadded (padding to the model's maximum length is what inflated VibeVoice's causal mask to 16 GiB), with the BOS
-id only when special tokens are asked for. What this test would catch: a wrapper that pads, or that stops accepting
+id only when special tokens are asked for and the container's `add_bos_token` says so. What this test would catch: a wrapper that pads, or that stops accepting
 the padding keyword."""
 import pytest
 
 from neurobrix.core.module.tokenizer.sp_tokenizer import TekkenTokenizer, TiktokenTokenizer
+from tests.unit.tokenizer_facts import facts
 
 
 class _Enc:
@@ -14,19 +15,19 @@ class _Enc:
 
 
 class _Tekken:
-    def encode(self, text, bos, eos):
-        return ([1] if bos else []) + [ord(c) % 89 for c in text]
+    def encode(self, text):
+        return [ord(c) % 89 for c in text]
 
 
 def _tiktoken():
     t = object.__new__(TiktokenTokenizer)
-    t._use_tiktoken, t._enc, t._bos_id = True, _Enc(), 7
+    t._enc, t._facts = _Enc(), facts(tokenizer_class="TiktokenTokenizer", bos_token_id=7, add_bos_token=True)
     return t
 
 
 def _tekken():
     t = object.__new__(TekkenTokenizer)
-    t._inner = _Tekken()
+    t._inner, t._facts = _Tekken(), facts(tokenizer_class="Tekken", bos_token_id=1, add_bos_token=True)
     return t
 
 

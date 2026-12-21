@@ -93,7 +93,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires a tokenizer module.")
 
         def tid(name: str) -> Optional[int]:
-            # The runtime tokenizer is a TokenizerWrapper around an HF tokenizer;
+            # The runtime tokenizer is an HFTokenizer over the embedded tokenizer.json;
             # these speech-control tokens are single added-tokens in the Qwen2
             # vocab, so encoding the bare token string yields its single id.
             # Try direct id-lookup methods (wrapper or inner tokenizer) first,

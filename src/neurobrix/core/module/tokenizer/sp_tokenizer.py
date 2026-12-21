@@ -2,31 +2,91 @@
 """
 Native Tokenizers - ZERO HUGGINGFACE TRANSFORMERS.
 
-Direct SentencePiece and BPE integration for T5/CLIP tokenization.
-Loads spiece.model or merges.txt+vocab.json from .nbx container.
-
-ZERO HARDCODE: Tokenizer type is detected from available files.
-
-Classes:
-- SPTokenizer: SentencePiece tokenizer (T5/FLAN)
-- BPETokenizer: Byte-Pair Encoding tokenizer (CLIP)
-- HFTokenizer: HuggingFace fast tokenizer wrapper
+Pure-Python runners for the five tokenizer classes of the container contract (section 2.3): SentencePiece,
+HFTokenizer (tokenizer.json), BPETokenizer (CLIP merges + vocab), TiktokenTokenizer, Tekken. Every runner takes the
+module's `tokenizer_config.json` facts read by the container contract (`contract.tokenizer_facts`) and frames its
+ids through one rule (`frame_ids`); none keeps a default of its own (red line 23).
 
 Functions:
-- load_tokenizer_from_path: Load tokenizer with automatic type detection
-- load_tokenizer_from_nbx: Load tokenizer from NBX container
+- load_tokenizer_from_path: the runner a module's declared `tokenizer_class` names
+- frame_ids: special tokens, truncation and padding as the container declares them
 """
 
-from typing import List, Optional, Dict, Any, TYPE_CHECKING
-from io import BytesIO
+from typing import List, Optional, Dict, Any
 from pathlib import Path
-import tempfile
 import json
-import os
 import re
 
-if TYPE_CHECKING:
-    from nbx import NBXContainer
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.tokenizer.contract import (
+    TokenizerFacts, read_tokenizer_config, tokenizer_facts,
+)
+
+
+def _single_id(facts: TokenizerFacts, field: str) -> int:
+    """The one id of a special token the framing adds (`bos_token_id`, `eos_token_id`): a list of stop ids is not
+    an id to append, so it is refused by name, never cut to its first element."""
+    value = facts.require(field)
+    if isinstance(value, list):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {facts.where} '{field}' = {value!r} is a list of stop "
+                              f"ids; the framing appends ONE id. The container must say which.")
+    return value
+
+
+def _check_ids_against_vocab(facts: TokenizerFacts, lookup) -> None:
+    """Each special token the container names with its id must be that id in the vocabulary (`lookup`: token string
+    to id, None when absent): a container whose string and id disagree is refused, never reconciled."""
+    for name in ("bos", "eos", "pad", "unk"):
+        token, tid = getattr(facts, f"{name}_token"), getattr(facts, f"{name}_token_id")
+        if token is None or tid is None or isinstance(tid, list):
+            continue
+        found = lookup(token)
+        if found != tid:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {facts.where} '{name}_token' {token!r} is id "
+                                  f"{found} in the vocabulary, but '{name}_token_id' says {tid}.")
+
+
+def _table_id(info: Any) -> Optional[int]:
+    """The id of one entry of a special-token table (special_tokens.json: an id, or an object with its `id`)."""
+    return info.get("id") if isinstance(info, dict) else info
+
+
+def _special_ids(facts: TokenizerFacts, *fields: str) -> set:
+    """The ids the container declares for these special-token fields (a list of stop ids counted whole, nulls
+    left out): what a decode that skips special tokens drops."""
+    out = set()
+    for field in fields:
+        value = getattr(facts, field)
+        if isinstance(value, list):
+            out.update(value)
+        elif value is not None:
+            out.add(value)
+    return out
+
+
+def frame_ids(content: List[int], facts: TokenizerFacts, max_length: int, padding: bool,
+              add_special_tokens: bool) -> dict:
+    """The input ids and attention mask of a text's content ids, as the creator's tokenizer frames them: the BOS and
+    EOS its `add_bos_token` / `add_eos_token` declare, the content truncated on its `truncation_side` so the special
+    tokens stay, then (when `padding`) padded to `max_length` with its pad id on its `padding_side`. Every tokenizer
+    class frames through here: one rule, read from the container's facts (contract 2.3)."""
+    head = [_single_id(facts, "bos_token_id")] if add_special_tokens and facts.add_bos_token else []
+    tail = [_single_id(facts, "eos_token_id")] if add_special_tokens and facts.add_eos_token else []
+    room = max_length - len(head) - len(tail)
+    if room < 0:
+        raise ContractRefusal(f"{facts.where}: max_length {max_length} leaves no room for the special tokens "
+                              f"the creator adds ({len(head) + len(tail)}).")
+    if len(content) > room:
+        content = content[:room] if facts.truncation_side == "right" else content[len(content) - room:]
+    ids = head + list(content) + tail
+    mask = [1] * len(ids)
+    if padding and len(ids) < max_length:
+        pad = [facts.require("pad_token_id")] * (max_length - len(ids))
+        if facts.padding_side == "left":
+            ids, mask = pad + ids, [0] * len(pad) + mask
+        else:
+            ids, mask = ids + pad, mask + [0] * len(pad)
+    return {"input_ids": ids, "attention_mask": mask}
 
 
 class SPTokenizer:
@@ -39,42 +99,26 @@ class SPTokenizer:
     ZERO HARDCODE: Special token IDs come from config, not hardcoded.
     """
 
-    def __init__(self, spiece_model_bytes: bytes, config: Optional[dict] = None):
+    def __init__(self, spiece_model_bytes: bytes, facts: TokenizerFacts):
         """
-        Initialize tokenizer from spiece.model bytes.
+        Initialize tokenizer from spiece.model bytes and the container's tokenizer facts (contract 2.3).
 
         Args:
             spiece_model_bytes: Raw bytes of spiece.model file
-            config: Config dict with pad_token_id, eos_token_id, unk_token_id, max_length
-
-        Raises:
-            RuntimeError: If required config values are missing
+            facts: the tokenizer_config.json facts, read by the container contract
         """
         # R34 (Zero Outsider): pure-Python SentencePiece - no `sentencepiece` lib.
         # PySentencePiece parses the .model protobuf directly from bytes (Unigram
         # Viterbi + BPE), byte-exact vs sentencepiece on natural text.
         from .sp_proto import PySentencePiece
         self._sp = PySentencePiece.from_bytes(spiece_model_bytes)
-
-        self._config = config or {}
+        self._facts = facts
         self._vocab_size = self._sp.get_piece_size()
-
-        # EMBEDDED VARIABLE: Special token IDs from config
-        # Use SentencePiece defaults if not in config (SP standard: pad=0, eos=1, unk=2)
-        self._pad_id = self._config.get("pad_token_id", self._sp.pad_id() if hasattr(self._sp, 'pad_id') else 0)
-        self._eos_id = self._config.get("eos_token_id", self._sp.eos_id() if hasattr(self._sp, 'eos_id') else 1)
-        self._unk_id = self._config.get("unk_token_id", self._sp.unk_id() if hasattr(self._sp, 'unk_id') else 2)
-        self._bos_id = self._config.get("bos_token_id", self._sp.bos_id())  # the model file's own trainer spec
-        self._max_length = self._config.get("model_max_length", 512)
-
-        # DATA-DRIVEN: add_bos_token and add_eos_token from config
-        # These control whether BOS/EOS are added during encoding
-        self._add_bos_token = self._config.get("add_bos_token", False)
-        self._add_eos_token = self._config.get("add_eos_token", True)  # Legacy default
-
-        # DATA-DRIVEN: padding_side from config
-        # "left" = padding tokens at start (Gemma/Sana), "right" = padding at end (legacy)
-        self._padding_side = self._config.get("padding_side", "right")
+        self._pad_id = facts.pad_token_id
+        self._eos_id = facts.eos_token_id
+        self._unk_id = facts.unk_token_id
+        self._bos_id = facts.bos_token_id
+        self._max_length = facts.model_max_length
 
     @property
     def vocab_size(self) -> int:
@@ -161,53 +205,8 @@ class SPTokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """
-        Encode text to token IDs.
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length (uses config default if None)
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add BOS/EOS tokens (respects config flags)
-
-        Returns:
-            List of token IDs
-        """
-        # Use config max_length if not specified
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Encode with SentencePiece
-        ids = self._sp.encode(text)
-
-        # DATA-DRIVEN: Add BOS if config says add_bos_token=true
-        if add_special_tokens and self._add_bos_token:
-            ids = [self._bos_id] + ids
-
-        # DATA-DRIVEN: Add EOS if config says add_eos_token=true
-        if add_special_tokens and self._add_eos_token:
-            ids = ids + [self._eos_id]
-
-        # Truncate if too long
-        if len(ids) > max_length:
-            ids = ids[:max_length]
-            # Ensure last special token preserved if truncated
-            if add_special_tokens and self._add_eos_token:
-                ids[-1] = self._eos_id
-
-        # Pad if requested - respect padding_side from config
-        if padding and len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            if self._padding_side == "left":
-                # LEFT padding: [PAD, PAD, ..., BOS, tokens]
-                ids = [self._pad_id] * pad_len + ids
-            else:
-                # RIGHT padding: [BOS, tokens, ..., PAD, PAD]
-                ids = ids + [self._pad_id] * pad_len
-
-        return ids
+        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
         self,
@@ -216,64 +215,10 @@ class SPTokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> dict:
-        """
-        Encode text to token IDs with attention mask.
-
-        Same as encode() but returns dict with both input_ids and attention_mask.
-        Matches HuggingFace tokenizer output format.
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length (uses config default if None)
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add BOS/EOS tokens (respects config flags)
-
-        Returns:
-            Dict with 'input_ids' and 'attention_mask' (both List[int])
-        """
-        # Use config max_length if not specified
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Encode with SentencePiece
-        ids = self._sp.encode(text)
-
-        # DATA-DRIVEN: Add BOS if config says add_bos_token=true
-        if add_special_tokens and self._add_bos_token:
-            ids = [self._bos_id] + ids
-
-        # DATA-DRIVEN: Add EOS if config says add_eos_token=true
-        if add_special_tokens and self._add_eos_token:
-            ids = ids + [self._eos_id]
-
-        # Truncate if too long
-        if len(ids) > max_length:
-            ids = ids[:max_length]
-            if add_special_tokens and self._add_eos_token:
-                ids[-1] = self._eos_id
-
-        # Create attention mask BEFORE padding (1 for real tokens)
-        actual_len = len(ids)
-        attention_mask = [1] * actual_len
-
-        # Pad if requested - respect padding_side from config
-        if padding and len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            if self._padding_side == "left":
-                # LEFT padding: [0, 0, ..., 1, 1, 1] for mask
-                ids = [self._pad_id] * pad_len + ids
-                attention_mask = [0] * pad_len + attention_mask
-            else:
-                # RIGHT padding: [1, 1, 1, ..., 0, 0] for mask
-                ids = ids + [self._pad_id] * pad_len
-                attention_mask = attention_mask + [0] * pad_len
-
-        return {
-            "input_ids": ids,
-            "attention_mask": attention_mask,
-        }
+        """Token ids of `text` and their attention mask, framed by the container's facts (`frame_ids`): the BOS and
+        EOS the creator adds, truncation on its side, padding on its side."""
+        return frame_ids(self._sp.encode(text), self._facts,
+                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
 
     def token_bytes(self, i: int) -> Optional[bytes]:
         """Token `i`'s bytes inside a text (constrained decoding's vocabulary); None for a special one."""
@@ -291,8 +236,8 @@ class SPTokenizer:
             Decoded text string
         """
         if skip_special_tokens:
-            # Remove PAD and EOS tokens
-            ids = [i for i in ids if i not in (self._pad_id, self._eos_id)]
+            special = _special_ids(self._facts, "pad_token_id", "eos_token_id")
+            ids = [i for i in ids if i not in special]
 
         return self._sp.decode(ids)
 
@@ -311,7 +256,7 @@ class BPETokenizer:
         self,
         vocab: Dict[str, int],
         merges: List[str],
-        config: Optional[dict] = None,
+        facts: TokenizerFacts,
     ):
         """
         Initialize BPE tokenizer.
@@ -319,14 +264,11 @@ class BPETokenizer:
         Args:
             vocab: Token to ID mapping (from vocab.json)
             merges: List of BPE merge rules (from merges.txt)
-            config: Config dict with special token IDs and settings
-
-        Raises:
-            RuntimeError: If required config values are missing
+            facts: the tokenizer_config.json facts, read by the container contract
         """
         self._vocab = vocab
         self._id_to_token = {v: k for k, v in vocab.items()}
-        self._config = config or {}
+        self._facts = facts
         self._vocab_size = len(vocab)
 
         # Build BPE merge ranking
@@ -336,24 +278,13 @@ class BPETokenizer:
             if len(parts) == 2:
                 self._bpe_ranks[tuple(parts)] = i
 
-        # Get special token strings from config
-        self._bos_token = self._config.get("bos_token", "<|startoftext|>")
-        self._eos_token = self._config.get("eos_token", "<|endoftext|>")
-        self._pad_token = self._config.get("pad_token", self._eos_token)
-        self._unk_token = self._config.get("unk_token", self._eos_token)
-
-        # ZERO HARDCODE: Get token IDs from VOCAB (not config's *_id fields which may be wrong)
-        # Config *_id fields are sometimes internal references, not actual vocab IDs
-        self._bos_id = self._vocab.get(self._bos_token)
-        self._eos_id = self._vocab.get(self._eos_token, 49407)
-        self._pad_id = self._vocab.get(self._pad_token, self._eos_id)
-        self._unk_id = self._vocab.get(self._unk_token, self._eos_id)
-
-        self._max_length = self._config.get("model_max_length", 77)
-
-        # Text processing settings
-        self._do_lower_case = self._config.get("do_lower_case", True)
-        self._add_prefix_space = self._config.get("add_prefix_space", False)
+        _check_ids_against_vocab(facts, vocab.get)
+        self._bos_id = facts.bos_token_id
+        self._eos_id = facts.eos_token_id
+        self._pad_id = facts.pad_token_id
+        self._unk_id = facts.unk_token_id
+        self._max_length = facts.model_max_length
+        self._do_lower_case = facts.require("do_lower_case")
 
         # Build byte encoder for handling bytes
         self._byte_encoder = self._bytes_to_unicode()
@@ -511,12 +442,29 @@ class BPETokenizer:
         """
         # CLIP regex pattern: split on punctuation and contractions
         # Matches: contractions ('s, 't, etc), letters, numbers, or non-space non-alphanumeric
-        import re
         # Simple pattern: split around punctuation, keeping punctuation as separate tokens
         pattern = r"(['\-\.,!?:;\(\)\[\]\{\}\"'`])"
         parts = re.split(pattern, word)
         # Filter out empty strings
         return [p for p in parts if p]
+
+    def _content_ids(self, text: str) -> List[int]:
+        """The ids of `text` with no special token (CLIP-style BPE: whitespace words, punctuation splits, `</w>`)."""
+        if self._do_lower_case:
+            text = text.lower()
+        tokens: List[int] = []
+        for word in text.strip().split():
+            for subword in self._tokenize_word(word):
+                subword_with_suffix = subword + "</w>"
+                if subword_with_suffix in self._vocab:
+                    tokens.append(self._vocab[subword_with_suffix])
+                    continue
+                for bpe_token in self._bpe(subword_with_suffix).split(" "):
+                    if bpe_token in self._vocab:
+                        tokens.append(self._vocab[bpe_token])
+                    else:
+                        tokens.append(self._facts.require("unk_token_id"))
+        return tokens
 
     def encode(
         self,
@@ -525,73 +473,8 @@ class BPETokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """
-        Encode text to token IDs (CLIP-style BPE).
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length (uses config default if None)
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add BOS/EOS tokens
-
-        Returns:
-            List of token IDs
-        """
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Preprocess text
-        if self._do_lower_case:
-            text = text.lower()
-
-        tokens = []
-
-        # Handle BOS token
-        if add_special_tokens and self._bos_id is not None:
-            tokens.append(self._bos_id)
-
-        # CLIP tokenization: split on whitespace, then on punctuation
-        for word in text.strip().split():
-            # Split word on punctuation boundaries (CLIP-style)
-            subwords = self._tokenize_word(word)
-
-            for i, subword in enumerate(subwords):
-                # Last subword in the word gets </w> suffix
-                is_last = (i == len(subwords) - 1)
-                subword_with_suffix = subword + "</w>" if is_last else subword + "</w>"
-
-                # Check if whole subword is in vocabulary
-                if subword_with_suffix in self._vocab:
-                    tokens.append(self._vocab[subword_with_suffix])
-                else:
-                    # Apply BPE to break down unknown subword
-                    bpe_result = self._bpe(subword_with_suffix)
-                    for bpe_token in bpe_result.split(" "):
-                        if bpe_token in self._vocab:
-                            tokens.append(self._vocab[bpe_token])
-                        else:
-                            # Unknown subword - use unk token
-                            tokens.append(self._unk_id)
-
-        # Add EOS token
-        if add_special_tokens:
-            tokens.append(self._eos_id)
-
-        # Truncate if too long
-        if len(tokens) > max_length:
-            tokens = tokens[:max_length]
-            # Ensure EOS at end if truncated
-            if add_special_tokens:
-                tokens[-1] = self._eos_id
-
-        # Pad if requested
-        if padding and len(tokens) < max_length:
-            pad_len = max_length - len(tokens)
-            tokens = tokens + [self._pad_id] * pad_len
-
-        return tokens
+        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
         self,
@@ -600,51 +483,9 @@ class BPETokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> dict:
-        """
-        Encode text to token IDs with attention mask.
-
-        Same as encode() but returns dict with both input_ids and attention_mask.
-        Matches HuggingFace tokenizer output format.
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length (uses config default if None)
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add BOS/EOS tokens
-
-        Returns:
-            Dict with 'input_ids' and 'attention_mask' (both List[int])
-        """
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Encode without padding first
-        ids = self.encode(text, max_length, padding=False, add_special_tokens=add_special_tokens)
-
-        # Create attention mask BEFORE padding (1 for real tokens)
-        actual_len = len(ids)
-        attention_mask = [1] * actual_len
-
-        # Truncate if needed
-        if len(ids) > max_length:
-            ids = ids[:max_length]
-            attention_mask = attention_mask[:max_length]
-            actual_len = max_length
-            if add_special_tokens:
-                ids[-1] = self._eos_id
-
-        # Pad if requested
-        if padding and len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            ids = ids + [self._pad_id] * pad_len
-            attention_mask = attention_mask + [0] * pad_len
-
-        return {
-            "input_ids": ids,
-            "attention_mask": attention_mask,
-        }
+        """Token ids of `text` and their attention mask, framed by the container's facts (`frame_ids`)."""
+        return frame_ids(self._content_ids(text), self._facts,
+                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
 
     def decode(self, ids: List[int], skip_special_tokens: bool = True) -> str:
         """
@@ -658,10 +499,10 @@ class BPETokenizer:
             Decoded text string
         """
         tokens = []
+        special = _special_ids(self._facts, "pad_token_id", "eos_token_id", "bos_token_id")
         for id_ in ids:
-            if skip_special_tokens:
-                if id_ in (self._pad_id, self._eos_id, self._bos_id):
-                    continue
+            if skip_special_tokens and id_ in special:
+                continue
             if id_ in self._id_to_token:
                 tokens.append(self._id_to_token[id_])
 
@@ -693,13 +534,14 @@ class HFTokenizer:
     - apply_chat_template(): Universal HuggingFace chat template (Jinja2)
     """
 
-    def __init__(self, tokenizer_path: str, config: Optional[dict] = None):
+    def __init__(self, tokenizer_path: str, facts: TokenizerFacts, added_tokens_decoder: Optional[dict] = None):
         """
-        Initialize from tokenizer.json path.
+        Initialize from tokenizer.json path and the container's tokenizer facts (contract 2.3).
 
         Args:
             tokenizer_path: Path to tokenizer.json file
-            config: Optional config from tokenizer_config.json
+            facts: the tokenizer_config.json facts, read by the container contract
+            added_tokens_decoder: tokenizer_config.json's vocabulary entries declared outside tokenizer.json (data)
         """
         # R34 (Zero Outsider): pure-Python tokenizer.json interpreter - no Rust
         # `tokenizers` lib. PyTokenizer is byte-exact vs tokenizers.Tokenizer
@@ -708,87 +550,26 @@ class HFTokenizer:
         from .json_bpe import PyTokenizer
 
         self._tokenizer = PyTokenizer.from_file(tokenizer_path)
-        self._config = config if config is not None else {}
-        # tokenizer_config `legacy: false` (absent = legacy, the vendor's default): the word-start prefix goes only at
-        # the start of the input, as the vendor's tokenizer does, not after every added token
-        self._tokenizer.prefix_only_at_start = self._config.get("legacy", True) is False
+        self._facts = facts
+        # `legacy: false` (a SentencePiece-style tokenizer): the word-start prefix goes only at the start of the
+        # input, as the creator's tokenizer does, not after every added token; true or null (not SentencePiece):
+        # the prefix rule of tokenizer.json alone
+        self._tokenizer.prefix_only_at_start = facts.legacy is False
 
         # Merge config-only added tokens (added_tokens_decoder) into the
         # matcher - PreTrainedTokenizerFast does this at load; some vendors
         # (GLM-4V class) declare <|image|>/<|video|> ONLY in
         # tokenizer_config.json, not in tokenizer.json's added_tokens.
-        for tid, entry in (self._config.get("added_tokens_decoder") or {}).items():
+        for tid, entry in (added_tokens_decoder or {}).items():
             if isinstance(entry, dict) and "content" in entry:
                 self._tokenizer.register_added_token({**entry, "id": int(tid)})
 
-        # Max length from config
-        self._max_length = self._config.get("model_max_length", 2048)
-
-        # Special token IDs (get from tokenizer or config)
-        self._pad_id = self._get_token_id("pad_token", 0)
-        self._eos_id = self._get_token_id("eos_token", 2)
-        self._bos_id = self._get_token_id("bos_token", 1)
-
-        # Chat template (Jinja2 format, from tokenizer_config.json)
-        self._chat_template = self._config.get("chat_template")
-
-        # BOS/EOS behavior from tokenizer_config.json (DATA-DRIVEN)
-        # The raw tokenizers library doesn't add BOS/EOS - that's handled by
-        # the transformers PreTrainedTokenizerFast wrapper. We replicate it.
-        self._add_bos = self._config.get("add_bos_token", False)
-        self._add_eos = self._config.get("add_eos_token", False)
-
-        # Special token strings for chat template rendering
-        self._bos_token = self._get_token_string("bos_token", "<s>")
-        self._eos_token = self._get_token_string("eos_token", "</s>")
-
-    def _get_token_id(self, token_key: str, default: int) -> int:
-        """Get token ID from config or tokenizer."""
-        # Try config first (may have id directly or token string)
-        token_value = self._config.get(token_key)
-        if token_value is None:
-            return default
-
-        # If it's a dict (HuggingFace AddedToken format):
-        # {"__type": "AddedToken", "content": "<｜begin▁of▁sentence｜>", ...}
-        # Extract content string and look up in vocab
-        if isinstance(token_value, dict):
-            if "id" in token_value:
-                return token_value["id"]
-            content = token_value.get("content")
-            if content is not None:
-                token_id = self._tokenizer.token_to_id(content)
-                if token_id is not None:
-                    return token_id
-            return default
-
-        # If it's a string, look up in vocab
-        if isinstance(token_value, str):
-            token_id = self._tokenizer.token_to_id(token_value)
-            if token_id is not None:
-                return token_id
-
-        # If it's an int
-        if isinstance(token_value, int):
-            return token_value
-
-        return default
-
-    def _get_token_string(self, token_key: str, default: str) -> str:
-        """Get token string from config."""
-        token_value = self._config.get(token_key)
-        if token_value is None:
-            return default
-
-        # If it's a dict with content field (HuggingFace AddedToken format)
-        if isinstance(token_value, dict):
-            return token_value.get("content", default)
-
-        # If it's a string
-        if isinstance(token_value, str):
-            return token_value
-
-        return default
+        _check_ids_against_vocab(facts, self._tokenizer.token_to_id)
+        self._max_length = facts.model_max_length
+        self._pad_id = facts.pad_token_id
+        self._eos_id = facts.eos_token_id
+        self._bos_id = facts.bos_token_id
+        self._chat_template = facts.chat_template
 
     def chat_template_text(self) -> str:
         """The chat template's raw text ('' when absent)."""
@@ -832,11 +613,14 @@ class HFTokenizer:
         # the reference's tojson, raise_exception and strftime_now.
         from neurobrix.core.module.tokenizer.chat_template import environment
         template = environment().from_string(self._chat_template)
+        # the special-token strings the template may write: the creator's, as transformers passes its special tokens
+        # map (a token absent at the creator is no name in the render, never a stand-in string)
+        specials = {k: v for k, v in (("bos_token", self._facts.bos_token), ("eos_token", self._facts.eos_token))
+                    if v is not None}
         formatted = template.render(
             messages=messages,
-            bos_token=self._bos_token,
-            eos_token=self._eos_token,
             add_generation_prompt=add_generation_prompt,
+            **specials,
             **kwargs,
         )
 
@@ -855,44 +639,8 @@ class HFTokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """
-        Encode text to token IDs.
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length (uses config default if None)
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add special tokens
-
-        Returns:
-            List of token IDs
-        """
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Encode (raw tokenizers library doesn't add BOS/EOS - we handle it)
-        encoding = self._tokenizer.encode(text)
-        ids = encoding.ids
-
-        # Add BOS/EOS per tokenizer_config.json (matches transformers behavior)
-        if add_special_tokens:
-            if self._add_bos and (not ids or ids[0] != self._bos_id):
-                ids = [self._bos_id] + ids
-            if self._add_eos and (not ids or ids[-1] != self._eos_id):
-                ids = ids + [self._eos_id]
-
-        # Truncate if needed
-        if len(ids) > max_length:
-            ids = ids[:max_length]
-
-        # Pad if needed
-        if padding and len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            ids = ids + [self._pad_id] * pad_len
-
-        return ids
+        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
         self,
@@ -901,40 +649,12 @@ class HFTokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> dict:
-        """
-        Encode text to token IDs with attention mask.
-
-        Args:
-            text: Input text string
-            max_length: Maximum sequence length
-            padding: Whether to pad to max_length
-            add_special_tokens: Whether to add special tokens
-
-        Returns:
-            Dict with 'input_ids' and 'attention_mask'
-        """
-        if max_length is None:
-            max_length = self._max_length
-
-        assert isinstance(max_length, int), "max_length must be int"
-
-        # Encode without padding first to get actual length
-        ids = self.encode(text, max_length, padding=False, add_special_tokens=add_special_tokens)
-        actual_len = len(ids)
-
-        # Create attention mask (1 for real tokens)
-        attention_mask = [1] * actual_len
-
-        # Pad if needed
-        if padding and len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            ids = ids + [self._pad_id] * pad_len
-            attention_mask = attention_mask + [0] * pad_len
-
-        return {
-            "input_ids": ids,
-            "attention_mask": attention_mask,
-        }
+        """Token ids of `text` and their attention mask: tokenizer.json's normalizers, pre-tokenizers and model on
+        the content (its post-processor left out), then the special tokens, truncation and padding the container's
+        facts declare (`frame_ids`; `add_bos_token` / `add_eos_token` are the creator's proven behaviour)."""
+        content = self._tokenizer.encode(text, add_special_tokens=False).ids
+        return frame_ids(content, self._facts,
+                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
 
     def __call__(
         self,
@@ -977,60 +697,6 @@ class HFTokenizer:
         mask = np.asarray([result["attention_mask"]], dtype=np.int64)
         return {"input_ids": ids, "attention_mask": mask}
 
-    def encode_chat_for_diffusion(
-        self,
-        prompt: str,
-        system_message: str,
-        max_length: int,
-    ) -> dict:
-        """
-        Encode prompt with chat template formatting for diffusion text encoders.
-
-        Constructs: [BOS] [SYSTEM_PROMPT] system_msg [/SYSTEM_PROMPT] [INST] prompt [/INST]
-        Then pads/truncates to max_length with attention mask.
-
-        DATA-DRIVEN: System message and max_length from topology, not hardcoded.
-
-        Args:
-            prompt: User prompt text
-            system_message: System message for the chat template
-            max_length: Max sequence length for padding/truncation
-
-        Returns:
-            Dict with 'input_ids' and 'attention_mask' (both List[int])
-        """
-        # Build chat-formatted string with special token markers
-        formatted = f"[SYSTEM_PROMPT]{system_message}[/SYSTEM_PROMPT][INST]{prompt}[/INST]"
-
-        # Encode - the tokenizer handles special tokens like [INST], [SYSTEM_PROMPT]
-        # as single tokens (they're in the vocabulary as added_tokens).
-        # BOS is prepended automatically if add_bos_token=True in config.
-        encoding = self._tokenizer.encode(formatted)
-        ids = list(encoding.ids)
-
-        # Add BOS if config says add_bos_token=True and not already present
-        if self._add_bos and (not ids or ids[0] != self._bos_id):
-            ids = [self._bos_id] + ids
-
-        # Truncate if needed
-        if len(ids) > max_length:
-            ids = ids[:max_length]
-
-        # Create attention mask before padding
-        actual_len = len(ids)
-        attention_mask = [1] * actual_len
-
-        # Pad to max_length
-        if len(ids) < max_length:
-            pad_len = max_length - len(ids)
-            ids = ids + [self._pad_id] * pad_len
-            attention_mask = attention_mask + [0] * pad_len
-
-        return {
-            "input_ids": ids,
-            "attention_mask": attention_mask,
-        }
-
     def token_bytes(self, i: int) -> Optional[bytes]:
         """Token `i`'s bytes inside a text (constrained decoding's vocabulary); None for a special one."""
         return self._tokenizer.token_bytes(i)
@@ -1053,86 +719,24 @@ class HFTokenizer:
         self,
         prompt: str,
         sft_format: str,
-        special_token_ids: Dict[str, int],
+        image_start_token_id: int,
         is_unconditional: bool = False,
     ) -> List[int]:
-        """
-        Format prompt with SFT template for autoregressive generation.
-
-        DATA-DRIVEN: Template is constructed from special_token_ids, not hardcoded strings.
-        UNIVERSAL: Supports different SFT formats (deepseek, llama, etc.)
-
-        For CFG (Classifier-Free Guidance) - matches native Janus:
-        - conditional: Full prompt with user content
-        - unconditional: Keep first (BOS) and last (begin_of_image), pad ALL middle tokens
-
-        Native Janus CFG pattern:
-            tokens[i, 1:-1] = pad_id  # Keep first and last, pad everything between
-
-        Args:
-            prompt: User prompt text
-            sft_format: Template format name (e.g., "deepseek")
-            special_token_ids: Dict mapping token names to IDs (from defaults.json)
-            is_unconditional: If True, replace ALL middle tokens with pad (native Janus style)
-
-        Returns:
-            List of token IDs ready for model input
-        """
-        # Get token IDs (with fallbacks for missing tokens)
-        bos_id = special_token_ids.get("bos", 1)
-        pad_id = special_token_ids.get("pad", 0)
-        user_id = special_token_ids.get("user")
-        assistant_id = special_token_ids.get("assistant")
-        begin_of_image_id = special_token_ids.get("begin_of_image")
-
-        if sft_format == "deepseek":
-            # DeepSeek SFT template (Janus image generation):
-            # <bos>User: {prompt}\n\nAssistant:<begin_of_image>
-            #
-            # CRITICAL: Native Janus uses plain text "User" and "Assistant",
-            # NOT special tokens like <|User|> and <|Assistant|>.
-            # Only <begin_of_image> is a special token.
-            #
-            # Native format produces:
-            # [100000, 5726, 25, <prompt_tokens>, 185, 185, 77398, 25, 100016]
-            # Where: 100000=BOS, 5726="User", 25=":", 185="\n", 77398="Assistant", 100016=<begin_of_image>
-
-            # Build full conditional template as plain text
-            # Template: "User: {prompt}\n\nAssistant:"
-            full_text = f"User: {prompt}\n\nAssistant:"
-
-            # Encode the full text
-            # NOTE: HFTokenizer adds BOS automatically (configured in tokenizer.json)
-            # so we don't add it manually
-            result = self.encode(full_text, padding=False, add_special_tokens=False)
-
-            # Add begin_of_image token (this IS a special token)
-            if begin_of_image_id is not None:
-                result.append(begin_of_image_id)
-
-            # For CFG unconditional: replace ALL middle tokens with pad
-            # Native Janus pattern: tokens[1:-1] = pad_id
-            # Keep: result[0] (BOS) and result[-1] (begin_of_image)
-            # Pad: everything in between
-            if is_unconditional and len(result) > 2:
-                middle_length = len(result) - 2  # Exclude first and last
-                result = [result[0]] + [pad_id] * middle_length + [result[-1]]
-
-            return result
-
-        else:
-            # Unknown format: fall back to simple encoding with BOS
-            ids = self.encode(prompt, padding=False, add_special_tokens=False)
-            if begin_of_image_id is not None:
-                ids.append(begin_of_image_id)
-            result = [bos_id] + ids
-
-            # Apply same CFG pattern for unknown formats
-            if is_unconditional and len(result) > 2:
-                middle_length = len(result) - 2
-                result = [result[0]] + [pad_id] * middle_length + [result[-1]]
-
-            return result
+        """The prompt ids of an image-generation request in the creator's SFT format (`runtime/defaults.json ::
+        sft_format`, contract 2.7.5, closed set {deepseek}); `image_start_token_id` is `lm_config.image_start_token_id`
+        (contract 2.7.2). An unconditional (CFG) prompt keeps its first and last ids and pads every id between with
+        the container's `pad_token_id` (the creator's `tokens[1:-1] = pad_id`, janus generation_inference)."""
+        if sft_format != "deepseek":
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): sft_format {sft_format!r} is outside its closed set "
+                                  f"['deepseek']; the engine has no other SFT template.")
+        # deepseek (Janus): "User: {prompt}\n\nAssistant:" as plain text (no <|User|> token), the creator's BOS
+        # by `add_bos_token`, then <begin_of_image>:
+        # [100000, 5726, 25, <prompt>, 185, 185, 77398, 25, 100016]
+        result = self.encode(f"User: {prompt}\n\nAssistant:", padding=False, add_special_tokens=True)
+        result.append(int(image_start_token_id))
+        if is_unconditional and len(result) > 2:
+            result = [result[0]] + [self._facts.require("pad_token_id")] * (len(result) - 2) + [result[-1]]
+        return result
 
     @property
     def pad_token_id(self) -> int:
@@ -1158,53 +762,33 @@ class TiktokenTokenizer:
     Provides same interface as SPTokenizer/HFTokenizer.
     """
 
-    def __init__(self, tiktoken_path: Path, tokenizer_dir: Path,
-                 config: Optional[dict] = None):
-        config = config or {}
-        self.max_length = config.get("model_max_length", 2048)
-
-        # Load special tokens
-        special_tokens = {}
-        st_path = tokenizer_dir / "special_tokens.json"
-        if st_path.exists():
-            with open(st_path, encoding="utf-8") as f:
-                special_tokens = json.load(f)
+    def __init__(self, tiktoken_path: Path, tokenizer_dir: Path, facts: TokenizerFacts):
+        self._facts = facts
+        self.max_length = facts.model_max_length
 
         # R34 (Zero Outsider): pure-Python tiktoken BPE - no `tiktoken` lib.
         # PyTiktoken parses the .tiktoken ranks + special_tokens.json and runs
         # the Qwen2 byte-level BPE, byte-exact vs tiktoken.
         from .tiktoken_bpe import PyTiktoken
         st_json = tokenizer_dir / "special_tokens.json"
-        self._enc = PyTiktoken.from_file(
-            str(tiktoken_path),
-            special_tokens_path=str(st_json) if st_json.exists() else None,
-        )
-        self._use_tiktoken = True
-
-        # Store special tokens for encode/decode
-        self._special_tokens = special_tokens
-        self._bos_id = None
-        self._eos_id = None
-        self._pad_id = 0
-        for name, info in special_tokens.items():
-            tid = info.get("id") if isinstance(info, dict) else info
-            if "bos" in name.lower() or "begin" in name.lower():
-                self._bos_id = tid
-            elif "eos" in name.lower() or "end" in name.lower():
-                self._eos_id = tid
-            elif "pad" in name.lower():
-                self._pad_id = tid
+        self._special_tokens = {}
+        if st_json.exists():
+            with open(st_json, encoding="utf-8") as f:
+                self._special_tokens = json.load(f)
+        self._enc = PyTiktoken.from_file(str(tiktoken_path),
+                                         special_tokens_path=str(st_json) if st_json.exists() else None)
+        # the special ids are the container's (contract 2.3), checked against the special-token table
+        _check_ids_against_vocab(facts, lambda tok: _table_id(self._special_tokens.get(tok)))
+        self._bos_id = facts.bos_token_id
+        self._eos_id = facts.eos_token_id
+        self._pad_id = facts.pad_token_id
 
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
-        if self._use_tiktoken and self._enc is not None:
-            ids = self._enc.encode(text, allowed_special="all")
-        else:
-            # Byte-level fallback
-            ids = list(text.encode("utf-8"))
-
-        if add_special_tokens and self._bos_id is not None:
-            ids = [self._bos_id] + ids
-
+        ids = self._enc.encode(text, allowed_special="all")
+        if add_special_tokens and self._facts.add_bos_token:
+            ids = [_single_id(self._facts, "bos_token_id")] + ids
+        if add_special_tokens and self._facts.add_eos_token:
+            ids = ids + [_single_id(self._facts, "eos_token_id")]
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:
@@ -1212,16 +796,10 @@ class TiktokenTokenizer:
         return self._enc.token_bytes(i)
 
     def decode(self, ids: List[int], skip_special_tokens: bool = True) -> str:
-        if self._use_tiktoken and self._enc is not None:
-            if skip_special_tokens:
-                special_ids = set()
-                for _name, info in self._special_tokens.items():
-                    tid = info.get("id") if isinstance(info, dict) else info
-                    if tid is not None:
-                        special_ids.add(tid)
-                ids = [i for i in ids if i not in special_ids]
-            return self._enc.decode(ids)
-        return "".join(chr(i) if 32 <= i < 127 else "?" for i in ids)
+        if skip_special_tokens:
+            special_ids = {_table_id(info) for info in self._special_tokens.values()} - {None}
+            ids = [i for i in ids if i not in special_ids]
+        return self._enc.decode(ids)
 
     @property
     def eos_token_id(self) -> Optional[int]:
@@ -1244,9 +822,9 @@ class TekkenTokenizer:
     Provides same interface as SPTokenizer/HFTokenizer.
     """
 
-    def __init__(self, tekken_path: Path, config: Optional[dict] = None):
-        config = config or {}
-        self.max_length = config.get("model_max_length", 2048)
+    def __init__(self, tekken_path: Path, facts: TokenizerFacts):
+        self._facts = facts
+        self.max_length = facts.model_max_length
 
         # R34 (Zero Outsider): pure-Python Tekken BPE - no `mistral_common`.
         # PyTekken reproduces Tekkenizer id semantics (special-token offset,
@@ -1254,21 +832,22 @@ class TekkenTokenizer:
         from .tekken_bpe import PyTekken
         self._inner = PyTekken.from_file(str(tekken_path))
 
-        # Extract special token IDs from tekken.json
+        # the special-token table of tekken.json (decode skips it); the ids the framing adds are the container's
         with open(tekken_path, encoding="utf-8") as f:
             tekken_data = json.load(f)
-        self._special_tokens = {}
-        for st in tekken_data.get("special_tokens", []):
-            rank = st.get("rank")
-            token_str = st.get("token_str", "")
-            self._special_tokens[token_str] = rank
-
-        self._bos_id = self._special_tokens.get("<s>", 1)
-        self._eos_id = self._special_tokens.get("</s>", 2)
-        self._pad_id = self._special_tokens.get("<pad>", 0)
+        self._special_tokens = {st.get("token_str", ""): st.get("rank")
+                                for st in tekken_data.get("special_tokens", [])}
+        _check_ids_against_vocab(facts, self._special_tokens.get)
+        self._bos_id = facts.bos_token_id
+        self._eos_id = facts.eos_token_id
+        self._pad_id = facts.pad_token_id
 
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
-        ids = self._inner.encode(text, bos=add_special_tokens, eos=False)
+        ids = self._inner.encode(text)
+        if add_special_tokens and self._facts.add_bos_token:
+            ids = [_single_id(self._facts, "bos_token_id")] + ids
+        if add_special_tokens and self._facts.add_eos_token:
+            ids = ids + [_single_id(self._facts, "eos_token_id")]
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:
@@ -1294,144 +873,48 @@ class TekkenTokenizer:
         return self._pad_id
 
 
+def _one_file(tokenizer_dir: Path, pattern: str, where: str) -> Path:
+    """The one data file of a declared tokenizer class (`*.model`, `*.tiktoken`): none, or several to choose from,
+    is a refusal naming them, never the first a glob happens to return."""
+    found = sorted(tokenizer_dir.glob(pattern))
+    if len(found) != 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares a tokenizer that reads ONE {pattern}; "
+                              f"{tokenizer_dir} holds {[p.name for p in found]}.")
+    return found[0]
+
+
+def _file(tokenizer_dir: Path, name: str, where: str) -> Path:
+    """A data file the declared tokenizer class reads, or a refusal naming it."""
+    path = tokenizer_dir / name
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares a tokenizer that reads {name}; "
+                              f"{tokenizer_dir} has none.")
+    return path
+
+
 def load_tokenizer_from_path(
     tokenizer_dir: Path,
-    max_length: Optional[int] = None,
+    where: Optional[str] = None,
 ) -> "SPTokenizer | BPETokenizer | HFTokenizer | TiktokenTokenizer | TekkenTokenizer":
-    """
-    Load tokenizer from directory - DATA-DRIVEN TYPE DETECTION.
-
-    ZERO HARDCODE: Tokenizer type is detected from available files:
-    - If *.model exists → SentencePiece
-    - If tokenizer.json exists → HuggingFace Fast Tokenizer
-    - If merges.txt + vocab.json exist → BPE (only when tokenizer.json absent)
-
-    Args:
-        tokenizer_dir: Path to tokenizer directory
-        max_length: Override max sequence length
-
-    Returns:
-        SPTokenizer, BPETokenizer, or HFTokenizer instance
-
-    Raises:
-        RuntimeError: If no valid tokenizer format found
-    """
-    # Load config if exists
-    config = {}
-    config_path = tokenizer_dir / "tokenizer_config.json"
-    if config_path.exists():
-        with open(config_path, encoding="utf-8") as f:
-            config = json.load(f)
-
-    # Override max_length if provided
-    if max_length is not None:
-        config["model_max_length"] = max_length
-
-    # DATA-DRIVEN TYPE DETECTION
-    # Priority 0: If chat_template exists AND tokenizer.json exists, prefer HFTokenizer.
-    # HFTokenizer supports apply_chat_template() - SentencePiece does not.
-    # This is critical for LLM chat mode. Image/audio models are unaffected
-    # (they have no chat_template in tokenizer_config.json).
-    has_chat_template = config.get("chat_template") is not None
-    tokenizer_json_path = tokenizer_dir / "tokenizer.json"
-    if has_chat_template and tokenizer_json_path.exists():
-        return HFTokenizer(str(tokenizer_json_path), config)
-
-    # Priority 1: SentencePiece (*.model)
-    model_files = list(tokenizer_dir.glob("*.model"))
-    if model_files:
-        model_file = model_files[0]
-
-        with open(model_file, "rb") as f:
-            spiece_bytes = f.read()
-
-        return SPTokenizer(spiece_bytes, config)
-
-    # Priority 2: HuggingFace Fast Tokenizer (tokenizer.json)
-    # Checked BEFORE BPE because many modern tokenizers (Qwen, Llama3, etc.)
-    # ship both tokenizer.json AND merges.txt+vocab.json. The HF format is
-    # more complete (supports chat templates, special tokens, pre-tokenizers).
-    tokenizer_json_path = tokenizer_dir / "tokenizer.json"
-    if tokenizer_json_path.exists():
-        return HFTokenizer(str(tokenizer_json_path), config)
-
-    # Priority 3: BPE (merges.txt + vocab.json)
-    # Only used when tokenizer.json is absent (e.g. older CLIP/GPT-2 models).
-    merges_path = tokenizer_dir / "merges.txt"
-    vocab_path = tokenizer_dir / "vocab.json"
-
-    if merges_path.exists() and vocab_path.exists():
-
-        # Load vocab
-        with open(vocab_path, encoding="utf-8") as f:
+    """The tokenizer a module declares: its `tokenizer_config.json` facts (contract 2.3) read by the container
+    contract, its runner chosen by the declared `tokenizer_class` (never by which files happen to be present), its
+    data file read by that runner. `where` names the model for a refusal (default: the module's folder)."""
+    tokenizer_dir = Path(tokenizer_dir)
+    where = f"{where or tokenizer_dir} tokenizer_config.json"
+    config = read_tokenizer_config(tokenizer_dir)
+    facts = tokenizer_facts(config, where)
+    kind = facts.tokenizer_class
+    if kind == "SentencePiece":
+        return SPTokenizer(_one_file(tokenizer_dir, "*.model", where).read_bytes(), facts)
+    if kind == "HFTokenizer":
+        return HFTokenizer(str(_file(tokenizer_dir, "tokenizer.json", where)), facts,
+                           config.get("added_tokens_decoder"))
+    if kind == "BPETokenizer":
+        with open(_file(tokenizer_dir, "vocab.json", where), encoding="utf-8") as f:
             vocab = json.load(f)
-
-        # Load merges (skip version header)
-        with open(merges_path, encoding="utf-8") as f:
-            lines = f.read().split("\n")
-            merges = [line for line in lines if line and not line.startswith("#")]
-
-        return BPETokenizer(vocab, merges, config)
-
-    # Priority 4: Tiktoken (*.tiktoken + special_tokens.json)
-    # Used by fish-speech / OpenAudio models
-    tiktoken_files = list(tokenizer_dir.glob("*.tiktoken"))
-    if tiktoken_files:
-        return TiktokenTokenizer(tiktoken_files[0], tokenizer_dir, config)
-
-    # Priority 5: Tekken (tekken.json) - Mistral tokenizer format
-    tekken_path = tokenizer_dir / "tekken.json"
-    if tekken_path.exists():
-        return TekkenTokenizer(tekken_path, config)
-
-    # No valid format found
-    available = [f.name for f in tokenizer_dir.iterdir()] if tokenizer_dir.exists() else []
-    raise RuntimeError(
-        f"ZERO FALLBACK: No tokenizer format detected.\n"
-        f"Expected: *.model (SentencePiece) OR merges.txt+vocab.json (BPE) "
-        f"OR tokenizer.json (HF Fast) OR *.tiktoken OR tekken.json\n"
-        f"Directory: {tokenizer_dir}\n"
-        f"Available files: {available}"
-    )
-
-
-def load_tokenizer_from_nbx(
-    container: "NBXContainer",
-    tokenizer_name: str = "tokenizer",
-) -> SPTokenizer:
-    """
-    Load SPTokenizer from NBXContainer.
-
-    Args:
-        container: NBXContainer instance
-        tokenizer_name: Name of tokenizer component (default: "tokenizer")
-
-    Returns:
-        SPTokenizer instance
-
-    Raises:
-        RuntimeError: If spiece.model not found
-    """
-    # Path to spiece.model in NBX container
-    spiece_path = f"components/{tokenizer_name}/spiece.model"
-
-    # Access files via _files dict (NBXContainer API)
-    spiece_bytes = container._files.get(spiece_path)
-
-    if spiece_bytes is None:
-        # List available tokenizer files for debug
-        tokenizer_files = [k for k in container._files.keys() if "tokenizer" in k.lower()]
-        raise RuntimeError(
-            f"ZERO FALLBACK: spiece.model not found at '{spiece_path}'.\n"
-            f"Available tokenizer files: {tokenizer_files}"
-        )
-
-    # Load optional config
-    config = None
-    config_path = f"components/{tokenizer_name}/tokenizer_config.json"
-    config_bytes = container._files.get(config_path)
-    if config_bytes:
-        import json
-        config = json.loads(config_bytes.decode("utf-8"))
-
-    return SPTokenizer(spiece_bytes, config)
+        with open(_file(tokenizer_dir, "merges.txt", where), encoding="utf-8") as f:
+            merges = [line for line in f.read().split("\n") if line and not line.startswith("#")]
+        return BPETokenizer(vocab, merges, facts)
+    if kind == "TiktokenTokenizer":
+        return TiktokenTokenizer(_one_file(tokenizer_dir, "*.tiktoken", where), tokenizer_dir, facts)
+    return TekkenTokenizer(_file(tokenizer_dir, "tekken.json", where), facts)    # "Tekken": the closed set's last

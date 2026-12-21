@@ -1,0 +1,63 @@
+"""The container contract's one reader (red line 23): a model value is read from the container member the contract
+places it in, at its declared type and in its declared closed set, or the run is refused by name.
+
+The engine is a calculator: it never guesses, never generalises, never falls back. The Forge registry writes every
+model value into the container (each with the creator's source); the engine reads it here. A key the contract
+requires and the member lacks, a value of the wrong type, a value outside its closed set: each is a named refusal,
+`(member, key)`, never a substituted value. Where the contract types a key `X | null`, the key must still be
+PRESENT (the registry wrote "absent at the creator" as null): only its value may be null.
+
+Pure Python (no tensor): one copy, shared by both engine branches (owner rule 08/12, brick without tensors)."""
+from __future__ import annotations
+
+from typing import Any, Iterable, Mapping, Optional, Tuple, Type, Union
+
+TypeSpec = Union[Type, Tuple[Type, ...]]
+
+
+class ContractRefusal(RuntimeError):
+    """A container that does not carry what the contract requires: the run is refused by name."""
+
+
+def _type_name(kind: TypeSpec) -> str:
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    return " | ".join(k.__name__ for k in kinds)
+
+
+def _is_kind(value: Any, kind: TypeSpec) -> bool:
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    if isinstance(value, bool):                   # a bool is an int to Python, never to the contract
+        return bool in kinds
+    if isinstance(value, int) and float in kinds and int not in kinds:
+        return True                               # a JSON number written without a fraction is still a float
+    return isinstance(value, kinds)
+
+
+def read_fact(member: Mapping[str, Any], key: str, *, where: str, kind: TypeSpec,
+              allowed: Optional[Iterable[Any]] = None, nullable: bool = False) -> Any:
+    """The value of `key` in `member` (one parsed container file or one object of it), as the contract types it.
+
+    `where` names the model and member for the refusal ("Allegro-TI2V modules/tokenizer/tokenizer_config.json").
+    `kind` is the declared type, `allowed` the declared closed set (None: the type alone bounds it), `nullable` the
+    contract's `| null` (the key present with a null value)."""
+    if not isinstance(member, Mapping):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} is not an object; it cannot carry '{key}'.")
+    if key not in member:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): {where} has no '{key}'. The contract requires it; the Forge registry "
+            f"writes it with the creator's source. The engine does not substitute a value.")
+    value = member[key]
+    if value is None:
+        if nullable:
+            return None
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' is null; the contract types it "
+                              f"{_type_name(kind)} (never null).")
+    if not _is_kind(value, kind):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value!r} is a "
+                              f"{type(value).__name__}; the contract types it {_type_name(kind)}.")
+    if allowed is not None:
+        closed = tuple(allowed)
+        if value not in closed:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value!r} is outside its closed "
+                                  f"set {sorted(map(repr, closed))}.")
+    return value

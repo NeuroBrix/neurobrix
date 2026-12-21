@@ -14,13 +14,13 @@ import pytest
 jinja2 = pytest.importorskip("jinja2")
 
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer  # noqa: E402
+from tests.unit.tokenizer_facts import facts  # noqa: E402
 
 
 def _render(template: str, messages, add_generation_prompt: bool) -> str:
     t = HFTokenizer.__new__(HFTokenizer)
     t._chat_template = template
-    t._bos_token = "<s>"
-    t._eos_token = "</s>"
+    t._facts = facts(chat_template=template, bos_token="<s>", eos_token="</s>")
     return t.apply_chat_template(messages, tokenize=False, add_generation_prompt=add_generation_prompt)
 
 

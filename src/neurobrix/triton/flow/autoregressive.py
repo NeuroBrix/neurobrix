@@ -30,7 +30,9 @@ from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for th
 from neurobrix.core.flow.autoregressive import claim_the_executor
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
-from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
+from neurobrix.core.runtime.prompt_length import (
+    _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids, sft_generation_ids,
+)
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
 from neurobrix.triton.flow import ngram_speculative as _ngram   # `--speculative ngram`: the verify loop
@@ -530,9 +532,6 @@ class TritonAutoregressiveHandler:
         gen_type = gen_info.get("type")
         is_image_ar = (gen_type == "autoregressive_image")
 
-        sft_format = defaults.get("sft_format")
-        special_token_ids = defaults.get("special_token_ids")
-
         # Resolve chat_mode (CLI override > defaults > False) - mirrors the
         # compiled TextProcessor.tokenize. Models with chat_mode=False (e.g. the
         # orpheus / openaudio TTS LMs, whose prompt is the bare templated text)
@@ -566,12 +565,7 @@ class TritonAutoregressiveHandler:
             use_cfg = image_cfg_weight(self.ctx.variable_resolver.resolved, defaults) > 1.0
 
         if use_cfg:
-            token_ids_un = tokenizer.format_generation_prompt(
-                prompt=prompt,
-                sft_format=sft_format,
-                special_token_ids=special_token_ids,
-                is_unconditional=True,
-            )
+            token_ids_un = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=True)
             token_ids_un = _flatten_tokenizer_output(token_ids_un)
             ids_np_uncond = np.array([token_ids_un], dtype=np.int64)
             if ids_np_uncond.shape[1] != ids_np_cond.shape[1]:
