@@ -19,7 +19,8 @@ and the loss is time(bucket config at size) / time(optimum at size) - 1.
     python tools/bucket_loss.py --evaluate nbx/campaigns/.../matmul_M_2048x2048_card0.json \\
       --ladder L16 --ladder Lpow2 --ladder Lmix
 
-Kernels: matmul (mm, dim M), baddbmm (bmm scores, dims M or N), conv2d (dims H/W, B).
+Kernels: matmul (mm, dim M), baddbmm (bmm scores, dims M or N), conv2d (dims H/W, B), sum (a row reduction,
+dim batch: the rows, the row length fixed as feat=).
 The directory is OFF and the replay cache is private so every size sweeps. A sweep is
 the autotuner's own bench (triton do_bench on this card, warm); the figures are this
 card's and go to owed-proofs with the memory class named.
@@ -155,6 +156,18 @@ LADDERS = {"L16": ladder_L16, "Lpow2": ladder_Lpow2, "Lmix": ladder_Lmix, "exact
            "profile": ladder_profile, "profileW": lambda v: ladder_profile(v, "W")}
 
 
+def ladder_named(name: str):
+    """A ladder by name: one of LADDERS, or `sat:<N>` - the profile's ladder up to N, then ONE open class above it (the
+    saturating top class a row reduction's batch would take if past N the winner stops moving; whether it does is what
+    this evaluation measures, card 3702)."""
+    if name.startswith("sat:"):
+        bound = int(name.split(":", 1)[1])
+        return lambda v: ladder_profile(v) if v <= bound else 2 ** 62
+    if name not in LADDERS:
+        raise SystemExit(f"ladder {name!r}: not one of {sorted(LADDERS)} nor sat:<N>")
+    return LADDERS[name]
+
+
 # --------------------------------------------------------------------------- one sweep
 def _synth(rng, shape, dtype):
     """A synthetic operand in `dtype`, including the one numpy cannot express.
@@ -189,16 +202,22 @@ def _cfg_repr(cfg) -> str:
                        "num_stages": cfg.num_stages}, sort_keys=True)
 
 
-def _tuner(suffix: str):
+def _tuner(name: str):
+    """The autotuner under its DECLARED name (`kernel_names`, the names certificates are filed under). The tool looked
+    tuners up by the end of their old module path (".matmul_kernel"); the library files them by declared name since
+    2026-12-08, so every sweep stopped at that lookup with a bare StopIteration (card 3702)."""
     from nbxtensor import kernel_names, tuning
     kernel_names.declared()
-    return next(tuner for qual, tuner in tuning.autotuners().items() if qual.endswith(suffix))
+    tuners = tuning.autotuners()
+    if name not in tuners:
+        raise SystemExit(f"no autotuner declared as {name!r} in this library: {sorted(tuners)}")
+    return tuners[name]
 
 
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
     import nbxtensor
-    matmul_kernel = _tuner(".matmul_kernel")
+    matmul_kernel = _tuner("matmul")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M)
     a = _synth(rng, (M, K), dtype)   # lands on the visible card
@@ -231,7 +250,7 @@ def sweep_bmm(B, M, N, K, dtype):
     scores at the request's length - with N the key length and K the head dim."""
     import numpy as np
     import nbxtensor
-    baddbmm_kernel = _tuner(".baddbmm_kernel")
+    baddbmm_kernel = _tuner("baddbmm")
     from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M * 1000 + N)
     a = _synth(rng, (B, M, K), dtype)
@@ -264,7 +283,7 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
     import nbxtensor
-    conv2d_forward_kernel = _tuner(".conv2d_forward_kernel")
+    conv2d_forward_kernel = _tuner("conv2d.forward")
     from nbxtensor.ops import autotune_cache as atc
     kh = int(kh or k); kw = int(kw or k)
     rng = np.random.default_rng(H * 7919 + W)
@@ -285,6 +304,37 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     key = seen.get("key")
     best = conv2d_forward_kernel.cache.get(key)
     timings = getattr(conv2d_forward_kernel, "configs_timings", None) or {}
+    return {"key": _key_text(key),
+            "best": _cfg_repr(best) if best else None,
+            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
+                           for c, t in timings.items() if t is not None}}
+
+
+def sweep_sum(rows, feat, dtype):
+    """sum_forward_kernel over x [rows, feat], reduced along the row: the kernel keys on BATCH_BUCKET, the rows on the
+    profile's `M` ladder (`reduction_wrappers.sum_wrapper`). The MoE combine is this launch at feat = top_k (8) with
+    rows = tokens x hidden, 2.6 to 537 million in the Volta census (certification r5, 2026-12-21, card 3702)."""
+    import numpy as np
+    import nbxtensor
+    sum_forward_kernel = _tuner("sum.forward")
+    from nbxtensor.ops import autotune_cache as atc
+    rng = np.random.default_rng(rows * 31 + feat)
+    x = _synth(rng, (rows, feat), dtype)
+    seen = {}
+    saved = sum_forward_kernel.run
+
+    def spy(*args, **kwargs):
+        seen["key"] = atc.key_of(sum_forward_kernel, args, kwargs)
+        return saved(*args, **kwargs)
+    sum_forward_kernel.run = spy
+    try:
+        sum_forward_kernel.cache.clear()
+        nbxtensor.sum(x, -1)
+    finally:
+        sum_forward_kernel.run = saved
+    key = seen.get("key")
+    best = sum_forward_kernel.cache.get(key)
+    timings = getattr(sum_forward_kernel, "configs_timings", None) or {}
     return {"key": _key_text(key),
             "best": _cfg_repr(best) if best else None,
             "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
@@ -323,8 +373,13 @@ def measure(a):
             W = s if a.dim == "W" else fixed["W"]
             row = sweep_conv(B, C_in, C_out, H, W, k, a.dtype, fixed.get("kh"), fixed.get("kw"))
             row["size"] = s
+        elif a.kernel == "sum":
+            if a.dim != "batch":
+                raise SystemExit(f"kernel sum: the request-dependent dimension is its rows (--dim batch), not {a.dim!r}")
+            row = sweep_sum(s, fixed["feat"], a.dtype)
+            row["size"] = s
         else:
-            raise SystemExit(f"kernel {a.kernel!r}: not wired (matmul, bmm, conv2d)")
+            raise SystemExit(f"kernel {a.kernel!r}: not wired (matmul, bmm, conv2d, sum)")
         row["wall_s"] = round(time.time() - t1, 2)
         rows.append(row)
         n_cfg = len(row["timings_ms"])
@@ -371,7 +426,7 @@ def evaluate(a):
     sizes = sorted(rows)
     print(f"{doc['kernel']} dim {doc['dim']} fixed {doc['fixed']} on device {doc['device']}: {len(sizes)} sizes")
     for name in a.ladder:
-        fn = LADDERS[name]
+        fn = ladder_named(name)
         losses = []
         per_bucket = {}
         per_bucket_ms = {}
