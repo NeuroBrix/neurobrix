@@ -9,15 +9,15 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Callable
 
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-
 #: contract 2.2 `config.cfg_formula`: how a component's two guidance branches combine (closed set)
 CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
 
 
 def cfg_formula_of(cache_path: Any, component: str) -> str:
     """Contract 2.2 `config.cfg_formula` of `component` (`components/<component>/profile.json`), in its closed set,
-    or a refusal naming the component and the key: a guidance combination is the creator's fact, never assumed."""
+    or a refusal naming the component and the key: a guidance combination is the creator's fact, never assumed.
+    (The contract reader is imported here: this module loads standalone, with no package import, test-proved.)"""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     path = Path(cache_path) / "components" / component / "profile.json"
     if not path.is_file():
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} does not exist; contract 2.2 places "
@@ -79,6 +79,7 @@ class CFGSteps:
             return uncond_output + guidance_scale * (cond_output - uncond_output)
         if formula == "pos_plus_scale_diff":
             return cond_output + guidance_scale * (cond_output - uncond_output)
+        from neurobrix.core.config.container_contract import ContractRefusal
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): cfg_formula {formula!r} is not in {CFG_FORMULAS}.")
 
 
