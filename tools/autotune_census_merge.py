@@ -18,14 +18,13 @@ import json
 import os
 from pathlib import Path
 
-MACHINE_CACHE = _atelier.root("engine_home") / ".cache" / "triton" / "replay_cache"
 CACHE_FILE = "autotune_configs_cuda-70.json"
 
 
 def find_caches(roots, name: str = CACHE_FILE) -> list:
     """Every replay-cache file under the roots (any depth), the machine's first."""
     found = []
-    machine = MACHINE_CACHE / name
+    machine = _atelier.replay_cache() / name             # $NEUROBRIX_REPLAY_CACHE first, as the engine reads it
     if machine.exists():
         found.append(machine)
     for root in roots:
