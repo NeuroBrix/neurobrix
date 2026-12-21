@@ -374,6 +374,24 @@ def _controls_descriptor(
     }
 
 
+def installed_manifest(model_dir: Path, model: str) -> Dict[str, Any]:
+    """An installed model's manifest.json as one object, for the listings (`list --json`, `info --json`). A file that
+    cannot be read (I/O, encoding, JSON) or that is not a JSON object is said on stderr with the model's name and read
+    as `{}`, so one damaged entry never stops the listing of the others and is never hidden."""
+    path = Path(model_dir) / "manifest.json"
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        sys.stderr.write(f"WARNING: {model}: {path} cannot be read ({type(exc).__name__}: {exc}); listed without "
+                         f"its manifest facts\n")
+        return {}
+    if not isinstance(manifest, dict):
+        sys.stderr.write(f"WARNING: {model}: {path} is not a JSON object ({type(manifest).__name__}); listed "
+                         f"without its manifest facts\n")
+        return {}
+    return manifest
+
+
 def container_specialties(manifest: Optional[Dict[str, Any]], model: str) -> List[str]:
     """The specialties a container's manifest declares (`specialties`: a list of strings), as the manifest says them.
 
@@ -382,7 +400,11 @@ def container_specialties(manifest: Optional[Dict[str, Any]], model: str) -> Lis
     `[]`. A value that is not a list of strings is reported as `[]` with one line on stderr naming `model` (never
     on stdout, which carries a `--json` record), so a malformed declaration is said, not dropped in silence.
     """
-    man = manifest if isinstance(manifest, dict) else {}
+    if manifest is not None and not isinstance(manifest, dict):
+        sys.stderr.write(f"WARNING: {model}: manifest is not a JSON object ({type(manifest).__name__}); "
+                         f"specialties reported as []\n")
+        return []
+    man = manifest or {}
     if "specialties" not in man:
         return []
     value = man["specialties"]
