@@ -93,10 +93,12 @@ def _validated_frequency(got: Mapping[str, object], recorded_n: Optional[int], c
 
 
 def recorded_frequency(cache_path, component: str,
-                       n_experts: Optional[Union[int, Mapping[str, int]]] = None) -> Optional[Dict[str, List[int]]]:
+                       n_experts: Optional[Union[int, Mapping[str, int]]] = None,
+                       branch: Optional[str] = None) -> Optional[Dict[str, List[int]]]:
     """{layer key: [calls per expert]} of a routed component, or None when nothing states it: the ARTIFACT's own
     section first (components/<component>/profile.json `routing_reuse.frequency`), else this engine store's record
-    (`record`'s `frequency`) - the order an expert store fills its places in (`expert_residency.expert_fill_order`)."""
+    (`record`'s `frequency`) - the order an expert store fills its places in (`expert_residency.expert_fill_order`).
+    `branch`: whose record (a branch twin names its own, as it reads its curve; None: the branch this process runs)."""
     if cache_path is None:
         return None
     f = Path(cache_path) / "components" / component / "profile.json"
@@ -106,7 +108,7 @@ def recorded_frequency(cache_path, component: str,
         if got:
             return _validated_frequency(got, rr.get("n_experts"), component, n_experts)
     from neurobrix.core.runtime.precision_contract import registry_model_name
-    data = load(str(registry_model_name(cache_path)), component)
+    data = load(str(registry_model_name(cache_path)), component, branch)
     got = (data or {}).get("frequency")
     return _validated_frequency(got, (data or {}).get("n_experts"), component, n_experts) if got else None
 

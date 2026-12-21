@@ -29,7 +29,7 @@ class _Executor:
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_an_expert_store_records_its_routing_under_its_own_branch(branch, monkeypatch):
     if branch == "pytorch":
-        pytest.importorskip("torch")
+        pytest.importorskip("torch", reason="the PyTorch branch needs torch installed", exc_type=ModuleNotFoundError)
         from neurobrix.pytorch.strategies import expert_store as es
     else:
         from neurobrix.triton.strategies import expert_store as es

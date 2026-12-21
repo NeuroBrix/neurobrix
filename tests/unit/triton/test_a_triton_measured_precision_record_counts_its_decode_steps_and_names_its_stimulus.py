@@ -40,7 +40,6 @@ def _store(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "_ACTIVE", None)
     monkeypatch.setattr(cal, "_EVERY", False, raising=False)
     monkeypatch.setattr(cal, "_DECODING", set())
-    monkeypatch.setattr(cal, "_REQUEST_STIMULUS", {})
     monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
     monkeypatch.setenv("NBX_LAZY_BIND", "0")
 
@@ -143,15 +142,18 @@ class _StopAfterTheStimulus(Exception):
     pass
 
 
-def _start_request(cache):
-    """The Triton runtime executor's start of a request on the container at `cache`, up to its defaults."""
+def _start_request(cache, request=REQUEST):
+    """The Triton runtime executor's start of a request on the container at `cache`, up to its defaults (where it
+    stops, as a request whose setup fails there would): the request's own stimulus, as its start filled it."""
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
 
     def stop(inputs):
         raise _StopAfterTheStimulus
     me = SimpleNamespace(mode="triton", _container_identity=lambda: cache, _prepare_defaults=stop)
+    stimulus = {}
     with pytest.raises(_StopAfterTheStimulus):
-        next(RuntimeExecutor._request_units(me, None, dict(REQUEST), None, None))
+        next(RuntimeExecutor._request_units(me, None, dict(request), None, None, stimulus))
+    return stimulus
 
 
 def test_a_triton_measuring_request_counts_its_decode_steps_names_its_stimulus_and_settles(tmp_path, monkeypatch):
@@ -162,11 +164,11 @@ def test_a_triton_measuring_request_counts_its_decode_steps_names_its_stimulus_a
     # the load: the Triton compile's resolve site (`precision_contract(measure=True)`) enrolls the component
     assert pc.resolve(cache, COMPONENT, _dag(), compute_dtype="float16", measure=True) == (False, frozenset(), frozenset())
     assert cal.measuring()
-    _start_request(cache)
+    stimulus = _start_request(cache)
     session = _session(monkeypatch, ex)
     path = cal.store_path(MODEL, COMPONENT, "triton")
     seen = []
-    with cal.container_scope(cache):
+    with cal.container_scope(cache, stimulus):
         ex.run({})                                                   # the prefill: not a decode step
         run_ops[0] = DECODE_OPS
         for _ in range(3):
@@ -187,7 +189,7 @@ def test_a_cold_request_that_enrolls_at_its_first_compile_names_its_stimulus(tmp
     """The cold first request: nothing is enrolled when it starts (`measuring()` is False then), the component's
     census is enrolled DURING it, at the Triton sequence's compile (`_ensure_triton_compiled` ->
     `precision_contract.resolve(measure=True)`); its record still names the request's stimulus. The request's end
-    hands the stimulus back: a census enrolled after it names none."""
+    names it inside its own units only: a census enrolled outside them names none."""
     from neurobrix.core.runtime import precision_contract as pc
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
     cache = _container(tmp_path)
@@ -200,10 +202,10 @@ def test_a_cold_request_that_enrolls_at_its_first_compile_names_its_stimulus(tmp
             compiled.append(pc.resolve(cache, COMPONENT, _dag(), compute_dtype="float16", measure=True))
     ex._ensure_triton_compiled = compile_once
     assert not cal.measuring()
-    _start_request(cache)
+    stimulus = _start_request(cache)
     session = _session(monkeypatch, ex)
     path = cal.store_path(MODEL, COMPONENT, "triton")
-    with cal.container_scope(cache):
+    with cal.container_scope(cache, stimulus):
         ex.run({})                                                   # the prefill, its compile enrolls the census
         assert cal.measuring()
         run_ops[0] = DECODE_OPS
@@ -214,6 +216,31 @@ def test_a_cold_request_that_enrolls_at_its_first_compile_names_its_stimulus(tmp
     me = SimpleNamespace(executors={}, _container_identity=lambda: cache)
     RuntimeExecutor._end_of_request(me, SimpleNamespace(alone=lambda: True), None)
     assert cal.enroll(cache, "other", _dag()) and cal.active_census("other", cache).stimulus == {}
+
+
+def test_two_requests_interleaved_on_one_container_each_name_their_own_stimulus(tmp_path):
+    """A request whose unit enrolls a census after ANOTHER request on the same container has started (a greedy paged
+    request shares the executor, its prefill yields) names its own stimulus, not the later request's."""
+    cache = _container(tmp_path)
+    mine = _start_request(cache)
+    later = _start_request(cache, {**REQUEST, "global.prompt": "a later request", "global.seed": 2})
+    with cal.container_scope(cache, mine):                       # a unit of the first request, after the later started
+        assert cal.enroll(cache, COMPONENT, _dag())
+    assert cal.active_census(COMPONENT, cache).stimulus == {"prompt": "a stimulus", "max_tokens": 8, "seed": 1}
+    with cal.container_scope(cache, later):
+        assert cal.enroll(cache, "other", _dag())
+    assert cal.active_census("other", cache).stimulus["prompt"] == "a later request"
+
+
+def test_a_request_whose_setup_fails_leaves_no_stimulus_behind(tmp_path):
+    """A request that fails during its setup (before its flow handler runs, so before its end) leaves nothing: a census
+    enrolled afterwards, in or out of a unit of the container, names no stimulus."""
+    cache = _container(tmp_path)
+    _start_request(cache)                                        # stops (fails) at its defaults, never reaches its end
+    assert cal.enroll(cache, COMPONENT, _dag()) and cal.active_census(COMPONENT, cache).stimulus == {}
+    with cal.container_scope(cache):
+        assert cal.enroll(cache, "other", _dag())
+    assert cal.active_census("other", cache).stimulus == {}
 
 
 def test_an_expert_store_tail_run_under_a_census_counts_its_decode_step(monkeypatch):

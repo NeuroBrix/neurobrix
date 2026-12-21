@@ -296,7 +296,7 @@ def test_a_run_files_the_demand_it_ran_out_of_memory_at_under_its_own_engine(sto
     under the engine its branch's Prism reads it for (`engine_of(mode)`): a `--triton-sequential` run's was filed under
     the compiled engine, read by the PyTorch branch's plan."""
     if mode in branch_door.PYTORCH_MODES:
-        pytest.importorskip("torch")
+        pytest.importorskip("torch", reason="the PyTorch branch needs torch installed", exc_type=ModuleNotFoundError)
     from types import SimpleNamespace
     from neurobrix.cli.commands import run as R
     from neurobrix.core.memory import observed_demand as od
