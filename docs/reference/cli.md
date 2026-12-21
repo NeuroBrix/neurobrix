@@ -689,7 +689,8 @@ neurobrix autotune certify [options]
 | `--skip-keys` `SKIP_KEYS` | - | a file of "&lt;kernel qualname&gt; &lt;key repr&gt;" lines: keys a resumed sweep has done |
 | `--keys` `KEYS` | - | a file of "&lt;kernel qualname&gt;::&lt;key repr&gt;" lines (a coverage check's or a launch record's): certify exactly these keys, not the census table |
 | `--limit` `LIMIT` | - | stop after this many shapes |
-| `--only-missing` | off | skip shapes the directory already certifies |
+| `--only-missing` | off | skip shapes the directory already certifies; with --out, the shipped tables are read too (same class, bits epoch and generator) |
+| `--recertify-shipped` | off | with --only-missing --out: certify again the shapes the shipped tables already cover |
 | `--working-set-mb` `WORKING_SET_MB` | - | the working-set budget of this run in MiB: every key is priced by its phases before any draw and refused by name over it; pass the figure the run's guard kills at (default: no price door, the operand bound alone) |
 | `--allow-uncheckpointed` | off | certify with no checkpointer holding the repository - the proofs then exist only where they are written, which three mains cuts have already cost; say it deliberately or start tools/certified_checkpoint.py |
 | `--reprove-unclocked` | off | skip only the shapes certified for this card's class AT A RECORDED CLOCK; a proof that does not say its clock is re-proven at the protocol clock |

@@ -523,7 +523,10 @@ def create_parser(show_dev: bool = False):
     certify_p.add_argument('--skip-keys', default=None, help='a file of "<kernel qualname> <key repr>" lines: keys a resumed sweep has done')
     certify_p.add_argument('--keys', default=None, help='a file of "<kernel qualname>::<key repr>" lines (a coverage check\'s or a launch record\'s): certify exactly these keys, not the census table')
     certify_p.add_argument('--limit', type=int, default=None, help='stop after this many shapes')
-    certify_p.add_argument('--only-missing', action='store_true', help='skip shapes the directory already certifies')
+    certify_p.add_argument('--only-missing', action='store_true', help='skip shapes the directory already certifies; '
+                           'with --out, the shipped tables are read too (same class, bits epoch and generator)')
+    certify_p.add_argument('--recertify-shipped', action='store_true',
+                           help='with --only-missing --out: certify again the shapes the shipped tables already cover')
     certify_p.add_argument('--working-set-mb', type=int, default=None,
                            help='the working-set budget of this run in MiB: every key is priced by its phases before any '
                                 'draw and refused by name over it; pass the figure the run\'s guard kills at '
