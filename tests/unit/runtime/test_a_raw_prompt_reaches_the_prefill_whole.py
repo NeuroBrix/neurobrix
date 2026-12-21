@@ -22,6 +22,7 @@ import pytest
 
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix import branch_door as _branch_door
+from tests.unit.tokenizer_facts import config as tokenizer_config
 RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
 
 BUILD_EXTENT, N = 23, 67
@@ -39,9 +40,9 @@ def _container(root):
     (tok / "tokenizer.json").write_text(json.dumps({
         "added_tokens": [], "normalizer": None, "pre_tokenizer": None, "post_processor": None, "decoder": None,
         "model": {"type": "BPE", "unk_token": "<unk>", "vocab": vocab, "merges": []}}))
-    (tok / "tokenizer_config.json").write_text(json.dumps({
-        "tokenizer_class": "PreTrainedTokenizerFast", "model_max_length": 4096, "chat_template": "{{ messages }}",
-        "add_bos_token": False, "add_eos_token": False}))
+    (tok / "tokenizer_config.json").write_text(json.dumps(tokenizer_config(
+        tokenizer_class="HFTokenizer", model_max_length=4096, chat_template="{{ messages }}",
+        unk_token="<unk>", unk_token_id=0)))
     return topology
 
 
@@ -62,7 +63,7 @@ def test_a_raw_prompt_longer_than_the_build_extent_reaches_the_prefill_whole(tmp
     topology = _container(root)
     defaults = {"type": "autoregressive_text", "chat_mode": True}
     executor = object.__new__(RuntimeExecutor)
-    executor.pkg = SimpleNamespace(topology=topology, defaults=defaults,
+    executor.pkg = SimpleNamespace(topology=topology, defaults=defaults, manifest={"model_name": "raw-prompt-lm"},
                                    modules={"tokenizer": {"type": "tokenizer", "path": "modules/tokenizer/"}})
     executor._nbx_path_str = str(root)
     executor.modules = {}

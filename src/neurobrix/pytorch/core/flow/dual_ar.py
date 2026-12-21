@@ -55,7 +55,10 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (None: no stop token)
+        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (fish_speech)
+        if im_end_id is None:
+            raise RuntimeError("ZERO FALLBACK: '<|im_end|>' missing from tokenizer special_tokens; "
+                               "the dual-AR slow model has no turn end to stop on.")
         self._ensure_weights_loaded(comp_name)
         slow_exec = self.ctx.executors[comp_name]
         fast_exec = self.ctx.executors.get("model.fast")
@@ -173,14 +176,13 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # Mask to semantic ids + stop token.
             mask = torch.full_like(slow_logits, float("-inf"))
             mask[:, sem_lo:sem_hi] = slow_logits[:, sem_lo:sem_hi]
-            if im_end_id is not None:
-                mask[:, im_end_id] = slow_logits[:, im_end_id]
+            mask[:, im_end_id] = slow_logits[:, im_end_id]
             slow_token = draw_from_probabilities(
                 mask[0].detach().float().cpu().numpy().astype(np.float64), temperature, top_p=top_p,
                 repetition_penalty=rep_pen, seen_ids=slow_history[-rep_window:], rng=sampler_rng)
             if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                 log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-            if im_end_id is not None and slow_token == im_end_id:
+            if slow_token == im_end_id:
                 break
             slow_history.append(slow_token)
             ctx = self._run_fast_codebooks(fast_exec, hidden[:, pos, :], slow_token, semantic_begin_id,

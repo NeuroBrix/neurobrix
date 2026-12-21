@@ -11,7 +11,7 @@ from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids, request_voice_fr
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from nbxtensor import Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
@@ -128,7 +128,10 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (None: no stop token)
+        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (fish_speech)
+        if im_end_id is None:
+            raise RuntimeError("ZERO FALLBACK: '<|im_end|>' missing from tokenizer special_tokens; "
+                               "the dual-AR slow model has no turn end to stop on.")
 
         fast_exec = self.ctx.executors.get("model.fast")
         if fast_exec is None:
@@ -185,15 +188,14 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                     np.save(_dsl, slow_logits)
                 masked = np.full_like(slow_logits, -np.inf)
                 masked[sem_lo:sem_hi] = slow_logits[sem_lo:sem_hi]
-                if im_end_id is not None:
-                    masked[im_end_id] = slow_logits[im_end_id]
+                masked[im_end_id] = slow_logits[im_end_id]
                 slow_token = _sample_token_np(masked, temperature, top_p=top_p,
                                               repetition_penalty=rep_pen,
                                               seen_ids=slow_history[-rep_window:],
                                               rng=sampler_rng)
                 if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                     _log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-                if im_end_id is not None and slow_token == im_end_id:
+                if slow_token == im_end_id:
                     break
                 slow_history.append(slow_token)
 
