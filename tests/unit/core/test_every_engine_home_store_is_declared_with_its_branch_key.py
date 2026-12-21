@@ -215,15 +215,16 @@ def test_a_branch_outside_the_engine_is_refused_by_name():
 # ---------------------------------------------------------------------------
 
 #: the only places at the home's root a store names: the configuration, the extracted and the downloaded containers, the
-#: work cache, and the old places of the files moved once from there (never read): the two files a person's choices
-#: are kept in, and the render checkpoints
-_ROOT_ENTRIES = {"config", "cache", "store", ".cache"}
+#: work cache, the home itself (the default daemon's socket, pid and log, a client's contract: wire-protocol.md), and
+#: the old places of the files moved once from there (never read): the two files a person's choices are kept in, and
+#: the render checkpoints
+_ROOT_ENTRIES = {"config", "cache", "store", ".cache", ""}
 _MOVED_ONCE = {"paths.json", "license_acceptances.json", "checkpoints"}
 
 
 def test_every_store_lives_in_config_or_cache_or_the_store(found):
     at_root = sorted((m, p) for m, p in found if p.split("/")[0] not in _ROOT_ENTRIES | _MOVED_ONCE)
-    assert not at_root, f"stores at the engine home's root, outside config/, cache/, store/ and .cache/: {at_root}"
+    assert not at_root, f"stores at the engine home's root, outside config/, cache/, store/, .cache/ and the daemon's files: {at_root}"
     # the extracted models, and beside them the quantized weights (a dropped-weight model's only weights)
     assert {p for m, p in found if p.split("/")[0] == "cache"} == {"cache", "cache/quant/{branch}"}, \
         "a work file among the extracted models"

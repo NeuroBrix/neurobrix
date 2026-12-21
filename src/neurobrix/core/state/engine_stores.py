@@ -9,7 +9,8 @@ The home's layout (`core.paths`, 2026-12-21):
   * .cache/: everything the engine writes while it works and can write again. .cache/<branch>/ holds what one branch
     wrote (`paths.branch_cache`): its measured records, its replay cache, its render checkpoints; a neutral work
     file sits directly in .cache/. The quantized weights stay in cache/quant/<branch>/: for a model imported with
-    --drop-original-weights they are its only weights.
+    --drop-original-weights they are its only weights. The default daemon's socket, pid and log stay at the home
+    itself, where every client looks for them (docs/reference/wire-protocol.md).
 Nothing is read where an engine before this layout kept it: what can be measured again is measured again. The files
 a person wrote (paths.json, the license acceptances, the rig protocols) are moved once into config/ by the
 configuration's door (`paths.move_user_choices_once`), and a render's checkpoint once into its branch's directory when
@@ -137,8 +138,9 @@ STORES: Tuple[Store, ...] = (
           "a user's report comparing the two branches (both arms' dumps, named per arm); no run reads it",
           ("neurobrix.cli.commands.drift",), paths=(".cache/drift/{args.model}",)),
     Store("serving daemon directory", NEUTRAL,
-          "the default instance's socket, pid, log and request spool, made again at each start",
-          ("neurobrix.serving.protocol",), paths=(".cache/daemon",)),
+          "the default instance's socket, pid, log and request spool, at the home itself as before this layout: a "
+          "client's contract (docs/reference/wire-protocol.md), so it does not move",
+          ("neurobrix.serving.protocol",), paths=("",)),
     # --- store/: the downloads (unchanged) ---------------------------------------------------------------------------
     Store("container store", NEUTRAL, "the downloaded containers, as served",
           ("neurobrix.core.paths",), paths=("store",)),

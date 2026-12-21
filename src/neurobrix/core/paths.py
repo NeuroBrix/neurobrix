@@ -34,7 +34,9 @@ THE HOME'S LAYOUT (2026-12-21):
   .cache/<branch>/   everything one branch writes while it works and can write
                      again: its measured records, its replay cache, its render
                      checkpoints (`branch_cache`);
-  .cache/<name>      the neutral work files no branch owns (`work_cache`).
+  .cache/<name>      the neutral work files no branch owns (`work_cache`);
+  the home itself    the default daemon's socket, pid and log, where every
+                     client looks for them (docs/reference/wire-protocol.md).
 
 Nothing is read where an engine before this layout kept it: what can be
 measured again is measured again. The files a person wrote (paths.json, the
@@ -245,7 +247,7 @@ def config_dir() -> Path:
 def work_cache() -> Path:
     """The home's work cache (`.cache/`): everything the engine writes while it works and can write again, apart from
     the extracted models (`cache_dir`). A branch's own work is kept under `branch_cache`; a neutral work file (the
-    daemon's directory, the update check, the provisioned interpreters) directly here. Named, not created."""
+    update check, the provisioned interpreters) directly here. Named, not created."""
     return engine_home() / ".cache"
 
 

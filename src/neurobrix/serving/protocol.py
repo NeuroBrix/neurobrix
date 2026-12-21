@@ -26,10 +26,9 @@ from pathlib import Path
 # Platform detection
 IS_WINDOWS = sys.platform == "win32"
 
-# Daemon file locations: the default instance's socket, pid, log and request spool, made again at each start, in the
-# engine home's cache
-from neurobrix.core.paths import work_cache as _work_cache
-DAEMON_DIR = _work_cache() / "daemon"
+# Daemon file locations
+from neurobrix.core.paths import engine_home as _engine_home
+DAEMON_DIR = _engine_home()
 
 #: The fixed loopback port of the DEFAULT Windows instance (no `NBX_SOCKET_PATH`):
 #: the historical transport, kept byte-for-byte for the instance that never

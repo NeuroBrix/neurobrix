@@ -43,8 +43,7 @@ def test_stop_names_a_daemon_that_was_killed(tmp_path):
     home.mkdir()
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
-    (home / ".cache" / "daemon").mkdir(parents=True)
-    (home / ".cache" / "daemon" / "daemon.pid").write_text(str(dead.pid))
+    (home / "daemon.pid").write_text(str(dead.pid))
     repo = Path(__file__).resolve().parents[3]
     env = {**os.environ, "NEUROBRIX_HOME": str(home), "CUDA_VISIBLE_DEVICES": "", "PYTHONNOUSERSITE": "1",
            "PYTHONPATH": os.pathsep.join([str(repo / "src"), *filter(None, [os.environ.get("PYTHONPATH")])])}
@@ -54,7 +53,7 @@ def test_stop_names_a_daemon_that_was_killed(tmp_path):
     p = subprocess.run([sys.executable, "-m", "neurobrix", "stop"], capture_output=True, text=True, env=env, timeout=120)
     assert p.returncode == 0, p.stderr
     assert f"the daemon (PID {dead.pid}) ended without its shutdown" in p.stdout, p.stdout
-    assert not (home / ".cache" / "daemon" / "daemon.pid").exists()
+    assert not (home / "daemon.pid").exists()
 
 
 def test_a_cold_request_ends_with_every_component_uninstalled_and_its_block_released():
