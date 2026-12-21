@@ -58,10 +58,10 @@ def path(model: str, component: str, branch: Optional[str] = None) -> Path:
     return store_dir(model, branch) / f"{component}.routing_reuse.json"
 
 
-def load(model: str, component: str) -> Optional[Dict[str, object]]:
-    """The recorded fact ({"curve": {slots: hit}, "tokens", "layers", "top_k", "n_experts", "source"}) this process's
-    branch measured, or None."""
-    p = path(model, component)
+def load(model: str, component: str, branch: Optional[str] = None) -> Optional[Dict[str, object]]:
+    """The recorded fact ({"curve": {slots: hit}, "tokens", "layers", "top_k", "n_experts", "source"}) `branch`
+    measured (None: the branch this process runs, as `path`), or None."""
+    p = path(model, component, branch)
     if not p.is_file():
         return None
     data = json.loads(p.read_text(encoding="utf-8"))

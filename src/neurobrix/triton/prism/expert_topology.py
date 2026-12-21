@@ -260,8 +260,8 @@ def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, floa
     2026-10-28: 8 -> 0.30, 16 -> 0.53, 32 -> 0.74, 64 -> 0.93, 96 -> 0.96). Read as the calibration record is
     (`precision_contract.load_calibration`): the ARTIFACT's own section first (components/<component>/profile.json
     `routing_reuse.hit_by_slots_per_layer`, embedded by the container builder), else the ENGINE STORE beside the calibration records
-    (`core/runtime/routing_reuse.load`: this branch's record `curve`, written by its expert store at the end of a
-    decode). [(slots, hit)] ascending, or None when neither states one (the price
+    (`core/runtime/routing_reuse.load`: the triton branch's record `curve`, whatever branch the process runs, written
+    by its expert store at the end of a decode). [(slots, hit)] ascending, or None when neither states one (the price
     then refuses by name). Card-less tests pin the store empty (`_pinned_machine.pin_no_calibration`)."""
     import json
     from pathlib import Path
@@ -276,8 +276,8 @@ def routing_reuse(cache_path, component: str) -> Optional[List[Tuple[float, floa
         from neurobrix.core.runtime import routing_reuse as _rr
         from neurobrix.core.runtime.precision_contract import registry_model_name
         model = str(registry_model_name(cache_path))
-        src = _rr.path(model, component)
-        curve = (_rr.load(model, component) or {}).get("curve")
+        src = _rr.path(model, component, "triton")
+        curve = (_rr.load(model, component, "triton") or {}).get("curve")
     if not curve:
         return None
     pts = sorted((float(k), float(v)) for k, v in curve.items())

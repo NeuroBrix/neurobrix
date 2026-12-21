@@ -516,9 +516,10 @@ class TritonLMSession:
         # skipping kills retains every intermediate of the whole
         # forward and blows up VRAM as the context lengthens
         # (audit #2 F2). Run kills like prefill (skip_kills=False):
-        # the deferred-drain sync still guarantees no UAF.
+        # the deferred-drain sync still guarantees no UAF. A decode step all the same: counted as one by the
+        # precision census (`_run_decode_step`), as the KV path's.
         self._add_visual_stubs(run_inputs)
-        outputs = self.executor.run(run_inputs, skip_kills=False)
+        outputs = self._run_decode_step(run_inputs, skip_kills=False)
         # Prefer the explicit pre-lm_head capture (same cascade as prefill
         # and the KV-cache decode path - R30 symmetry; the former direct
         # _extract_hidden call skipped the capture and its first-output

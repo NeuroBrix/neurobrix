@@ -40,6 +40,7 @@ def _store(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "_ACTIVE", None)
     monkeypatch.setattr(cal, "_EVERY", False, raising=False)
     monkeypatch.setattr(cal, "_DECODING", set())
+    monkeypatch.setattr(cal, "_REQUEST_STIMULUS", {})
     monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
     monkeypatch.setenv("NBX_LAZY_BIND", "0")
 
@@ -85,7 +86,7 @@ class _Executor:
     def __init__(self, cache, seq):
         self._cache_path, self._component_name, self.mode, self._triton_seq = cache, COMPONENT, "triton", seq
         self._fp32_constants_bound, self._pre_op_callback, self._persistent_pre_op_callback = True, None, None
-        self._weights, self._parked_inputs, self.flags = {}, {}, []
+        self._weights, self._parked_inputs, self.flags, self.kills = {}, {}, [], []
 
     def _ensure_triton_compiled(self, device_idx):
         pass
@@ -96,6 +97,7 @@ class _Executor:
     def run(self, run_inputs, skip_kills=False):
         from neurobrix.triton.core.runtime.graph_executor_triton import _run_triton_compiled
         self.flags.append(self.decode_step)
+        self.kills.append(skip_kills)
         return _run_triton_compiled(self, {}, 0, skip_kills)
 
     def get_hidden_states(self, expected_hidden_dim=None, expected_batch_size=None):
@@ -179,6 +181,87 @@ def test_a_triton_measuring_request_counts_its_decode_steps_names_its_stimulus_a
     assert rec.reference.endswith(":triton")
     assert not cal.store_path(MODEL, COMPONENT, "pytorch").exists()
     assert not cal.measuring()
+
+
+def test_a_cold_request_that_enrolls_at_its_first_compile_names_its_stimulus(tmp_path, monkeypatch):
+    """The cold first request: nothing is enrolled when it starts (`measuring()` is False then), the component's
+    census is enrolled DURING it, at the Triton sequence's compile (`_ensure_triton_compiled` ->
+    `precision_contract.resolve(measure=True)`); its record still names the request's stimulus. The request's end
+    hands the stimulus back: a census enrolled after it names none."""
+    from neurobrix.core.runtime import precision_contract as pc
+    from neurobrix.triton.core.runtime.executor import RuntimeExecutor
+    cache = _container(tmp_path)
+    run_ops = [PREFILL_OPS]
+    ex = _Executor(cache, _sequence(monkeypatch, lambda: run_ops[0]))
+    compiled = []
+
+    def compile_once(device_idx):                                    # the sequence compiles at its first run only
+        if not compiled:
+            compiled.append(pc.resolve(cache, COMPONENT, _dag(), compute_dtype="float16", measure=True))
+    ex._ensure_triton_compiled = compile_once
+    assert not cal.measuring()
+    _start_request(cache)
+    session = _session(monkeypatch, ex)
+    path = cal.store_path(MODEL, COMPONENT, "triton")
+    with cal.container_scope(cache):
+        ex.run({})                                                   # the prefill, its compile enrolls the census
+        assert cal.measuring()
+        run_ops[0] = DECODE_OPS
+        for _ in range(3):
+            session.decode_step(_Host(np.zeros((1, 1), dtype=np.int64)))
+    rec = cal.CalibrationRecord.load(path)
+    assert rec.stimulus == {"prompt": "a stimulus", "max_tokens": 8, "seed": 1} and rec.decode_steps == 2
+    me = SimpleNamespace(executors={}, _container_identity=lambda: cache)
+    RuntimeExecutor._end_of_request(me, SimpleNamespace(alone=lambda: True), None)
+    assert cal.enroll(cache, "other", _dag()) and cal.active_census("other", cache).stimulus == {}
+
+
+def test_an_expert_store_tail_run_under_a_census_counts_its_decode_step(monkeypatch):
+    """A routed component whose expert store holds a card-held tail runs its step through `_run_expert_tail` (each
+    segment direct: the replay declines under a census); that run is a pass of its census like any other, counted
+    with its decode-step flag. A tail run that raises counts nothing."""
+    import neurobrix.triton.sequence as S
+    seq = _sequence(monkeypatch, lambda: PREFILL_OPS)
+    monkeypatch.setattr(S._replay, "ENABLED", True)
+    seq._is_multi_device, seq._expert_store = True, object()
+    seq._expert_tail_cut = lambda: 1
+    seq._expert_segments = lambda: [("direct", 0, 1, None, None)]
+    ran = []
+    seq._run_multi_device = lambda skip_kills, pre_op_callback: ran.append("direct")
+    census = cal.RangeCensus()
+    monkeypatch.setattr(cal, "_ACTIVE", {(None, COMPONENT): census})
+    monkeypatch.setattr(cal, "_EVERY", True)
+    seq.run(decode_step=True)
+    assert ran == ["direct"] and census.passes == 1 and census.decode_steps == 1
+
+    def fails(skip_kills, pre_op_callback):
+        raise RuntimeError("the tail failed")
+    seq._run_multi_device = fails
+    with pytest.raises(RuntimeError, match="the tail failed"):
+        seq.run(decode_step=True)
+    assert census.passes == 1 and census.decode_steps == 1
+
+
+def test_a_full_context_decode_step_is_counted_as_a_decode_step(tmp_path, monkeypatch):
+    """A session with no KV cache nor recurrent state (the O(n) path, `NBX_KV_RECOMPUTE=1`) re-runs the whole context
+    at each decode step: still a decode step for the census, its kills kept (`skip_kills=False`, the full context's
+    intermediates are large)."""
+    import neurobrix.triton.session as sess
+    cache = _container(tmp_path)
+    ex = _Executor(cache, _sequence(monkeypatch, lambda: PREFILL_OPS))
+    session = _session(monkeypatch, ex)
+    session.kv_wrapper = None
+    session._accumulated_ids = _Host(np.zeros((1, 4), dtype=np.int64))
+    session._to_session_device = lambda t: t
+    monkeypatch.setattr(sess, "_nbx_device", SimpleNamespace(select_for_launch=lambda idx: None, synchronize=lambda: None))
+    monkeypatch.setattr(sess, "nt", SimpleNamespace(cat=lambda ts, dim: _Host(np.concatenate([t.a for t in ts], axis=dim))))
+    census = cal.RangeCensus()
+    monkeypatch.setattr(cal, "_ACTIVE", {(cache, COMPONENT): census})
+    monkeypatch.setattr(cal, "_EVERY", True)
+    with cal.container_scope(cache):
+        session.decode_step(_Host(np.zeros((1, 1), dtype=np.int64)))
+    assert ex.flags == [True] and ex.kills == [False] and ex.decode_step is False
+    assert census.passes == 1 and census.decode_steps == 1
 
 
 def test_a_verify_step_of_several_rows_is_counted_as_a_decode_step(tmp_path, monkeypatch):

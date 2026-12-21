@@ -256,7 +256,8 @@ def test_a_routing_reuse_record_one_branch_measured_is_never_read_by_the_other(s
     trace = rr.ExpertTrace(MODEL, COMPONENT, writer, top_k=2, n_experts=4)
     for routed in ([0, 1], [0, 2], [0, 1]):
         trace.note("block.0", routed)
-    assert trace.write("test") == cal.STORE_ROOT / MODEL / writer / f"{COMPONENT}.routing_reuse.json"
+    written = trace.write("test")
+    assert written == cal.STORE_ROOT / MODEL / writer / f"{COMPONENT}.routing_reuse.json"
     _runs(writer)
     assert rr.load(MODEL, COMPONENT)["frequency"] == {"block.0": [3, 2, 1, 0]}
     assert rr.recorded_frequency(store, COMPONENT, n_experts=4) == {"block.0": [3, 2, 1, 0]}

@@ -2345,13 +2345,14 @@ class TritonSequence(SequenceSteps):
                 _inv.release()
                 _inv = None
             self._run_skip = self._inv_skip if _inv is not None and _inv.begin(self._arena) else None
+            _tail_ran = False       # the expert-store tail ran the step: no op-by-op run after it, its pass still counted
             if _replay.ENABLED and getattr(self, "_deferred_at", None):
                 pass        # a parked input binds at its first reader; a frozen plan launches with every input bound
             elif (_replay.ENABLED
                   and getattr(self, "_expert_store", None) is not None and self._is_multi_device
                   and self._expert_tail_cut() is not None):
                 self._run_expert_tail(skip_kills, pre_op_callback)
-                return
+                _tail_ran = True
             elif _replay.ENABLED and (not self._is_multi_device
                                       or _replay.MULTIDEV_PROOF):
                 if _replay.maybe_run(self, skip_kills, pre_op_callback):
@@ -2359,32 +2360,33 @@ class TritonSequence(SequenceSteps):
             elif _replay.ENABLED:
                 _replay._decline(self, "its ops run on several devices (host-held weights or several cards) and a "
                                        "multi-device replay is proven only for an expert store's card-held tail")
-            if _parked is not None:
-                # The executor skipped bind_weights on the strength of
-                # would_replay(); replay then declined (or was disabled
-                # between the check and the run). Bind NOW, before any op
-                # executes - the skip must never be observable on the
-                # op-by-op path.
-                _log.debug("[LazyBind] late-bind fired (replay declined after would_replay said yes)")
-                self.bind_weights(_parked)
-            try:
-                if self._is_multi_device:
-                    self._run_multi_device(skip_kills, pre_op_callback)
-                else:
-                    self._run_single_device(skip_kills, pre_op_callback)
-                if _inv is not None and self._run_skip is None:
-                    _inv.end(self._arena)
-            except BaseException:
-                if _inv is not None:
-                    _inv.release()
-                raise
-            finally:
-                self._deferred_at = None    # a parked input not bound by this run is never bound by the next
-                # the loops name each op for the keys it forms (census `set_op`); once the sequence
-                # returns, a key a flow forms between components is charged to no op
-                from neurobrix.kernels import census as _key_census
-                if _key_census.recording():
-                    _key_census.set_op(None)
+            if not _tail_ran:
+                if _parked is not None:
+                    # The executor skipped bind_weights on the strength of
+                    # would_replay(); replay then declined (or was disabled
+                    # between the check and the run). Bind NOW, before any op
+                    # executes - the skip must never be observable on the
+                    # op-by-op path.
+                    _log.debug("[LazyBind] late-bind fired (replay declined after would_replay said yes)")
+                    self.bind_weights(_parked)
+                try:
+                    if self._is_multi_device:
+                        self._run_multi_device(skip_kills, pre_op_callback)
+                    else:
+                        self._run_single_device(skip_kills, pre_op_callback)
+                    if _inv is not None and self._run_skip is None:
+                        _inv.end(self._arena)
+                except BaseException:
+                    if _inv is not None:
+                        _inv.release()
+                    raise
+                finally:
+                    self._deferred_at = None    # a parked input not bound by this run is never bound by the next
+                    # the loops name each op for the keys it forms (census `set_op`); once the sequence
+                    # returns, a key a flow forms between components is charged to no op
+                    from neurobrix.kernels import census as _key_census
+                    if _key_census.recording():
+                        _key_census.set_op(None)
             # Precision calibration: one pass of this component is complete, a decode step or not (the Triton
             # engine's census - the ATen loop counts its own); the executor ends the run (`calibration.end_of_run`).
             from neurobrix.core.dtype import calibration as _cal_pass

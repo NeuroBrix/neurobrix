@@ -9,6 +9,7 @@ What this test does if the code is wrong:
 No device, no model: the run and the census are stand-ins; the label is read from the record calibrate builds.
 Run: python -m pytest tests/unit/cli/test_calibrate_records_the_engine_it_ran.py
 """
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -72,7 +73,7 @@ def test_the_record_names_the_engine_that_ran(census, flags, engine):
     assert census.ran == [engine]                      # what the run took
     assert census.built == [reference if engine == "compiled" else f"{reference}:{engine}"]   # what the record says
     branch = "pytorch" if engine == "compiled" else "triton"
-    assert [str(p) for p in census.saved] == [f"a-model/{branch}/lm.json"]   # the part of the branch that ran (A.3)
+    assert census.saved == [Path("a-model", branch, "lm.json")]   # the part of the branch that ran (A.3)
 
 
 def test_hardware_arch_key_reads_device_spec_brand_and_architecture(monkeypatch):
