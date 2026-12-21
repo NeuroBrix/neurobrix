@@ -41,8 +41,8 @@ def test_the_derived_rows_are_the_walked_rows(workshop_configuration, tmp_path):
         pytest.skip(f"needs {MODEL}'s container at {root} (`neurobrix import {MODEL}`, or NEUROBRIX_CACHE naming a "
                     f"catalogue that holds it): absent here")
     home = tmp_path / "home"
-    (home / "hardware").mkdir(parents=True)
-    shutil.copyfile(FIXTURE, home / "hardware" / FIXTURE.name)
+    (home / "config" / "hardware").mkdir(parents=True)
+    shutil.copyfile(FIXTURE, home / "config" / "hardware" / FIXTURE.name)
     table = REPO / "src/neurobrix/config/census/nvidia/volta/16g.jsonl"
     walked = _rows(table, MODEL)
     assert walked, f"the committed table holds no walked rows for {MODEL}"

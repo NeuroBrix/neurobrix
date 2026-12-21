@@ -1742,14 +1742,14 @@ def _cmd_hub(args):
 # ============================================================================
 # LICENSE ACCEPTANCE CACHE
 # ============================================================================
-# Stored in ~/.neurobrix/license_acceptances.json
+# Stored in ~/.neurobrix/config/license_acceptances.json
 # Hub is the source of truth for gating. This file only records user consent.
 
 from pathlib import Path
 from datetime import datetime, timezone
 
-from neurobrix.core.paths import engine_home as _engine_home
-_ACCEPTANCES_FILE = _engine_home() / "license_acceptances.json"
+from neurobrix.core.paths import license_acceptances_file as _license_acceptances_file
+_ACCEPTANCES_FILE = _license_acceptances_file()
 
 
 def _print_noninteractive_license_help(model_ref: str, license_name: str, full_url: str) -> None:

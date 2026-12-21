@@ -33,8 +33,8 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 HARDWARE_DIR = PROJECT_ROOT / "config" / "hardware"
 #: The machine's GENERATED profiles (`default`, `default-<tag>`), ONE place per machine beside the measured-facts store,
 #: never inside a source tree, where each tree kept its own copy (the team's review, 2026-11-02).
-from neurobrix.core.paths import engine_home as _engine_home
-GENERATED_DIR = _engine_home() / "hardware"
+from neurobrix.core.paths import config_dir as _config_dir
+GENERATED_DIR = _config_dir() / "hardware"
 
 
 #: how a profile comes to state its cards' runtime context, the remedy the solver's `ProfileFactMissing` names: a

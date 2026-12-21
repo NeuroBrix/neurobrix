@@ -25,7 +25,7 @@ import pytest
 # $NEUROBRIX_REPLAY_CACHE), the setup probe cache, the daemon's directory and its request spool, the hardware profiles,
 # the calibration store, the render checkpoints, the license acceptances, the update check, the quantized weight cache;
 # the cache and the store follow the home unless $NEUROBRIX_CACHE / $NEUROBRIX_STORE name them; the machine's
-# configuration is `~/.neurobrix/paths.json` (`paths.CONFIG_FILE`). Before this block a unit run wrote several of
+# configuration is `~/.neurobrix/config/paths.json` (`paths.CONFIG_FILE`). Before this block a unit run wrote several of
 # them into the real home (the probe cache and the spool of the account that ran it).
 #
 # So, before the engine is imported, the process's home is a session directory of its own, and each test runs in a
@@ -63,7 +63,7 @@ _HOME_PREFIX = "nbx-test-home-"
 def _point_home_at(home: Path, setenv, delenv) -> None:
     home.mkdir(parents=True, exist_ok=True)
     setenv("NEUROBRIX_HOME", str(home))
-    setenv("NEUROBRIX_REPLAY_CACHE", str(home / "replay_cache"))
+    setenv("NEUROBRIX_REPLAY_CACHE", str(home / ".cache" / "triton" / "replay_cache"))
     delenv("NEUROBRIX_CACHE")
     delenv("NEUROBRIX_STORE")
 

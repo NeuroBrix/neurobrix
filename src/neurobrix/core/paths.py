@@ -15,10 +15,36 @@ RESOLUTION ORDER, and each step is deliberate:
 
   1. the environment (`NEUROBRIX_CACHE`, `NEUROBRIX_STORE`, `NEUROBRIX_HOME`) -
      one run, one shell, an operator override;
-  2. `~/.neurobrix/paths.json` - this MACHINE's durable answer, which is what a
-     daemon and a cron job read too, and what a symlink would otherwise have to
-     pretend;
-  3. `~/.neurobrix/{cache,store}` - the default, unchanged.
+  2. `~/.neurobrix/config/paths.json` - this MACHINE's durable answer, which is
+     what a daemon and a cron job read too, and what a symlink would otherwise
+     have to pretend;
+  3. `<home>/cache` and `<home>/store` - the default, unchanged.
+
+THE HOME'S LAYOUT (2026-12-21):
+
+  config/            what a person chose and what the machine is, common to both
+                     branches: paths.json, the license acceptances, the generated
+                     hardware profiles, the setup probe (`config_dir`);
+  cache/             the extracted containers, one copy for both branches
+                     (`cache_dir`, unchanged), and each branch's quantized
+                     weights (cache/quant/<branch>/, unchanged: for a model
+                     imported with --drop-original-weights they are its only
+                     weights);
+  store/             the downloaded containers (`store_dir`, unchanged);
+  .cache/<branch>/   everything one branch writes while it works and can write
+                     again: its measured records, its replay cache, its render
+                     checkpoints (`branch_cache`);
+  .cache/<name>      the neutral work files no branch owns (`work_cache`);
+  the home itself    the default daemon's socket, pid and log, where every
+                     client looks for them (docs/reference/wire-protocol.md).
+
+Nothing is read where an engine before this layout kept it: what can be
+measured again is measured again. The files a person wrote or may have edited
+(paths.json, the license acceptances, the rig protocols, the generated hardware
+profiles) are moved ONCE into config/, by the
+configuration's own door before its first read in the process, whoever the
+caller is (`move_user_choices_once`). Every store is declared in
+`core/state/engine_stores.STORES`.
 
 A CONFIGURED path that does not exist is REFUSED BY NAME. It is not created and
 it is not quietly replaced by the default: a machine told to read its models
@@ -34,13 +60,18 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Optional
 from neurobrix import branch_door
 
 #: Where the machine's durable answer lives. Not configurable - it is the thing
 #: that says where everything else is.
-CONFIG_FILE = Path.home() / ".neurobrix" / "paths.json"
+CONFIG_FILE = Path.home() / ".neurobrix" / "config" / "paths.json"
+#: where an engine before the config/ layout kept it: moved once (`move_user_choices_once`), never read
+_ROOT_CONFIG_FILE = Path.home() / ".neurobrix" / "paths.json"
+#: the licenses a person accepted, a file of the configuration (`license_acceptances_file`)
+LICENSE_ACCEPTANCES = "license_acceptances.json"
 
 _ENV = {"home": "NEUROBRIX_HOME", "cache": "NEUROBRIX_CACHE", "store": "NEUROBRIX_STORE"}
 
@@ -114,7 +145,9 @@ def _ensure_default_dir(default: Path, key: str) -> Path:
 
 def read_config() -> dict:
     """The machine's configuration file as one object ({} when there is none): the paths, and the settings a person
-    chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object."""
+    chose (`core.settings`). Refused by name when it cannot be read or is not a JSON object. The configuration's door:
+    a person's files kept at the home's root by an engine before config/ are moved first (`move_user_choices_once`)."""
+    move_user_choices_once()
     try:
         text = CONFIG_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -191,7 +224,7 @@ def neurobrix_home(*, create: bool = True) -> Path:
 
 
 def engine_home() -> Path:
-    """The engine's home as configured ($NEUROBRIX_HOME, else ~/.neurobrix/paths.json's `home`, else ~/.neurobrix),
+    """The engine's home as configured ($NEUROBRIX_HOME, else ~/.neurobrix/config/paths.json's `home`, else ~/.neurobrix),
     neither created nor checked: what a module's directory constant is computed from at import. A constant written
     `Path.home() / ".neurobrix" / ...` ignored a configured home (Apple silicon's new-user run, 2026-11-07: the replay cache,
     the license acceptances and the hardware profiles went to ~/.neurobrix while NEUROBRIX_HOME pointed elsewhere)."""
@@ -204,9 +237,89 @@ def engine_home() -> Path:
     return Path.home() / ".neurobrix"
 
 
+def config_dir() -> Path:
+    """The home's configuration: what a person chose and what the machine is (the license acceptances, the generated
+    hardware profiles, the setup probe), common to both branches. Named, not created: its writer makes it. The
+    configuration's door, as `read_config` (a home named by $NEUROBRIX_HOME never reads paths.json)."""
+    move_user_choices_once()
+    return engine_home() / "config"
+
+
+def work_cache() -> Path:
+    """The home's work cache (`.cache/`): everything the engine writes while it works and can write again, apart from
+    the extracted models (`cache_dir`). A branch's own work is kept under `branch_cache`; a neutral work file (the
+    update check, the provisioned interpreters) directly here. Named, not created."""
+    return engine_home() / ".cache"
+
+
+def branch_cache(branch: Optional[str] = None, *, under=None) -> Path:
+    """`branch`'s part of the work cache (None: the branch this process runs), what that branch writes while it works: the
+    other branch never opens it (RED_LINES A.3). `under`: the cache it is part of (default `work_cache()`; a store
+    that names its own root - the calibration store's `STORE_ROOT` - passes it). Named, not created."""
+    from neurobrix.core.state.engine_stores import branch_key
+    return (work_cache() if under is None else Path(under)) / branch_key(branch)
+
+
+def license_acceptances_file() -> Path:
+    """The licenses the person accepted, one record per model (`cli/commands/registry`)."""
+    return config_dir() / LICENSE_ACCEPTANCES
+
+
+#: the move is done once per process (`move_user_choices_once`); re-entrant: the move reads the configuration it moves
+_MOVE_LOCK = threading.RLock()
+_MOVED = [False]
+
+
+def move_user_choices_once() -> None:
+    """The files a person wrote, kept at the home's root by an engine before the config/ layout, moved into config/:
+    the machine's paths.json first (its `home` says where the others are), then the license acceptances, the rig
+    protocols an operator declared (`rig_protocol.<backend>.json`, `rig_protocol.json`) and the generated hardware
+    profiles (hardware/*.yml, which a person may have edited, and which an explicit `--hardware default-<tag>` names). Called by the configuration's
+    doors (`read_config`, `config_dir`) before their first answer in the process, so a Python caller that never runs
+    the CLI (`NBXCache`, `cache_dir`, a client) reads the moved file; done once per process, a no-op afterwards.
+
+    AUTHORITY: once config/ holds a file, the copy at the root is never read. A root file written later (by an engine
+    before this layout) or found beside one already in config/ is left where it is, untouched, and the config/ one is
+    the machine's answer. Nothing is merged and nothing falls back to the root."""
+    with _MOVE_LOCK:
+        if _MOVED[0]:
+            return
+        _MOVED[0] = True
+        move_once(_ROOT_CONFIG_FILE, CONFIG_FILE)
+        move_once(engine_home() / LICENSE_ACCEPTANCES, license_acceptances_file())   # after paths.json: its `home`
+        for old in sorted(engine_home().glob("rig_protocol*.json")):
+            move_once(old, config_dir() / old.name)
+        for old in sorted((engine_home() / "hardware").glob("*.yml")):   # a generated profile a person may have edited
+            move_once(old, config_dir() / "hardware" / old.name)
+
+
+def move_once(old: Path, new: Path) -> bool:
+    """Move the file `old` to `new` unless `new` is already there: True when this call moved it. Never overwrites, and
+    safe when two processes move the same file at once (the first link wins; the other finds the place taken, or the
+    file gone, and does nothing). A symlink is moved as a link to its resolved absolute target: a relative link moved
+    as is would point at another file from its new directory. A move the file system refuses is refused by name."""
+    if not old.is_file() or new.exists() or new.is_symlink():
+        return False
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        if old.is_symlink():
+            os.symlink(old.resolve(), new)
+        else:
+            os.link(old, new)                     # no-clobber: a destination created meanwhile raises FileExistsError
+    except (FileExistsError, FileNotFoundError):  # another process moved it first
+        return False
+    except OSError as exc:
+        raise PathNotConfigured(
+            f"{old} must move to {new} (the engine home's config/ layout) and the move failed ({exc}). Move it by hand; "
+            f"the engine does not read it at its old place.") from exc
+    old.unlink(missing_ok=True)
+    return True
+
+
 def cache_dir(*, create: bool = True) -> Path:
-    """Extracted models, read at every run. `create=False`: the default location is named, not made (a reader that
-    only looks - `clean --dry-run` - leaves no directory behind); a configured one is still checked."""
+    """Extracted models, read at every run, one copy for both branches. `create=False`: the default location is named,
+    not made (a reader that only looks - `clean --dry-run` - leaves no directory behind); a configured one is still
+    checked."""
     return _resolve("cache", neurobrix_home(create=create) / "cache", create=create)
 
 

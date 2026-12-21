@@ -7,7 +7,8 @@ on the kernels the model's graph runs - 67 MB for HAT-L x4, 911 MB for Wan2.2-I2
 
 So the engine measures it on every run it can (Triton on an accelerator: driver used less the allocator's own live bytes,
 its pool included, at the run's end less the same reading before the executor exists) and records the largest seen, per
-engine and architecture, in the engine store beside the calibration records. Prism reads it for the model it plans
+architecture, in the engine store beside the calibration records, in the part of the branch that measured it
+(`calibration.store_dir`: the other branch never reads it). Prism reads it for the model it plans
 (`PrismSolver._runtime_growth`); a model never measured is planned against the vendor file's measured envelope.
 
 A record carries the method that measured it (`METHOD`), and only a record of this method is read: a figure written by
@@ -27,13 +28,11 @@ import logging
 _log = logging.getLogger(__name__)
 
 
-def _root() -> Path:
-    from neurobrix.core.dtype.calibration import STORE_ROOT
-    return Path(STORE_ROOT)
-
-
-def path(model: str) -> Path:
-    return _root() / model / "runtime_growth.json"
+def path(model: str, engine: str) -> Path:
+    """`model`'s record in the part of the store of the branch `engine` runs (`calibration.store_dir`)."""
+    from neurobrix import branch_door
+    from neurobrix.core.dtype.calibration import store_dir
+    return store_dir(model, branch_door.side_of(engine)) / "runtime_growth.json"
 
 
 #: the measuring method a record states, and the only one `load` reads. v3 (2026-11-02): what the driver attributes to
@@ -51,10 +50,10 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
     """The recorded growth in MB of `model` under `engine` on `architecture`, or None (never measured)."""
     if not model:
         return None
-    p = path(model)
+    p = path(model, engine)
     if not p.is_file():
         return None
-    value = ((json.loads(p.read_text(encoding="utf-8")) or {}).get(engine) or {}).get(str(architecture))
+    value = (json.loads(p.read_text(encoding="utf-8")) or {}).get(str(architecture))
     if not isinstance(value, dict) or value.get("method") != METHODS.get(engine):
         return None              # another method's figure, or one that states none: not this measurement
     return float(value["mb"])
@@ -75,14 +74,13 @@ def record(model: Optional[str], engine: str, architecture: str, before: Dict[in
             return None
     grown = max(after[d] - before[d] for d in after if d in before)
     grown = max(0.0, round(grown, 1))
-    p = path(model)
+    p = path(model, engine)
     data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-    per = data.setdefault(engine, {})
-    prior = per.get(str(architecture))
+    prior = data.get(str(architecture))
     method = METHODS[engine]
     prior_mb = (float(prior["mb"]) if isinstance(prior, dict) and prior.get("method") == method else None)
     if prior_mb is None or grown > prior_mb:
-        per[str(architecture)] = {"mb": grown, "method": method}
+        data[str(architecture)] = {"mb": grown, "method": method}
         data["source"] = ("the engine's own reading at the end of a run, what the driver attributes to this process less "
                           "its allocator's live bytes, less the same reading before the executor "
                           "(core/runtime/runtime_growth.py)")

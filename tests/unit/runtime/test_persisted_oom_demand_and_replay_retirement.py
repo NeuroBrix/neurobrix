@@ -69,8 +69,7 @@ def test_replan_after_oom_persists_zero3_activation_floor_and_retires_replay_cac
 ):
     if branch == "triton":
         from neurobrix.triton.core.runtime.executor import RuntimeExecutor
-        from neurobrix.triton import replay as triton_replay
-        monkeypatch.setattr(triton_replay, "_SIZE_CACHE_DIR", str(tmp_path / "replay_cache"))
+        monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay_cache"))
         cache_file = tmp_path / "replay_cache" / "model.language_model.json"
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text('{"abc": 123456}', encoding="utf-8")

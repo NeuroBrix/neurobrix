@@ -1,5 +1,5 @@
-"""A machine's GENERATED hardware profiles (`default`, `default-<tag>`) live in ONE place, beside its measured-facts
-store, never inside a source tree (the team's review, 2026-11-02: every worktree carried its own copy of the rack's
+"""A machine's GENERATED hardware profiles (`default`, `default-<tag>`) live in ONE place, the engine home's config/
+beside its measured-facts store's cache/, never inside a source tree (the team's review, 2026-11-02: every worktree carried its own copy of the rack's
 profiles, four different versions of default-ff6008b7 at once, and a fact the engine measured in one tree never
 reached the others).
 
@@ -18,7 +18,7 @@ from neurobrix.pytorch.prism import loader as L
 
 @pytest.mark.engine_home_layout
 def test_the_generated_profiles_sit_beside_the_measured_facts():
-    assert L.GENERATED_DIR.parent == calibration.STORE_ROOT.parent
+    assert L.GENERATED_DIR.parent.parent == calibration.STORE_ROOT.parent and L.GENERATED_DIR.parent.name == "config"
     assert L.GENERATED_DIR != L.HARDWARE_DIR and L.HARDWARE_DIR.parent.parent == L.PROJECT_ROOT
 
 

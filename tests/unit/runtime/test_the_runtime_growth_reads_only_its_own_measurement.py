@@ -14,7 +14,8 @@ from neurobrix.core.runtime import runtime_growth as RG
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(RG, "_root", lambda: tmp_path)
+    from neurobrix.core.dtype import calibration
+    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path)
     return tmp_path
 
 
@@ -22,20 +23,20 @@ def test_a_census_shadow_records_nothing(store, monkeypatch):
     from neurobrix.kernels import census
     monkeypatch.setitem(census._ACTIVE, "census", True)
     assert RG.record("M", "triton", "volta", {0: 300.0}, {0: 300.0}) is None
-    assert not RG.path("M").exists()
+    assert not RG.path("M", "triton").exists()
 
 
 def test_a_figure_of_no_method_or_another_is_not_read(store):
-    RG.path("M").parent.mkdir(parents=True)
-    RG.path("M").write_text(json.dumps({"triton": {"volta": 202.4}}))
+    RG.path("M", "triton").parent.mkdir(parents=True)
+    RG.path("M", "triton").write_text(json.dumps({"volta": 202.4}))
     assert RG.load("M", "triton", "volta") is None
-    RG.path("M").write_text(json.dumps({"triton": {"volta": {"mb": 202.4, "method": "a branch's height reading"}}}))
+    RG.path("M", "triton").write_text(json.dumps({"volta": {"mb": 202.4, "method": "a branch's height reading"}}))
     assert RG.load("M", "triton", "volta") is None
 
 
 def test_this_methods_largest_measurement_is_kept_and_read(store):
-    RG.path("M").parent.mkdir(parents=True)
-    RG.path("M").write_text(json.dumps({"triton": {"volta": 202.4}}))           # a legacy figure is replaced
+    RG.path("M", "triton").parent.mkdir(parents=True)
+    RG.path("M", "triton").write_text(json.dumps({"volta": 202.4}))           # a legacy figure is replaced
     assert RG.record("M", "triton", "volta", {0: 310.0}, {0: 1182.5}) == 872.5
     assert RG.load("M", "triton", "volta") == 872.5
     RG.record("M", "triton", "volta", {0: 310.0}, {0: 610.0})                    # a smaller run keeps the larger

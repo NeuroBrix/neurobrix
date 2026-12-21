@@ -120,13 +120,20 @@ MULTIDEV_PROOF = os.environ.get("NBX_REPLAY_MULTIDEV") == "1"
 # Autotuner caches, immune to source-hash invalidation) is the named
 # next increment.
 from neurobrix.core.dtype import calibration as _cal
-from neurobrix.core.paths import engine_home as _engine_home
-_SIZE_CACHE_DIR = os.path.join(str(_engine_home()), "replay_cache")
+
+
+def replay_cache_dir() -> str:
+    """The Triton branch's replay cache: $NEUROBRIX_REPLAY_CACHE (a gate that sweeps cold gives each arm its own), else
+    `.cache/triton/replay_cache` under the engine home (`paths.branch_cache`). The slab sizes are kept here, and the
+    library's swept kernel settings: the engine gives it this directory (`_nbxtensor_host.install`). Read when used,
+    never frozen at import."""
+    from neurobrix.core.paths import branch_cache
+    return os.environ.get("NEUROBRIX_REPLAY_CACHE") or str(branch_cache("triton") / "replay_cache")
 
 
 def _size_cache_path(seq) -> str:
     comp = str((seq.dag or {}).get("component_name", "component"))
-    return os.path.join(_SIZE_CACHE_DIR, f"{comp}.json")
+    return os.path.join(replay_cache_dir(), f"{comp}.json")
 
 
 # the rule a stored slab size was computed by: a size from another rule is not this one's (2026-11-04: sizes measured as
@@ -153,7 +160,7 @@ def _load_slab_size(seq, sig: tuple) -> Optional[int]:
 def retire_component_size_cache(comp_name: str) -> bool:
     """Remove the persisted slab-size cache for `comp_name` after a device OOM so the next process does not
     skip measurement and pre-size an over-budget replay slab on warm restart."""
-    path = os.path.join(_SIZE_CACHE_DIR, f"{comp_name}.json")
+    path = os.path.join(replay_cache_dir(), f"{comp_name}.json")
     try:
         os.remove(path)
         return True
@@ -164,7 +171,7 @@ def retire_component_size_cache(comp_name: str) -> bool:
 def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
     import json
     try:
-        os.makedirs(_SIZE_CACHE_DIR, exist_ok=True)
+        os.makedirs(replay_cache_dir(), exist_ok=True)
         path = _size_cache_path(seq)
         data = {}
         try:

@@ -17,7 +17,7 @@ PACKAGE_ROOT = Path(__file__).parent.parent
 # docstring called itself the single source of truth for paths while three other
 # places answered the same question their own way (`nbx/cache.py`'s
 # DEFAULT_CACHE_DIR, and two readers of $NEUROBRIX_CACHE). They come from
-# `core.paths` now, which resolves environment -> ~/.neurobrix/paths.json ->
+# `core.paths` now, which resolves environment -> ~/.neurobrix/config/paths.json ->
 # default and REFUSES a configured location that does not exist.
 #
 # Resolved lazily on demand via helpers and PEP 562 `__getattr__`, so importing
@@ -29,13 +29,13 @@ from neurobrix.core.paths import store_dir as _store_dir
 
 
 def get_store_dir(*, create: bool = True) -> Path:
-    override = globals().get("STORE_DIR")
-    return override if override is not None else _store_dir(create=create)
+    """The store, asked of the one door (`core.paths`) at each call: never a value frozen at import or by a test."""
+    return _store_dir(create=create)
 
 
 def get_cache_dir(*, create: bool = True) -> Path:
-    override = globals().get("CACHE_DIR")
-    return override if override is not None else _cache_dir(create=create)
+    """The cache, asked of the one door (`core.paths`) at each call: never a value frozen at import or by a test."""
+    return _cache_dir(create=create)
 
 
 def __getattr__(name: str):

@@ -19,8 +19,8 @@ Three pieces:
     the stimulus it was measured on, the number of passes, and the graph
     signature (execution order + op types) so a rebuilt artifact never
     reads a stale record. Home: the engine store
-    ``~/.neurobrix/calibration/<model>/<branch>/<component>.json``, the part
-    of the branch that measured it (RED_LINES A.3: the other branch never
+    ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``, the
+    part of the branch that measured it (RED_LINES A.3: the other branch never
     reads it; `core/state/engine_stores`). Where the record
     travels with a distributed artifact (a container field under R18, or a
     hub side channel) is the owner's format decision, tracked in DETTE
@@ -59,8 +59,9 @@ from neurobrix import branch_door
 _log = logging.getLogger(__name__)
 
 FORMAT = "nbx-precision-calibration/1"
-from neurobrix.core.paths import engine_home as _engine_home
-STORE_ROOT = _engine_home() / "calibration"
+from neurobrix.core.paths import branch_cache, work_cache
+#: the cache each branch keeps its calibration directory in (`store_dir`): the engine home's work cache
+STORE_ROOT = work_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -747,10 +748,10 @@ class CalibrationRecord:
 
 def store_dir(model_name: str, branch: Optional[str] = None) -> Path:
     """`model_name`'s records measured by `branch` (None: the branch this process runs, `branch_door.side()`):
-    `STORE_ROOT/<model>/<branch>/`. A branch never opens the other's (RED_LINES A.3); a record written before the
-    store was keyed by branch (`STORE_ROOT/<model>/<component>.json`) is not read: the next run measures it again."""
-    from neurobrix.core.state.engine_stores import branch_key
-    return STORE_ROOT / model_name / branch_key(branch)
+    `.cache/<branch>/calibration/<model>/`, in the branch's own part of the work cache. A branch never opens the other's
+    (RED_LINES A.3); a record kept where an engine before this layout kept it (`calibration/<model>/...` at the home's
+    root) is not read: the next run measures it again."""
+    return branch_cache(branch, under=STORE_ROOT) / "calibration" / model_name
 
 
 def store_path(model_name: str, component: str, branch: Optional[str] = None) -> Path:

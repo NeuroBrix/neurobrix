@@ -87,6 +87,29 @@ def full_sha(repo: Path, rev: str) -> str:
     return git(repo, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
 
 
+def stage_generated_profiles(tree: Path, home: Path = None) -> None:
+    """The machine's GENERATED hardware profiles where `tree`'s loader reads them. They live in ONE place, the engine
+    home's config/hardware/ (`loader.GENERATED_DIR = config_dir() / "hardware"`). A tree whose loader names
+    GENERATED_DIR under the home itself (`engine_home() / "hardware"`, before the config/ layout) reads <home>/hardware/,
+    and a tree from before GENERATED_DIR reads its own package's config/hardware/: each gets the machine's profiles
+    there, never overwriting one already present (a copy in a newer tree's package is refused by name, so a tree that
+    reads config_dir() gets none)."""
+    home = Path(home) if home is not None else Path(os.path.expanduser("~")) / ".neurobrix"
+    hw_src = home / "config" / "hardware"
+    loader_src = next(p for p in (tree / "src" / "neurobrix" / "pytorch" / "prism" / "loader.py",     # since 23/11
+                                  tree / "src" / "neurobrix" / "core" / "prism" / "loader.py") if p.exists()).read_text()
+    if "GENERATED_DIR" not in loader_src:
+        hw_dst = tree / "src" / "neurobrix" / "config" / "hardware"
+    elif 'GENERATED_DIR = _engine_home() / "hardware"' in loader_src:
+        hw_dst = home / "hardware"
+    else:
+        return
+    hw_dst.mkdir(parents=True, exist_ok=True)
+    for y in hw_src.glob("default*.yml"):
+        if not (hw_dst / y.name).exists():
+            shutil.copy2(y, hw_dst / y.name)
+
+
 def tree_of(repo: Path, sha: str, scratch: Path = SCRATCH) -> Path:
     """The tree of one commit, materialized once under scratch/trees/<sha12> (git archive), with the machine's
     generated hardware profiles when that tree reads them from its package (see below)."""
@@ -100,18 +123,7 @@ def tree_of(repo: Path, sha: str, scratch: Path = SCRATCH) -> Path:
     if arch.returncode != 0:
         raise SystemExit(f"REFUSED: git archive {sha} failed: {arch.stderr.decode()[:200]}")
     subprocess.run(["tar", "-x", "-C", str(tmp)], input=arch.stdout, check=True)
-    # The machine's GENERATED profiles live in ONE place (pytorch/prism/loader.GENERATED_DIR, ~/.neurobrix/hardware): a
-    # tree whose loader reads them there gets none copied in (a copy in its package is refused by name); a tree from
-    # before that reads them from its own config/hardware/, so it gets the machine's, from that one place.
-    loader_src = next(p for p in (tmp / "src" / "neurobrix" / "pytorch" / "prism" / "loader.py",     # since 23/11
-                                  tmp / "src" / "neurobrix" / "core" / "prism" / "loader.py") if p.exists()).read_text()
-    if "GENERATED_DIR" not in loader_src:
-        hw_src = Path(os.path.expanduser("~")) / ".neurobrix" / "hardware"
-        hw_dst = tmp / "src" / "neurobrix" / "config" / "hardware"
-        hw_dst.mkdir(parents=True, exist_ok=True)
-        for y in hw_src.glob("default*.yml"):
-            if not (hw_dst / y.name).exists():
-                shutil.copy2(y, hw_dst / y.name)
+    stage_generated_profiles(tmp)
     (tmp / ".complete").write_text(sha + "\n")
     # two scopes (one per class) extract the same tree at once (gate final, 2026-10-27: the 16g scope died on
     # "Directory not empty" after removing the tree the 32g one had just completed): a COMPLETE tree is never

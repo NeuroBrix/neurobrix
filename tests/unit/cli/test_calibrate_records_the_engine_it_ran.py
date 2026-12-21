@@ -73,7 +73,7 @@ def test_the_record_names_the_engine_that_ran(census, flags, engine):
     assert census.ran == [engine]                      # what the run took
     assert census.built == [reference if engine == "compiled" else f"{reference}:{engine}"]   # what the record says
     branch = "pytorch" if engine == "compiled" else "triton"
-    assert census.saved == [Path("a-model", branch, "lm.json")]   # the part of the branch that ran (A.3)
+    assert census.saved == [Path(branch, "calibration", "a-model", "lm.json")]   # the part of the branch that ran (A.3)
 
 
 def test_hardware_arch_key_reads_device_spec_brand_and_architecture(monkeypatch):

@@ -197,6 +197,7 @@ def test_the_command_names_the_interpreter_the_engine_runs_on(monkeypatch):
 
 
 def test_a_cache_file_that_is_not_json_is_silence_and_a_new_check(home, monkeypatch):
+    uc.cache_path().parent.mkdir(parents=True, exist_ok=True)
     uc.cache_path().write_text("{not json")
     assert uc.read_cache() == {} and uc.due(uc.read_cache())
 
@@ -312,9 +313,10 @@ def test_the_check_comes_after_the_census_shadow_is_requested(home, monkeypatch)
 
 
 def test_a_stale_temp_file_of_the_check_is_removed_and_nothing_else(home):
-    home.mkdir(exist_ok=True)
+    where = uc.cache_path().parent
+    where.mkdir(parents=True, exist_ok=True)
     old = time.time() - 3600
-    stale, young, other = (home / "update_check.json.dead.tmp", home / "update_check.json.live.tmp", home / "x.tmp")
+    stale, young, other = (where / "update_check.json.dead.tmp", where / "update_check.json.live.tmp", where / "x.tmp")
     for f in (stale, young, other):
         f.write_text("{")
     for f in (stale, other):

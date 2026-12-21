@@ -75,7 +75,6 @@ BASE_ENV = {"NBX_FORCE_RAND_SEED": "1234"}
 # in RESULTS.md that it did.
 _CACHE_DIRS = tuple(_p for _p in (_atelier.optional_root("triton_msl_cache"),
                _atelier.root("triton_cache") / "cache") if _p)
-_CACHE_GLOB = (_atelier.root("engine_home") / "replay_cache", "autotune_configs_*.json")
 
 
 def clear_caches() -> list:
@@ -85,9 +84,9 @@ def clear_caches() -> list:
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
         cleared.append(str(path))
-    root, pattern = _CACHE_GLOB
+    root = _atelier.replay_cache()        # the one the arms write: $NEUROBRIX_REPLAY_CACHE first
     if root.exists():
-        for f in root.glob(pattern):
+        for f in root.glob("autotune_configs_*.json"):
             f.unlink()
             cleared.append(str(f))
     return cleared

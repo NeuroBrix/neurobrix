@@ -45,7 +45,9 @@ QUANT_CACHE_BRANCHES = BRANCHES
 
 def quant_cache_root(branch: str) -> Path:
     """The NBXQ1 cache root of `branch`: `engine_home() / cache / quant / <branch>`, one directory a fingerprint, each
-    holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files."""
+    holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files. Not a work file of `.cache/`: for a
+    model imported with --drop-original-weights these files are its only weights, so they stay with the extracted
+    models."""
     if branch not in QUANT_CACHE_BRANCHES:
         raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
     return engine_home() / "cache" / "quant" / branch

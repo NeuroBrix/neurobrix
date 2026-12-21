@@ -118,7 +118,7 @@ def clear_caches() -> None:
     survive the campaign that demanded them. Certifying shapes nobody asked
     for is the alternative, and it is the wrong one.
     """
-    rc = _atelier.root("engine_home") / "replay_cache"
+    rc = _atelier.replay_cache()          # the one the arms write: $NEUROBRIX_REPLAY_CACHE first
     if CENSUS_KEEP is not None and rc.exists():
         for f in rc.glob("autotune_configs_*.json"):
             keep = CENSUS_KEEP / f.name

@@ -74,9 +74,9 @@ class Provisioned:
 
 
 def env_dir_for(target: str) -> Path:
-    """The engine environment built on CPython `target`, under the engine's home."""
-    from neurobrix.core.paths import engine_home
-    return engine_home() / f"engine-python-{target}"
+    """The engine environment built on CPython `target`, in the engine home's cache (provisioned again when gone)."""
+    from neurobrix.core.paths import work_cache
+    return work_cache() / f"engine-python-{target}"
 
 
 def _in_env(env_dir: Path, program: str) -> Path:

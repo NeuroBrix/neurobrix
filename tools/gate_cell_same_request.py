@@ -358,8 +358,8 @@ def serve_and_ask(branch: str, entry: str, cache: Path, a, requests: list, out: 
     shutil.rmtree(home, ignore_errors=True)
     (home / "cache").mkdir(parents=True)
     (home / "cache" / entry).symlink_to((cache / entry).resolve())
-    if (atelier.root("engine_home") / "hardware").is_dir():         # the machine's hardware profiles: a read-only COPY
-        read_only_copy(atelier.root("engine_home") / "hardware", home / "hardware")
+    if (atelier.root("engine_home") / "config" / "hardware").is_dir():         # the machine's hardware profiles: a read-only COPY
+        read_only_copy(atelier.root("engine_home") / "config" / "hardware", home / "config" / "hardware")
     sock, ready, log = atelier.tmp(f"gcsr_{os.getpid()}.sock"), home / "ready.json", out / f"{branch}.serve.log"
     env = {**os.environ, **owned_cache_env(home), "NEUROBRIX_HOME": str(home), "NEUROBRIX_CACHE": str(home / "cache"),
            "PYTHONPATH": os.pathsep.join([str(REPO_SRC)] + ([str(Path(a.lib_src).resolve())] if a.lib_src else [])),

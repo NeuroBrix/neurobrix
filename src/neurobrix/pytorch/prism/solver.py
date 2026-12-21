@@ -8699,8 +8699,10 @@ class PrismSolver:
 
         Results are cached in two layers:
         1. Instance cache (in-memory, per solver invocation)
-        2. Disk cache (~/.neurobrix/cache/<model>/bf16_safety.json) - persists across runs.
-           Invalidated if any weight file's mtime is newer than the cache file.
+        2. Disk cache (bf16_safety.json in this branch's part of the engine store,
+           `calibration.store_dir`, never in the extracted container) - persists across runs.
+           Invalidated if any weight file's mtime is newer than the cache file, and read only for the
+           container it scanned (its resolved directory).
         """
         if hasattr(self, '_bf16_fp16_safe_cache'):
             return self._bf16_fp16_safe_cache
@@ -8714,7 +8716,23 @@ class PrismSolver:
             return False
 
         # Check disk cache
-        safety_cache_file = cache_path / "bf16_safety.json"
+        from neurobrix.core.dtype.calibration import store_dir
+        from neurobrix.core.runtime.precision_contract import registry_model_name
+        safety_cache_file = store_dir(registry_model_name(str(cache_path)), "pytorch") / "bf16_safety.json"
+
+        # The record is filed by model name, and two accepted containers can declare one name: it holds the
+        # container it scanned, and a record of another container is scanned again, never applied.
+        container_id = str(cache_path.resolve())
+
+        def _keep(record: dict) -> None:
+            record = {**record, "container": container_id}
+            try:
+                safety_cache_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(safety_cache_file, 'w', encoding="utf-8") as cf:
+                    json.dump(record, cf)
+            except OSError as exc:              # a store that cannot be written: the next solve scans again
+                _log.debug(f"[Prism] the float16 range scan could not be kept at {safety_cache_file}: {exc}")
+
         if safety_cache_file.exists():
             # Validate: cache must be newer than all weight files
             cache_mtime = safety_cache_file.stat().st_mtime
@@ -8733,9 +8751,10 @@ class PrismSolver:
             if cache_valid:
                 with open(safety_cache_file, encoding="utf-8") as f:
                     cached = json.load(f)
-                result = cached.get("bf16_fp16_safe", False)
-                self._bf16_fp16_safe_cache = result
-                return result
+                if cached.get("container") == container_id:
+                    result = cached.get("bf16_fp16_safe", False)
+                    self._bf16_fp16_safe_cache = result
+                    return result
 
         # Container-level float16 range check lives in nbx/ (no torch, no device library); Prism decides placement.
         from neurobrix.nbx.safetensors_scan import fp16_range_scan
@@ -8744,14 +8763,12 @@ class PrismSolver:
                   for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]
         scan = fp16_range_scan(shards)
         if not scan.fits:
-            with open(safety_cache_file, 'w', encoding="utf-8") as cf:
-                json.dump({"bf16_fp16_safe": False, "reason": f"{scan.key}: abs_max={scan.abs_max}"}, cf)
+            _keep({"bf16_fp16_safe": False, "reason": f"{scan.key}: abs_max={scan.abs_max}"})
             self._bf16_fp16_safe_cache = False
             return False
 
         result = scan.scanned > 0
-        with open(safety_cache_file, 'w', encoding="utf-8") as cf:
-            json.dump({"bf16_fp16_safe": result, "bf16_params": scan.scanned}, cf)
+        _keep({"bf16_fp16_safe": result, "bf16_params": scan.scanned})
         self._bf16_fp16_safe_cache = result
         return result
 

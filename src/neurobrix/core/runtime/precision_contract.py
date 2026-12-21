@@ -11,7 +11,7 @@ decide, for the compute dtype at hand. Sources, in precedence order:
      on); ``1`` = the contract with no island (a vendor-style plain fp16
      forward, the differential for "is it the islands or the store?").
   2. the calibration record in the engine store
-     ``~/.neurobrix/calibration/<model>/<branch>/<component>.json``, the part of the branch this process runs (how a record
+     ``~/.neurobrix/.cache/<branch>/calibration/<model>/<component>.json``, the part of the branch this process runs (how a record
      travels with a distributed artifact is the owner's format decision,
      DETTE D-PRECISION-CONTRACT-DEPLOYMENT-SPLIT) - read only when its
      graph signature matches the loaded graph;

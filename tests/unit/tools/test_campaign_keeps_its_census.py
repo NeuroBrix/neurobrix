@@ -34,15 +34,16 @@ with the_workshop_configuration():
 def store(tmp_path, monkeypatch):
     """A fake replay cache and a campaign directory."""
     home = tmp_path / "home"
-    (home / ".neurobrix" / "replay_cache").mkdir(parents=True)
+    (home / ".neurobrix" / ".cache" / "triton" / "replay_cache").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
     # the engine's home is the workshop's role `engine_home` (tools/atelier.py), named here for the fake one
     monkeypatch.setenv("NBX_ATELIER_ENGINE_HOME", str(home / ".neurobrix"))
+    monkeypatch.delenv("NEUROBRIX_REPLAY_CACHE", raising=False)     # the default; the override is its own test
     monkeypatch.setattr(sweep, "CACHES", ())        # nothing else to remove here
     out = tmp_path / "campaign"
     out.mkdir()
     monkeypatch.setattr(sweep, "CENSUS_KEEP", out)
-    return home / ".neurobrix" / "replay_cache", out
+    return home / ".neurobrix" / ".cache" / "triton" / "replay_cache", out
 
 
 def _write(rc: Path, entries: dict) -> None:
@@ -98,3 +99,18 @@ def test_without_a_campaign_directory_nothing_is_kept_and_nothing_breaks(store, 
     sweep.clear_caches()
     assert not list(rc.glob("autotune_configs_*.json"))
     assert _kept(out) == {}
+
+
+def test_the_cache_the_arms_inherit_is_the_one_kept_and_cleared(store, tmp_path, monkeypatch):
+    """$NEUROBRIX_REPLAY_CACHE, which every arm's subprocess inherits, is the cache kept aside and cleared; the default
+    one is then left alone."""
+    rc, out = store
+    override = tmp_path / "override"
+    override.mkdir()
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(override))
+    _write(override, {"kernel::(7,)": 1})
+    _write(rc, {"kernel::(8,)": 2})
+    sweep.clear_caches()
+    assert not list(override.glob("autotune_configs_*.json"))
+    assert _kept(out) == {"kernel::(7,)": 1}
+    assert list(rc.glob("autotune_configs_*.json"))

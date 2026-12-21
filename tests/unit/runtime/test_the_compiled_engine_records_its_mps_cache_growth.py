@@ -19,7 +19,8 @@ from neurobrix.core.runtime import runtime_growth as RG
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(RG, "_root", lambda: tmp_path)
+    from neurobrix.core.dtype import calibration
+    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path)
     return tmp_path
 
 
@@ -39,8 +40,8 @@ def test_a_compiled_record_is_read_for_the_compiled_engine_only(store):
     assert RG.load("M", "triton", "apple_silicon") is None
     RG.record("M", "triton", "volta", {0: 300.0}, {0: 1172.5})
     assert RG.load("M", "triton", "volta") == 872.5 and RG.load("M", "compiled", "volta") is None
-    data = __import__("json").loads(RG.path("M").read_text())
-    assert data["compiled"]["apple_silicon"]["method"] == RG.METHODS["compiled"] != RG.METHODS["triton"]
+    data = __import__("json").loads(RG.path("M", "compiled").read_text())
+    assert data["apple_silicon"]["method"] == RG.METHODS["compiled"] != RG.METHODS["triton"]
 
 
 def test_a_compiled_run_on_mps_records_its_cache_growth():
@@ -100,14 +101,12 @@ def test_genuine_concurrent_mps_driver_overhead_is_preserved_and_blocks_oom(stor
 def test_legacy_v1_compiled_mps_record_is_ignored_after_v2_method_bump(store):
     """Stale v1 records that double-counted freed MPS pool buffers are ignored by load()."""
     import json
-    p_rec = RG.path("Wan2.1-VACE-1.3B")
+    p_rec = RG.path("Wan2.1-VACE-1.3B", "compiled")
     p_rec.parent.mkdir(parents=True, exist_ok=True)
     p_rec.write_text(json.dumps({
-        "compiled": {
-            "apple_m4_pro": {
-                "mb": 11329.0,
-                "method": "mps-driver-less-current-allocated, largest sampled over the run less before the executor (v1, 2026-11-08)",
-            }
+        "apple_m4_pro": {
+            "mb": 11329.0,
+            "method": "mps-driver-less-current-allocated, largest sampled over the run less before the executor (v1, 2026-11-08)",
         }
     }), encoding="utf-8")
     assert RG.load("Wan2.1-VACE-1.3B", "compiled", "apple_m4_pro") is None

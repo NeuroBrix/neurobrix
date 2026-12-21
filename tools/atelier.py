@@ -96,6 +96,15 @@ def registre(kind: str, *parts: str) -> Path:
     return writable(root("registres").joinpath(kind, *parts))
 
 
+def replay_cache() -> Path:
+    """The Triton replay cache a run launched from here uses, resolved as the engine resolves it
+    (`neurobrix.triton.replay.replay_cache_dir`): $NEUROBRIX_REPLAY_CACHE first, which every subprocess inherits, else
+    the engine home's `.cache/triton/replay_cache`. Read when called: a tool that keeps or clears the cache acts on the
+    one its runs write."""
+    env = os.environ.get("NEUROBRIX_REPLAY_CACHE")
+    return Path(env) if env else root("engine_home") / ".cache" / "triton" / "replay_cache"
+
+
 def optional_root(role: str):
     """`root(role)` when this machine declares it, else None - for a tool that reads a cache only some machines have
     (the Metal compiler's on the Mac)."""

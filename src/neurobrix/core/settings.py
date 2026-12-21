@@ -1,6 +1,6 @@
 """The engine settings a person chooses, read and written through one door.
 
-They live in the machine's one configuration file (`core.paths.CONFIG_FILE`, `~/.neurobrix/paths.json`), beside the
+They live in the machine's one configuration file (`core.paths.CONFIG_FILE`, `~/.neurobrix/config/paths.json`), beside the
 paths it already holds: one file every process of the engine (a command, the daemon, a client's subprocess) already
 reads, never a second store. `neurobrix config get|set` is the command line of this module; Studio calls that command.
 

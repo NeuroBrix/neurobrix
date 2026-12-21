@@ -1,6 +1,5 @@
 """NeuroBrix - Universal Deep Learning Inference Engine."""
 
-import os as _os
 from pathlib import Path as _Path
 import re as _re
 
@@ -20,7 +19,4 @@ else:
         __version__ = "0.0.0-dev"
 
 # The engine's tensor library is the installed `nbxtensor` package, the release `pyproject.toml` pins (its own repository).
-# The library's replay cache follows the engine's home: nbxtensor reads NEUROBRIX_REPLAY_CACHE, else ~/.neurobrix; a
-# configured NEUROBRIX_HOME is told to it before it is imported (Apple silicon's new-user run, 2026-11-07)
-if _os.environ.get("NEUROBRIX_HOME") and not _os.environ.get("NEUROBRIX_REPLAY_CACHE"):
-    _os.environ["NEUROBRIX_REPLAY_CACHE"] = _os.path.join(_os.path.expanduser(_os.environ["NEUROBRIX_HOME"]), "replay_cache")
+# Its replay cache is the one the engine gives it on the Triton branch's start-up (`triton/_nbxtensor_host.install`).

@@ -8,7 +8,7 @@ On the first launch on a machine that has no hardware profile, NeuroBrix creates
 
 ```bash
 neurobrix serve --model Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers
-# first launch on this machine: creates ~/.neurobrix/hardware/default.yml once
+# first launch on this machine: creates ~/.neurobrix/config/hardware/default.yml once
 ```
 
 The profile describes:
@@ -18,7 +18,7 @@ The profile describes:
 - **Interconnect**: NVLink, XGMI, PCIe
 - **OS**: Linux, macOS and Windows
 
-The profile is saved to `~/.neurobrix/hardware/default.yml` (`default-<tag>.yml` for a process that sees only some of the cards), and reused until you delete it. `NEUROBRIX_HOME` moves that directory. Committed profiles stay in the package's `config/hardware/`; a generated profile found there is refused by name.
+The profile is saved to `~/.neurobrix/config/hardware/default.yml` (`default-<tag>.yml` for a process that sees only some of the cards), and reused until you delete it. `NEUROBRIX_HOME` moves that directory. Committed profiles stay in the package's `config/hardware/`; a generated profile found there is refused by name.
 
 ## Using `--hardware` (optional)
 
