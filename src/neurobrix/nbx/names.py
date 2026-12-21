@@ -137,15 +137,19 @@ def resolve(cache: Path, asked: str) -> Tuple[str, Optional[str]]:
 
 
 def container_files(entry: Path):
-    """The files of a cache entry that belong to its CONTAINER, sorted: every file but the local name record, which
-    this machine's `import` wrote beside the manifest and which no `.nbx` carries. A tool that verifies an entry
-    against its hub object, repacks it, or fingerprints it reads this list, never the raw tree."""
+    """The files of a cache entry that belong to its CONTAINER, sorted: every file but the two this machine writes
+    there and no `.nbx` carries - the local name record `import` wrote beside the manifest, and the component lock the
+    engine writes beside a component's shards when it first reads them (`quant_cache_layout.COMPONENT_LOCK_NAME`). A
+    tool that verifies an entry against its hub object, repacks it, or fingerprints it reads this list, never the raw
+    tree."""
+    from neurobrix.core.state.quant_cache_layout import COMPONENT_LOCK_NAME
     entry = Path(entry)
     record = entry / RECORD
-    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only: a file of that name
-    # deeper in the tree is the container's
+    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only, and the lock lies at
+    # components/<component>/ only: a file of either name elsewhere in the tree is the container's
     return sorted(p for p in entry.rglob("*") if p.is_file() and p != record
-                  and not (p.parent == entry and p.name.startswith(f".{RECORD}.")))
+                  and not (p.parent == entry and p.name.startswith(f".{RECORD}."))
+                  and not (p.name == COMPONENT_LOCK_NAME and p.parent.parent == entry / "components"))
 
 
 def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
@@ -153,10 +157,17 @@ def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
     else the first difference, in words. The check that an installed entry holds a hub container's files: `import`
     names an entry it finds installed only once this answers None against an archive verified by the hub's sha256 - the
     hub states the archive's sha256, never one of an unpacked tree, so the archive is what the entry is compared with.
-    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree."""
+    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree.
+    An entry whose original shards `--drop-original-weights` deleted is answered by that cause, naming its components,
+    before any file is compared: it is the container minus those shards, and only a re-import restores them."""
     import zipfile
     import zlib
+    from neurobrix.core.state.quant_cache_layout import dropped_components
     entry = Path(entry)
+    dropped = dropped_components(str(entry))
+    if dropped:
+        return (f"the original weight shards of {', '.join(dropped)} were deleted by --drop-original-weights, so the "
+                f"entry no longer holds the container's files")
     with zipfile.ZipFile(archive) as zf:
         members = {i.filename: i for i in zf.infolist() if not i.is_dir()}
     files = {p.relative_to(entry).as_posix(): p for p in container_files(entry)}

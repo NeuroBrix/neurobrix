@@ -61,14 +61,30 @@ def quant_cache_lock_name(branch: str) -> str:
     return f".{branch}_quant_cache.lock"
 
 
+COMPONENT_LOCK_NAME = ".weights.lock"
+"""The component lock's file name. The engine writes it beside a component's extracted shards the first time it reads
+them (`shared_component_lock`); no `.nbx` carries it, so a tool that compares an installed entry with its container
+reads this name to leave it out (`nbx.names.container_files`)."""
+DROPPED_MARKER_NAME = ".shards_dropped.json"
+
+
 def component_lock_path(nbx_path: str, component: str) -> Path:
     """Return the component-level lockfile path for extracted shard access."""
-    return Path(nbx_path) / "components" / component / ".weights.lock"
+    return Path(nbx_path) / "components" / component / COMPONENT_LOCK_NAME
 
 
 def dropped_marker_path(nbx_path: str, component: str) -> Path:
     """Return the `.shards_dropped.json` marker path for `component`."""
-    return Path(nbx_path) / "components" / component / ".shards_dropped.json"
+    return Path(nbx_path) / "components" / component / DROPPED_MARKER_NAME
+
+
+def dropped_components(nbx_path: str) -> List[str]:
+    """The components of an installed entry whose original shards `--drop-original-weights` unlinked (those holding a
+    `.shards_dropped.json` marker), sorted: such an entry no longer holds its container's files."""
+    root = Path(nbx_path) / "components"
+    if not root.is_dir():
+        return []
+    return sorted(c.name for c in root.iterdir() if (c / DROPPED_MARKER_NAME).is_file())
 
 
 def _norm_dtype_name(dtype_val: Optional[str]) -> str:

@@ -196,3 +196,45 @@ def test_an_unrecorded_entry_is_not_named_without_the_hub_s_file(hub, capsys):
     out = capsys.readouterr().out
     assert "not recorded" in out and "--container" in out and "--force" in out
     assert not (entry / names.RECORD).exists()
+
+
+def test_an_entry_the_engine_has_run_is_still_its_container_and_is_named(hub, capsys):
+    """#3665: the engine writes its component lock beside a component's shards the first time it reads them
+    (quant_cache_layout.shared_component_lock); an entry run once was refused as foreign content. Injection: the lock
+    name left out of container_files - this goes red on "not in the container"."""
+    from neurobrix.core.state.quant_cache_layout import shared_component_lock
+    nbx, sha, cache = hub
+    entry = _installed(cache)
+    with shared_component_lock(str(entry), "x"):
+        pass
+    assert (entry / "components" / "x" / ".weights.lock").is_file()
+    assert _import(container=str(nbx)) == 0
+    assert json.loads((entry / names.RECORD).read_text())["container_sha256"] == sha
+    assert "its name is now recorded" in capsys.readouterr().out
+
+
+def test_a_file_named_like_the_lock_elsewhere_is_content(tmp_path):
+    """Only components/<component>/.weights.lock is the engine's: the same name at the root or deeper is compared."""
+    from neurobrix.core.state.quant_cache_layout import COMPONENT_LOCK_NAME
+    archive = _archive(tmp_path / "a.nbx")
+    for where in (COMPONENT_LOCK_NAME, f"components/x/weights/{COMPONENT_LOCK_NAME}"):
+        entry = _installed(tmp_path / where.replace("/", "_"), members=_other(**{where: ""}))
+        assert f"{where} is in the installed entry and not in the container" == \
+            names.entry_differs_from_container(entry, archive)
+
+
+def test_an_entry_whose_shards_were_dropped_is_refused_by_that_cause(hub, caplog):
+    """#3665: --drop-original-weights unlinks a component's shards and leaves its marker; the entry is the container
+    minus those shards. The refusal names the cause and the components, never a generic missing file, and says how to
+    put the hub's container back. Injection: the marker check removed - this goes red (the answer becomes the marker
+    "not in the container")."""
+    from neurobrix.core.state.quant_cache_layout import dropped_marker_path
+    nbx, sha, cache = hub
+    entry = _installed(cache)
+    dropped_marker_path(str(entry), "x").write_text(json.dumps({"mode": "int8"}))
+    (entry / "components" / "x" / "graph.json").unlink()
+    assert _import(container=str(nbx)) == 1
+    said = caplog.text
+    assert "original weight shards of x were deleted by --drop-original-weights" in said
+    assert "missing from the installed entry" not in said and "--force" in said
+    assert not (entry / names.RECORD).exists()
