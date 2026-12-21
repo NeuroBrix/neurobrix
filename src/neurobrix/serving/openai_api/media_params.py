@@ -10,14 +10,20 @@ from neurobrix.core.runtime.capabilities import describe_container_capabilities
 from neurobrix.serving.openai_api import errors
 
 
+def served_package(door) -> Any:
+    """The served container's package: the loaded engine's, else the one the daemon serves (None before either)."""
+    pkg = getattr(getattr(door.daemon, "_engine", None), "package", None)
+    if pkg is None and callable(getattr(door.daemon, "served_package", None)):
+        pkg = door.daemon.served_package()
+    return pkg
+
+
 def served_capabilities(door) -> Dict[str, Any]:
     """Return cached capability descriptor for the currently served container."""
     engine = getattr(door.daemon, "_engine", None)
     if engine is not None and callable(getattr(engine, "capabilities", None)):
         return engine.capabilities()
-    pkg = getattr(engine, "package", None)
-    if pkg is None and callable(getattr(door.daemon, "served_package", None)):
-        pkg = door.daemon.served_package()
+    pkg = served_package(door)
     cache_path = getattr(pkg, "cache_path", None) or getattr(pkg, "path", None) or "."
     tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
     tok = getattr(engine, "_tokenizer", None)

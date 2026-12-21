@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+- `neurobrix list --json`, `neurobrix info --json` (each model) and the daemon's `GET /v1/capabilities` carry `specialties`: the list of strings the container's manifest declares (`[]` when it declares none), read by one core reader for both branches. A value that is not a list of strings is reported as `[]` with one stderr line naming the model; the engine exposes the declaration and does not judge it against a vocabulary (#3677).
 - Patch-position vision preprocessing (`patch_pos_grid_np` / `Gemma4ImageProcessor`) and Per-Layer Embeddings (PLE) VLM flow twins across `core`, `pytorch/`, and `triton/` (zero Torch in `triton/`).
 
 ### Fixed

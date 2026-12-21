@@ -512,11 +512,14 @@ def model_record(door) -> Dict[str, Any]:
 
 def capabilities(door) -> Dict[str, Any]:
     """`GET /v1/capabilities`: container-driven capabilities of the served model."""
-    from neurobrix.serving.openai_api.media_params import served_capabilities
+    from neurobrix.core.runtime.capabilities import container_specialties
+    from neurobrix.serving.openai_api.media_params import served_capabilities, served_package
+    model = door.daemon.served_name()
     return {
         "object": "neurobrix.capabilities",
-        "model": door.daemon.served_name(),
+        "model": model,
         "family": getattr(getattr(door.daemon, "_engine", None), "family", ""),
+        "specialties": container_specialties(getattr(served_package(door), "manifest", None), model),
         "capabilities": served_capabilities(door),
     }
 

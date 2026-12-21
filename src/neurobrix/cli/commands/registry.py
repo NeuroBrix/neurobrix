@@ -968,6 +968,7 @@ def _named_entries(model_dirs) -> list:
 
 def list_record(args) -> dict:
     """The installed models and the store, as one record (the same walk `list` prints)."""
+    from neurobrix.core.runtime.capabilities import container_specialties
     store_files = {}
     if _store_dir().exists():
         for nbx_file in _store_dir().glob("*.nbx"):
@@ -984,6 +985,7 @@ def list_record(args) -> dict:
                            "family": manifest.get("family", "?"),
                            "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),
                            "license": manifest.get("license", "") or "",
+                           "specialties": container_specialties(manifest, one_name),
                            "in_store": any(model_dir.name in stem for stem in store_files)})
     installed = {m["entry"] for m in models}
     store_only = [{"name": stem, "size_bytes": size} for stem, size in sorted(store_files.items())

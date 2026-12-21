@@ -2,6 +2,7 @@
 neurobrix info/inspect - System information and NBX inspection commands.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -51,11 +52,17 @@ def info_record(args) -> dict:
            # the container versions this engine loads, from the constants its loader checks (nbx/spec.py)
            "supported_container_versions": {"min": MIN_SUPPORTED_NBX_CONTAINER_VERSION,
                                             "max": MAX_SUPPORTED_NBX_CONTAINER_VERSION}}
+    from neurobrix.core.runtime.capabilities import container_specialties
     if get_cache_dir().exists():
         for model_dir in sorted(get_cache_dir().iterdir()):
             if model_dir.is_dir() and (model_dir / "manifest.json").exists():
+                try:
+                    manifest = json.loads((model_dir / "manifest.json").read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    manifest = {}
                 rec["models"].append({"name": model_dir.name,
-                                      "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file())})
+                                      "size_bytes": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),
+                                      "specialties": container_specialties(manifest, model_dir.name)})
     list_available_profiles = _branch_door.names("prism", "loader", "list_available_profiles")[0]
     rec["hardware_profiles"] = list_available_profiles()      # the committed ones and this machine's generated ones
     try:
@@ -198,7 +205,7 @@ def cmd_inspect(args):
         print(f"  - {comp_name}: {comp.category} ({neural_str})")
 
     if args.topology:
-        print(f"\nTopology (per neural component):")
+        print("\nTopology (per neural component):")
         for comp_name in components:
             comp = container.get_component(comp_name)
             if comp.graph:
@@ -210,7 +217,7 @@ def cmd_inspect(args):
                     print(f"    - {node_id}: {op_type}")
 
     if args.weights:
-        print(f"\nWeights:")
+        print("\nWeights:")
         for comp_name in components:
             comp = container.get_component(comp_name)
             if comp.weight_paths:

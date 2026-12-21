@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -371,6 +372,25 @@ def _controls_descriptor(
             "default_fps": int(defs["fps"]) if (vid_supported and defs.get("fps") is not None) else None,
         },
     }
+
+
+def container_specialties(manifest: Optional[Dict[str, Any]], model: str) -> List[str]:
+    """The specialties a container's manifest declares (`specialties`: a list of strings), as the manifest says them.
+
+    The one reader of the field for every surface (`list --json`, `info --json`, `/v1/capabilities`), the same for
+    both branches. The engine exposes the declaration; it does not judge it against a vocabulary. An absent key is
+    `[]`. A value that is not a list of strings is reported as `[]` with one line on stderr naming `model` (never
+    on stdout, which carries a `--json` record), so a malformed declaration is said, not dropped in silence.
+    """
+    man = manifest if isinstance(manifest, dict) else {}
+    if "specialties" not in man:
+        return []
+    value = man["specialties"]
+    if isinstance(value, list) and all(isinstance(s, str) for s in value):
+        return list(value)
+    sys.stderr.write(f"WARNING: {model}: manifest 'specialties' is not a list of strings "
+                     f"({value!r:.120}); reported as []\n")
+    return []
 
 
 def describe_container_capabilities(

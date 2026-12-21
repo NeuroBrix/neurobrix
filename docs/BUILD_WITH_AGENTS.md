@@ -30,7 +30,7 @@ and stop on `"ok": false`, showing the user the problems it lists.
 ```bash
 neurobrix hub --json                                # models available on the hub (neurobrix.org/models)
 neurobrix import TinyLlama/TinyLlama-1.1B-Chat-v1.0 # download + unpack; the hub identifier, as listed by `hub`
-neurobrix list --json                               # installed models: name, family, size, license
+neurobrix list --json                               # installed models: name, family, size, license, specialties
 neurobrix remove TinyLlama/TinyLlama-1.1B-Chat-v1.0 # free the disk
 ```
 
