@@ -17,4 +17,4 @@ def test_no_host_answers_and_the_refusal_names_the_offline_commands(places):
         f'On a connected machine run "neurobrix processor fetch {toy.hub_name("toy")} --to <folder>", copy '
         f'{toy.FILE} here, then run "neurobrix processor install {toy.FILE}".']
     assert "http" not in r.stderr and "Traceback" not in r.stderr
-    assert not list((places["NEUROBRIX_HOME"] / ".cache" / "processors").glob("*.nbxp"))
+    assert not list((places["NEUROBRIX_CACHE"] / "processors").glob("*.nbxp"))

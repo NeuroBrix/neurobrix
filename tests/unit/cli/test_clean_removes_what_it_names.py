@@ -385,6 +385,14 @@ def test_a_dry_run_creates_nothing_and_states_absolute_dirs(home, capsys, monkey
 
 # ---- what is kept, and what is judged held -----------------------------------------------------------------------
 
+def test_the_processors_folder_is_kept_by_name(dirs, capsys):
+    _, cache = dirs
+    _model(cache, "processors", 50)                              # even with a manifest it is not a model
+    rc, out, _ = _clean(capsys, "--cache", "-y", "--json")
+    rec = json.loads(out)
+    assert rc == 0 and (cache / "processors").exists() and rec["cache"]["models"] == 0
+    assert any(k["path"] == str(cache / "processors") and "processors" in k["why"] for k in rec["kept"])
+
 
 def test_a_lock_with_no_owner_holds_only_while_it_is_young(dirs, capsys):
     _, cache = dirs

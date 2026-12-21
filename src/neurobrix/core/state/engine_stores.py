@@ -120,8 +120,6 @@ STORES: Tuple[Store, ...] = (
     Store("certification owed keys", ONE_BRANCH,
           "the key lists a Triton kernel certification owes another generator",
           ("neurobrix.triton.kernels.certify_generators",), paths=(".cache/triton/certify_owed",), owner="triton"),
-    Store("processors", NEUTRAL, "the tokenizers and processors the models declare, as downloaded",
-          ("neurobrix.processors.store",), paths=(".cache/processors",)),
     Store("engine Python environments", NEUTRAL, "an interpreter the engine provisions for itself",
           ("neurobrix.core.runtime.python_provision",), paths=(".cache/engine-python-{target}",)),
     Store("update check", NEUTRAL, "the last release the index named",

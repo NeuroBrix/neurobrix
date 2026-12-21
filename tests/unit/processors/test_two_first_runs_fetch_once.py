@@ -26,4 +26,4 @@ def test_two_runs_at_once_ask_the_host_once_and_one_of_them_speaks(places):
     assert [r.returncode for r in runs] == [0, 0], outs
     assert hub.gets == {toy.FILE: 1}
     assert sorted(len(err.splitlines()) for _, err in outs) == [0, 2], outs
-    assert (places["NEUROBRIX_HOME"] / ".cache" / "processors" / toy.FILE).read_bytes() == data
+    assert (places["NEUROBRIX_CACHE"] / "processors" / toy.FILE).read_bytes() == data

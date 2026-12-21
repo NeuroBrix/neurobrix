@@ -15,7 +15,7 @@ def test_fetched_to_a_folder_then_installed_on_a_machine_with_no_network(places,
                           env=env_of(places, host.url, toy.dead_url()))
     assert connected.returncode == 0, connected.stderr
     assert connected.stdout.splitlines() == [str(folder / toy.FILE)]
-    assert not (places["NEUROBRIX_HOME"] / ".cache" / "processors" / toy.FILE).exists(), "--to wrote into the cache"
+    assert not (places["NEUROBRIX_CACHE"] / "processors" / toy.FILE).exists(), "--to wrote into the cache"
     offline = env_of(places, toy.dead_url(), toy.dead_url())
     r = neurobrix("processor", "install", str(folder / toy.FILE), "--for", toy.hub_name("toy"), env=offline)
     assert r.returncode == 0 and r.stderr.splitlines() == [f"{toy.LABEL} ready, checksum verified"], r.stderr
