@@ -9481,7 +9481,8 @@ class PrismSolver:
         1. Instance cache (in-memory, per solver invocation)
         2. Disk cache (bf16_safety.json in this branch's part of the engine store,
            `calibration.store_dir`, never in the extracted container) - persists across runs.
-           Invalidated if any weight file's mtime is newer than the cache file.
+           Invalidated if any weight file's mtime is newer than the cache file, and read only for the
+           container it scanned (its resolved directory).
         """
         if hasattr(self, '_bf16_fp16_safe_cache'):
             return self._bf16_fp16_safe_cache
@@ -9499,7 +9500,12 @@ class PrismSolver:
         from neurobrix.core.runtime.precision_contract import registry_model_name
         safety_cache_file = store_dir(registry_model_name(str(cache_path)), "triton") / "bf16_safety.json"
 
+        # The record is filed by model name, and two accepted containers can declare one name: it holds the
+        # container it scanned, and a record of another container is scanned again, never applied.
+        container_id = str(cache_path.resolve())
+
         def _keep(record: dict) -> None:
+            record = {**record, "container": container_id}
             try:
                 safety_cache_file.parent.mkdir(parents=True, exist_ok=True)
                 with open(safety_cache_file, 'w', encoding="utf-8") as cf:
@@ -9525,9 +9531,10 @@ class PrismSolver:
             if cache_valid:
                 with open(safety_cache_file, encoding="utf-8") as f:
                     cached = json.load(f)
-                result = cached.get("bf16_fp16_safe", False)
-                self._bf16_fp16_safe_cache = result
-                return result
+                if cached.get("container") == container_id:
+                    result = cached.get("bf16_fp16_safe", False)
+                    self._bf16_fp16_safe_cache = result
+                    return result
 
         # The question is the library's: do all the floating weights fit float16's range? Prism decides placement with the answer.
         from nbxtensor.io import fp16_range_scan
