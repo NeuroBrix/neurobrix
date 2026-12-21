@@ -370,7 +370,7 @@ class TritonLMSession:
         # ONE legitimate skip_kills=True site in the triton runtime
         # (mirrored below for the O(n) fallback).
         self._add_visual_stubs(run_inputs)
-        outputs = self.executor.run(run_inputs, skip_kills=True)
+        outputs = self._run_decode_step(run_inputs, skip_kills=True)
 
         hidden = None
         if hasattr(self.executor, "get_hidden_states"):
@@ -385,6 +385,15 @@ class TritonLMSession:
         while hidden.ndim > 3:
             hidden = hidden.squeeze(0)
         return hidden
+
+    def _run_decode_step(self, run_inputs, *, skip_kills: bool):
+        """The executor's run with its `decode_step` flag set for that run alone (the PyTorch twin's `_run_marked`):
+        the precision census counts the run as one decode step (`calibration.end_of_run`)."""
+        self.executor.decode_step = True
+        try:
+            return self.executor.run(run_inputs, skip_kills=skip_kills)
+        finally:
+            self.executor.decode_step = False
 
     def decode_multi_step(self, token_ids: List[int]) -> Tensor:
         """Evaluate `n` tokens in ONE forward pass at the cache's end (a speculative verify): a decode step of `n` rows
@@ -410,9 +419,11 @@ class TritonLMSession:
         self._add_visual_stubs(run_inputs)
         if self.kv_wrapper.rows_supported(n):
             self.kv_wrapper.begin_rows(n)           # a decode step of n rows: replayable, no page re-reserved per pass
+            self.executor.decode_step = n           # counted as a decode step by the precision census, as a one-token step
             try:
                 outputs = self.executor.run(run_inputs, skip_kills=False)
             finally:
+                self.executor.decode_step = False
                 self.kv_wrapper.end_rows()
         else:
             raise RuntimeError(f"ZERO FALLBACK: a verify pass of {n} rows needs a KV cache that takes a decode step of "
@@ -505,9 +516,10 @@ class TritonLMSession:
         # skipping kills retains every intermediate of the whole
         # forward and blows up VRAM as the context lengthens
         # (audit #2 F2). Run kills like prefill (skip_kills=False):
-        # the deferred-drain sync still guarantees no UAF.
+        # the deferred-drain sync still guarantees no UAF. A decode step all the same: counted as one by the
+        # precision census (`_run_decode_step`), as the KV path's.
         self._add_visual_stubs(run_inputs)
-        outputs = self.executor.run(run_inputs, skip_kills=False)
+        outputs = self._run_decode_step(run_inputs, skip_kills=False)
         # Prefer the explicit pre-lm_head capture (same cascade as prefill
         # and the KV-cache decode path - R30 symmetry; the former direct
         # _extract_hidden call skipped the capture and its first-output

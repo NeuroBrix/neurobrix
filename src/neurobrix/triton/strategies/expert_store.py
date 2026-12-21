@@ -108,9 +108,9 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
 def _attach_routing_record(component_name: str, executor: Any, store: Any, layers: Dict[str, Any], top_k: int) -> None:
     from neurobrix.core.runtime import routing_reuse as _rr
     _model = executor._registry_model_name() if hasattr(executor, "_registry_model_name") else None
-    if _model and _rr.load(_model, component_name) is None:
+    if _model and _rr.load(_model, component_name, "triton") is None:      # this branch's own curve
         _n_exp = max(len(ids[0]) for ids in layers.values())
-        store.trace = _rr.ExpertTrace(_model, component_name, top_k, _n_exp)
+        store.trace = _rr.ExpertTrace(_model, component_name, "triton", top_k, _n_exp)
 
 
 def build_expert_store_state(z3: Any, component_name: str, executor: Any, seq: Any, is_triton: bool,

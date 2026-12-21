@@ -490,6 +490,13 @@ class RuntimeExecutor:
         # resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
         inputs = to_engine_container(inputs, self.mode)
+        from neurobrix.core.dtype import calibration as _cal
+        _stimulus = _cal.stimulus_of_inputs(inputs)
+        # the stimulus the records this request measures will name: a census enrolled before it (`measure_request`)
+        # and one this request's first compile enrolls (`request_stimulus`, until `_end_of_request`)
+        _cal.request_stimulus(self._container_identity(), _stimulus)
+        if _cal.measuring():
+            _cal.measure_request(self._container_identity(), _stimulus)
         merged_defaults = self._prepare_defaults(inputs)
         if self._binned_request is not None:
             # The request's own height/width are bound into the resolver as given; a binned
@@ -548,6 +555,8 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
+        if alone:
+            _cal.request_stimulus(self._container_identity(), None)     # no request left to name it
         from nbxtensor import tuning as _tuning
         _cert = _tuning.certified()
         _served = _cert.served()

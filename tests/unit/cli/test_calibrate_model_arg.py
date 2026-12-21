@@ -73,6 +73,7 @@ def test_time_arms_preserves_original_model_arg_when_cmd_run_mutates_args(tmp_pa
     class FakeCensus:
         dag = {"ops": {}}
         passes = 1
+        decode_steps = 0
         signature = "sig"
         def finalize(self):
             return {}

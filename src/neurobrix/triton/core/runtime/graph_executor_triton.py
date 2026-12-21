@@ -632,7 +632,14 @@ def _run_triton_compiled(self, input_map: dict, device_idx: int,
     parked = None
 
     effective_skip_kills = bool(skip_kills) if skip_kills is not None else False
-    self._triton_seq.run(skip_kills=effective_skip_kills, pre_op_callback=cb)
+    # Precision calibration: the component's census, None outside a measurement (the PyTorch twin's
+    # `_execute_all_ops`); the sequence counts its pass, a decode step or not (`decode_step`, set by the flow).
+    from neurobrix.core.dtype import calibration as _cal
+    census = _cal.active_census(self._component_name, getattr(self, "_cache_path", None))
+    self._triton_seq.run(skip_kills=effective_skip_kills, pre_op_callback=cb, decode_step=self.decode_step)
+    # the run's end: a decode step marks its request as decoding, and while the request measures, the census may end
+    # its measurement here (its record written, the component out of the session), as on the PyTorch branch
+    _cal.end_of_run(census, getattr(self, "_cache_path", None), self._component_name, self.mode, self.decode_step)
     return self._triton_seq.gather_outputs()
 
 

@@ -2,8 +2,9 @@
 least-recently-used cache of `s` slots per routed layer already holds, for every `s` of a ladder read from the model
 (multiples of its top_k up to its expert count). Measured from the engine's own decode - an expert store notes each
 decode call's routed set (`ExpertTrace`), and its release writes the curve once per model and component - and kept
-in the engine store beside the calibration records (`core/dtype/calibration.STORE_ROOT`). Prism sizes an expert cache
-and prices its misses from it; while a model has none, the plan says so (no default curve).
+in the engine store beside the calibration records, in the part of the branch whose expert store saw the decode
+(`calibration.store_dir`: RED_LINES A.3, the other branch never reads it). Prism sizes an expert cache and prices its
+misses from it; while a model has none, the plan says so (no default curve).
 
 Qwen3-30B-A3B-Thinking, 256 decode tokens, 17 store layers (2026-10-28): 8 slots 0.30, 26 slots 0.67, 64 slots 0.93,
 128 slots 0.96 - a cache of 60 slots over 14 layers missed almost every routed expert (tpot 381 -> 468 ms).
@@ -51,18 +52,16 @@ def curve(traces: Dict[str, List[List[int]]], top_k: int, n_experts: int) -> Dic
     return {s: round(sum(lru_hit_rate(c, s) for c in layers) / len(layers), 4) for s in slot_ladder(top_k, n_experts)}
 
 
-def _root() -> Path:
-    from neurobrix.core.dtype.calibration import STORE_ROOT
-    return Path(STORE_ROOT)
+def path(model: str, component: str, branch: Optional[str] = None) -> Path:
+    """`model`/`component`'s record in `branch`'s part of the store (None: the branch this process runs)."""
+    from neurobrix.core.dtype.calibration import store_dir
+    return store_dir(model, branch) / f"{component}.routing_reuse.json"
 
 
-def path(model: str, component: str) -> Path:
-    return _root() / model / f"{component}.routing_reuse.json"
-
-
-def load(model: str, component: str) -> Optional[Dict[str, object]]:
-    """The recorded fact ({"curve": {slots: hit}, "tokens", "layers", "top_k", "n_experts", "source"}), or None."""
-    p = path(model, component)
+def load(model: str, component: str, branch: Optional[str] = None) -> Optional[Dict[str, object]]:
+    """The recorded fact ({"curve": {slots: hit}, "tokens", "layers", "top_k", "n_experts", "source"}) `branch`
+    measured (None: the branch this process runs, as `path`), or None."""
+    p = path(model, component, branch)
     if not p.is_file():
         return None
     data = json.loads(p.read_text(encoding="utf-8"))
@@ -118,9 +117,10 @@ def frequency(sequence: Dict[str, List[List[int]]], n_experts: int) -> Dict[str,
     return {layer: [c[e] for e in range(int(n_experts))] for layer, c in counted.items()}
 
 
-def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k: int, n_experts: int,
+def record(model: str, component: str, branch: str, traces: Dict[str, List[List[int]]], top_k: int, n_experts: int,
            source: str, sequence: Optional[Dict[str, List[List[int]]]] = None) -> Optional[Path]:
-    """Write the curve of `traces` (the decode calls) for `model`/`component` unless one is recorded already, with,
+    """Write the curve of `traces` (the decode calls) for `model`/`component` in `branch`'s part of the store (the
+    branch whose expert store saw them) unless one is recorded already, with,
     when `sequence` is given (every call of the run in order, a prompt's routed set included), each layer's routing
     `frequency` per expert and the `sequence` itself - what an expert cache's policy is chosen on (the maintainer
     2026-11-03 12:25: one record, no new mechanism); returns the path written. Under the census shadow nothing is
@@ -128,7 +128,7 @@ def record(model: str, component: str, traces: Dict[str, List[List[int]]], top_k
     from neurobrix.kernels import census
     if census.active():
         return None
-    p = path(model, component)
+    p = path(model, component, branch)
     if p.is_file():
         return None
     tokens = max((len(c) for c in traces.values()), default=0)
@@ -155,12 +155,13 @@ def write_pending() -> None:
 
 
 class ExpertTrace:
-    """Each call's routed set per layer, noted by an expert store (`acquire`), written when the store is released: the
-    curve from the decode calls (a call routing more than `top_k` experts is a prefill, not a decode token), the
-    frequency and the sequence from every call."""
+    """Each call's routed set per layer, noted by an expert store (`acquire`) of `branch`, written when the store is
+    released: the curve from the decode calls (a call routing more than `top_k` experts is a prefill, not a decode
+    token), the frequency and the sequence from every call."""
 
-    def __init__(self, model: str, component: str, top_k: int, n_experts: int):
+    def __init__(self, model: str, component: str, branch: str, top_k: int, n_experts: int):
         self.model, self.component, self.top_k, self.n_experts = model, component, int(top_k), int(n_experts)
+        self.branch = branch
         self.calls: Dict[str, List[List[int]]] = {}
         self.sequence: Dict[str, List[List[int]]] = {}     # every call, a prompt's included, in order
         self.written = False
@@ -179,4 +180,5 @@ class ExpertTrace:
         if self.written or not any(self.calls.values()):
             return None
         self.written = True
-        return record(self.model, self.component, self.calls, self.top_k, self.n_experts, source, self.sequence)
+        return record(self.model, self.component, self.branch, self.calls, self.top_k, self.n_experts, source,
+                      self.sequence)
