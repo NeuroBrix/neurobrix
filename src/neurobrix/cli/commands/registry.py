@@ -832,13 +832,23 @@ def _name_installed_entry(args, entry: Path, archive: Path, hub_name: str, hub_s
     the hub's container: `archive` is the hub's, already verified by its sha256 (the file given, or the download).
     An entry of other content is refused by name, its record left unwritten: the name and sha256 recorded say where the
     entry came from, and `entry_of_container` answers by them."""
+    from neurobrix.nbx.atomic_install import InstallHeldByAnother, holding, lock_path
     from neurobrix.nbx.names import entry_differs_from_container, record_name
-    why = entry_differs_from_container(entry, archive)
+    # The comparison and the record are one step under the entry's install lock, the one an install over it takes:
+    # an install cannot swap another tree in between, so the name lands on the files it was compared with.
+    try:
+        with holding(lock_path(entry), label=f"name {hub_name}", refusal=(
+                f"{entry.name} is being installed by {{holder}}; its name is not recorded. Run the import again "
+                f"once that install has finished.")):
+            why = entry_differs_from_container(entry, archive)
+            if why is None:
+                record_name(entry, hub_name, container_sha256=hub_sha)
+    except InstallHeldByAnother as e:
+        _die(args, f"ERROR: {e}")
     if why is not None:
         _die(args, f"ERROR: {entry} is installed but is not the container the hub serves as {hub_name} "
                    f"(sha256 {hub_sha}): {why}. Its name is not recorded.",
              f"   Install the hub's container over it with: neurobrix import {hub_name} --force")
-    record_name(entry, hub_name, container_sha256=hub_sha)
     print(f"{hub_name} is already installed; its files match the hub's container and its name is now recorded "
           f"(neurobrix list shows it).")
 

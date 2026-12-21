@@ -136,16 +136,26 @@ def resolve(cache: Path, asked: str) -> Tuple[str, Optional[str]]:
     return asked, None
 
 
+def written_here(rel: str) -> bool:
+    """True for a path, relative to an entry and written with `/`, that this machine writes into an installed entry and
+    that is never container content: the local name record `import` writes beside the manifest and its temporary file,
+    both at the entry's root only, and the component lock the engine writes beside a component's shards when it first
+    reads them (`quant_cache_layout.COMPONENT_LOCK_NAME`), at `components/<component>/` only. A file of either name
+    elsewhere in the tree is the container's. One rule for both sides of a comparison: an entry's files and an
+    archive's members."""
+    from neurobrix.core.state.quant_cache_layout import COMPONENT_LOCK_NAME
+    parts = rel.split("/")
+    if len(parts) == 1:
+        return parts[0] == RECORD or parts[0].startswith(f".{RECORD}.")
+    return len(parts) == 3 and parts[0] == "components" and parts[2] == COMPONENT_LOCK_NAME
+
+
 def container_files(entry: Path):
-    """The files of a cache entry that belong to its CONTAINER, sorted: every file but the local name record, which
-    this machine's `import` wrote beside the manifest and which no `.nbx` carries. A tool that verifies an entry
-    against its hub object, repacks it, or fingerprints it reads this list, never the raw tree."""
+    """The files of a cache entry that belong to its CONTAINER, sorted: every file but those this machine writes there
+    (`written_here`). A tool that verifies an entry against its hub object, repacks it, or fingerprints it reads this
+    list, never the raw tree."""
     entry = Path(entry)
-    record = entry / RECORD
-    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only: a file of that name
-    # deeper in the tree is the container's
-    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record
-                  and not (p.parent == entry and p.name.startswith(f".{RECORD}.")))
+    return sorted(p for p in entry.rglob("*") if p.is_file() and not written_here(p.relative_to(entry).as_posix()))
 
 
 def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
@@ -153,12 +163,19 @@ def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
     else the first difference, in words. The check that an installed entry holds a hub container's files: `import`
     names an entry it finds installed only once this answers None against an archive verified by the hub's sha256 - the
     hub states the archive's sha256, never one of an unpacked tree, so the archive is what the entry is compared with.
-    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree."""
+    Paths, sizes and CRC32 tell a rebuilt or incomplete tree apart; they are not a cryptographic digest of the tree.
+    An entry whose original shards `--drop-original-weights` deleted is answered by that cause, naming its components,
+    before any file is compared: it is the container minus those shards, and only a re-import restores them."""
     import zipfile
     import zlib
+    from neurobrix.core.state.quant_cache_layout import dropped_components
     entry = Path(entry)
+    dropped = dropped_components(str(entry))
+    if dropped:
+        return (f"the original weight shards of {', '.join(dropped)} were deleted by --drop-original-weights, so the "
+                f"entry no longer holds the container's files")
     with zipfile.ZipFile(archive) as zf:
-        members = {i.filename: i for i in zf.infolist() if not i.is_dir()}
+        members = {i.filename: i for i in zf.infolist() if not i.is_dir() and not written_here(i.filename)}
     files = {p.relative_to(entry).as_posix(): p for p in container_files(entry)}
     for rel in sorted(members.keys() - files.keys()):
         return f"{rel} is in the container and missing from the installed entry"
