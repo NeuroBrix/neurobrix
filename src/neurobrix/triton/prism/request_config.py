@@ -19,14 +19,19 @@ from typing import Any, Mapping, Optional, Tuple
 
 from neurobrix.core.runtime_values import resolve
 
+#: the batch a request that states none is planned with (contract 2.8, an engine setting: one item)
+ENGINE_BATCH_SIZE = 1
+
 
 def request_batch_and_dtype(request: Any, cached_defaults: Mapping[str, Any], fam_defaults: Mapping[str, Any],
                             manifest: Mapping[str, Any], single: Optional[int]) -> Tuple[int, Optional[int], str]:
-    """(batch_size, guidance_passes, dtype): the request, then the container, then the family; the request's single
-    item after its own explicit batch; the manifest's dtype after the defaults'."""
-    batch_size = resolve("batch_size", request, cached_defaults, fam_defaults,
-                         extra=[("the request's single input item", single)],
-                         why="It is the batch Prism plans for.")
+    """(batch_size, guidance_passes, dtype): the batch from the request (its explicit batch, then its single item,
+    then the engine's setting); guidance and dtype from the request, then the container, then the family, the
+    manifest's dtype after the defaults'."""
+    # contract 2.8 (amendment 6): the batch is an engine setting, not a model fact - the request's, else the request's
+    # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
+    batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
+                         default=ENGINE_BATCH_SIZE)
     guidance = resolve("guidance_scale", request, cached_defaults, fam_defaults, default=None)
     guidance_passes = None
     if guidance is not None and float(guidance) > 1.0:
