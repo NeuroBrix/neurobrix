@@ -332,14 +332,13 @@ def _try_warm_path(args) -> bool:
         tokens = result.get("tokens", 0)
         if tokens:
             log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
-        if result.get("output_path") and not text:
-            print(f"SAVED: {result['output_path']}")
-        else:
-            refused = _empty_answer(text, tokens)
-            if refused:
-                log.error(f"Error: {refused}; nothing written")
-                sys.exit(1)
-            print(text)
+        # a text family's answer rides in the reply, never a saved file: the client sends no output path for it and
+        # the daemon saves none (serving/server.py `_call_engine`)
+        refused = _empty_answer(text, tokens)
+        if refused:
+            log.error(f"Error: {refused}; nothing written")
+            sys.exit(1)
+        print(text)
     else:
         saved_path = result.get("output_path")
         if saved_path:

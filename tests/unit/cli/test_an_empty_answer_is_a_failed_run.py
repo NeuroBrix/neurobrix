@@ -98,3 +98,67 @@ def test_the_cold_run_prints_a_real_answer(capsys):
     args = types.SimpleNamespace(output=None, model="m")
     assert R.finish_text(args, {"output_tokens": [5, 6]}, _executor("an answer"), None, "llm", None, None) == 0
     assert "an answer" in capsys.readouterr().out
+
+
+def _turns(monkeypatch, capsys, text):
+    """`neurobrix run --turns` played on one turn: the session module's own turn replaced by a call of the run's
+    `generate`, the executor answering `text`. Returns the exit code and what the run printed."""
+    from neurobrix.cli.commands import run as R
+    from neurobrix.serving import session as S
+    monkeypatch.setattr(S, "session_ceiling", lambda kv_plan: (64, "the test plan"))
+
+    class _Session:
+        def __init__(self, **kw):
+            self.messages = []
+    monkeypatch.setattr(S, "ConversationSession", _Session)
+    monkeypatch.setattr(S, "play_turn", lambda session, message, max_tokens, generate: {
+        **generate([1, 2], None, max_tokens),
+        "kv": {"prompt": 2, "matched": 0, "prefilled": 2, "padded": 0, "held": 3}})
+    executor = _executor(text)
+    executor.mode = "triton"
+    executor.setup = lambda: None
+    executor.execute = lambda inputs, kv_session=None: {"output_tokens": [0]}
+    pkg = types.SimpleNamespace(defaults={"chat_mode": False, "context": {"keeps": True}},
+                                manifest={"family": "llm"})
+    args = types.SimpleNamespace(profile_kernels=None, system=None, max_tokens=4)
+    with pytest.raises(SystemExit) as e:
+        R.play_turns(args, ["hi"], executor, pkg, types.SimpleNamespace(kv_cache_plan=object()), {},
+                     lambda: None)
+    return e.value.code, capsys.readouterr().out
+
+
+def test_a_turn_with_a_blank_answer_fails_the_run(monkeypatch, capsys):
+    code, out = _turns(monkeypatch, capsys, "  \n")
+    assert code == 1
+    assert "ZERO FALLBACK" in out and "1 token(s)" in out
+    assert "[Assistant 1]" not in out
+
+
+def test_a_turn_with_a_real_answer_is_printed(monkeypatch, capsys):
+    code, out = _turns(monkeypatch, capsys, "an answer")
+    assert code == 0
+    assert "[Assistant 1] an answer" in out
+
+
+def test_the_applied_precision_record_is_said_at_info(tmp_path, monkeypatch, caplog):
+    """Which precision record a run applied is an INFO line, never a debug detail: Granite's second run answered
+    nothing and only -vv showed it ran under a record."""
+    import json
+    import logging
+    from neurobrix.core.dtype import calibration as cal
+    from neurobrix.core.runtime.precision_contract import resolve
+    monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
+    monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
+    dag = {"ops": {"aten.mm::0": {"op_type": "aten::mm", "input_tensor_ids": ["x", "w"],
+                                  "output_tensor_ids": ["y"]}},
+           "execution_order": ["aten.mm::0"], "output_tensor_ids": ["y"]}
+    cache = tmp_path / "M"
+    cache.mkdir()
+    (cache / "manifest.json").write_text(json.dumps({"model_name": "M", "components": {"model": {}}}))
+    cal.CalibrationRecord.build("M", "model", dag, {"aten.mm::0": 4.0}, stimulus={}, passes=1,
+                                reference="conservative").save(cal.store_path("M", "model"))
+    caplog.set_level(logging.DEBUG, logger="neurobrix")
+    safe, _, _ = resolve(str(cache), "model", dag, compute_dtype="float16")
+    assert safe is True
+    said = [r for r in caplog.records if "precision contract from calibration" in r.getMessage()]
+    assert said and all(r.levelno == logging.INFO for r in said)
