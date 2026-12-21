@@ -42,7 +42,7 @@ def _token_text(value):
 
 def _as_registry_writes_it(folder: Path, tmp: Path) -> Path:
     """The vendor's tokenizer as a container carries it: its own tokenizer.json, and a tokenizer_config.json whose
-    facts the Forge registry writes from the vendor's file (contract 2.3); the facts this test exercises (the
+    facts the model registry writes from the vendor's file (contract 2.3); the facts this test exercises (the
     special-token texts, the chat template, `legacy`, the config-only added tokens) are the vendor's own."""
     vendor = json.loads((folder / "tokenizer_config.json").read_text(encoding="utf-8"))
     out = tmp / folder.name

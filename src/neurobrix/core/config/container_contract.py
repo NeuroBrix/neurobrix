@@ -1,7 +1,7 @@
 """The container contract's one reader (red line 23): a model value is read from the container member the contract
 places it in, at its declared type and in its declared closed set, or the run is refused by name.
 
-The engine is a calculator: it never guesses, never generalises, never falls back. The Forge registry writes every
+The engine is a calculator: it never guesses, never generalises, never falls back. The model registry writes every
 model value into the container (each with the creator's source); the engine reads it here. A key the contract
 requires and the member lacks, a value of the wrong type, a value outside its closed set: each is a named refusal,
 `(member, key)`, never a substituted value. Where the contract types a key `X | null`, the key must still be
@@ -44,7 +44,7 @@ def read_fact(member: Mapping[str, Any], key: str, *, where: str, kind: TypeSpec
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} is not an object; it cannot carry '{key}'.")
     if key not in member:
         raise ContractRefusal(
-            f"ZERO FALLBACK (red line 23): {where} has no '{key}'. The contract requires it; the Forge registry "
+            f"ZERO FALLBACK (red line 23): {where} has no '{key}'. The contract requires it; the model registry "
             f"writes it with the creator's source. The engine does not substitute a value.")
     value = member[key]
     if value is None:

@@ -13,19 +13,31 @@ the list never outlives what it excuses.
 import ast
 from pathlib import Path
 
-KEYS = {"bos_token_id", "eos_token_id", "pad_token_id", "pad_token", "unk_token_id", "special_token_ids"}
+KEYS = {"bos_token_id", "eos_token_id", "pad_token_id", "pad_token", "unk_token_id", "special_token_ids",
+        "decoder_start_token_id", "image_token", "boi_token", "eoi_token"}
 ROOT = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 # (file relative to src/neurobrix, key) -> why it is not a tokenizer fact read from the wrong member
 ALLOWED = {
     ("pytorch/core/flow/tts_llm.py", "eos_token_id"):
         "chatterbox T3 speech-vocabulary stop (6562, T3Config.stop_speech_token): not its text tokenizer's EOS "
-        "([STOP] = 0); its contract key is owed to the owner (#3701 report), it is not renamed here",
+        "([STOP] = 0); waits for its own closed key cited to the creator T3 config (the next contract amendment, "
+        "QA row on #3701), then this entry goes",
     ("pytorch/core/flow/tts_llm.py", "bos_token_id"):
         "chatterbox T3 speech-vocabulary start (6561, T3Config.start_speech_token): not its text tokenizer's BOS "
-        "([START] = 255); its contract key is owed to the owner (#3701 report), it is not renamed here",
+        "([START] = 255); waits for its own closed key cited to the creator T3 config (the next contract "
+        "amendment), then this entry goes",
     ("triton/flow/tts_llm.py", "eos_token_id"): "the Triton twin of the compiled tts_llm speech stop above",
     ("triton/flow/tts_llm.py", "bos_token_id"): "the Triton twin of the compiled tts_llm speech start above",
+    ("pytorch/core/flow/encoder_decoder.py", "decoder_start_token_id"):
+        "falls back on the EOS id when the defaults lack it (a fallback under red line 23); waits for its own key "
+        "from the creator generation_config (the next contract amendment), then read by read_fact and this entry goes",
+    ("triton/flow/encoder_decoder.py", "decoder_start_token_id"): "the Triton twin of the compiled read above",
+    ("core/flow/shared_steps.py", "image_token"):
+        "re-read from tokenizer_config.json with an empty fallback; waits for its line in 2.3 or its derivation from "
+        "added_tokens_decoder (the next contract amendment), then read from the tokenizer facts and this entry goes",
+    ("core/flow/shared_steps.py", "boi_token"): "same as image_token above (the image-start text of the VLM prompt)",
+    ("core/flow/shared_steps.py", "eoi_token"): "same as image_token above (the image-end text of the VLM prompt)",
 }
 
 

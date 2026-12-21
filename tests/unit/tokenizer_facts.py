@@ -1,4 +1,4 @@
-"""A tokenizer_config.json written the way the Forge registry writes it (container contract 2.3): every key present,
+"""A tokenizer_config.json written the way the model registry writes it (container contract 2.3): every key present,
 for tests that build a tokenizer runner. `config(**overrides)` is the file, `facts(**overrides)` its facts read by
 the container contract (a test that drops a key, or gives one a wrong value, sees the engine refuse it)."""
 from neurobrix.core.module.tokenizer.contract import tokenizer_facts
