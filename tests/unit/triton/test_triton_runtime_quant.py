@@ -54,10 +54,12 @@ def test_triton_runtime_quant_nbxq1_cache_roundtrip_and_op_dispatch(tmp_path):
     assert isinstance(qw2, QuantizedWeight)
 
     x_t = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(4, 64)).astype(np.float16), device="cpu")
-    lin_op = resolve_quantized_linear_op("linear", lambda *_a: "FALLBACK")
+    lin_op = resolve_quantized_linear_op("linear", lambda *_a, contract_half=None: ("FALLBACK", contract_half))
     out_q = lin_op(x_t, qw2, None)
     assert tuple(int(d) for d in out_q.shape) == (4, 16)
-    assert lin_op(x_t, w_t, None) == "FALLBACK"
+    # a plain weight goes to the fallback with the store width the sequence bound (#3667), conservative by default
+    assert lin_op(x_t, w_t, None) == ("FALLBACK", False)
+    assert lin_op(x_t, w_t, None, contract_half=True) == ("FALLBACK", True)
 
 
 def test_load_or_quantize_triton_linear_weights_cpu_staged_and_warm_skip(tmp_path, monkeypatch):
