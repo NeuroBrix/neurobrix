@@ -60,7 +60,7 @@ class TritonAttentionInterceptor(DecodeRows):
         self._chunk_masks = {}
 
     def _prefill_over_pages(self, q, k, v, k_for_cache, v_for_cache, expanded: bool, layer_idx: int,
-                            dropout_p, scale, attn_mask=None):
+                            dropout_p, scale, attn_mask=None, contract_half: bool = False):
         """A prefill chunk's attention over the session's keys gathered as WHOLE PAGES (`nbxtensor.memory.paged_kv`:
         the graph's mask checked causal, the chunk's K/V appended, the masked attention over every cached key)."""
         from nbxtensor.memory import paged_kv as PK
@@ -68,7 +68,8 @@ class TritonAttentionInterceptor(DecodeRows):
         PK.require_causal_mask(attn_mask, int(q.shape[2]), self._chunk_masks, f"layer {layer_idx}")
         self.cache.prefill(layer_idx, k_for_cache, v_for_cache, real=self._chunk_real)
         heads = int(q.shape[1]) if expanded else self._num_kv_heads
-        return PK.chunk_attention(self.cache, layer_idx, q, start, heads, scale, dropout_p, self._chunk_masks)
+        return PK.chunk_attention(self.cache, layer_idx, q, start, heads, scale, dropout_p, self._chunk_masks,
+                                  contract_half=contract_half)
 
     # ── decode branches ─────────────────────────────────────────────────
     # The interceptor is registered once per executor; a flow that keeps
@@ -113,9 +114,10 @@ class TritonAttentionInterceptor(DecodeRows):
 
     def intercept(self, q, k, v, attn_mask=None, dropout_p=0.0,
                   is_causal=True, scale=None, layer_idx=-1,
-                  k_pre_transposed=None, enable_gqa=None):
+                  k_pre_transposed=None, enable_gqa=None, contract_half=False):
         # `enable_gqa`: the graph's own SDPA kwarg (grouped keys); the interceptor groups keys by its
-        # own ratio (`_gqa_group_size`), so the kwarg is accepted and carries nothing more here.
+        # own ratio (`_gqa_group_size`), so the kwarg is accepted and carries nothing more here. `contract_half`: the
+        # store width the DtypeEngine decided for this attention op (bound at compile), handed on to the library.
         """Intercept SDPA: update KV cache for decode, passthrough for prefill.
 
         Self-managed dtype (Phase 1 opt-in cleanup): Flash Attention works
@@ -146,7 +148,8 @@ class TritonAttentionInterceptor(DecodeRows):
 
             if self._whole_pages:
                 return self._prefill_over_pages(q, k, v, k_for_cache, v_for_cache,
-                                                k_for_cache is not k, layer_idx, dropout_p, scale, attn_mask)
+                                                k_for_cache is not k, layer_idx, dropout_p, scale, attn_mask,
+                                                contract_half=contract_half)
 
             # Store in cache for decode: into the paged cache's pages, granted for the request
             self.cache.prefill(layer_idx, k_for_cache, v_for_cache)
@@ -164,7 +167,7 @@ class TritonAttentionInterceptor(DecodeRows):
                 v = v.to(target_dtype)
             return scaled_dot_product_attention(
                 q, k, v, attn_mask=None, dropout_p=dropout_p,
-                is_causal=True, scale=scale)
+                is_causal=True, scale=scale, contract_half=contract_half)
 
         # GQA: un-expand K/V if needed
         if self._expanded_heads(q, k):
@@ -187,7 +190,7 @@ class TritonAttentionInterceptor(DecodeRows):
 
     def intercept_efficient(self, q, k, v, attn_bias=None, compute_log_sumexp=False,
                             dropout_p=0.0, is_causal=False, scale=None,
-                            layer_idx=-1, k_pre_transposed=None, **kwargs):
+                            layer_idx=-1, k_pre_transposed=None, contract_half=False, **kwargs):
         """aten::_scaled_dot_product_efficient_attention / _cudnn_attention.
 
         Same KV-cache logic as intercept(), but these ATen variants insert a
@@ -201,16 +204,16 @@ class TritonAttentionInterceptor(DecodeRows):
         """
         return self.intercept(q, k, v, attn_mask=attn_bias, dropout_p=dropout_p,
                               is_causal=is_causal, scale=scale, layer_idx=layer_idx,
-                              k_pre_transposed=k_pre_transposed)
+                              k_pre_transposed=k_pre_transposed, contract_half=contract_half)
 
     def intercept_flash(self, q, k, v, dropout_p=0.0, is_causal=False,
                         return_debug_mask=False, scale=None, layer_idx=-1,
-                        k_pre_transposed=None, **kwargs):
+                        k_pre_transposed=None, contract_half=False, **kwargs):
         """aten::_scaled_dot_product_flash_attention - is_causal at arg[4], no
         attn_bias, ``scale`` kwarg-only. Remap to intercept()."""
         return self.intercept(q, k, v, attn_mask=None, dropout_p=dropout_p,
                               is_causal=is_causal, scale=scale, layer_idx=layer_idx,
-                              k_pre_transposed=k_pre_transposed)
+                              k_pre_transposed=k_pre_transposed, contract_half=contract_half)
 
     def reset(self):
         self.cache.clear()

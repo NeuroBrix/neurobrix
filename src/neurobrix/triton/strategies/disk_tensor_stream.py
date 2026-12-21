@@ -17,6 +17,7 @@ from nbxtensor.device import device_names as _device_names
 from nbxtensor.dtype import parse_dtype
 from nbxtensor.dtype.itemsize import itemsize as _dtype_itemsize
 from nbxtensor.io import SF_DTYPE_INFO
+from neurobrix.triton.dtype import out_of_graph_store_half
 from neurobrix.triton.mapped_pages import ShardMaps, can_drop_pages, read_mapped_tensor
 
 
@@ -115,7 +116,7 @@ def stream_linear_chunks(
         if parse_dtype(str(w_t.dtype)) != target_dtype:
             w_t = w_t.to(target_dtype)
         h_cast = hidden if getattr(hidden, "dtype", None) == w_t.dtype else hidden.to(w_t.dtype)
-        part = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1))
+        part = nbxtensor.matmul(h_cast, nbxtensor.transpose(w_t, 0, 1), contract_half=out_of_graph_store_half())
         if out is None:
             if start_row == 0 and nrows == out_features:
                 del w_t

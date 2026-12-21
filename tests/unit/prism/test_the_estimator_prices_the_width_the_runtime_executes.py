@@ -546,16 +546,11 @@ def test_the_mirrors_answer_what_the_engines_execute():
                       contract=k)["y"]
             assert str(got).replace("torch.", "") == want, (op_type, c, k)
         for op_type in ("aten::exp", "custom::rms_norm", "aten::layer_norm"):
-            prev = _dp.compute().activations_fp16_safe
-            _dp.set_compute(activations_fp16_safe=k.safe)
-            try:
-                teng = TritonDtypeEngine(getattr(DType, c), graph_dtype=graph, stores_fp64=False)
-                teng.set_precision_contract(k.safe, k.fp32_op_uids, k.narrow_op_uids)
-                name = op_type.split("::")[-1]
-                got = teng.wrap_op(name, lambda x, *a, **kw: Fake(x.nbx_dtype),
-                                   op_uid="op::0")(Fake(getattr(DType, c))).nbx_dtype.name
-            finally:
-                _dp.set_compute(activations_fp16_safe=prev)
+            teng = TritonDtypeEngine(getattr(DType, c), graph_dtype=graph, stores_fp64=False)
+            teng.set_precision_contract(k.safe, k.fp32_op_uids, k.narrow_op_uids)
+            name = op_type.split("::")[-1]
+            got = teng.wrap_op(name, lambda x, *a, **kw: Fake(x.nbx_dtype),
+                               op_uid="op::0")(Fake(getattr(DType, c))).nbx_dtype.name
             want = _w(_one(op_type, graph=graph), "triton", c=c, bf16=c == "bfloat16",
                       contract=k)["y"]
             assert got == want, (op_type, c, k)

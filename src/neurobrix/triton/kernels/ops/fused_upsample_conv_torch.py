@@ -24,6 +24,7 @@ def fused_upsample_conv2d(
     output_padding: Any = 0,
     groups: int = 1,
     tile_factor: int = 4,
+    contract_half: bool = False,
 ):
     """Conv that absorbs a preceding nearest upsample when the input is a
     FusionUpsampleProxy. Falls back to a standard conv if the input is a
@@ -33,12 +34,13 @@ def fused_upsample_conv2d(
     Streams the (upsample, conv) pair band-by-band along output H, never
     materializing the full upsampled tensor. The conv output IS materialized
     in full because downstream consumers in the DAG read it as a whole.
+    `contract_half`: the convolution's store width, the DtypeEngine's decision for this op (bound at compile).
     """
     ref = proxy_or_tensor.pre_input if isinstance(proxy_or_tensor, FusionUpsampleProxy) else proxy_or_tensor
     _require_library_tensor(ref)
     return tiled_upsample_conv2d(
         proxy_or_tensor, weight, bias, stride, padding, dilation,
-        transposed, output_padding, groups, tile_factor,
+        transposed, output_padding, groups, tile_factor, contract_half=contract_half,
     )
 
 
@@ -67,6 +69,7 @@ def tiled_conv2d_spatial(
     groups: int = 1,
     tile_factor: int = 4,
     *args,
+    contract_half: bool = False,
     **kwargs,
 ):
     """Conv2d that tiles the output along H to bound cuDNN workspace.
@@ -77,7 +80,8 @@ def tiled_conv2d_spatial(
         cudnn_ws    ~ workspace_full / tile_factor   (linear in band_h)
         conv_band   = output_bytes / tile_factor
 
-    The library's tensors only (nbxtensor.nn.functional.tiled_conv2d).
+    The library's tensors only (nbxtensor.nn.functional.tiled_conv2d). `contract_half`: the convolution's store
+    width, the DtypeEngine's decision for this op (bound at compile).
     """
     sh_st, sw_st = pair(stride)
     pad_h, pad_w = pair(padding)
@@ -86,7 +90,7 @@ def tiled_conv2d_spatial(
     _require_library_tensor(input_tensor)
     return tiled_conv2d(
         input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w,
-        dh, dw, groups, tile_factor,
+        dh, dw, groups, tile_factor, contract_half=contract_half,
     )
 
 

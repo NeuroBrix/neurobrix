@@ -666,7 +666,6 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
         "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32")
     dispatcher = TritonSequentialDispatcher(
         device_idx=device_idx, compute_dtype=parse_dtype(self.dtype),
-        activations_fp16_safe=bool(_seq_safe),
         precision_contract=(bool(_seq_safe), _seq_pins, _seq_narrow),
         graph_dtype=self._dag.get("torch_dtype"), stores_fp64=self._triton_stores_fp64())
     with dispatcher:                    # the wrappers' per-component context, for this run only
@@ -903,6 +902,8 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                 _fn = self._op_uid_interceptors[op_uid]
                 for _k, _v in self._sdpa_layout_kwargs(op_type, attrs, _fn).items():
                     resolved_kwargs.setdefault(_k, _v)
+                for _k, _v in dispatcher.store_width_kwargs(op_type, op_uid, op_data).items():
+                    resolved_kwargs.setdefault(_k, _v)
                 result = _call_named(op_uid, _fn, resolved_args, resolved_kwargs)
             elif op_type in _type_interceptors:
                 # The op_type interceptors the compiled Triton sequence
@@ -915,6 +916,8 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                 resolved_kwargs = dispatcher.resolve_kwargs(attrs)
                 _fn = _type_interceptors[op_type]
                 for _k, _v in self._sdpa_layout_kwargs(op_type, attrs, _fn).items():
+                    resolved_kwargs.setdefault(_k, _v)
+                for _k, _v in dispatcher.store_width_kwargs(op_type, op_uid, op_data).items():
                     resolved_kwargs.setdefault(_k, _v)
                 result = _call_named(op_uid, _fn, resolved_args, resolved_kwargs)
             else:

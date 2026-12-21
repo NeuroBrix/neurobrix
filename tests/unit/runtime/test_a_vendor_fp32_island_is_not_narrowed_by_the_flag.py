@@ -78,15 +78,6 @@ def _same(*args, **kwargs):
     return _Fake(args[0].nbx_dtype)
 
 
-@pytest.fixture
-def flag():
-    from nbxtensor.dtype import policy as _dp
-    prev = _dp.compute().activations_fp16_safe
-    _dp.set_compute(activations_fp16_safe=True)
-    yield
-    _dp.set_compute(activations_fp16_safe=prev)
-
-
 def _out(op, built, narrow=()):
     eng = T.TritonDtypeEngine(DType.float16, graph_dtype="float16", stores_fp64=False)
     eng.set_precision_contract(True, (), narrow)
@@ -94,13 +85,13 @@ def _out(op, built, narrow=()):
     return eng.wrap_op(op, _same, op_uid="op::0", op_record=rec)(_Fake(DType.float32)).nbx_dtype
 
 
-def test_the_triton_wrapper_keeps_a_built_fp32_op_fp32(flag):
+def test_the_triton_wrapper_keeps_a_built_fp32_op_fp32():
     # the timestep chain: div by a scalar, exp - and any AMP_FP32-class op built fp32
     for op in ("div", "exp", "rsqrt", "layer_norm"):
         assert _out(op, "float32") == DType.float32, op
 
 
-def test_the_triton_wrapper_still_narrows_what_the_vendor_ran_in_fp16(flag):
+def test_the_triton_wrapper_still_narrows_what_the_vendor_ran_in_fp16():
     for op in ("div", "exp", "rsqrt", "layer_norm"):
         assert _out(op, "float16") == DType.float16, op
     # the narrow set narrows a built fp32 op, like the compiled engine

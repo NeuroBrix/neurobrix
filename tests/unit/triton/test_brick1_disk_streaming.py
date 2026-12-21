@@ -132,7 +132,9 @@ def test_stream_embedding_and_linear_use_nbxtensor_ops_and_chunk_bytes(tmp_path:
         ops_called.append("transpose")
         return nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1).copy(), device="cpu")
 
-    def fake_matmul(a, b):
+    def fake_matmul(a, b, *, contract_half=None):
+        # The streamed product is out of the graph: the DtypeEngine's out-of-graph decision (conservative).
+        assert contract_half is False
         ops_called.append("matmul")
         return nbxtensor.from_numpy(np.matmul(a.numpy(), b.numpy()), device="cpu")
 
@@ -392,7 +394,7 @@ def test_vlm_shared_steps_disk_stream_embed_ref_and_logits(tmp_path: Path, monke
 
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([x.numpy() for x in ts], axis=dim), device="cpu"))
     monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1).copy(), device="cpu"))
-    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b: nbxtensor.from_numpy(np.matmul(a.numpy(), b.numpy()), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(np.matmul(a.numpy(), b.numpy()), device="cpu"))
     monkeypatch.setattr(nbxtensor, "empty", lambda shape, dtype=None, device=None: _CpuPreallocBuf(shape, dtype))
 
     vlm = object.__new__(TritonVLMEngine)
@@ -499,7 +501,7 @@ def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([t.numpy() for t in ts], axis=dim).view(np.uint16), dtype=ts[0].dtype, device="cpu"))
     monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1), device="cpu"))
-    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
     monkeypatch.setattr(nbxtensor, "empty", lambda shape, dtype=None, device=None: _CpuPreallocBuf(shape, dtype))
 
     out = stream_embedding_rows(
@@ -584,7 +586,7 @@ def test_triton_disk_stream_guards_and_embed_batching(tmp_path: Path, monkeypatc
     empty_calls = []
     monkeypatch.setattr(dts, "read_mapped_tensor", _spy_read)
     monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1), device="cpu"))
-    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
+    monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(a.numpy() @ b.numpy(), device="cpu"))
     monkeypatch.setattr(nbxtensor, "empty", lambda shape, dtype=None, device=None: empty_calls.append(shape) or _CpuPreallocBuf(shape, dtype))
 
     h = nbxtensor.from_numpy(np.ones((1, 4), dtype=np.float16), device="cpu")
@@ -671,7 +673,7 @@ def test_triton_stream_linear_chunks_rank3_uses_explicit_last_dim_index_and_prod
             seen_keys.append(key)
             super().__setitem__(key, val)
 
-    def _fake_matmul(a, b):
+    def _fake_matmul(a, b, *, contract_half=None):
         # Simulate nbxtensor generic fp16 matmul returning float32 product
         return nbxtensor.from_numpy((a.numpy().astype(np.float32) @ b.numpy().astype(np.float32)), device="cpu")
 
@@ -750,7 +752,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
     monkeypatch.setattr(
         triton_audio_llm.nbxtensor,
         "matmul",
-        lambda a, b: _FakeTensor(np.matmul(a._arr, b._arr), dtype=a.dtype),
+        lambda a, b, contract_half=None: _FakeTensor(np.matmul(a._arr, b._arr), dtype=a.dtype),
     )
     monkeypatch.setattr("neurobrix.triton.flow.decode_topk.log_topk", lambda *a, **kw: None)
     monkeypatch.setattr("neurobrix.triton.samplers.sample_next_id", lambda sampler, logits, gen: int(np.argmax(logits.numpy().reshape(-1))))

@@ -42,6 +42,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's fou
 import logging
 from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
 from nbxtensor import device as _nbx_device
+from neurobrix.triton.dtype import out_of_graph_store_half
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
@@ -376,7 +377,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         seq = len(prompt_ids)
         dummy = ids([0])
         for step in range(max_steps):
-            logits = nbxtensor.matmul(last_hidden.to(DType.float32), valid_rows_t)         # [1, n_valid]
+            logits = nbxtensor.matmul(last_hidden.to(DType.float32), valid_rows_t,
+                                      contract_half=out_of_graph_store_half())         # [1, n_valid]
             next_token = int(valid_arr[int(nbxtensor.argmax(logits, dim=-1).item())])
             from neurobrix.kernels import census as _census
             if _census.active():

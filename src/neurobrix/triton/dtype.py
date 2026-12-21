@@ -20,7 +20,6 @@ from nbxtensor.dtype import (  # noqa: F401 - re-exported for runtime_widths and
     built_output_dtype_name,
     built_output_is_complex,
     contraction_accumulator_dtype,
-    get_activations_fp16_safe,
     get_compute_dtype,
     parse_dtype,
     promoted as _promoted,
@@ -43,8 +42,8 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
     # PyTorch's AT_FORALL_FP32 because PyTorch has no rms_norm). Its
     # internal pow→mean→rsqrt chain is overflow-prone in fp16 (squared
     # values overflow fp16 max above ~256), so it MUST run fp32-internal.
-    # Treated as AMP_FP32 here so the unified cast-back path (read
-    # activations_fp16_safe at call time) governs whether the output is
+    # Treated as AMP_FP32 here so the unified cast-back path (the
+    # component's store contract, bound at wrap time) governs whether the output is
     # cast back to compute_dtype or stays fp32.
     "rms_norm",
     "frobenius_norm", "nuclear_norm", "cosine_similarity",
@@ -83,10 +82,9 @@ AMP_FP32_OPS: FrozenSet[str] = frozenset({
 #     the vendor's forward, so the output stays fp32 (Kokoro moved farther from
 #     its fp32 reference with the cast-back, Apple gate 2026-09-28).
 #   * compute dtype fp16: the output is cast back only under the precision
-#     contract - the per-component `activations_fp16_safe` flag (the
-#     component's calibration record, resolved by
-#     core/runtime/precision_contract.resolve, read at call time via
-#     nbxtensor.dtype.policy.compute().activations_fp16_safe) or the op's membership of the record's
+#     contract - the per-component flag (the component's calibration record,
+#     resolved by core/runtime/precision_contract.resolve, held by the engine as
+#     its store contract and bound into the wrap at compile) or the op's membership of the record's
 #     narrow set. Otherwise (default, conservative - no record, or a record
 #     whose islands this engine cannot pin per op) the output stays fp32.
 # A contract island (`_wrap_fp32`) is decided BEFORE this rule and keeps its
@@ -348,6 +346,21 @@ _SELF_MANAGED_OPS: FrozenSet[str] = frozenset({
 })
 
 
+# The products whose STORE width the precision contract decides: the ops whose library callable (`nbxtensor.tuning.
+# resolve_op`, or the engine's own fused anchor `indexed_bmm`, fusion_store.py) takes the DtypeEngine's per-op answer as
+# its `contract_half` keyword (`store_half`, bound at compile by `with_store_width`). The list is the library's public
+# contract (nbxtensor CHANGELOG, 0.2): an op outside it takes no such keyword. baddbmm, dot, addr and the depthwise
+# convolutions are not width-ruled products there.
+STORE_WIDTH_OPS: FrozenSet[str] = frozenset({
+    "mm", "bmm", "addmm", "mm_epilogue", "addmm_epilogue", "bmm_epilogue", "matmul", "linear", "mv", "addmv",
+    "conv1d", "conv2d", "convolution", "conv_transpose1d", "conv_transpose2d",
+    "scaled_dot_product_attention", "_scaled_dot_product_attention", "_scaled_dot_product_flash_attention_for_cpu",
+    "_scaled_dot_product_flash_attention", "_scaled_dot_product_efficient_attention",
+    "_scaled_dot_product_cudnn_attention",
+    "indexed_bmm",
+})
+
+
 def fp32_constant_names(dag: dict, narrow_op_uids=(), fp32_op_uids=()) -> set:
     """The graph's params and buffers whose every consumer computes in fp32 -
     an AMP_FP32 op the engine wraps fp32-internal, or an op the precision
@@ -532,6 +545,29 @@ class TritonDtypeEngine:
         self._activations_fp16_safe = bool(safe)
         self._fp32_op_uids = frozenset(fp32_op_uids or ())
         self._narrow_op_uids = frozenset(narrow_op_uids or ())
+        self.set_store_contract(safe)
+
+    def set_store_contract(self, safe: bool) -> None:
+        """Whether this component's half results may be STORED half: the contract's flag as the stores read it - a
+        product's (`store_half`, bound into its call) and an fp32-class op's cast back (`_wrap_fp32_internal_compute_
+        dtype_output`). `set_precision_contract` sets it with the islands; a sequence that carries the flag without
+        the islands (a const-fold sub-sequence, `TritonSequence.set_store_contract`) sets it alone, so its
+        stores stay what the flag said while its operand casts stay those of a component without a record. Decided
+        here and handed to the library by argument: nbxtensor reads no contract of its own."""
+        self._store_half_contract = bool(safe)
+
+    def store_half(self, op_uid: Optional[str] = None, op_record: Optional[dict] = None) -> bool:
+        """Whether the product op `op_uid` (mm, bmm, addmm, a convolution, an attention, ... - `STORE_WIDTH_OPS`)
+        may store its result in half precision: fp16 compute under the component's precision contract, the op neither
+        an island of its calibration record nor the build's own fp32 island. The library takes the answer as the
+        call's `contract_half` and applies only its own facts on top (its decode-row floor, native bf16): the rule of
+        the compiled DtypeEngine (pytorch/core/dtype/engine.py, the contract's GEMMs), decided per op, here."""
+        if self.compute_dtype != DType.float16 or not getattr(self, "_store_half_contract", False):
+            return False
+        if op_uid is not None and op_uid in getattr(self, "_fp32_op_uids", ()):
+            return False
+        from neurobrix.core.dtype.built_island import is_built_fp32_island
+        return not is_built_fp32_island(op_record, self.graph_dtype)
 
     @property
     def fp32_op_uids(self):
@@ -616,8 +652,7 @@ class TritonDtypeEngine:
             # Uniform cast-back: all AMP_FP32_OPS go through the fp32-internal
             # wrap; its output dtype is `amp_fp32_output_dtype` - bf16: back to
             # bf16 on a bf16 graph, fp32 on another; fp16: back to fp16 only
-            # under the contract flag (read at call time via the _w global),
-            # else fp32.
+            # under the component's store contract (bound at wrap time), else fp32.
             return self._wrap_fp32_internal_compute_dtype_output(func, built=built)
 
         if op_name in AMP_FP16_OPS:
@@ -782,10 +817,9 @@ class TritonDtypeEngine:
             `torch_dtype`): always - every floating tensor of the result, a
             `native_*_norm` tuple included (the compiled engine's `_to_compute_dtype`);
             on a graph of another dtype coerced to bf16 compute: never (fp32 kept);
-          * compute dtype fp16: only under the precision contract - the per-component
-            `activations_fp16_safe` of the library's dtype policy (read at call time, so an engine compiled
-            before the flag was applied still sees it) or `force_cast_back` (the op is in
-            the record's narrow set). Every floating tensor of the result is cast, a tuple included (the single-tensor cast of
+          * compute dtype fp16: only under the precision contract - the component's store contract
+            (`set_store_contract`, set before the sequence compiles, bound here at wrap time) or `force_cast_back`
+            (the op is in the record's narrow set). Every floating tensor of the result is cast, a tuple included (the single-tensor cast of
             2026-09-28 kept a half graph's norm tuples fp32 on this branch; aligned 2026-10-25).
         """
         compute = self.compute_dtype
@@ -795,10 +829,10 @@ class TritonDtypeEngine:
             # decided now, not at the first call: an unstated graph dtype refuses at compile
             amp_fp32_output_dtype(cname, gname, False, False)
         widens = bool(getattr(func, "_nbx_widens_on_load", False))
+        safe = bool(getattr(self, "_store_half_contract", False))    # the component's contract, set before compile
 
         def cast_back(result):
-            if amp_fp32_output_dtype(cname, gname, get_activations_fp16_safe(),
-                                     force_cast_back, built) != cname:
+            if amp_fp32_output_dtype(cname, gname, safe, force_cast_back, built) != cname:
                 return result          # fp16 without the contract, non-bf16 graph, or built-fp32 output: fp32
             # every floating tensor of the result, a `native_*_norm` tuple included - the compiled engine's
             # `_to_compute_dtype` / half-IO norms under the contract. The fp16 cast was the single-tensor one
@@ -856,16 +890,39 @@ class TritonDtypeEngine:
 
 
 
-def push_compute_context(compute_dtype, activations_fp16_safe: bool, graph_dtype_name_str=None):
-    """Bind compute_dtype, activations_fp16_safe, and graph_dtype on nbxtensor and return previous tuple."""
+def push_compute_context(compute_dtype, graph_dtype_name_str=None):
+    """Bind compute_dtype and graph_dtype on nbxtensor and return the previous pair. No precision contract travels
+    here: a store's width is decided per op by the DtypeEngine and handed to each product by argument."""
     from nbxtensor.dtype import compute, set_compute
     prev = compute()
     gd = parse_dtype(graph_dtype_name_str) if graph_dtype_name_str else None
-    set_compute(dtype=compute_dtype, activations_fp16_safe=bool(activations_fp16_safe), graph_dtype=gd)
-    return (prev.dtype, prev.activations_fp16_safe, prev.graph_dtype)
+    set_compute(dtype=compute_dtype, graph_dtype=gd)
+    return (prev.dtype, prev.graph_dtype)
 
 
 def pop_compute_context(prev) -> None:
-    """Restore the (dtype, activations_fp16_safe, graph_dtype) tuple saved by push_compute_context."""
+    """Restore the (dtype, graph_dtype) pair saved by push_compute_context."""
     from nbxtensor.dtype import set_compute
-    set_compute(dtype=prev[0], activations_fp16_safe=bool(prev[1]), graph_dtype=prev[2])
+    set_compute(dtype=prev[0], graph_dtype=prev[1])
+
+
+def with_store_width(func: Callable, half: bool) -> Callable:
+    """`func` with the store width the DtypeEngine decided for its op (`TritonDtypeEngine.store_half`) bound as the
+    library's `contract_half` keyword, once, at compile: no call reads a contract. Keeps what the callable declares
+    of itself (`self_manages_dtype`, `_nbx_widens_on_load`), as the K-layout binding does."""
+    def product_with_store_width(*args, **kwargs):
+        kwargs.setdefault("contract_half", half)
+        return func(*args, **kwargs)
+    for attr in ("self_manages_dtype", "_nbx_widens_on_load"):
+        if hasattr(func, attr):
+            setattr(product_with_store_width, attr, getattr(func, attr))
+    product_with_store_width.store_half = bool(half)
+    return product_with_store_width
+
+
+def out_of_graph_store_half() -> bool:
+    """The store width of a product a flow calls OUTSIDE the graph (a VLM's or an audio LLM's head over the weight's
+    transpose, an encoder-decoder's head, a disk-streamed head): no calibration record observes such a product, so
+    the DtypeEngine answers conservative (fp32 store), the answer the library gave them before the decision moved
+    here (no sequence run held a contract around them)."""
+    return False

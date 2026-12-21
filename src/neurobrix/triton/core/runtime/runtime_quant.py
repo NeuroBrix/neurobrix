@@ -659,20 +659,25 @@ def load_triton_weights_split(
 def resolve_quantized_linear_op(op_name: str, fallback_func: Callable) -> Callable:
     """Wrap `fallback_func` for `mm`/`addmm`/`matmul`/`linear` to dispatch `QuantizedWeight` via `nbxtensor`."""
     if op_name in ("mm", "matmul"):
-        def _quant_mm(a: Tensor, b: Any) -> Tensor:
-            return quantized_matmul(a, b) if isinstance(b, QuantizedWeight) else fallback_func(a, b)
+        def _quant_mm(a: Tensor, b: Any, contract_half: bool = False) -> Tensor:
+            # a quantized product stores conservative (the library's quantized products take no width); a dense one
+            # takes the DtypeEngine's decision bound into the call
+            return quantized_matmul(a, b) if isinstance(b, QuantizedWeight) else fallback_func(
+                a, b, contract_half=contract_half)
         return _quant_mm
     if op_name == "addmm":
-        def _quant_addmm(bias: Tensor, a: Tensor, b: Any, *, beta: float = 1.0, alpha: float = 1.0) -> Tensor:
+        def _quant_addmm(bias: Tensor, a: Tensor, b: Any, *, beta: float = 1.0, alpha: float = 1.0,
+                         contract_half: bool = False) -> Tensor:
             if isinstance(b, QuantizedWeight):
                 if float(beta) != 1.0 or float(alpha) != 1.0:
                     raise ValueError(f"ZERO FALLBACK: quantized_addmm requires alpha=1, beta=1 (got {alpha}, {beta})")
                 return quantized_addmm(bias, a, b)
-            return fallback_func(bias, a, b, beta=beta, alpha=alpha)
+            return fallback_func(bias, a, b, beta=beta, alpha=alpha, contract_half=contract_half)
         return _quant_addmm
     if op_name == "linear":
-        def _quant_linear(x: Tensor, w: Any, bias: Optional[Tensor] = None) -> Tensor:
-            return quantized_linear(x, w, bias=bias) if isinstance(w, QuantizedWeight) else fallback_func(x, w, bias)
+        def _quant_linear(x: Tensor, w: Any, bias: Optional[Tensor] = None, contract_half: bool = False) -> Tensor:
+            return quantized_linear(x, w, bias=bias) if isinstance(w, QuantizedWeight) else fallback_func(
+                x, w, bias, contract_half=contract_half)
         return _quant_linear
     raise ValueError(f"ZERO FALLBACK: unsupported quantized linear op {op_name!r}")
 
