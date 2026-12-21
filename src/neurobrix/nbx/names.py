@@ -136,20 +136,26 @@ def resolve(cache: Path, asked: str) -> Tuple[str, Optional[str]]:
     return asked, None
 
 
-def container_files(entry: Path):
-    """The files of a cache entry that belong to its CONTAINER, sorted: every file but the two this machine writes
-    there and no `.nbx` carries - the local name record `import` wrote beside the manifest, and the component lock the
-    engine writes beside a component's shards when it first reads them (`quant_cache_layout.COMPONENT_LOCK_NAME`). A
-    tool that verifies an entry against its hub object, repacks it, or fingerprints it reads this list, never the raw
-    tree."""
+def written_here(rel: str) -> bool:
+    """True for a path, relative to an entry and written with `/`, that this machine writes into an installed entry and
+    that is never container content: the local name record `import` writes beside the manifest and its temporary file,
+    both at the entry's root only, and the component lock the engine writes beside a component's shards when it first
+    reads them (`quant_cache_layout.COMPONENT_LOCK_NAME`), at `components/<component>/` only. A file of either name
+    elsewhere in the tree is the container's. One rule for both sides of a comparison: an entry's files and an
+    archive's members."""
     from neurobrix.core.state.quant_cache_layout import COMPONENT_LOCK_NAME
+    parts = rel.split("/")
+    if len(parts) == 1:
+        return parts[0] == RECORD or parts[0].startswith(f".{RECORD}.")
+    return len(parts) == 3 and parts[0] == "components" and parts[2] == COMPONENT_LOCK_NAME
+
+
+def container_files(entry: Path):
+    """The files of a cache entry that belong to its CONTAINER, sorted: every file but those this machine writes there
+    (`written_here`). A tool that verifies an entry against its hub object, repacks it, or fingerprints it reads this
+    list, never the raw tree."""
     entry = Path(entry)
-    record = entry / RECORD
-    # the record's own temporary file (`record_name`) lies beside it, at the entry's root only, and the lock lies at
-    # components/<component>/ only: a file of either name elsewhere in the tree is the container's
-    return sorted(p for p in entry.rglob("*") if p.is_file() and p != record
-                  and not (p.parent == entry and p.name.startswith(f".{RECORD}."))
-                  and not (p.name == COMPONENT_LOCK_NAME and p.parent.parent == entry / "components"))
+    return sorted(p for p in entry.rglob("*") if p.is_file() and not written_here(p.relative_to(entry).as_posix()))
 
 
 def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
@@ -169,7 +175,7 @@ def entry_differs_from_container(entry: Path, archive: Path) -> Optional[str]:
         return (f"the original weight shards of {', '.join(dropped)} were deleted by --drop-original-weights, so the "
                 f"entry no longer holds the container's files")
     with zipfile.ZipFile(archive) as zf:
-        members = {i.filename: i for i in zf.infolist() if not i.is_dir()}
+        members = {i.filename: i for i in zf.infolist() if not i.is_dir() and not written_here(i.filename)}
     files = {p.relative_to(entry).as_posix(): p for p in container_files(entry)}
     for rel in sorted(members.keys() - files.keys()):
         return f"{rel} is in the container and missing from the installed entry"

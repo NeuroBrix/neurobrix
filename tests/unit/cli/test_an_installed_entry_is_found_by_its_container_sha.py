@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import sys
@@ -199,18 +200,56 @@ def test_an_unrecorded_entry_is_not_named_without_the_hub_s_file(hub, capsys):
 
 
 def test_an_entry_the_engine_has_run_is_still_its_container_and_is_named(hub, capsys):
-    """#3665: the engine writes its component lock beside a component's shards the first time it reads them
-    (quant_cache_layout.shared_component_lock); an entry run once was refused as foreign content. Injection: the lock
-    name left out of container_files - this goes red on "not in the container"."""
-    from neurobrix.core.state.quant_cache_layout import shared_component_lock
+    """#3665: the engine writes its component lock beside a component's shards the first time it reads them; an entry
+    run once was refused as foreign content. The lock is written here at the path the engine writes it
+    (component_lock_path), on every platform. Injection: the lock name left out of written_here - red on "not in the
+    container"."""
+    from neurobrix.core.state.quant_cache_layout import component_lock_path
     nbx, sha, cache = hub
     entry = _installed(cache)
-    with shared_component_lock(str(entry), "x"):
-        pass
-    assert (entry / "components" / "x" / ".weights.lock").is_file()
+    component_lock_path(str(entry), "x").write_text("")
     assert _import(container=str(nbx)) == 0
     assert json.loads((entry / names.RECORD).read_text())["container_sha256"] == sha
     assert "its name is now recorded" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(importlib.util.find_spec("fcntl") is None,
+                    reason="POSIX only: the engine takes the shared component lock through fcntl.flock; on Windows no "
+                           "reader takes it and the drop that needs it is refused by name (refuse_drop_without_posix_locks)")
+def test_the_engine_writes_its_lock_where_the_comparison_leaves_it_out(tmp_path):
+    """The real lock writer (shared_component_lock) writes exactly the path written_here leaves out."""
+    from neurobrix.core.state.quant_cache_layout import component_lock_path, shared_component_lock
+    entry = _installed(tmp_path)
+    with shared_component_lock(str(entry), "x"):
+        pass
+    lock = component_lock_path(str(entry), "x")
+    assert lock.is_file() and names.written_here(lock.relative_to(entry).as_posix())
+
+
+def test_a_lock_member_in_an_archive_is_ruled_as_on_the_installed_side(tmp_path):
+    """One rule on both sides: an archive carrying components/<c>/.weights.lock and an entry holding it, as extraction
+    writes it, compare equal (CodeRabbit on #515). Injection: the rule applied to the entry's files only - red on
+    "missing from the installed entry"."""
+    from neurobrix.core.state.quant_cache_layout import COMPONENT_LOCK_NAME
+    with_lock = {**MEMBERS, f"components/x/{COMPONENT_LOCK_NAME}": ""}
+    with zipfile.ZipFile(archive := tmp_path / "a.nbx", "w") as zf:
+        for member, text in with_lock.items():
+            zf.writestr(member, text)
+    assert names.entry_differs_from_container(_installed(tmp_path / "c", members=with_lock), archive) is None
+
+
+def test_an_entry_being_installed_is_not_named_beside_that_install(hub, caplog):
+    """The comparison and the name record take the entry's install lock, the one an install over it holds: while
+    another installer holds it, nothing is compared or recorded and the refusal names the holder (CodeRabbit on #515:
+    a --force install swapping another tree in between would get the old container's name). Injection: the naming done
+    outside the lock - the record gets written, red."""
+    from neurobrix.nbx.atomic_install import holding, lock_path
+    nbx, sha, cache = hub
+    entry = _installed(cache)
+    with holding(lock_path(entry), label="import acme/other --force", refusal="{holder}"):
+        assert _import(container=str(nbx)) == 1
+    assert "being installed by" in caplog.text and not (entry / names.RECORD).exists()
+    assert _import(container=str(nbx)) == 0 and (entry / names.RECORD).exists()
 
 
 def test_a_file_named_like_the_lock_elsewhere_is_content(tmp_path):
