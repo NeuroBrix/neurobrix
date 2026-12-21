@@ -1,0 +1,100 @@
+"""An answer of a text family with no visible text is a failed run, never a success printed as nothing.
+
+Granite 3.1 on the Triton branch (2026-12-21) ended its answer at once under a wrong precision record: the run exited 0,
+printed an empty line and wrote a 0-byte file, and only reading the file showed it. The cold run, the warm daemon's
+answer and each `--turns` turn now refuse it alike (`run._empty_answer`), naming the tokens generated.
+
+What this test would do if the code were wrong: an empty or blank answer accepted (red), a real answer refused (red),
+the warm client printing an empty answer and returning success (red)."""
+from __future__ import annotations
+
+import types
+
+import pytest
+
+
+@pytest.mark.parametrize("text, tokens", [(None, 0), ("", 0), ("", 3), ("  \n\t", 5)])
+def test_no_visible_text_is_refused(text, tokens):
+    from neurobrix.cli.commands import run as R
+    why = R._empty_answer(text, tokens)
+    assert why
+    if text is not None:
+        assert f"{tokens} token(s)" in why
+
+
+@pytest.mark.parametrize("text", ["1. Deterministic", " a", "\n0\n"])
+def test_visible_text_is_an_answer(text):
+    from neurobrix.cli.commands import run as R
+    assert R._empty_answer(text, 7) is None
+
+
+def _warm(monkeypatch, answer):
+    from neurobrix.cli.commands import run as R
+    from neurobrix.serving import client as C
+
+    class _Client:
+        @staticmethod
+        def is_running():
+            return True
+
+        @staticmethod
+        def get_pid():
+            return 1
+
+        def connect(self):
+            pass
+
+        def status(self):
+            return {"model": "org/m", "family": "llm", "state": "ready"}
+
+        def close(self):
+            pass
+
+        def generate(self, **kw):
+            return answer
+    monkeypatch.setattr(C, "DaemonClient", _Client)
+    args = types.SimpleNamespace(model="org/m", prompt="p", output=None, mode=None, speaker=None, seed=None,
+                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None,
+                                 top_k=None, top_p=None, max_tokens=None, chat_mode=None, height=None, width=None)
+    return R._try_warm_path(args)
+
+
+def test_the_warm_client_refuses_an_empty_answer(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as e:
+        _warm(monkeypatch, {"text": "", "tokens": 2, "timing": {"total_s": 0.1}})
+    assert e.value.code == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_the_warm_client_prints_a_real_answer(monkeypatch, capsys):
+    assert _warm(monkeypatch, {"text": "hello", "tokens": 2, "timing": {"total_s": 0.1}}) is True
+    assert "hello" in capsys.readouterr().out
+
+
+class _Tok:
+    def __init__(self, text):
+        self._text = text
+
+    def decode(self, ids, skip_special_tokens=True):
+        return self._text
+
+
+def _executor(text):
+    return types.SimpleNamespace(modules={"tokenizer": _Tok(text)}, variable_resolver=None,
+                                 pkg=types.SimpleNamespace(defaults={"chat_mode": False}))
+
+
+def test_the_cold_run_refuses_an_empty_answer_and_writes_nothing(tmp_path, capsys):
+    from neurobrix.cli.commands import run as R
+    written = []
+    args = types.SimpleNamespace(output=str(tmp_path / "a.txt"), model="m")
+    rc = R.finish_text(args, {"output_tokens": [0]}, _executor(""), None, "llm", None,
+                       lambda *a, **k: written.append(a))
+    assert rc == 1 and not written and capsys.readouterr().out == ""
+
+
+def test_the_cold_run_prints_a_real_answer(capsys):
+    from neurobrix.cli.commands import run as R
+    args = types.SimpleNamespace(output=None, model="m")
+    assert R.finish_text(args, {"output_tokens": [5, 6]}, _executor("an answer"), None, "llm", None, None) == 0
+    assert "an answer" in capsys.readouterr().out
