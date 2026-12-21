@@ -434,8 +434,9 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         from neurobrix.core.runtime.steps import in_context
         identity = self._container_identity()
-        return in_context(scope.run(self._request_units(scope, inputs, kv_session, constraint)),
-                          lambda: _cal.container_scope(identity))
+        stimulus: Dict[str, Any] = {}        # this request's, filled at its start, named inside each of its units
+        return in_context(scope.run(self._request_units(scope, inputs, kv_session, constraint, stimulus)),
+                          lambda: _cal.container_scope(identity, stimulus))
 
     def _container_identity(self) -> str:
         """The container this executor runs, as the engine identifies it: its extracted cache path (the graph
@@ -481,8 +482,10 @@ class RuntimeExecutor:
             speculative=str(self.speculative or "none"),
         )
 
-    def _request_units(self, scope, inputs: Dict[str, Any], kv_session: Any, constraint: Any):
-        """The request's setup and its flow's units, one generator (`execute_steps` runs it a unit per turn)."""
+    def _request_units(self, scope, inputs: Dict[str, Any], kv_session: Any, constraint: Any,
+                       stimulus: Dict[str, Any]):
+        """The request's setup and its flow's units, one generator (`execute_steps` runs it a unit per turn);
+        `stimulus`: the request's own, filled here, that `execute_steps` names inside each of its units."""
         # 2. Variable Resolution Phase
         # The input boundary: arrays from the media processors (image,
         # audio, tokens) enter the engine's container here - torch on the
@@ -493,8 +496,8 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         _stimulus = _cal.stimulus_of_inputs(inputs)
         # the stimulus the records this request measures will name: a census enrolled before it (`measure_request`)
-        # and one this request's first compile enrolls (`request_stimulus`, until `_end_of_request`)
-        _cal.request_stimulus(self._container_identity(), _stimulus)
+        # and one this request's first compile enrolls (inside its units, `container_scope`)
+        stimulus.update(_stimulus)
         if _cal.measuring():
             _cal.measure_request(self._container_identity(), _stimulus)
         merged_defaults = self._prepare_defaults(inputs)
@@ -555,8 +558,6 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
-        if alone:
-            _cal.request_stimulus(self._container_identity(), None)     # no request left to name it
         from nbxtensor import tuning as _tuning
         _cert = _tuning.certified()
         _served = _cert.served()
