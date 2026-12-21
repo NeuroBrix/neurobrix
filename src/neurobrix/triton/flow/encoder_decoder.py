@@ -11,6 +11,7 @@ import time
 
 from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
+from neurobrix.core.config.container_contract import read_fact   # contract facts, read by name
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import maybe_log_topk   # both branches
 from neurobrix.core.flow.shared_steps import (
@@ -202,7 +203,6 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         if temperature is None:
             raise RuntimeError("ZERO FALLBACK: temperature missing from defaults.json.")
         from neurobrix.core.module.tokenizer.contract import facts_of
-        from neurobrix.core.config.container_contract import read_fact
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "encoder_decoder (triton)").require("eos_token_id")
         # contract 2.7.5 (amendment 4): the decoder's first id is the creator's generation fact, never the EOS id
         decoder_start_token_id = read_fact(defaults, "decoder_start_token_id",

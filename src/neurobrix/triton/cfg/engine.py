@@ -63,7 +63,7 @@ class TritonCFGEngine(CFGSteps):
     - Detection: guidance_scale vs threshold from config cascade
     - Batching: [uncond, cond] concatenation for batch=2 execution
     - Sequential: 2x batch=1 for TP strategies
-    - Application: uncond + scale * (cond - uncond)
+    - Application: the denoiser's declared cfg_formula (contract 2.2, `CFGSteps.apply_guidance`)
     - Variable management: save/restore encoder states
 
     ZERO TORCH: All tensor ops via NBXTensor.
@@ -366,8 +366,9 @@ class TritonCFGEngine(CFGSteps):
         noise_pred_uncond = noise_pred_batched.narrow(0, 0, half)
         noise_pred_cond = noise_pred_batched.narrow(0, half, half)
 
-        # CFG formula: uncond + scale * (cond - uncond)
-        noise_pred = noise_pred_uncond + guidance_scale * (noise_pred_cond - noise_pred_uncond)
+        # the denoiser's declared CFG formula (contract 2.2)
+        noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
+                                         self._cfg_formula(comp_name))
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond mean (triton), "

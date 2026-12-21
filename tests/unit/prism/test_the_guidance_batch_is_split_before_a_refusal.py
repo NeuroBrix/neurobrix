@@ -49,6 +49,7 @@ from neurobrix.nbx import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, impose_rung,
                                               pin_dedicated_card, pin_host, profile)
 from tests.unit.prism.test_the_plan_binds_what_the_flow_runs import _container
+from tests.unit.cfg_profile import profiled_cache   # the denoiser's declared cfg_formula
 
 TOOLS = Path(__file__).resolve().parents[3] / "tools"
 sys.path.insert(0, str(TOOLS))
@@ -165,7 +166,7 @@ def _cfg_run(split: bool):
     res = _Resolver({"text_encoder.hidden_state": pos, "text_encoder.negative_hidden_state": neg,
                      "image_encoder.image_embeds": image, "global.attention_mask": mask,
                      "global.latents": state})
-    ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo), loop_id="loop",
+    ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo, cache_path=profiled_cache("transformer")), loop_id="loop",
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     passes = []
 

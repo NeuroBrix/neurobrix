@@ -372,7 +372,7 @@ def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
     res = dict(resolved)
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology={"flow": flow}, cache_path=str(tmp_path),
-                                  defaults={"eos_token_id": 6562, "bos_token_id": 6561, **(defaults or {})}),
+                                  defaults={"speech_stop_token_id": 6562, "speech_start_token_id": 6561, **(defaults or {})}),
         variable_resolver=types.SimpleNamespace(resolved=res, resolve_all=lambda: dict(res)),
         persistent_mode=persistent, primary_device="cuda:0", modules={"tokenizer": object()},
         executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561))})
@@ -459,7 +459,7 @@ def _pytorch_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persist
     flow.ctx.primary_device = "cpu"
     flow._tokenize_tts_prompt = lambda d, dev: rec["tok"].append(1) or torch.tensor([[255, 9, 0]])
     flow._run_voice_encoder = lambda st: None
-    flow._resolve_t3_sampling_and_cfg = lambda lm, d: (4, 0.8, 0.95, 0.05, 1.2, 6562, 6561, False, 1.0, None)
+    flow._resolve_t3_sampling_and_cfg = lambda lm, d: (4, 0.8, 0.95, 0.05, 1.2, 6562, 6561, False, 1.0, None, None)
     flow._ensure_weights_loaded = lambda c: None
     flow._load_auxiliary_weights = lambda c, cfg: {}
     flow._build_t3_contexts = lambda *a: (torch.zeros(1, 3, 4), None, torch.zeros(6563, 4), None,

@@ -25,6 +25,7 @@ import pytest
 
 from neurobrix.core.runtime.resolution.negative_text_mask import (
     ENCODER_MASK_VAR, guidance_masks, takes_encoder_mask)
+from tests.unit.cfg_profile import profiled_cache   # the denoiser's declared cfg_formula
 
 torch = pytest.importorskip("torch")
 
@@ -50,7 +51,7 @@ class _Resolver:
 def _run(split, values, topo=TOPO):
     from neurobrix.pytorch.core.cfg.engine import CFGEngine
     res = _Resolver(values)
-    ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo), loop_id="loop",
+    ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo, cache_path=profiled_cache("transformer")), loop_id="loop",
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     seen = []
 

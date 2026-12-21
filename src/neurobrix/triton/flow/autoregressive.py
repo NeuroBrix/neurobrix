@@ -23,6 +23,7 @@ from neurobrix.core.state.kv_session import session_turn_steps   # a serving ses
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 # the LM facts, the session's LM and the image-AR guidance weight: one reader for the plan and
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
@@ -1046,6 +1047,7 @@ class TritonAutoregressiveHandler:
                 ctx=self.ctx,
                 ensure_weights_fn=self._ensure_weights_loaded,
                 cfg_weight=cfg_weight,
+                cfg_formula=cfg_formula_of(self.ctx.pkg.cache_path, head_name),   # contract 2.2, the head's own
                 vq_token_offset=vq_token_offset,
                 defaults=defaults,
                 device_idx=parse_device_idx(self.ctx.primary_device),
@@ -1176,9 +1178,10 @@ class TritonImageStrategy:
 
     def __init__(self, head_executor, embed_executor, aligner_executor,
                  decoder_name: str, ctx, ensure_weights_fn: Callable,
-                 cfg_weight: float, vq_token_offset: int,
+                 cfg_weight: float, cfg_formula: str, vq_token_offset: int,
                  defaults: Dict, device_idx: int):
         self._head = head_executor
+        self._cfg_formula = cfg_formula
         self._embed = embed_executor
         self._aligner = aligner_executor
         self._decoder_name = decoder_name
@@ -1225,7 +1228,7 @@ class TritonImageStrategy:
             # the cfg.engine↔flow circular import at load.
             from neurobrix.triton.cfg.engine import TritonCFGEngine
             return TritonCFGEngine.apply_guidance(
-                l_cond, l_uncond, self._cfg_weight)
+                l_cond, l_uncond, self._cfg_weight, self._cfg_formula)
         return self._run_head(last)
 
     def _run_head(self, hidden: Tensor) -> Tensor:

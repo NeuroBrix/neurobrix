@@ -235,9 +235,13 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             guidance_scale = _cfg_engine.guidance_scale
         except KeyError:
             do_cfg = False  # no guidance_scale in cascade -> cond-only
+        guidance_formula = None
         if do_cfg:
             _log.debug(f"   [{lm_name}] CFG enabled via TritonCFGEngine "
                        f"(guidance_scale={guidance_scale}, sequential)")
+            # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            guidance_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
 
         # -- Build conditioning embeddings (DATA-DRIVEN: run the built cond_enc
         #    GRAPH, NOT a hand-rolled perceiver). R30 mirror of core
@@ -357,9 +361,9 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 uncond_logits_np = _t3_logits(last_embed_np if _uncond_steps.one_token else uncond_context_np, seq_len, _uncond_steps)
                 if uncond_logits_np is None:
                     break
-                # Pure CFG formula (cond=context, uncond=text-zeroed context).
-                logits_np = uncond_logits_np + guidance_scale * (
-                    cond_logits_np - uncond_logits_np)
+                # The declared CFG formula (cond=context, uncond=text-zeroed context).
+                logits_np = TritonCFGEngine.apply_guidance(cond_logits_np, uncond_logits_np, guidance_scale,
+                                                           guidance_formula)
 
             if _teacher:
                 # Teacher-forcing: dump logits, advance along the forced token path

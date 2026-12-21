@@ -81,6 +81,13 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
 
+    def _guidance_formula(self) -> str:
+        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
+        if getattr(self, "_cfg_formula", None) is None:
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
+        return self._cfg_formula
+
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         defaults = self.ctx.pkg.defaults
@@ -525,7 +532,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
             # CFG guidance via the unified CFGEngine (single formula authority).
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
-            half_eps = CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
+            half_eps = CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
             eps = torch.cat([half_eps, half_eps], dim=0)
             out = scheduler.step(eps, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out

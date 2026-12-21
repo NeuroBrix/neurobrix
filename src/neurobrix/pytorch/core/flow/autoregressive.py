@@ -23,6 +23,8 @@ from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
+from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
+from neurobrix.core.runtime.lm_facts import image_guidance_weight   # one reader, both engines
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
@@ -693,10 +695,12 @@ class ImageStrategy(GenerationStrategy):
         output_extractor,
         ensure_weights_fn: Callable,
         cfg_weight: float,
+        cfg_formula: str,
         vq_token_offset: int,
         defaults: Dict,
     ):
         self._head = head_executor
+        self._cfg_formula = cfg_formula
         self._embed = embed_executor
         self._aligner = aligner_executor
         self._decoder = decoder_executor
@@ -722,7 +726,7 @@ class ImageStrategy(GenerationStrategy):
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
             # Lazy import avoids the cfg.engine<->flow circular import at load.
             from neurobrix.pytorch.core.cfg.engine import CFGEngine
-            return CFGEngine.apply_guidance(logits_cond, logits_uncond, self._cfg_weight)
+            return CFGEngine.apply_guidance(logits_cond, logits_uncond, self._cfg_weight, self._cfg_formula)
         return self._run_head(last_hidden, step_idx)
 
     def embed_token(self, next_token: torch.Tensor, step_idx: int) -> torch.Tensor:
@@ -1504,18 +1508,8 @@ class AutoregressiveHandler(FlowHandler):
                 missing = [n for n, e in [(head_name, head_executor), (embed_name, embed_executor), (aligner_name, aligner_executor)] if e is None]
                 raise RuntimeError(f"ZERO FALLBACK: Missing VQ executors: {missing}")
 
-            # CFG weight - MUST come from defaults (set by the build toolchain from model_registry.yml)
-            cli_cfg = self.ctx.variable_resolver.get("global.guidance_scale", default=None)
-            if cli_cfg is not None:
-                cfg_weight = float(cli_cfg)
-            else:
-                cfg_weight = defaults.get("guidance_scale")
-                if cfg_weight is None:
-                    raise RuntimeError(
-                        "ZERO FALLBACK: guidance_scale missing from defaults for autoregressive_image.\n"
-                        "Add to the build toolchain's model_registry.yml: generation.guidance_scale"
-                    )
-                cfg_weight = float(cfg_weight)
+            # the request's guidance weight, else the container's: the one reader both engines ask (lm_facts)
+            cfg_weight = image_guidance_weight(self.ctx.variable_resolver.resolved, defaults)
             # VQ token offset
             lm_vocab_size = defaults.get("lm_vocab_size")
             codebook_size = defaults.get("codebook_size")
@@ -1533,6 +1527,7 @@ class AutoregressiveHandler(FlowHandler):
                 output_extractor=self._output_extractor,
                 ensure_weights_fn=self._ensure_weights_loaded,
                 cfg_weight=cfg_weight,
+                cfg_formula=cfg_formula_of(self.ctx.pkg.cache_path, head_name),   # contract 2.2, the head's own
                 vq_token_offset=vq_token_offset,
                 defaults=defaults,
             )
@@ -1587,18 +1582,7 @@ class AutoregressiveHandler(FlowHandler):
         # CFG check (image only)
         use_cfg = False
         if gen_type == "autoregressive_image":
-            cli_cfg = self.ctx.variable_resolver.get("global.guidance_scale", default=None)
-            if cli_cfg is not None:
-                cfg_weight = float(cli_cfg)
-            else:
-                cfg_weight = defaults.get("guidance_scale")
-                if cfg_weight is None:
-                    raise RuntimeError(
-                        "ZERO FALLBACK: guidance_scale missing from defaults.json for image model. "
-                        "Add it to the build toolchain's model_registry.yml and rebuild."
-                    )
-                cfg_weight = float(cfg_weight)
-            use_cfg = cfg_weight > 1.0
+            use_cfg = image_guidance_weight(self.ctx.variable_resolver.resolved, defaults) > 1.0
 
         input_ids_cond = tp.tokenize(prompt, device, is_unconditional=False)
 

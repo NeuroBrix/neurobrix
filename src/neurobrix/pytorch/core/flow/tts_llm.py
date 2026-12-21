@@ -300,7 +300,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
         # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
         # (cond-only path unchanged, R23-safe).
-        do_cfg, g_scale = False, 1.0
+        do_cfg, g_scale, g_formula = False, 1.0, None
         try:
             cfg_eng = CFGEngine.from_topology(self.ctx, self._execute_component, lambda _c, _o: _o)
             do_cfg, g_scale = cfg_eng.is_enabled, cfg_eng.guidance_scale
@@ -308,7 +308,11 @@ class TTSLLMEngine(ComponentFlowHandler):
                 log.debug(f"   [{lm_name}] CFG enabled via CFGEngine (guidance_scale={g_scale}, sequential)")
         except KeyError:
             pass  # no guidance_scale in cascade -> disabled (cond-only)
-        return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine
+        if do_cfg:
+            # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            g_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
+        return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, g_formula, CFGEngine
 
     def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, seed: int, device, dtype) -> List[int]:
         """Configure CFG, load T3 weights, and run the autoregressive speech token loop under the request's `seed`: the
@@ -317,7 +321,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
 
-        max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine = self._resolve_t3_sampling_and_cfg(lm_name, defaults)
+        max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, g_formula, CFGEngine = self._resolve_t3_sampling_and_cfg(lm_name, defaults)
         log.debug(f"   [{lm_name}] Loading weights...")
         self._ensure_weights_loaded(lm_name)
         # Load auxiliary weights from the same component's weight shard
@@ -362,7 +366,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             if do_cfg and u_log is None:
                 break
             # Centralized CFG formula (cond=context, uncond=text-zeroed context).
-            logits = CFGEngine.apply_guidance(c_log, u_log, g_scale) if do_cfg else c_log
+            logits = CFGEngine.apply_guidance(c_log, u_log, g_scale, g_formula) if do_cfg else c_log
             if teacher:
                 # Teacher-forcing: dump logits, advance along the forced token path
                 # (NOT the sampled one) so all modes see the identical context.

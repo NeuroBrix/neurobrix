@@ -85,7 +85,7 @@ class CFGEngine(CFGSteps):
     - Detection: guidance_scale vs threshold from config cascade
     - Batching: [uncond, cond] concatenation for batch=2 execution
     - Sequential: 2x batch=1 for TP strategies
-    - Application: uncond + scale * (cond - uncond)
+    - Application: the denoiser's declared cfg_formula (contract 2.2, `CFGSteps.apply_guidance`)
     - Variable management: save/restore encoder states
     """
 
@@ -374,7 +374,8 @@ class CFGEngine(CFGSteps):
             _log.debug(f"[CFG-BATCH-DUMP] shape={tuple(noise_pred_batched.shape)} -> {_cfgb}")
 
         noise_pred_uncond, noise_pred_cond = noise_pred_batched.chunk(2)
-        noise_pred = noise_pred_uncond + guidance_scale * (noise_pred_cond - noise_pred_uncond)
+        noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
+                                         self._cfg_formula(comp_name))      # contract 2.2, the denoiser's own
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond={noise_pred_uncond.mean():.4f}, "

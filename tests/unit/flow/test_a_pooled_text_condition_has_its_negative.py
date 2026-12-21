@@ -28,6 +28,7 @@ torch = pytest.importorskip("torch")
 
 from neurobrix.core.runtime.resolution.negative_pooled_condition import (
     negative_port, negative_swaps, pooled_text_outputs)
+from tests.unit.cfg_profile import profiled_cache   # the denoiser's declared cfg_formula
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 FLOWS = ("neurobrix.pytorch.core.flow.iterative_process:IterativeProcessHandler",
@@ -181,7 +182,8 @@ def _cfg_ctx():
         "global.cond": torch.zeros(1, 6, 4),
     })
     return SimpleNamespace(variable_resolver=resolver, loop_id="loop", strategy=None, plan=None,
-                           pkg=SimpleNamespace(topology=OPEN_SORA, defaults={}))
+                           pkg=SimpleNamespace(topology=OPEN_SORA, defaults={},
+                                                   cache_path=profiled_cache(*OPEN_SORA["flow"]["loop"]["components"])))
 
 
 def _engine(module, ctx, fed):

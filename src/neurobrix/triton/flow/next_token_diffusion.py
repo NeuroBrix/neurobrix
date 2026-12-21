@@ -127,6 +127,13 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
 
+    def _guidance_formula(self) -> str:
+        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
+        if getattr(self, "_cfg_formula", None) is None:
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
+        return self._cfg_formula
+
     # ─── public entry ──────────────────────────────────────────────────────────
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
@@ -479,7 +486,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
-            half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
+            half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             out = sched.step(eps_full, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out

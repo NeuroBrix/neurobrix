@@ -4,8 +4,29 @@ loads torch); the tensors `apply_guidance` combines are each branch's own.
 """
 from __future__ import annotations
 
+import json
 from enum import Enum, auto
+from pathlib import Path
 from typing import Any, Callable
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+
+#: contract 2.2 `config.cfg_formula`: how a component's two guidance branches combine (closed set)
+CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
+
+
+def cfg_formula_of(cache_path: Any, component: str) -> str:
+    """Contract 2.2 `config.cfg_formula` of `component` (`components/<component>/profile.json`), in its closed set,
+    or a refusal naming the component and the key: a guidance combination is the creator's fact, never assumed."""
+    path = Path(cache_path) / "components" / component / "profile.json"
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} does not exist; contract 2.2 places "
+                              f"'{component}' config.cfg_formula in it.")
+    with open(path, encoding="utf-8") as f:
+        profile = json.load(f)
+    where = f"components/{component}/profile.json"
+    config = read_fact(profile, "config", where=where, kind=dict)
+    return read_fact(config, "cfg_formula", where=f"{where} config", kind=str, allowed=CFG_FORMULAS)
 
 
 class CFGMode(Enum):
@@ -31,6 +52,13 @@ class CFGSteps:
         self._extract_primary_output = extract_primary_output_fn
         self.guidance_scale = guidance_scale
         self.mode = mode
+        self._cfg_formulas: dict = {}
+
+    def _cfg_formula(self, comp_name: str) -> str:
+        """The loop component's declared guidance combination (`cfg_formula_of`), read once per engine."""
+        if comp_name not in self._cfg_formulas:
+            self._cfg_formulas[comp_name] = cfg_formula_of(self._ctx.pkg.cache_path, comp_name)
+        return self._cfg_formulas[comp_name]
 
     @property
     def is_enabled(self) -> bool:
@@ -43,13 +71,15 @@ class CFGSteps:
         return frozenset(getattr(self._ctx.plan, "cfg_split_components", None) or ())
 
     @staticmethod
-    def apply_guidance(
-        cond_output,
-        uncond_output,
-        guidance_scale: float,
-    ):
-        """Pure CFG formula: uncond + scale * (cond - uncond)."""
-        return uncond_output + guidance_scale * (cond_output - uncond_output)
+    def apply_guidance(cond_output, uncond_output, guidance_scale: float, formula: str):
+        """The two guidance branches combined by the component's declared formula (`cfg_formula_of`):
+        `uncond_plus_scale_diff` = uncond + scale * (cond - uncond), `pos_plus_scale_diff` = cond + scale * (cond -
+        uncond). Pure arithmetic on whatever the branch hands in (torch, nbxtensor or numpy)."""
+        if formula == "uncond_plus_scale_diff":
+            return uncond_output + guidance_scale * (cond_output - uncond_output)
+        if formula == "pos_plus_scale_diff":
+            return cond_output + guidance_scale * (cond_output - uncond_output)
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): cfg_formula {formula!r} is not in {CFG_FORMULAS}.")
 
 
 def guidance_embedding_component(topology: dict):

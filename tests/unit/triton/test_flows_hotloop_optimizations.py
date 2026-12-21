@@ -122,7 +122,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
             manifest={},
             topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {}}]},
                                "speech": {"components": {}}}},
-            defaults={"max_tokens": 4, "temperature": 0.0, "eos_token_id": 99, "bos_token_id": 0},
+            defaults={"max_tokens": 4, "temperature": 0.0, "speech_stop_token_id": 99, "speech_start_token_id": 0},
         ),
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d), resolve_all=lambda: resolved),
         modules={"tokenizer": SimpleNamespace(encode=lambda t, **kw: [1, 2])},
