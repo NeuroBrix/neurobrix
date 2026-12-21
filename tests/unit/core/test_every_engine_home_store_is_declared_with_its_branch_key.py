@@ -216,10 +216,10 @@ def test_a_branch_outside_the_engine_is_refused_by_name():
 
 #: the only places at the home's root a store names: the configuration, the extracted and the downloaded containers, the
 #: work cache, the home itself (the default daemon's socket, pid and log, a client's contract: wire-protocol.md), and
-#: the old places of the files moved once from there (never read): the two files a person's choices are kept in, and
-#: the render checkpoints
+#: the old places of the files moved once from there (never read): the two files a person's choices are kept in, the
+#: generated hardware profiles, and the render checkpoints
 _ROOT_ENTRIES = {"config", "cache", "store", ".cache", ""}
-_MOVED_ONCE = {"paths.json", "license_acceptances.json", "checkpoints"}
+_MOVED_ONCE = {"paths.json", "license_acceptances.json", "checkpoints", "hardware"}
 
 
 def test_every_store_lives_in_config_or_cache_or_the_store(found):
@@ -291,6 +291,8 @@ def test_a_persons_choices_are_moved_once_and_their_old_place_is_never_read(lega
     (home / paths.LICENSE_ACCEPTANCES).write_text('{"m": {}}', encoding="utf-8")
     (home / "rig_protocol.cuda.json").write_text('{"backend": "cuda"}', encoding="utf-8")
     (home / "rig_protocol.json").write_text('{"backend": "metal"}', encoding="utf-8")
+    (home / "hardware").mkdir()
+    (home / "hardware" / "default-ab12.yml").write_text("edited: true\n", encoding="utf-8")
     assert paths.engine_home() == home                      # the first read moved it, and reads it at its new place
     assert not old_config.exists() and json.loads(new_config.read_text(encoding="utf-8")) == {"home": str(home)}
     assert not (home / paths.LICENSE_ACCEPTANCES).exists()
@@ -298,6 +300,8 @@ def test_a_persons_choices_are_moved_once_and_their_old_place_is_never_read(lega
     assert sorted(p.name for p in home.glob("rig_protocol*")) == []         # the rig protocols an operator declared
     assert (home / "config" / "rig_protocol.cuda.json").read_text(encoding="utf-8") == '{"backend": "cuda"}'
     assert (home / "config" / "rig_protocol.json").read_text(encoding="utf-8") == '{"backend": "metal"}'
+    assert (home / "config" / "hardware" / "default-ab12.yml").read_text(encoding="utf-8") == "edited: true\n"
+    assert not list((home / "hardware").iterdir())
     before = {f: f.stat().st_mtime_ns for f in (new_config, paths.license_acceptances_file())}
     _again(paths, monkeypatch)
     paths.move_user_choices_once()                          # a second start: nothing left to move, nothing changes

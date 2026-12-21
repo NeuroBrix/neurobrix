@@ -158,7 +158,7 @@ exits 1. The log file keeps the daemon's output.
 
 ### Files
 
-All in the engine home (`$NEUROBRIX_HOME`, else the `home` of `~/.neurobrix/paths.json`, else `~/.neurobrix`), for the
+All in the engine home (`$NEUROBRIX_HOME`, else the `home` of `~/.neurobrix/config/paths.json`, else `~/.neurobrix`), for the
 default instance:
 
 | file | content |

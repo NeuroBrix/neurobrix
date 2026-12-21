@@ -39,8 +39,9 @@ THE HOME'S LAYOUT (2026-12-21):
                      client looks for them (docs/reference/wire-protocol.md).
 
 Nothing is read where an engine before this layout kept it: what can be
-measured again is measured again. The files a person wrote (paths.json, the
-license acceptances, the rig protocols) are moved ONCE into config/, by the
+measured again is measured again. The files a person wrote or may have edited
+(paths.json, the license acceptances, the rig protocols, the generated hardware
+profiles) are moved ONCE into config/, by the
 configuration's own door before its first read in the process, whoever the
 caller is (`move_user_choices_once`). Every store is declared in
 `core/state/engine_stores.STORES`.
@@ -271,8 +272,9 @@ _MOVED = [False]
 
 def move_user_choices_once() -> None:
     """The files a person wrote, kept at the home's root by an engine before the config/ layout, moved into config/:
-    the machine's paths.json first (its `home` says where the others are), then the license acceptances and the rig
-    protocols an operator declared (`rig_protocol.<backend>.json`, `rig_protocol.json`). Called by the configuration's
+    the machine's paths.json first (its `home` says where the others are), then the license acceptances, the rig
+    protocols an operator declared (`rig_protocol.<backend>.json`, `rig_protocol.json`) and the generated hardware
+    profiles (hardware/*.yml, which a person may have edited, and which an explicit `--hardware default-<tag>` names). Called by the configuration's
     doors (`read_config`, `config_dir`) before their first answer in the process, so a Python caller that never runs
     the CLI (`NBXCache`, `cache_dir`, a client) reads the moved file; done once per process, a no-op afterwards.
 
@@ -287,6 +289,8 @@ def move_user_choices_once() -> None:
         move_once(engine_home() / LICENSE_ACCEPTANCES, license_acceptances_file())   # after paths.json: its `home`
         for old in sorted(engine_home().glob("rig_protocol*.json")):
             move_once(old, config_dir() / old.name)
+        for old in sorted((engine_home() / "hardware").glob("*.yml")):   # a generated profile a person may have edited
+            move_once(old, config_dir() / "hardware" / old.name)
 
 
 def move_once(old: Path, new: Path) -> bool:

@@ -8,7 +8,7 @@ Most users don't. On the first launch on a machine that has no hardware profile,
 
 ```bash
 neurobrix serve --model Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers
-# first launch on this machine: creates ~/.neurobrix/hardware/default.yml once (GPUs, CPU, interconnects)
+# first launch on this machine: creates ~/.neurobrix/config/hardware/default.yml once (GPUs, CPU, interconnects)
 ```
 
 Write a custom profile when you want to:
@@ -23,7 +23,7 @@ Write a custom profile when you want to:
 Profiles live in two places:
 
 ```
-~/.neurobrix/hardware/           # your machine's generated profiles ($NEUROBRIX_HOME/hardware)
+~/.neurobrix/config/hardware/    # your machine's generated profiles ($NEUROBRIX_HOME/config/hardware)
 ├── default.yml                  # the whole machine
 └── default-<tag>.yml            # a process that sees only some of the cards
 
@@ -33,7 +33,7 @@ neurobrix/config/hardware/       # the committed profiles, inside the installed 
 └── my-custom.yml                # Your custom profile
 ```
 
-A generated profile (`default`, `default-<tag>`) found inside the package is refused by name: it belongs in `~/.neurobrix/hardware/`. Any other name given to `--hardware` is read from the package's `config/hardware/`, and `--hardware` takes a profile name, not a path. A pip upgrade or reinstall replaces that folder: keep a copy of your own profile outside the package and put it back after an upgrade.
+A generated profile (`default`, `default-<tag>`) found inside the package is refused by name: it belongs in `~/.neurobrix/config/hardware/`. Any other name given to `--hardware` is read from the package's `config/hardware/`, and `--hardware` takes a profile name, not a path. A pip upgrade or reinstall replaces that folder: keep a copy of your own profile outside the package and put it back after an upgrade.
 
 Use the profile name (without `.yml`) as the `--hardware` argument:
 

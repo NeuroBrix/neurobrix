@@ -12,7 +12,8 @@ The home's layout (`core.paths`, 2026-12-21):
     --drop-original-weights they are its only weights. The default daemon's socket, pid and log stay at the home
     itself, where every client looks for them (docs/reference/wire-protocol.md).
 Nothing is read where an engine before this layout kept it: what can be measured again is measured again. The files
-a person wrote (paths.json, the license acceptances, the rig protocols) are moved once into config/ by the
+a person wrote or may have edited (paths.json, the license acceptances, the rig protocols, the generated hardware
+profiles) are moved once into config/ by the
 configuration's door (`paths.move_user_choices_once`), and a render's checkpoint once into its branch's directory when
 the same render starts again: the rows that name an old place declare it beside the new one.
 
@@ -82,8 +83,10 @@ STORES: Tuple[Store, ...] = (
           "the licenses the person accepted, a name record; moved once from the root by the configuration's door",
           ("neurobrix.core.paths",), paths=("config/license_acceptances.json", "license_acceptances.json")),
     Store("generated hardware profiles", NEUTRAL,
-          "the machine's detected devices, one place per machine whichever branch detected them",
-          ("neurobrix.pytorch.prism.loader", "neurobrix.triton.prism.loader"), paths=("config/hardware",)),
+          "the machine's detected devices, one place per machine whichever branch detected them; a profile at the old "
+          "hardware/ is moved once into config/hardware/ by the configuration's door (a person may have edited it)",
+          ("neurobrix.pytorch.prism.loader", "neurobrix.triton.prism.loader", "neurobrix.core.paths"),
+          paths=("config/hardware", "config/hardware/{old.name}", "hardware")),
     Store("setup probe", NEUTRAL, "the machine's quick hardware probe",
           ("neurobrix.core.runtime.setup_resolver",), paths=("config/setup_probe_cache.json",)),
     Store("rig protocol", ONE_BRANCH,

@@ -177,7 +177,7 @@ def pin_dedicated_card(monkeypatch, driver_total_mb: int, own_context_mb: int, w
 
 
 def pin_no_calibration(monkeypatch) -> None:
-    """The engine's calibration store (`~/.neurobrix/calibration`, `core/dtype/calibration.STORE_ROOT`) read as EMPTY:
+    """The engine's calibration store (`~/.neurobrix/.cache/<branch>/calibration`, `core/dtype/calibration.STORE_ROOT`) read as EMPTY:
     a record there narrows the compiled branch's precision contract at plan time (`runtime_widths.plan_time_contract`)
     and moves a plan by the machine it runs on - DeepSeek-Coder-V2-Lite's compiled lm_head priced 886 MB on the rack
     (a record in its store) and 1 772 MB on the Mac (none), the same test on the same container (2026-10-28). The
