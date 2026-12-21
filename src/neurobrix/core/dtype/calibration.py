@@ -362,22 +362,26 @@ _EVERY = False
 # The containers whose measuring request has run a decode step (`request_decodes`): a component
 # they still measure outside the decode step settles at its first pass that adds no op (`settle`).
 _DECODING: set = set()
-# The stimulus of the request now running on each container, for a census `enroll` installs while it runs
-# (`request_stimulus`): an engine whose resolve site runs inside the request, not before it, enrolls there.
-_REQUEST_STIMULUS: Dict[Optional[str], Dict[str, Any]] = {}
 _CONTAINER: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("nbx_census_container", default=None)
+# The stimulus of the request whose unit runs now (`container_scope`), for a census `enroll` installs inside it: an
+# engine whose resolve site runs inside the request, not before it, enrolls there. Held per unit, never per container:
+# two requests interleaved on one container each name their own, and nothing outlives the unit that set it.
+_STIMULUS: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar("nbx_census_stimulus", default=None)
 _UNMEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar("nbx_unmeasured_request", default=False)
 
 
 @contextlib.contextmanager
-def container_scope(container: Optional[str]):
+def container_scope(container: Optional[str], stimulus: Optional[Dict[str, Any]] = None):
     """The work inside belongs to `container` (an extracted container's cache path): a census site
     that names only its component reads that container's census. The runtime executor enters it
-    around its setup and around each unit of a request."""
+    around its setup and around each unit of a request; `stimulus` is that request's own (the dict
+    its start fills, `stimulus_of_inputs`), named by a census `enroll` installs inside the unit."""
     token = _CONTAINER.set(container)
+    s_token = _STIMULUS.set(stimulus)
     try:
         yield
     finally:
+        _STIMULUS.reset(s_token)
         _CONTAINER.reset(token)
 
 
@@ -450,7 +454,7 @@ def enroll(container: Optional[str], component_name: str, dag: Dict[str, Any]) -
         return False
     census = _ACTIVE[key] = RangeCensus()
     census.bind(dag)
-    census.stimulus = dict(_REQUEST_STIMULUS.get(key[0]) or {})     # enrolled inside a request: it names that one
+    census.stimulus = dict(_STIMULUS.get() or {})       # enrolled inside a request's unit: it names that request
     return True
 
 
@@ -495,17 +499,6 @@ def measure_request(container: Optional[str], stimulus: Dict[str, Any]) -> None:
     for key, census in _ACTIVE.items():
         if key[0] == container:
             census.stimulus = dict(stimulus)
-
-
-def request_stimulus(container: Optional[str], stimulus: Optional[Dict[str, Any]]) -> None:
-    """The request now running on `container` names `stimulus` (None: that request ended): a census `enroll` installs
-    for `container` while it runs names it, as `measure_request` names the censuses enrolled before it started. The
-    hand-off of an engine whose resolve site runs inside the request (the Triton sequence enrolls at its compile,
-    during the first request's first run), so a cold request's record names its stimulus too."""
-    if stimulus is None:
-        _REQUEST_STIMULUS.pop(container, None)
-    else:
-        _REQUEST_STIMULUS[container] = dict(stimulus)
 
 
 def request_decodes(container: Optional[str] = None) -> None:

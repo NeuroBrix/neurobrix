@@ -91,7 +91,7 @@ def _setup_host_and_cache(snap_fn, allocations: Dict[str, Any], component_name: 
     else:
         from neurobrix.core.runtime.routing_reuse import recorded_frequency
         freq = recorded_frequency(getattr(executor, "_cache_path", None), component_name,
-                                  n_experts={k: len(g) for k, (g, _u, _d) in layers.items()})
+                                  n_experts={k: len(g) for k, (g, _u, _d) in layers.items()}, branch="triton")
     for key, e in reversed(expert_fill_order(home_layers, freq)[:n_slots]):
         g, u, d = layers[key]
         t = snap_fn(executor, {0: {"weight_tensor_ids": [g[e], u[e], d[e]]}})

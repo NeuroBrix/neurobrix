@@ -350,7 +350,8 @@ def _plan_routing_frequency(topo: Optional[ExpertTopology], container, name: str
         return None
     from neurobrix.core.runtime.routing_reuse import recorded_frequency
     expected = {l.key: l.n_experts for l in topo.layers if l.key}
-    return recorded_frequency(getattr(container, "cache_path", None), name, n_experts=expected or None)
+    return recorded_frequency(getattr(container, "cache_path", None), name, n_experts=expected or None,
+                              branch="triton")
 
 
 def pin_experts_to_host_budget(floor_fn, host_mb_fn, is_unified_fn, refuse_fn, container, plan,
