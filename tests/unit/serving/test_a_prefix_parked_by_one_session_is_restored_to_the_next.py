@@ -452,6 +452,7 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
         primary_device="cuda:0",
         variable_resolver=SimpleNamespace(resolved={}),
         constraint=None,
+        modules={},
     )
     handler = TritonAutoregressiveHandler(ctx, None, None, None)
 
@@ -466,7 +467,7 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
         def set_prompt_ids(self, ids): pass
 
     monkeypatch.setattr(handler, "_create_session", _fake_create_session)
-    monkeypatch.setattr(handler, "_create_strategy", lambda g, s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
+    monkeypatch.setattr(handler, "_create_strategy", lambda g, s: SimpleNamespace(create_generator=lambda d, v, t: _FakeGen()))
     monkeypatch.setattr(handler, "_tokenize", lambda g, d: SimpleNamespace(shape=(1, 3)))
     monkeypatch.setattr(handler, "_read_ids_to_list", lambda ids: [11, 22, 33])
     monkeypatch.setattr(handler, "_refuse_oversized_reservation", lambda n: None)
@@ -552,6 +553,7 @@ def test_triton_batch2_skips_restore_and_park_and_resets_primary_kv_cache():
         primary_device="cuda:0",
         variable_resolver=SimpleNamespace(resolved={}),
         constraint=None,
+        modules={},
     )
 
     class _StopAfterReset(Exception):
@@ -589,6 +591,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
         primary_device="cpu",
         variable_resolver=SimpleNamespace(resolved={}),
         constraint=None,
+        modules={},
     )
     h = AutoregressiveHandler(ctx, None, None, None)
 
@@ -606,7 +609,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
         def set_prompt_ids(self, ids): pass
 
     monkeypatch.setattr(h, "_create_session", lambda _g: sess)
-    monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FakeGen()))
+    monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v, t: _FakeGen()))
     monkeypatch.setattr(h, "_tokenize", lambda _g, _d: torch.tensor([[10, 20, 30, 40, 50, 60, 70, 80, 90]], dtype=torch.long))
     monkeypatch.setattr(h, "_request_steps", _fake_req_steps)
     monkeypatch.setattr("neurobrix.pytorch.core.flow.autoregressive.claim_the_executor", lambda *a, **kw: None)
@@ -823,7 +826,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
     pt_h = object.__new__(AutoregressiveHandler)
     pt_h.ctx = SimpleNamespace(
         kv_tier=fake_tier, persistent_mode=True, plan=None, executors={},
-        kv_session=None, primary_device="cpu", constraint=None,
+        kv_session=None, primary_device="cpu", constraint=None, modules={},
         pkg=SimpleNamespace(topology={"flow": {"type": "autoregressive_image", "generation": {"type": "autoregressive_image"}}}, defaults={}),
         variable_resolver=SimpleNamespace(get=lambda k, default=None: default, resolved={}),
     )
@@ -836,7 +839,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
         def set_prompt_ids(self, ids): pass
         def get_generated_tokens(self): return torch.tensor([[4, 5]])
     pt_h._create_session = lambda _g: fake_session
-    pt_h._create_strategy = lambda _g, _s: SimpleNamespace(create_generator=lambda d, v: _FG(), process_output=lambda *a, **kw: None)
+    pt_h._create_strategy = lambda _g, _s: SimpleNamespace(create_generator=lambda d, v, t: _FG(), process_output=lambda *a, **kw: None)
     pt_h._tokenize = lambda _g, _d: torch.tensor([[1, 2, 3]], dtype=torch.long)
     seen_starts = []
     def _fake_steps(sess, strat, gen, ids, bs, start, chunk, sync, note):

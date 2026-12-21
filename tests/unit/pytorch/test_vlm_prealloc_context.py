@@ -15,6 +15,7 @@ import pytest
 import torch
 
 from neurobrix.pytorch.core.flow import vlm as vlm_mod
+from tests.unit.tokenizer_facts import runner
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
@@ -164,12 +165,12 @@ def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vl
             topology={"flow": flow},
             defaults={
                 "max_tokens": 4,
-                "eos_token_id": 2,
                 "lm_config": {},
                 "dtype": "float32", "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
-        executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors})}, modules={},
+        executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors})},
+        modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cpu",
     )

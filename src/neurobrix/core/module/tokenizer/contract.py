@@ -47,6 +47,28 @@ class TokenizerFacts:
                                   f"creator), and this use needs it; the engine does not invent one.")
         return value
 
+    def require_one(self, field: str) -> int:
+        """A special id this use takes as ONE id (an id to append, a single stop to compare): a list of stop ids is
+        refused by name, never cut to its first element."""
+        value = self.require(field)
+        if isinstance(value, list):
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {self.where} '{field}' = {value!r} is a list of "
+                                  f"stop ids; this use takes ONE id. The container must say which.")
+        return value
+
+
+def facts_of(tokenizer: Any, where: str) -> TokenizerFacts:
+    """The contract facts of a flow's tokenizer runner (its `facts`), or a refusal naming `where`: a flow reads its
+    BOS, EOS, pad and unk ids from the tokenizer's tokenizer_config.json, never from runtime defaults (red line 23)."""
+    if tokenizer is None:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} has no tokenizer; the BOS, EOS, pad and unk ids "
+                              f"live only in its modules/<tokenizer>/tokenizer_config.json (contract 2.3).")
+    facts = getattr(tokenizer, "facts", None)
+    if not isinstance(facts, TokenizerFacts):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} tokenizer {type(tokenizer).__name__} carries "
+                              f"no contract facts (tokenizer_config.json, contract 2.3).")
+    return facts
+
 
 def tokenizer_facts(config: Mapping[str, Any], where: str) -> TokenizerFacts:
     """The facts of one parsed tokenizer_config.json, each at its contract type, or a refusal naming the key."""

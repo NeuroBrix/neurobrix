@@ -64,15 +64,17 @@ def compile_description(text: str):
     return nbxgrammar.Grammar.description(text)
 
 
-def constraint_for(grammar, tokenizer, defaults, cache: dict):
-    """The generators' constraint of a compiled grammar (None for None): it ends on the model's end of sequence, read
-    from the container's defaults - refused by name when they declare none - and keeps its vocabulary in `cache`."""
+def constraint_for(grammar, tokenizer, cache: dict):
+    """The generators' constraint of a compiled grammar (None for None): it ends on the model's end of sequence, the
+    tokenizer's `eos_token_id` fact (contract 2.3) - refused by name when null or empty - and keeps its vocabulary in
+    `cache`."""
     if grammar is None:
         return None
-    eos = defaults.get("eos_token_id")
-    if eos is None or eos == []:
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    eos = facts_of(tokenizer, "constrained decode").require("eos_token_id")
+    if eos == []:
         raise RuntimeError("ZERO FALLBACK: a constrained decode ends on the model's end of sequence, and this "
-                           "container's defaults declare no eos_token_id")
+                           "tokenizer's eos_token_id is an empty list")
     return GrammarConstraint(grammar, tokenizer, eos if isinstance(eos, list) else [eos], cache)
 
 

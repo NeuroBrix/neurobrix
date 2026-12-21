@@ -25,3 +25,9 @@ def config(**overrides) -> dict:
 
 def facts(**overrides):
     return tokenizer_facts(config(**overrides), "test tokenizer_config.json")
+
+
+def runner(**overrides):
+    """A flow test's tokenizer stand-in: an object carrying only its contract facts (what `contract.facts_of` asks)."""
+    from types import SimpleNamespace
+    return SimpleNamespace(facts=facts(**overrides))

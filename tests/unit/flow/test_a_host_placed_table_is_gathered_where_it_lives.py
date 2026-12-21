@@ -34,6 +34,7 @@ from neurobrix.pytorch.core.flow import audio_utils
 from neurobrix.pytorch.core.flow import table_gather
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from tests.unit.tokenizer_facts import runner
 
 HOST = "cpu"
 # A second device beside the host: a CUDA card, or Apple's (the cross-device lookup and the
@@ -145,12 +146,13 @@ def _decode(monkeypatch, table, context_device, script):
         pkg=types.SimpleNamespace(
             topology={"flow": {"audio": {"stages": stages}}},
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0,
-                      "eos_token_id": 0, "max_tokens": 8,
+                      "max_tokens": 8,
                       "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3]},
             manifest={}),
         variable_resolver=_Resolver(resolved),
         executors={"language_model": types.SimpleNamespace(
             _weights={"model.token_embed.weight": table}, _dag=None)},
+        modules={"tokenizer": runner(eos_token_id=0)},
         primary_device=context_device,
         persistent_mode=True, plan=None,
         compute_dtype=lambda: torch.float32)

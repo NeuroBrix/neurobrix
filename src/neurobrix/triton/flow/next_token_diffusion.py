@@ -80,24 +80,24 @@ def special_token_id(tok, name: str) -> Optional[int]:
     return int(ids[0]) if ids and len(ids) == 1 else None
 
 
-def control_token_ids(tok, defaults: Dict[str, Any]):
+def control_token_ids(tok):
     """(speech start, speech end, speech diffusion, eos, the valid next tokens) - every id resolved from the tokenizer
-    and the defaults, refused by name when one cannot be. The valid tokens are the rows the flow's constrained logits
-    project on (`_generate_kv`: last hidden @ their embedding rows): ONE rule for the flow and the derived census."""
+    (EOS and BOS its contract facts, 2.3), refused by name when one cannot be. The valid tokens are the rows the
+    flow's constrained logits project on (`_generate_kv`: last hidden @ their embedding rows): ONE rule for the flow
+    and the derived census."""
     def _require(nm: str, val: Optional[int]) -> int:
         if val is None:
-            raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from tokenizer/defaults.")
+            raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from the tokenizer.")
         return int(val)
 
     speech_start_id = _require("speech_start", special_token_id(tok, SPEECH_START_TOKEN))
     speech_end_id = _require("speech_end", special_token_id(tok, SPEECH_END_TOKEN))
     speech_diffusion_id = _require("speech_diffusion", special_token_id(tok, SPEECH_DIFFUSION_TOKEN))
-    _eos = defaults.get("eos_token_id")
-    if _eos is None:
-        _eos = special_token_id(tok, "<|endoftext|>")
-    eos_token_id = _require("eos", _eos)
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    facts = facts_of(tok, "next_token_diffusion (triton)")
+    eos_token_id = facts.require_one("eos_token_id")
     valid: List[int] = [speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id]
-    bos_token_id = defaults.get("bos_token_id")
+    bos_token_id = facts.bos_token_id     # null at the creator: no BOS row
     if bos_token_id is not None:
         valid.append(int(bos_token_id))
     return speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id, valid
@@ -148,7 +148,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         # ── special token ids (no hardcode: resolved from tokenizer/defaults) ──
         speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id, valid_token_ids = \
-            control_token_ids(tok, defaults)
+            control_token_ids(tok)
         valid_arr = np.array(valid_token_ids, dtype=np.int64)
 
         # ── generation / diffusion params (data-driven) ──

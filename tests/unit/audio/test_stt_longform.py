@@ -14,7 +14,7 @@ from neurobrix.core.module.audio import stt_longform as L
 NO_TS = 50364
 TS = NO_TS + 1
 EOS = 50257
-DEFAULTS = {"no_timestamps_token_id": NO_TS, "eos_token_id": EOS,
+DEFAULTS = {"no_timestamps_token_id": NO_TS,
             "forced_decoder_ids": [[1, 50259], [2, 50360]],
             "max_initial_timestamp_index": 50,
             "suppress_tokens": [1, 2, 7], "begin_suppress_tokens": [220, EOS]}
@@ -52,7 +52,7 @@ def _row(vocab=TS + 1501):
 
 
 def test_begin_position_forces_a_bounded_initial_timestamp():
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, IDS, BEGIN, timestamps=True)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
     assert np.isneginf(lo[:TS]).all()                 # no text at the first free slot
     assert np.isneginf(lo[NO_TS])
     assert np.isfinite(lo[TS:TS + 51]).all()          # <|0.00|> .. <|1.00|> allowed
@@ -60,23 +60,23 @@ def test_begin_position_forces_a_bounded_initial_timestamp():
 
 
 def test_suppression_lists_apply_without_long_form():
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [100], DEFAULTS, None, BEGIN, timestamps=False)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [100], DEFAULTS, None, BEGIN, timestamps=False, eos_token_id=EOS)
     assert np.isneginf(lo[[1, 2, 7]]).all()
     assert np.isfinite(lo[220])                       # begin_suppress only at begin
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, None, BEGIN, timestamps=False)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, None, BEGIN, timestamps=False, eos_token_id=EOS)
     assert np.isneginf(lo[[220, EOS]]).all()
 
 
 def test_timestamps_come_in_pairs_and_never_decrease():
     # after "<|0.00|> text": the next stamp must be >= the last one
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100], DEFAULTS, IDS, BEGIN, timestamps=True)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
     assert np.isneginf(lo[TS:TS + 1]).all()           # <|0.00|> again is forbidden
     # after "<|0.00|> text <|1.00|>": a segment end -> no plain text next
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
     assert np.isneginf(lo[:EOS]).all()
     assert np.isfinite(lo[TS + 50])                   # the pair may repeat the stamp
     # after "<|1.00|><|1.00|>": a segment start -> text must follow
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True)
+    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
     assert np.isneginf(lo[TS:]).all()
 
 

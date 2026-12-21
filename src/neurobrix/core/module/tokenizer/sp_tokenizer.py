@@ -23,16 +23,6 @@ from neurobrix.core.module.tokenizer.contract import (
 )
 
 
-def _single_id(facts: TokenizerFacts, field: str) -> int:
-    """The one id of a special token the framing adds (`bos_token_id`, `eos_token_id`): a list of stop ids is not
-    an id to append, so it is refused by name, never cut to its first element."""
-    value = facts.require(field)
-    if isinstance(value, list):
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {facts.where} '{field}' = {value!r} is a list of stop "
-                              f"ids; the framing appends ONE id. The container must say which.")
-    return value
-
-
 def _check_ids_against_vocab(facts: TokenizerFacts, lookup) -> None:
     """Each special token the container names with its id must be that id in the vocabulary (`lookup`: token string
     to id, None when absent): a container whose string and id disagree is refused, never reconciled."""
@@ -70,8 +60,8 @@ def frame_ids(content: List[int], facts: TokenizerFacts, max_length: int, paddin
     EOS its `add_bos_token` / `add_eos_token` declare, the content truncated on its `truncation_side` so the special
     tokens stay, then (when `padding`) padded to `max_length` with its pad id on its `padding_side`. Every tokenizer
     class frames through here: one rule, read from the container's facts (contract 2.3)."""
-    head = [_single_id(facts, "bos_token_id")] if add_special_tokens and facts.add_bos_token else []
-    tail = [_single_id(facts, "eos_token_id")] if add_special_tokens and facts.add_eos_token else []
+    head = [facts.require_one("bos_token_id")] if add_special_tokens and facts.add_bos_token else []
+    tail = [facts.require_one("eos_token_id")] if add_special_tokens and facts.add_eos_token else []
     room = max_length - len(head) - len(tail)
     if room < 0:
         raise ContractRefusal(f"{facts.where}: max_length {max_length} leaves no room for the special tokens "
@@ -119,6 +109,11 @@ class SPTokenizer:
         self._unk_id = facts.unk_token_id
         self._bos_id = facts.bos_token_id
         self._max_length = facts.model_max_length
+
+    @property
+    def facts(self) -> TokenizerFacts:
+        """The container's tokenizer_config.json facts (contract 2.3): the one place a flow reads a special id."""
+        return self._facts
 
     @property
     def vocab_size(self) -> int:
@@ -361,6 +356,11 @@ class BPETokenizer:
             pairs = self._get_pairs(word)
 
         return " ".join(word)
+
+    @property
+    def facts(self) -> TokenizerFacts:
+        """The container's tokenizer_config.json facts (contract 2.3): the one place a flow reads a special id."""
+        return self._facts
 
     @property
     def vocab_size(self) -> int:
@@ -739,6 +739,11 @@ class HFTokenizer:
         return result
 
     @property
+    def facts(self) -> TokenizerFacts:
+        """The container's tokenizer_config.json facts (contract 2.3): the one place a flow reads a special id."""
+        return self._facts
+
+    @property
     def pad_token_id(self) -> int:
         """Return pad token ID."""
         return self._pad_id
@@ -786,9 +791,9 @@ class TiktokenTokenizer:
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
         ids = self._enc.encode(text, allowed_special="all")
         if add_special_tokens and self._facts.add_bos_token:
-            ids = [_single_id(self._facts, "bos_token_id")] + ids
+            ids = [self._facts.require_one("bos_token_id")] + ids
         if add_special_tokens and self._facts.add_eos_token:
-            ids = ids + [_single_id(self._facts, "eos_token_id")]
+            ids = ids + [self._facts.require_one("eos_token_id")]
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:
@@ -800,6 +805,11 @@ class TiktokenTokenizer:
             special_ids = {_table_id(info) for info in self._special_tokens.values()} - {None}
             ids = [i for i in ids if i not in special_ids]
         return self._enc.decode(ids)
+
+    @property
+    def facts(self) -> TokenizerFacts:
+        """The container's tokenizer_config.json facts (contract 2.3): the one place a flow reads a special id."""
+        return self._facts
 
     @property
     def eos_token_id(self) -> Optional[int]:
@@ -845,9 +855,9 @@ class TekkenTokenizer:
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
         ids = self._inner.encode(text)
         if add_special_tokens and self._facts.add_bos_token:
-            ids = [_single_id(self._facts, "bos_token_id")] + ids
+            ids = [self._facts.require_one("bos_token_id")] + ids
         if add_special_tokens and self._facts.add_eos_token:
-            ids = ids + [_single_id(self._facts, "eos_token_id")]
+            ids = ids + [self._facts.require_one("eos_token_id")]
         return ids
 
     def token_bytes(self, i: int) -> Optional[bytes]:
@@ -859,6 +869,11 @@ class TekkenTokenizer:
             special_ids = set(self._special_tokens.values())
             ids = [i for i in ids if i not in special_ids]
         return self._inner.decode(ids)
+
+    @property
+    def facts(self) -> TokenizerFacts:
+        """The container's tokenizer_config.json facts (contract 2.3): the one place a flow reads a special id."""
+        return self._facts
 
     @property
     def eos_token_id(self) -> Optional[int]:

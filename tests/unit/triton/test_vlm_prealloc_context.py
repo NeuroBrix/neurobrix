@@ -9,6 +9,7 @@ import pytest
 
 from neurobrix.triton.flow import decoder_cache as dc_mod
 from neurobrix.triton.flow import vlm as vlm_mod
+from tests.unit.tokenizer_facts import runner
 
 
 class _StubTensor:
@@ -142,12 +143,11 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
             topology={"flow": {"vlm": vlm_cfg}},
             defaults={
                 "max_tokens": 4,
-                "eos_token_id": 2,
                 "lm_config": {},
                 "dtype": "float32", "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
-        executors={}, modules={},
+        executors={}, modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cuda:0",
     )

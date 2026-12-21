@@ -16,6 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.tokenizer_facts import runner
+
 _HAS_TORCH = importlib.util.find_spec("torch") is not None
 pytestmark = pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed (torch-free lane)")
 
@@ -40,6 +42,7 @@ def _make_ar_handler(monkeypatch, kv_sess=None):
         plan=SimpleNamespace(kv_cache_plan=None),
         persistent_mode=True,
         executors={},
+        modules={},
         scope=None,
         speculative="none",
     )
@@ -244,7 +247,7 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
         primary_device="cpu",
         variable_resolver=SimpleNamespace(resolved={"global.input_ids": torch.tensor([[1, 2]])}),
         executors={"model": slow_exec, "model.fast": SimpleNamespace()},
-        modules={"tokenizer": None},
+        modules={"tokenizer": runner()},
     )
     noop = lambda *_a, **_k: None
     engine = DualAREngine(ctx, noop, noop, noop, noop)

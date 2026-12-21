@@ -8,6 +8,7 @@ No torch imports in hot path.
 """
 
 from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids, request_voice_from_resolved
+from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -83,7 +84,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # reproducible 4/4 under sampling (greedy --temperature 0 is the floor).
         _seed = _ov.get("global.seed")
         sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else _DUALAR_SEED)
-        eos_token_id = defaults.get("eos_token_id")
 
         _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
         start = time.perf_counter()
@@ -128,14 +128,14 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>", eos_token_id)
+        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (None: no stop token)
 
         fast_exec = self.ctx.executors.get("model.fast")
         if fast_exec is None:
             raise RuntimeError("ZERO FALLBACK: DualAR requires 'model.fast' (rebuild its container with the fast split).")
         self._ensure_weights_loaded("model.fast")
 
-        prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), defaults.get("bos_token_id"), special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
+        prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (triton)").bos_token_id, special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
         _log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
 
         rep_pen = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))

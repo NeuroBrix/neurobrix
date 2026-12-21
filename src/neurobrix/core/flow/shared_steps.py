@@ -6,7 +6,7 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping, Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix import branch_door as _branch_door
 
@@ -548,36 +548,30 @@ def resolve_vlm_embed_scale(
 def prepare_patch_pos_vlm_prompt_ids(
     ctx: Any,
     prompt: str,
-    defaults: Mapping[str, Any],
     *,
     has_image: bool,
     image_token_id: Optional[int],
     n_soft: int,
-) -> Tuple[List[int], int, int, int]:
+) -> Tuple[List[int], Optional[int], int, int]:
     """Pure-Python VLM prompt tokenization, image-placeholder expansion, and contiguous-span check.
 
     Shared by both ``pytorch/core/flow/vlm.py`` and ``triton/flow/vlm.py``
     (zero tensor ops; one common brick in ``core/``).
 
-    Returns ``(ids, pad_id, span_lo, span_hi)``.
+    Returns ``(ids, pad_id, span_lo, span_hi)``; ``pad_id`` is the tokenizer's pad fact with an image, else None.
     """
     import json
     from pathlib import Path
     from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+    from neurobrix.core.module.tokenizer.contract import facts_of
 
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:
         raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
     tc_path = Path(ctx.pkg.cache_path) / "modules" / "tokenizer" / "tokenizer_config.json"
     tc = json.loads(tc_path.read_text(encoding="utf-8")) if tc_path.exists() else {}
-    pad_id = getattr(tokenizer, "pad_token_id", None)
-    if pad_id is None and tc.get("pad_token"):
-        _pt = tokenizer.encode(tc["pad_token"], add_special_tokens=False)
-        if isinstance(_pt, list) and len(_pt) == 1:
-            pad_id = int(_pt[0])
-    if pad_id is None:
-        _rp = defaults.get("pad_token_id", 0)
-        pad_id = int(_rp[0] if isinstance(_rp, list) and _rp else (_rp or 0))
+    # the pad id the image span is written with (contract 2.3, the tokenizer's fact): needed only with an image
+    pad_id = facts_of(tokenizer, "vlm prompt").require("pad_token_id") if has_image else None
     if has_image:
         if image_token_id is None:
             raise RuntimeError("ZERO FALLBACK: topology.flow.vlm must declare image_token_id.")
@@ -604,4 +598,4 @@ def prepare_patch_pos_vlm_prompt_ids(
                 f"got {len(pos)} positions after chat templating."
             )
         span_lo, span_hi = pos[0], pos[-1] + 1
-    return ids, int(pad_id), int(span_lo), int(span_hi)
+    return ids, pad_id, int(span_lo), int(span_hi)

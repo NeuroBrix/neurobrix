@@ -201,9 +201,8 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         temperature = defaults.get("temperature")
         if temperature is None:
             raise RuntimeError("ZERO FALLBACK: temperature missing from defaults.json.")
-        eos_token_id = defaults.get("eos_token_id")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "encoder_decoder (triton)").require("eos_token_id")
         decoder_start_token_id = defaults.get("decoder_start_token_id", eos_token_id)
         logits_source = decoder_stage.get("logits_source", "embed_weight_tied")
         repetition_penalty = defaults.get("repetition_penalty", 1.0)
@@ -276,7 +275,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
                     generated_ids=generated_ids,
                     repetition_penalty=repetition_penalty,
                     defaults=defaults, ts_ids=ts_ids, begin=begin,
-                    timestamps=seek_ctx is not None,
+                    timestamps=seek_ctx is not None, eos_token_id=eos_token_id,
                 )
 
             generated_ids.append(next_token)
@@ -429,7 +428,7 @@ def _compute_logits(
 
 
 def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalty=1.0,
-                      defaults=None, ts_ids=None, begin=1, timestamps=False) -> int:
+                      defaults=None, ts_ids=None, begin=1, timestamps=False, eos_token_id=None) -> int:
     """Sample next token from logits.
 
     For sampling we need argmax or multinomial. In triton mode,
@@ -471,7 +470,7 @@ def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalt
         # Each step receives a fresh np.ndarray from _to_numpy(last_logits_t) / float32_host,
         # so in-place logit masking cannot alias across steps or tensors.
         apply_whisper_logit_rules(last_logits_np, generated_ids or [], defaults, ts_ids,
-                                  begin, timestamps=timestamps)
+                                  begin, timestamps=timestamps, eos_token_id=eos_token_id)
         maybe_log_topk(last_logits_np, len(generated_ids or []), "triton", "rules")
 
     return draw_from_probabilities(last_logits_np, temperature)        # greedy at 0, else numpy's global stream

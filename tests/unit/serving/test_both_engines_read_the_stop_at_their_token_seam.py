@@ -24,7 +24,7 @@ import pytest
 from neurobrix import decode_stop
 
 _CFG = {"max_tokens": 10, "temperature": 1.0, "top_p": 1.0, "top_k": 0,
-        "repetition_penalty": 1.0, "vocab_size": 8}
+        "repetition_penalty": 1.0, "eos_token_id": None, "vocab_size": 8}
 
 
 def _drive(gen, logits, stop_after: int):

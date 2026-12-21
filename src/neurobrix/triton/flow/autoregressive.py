@@ -41,13 +41,12 @@ from neurobrix.triton import census as _triton_census   # the shadow's pace and 
 _log = logging.getLogger(__name__)
 
 
-def _build_generator_config(defaults: Dict, resolver: Any) -> Dict[str, Any]:
-    """Build generator config from defaults.json - pure Python."""
+def _build_generator_config(defaults: Dict, resolver: Any, eos_token_id: Any) -> Dict[str, Any]:
+    """Build generator config from defaults.json - pure Python. `eos_token_id`: the tokenizer's contract fact (2.3)."""
     # The request's token budget first, the container's only when the request carries none (core.runtime_values).
     config = {
         "max_tokens": max_tokens_of(getattr(resolver, 'resolved', {}), defaults),
-        "eos_token_id": defaults.get("eos_token_id"),
-        "pad_token_id": defaults.get("pad_token_id"),
+        "eos_token_id": eos_token_id,
         "_class_name": "TritonGenerator",
     }
     # The sampling, resolved the one way every decode of both branches resolves it (request > container > family) -
@@ -289,7 +288,7 @@ class TritonAutoregressiveHandler:
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
         generator = strategy.create_generator(
-            self.ctx.pkg.defaults, self.ctx.variable_resolver)
+            self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
 
@@ -1086,8 +1085,11 @@ class TritonTextStrategy:
         dev_str = getattr(lm_head_executor, 'device', 'cuda:0')
         self._head_device_idx = parse_device_idx(dev_str)
 
-    def create_generator(self, defaults: Dict, resolver) -> TritonGenerator:
-        config = _build_generator_config(defaults, resolver)
+    def create_generator(self, defaults: Dict, resolver, tokenizer) -> TritonGenerator:
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        # the stop: the tokenizer's EOS fact (contract 2.3); null at the creator ends on the length bound alone
+        eos = facts_of(tokenizer, "autoregressive_text (triton)").eos_token_id
+        config = _build_generator_config(defaults, resolver, eos)
         return TritonGenerator(config)
 
     def get_logits_all(self, hidden: Tensor) -> Tensor:
@@ -1191,13 +1193,12 @@ class TritonImageStrategy:
         self._embed_in = _graph_input_name(embed_executor, "input")
         self._aligner_in = _graph_input_name(aligner_executor, "x_or_tuple")
 
-    def create_generator(self, defaults: Dict, resolver) -> TritonGenerator:
+    def create_generator(self, defaults: Dict, resolver, tokenizer) -> TritonGenerator:
         """VQ image generator: fixed max_tokens = num_patches², no EOS."""
         max_tokens = image_token_count(defaults)
         config = {
             "max_tokens": max_tokens,
             "eos_token_id": None,
-            "pad_token_id": None,
             "_class_name": "TritonVQImageGenerator",
         }
         from neurobrix.core.module.sampling_contract import resolve_sampling

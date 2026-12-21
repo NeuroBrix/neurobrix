@@ -117,17 +117,17 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         def _require(nm: str, val: Optional[int]) -> int:
             if val is None:
-                raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from tokenizer/defaults.")
+                raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from the tokenizer.")
             return int(val)
 
         speech_start_id = _require("speech_start", tid("<|vision_start|>"))
         speech_end_id = _require("speech_end", tid("<|vision_end|>"))
         speech_diffusion_id = _require("speech_diffusion", tid("<|vision_pad|>"))
-        _eos = defaults.get("eos_token_id")
-        if _eos is None:
-            _eos = tid("<|endoftext|>")
-        eos_token_id = _require("eos", _eos)
-        bos_token_id = defaults.get("bos_token_id")
+        # EOS and BOS: the tokenizer's contract facts (2.3); a null BOS is the creator's "absent", no row added
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        _facts = facts_of(tok, "next_token_diffusion (compiled)")
+        eos_token_id = _facts.require_one("eos_token_id")
+        bos_token_id = _facts.bos_token_id
 
         valid_token_ids: List[int] = [speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id]
         if bos_token_id is not None:

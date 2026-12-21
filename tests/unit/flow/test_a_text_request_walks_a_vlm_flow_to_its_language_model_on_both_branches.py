@@ -19,6 +19,8 @@ import types
 import numpy as np
 import pytest
 
+from tests.unit.tokenizer_facts import facts
+
 PROMPT = "Write one sentence about rivers."
 PROMPT_IDS = [11, 12, 13, 14, 15]
 
@@ -28,6 +30,8 @@ class _ReachedTheLanguageModel(Exception):
 
 
 class _Tokenizer:
+    facts = facts(eos_token_id=0)
+
     def __init__(self):
         self.messages = []
 
@@ -61,7 +65,7 @@ def _ctx(tmp_path, rank, executors):
     topology = {"flow": {"type": "vlm", "vlm": {
         "vision_component": "vision", "lm_component": "lm", "image_token_id": 9, "spatial_merge_size": 2}}}
     return types.SimpleNamespace(
-        pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 4, "eos_token_id": 0},
+        pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 4},
                                   cache_path=str(tmp_path)),
         variable_resolver=types.SimpleNamespace(resolved={"global.prompt": PROMPT}),
         modules={"tokenizer": _Tokenizer()}, executors=executors, persistent_mode=False, primary_device="cpu")

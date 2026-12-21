@@ -604,8 +604,8 @@ class GenerationStrategy(ABC):
     """Abstract strategy encapsulating text/image generation differences."""
 
     @abstractmethod
-    def create_generator(self, defaults: Dict, resolver: Any) -> 'AutoregressiveGenerator':
-        """Create the appropriate AutoregressiveGenerator."""
+    def create_generator(self, defaults: Dict, resolver: Any, tokenizer: Any) -> 'AutoregressiveGenerator':
+        """Create the appropriate AutoregressiveGenerator (`tokenizer`: the flow's runner, its contract facts)."""
 
     @abstractmethod
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
@@ -637,9 +637,12 @@ class TextStrategy(GenerationStrategy):
         self._lm_head_executor = lm_head_executor
         self._session = session
 
-    def create_generator(self, defaults: Dict, resolver: Any):
+    def create_generator(self, defaults: Dict, resolver: Any, tokenizer: Any):
         from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
-        config = build_generator_config(defaults, resolver, gen_type="autoregressive_text")
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        # the stop: the tokenizer's EOS fact (contract 2.3); null at the creator ends on the length bound alone
+        eos = facts_of(tokenizer, "autoregressive_text (compiled)").eos_token_id
+        config = build_generator_config(defaults, resolver, gen_type="autoregressive_text", eos_token_id=eos)
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
@@ -704,9 +707,10 @@ class ImageStrategy(GenerationStrategy):
         self._vq_token_offset = vq_token_offset
         self._defaults = defaults
 
-    def create_generator(self, defaults: Dict, resolver: Any):
+    def create_generator(self, defaults: Dict, resolver: Any, tokenizer: Any):
+        """VQ image generator: fixed max_tokens = num_patches^2, no EOS (the Triton twin's rule)."""
         from neurobrix.pytorch.core.module.autoregressive.generator import VQImageGenerator
-        config = build_generator_config(defaults, resolver, gen_type="autoregressive_image")
+        config = build_generator_config(defaults, resolver, gen_type="autoregressive_image", eos_token_id=None)
         return VQImageGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
@@ -1094,7 +1098,8 @@ class AutoregressiveHandler(FlowHandler):
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
-        generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver)
+        generator: Any = strategy.create_generator(self.ctx.pkg.defaults, self.ctx.variable_resolver,
+                                                       self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
         device = self._parse_device()

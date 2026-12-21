@@ -40,6 +40,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         from pathlib import Path as _Path
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
+        from neurobrix.core.module.tokenizer.contract import facts_of
         comp_name, device = stages[0]["component"], self.ctx.primary_device  # "model"
         # CLI sampling overrides (global.*) take precedence over the embedded
         # defaults, mirroring the autoregressive flow - --temperature 0 ⇒ greedy.
@@ -54,7 +55,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         semantic_begin_id = special.get("<|semantic:0|>")
         if semantic_begin_id is None:
             raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>", defaults.get("eos_token_id"))
+        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (None: no stop token)
         self._ensure_weights_loaded(comp_name)
         slow_exec = self.ctx.executors[comp_name]
         fast_exec = self.ctx.executors.get("model.fast")
@@ -80,7 +81,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # leading BOS (fish_speech ContentSequence.encode_for_inference) - `dual_ar_prompt_ids`.
         from neurobrix.core.flow.audio_utils import request_voice_from_resolved
         prompt_ids = dual_ar_prompt_ids(
-            input_ids.squeeze(0).tolist(), defaults.get("bos_token_id"),
+            input_ids.squeeze(0).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (compiled)").bos_token_id,
             special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"),
             voice=request_voice_from_resolved(_ov), defaults=defaults,
         )

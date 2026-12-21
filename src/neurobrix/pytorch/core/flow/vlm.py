@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import register_flow, requests_speech, tts_template
+from neurobrix.core.module.tokenizer.contract import facts_of   # every special id a decode reads (contract 2.3)
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
@@ -446,9 +447,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
 
@@ -942,7 +941,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # ── Stage 2: token ids with the placeholder run ──
         ids, span_lo, span_hi = self._tokenize_with_placeholder_run(
-            str(prompt), span_kind, span_ids, pre.get("unk_token_id"),
+            str(prompt), span_kind, span_ids,
+            facts_of(self.ctx.modules.get("tokenizer"), "vlm staged splice (compiled)").unk_token_id,
             0 if modal_embeds is None else int(modal_embeds.shape[0]))
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
@@ -959,10 +959,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id")
-        if eos_token_id is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
 
@@ -1124,9 +1121,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         else:
             if unk_id is None or span_ids[0] is None or span_ids[1] is None:
                 raise RuntimeError(
-                    "ZERO FALLBACK: staged splice needs unk_token_id + "
-                    f"{span_kind} start/end token ids in the topology "
-                    "preprocessing blocks (registry-emitted).")
+                    "ZERO FALLBACK: staged splice needs the tokenizer's "
+                    f"unk_token_id fact + the {span_kind} start/end token ids "
+                    "(registry-emitted).")
             if n_modal <= 0:
                 raise RuntimeError(
                     f"ZERO FALLBACK: {span_kind} chain produced no tokens.")
@@ -1434,9 +1431,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
 
@@ -2033,7 +2028,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         from neurobrix.core.flow.shared_steps import prepare_patch_pos_vlm_prompt_ids
         ids, pad_id, span_lo, span_hi = prepare_patch_pos_vlm_prompt_ids(
-            self.ctx, prompt, defaults,
+            self.ctx, prompt,
             has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
         )
         tokenizer = self.ctx.modules["tokenizer"]
@@ -2046,9 +2041,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
-        eos_token_id = defaults.get("eos_token_id") if defaults.get("eos_token_id") is not None else (defaults.get("special_token_ids") or {}).get("eos")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         self._ensure_weights_loaded(lm_name)
