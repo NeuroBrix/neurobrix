@@ -24,6 +24,9 @@ COUNTED_ON_MAIN = {
     ("TinyLlama-1.1B-Chat-v1.0", "Hello", None): 16,
     ("TinyLlama-1.1B-Chat-v1.0", "Explain what a GPU is in one sentence and why it is fast.", None): 30,
     ("TinyLlama-1.1B-Chat-v1.0", "Explain in three sentences why the sky is blue and the sunset red.", None): 31,
+    ("TinyLlama-1.1B-Chat-v1.0", "Explain why the sky is blue.", None): 23,
+    ("TinyLlama-1.1B-Chat-v1.0",
+     " ".join(["The quick brown fox jumps over the lazy dog near the river bank."] * 30), None): 495,
     ("Qwen2.5-Coder-7B-Instruct", "hi", None): 30,
     ("Qwen2.5-Coder-7B-Instruct", "Write a Python function that returns the n-th Fibonacci number.", None): 41,
 }

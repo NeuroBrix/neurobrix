@@ -17,13 +17,9 @@ import json
 import pytest
 
 from tests.unit.prism._pinned_machine import container_root, profile, V100_16GB, pin_no_calibration, pin_dedicated_card
-from neurobrix.core.config.container_contract import ContractRefusal
 
-# The on-disk TinyLlama container predates the container contract's tokenizer facts (2.3: eos_token_id and the rest,
-# written by the model registry): the engine refuses it by name until its container is rebuilt (red line 23, card 3701).
-# Strict: once the rebuilt container is in place these pass, the mark turns them red, and it is removed.
-pytestmark = pytest.mark.xfail(raises=ContractRefusal, strict=True,
-                               reason="TinyLlama container awaits its rebuild with the contract's tokenizer facts")
+# The on-disk TinyLlama container predates the container contract's tokenizer facts (2.3); its prompts are counted
+# as main counted them (tests/unit/_pre_contract_prompts.py, the Prism conftest), a rebuilt container by the engine.
 
 
 @pytest.fixture(autouse=True)
