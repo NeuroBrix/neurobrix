@@ -91,6 +91,9 @@ def test_foreground_command_preserves_max_context():
         mode = "triton"
         max_context = 4096
 
+        def one_name(self):
+            return self.model_name       # the served name the engine bound (InferenceEngine.one_name)
+
     d = ServingDaemon("fake-model", "v100-32g", mode="triton", idle_timeout=600.0,
                       engine=_FakeEngine(), max_context=4096)
     cmd = d._foreground_command()

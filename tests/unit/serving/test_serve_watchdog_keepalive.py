@@ -24,6 +24,9 @@ from neurobrix.serving.server import ServingDaemon, validate_keep_alive
 class _FakeEngine:
     """Minimal CPU-only engine stub tracking load/unload/generate/sync calls."""
 
+    def one_name(self) -> str:
+        return self.model_name           # the served name the engine bound (InferenceEngine.one_name)
+
     def __init__(self, *, fail_exc: Optional[BaseException] = None,
                  sync_exc: Optional[BaseException] = None) -> None:
         self.model_name = "fake-model"

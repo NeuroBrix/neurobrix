@@ -493,10 +493,9 @@ class ServingDaemon:
 
     def served_name(self) -> str:
         """The one name of the model this daemon serves (the API's model id): the hub name `import` recorded
-        beside its cache entry, else (an entry installed before 0.6.3) the entry's name (neurobrix/nbx/names.py)."""
-        from neurobrix.core.paths import cache_dir
-        from neurobrix.nbx.names import name_of
-        return name_of(cache_dir(), self._engine.model_name)
+        beside its cache entry, else (an entry installed before 0.6.3) the entry's name (neurobrix/nbx/names.py), as the
+        engine bound it to the artefact it loads (InferenceEngine.one_name)."""
+        return self._engine.one_name()
 
     def open_http_door(self) -> Dict[str, Any]:
         """Open the OpenAI-compatible door (serving/openai_api/door.py) on this daemon; its endpoint record."""
@@ -577,9 +576,7 @@ class ServingDaemon:
                 rec["error_code"] = SLOW_CONSENT_ERROR_CODE
                 rec["slow_consent"] = (switch or error).to_record()
         else:
-            from neurobrix.core.paths import cache_dir
-            from neurobrix.nbx.names import name_of
-            rec["name"] = name_of(cache_dir(), self._engine.model_name)     # the model's one name, what a user reads
+            rec["name"] = self._engine.one_name()     # the model's one name, what a user reads
             rec["family"] = self._engine.family or "unknown"
             rec["serving"] = "warm" if self._engine._warm_serving else "cold"
             if self._door is not None:

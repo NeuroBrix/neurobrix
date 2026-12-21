@@ -39,9 +39,13 @@ def allowed_tokens(words: np.ndarray, vocab: int) -> np.ndarray:
 
 def grammar_engine_installed() -> bool:
     """Whether the grammar engine (nbxgrammar) is on this machine: what a forced call or a json_schema answer needs
-    (without it the door answers 501 constrained_decoding_not_installed); found, not imported."""
-    import importlib.util
-    return importlib.util.find_spec("nbxgrammar") is not None
+    (without it the door answers 501 constrained_decoding_not_installed). Imported, not only found: a package on the path
+    that fails to import is missing for the compile path (compile_json_schema, compile_description), so it is for the door."""
+    try:
+        import nbxgrammar  # noqa: F401
+    except ImportError:
+        return False
+    return True
 
 
 def compile_json_schema(text: str):

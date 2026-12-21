@@ -118,15 +118,49 @@ def test_list_prints_the_one_name_and_the_note_with_the_hub_name(cache, monkeypa
     assert "neurobrix import hexgrad/Kokoro-82M" in by_entry["Kokoro-82M"]["note"]
 
 
+def _engine(model_name):
+    """A serving engine for `model_name`, not loaded (no card, no container read): its name is what is tested."""
+    from neurobrix.serving.engine import InferenceEngine
+    engine = InferenceEngine.__new__(InferenceEngine)
+    engine.model_name, engine._one_name = model_name, None
+    return engine
+
+
 def test_the_api_model_id_is_the_recorded_name(cache, monkeypatch):
     from neurobrix.core import paths
     from neurobrix.serving.server import ServingDaemon
     monkeypatch.setattr(paths, "cache_dir", lambda: cache)
     names.record_name(cache / "TinyLlama-1.1B-Chat-v1.0", "TinyLlama/TinyLlama-1.1B-Chat-v1.0")
-    engine = SimpleNamespace(model_name="TinyLlama-1.1B-Chat-v1.0")
+    engine = _engine("TinyLlama-1.1B-Chat-v1.0")
     assert ServingDaemon("x", "none", engine=engine).served_name() == "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
-    engine.model_name = "Kokoro-82M"
-    assert ServingDaemon("x", "none", engine=engine).served_name() == "Kokoro-82M"
+    assert ServingDaemon("x", "none", engine=_engine("Kokoro-82M")).served_name() == "Kokoro-82M"
+
+
+def test_a_loaded_model_keeps_the_name_it_was_loaded_under(cache, tmp_path, monkeypatch):
+    """The served name is bound to the artefact the engine loaded (CodeRabbit on PR 506): an edit of the manifest's
+    name after load renames nothing, so what /v1/models lists and what a request is admitted under stay one; the next
+    engine that loads the directory reads the new name. Injection: one_name re-read on every call - red."""
+    from neurobrix.core import paths
+    from neurobrix.serving.server import ServingDaemon
+    monkeypatch.setattr(paths, "cache_dir", lambda: cache)
+    here = tmp_path / "x" / "Sana_1600M_1024px_MultiLing"; here.mkdir(parents=True)
+    manifest = here / "manifest.json"
+    manifest.write_text(json.dumps({"model_name": "Sana_1600M_1024px_MultiLing", "family": "image"}))
+    daemon = ServingDaemon("x", "none", engine=_engine(str(here)))
+    assert daemon.served_name() == "Sana_1600M_1024px_MultiLing"
+    manifest.write_text(json.dumps({"model_name": "Renamed-Sana", "family": "image"}))
+    assert daemon.served_name() == "Sana_1600M_1024px_MultiLing"
+    assert ServingDaemon("x", "none", engine=_engine(str(here))).served_name() == "Renamed-Sana"
+
+
+@pytest.mark.parametrize("declared", ["Sana?v2", "Sana v2", "Sana/v2", "Sana%3Fv2", "-Sana", ".Sana"])
+def test_a_container_name_the_api_cannot_serve_is_refused_by_name(cache, tmp_path, declared):
+    """A manifest name /v1/models would list but /v1/models/<id> could not read back (a '?', a space, a slash, an
+    escape) is refused where the name is read, never served (CodeRabbit on PR 506). Injection: no check - red."""
+    here = tmp_path / "x" / "Sana"; here.mkdir(parents=True)
+    (here / "manifest.json").write_text(json.dumps({"model_name": declared, "family": "image"}))
+    with pytest.raises(RuntimeError, match="not a name the API can serve"):
+        names.name_of(cache, str(here))
 
 
 def test_an_entry_named_by_the_stamped_file_of_its_hub_record_is_found_installed(cache, monkeypatch, capsys):
