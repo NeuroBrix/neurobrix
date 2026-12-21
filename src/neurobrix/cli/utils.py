@@ -17,7 +17,7 @@ PACKAGE_ROOT = Path(__file__).parent.parent
 # docstring called itself the single source of truth for paths while three other
 # places answered the same question their own way (`nbx/cache.py`'s
 # DEFAULT_CACHE_DIR, and two readers of $NEUROBRIX_CACHE). They come from
-# `core.paths` now, which resolves environment -> ~/.neurobrix/paths.json ->
+# `core.paths` now, which resolves environment -> ~/.neurobrix/config/paths.json ->
 # default and REFUSES a configured location that does not exist.
 #
 # Resolved lazily on demand via helpers and PEP 562 `__getattr__`, so importing

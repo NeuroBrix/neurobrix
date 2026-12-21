@@ -15,10 +15,28 @@ RESOLUTION ORDER, and each step is deliberate:
 
   1. the environment (`NEUROBRIX_CACHE`, `NEUROBRIX_STORE`, `NEUROBRIX_HOME`) -
      one run, one shell, an operator override;
-  2. `~/.neurobrix/paths.json` - this MACHINE's durable answer, which is what a
-     daemon and a cron job read too, and what a symlink would otherwise have to
-     pretend;
-  3. `~/.neurobrix/{cache,store}` - the default, unchanged.
+  2. `~/.neurobrix/config/paths.json` - this MACHINE's durable answer, which is
+     what a daemon and a cron job read too, and what a symlink would otherwise
+     have to pretend;
+  3. `<home>/cache` and `<home>/store` - the default, unchanged.
+
+THE HOME'S LAYOUT (2026-12-21):
+
+  config/            what a person chose and what the machine is, common to both
+                     branches: paths.json, the license acceptances, the generated
+                     hardware profiles, the setup probe (`config_dir`);
+  cache/             the extracted containers, one copy for both branches
+                     (`cache_dir`, unchanged);
+  store/             the downloaded containers (`store_dir`, unchanged);
+  .cache/<branch>/   everything one branch writes while it works and can write
+                     again: its measured records, its replay cache, its quantized
+                     weights, its render checkpoints (`branch_cache`);
+  .cache/<name>      the neutral work files no branch owns (`work_cache`).
+
+Nothing is read where an engine before this layout kept it: what can be
+measured again is measured again. The two files that hold a person's own
+choices are moved ONCE, at engine start (`move_user_choices_once`). Every store
+is declared in `core/state/engine_stores.STORES`.
 
 A CONFIGURED path that does not exist is REFUSED BY NAME. It is not created and
 it is not quietly replaced by the default: a machine told to read its models
@@ -40,7 +58,11 @@ from neurobrix import branch_door
 
 #: Where the machine's durable answer lives. Not configurable - it is the thing
 #: that says where everything else is.
-CONFIG_FILE = Path.home() / ".neurobrix" / "paths.json"
+CONFIG_FILE = Path.home() / ".neurobrix" / "config" / "paths.json"
+#: where an engine before the config/ layout kept it: moved once (`move_user_choices_once`), never read
+_ROOT_CONFIG_FILE = Path.home() / ".neurobrix" / "paths.json"
+#: the licenses a person accepted, a file of the configuration (`license_acceptances_file`)
+LICENSE_ACCEPTANCES = "license_acceptances.json"
 
 _ENV = {"home": "NEUROBRIX_HOME", "cache": "NEUROBRIX_CACHE", "store": "NEUROBRIX_STORE"}
 
@@ -191,7 +213,7 @@ def neurobrix_home(*, create: bool = True) -> Path:
 
 
 def engine_home() -> Path:
-    """The engine's home as configured ($NEUROBRIX_HOME, else ~/.neurobrix/paths.json's `home`, else ~/.neurobrix),
+    """The engine's home as configured ($NEUROBRIX_HOME, else ~/.neurobrix/config/paths.json's `home`, else ~/.neurobrix),
     neither created nor checked: what a module's directory constant is computed from at import. A constant written
     `Path.home() / ".neurobrix" / ...` ignored a configured home (Apple silicon's new-user run, 2026-11-07: the replay cache,
     the license acceptances and the hardware profiles went to ~/.neurobrix while NEUROBRIX_HOME pointed elsewhere)."""
@@ -204,9 +226,51 @@ def engine_home() -> Path:
     return Path.home() / ".neurobrix"
 
 
+def config_dir() -> Path:
+    """The home's configuration: what a person chose and what the machine is (the license acceptances, the generated
+    hardware profiles, the setup probe), common to both branches. Named, not created: its writer makes it."""
+    return engine_home() / "config"
+
+
+def work_cache() -> Path:
+    """The home's work cache (`.cache/`): everything the engine writes while it works and can write again, apart from
+    the extracted models (`cache_dir`). A branch's own work is kept under `branch_cache`; a neutral work file (the
+    daemon's directory, the update check, the provisioned interpreters) directly here. Named, not created."""
+    return engine_home() / ".cache"
+
+
+def branch_cache(branch: Optional[str] = None, *, under=None) -> Path:
+    """`branch`'s part of the work cache (None: the branch this process runs), what that branch writes while it works: the
+    other branch never opens it (RED_LINES A.3). `under`: the cache it is part of (default `work_cache()`; a store
+    that names its own root - the calibration store's `STORE_ROOT` - passes it). Named, not created."""
+    from neurobrix.core.state.engine_stores import branch_key
+    return (work_cache() if under is None else Path(under)) / branch_key(branch)
+
+
+def license_acceptances_file() -> Path:
+    """The licenses the person accepted, one record per model (`cli/commands/registry`)."""
+    return config_dir() / LICENSE_ACCEPTANCES
+
+
+def move_user_choices_once() -> None:
+    """At engine start: the files that hold a person's own choices (the machine's paths.json, the license
+    acceptances), where an engine before the config/ layout kept them at the home's root, moved into config/ once; the
+    old place is never read. Nothing else moves: what an engine measured or wrote while it worked is written again.
+    A file already at its new place is kept and the old one left untouched."""
+    _move_once(_ROOT_CONFIG_FILE, CONFIG_FILE)
+    _move_once(engine_home() / LICENSE_ACCEPTANCES, license_acceptances_file())     # after paths.json: its `home`
+
+
+def _move_once(old: Path, new: Path) -> None:
+    if old.is_file() and not new.exists():
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(old, new)
+
+
 def cache_dir(*, create: bool = True) -> Path:
-    """Extracted models, read at every run. `create=False`: the default location is named, not made (a reader that
-    only looks - `clean --dry-run` - leaves no directory behind); a configured one is still checked."""
+    """Extracted models, read at every run, one copy for both branches. `create=False`: the default location is named,
+    not made (a reader that only looks - `clean --dry-run` - leaves no directory behind); a configured one is still
+    checked."""
     return _resolve("cache", neurobrix_home(create=create) / "cache", create=create)
 
 

@@ -62,9 +62,9 @@ def source_urls(decl: Declaration) -> List[str]:
 
 
 def cache_root() -> Path:
-    """The processors' folder under the NeuroBrix cache setting."""
-    from neurobrix.core.paths import cache_dir
-    return cache_dir() / "processors"
+    """The processors' folder in the engine home's cache, beside the extracted models (downloaded again when gone)."""
+    from neurobrix.core.paths import work_cache
+    return work_cache() / "processors"
 
 
 def verified(path: Path, decl: Declaration) -> Optional[bytes]:

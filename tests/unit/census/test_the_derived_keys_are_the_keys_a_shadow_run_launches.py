@@ -61,8 +61,8 @@ def test_the_shadow_runs_keys_are_derived_at_their_ops(workshop_configuration, t
         pytest.skip(f"needs {MODEL}'s container at {root} (`neurobrix import {MODEL}`, or NEUROBRIX_CACHE naming a "
                     f"catalogue that holds it): absent here")
     home = tmp_path / "home"
-    (home / "hardware").mkdir(parents=True)
-    shutil.copyfile(FIXTURE, home / "hardware" / FIXTURE.name)
+    (home / "config" / "hardware").mkdir(parents=True)
+    shutil.copyfile(FIXTURE, home / "config" / "hardware" / FIXTURE.name)
     code = _CHILD.format(tools=str(REPO / "tools"), src=str(REPO / "src"), model=MODEL, hw=PROFILE,
                          logs=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=1800,

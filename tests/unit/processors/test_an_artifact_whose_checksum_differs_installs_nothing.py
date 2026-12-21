@@ -12,7 +12,7 @@ MISMATCH = (f"Error: The {toy.LABEL} sub-component that arrived is not the one t
 
 
 def _nothing_in(places):
-    return sorted(p.name for p in (places["NEUROBRIX_CACHE"] / "processors").glob("*") if not p.name.endswith(".lock"))
+    return sorted(p.name for p in (places["NEUROBRIX_HOME"] / ".cache" / "processors").glob("*") if not p.name.endswith(".lock"))
 
 
 def test_a_download_whose_checksum_differs_is_final_and_leaves_nothing(places):
@@ -43,8 +43,8 @@ def test_a_carried_file_that_is_not_the_declared_one_installs_nothing(places, tm
 def test_a_cached_file_that_changed_is_refused_and_removed(places):
     declared = toy.artifact()
     toy.install_model(places["NEUROBRIX_CACHE"], "toy", [toy.declaration(declared)])
-    cached = places["NEUROBRIX_CACHE"] / "processors" / toy.FILE
-    cached.parent.mkdir()
+    cached = places["NEUROBRIX_HOME"] / ".cache" / "processors" / toy.FILE
+    cached.parent.mkdir(parents=True)
     corrupted = declared.replace(b"Each letter", b"Each lettem", 1)
     assert corrupted != declared
     cached.write_bytes(corrupted)

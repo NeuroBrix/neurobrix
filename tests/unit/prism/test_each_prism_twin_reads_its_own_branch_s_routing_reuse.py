@@ -31,12 +31,12 @@ def test_a_twin_reads_its_own_branch_record_whatever_side_the_process_runs(monke
     monkeypatch.setattr(branch_door, "side", lambda: _other(branch))     # the process runs the OTHER branch
     art = tmp_path / "artifact"
     (art / "components" / "model").mkdir(parents=True)
-    other = tmp_path / "SomeMoE" / _other(branch)
+    other = calibration.store_dir("SomeMoE", _other(branch))
     other.mkdir(parents=True)
     (other / "model.routing_reuse.json").write_text(json.dumps({"curve": {"8": 0.5}}))
     assert ET.routing_reuse(art, "model") is None          # only the other branch measured: nothing for this twin
-    own = tmp_path / "SomeMoE" / branch
-    own.mkdir()
+    own = calibration.store_dir("SomeMoE", branch)
+    own.mkdir(parents=True)
     (own / "model.routing_reuse.json").write_text(json.dumps({"curve": {"8": 0.3, "64": 0.93}}))
     assert ET.routing_reuse(art, "model") == [(8.0, 0.3), (64.0, 0.93)]
 
@@ -53,8 +53,8 @@ def test_a_twin_plans_its_expert_frequency_from_its_own_branch_record(monkeypatc
     art = tmp_path / "artifact"
     (art / "components" / "model").mkdir(parents=True)
     for b, freq in ((branch, [10, 0]), (_other(branch), [0, 10])):
-        (tmp_path / "SomeMoE" / b).mkdir(parents=True)
-        (tmp_path / "SomeMoE" / b / "model.routing_reuse.json").write_text(
+        (calibration.store_dir("SomeMoE", b)).mkdir(parents=True)
+        (calibration.store_dir("SomeMoE", b) / "model.routing_reuse.json").write_text(
             json.dumps({"curve": {"8": 0.5}, "n_experts": 2, "frequency": {"0": freq}}))
     topo = SimpleNamespace(layers=[SimpleNamespace(key="0", n_experts=2)])
     assert ET._plan_routing_frequency(topo, SimpleNamespace(cache_path=art), "model") == {"0": [10, 0]}

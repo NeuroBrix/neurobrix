@@ -7,7 +7,8 @@ observation wins where it is higher.
 
 When a component holds state between its calls (for example KV cache or Zero3 interceptors), `_replan_after_oom`
 cannot rebuild it mid-run and exits so the next run plans with the record. `record_persisted` / `load_persisted`
-persist the observed activation floor per (model, engine, architecture, component) beside `runtime_growth.json` so the
+persist the observed activation floor per (model, architecture, component) beside `runtime_growth.json`, in the part
+of the store of the branch the engine runs (`calibration.store_dir`), so the
 next process invocation genuinely receives the record and plans safely (including for `zero3` / `expert_store`
 components whose on-card weights are only a subset of `m.weight_bytes`). Plain arithmetic and stdlib JSON: both
 branches' Prism price with it.
@@ -25,27 +26,25 @@ MB = 1024 * 1024
 OBSERVED_METHOD = "oom-component-activation-floor-v1"
 
 
-def _root() -> Path:
-    from neurobrix.core.dtype.calibration import STORE_ROOT
-    return Path(STORE_ROOT)
-
-
-def path(model: str) -> Path:
-    return _root() / model / "observed_demand.json"
+def path(model: str, engine: str) -> Path:
+    """`model`'s record in the part of the store of the branch `engine` runs (`calibration.store_dir`)."""
+    from neurobrix import branch_door
+    from neurobrix.core.dtype.calibration import store_dir
+    return store_dir(model, branch_door.side_of(engine)) / "observed_demand.json"
 
 
 def load_persisted(model: Optional[str], engine: str, architecture: str) -> Dict[str, float]:
     """Persisted `{component: activation_mb}` floors for `(model, engine, architecture)`, or `{}` if none."""
     if not model or not engine or not architecture:
         return {}
-    p = path(model)
+    p = path(model, engine)
     if not p.is_file():
         return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8")) or {}
     except (OSError, ValueError):
         return {}
-    per_comp = ((data.get(engine) or {}).get(str(architecture)) or {})
+    per_comp = data.get(str(architecture)) or {}
     if not isinstance(per_comp, dict):
         return {}
     out: Dict[str, float] = {}
@@ -70,12 +69,12 @@ def record_persisted(model: Optional[str], engine: str, architecture: str,
         from neurobrix.kernels import census
         if census.active():
             return None
-    p = path(model)
+    p = path(model, engine)
     try:
         data = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
     except (OSError, ValueError):
         data = {}
-    per_arch = data.setdefault(engine, {}).setdefault(str(architecture), {})
+    per_arch = data.setdefault(str(architecture), {})
     prior = per_arch.get(component)
     prior_mb = (
         float(prior["activation_mb"])

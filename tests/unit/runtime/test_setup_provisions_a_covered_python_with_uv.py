@@ -70,9 +70,9 @@ def test_a_failed_step_stops_by_name_with_its_output(tmp_path, step, monkeypatch
     assert step in " ".join(run.calls[-1])                                 # nothing ran after the failed step
 
 
-def test_the_environment_lives_under_the_engines_home(tmp_path, monkeypatch):
+def test_the_environment_lives_in_the_engines_home_cache(tmp_path, monkeypatch):
     monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
-    assert pp.env_dir_for("3.13") == tmp_path / "engine-python-3.13"
+    assert pp.env_dir_for("3.13") == tmp_path / ".cache" / "engine-python-3.13"
 
 
 def _setup_args(**kw):

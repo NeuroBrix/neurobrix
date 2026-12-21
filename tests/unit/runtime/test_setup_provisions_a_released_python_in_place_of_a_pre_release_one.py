@@ -81,7 +81,7 @@ def test_a_cached_probe_from_another_build_of_the_same_minor_is_not_reused(tmp_p
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: "stamp")
     monkeypatch.setattr(sr, "_probe_nvidia_nvml", lambda: [V100])
     monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
-    cache = tmp_path / sr.PROBE_CACHE_NAME
+    cache = tmp_path / "config" / sr.PROBE_CACHE_NAME
     minor = "%d.%d" % sr.sys.version_info[:2]          # the minor detection records: only the release differs below
     monkeypatch.setattr(sr, "_python_release", lambda: f"{minor}.0rc1")
     assert sr.detect_hardware_fast().python_release == f"{minor}.0rc1"

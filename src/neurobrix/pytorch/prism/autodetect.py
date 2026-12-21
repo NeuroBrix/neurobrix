@@ -23,7 +23,7 @@ Supports:
   Hygon DCU  - rocm-smi (DTK fork)
   Cambricon  - cnmon
 
-Called when --hardware is omitted. Creates ~/.neurobrix/hardware/default.yml once (pytorch/prism/loader.GENERATED_DIR).
+Called when --hardware is omitted. Creates ~/.neurobrix/config/hardware/default.yml once (pytorch/prism/loader.GENERATED_DIR).
 """
 
 import functools

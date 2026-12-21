@@ -30,7 +30,7 @@ import os
 import warnings
 import platform
 
-from neurobrix.core.paths import engine_home as _engine_home
+from neurobrix.core.paths import config_dir as _config_dir
 import re
 import subprocess
 import time
@@ -708,7 +708,7 @@ def _protocol_file() -> Optional[Path]:
     it could not read the NVIDIA clocks the reference GPU host's committed protocol named).
 
     Order: an explicit env pointer, then the backend file in a source checkout,
-    then the machine's dotfile. A legacy un-suffixed file is honoured ONLY if it
+    then the machine's file in the engine home's config/. A legacy un-suffixed file is honoured ONLY if it
     declares this backend, never blindly - the leak does not come back.
     """
     backend = _current_backend()
@@ -721,7 +721,7 @@ def _protocol_file() -> Optional[Path]:
             cand = parent / "tools" / name
             if cand.is_file():
                 return cand
-        cand = _engine_home() / name
+        cand = _config_dir() / name
         if cand.is_file():
             return cand
     # A legacy un-suffixed file counts only if it names THIS backend.
@@ -729,7 +729,7 @@ def _protocol_file() -> Optional[Path]:
         cand = parent / "tools" / "rig_protocol.json"
         if cand.is_file() and _protocol_backend(cand) == backend:
             return cand
-    cand = _engine_home() / "rig_protocol.json"
+    cand = _config_dir() / "rig_protocol.json"
     if cand.is_file() and _protocol_backend(cand) == backend:
         return cand
     return None
@@ -781,7 +781,7 @@ def rig_protocol_refusal(allow_off_protocol: bool = False, say=print) -> None:
         be = _current_backend()
         say(f"[certify] this machine declares no measurement protocol for backend "
             f"{be!r} (no {_PROTOCOL_ENV}, no tools/rig_protocol.{be}.json, no "
-            f"~/.neurobrix/rig_protocol.{be}.json) - the regime is RECORDED in "
+            f"~/.neurobrix/config/rig_protocol.{be}.json) - the regime is RECORDED in "
             f"every proof but checked against nothing.")
         return
 
@@ -1778,7 +1778,8 @@ def local_sweep_store(vendor: str, profile: str, memory_class) -> Path:
     (`autotune_configs_<arch>-<generator>-e<bits epoch>.json` in the replay cache, the library's current epoch). No
     store, or an empty one, is refused with the run to do first; several (cards of different kinds) are named, one to
     pass with `--keys`."""
-    where = Path(os.environ.get("NEUROBRIX_REPLAY_CACHE") or (_engine_home() / "replay_cache"))
+    from neurobrix.triton.replay import replay_cache_dir
+    where = Path(replay_cache_dir())
     found = sorted(where.glob(f"autotune_configs_*-e{C.BITS_EPOCH}.json")) if where.is_dir() else []
     found = [f for f in found if f.stat().st_size > 2]          # "{}": a store with no key
     if not found:

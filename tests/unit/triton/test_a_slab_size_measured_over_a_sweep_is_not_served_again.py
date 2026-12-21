@@ -24,7 +24,7 @@ class _Seq:
 
 @pytest.fixture
 def size_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr(R, "_SIZE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))
     return tmp_path
 
 

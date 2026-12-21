@@ -27,9 +27,9 @@ from nbxtensor import (
 from nbxtensor.device import gpu_backend
 from nbxtensor.dtype import parse_dtype
 
-from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
+    quant_cache_root,
     atomic_write_bytes,
     drop_pin_is_live,
     fsync_cache_dir,
@@ -49,7 +49,7 @@ QUANTIZABLE_DTYPES = (DType.float16, DType.bfloat16, DType.float32)
 
 
 def _quant_cache_root() -> Path:
-    return engine_home() / "cache" / "quant" / "triton"
+    return quant_cache_root("triton")
 
 
 def default_group_size() -> int:

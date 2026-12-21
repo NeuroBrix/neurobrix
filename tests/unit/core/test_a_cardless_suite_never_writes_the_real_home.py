@@ -42,7 +42,7 @@ def _writes(home: Path) -> list:
     written.append(paths.CONFIG_FILE)
     from neurobrix.core.runtime import setup_resolver
     setup_resolver.detect_hardware_fast(force=True)                                    # the setup probe cache
-    written.append(paths.engine_home() / setup_resolver.PROBE_CACHE_NAME)
+    written.append(paths.config_dir() / setup_resolver.PROBE_CACHE_NAME)
     from neurobrix.cli import update_check
     update_check.write_cache({"checked_at": 0, "latest": {}})                          # the update check
     written.append(update_check.cache_path())
@@ -59,8 +59,8 @@ def _writes(home: Path) -> list:
     record.write_text("{}", encoding="utf-8")
     written.append(record)
     from neurobrix.core.runtime import render_checkpoint
-    Path(render_checkpoint._DEFAULT_DIR).mkdir(parents=True, exist_ok=True)            # the render checkpoints
-    written.append(Path(render_checkpoint._DEFAULT_DIR))
+    render_checkpoint.default_dir().mkdir(parents=True, exist_ok=True)                 # the render checkpoints
+    written.append(render_checkpoint.default_dir())
     from neurobrix.core.state.quant_cache_layout import quant_cache_root
     quant = quant_cache_root("pytorch") / "isolation"                                   # the quantized weight cache
     quant.mkdir(parents=True, exist_ok=True)

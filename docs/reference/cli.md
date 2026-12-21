@@ -301,7 +301,7 @@ neurobrix clean [options]
 
 Read or change an engine setting.
 
-Read or change an engine setting, kept in ~/.neurobrix/paths.json beside the configured paths.
+Read or change an engine setting, kept in ~/.neurobrix/config/paths.json beside the configured paths.
 
 ```
 neurobrix config [options] action key [value]
@@ -743,7 +743,7 @@ neurobrix drift [options]
 
 | argument | default | description |
 |---|---|---|
-| `--out` `OUT` | - | report directory (default ~/.neurobrix/drift/&lt;model&gt;) |
+| `--out` `OUT` | - | report directory (default ~/.neurobrix/.cache/drift/&lt;model&gt;) |
 | `--bound` `BOUND` | `0.02` | relative deviation of a per-op window that names a site (default 0.02) |
 | `--top` `TOP` | `12` | how many of the largest deviations to list |
 | `--oracle` `{sequential,compiled}` | `sequential` | the ATen arm (default: sequential, op by op) |

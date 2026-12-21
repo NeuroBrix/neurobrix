@@ -59,7 +59,9 @@ def test_prism_imports_the_library_range_scan(side):
 
 
 @SIDES
-def test_prism_container_fits_float16_decides_from_scan(side, tmp_path):
+def test_prism_container_fits_float16_decides_from_scan(side, tmp_path, monkeypatch):
+    from neurobrix.core.dtype import calibration
+    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path / "cache")     # the branch's record, kept in its own store
     if side == "pytorch":
         from neurobrix.pytorch.prism.solver import PrismSolver
     else:
@@ -69,7 +71,8 @@ def test_prism_container_fits_float16_decides_from_scan(side, tmp_path):
     bad_container = _write_bf16_container(tmp_path / "out_of_range", 0x4780) # 65536.0 > 65504.0
 
     assert PrismSolver()._container_fits_float16(ok_container) is True
-    assert json.loads((ok_container.cache_path / "bf16_safety.json").read_text())["bf16_fp16_safe"] is True
+    assert json.loads((calibration.store_dir("in_range", side) / "bf16_safety.json").read_text())["bf16_fp16_safe"] is True
 
     assert PrismSolver()._container_fits_float16(bad_container) is False
-    assert json.loads((bad_container.cache_path / "bf16_safety.json").read_text())["bf16_fp16_safe"] is False
+    assert not list(tmp_path.glob("*/bf16_safety.json")), "a record written into the extracted container"
+    assert json.loads((calibration.store_dir("out_of_range", side) / "bf16_safety.json").read_text())["bf16_fp16_safe"] is False

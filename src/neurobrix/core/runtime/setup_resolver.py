@@ -293,7 +293,7 @@ def _read_cached_probe(cache_path: Path, os_name: str, machine: str, py_ver: str
         return None
 
 
-#: the probe's cache, a file of the engine's home
+#: the probe's cache, a file of the engine home's configuration (what the machine is, common to both branches)
 PROBE_CACHE_NAME = "setup_probe_cache.json"
 
 
@@ -302,8 +302,8 @@ def detect_hardware_fast(force: bool = False) -> HardwareProbe:
     machine = platform.machine() or "x86_64"
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
     py_release = _python_release()
-    from neurobrix.core.paths import engine_home
-    cache_path = engine_home() / PROBE_CACHE_NAME
+    from neurobrix.core.paths import config_dir
+    cache_path = config_dir() / PROBE_CACHE_NAME
     live_stamp = _live_hw_stamp(os_name, machine)
     if not force:
         cached = _read_cached_probe(cache_path, os_name, machine, py_ver, live_stamp, py_release)

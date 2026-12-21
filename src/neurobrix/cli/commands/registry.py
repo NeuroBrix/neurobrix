@@ -1219,10 +1219,6 @@ def _remove_body(args, record):
 #: resume (`<archive>.part`, see `partial_path`), and the archives `refuse_unverified` kept aside.
 STORE_KINDS = (("archives", "*.nbx"), ("partials", "*.nbx.part"), ("unverified", "*.nbx.unverified"))
 
-#: The cache's folders that are not models, each kept by name with what it is (never by the accident of lacking a
-#: manifest).
-CACHE_KEPT = {"processors": "the processors' folder: tokenizers and processors the models share, not a model"}
-
 #: Why an entry surveyed is left: each reason a person reads, in the record's `kept` and on stderr.
 KEPT_LINK = "a symbolic link: never followed; neither the link nor its target is removed"
 KEPT_ARTEFACT = "an install artefact (a staging tree, a lock, a tree renamed aside): an install's own, never removed"
@@ -1339,8 +1335,6 @@ def _cache_kind(d: Path):
     from neurobrix.nbx.atomic_install import abandoned_removal, is_install_artifact, ownerless
     if d.is_symlink():
         return "kept", KEPT_LINK
-    if d.name in CACHE_KEPT:
-        return "kept", CACHE_KEPT[d.name]
     if ".removing." in d.name and d.is_dir() and abandoned_removal(d.name):
         return "leftover", ""
     if d.name.endswith(".lock") and ownerless(d):
@@ -1742,14 +1736,14 @@ def _cmd_hub(args):
 # ============================================================================
 # LICENSE ACCEPTANCE CACHE
 # ============================================================================
-# Stored in ~/.neurobrix/license_acceptances.json
+# Stored in ~/.neurobrix/config/license_acceptances.json
 # Hub is the source of truth for gating. This file only records user consent.
 
 from pathlib import Path
 from datetime import datetime, timezone
 
-from neurobrix.core.paths import engine_home as _engine_home
-_ACCEPTANCES_FILE = _engine_home() / "license_acceptances.json"
+from neurobrix.core.paths import license_acceptances_file as _license_acceptances_file
+_ACCEPTANCES_FILE = _license_acceptances_file()
 
 
 def _print_noninteractive_license_help(model_ref: str, license_name: str, full_url: str) -> None:

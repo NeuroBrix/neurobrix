@@ -109,8 +109,8 @@ def test_store_paths_are_per_model_branch_and_component(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path)
     from neurobrix import branch_door
     for branch in ("pytorch", "triton"):
-        assert cal.store_path("Sana_1600M", "transformer", branch) == tmp_path / "Sana_1600M" / branch / "transformer.json"
-    assert cal.store_path("Sana_1600M", "transformer") == tmp_path / "Sana_1600M" / branch_door.side() / "transformer.json"
+        assert cal.store_path("Sana_1600M", "transformer", branch) == tmp_path / branch / "calibration" / "Sana_1600M" / "transformer.json"
+    assert cal.store_path("Sana_1600M", "transformer") == tmp_path / branch_door.side() / "calibration" / "Sana_1600M" / "transformer.json"
     assert cal.load_record("Sana_1600M", "transformer") is None
     rec = cal.CalibrationRecord.build("Sana_1600M", "transformer", _dag(), {"aten.mm::0": 1.0},
                                       stimulus={}, passes=1, reference="conservative")

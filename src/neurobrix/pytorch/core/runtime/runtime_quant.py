@@ -14,9 +14,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import torch
 
-from neurobrix.core.paths import engine_home
 from neurobrix.core.state.price import validate_weight_quant_option
 from neurobrix.core.state.quant_cache_layout import (
+    quant_cache_root,
     atomic_write_bytes,
     drop_pin_is_live,
     fsync_cache_dir,
@@ -47,7 +47,7 @@ QUANTIZABLE_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
 
 def _quant_cache_root() -> Path:
-    return engine_home() / "cache" / "quant" / "pytorch"
+    return quant_cache_root("pytorch")
 
 
 def default_group_size() -> int:

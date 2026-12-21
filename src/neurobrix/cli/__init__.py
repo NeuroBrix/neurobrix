@@ -261,7 +261,7 @@ def _add_config_parser(subparsers) -> None:
     config_parser = subparsers.add_parser(
         'config',
         help='Read or change an engine setting',
-        description='Read or change an engine setting, kept in ~/.neurobrix/paths.json beside the configured paths.',
+        description='Read or change an engine setting, kept in ~/.neurobrix/config/paths.json beside the configured paths.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Settings:\n"
                + "".join(f"  {k}  ({s['type'].__name__}, default {str(s['default']).lower()}): {s['description']}\n"
@@ -556,7 +556,7 @@ def create_parser(show_dev: bool = False):
                     'order whose values depart beyond the bound - the site to open. Same request '
                     'arguments as `run`.'
     )
-    drift_parser.add_argument('--out', default=None, help='report directory (default ~/.neurobrix/drift/<model>)')
+    drift_parser.add_argument('--out', default=None, help='report directory (default ~/.neurobrix/.cache/drift/<model>)')
     drift_parser.add_argument('--bound', type=float, default=0.02,
                               help='relative deviation of a per-op window that names a site (default 0.02)')
     drift_parser.add_argument('--top', type=int, default=12, help='how many of the largest deviations to list')
@@ -887,7 +887,7 @@ def main():
     """Main entry point."""
     _utf8_streams(sys.stdout, sys.stderr)
     from neurobrix.cli import terminal
-    from neurobrix.core.paths import PathNotConfigured
+    from neurobrix.core.paths import PathNotConfigured, move_user_choices_once
 
     def _configure(verbose: int, as_json: bool) -> None:
         # ONE terminal handler: developer lines under -v, tracebacks under -vv; --json keeps stderr for what is wrong
@@ -899,6 +899,7 @@ def main():
 
     _configure(terminal.verbosity(sys.argv[1:]), "--json" in sys.argv[1:])   # building the parser reads the paths
     try:
+        move_user_choices_once()        # a person's choices kept at the home's root by an engine before config/, once
         parser = _build_parser(terminal.verbosity(sys.argv[1:]) > 0)
     except PathNotConfigured as e:
         _fail_path(e)

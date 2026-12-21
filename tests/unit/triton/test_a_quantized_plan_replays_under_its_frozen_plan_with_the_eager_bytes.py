@@ -103,7 +103,7 @@ def test_a_quantized_decode_step_replays_under_its_frozen_plan_with_the_eager_by
     import neurobrix.triton.core.runtime.runtime_quant as trq
     from neurobrix.triton import replay
     _declare_profile()
-    monkeypatch.setattr(replay, "_SIZE_CACHE_DIR", str(tmp_path))      # no slab size from another process
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path))        # no slab size from another process
     rng = np.random.default_rng(0)
     weights = {name: nbxtensor.quantize_weight_2d(
         Tensor.from_numpy((rng.standard_normal((D, D)) / 8).astype(np.float16)), mode).to("cuda:0")

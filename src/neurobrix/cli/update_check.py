@@ -36,8 +36,8 @@ def disabled() -> bool:
 
 
 def cache_path() -> Path:
-    from neurobrix.core.paths import engine_home
-    return engine_home() / "update_check.json"
+    from neurobrix.core.paths import work_cache
+    return work_cache() / "update_check.json"
 
 
 def read_cache() -> dict:

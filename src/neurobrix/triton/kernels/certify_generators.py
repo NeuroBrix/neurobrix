@@ -116,12 +116,13 @@ def cover_for(args) -> Optional[GeneratorCover]:
 
 def reprove_after(cover: Optional[GeneratorCover], args, summary: Dict, say=print) -> bool:
     """After a pass that did not abort: the keys it owes re-proven under each other pinned generator, by the same
-    command (`child_argv`), their key lists under the engine home's certify_owed/. A re-proof that does not end rc 0 is
+    command (`child_argv`), their key lists in the Triton branch's part of the engine home's cache (certify_owed/). A re-proof that does not end rc 0 is
     said by name. True when every re-proof passed or none was owed."""
     if cover is None or summary.get("aborted"):
         return True
-    from neurobrix.core.paths import engine_home
-    bad = {g: rc for g, rc in cover.reprove_owed(child_argv(args), engine_home() / "certify_owed", say=say).items() if rc != 0}
+    from neurobrix.core.paths import branch_cache
+    bad = {g: rc for g, rc in cover.reprove_owed(child_argv(args), branch_cache("triton") / "certify_owed", say=say).items()
+           if rc != 0}
     if bad:
         say("[certify] the re-proof under " + ", ".join(f"{g} ended rc {rc}" for g, rc in bad.items())
             + ": the keys it owed are named above, not served there until it passes")
