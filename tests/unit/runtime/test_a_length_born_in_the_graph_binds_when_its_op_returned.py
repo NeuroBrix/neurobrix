@@ -329,6 +329,7 @@ BAD = {
     "another form": (lambda g: _symbol(g, source="t::i"), "neither an axis or a value of an input"),
     "an absent input": (lambda g: _symbol(g, source="input::z::dim_0"), "the graph has no input 'input::z'"),
     "an absent op": (lambda g: _symbol(g, source="aten::nonzero::7::out_0::dim_0"), "runs no such op with an output 0"),
+    "an op it does not run": (lambda g: g["execution_order"].remove(MAKER), "runs no such op with an output 0"),
     "an absent output": (lambda g: _symbol(g, source=f"{MAKER}::out_1::dim_0"), "runs no such op with an output 1"),
     "an axis that does not carry it": (lambda g: _symbol(g, source="aten::mm::2::out_0::dim_1"), "axis 1 of 't::h' does not carry it"),
     "an axis past the rank": (lambda g: _symbol(g, source=f"{MAKER}::out_0::dim_1"), "axis 1 of 't::i' does not carry it"),
@@ -379,8 +380,11 @@ def test_a_plan_is_sized_at_the_greatest_length_of_the_request():
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_the_profiler_sizes_the_length_from_the_request_s_own_extents(branch):
     P = _prism(branch, "profiler")
-    symbol_map = P.ActivationProfiler(_graph()).build_symbol_map(P.InputConfig())
-    assert symbol_map["s1"] == 5 * symbol_map["s0"]
+    for name in ("frames", "height"):                    # `height` is a field of a request, and this one gives none
+        dag = _graph()
+        _symbol(dag, name=name)
+        symbol_map = P.ActivationProfiler(dag).build_symbol_map(P.InputConfig())
+        assert symbol_map["s1"] == 5 * symbol_map["s0"]
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -428,7 +432,13 @@ def test_the_tensor_that_gives_a_length_is_priced_alive_to_its_last_reader(branc
     plain["symbolic_context"]["symbols"]["s1"]["source"] = "input::x::dim_0"
     assert LP.LayerPartitioner(plain)._last_use()["t::i"] == 1
     held = 6 * 8                                                  # the index, int64, past its one tensor reader
-    assert part.live_activation_curve()[2] - LP.LayerPartitioner(plain).live_activation_curve()[2] == held
+    curve, without = part.live_activation_curve(), LP.LayerPartitioner(plain).live_activation_curve()
+    assert (curve[2] - without[2], curve[3] - without[3]) == (held, 0)
+    # parked between pieces: a piece holds it with the inputs its ops read, so the product alone holds 48 bytes more
+    alone = 64 + 96 + 96                                           # its weight, its input, its output
+    assert LP.LayerPartitioner(plain)._greedy_swapped(alone).fits
+    assert "'aten::mm::2' holds" in part._greedy_swapped(alone + held - 1).refusal
+    assert part._greedy_swapped(alone + held).fits
 
 
 @pytest.mark.parametrize("branch", BRANCHES)

@@ -16,7 +16,7 @@ from neurobrix.core.runtime import symexpr as _symexpr
 
 logger = logging.getLogger(__name__)
 _SHAPE_DEBUG = bool(os.environ.get("NEUROBRIX_SHAPE_DEBUG"))
-_INPUT_SOURCE_RE = re.compile(r"^(?:input::)?(?P<name>.+)::(?:dim_(?P<dim>\d+)|val_(?P<val>-?\d+)(?:_fd(?P<fd>\d+))?)$")
+_INPUT_SOURCE_RE = re.compile(r"^input::(?P<name>.+)::(?:dim_(?P<dim>\d+)|val_(?P<val>-?\d+)(?:_fd(?P<fd>\d+))?)$")
 _OUTPUT_SOURCE_RE = re.compile(r"^(?!input::)(?P<uid>.+)::out_(?P<out>\d+)::dim_(?P<dim>\d+)$")
 
 
@@ -379,7 +379,7 @@ class SymbolResolver:
             src = source_of(sym_info)
             if not isinstance(src, InputSource):
                 continue            # an op's output binds later; any other source was refused at load, and is at its reader
-            name = src.tensor_id.split("::", 1)[1] if src.tensor_id.startswith("input::") else src.tensor_id
+            name = src.tensor_id[len("input::"):]
             if src.dim is None:
                 self._bind_val_source(sym_id, src.tensor_id, name, src.index, src.divisor, inputs)
             else:

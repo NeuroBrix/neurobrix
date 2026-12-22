@@ -70,7 +70,7 @@ def _busy_card_solver(branch, monkeypatch, tmp_path, *, rate_known=False):
         return SimpleNamespace(returncode=1, stdout="", stderr=TORCH_OOM if mode == "compiled" else NBX_OOM)
     monkeypatch.setattr(AP.subprocess, "run", _child_dies_out_of_memory)
 
-    comp = SimpleNamespace(name="text_encoder", profile={"config": {"creator_dtype": "bfloat16"}})
+    comp = SimpleNamespace(name="text_encoder", graph=None, profile={"config": {"creator_dtype": "bfloat16"}})
 
     class _Container:
         cache_path = cache / "Sana"           # a Path, as NBXContainer.cache_path is
