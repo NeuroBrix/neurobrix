@@ -36,6 +36,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             summary = certify(args.profile, vendor=args.vendor, census_path=args.census, out=args.out, limit=args.limit,
                               kernels=[k for k in (args.kernels or "").split(",") if k] or None,
                               only_missing=args.only_missing,
+                              recertify_shipped=getattr(args, "recertify_shipped", False),
                               reprove_unclocked=getattr(args, "reprove_unclocked", False),
                               reprove_generator=getattr(args, "reprove_generator", False),
                               working_set_mb=getattr(args, "working_set_mb", None),
