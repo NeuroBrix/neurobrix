@@ -118,6 +118,7 @@ def test_dpm_multistep(steps, spacing, changes):
     {}, {"solver_order": 1}, {"solver_order": 3}, {"solver_type": "bh1", "final_sigmas_type": "sigma_min"},
     {"predict_x0": False, "final_sigmas_type": "sigma_min"},
     {"solver_type": "bh1", "solver_order": 3, "final_sigmas_type": "sigma_min"}, {"disable_corrector": [0, 2]}, {"prediction_type": "v_prediction"},
+    {"steps_offset": 1},
     {"final_sigmas_type": "sigma_min", "lower_order_final": False, "solver_order": 3},
 ), ids=lambda c: "-".join(f"{k}={str(v)[:12]}" for k, v in c.items()) or "plain")
 def test_unipc(steps, spacing, changes):
@@ -126,16 +127,17 @@ def test_unipc(steps, spacing, changes):
 
 @pytest.mark.parametrize("steps", (4, 20))
 @pytest.mark.parametrize("spacing", SPACINGS)
-@pytest.mark.parametrize("prediction", ("epsilon", "v_prediction"))
-def test_euler_ancestral(steps, spacing, prediction):
-    _compare(config("EulerAncestralDiscreteScheduler", timestep_spacing=spacing, prediction_type=prediction), steps)
+@pytest.mark.parametrize("changes", ({}, {"prediction_type": "v_prediction"}, {"steps_offset": 1}),
+                         ids=("plain", "v_prediction", "offset"))
+def test_euler_ancestral(steps, spacing, changes):
+    _compare(config("EulerAncestralDiscreteScheduler", timestep_spacing=spacing, **changes), steps)
 
 
 @pytest.mark.parametrize("steps", (4, 20))
 @pytest.mark.parametrize("spacing", SPACINGS)
 @pytest.mark.parametrize("changes", (
     {}, {"set_alpha_to_one": False}, {"eta": 0.7}, {"clip_sample": True}, {"prediction_type": "v_prediction"},
-    {"prediction_type": "sample"},
+    {"prediction_type": "sample"}, {"steps_offset": 1},
 ), ids=lambda c: "-".join(f"{k}={v}" for k, v in c.items()) or "plain")
 def test_ddim(steps, spacing, changes):
     _compare(config("DDIMScheduler", timestep_spacing=spacing, **changes), steps)
