@@ -8,11 +8,16 @@ re-certification is asked by name (`--recertify-shipped`), never by the side eff
 What this test would do if the code were wrong: a certifier that still reads the draft alone gives no shipped root
 (the first case fails); one that counts a shipped entry of another generator, another epoch or one with no proof of
 this card's class as coverage fails the refusal cases; one that reads the shipped tables when the draft IS the shipped
-tree, or under `--recertify-shipped`, fails the None cases. No card: entries are synthetic, files in a temp folder.
+tree, or under `--recertify-shipped`, fails the None cases. A certification that has these functions and does not use
+them (the loop not asking, the root not handed to it, the flag not passed on) fails the runs of the command itself.
+No card: entries are synthetic, files in a temp folder, and `certify_key` is a stand-in that records its key.
 """
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
+
+import pytest
 
 from nbxtensor.ops import autotune_certified as C
 
@@ -56,11 +61,63 @@ def test_a_shipped_key_covers_only_for_this_class_epoch_and_generator(tmp_path, 
     assert set(entries) == {"(1, 8)", "(2, 8)", "(4, 8)"}
     covered = {k: A._covered_by_shipped(entries, "sum.forward", (int(k[1]), 8), k, 16, False, False)
                for k in ("(1, 8)", "(2, 8)", "(3, 8)", "(4, 8)", "(5, 8)")}
-    assert covered == {"(1, 8)": True, "(2, 8)": False, "(3, 8)": False,
-                       "(4, 8)": C.coverage_asked(entries, "(4, 8)", 16, True, False, False,
-                                                  C.proof_backend({"backend": _RUNNING})),
-                       "(5, 8)": False}
+    assert covered == {"(1, 8)": True, "(2, 8)": False, "(3, 8)": False, "(4, 8)": True, "(5, 8)": False}
 
 
 def test_a_missing_shipped_file_covers_nothing(tmp_path):
     assert A._shipped_entries({}, "fp16", tmp_path / "absent.json") == {}
+
+
+def test_a_shipped_key_still_owed_its_matrix_unit_measurement_is_not_covered(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "_backend", lambda: dict(_RUNNING))
+    measured = _entry()
+    measured["proof"]["unit_measured"] = {"tiles": [], "chosen": "fma"}
+    # `unit_owed`'s own rule has its own tests; here: it is asked, about the SHIPPED certificate
+    monkeypatch.setattr(A, "unit_owed", lambda qual, key, stored: "unit_measured" not in stored["proof"])
+    entries = {"(1, 8)": _entry(), "(2, 8)": measured}
+    assert [A._covered_by_shipped(entries, "matmul", (n, 8), f"({n}, 8)", 16, False, False) for n in (1, 2)] \
+        == [False, True]
+
+
+@pytest.mark.parametrize("flags,certified,covered", [
+    (["--only-missing"], [(2, 8)], 1),                                     # shipped: not drawn; absent: drawn
+    (["--only-missing", "--recertify-shipped"], [(1, 8), (2, 8)], None),   # asked by name: both
+    ([], [(1, 8), (2, 8)], None),                                          # a full sweep asks nothing
+])
+def test_the_command_certifies_only_what_neither_the_draft_nor_the_shipped_tables_hold(
+        tmp_path, monkeypatch, flags, certified, covered):
+    """`neurobrix autotune certify --out DRAFT`, from its arguments to the call that would sweep a key."""
+    from neurobrix.cli import create_parser
+    from neurobrix.core import paths
+    from neurobrix.triton.cli_commands import autotune as command
+    shipped, draft = tmp_path / "shipped", tmp_path / "draft"
+    monkeypatch.setattr(C, "directory", lambda: shipped)
+    monkeypatch.setattr(C, "output_dtype", lambda tuner, key: "fp32")
+    monkeypatch.setattr(C, "describe_key", lambda tuner, key: str(key))
+    monkeypatch.setattr(C, "active_profile", lambda: ("nvidia", "volta"))
+    _write(C.file_for("nvidia", "volta", "sum.forward", "fp32", root=shipped), {"(1, 8)": _entry()})
+    keys = {"sum.forward": [(1, 8), (2, 8)]}
+    monkeypatch.setattr(paths, "refuse_a_backend_on_cleared_storage", lambda: None)
+    monkeypatch.setattr(A, "_backend", lambda: dict(_RUNNING))
+    monkeypatch.setattr(A, "rig_protocol_refusal", lambda **k: None)
+    monkeypatch.setattr(A, "_bind_hardware_profile", lambda: "the test's")
+    monkeypatch.setattr(A, "_certifying_device", lambda: {"name": "V100", "ordinal": 0, "visible_devices": "0",
+                                                          "memory_mb": 16384, "unified": False})
+    monkeypatch.setattr(A, "_key_source", lambda *a, **k: (keys, None, None, "the test's keys"))
+    monkeypatch.setattr(A, "census_tuners", lambda shapes: {"sum.forward": SimpleNamespace()})
+    monkeypatch.setattr(A, "_tolerance", lambda *a: 1e-4)
+    monkeypatch.setattr(A, "_num_stages_space", lambda *a: [3])
+    monkeypatch.setattr(A, "_release_between_keys", lambda: None)
+    drawn, seen = [], {}
+
+    def certify_key(qual, tuner, key, *a, **k):
+        drawn.append(key)
+        raise A.UnreachableCensusKey("a stand-in: which keys reach the sweep is what is judged")
+    monkeypatch.setattr(A, "certify_key", certify_key)
+    monkeypatch.setattr(command.G, "cover_for", lambda args: None)
+    monkeypatch.setattr(command.G, "reprove_after", lambda cover, args, summary, say: seen.update(summary) or True)
+    args = create_parser().parse_args(["autotune", "certify", "--vendor", "nvidia", "--profile", "volta",
+                                       "--out", str(draft), *flags])
+    command.cmd_autotune(args, emit=None, refuse_without_a_checkpointer=None)
+    assert drawn == certified
+    assert seen.get("covered_by_shipped") == covered
