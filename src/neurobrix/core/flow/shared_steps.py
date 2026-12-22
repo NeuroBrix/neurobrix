@@ -196,6 +196,26 @@ class RNNTSteps:
         sp_paths = list(cache_path.rglob("*.model"))
         return sp_paths[0] if sp_paths else None
 
+    def _rnnt_facts(self) -> Dict[str, Any]:
+        """The TDT decode's facts from `runtime/defaults.json` (contract 2.7.5), refused by name when
+        absent: the blank id (the joint's token logits are ids 0..blank_id, the blank last, NeMo's
+        layout; the duration logits follow), the durations (their count checked), the symbols allowed
+        per frame and the encoder's subsampling factor. No value of the engine's own."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+        d, where = self.ctx.pkg.defaults, "rnnt runtime/defaults.json"
+        facts = {k: read_fact(d, k, where=where, kind=int) for k in
+                 ("blank_id", "num_tdt_durations", "max_symbols_per_step", "subsampling_factor")}
+        durations = read_fact(d, "tdt_durations", where=where, kind=list)
+        if len(durations) != facts["num_tdt_durations"] or not all(
+                isinstance(x, int) and not isinstance(x, bool) for x in durations):
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'tdt_durations' = {durations!r} is not "
+                                  f"{facts['num_tdt_durations']} ints ('num_tdt_durations').")
+        if facts["max_symbols_per_step"] < 1 or facts["subsampling_factor"] < 1:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_symbols_per_step' and "
+                                  f"'subsampling_factor' are > 0: {facts}.")
+        facts["tdt_durations"] = list(durations)
+        return facts
+
     def _bind_window(self, features, length) -> None:
         # Bind under all possible keys the executor might look for (each branch's own tensors)
         for key in ["global.audio_signal", "global.input_features", "audio_signal",

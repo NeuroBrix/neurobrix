@@ -50,15 +50,24 @@ def _load_audio(audio_path: str, target_sr: int) -> np.ndarray:
     return audio
 
 
-def _stft_power(audio: np.ndarray, n_fft: int, win_length: int,
-                hop_length: int) -> np.ndarray:
-    """Centered (reflect-pad n_fft//2) power spectrogram via numpy rfft.
-    Periodic Hann of win_length, zero-centred inside n_fft. [n_freqs, frames]."""
-    win = np.hanning(win_length + 1)[:-1].astype(np.float64)
-    if win_length < n_fft:
-        left = (n_fft - win_length) // 2
-        win = np.pad(win, (left, n_fft - win_length - left))
-    a = np.pad(audio.astype(np.float64), (n_fft // 2, n_fft // 2), mode="reflect")
+def hann_window(n: int, *, periodic: bool) -> np.ndarray:
+    """Hann window of n samples: periodic (torch.hann_window's default, librosa's fftbins) or
+    symmetric (torch.hann_window(periodic=False), NeMo's)."""
+    return (np.hanning(n + 1)[:-1] if periodic else np.hanning(n)).astype(np.float64)
+
+
+def _stft_power(audio: np.ndarray, n_fft: int, hop_length: int, *, window: np.ndarray,
+                pad_mode: str) -> np.ndarray:
+    """Centered power spectrogram via numpy rfft: `n_fft // 2` samples added at each edge by
+    `pad_mode` ("reflect", or "constant" = zeros, torch.stft's two modes), `window` zero-centred
+    inside n_fft as torch.stft places a shorter window. [n_freqs, frames]."""
+    win = np.asarray(window, dtype=np.float64)
+    if len(win) < n_fft:
+        left = (n_fft - len(win)) // 2
+        win = np.pad(win, (left, n_fft - len(win) - left))
+    if pad_mode not in ("reflect", "constant"):
+        raise RuntimeError(f"ZERO FALLBACK: STFT pad_mode {pad_mode!r} is not one of 'reflect', 'constant'.")
+    a = np.pad(audio.astype(np.float64), (n_fft // 2, n_fft // 2), mode=pad_mode)
     nframes = 1 + (len(a) - n_fft) // hop_length
     idx = np.arange(n_fft)[None, :] + hop_length * np.arange(nframes)[:, None]
     frames = a[idx] * win
@@ -165,7 +174,8 @@ def _whisper_logmel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
     """The Whisper log-mel core on one waveform: power STFT (last frame
     dropped), slaney mel, log10, the dynamic-range floor `max - 8`
     taken over THE WHOLE INPUT, then (x + 4) / 4. [n_mels, frames]."""
-    power = _stft_power(audio, n_fft, n_fft, hop)[:, :-1]   # drop last frame
+    power = _stft_power(audio, n_fft, hop, window=hann_window(n_fft, periodic=True),
+                        pad_mode="reflect")[:, :-1]   # drop last frame
     mf = _mel_filters(sr, n_fft, n_mels, htk=False, norm="slaney")
     mel = mf @ power
     log = np.log10(np.clip(mel, 1e-10, None))
@@ -184,7 +194,7 @@ def _conformer_mel(audio_path: str, model_path: Path, n_mels_override) -> np.nda
         win = c.get("win_length", win); hop = c.get("hop_length", hop)
         n_mels = c.get("n_mels", n_mels); fs = c.get("frame_stack", fs)
     audio = _load_audio(audio_path, sr)
-    power = _stft_power(audio, n_fft, win, hop)
+    power = _stft_power(audio, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
     mf = _mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
     log = np.log10(np.clip((mf @ power).T, 1e-10, None))    # [frames, n_mels]
     log = np.maximum(log, log.max() - 8.0) / 4.0 + 1.0
@@ -196,62 +206,78 @@ def _conformer_mel(audio_path: str, model_path: Path, n_mels_override) -> np.nda
     return log[None].astype(np.float32)                    # [1, frames//fs, fs*n_mels]
 
 
+# The NeMo mel's facts (contract 2.5, amendments 9 and 10): key -> (type, closed set or None).
+_NEMO_MEL_FACTS = {
+    "sample_rate": (int, None), "n_fft": (int, None), "window_size": (float, None),
+    "window_stride": (float, None), "n_mels": (int, None), "dither": (float, None),
+    "preemphasis": (float, None), "normalize": (str, ("per_feature",)), "mel_norm": (str, ("slaney",)),
+    "log_zero_guard_type": (str, ("add", "clamp")), "log_zero_guard_value": (float, None),
+    "window_type": (str, ("hann",)), "window_periodic": (bool, None),
+    "pad_mode": (str, ("reflect", "constant")), "mask_last_frame": (bool, None),
+}
+# NeMo's `per_feature` adds this to the standard deviation (features.py CONSTANT, NeMo@e938df32 L56,
+# named by the contract's `normalize` line): part of what `per_feature` means, not a model value.
+_PER_FEATURE_STD_GUARD = 1e-5
+
+
 def nemo_mel_params(model_path: Path) -> dict:
-    """NeMo preprocessor parameters (sr, n_fft, win, hop, n_mels, dither,
-    preemph) from the embedded model_config.yaml / config.json - the
-    single source both engines read, for the mel itself and for any
-    frame arithmetic built on it (long-form window overlap)."""
-    n_mels, n_fft, win, hop = 80, 512, 400, 160
-    sr, dither, preemph = 16000, 1e-5, 0.97
-    source = None   # which embedded file the values came from (None = the
-                    # NeMo defaults above; the long-form arithmetic refuses that)
-    yp = model_path / "model_config.yaml"
-    if yp.exists():
-        try:
-            import yaml
-            pp = (yaml.safe_load(open(yp, encoding="utf-8")) or {}).get("preprocessor", {})
-            sr = pp.get("sample_rate", sr); n_fft = pp.get("n_fft", n_fft)
-            n_mels = pp.get("features", n_mels); dither = pp.get("dither", dither)
-            win = int(pp.get("window_size", 0.025) * sr)
-            hop = int(pp.get("window_stride", 0.01) * sr)
-            source = str(yp)
-        except Exception:
-            pass
-    cp = model_path / "config.json"
-    if cp.exists():
-        try:
-            pp = (json.load(open(cp, encoding="utf-8")).get("perception", {}) or {}).get("preprocessor", {})
-            if pp:
-                sr = pp.get("sample_rate", sr); n_fft = pp.get("n_fft", n_fft)
-                n_mels = pp.get("features", n_mels); dither = pp.get("dither", dither)
-                win = int(pp.get("window_size", 0.025) * sr)
-                hop = int(pp.get("window_stride", 0.01) * sr)
-                source = str(cp)
-        except Exception:
-            pass
-    return {"sr": sr, "n_fft": n_fft, "win": win, "hop": hop, "n_mels": n_mels,
-            "dither": dither, "preemph": preemph, "source": source}
+    """The NeMo mel's facts, read from the container's `modules/processor/preprocessor_config.json`
+    (`model_path` is that directory) at their contract types: the one source both engines read, for
+    the mel itself and for any frame arithmetic built on it. A missing file or key is refused by name
+    (red line 23): the engine holds no NeMo value of its own."""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    cp = Path(model_path) / "preprocessor_config.json"
+    where = f"{cp}"
+    if not cp.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} is absent; a nemo_mel model carries its "
+                              f"mel facts there (contract 2.5). Rebuild the container.")
+    cfg = json.loads(cp.read_text(encoding="utf-8"))
+    read_fact(cfg, "type", where=where, kind=str, allowed=("nemo_mel",))
+    p = {k: read_fact(cfg, k, where=where, kind=t, allowed=a) for k, (t, a) in _NEMO_MEL_FACTS.items()}
+    p["win"] = int(p["window_size"] * p["sample_rate"])     # NeMo audio_preprocessing.py: int(size * rate)
+    p["hop"] = int(p["window_stride"] * p["sample_rate"])
+    return p
 
 
-def _nemo_mel(audio_path: str, model_path: Path, n_mels_override) -> np.ndarray:
-    """NeMo mel (Canary): pre-emphasis + dither + log mel + per-feature normalize."""
-    _p = nemo_mel_params(model_path)
-    n_mels, n_fft, win, hop = _p["n_mels"], _p["n_fft"], _p["win"], _p["hop"]
-    sr, dither, preemph = _p["sr"], _p["dither"], _p["preemph"]
-    if n_mels_override in (40, 64, 80, 128):
-        n_mels = n_mels_override
-    audio = _load_audio(audio_path, sr).astype(np.float64)
-    if preemph > 0:
-        audio = np.concatenate([audio[:1], audio[1:] - preemph * audio[:-1]])
-    if dither > 0:
-        audio = audio + dither * np.random.standard_normal(audio.shape)
-    power = _stft_power(audio, n_fft, win, hop)
-    mf = _mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
-    mel = np.log(np.clip((power.T @ mf.T), 1e-5, None))     # [frames, n_mels]
-    mean = mel.mean(axis=0, keepdims=True)
-    std = np.clip(mel.std(axis=0, keepdims=True), 1e-5, None)
+def nemo_mel_valid_frames(n_samples: int, p: dict) -> int:
+    """The frames NeMo counts as valid for a clip of `n_samples` (its get_seq_len, centered STFT):
+    `(n + 2 * (n_fft // 2) - n_fft) // hop`, plus one unless the model masks its last frame."""
+    n = (n_samples + 2 * (p["n_fft"] // 2) - p["n_fft"]) // p["hop"]
+    return n if p["mask_last_frame"] else n + 1
+
+
+def nemo_mel_np(audio: np.ndarray, p: dict) -> Tuple[np.ndarray, int]:
+    """NeMo FilterbankFeatures at inference on one waveform at `p["sample_rate"]`: dither (the
+    inference amplitude), pre-emphasis, centered STFT (`window_type`, `window_periodic`, `pad_mode`),
+    power, slaney mel, log with its zero guard, `per_feature` normalisation over the valid frames
+    (std over n - 1, plus the guard), frames past the valid length set to zero.
+    ([1, n_mels, frames] float32, valid frames)."""
+    x = audio.astype(np.float64)
+    valid = nemo_mel_valid_frames(len(x), p)
+    if valid < 2:
+        raise RuntimeError(f"ZERO FALLBACK: a {len(x)}-sample clip gives {valid} valid mel frame(s); NeMo's "
+                           f"per_feature normalisation needs at least 2 (its own refusal).")
+    if p["dither"] > 0:
+        x = x + p["dither"] * np.random.standard_normal(x.shape)
+    x = np.concatenate([x[:1], x[1:] - p["preemphasis"] * x[:-1]])
+    window = hann_window(p["win"], periodic=p["window_periodic"])     # window_type: the closed set is hann
+    power = _stft_power(x, p["n_fft"], p["hop"], window=window, pad_mode=p["pad_mode"])
+    mf = _mel_filters(p["sample_rate"], p["n_fft"], p["n_mels"], htk=False, norm=p["mel_norm"])
+    mel = mf.astype(np.float64) @ power                                 # [n_mels, frames]
+    guard = p["log_zero_guard_value"]
+    mel = np.log(mel + guard) if p["log_zero_guard_type"] == "add" else np.log(np.maximum(mel, guard))
+    v = mel[:, :valid]
+    mean = v.mean(axis=1, keepdims=True)
+    std = np.sqrt(((v - mean) ** 2).sum(axis=1, keepdims=True) / (valid - 1)) + _PER_FEATURE_STD_GUARD
     mel = (mel - mean) / std
-    return mel.T[None].astype(np.float32)                  # [1, n_mels, frames]
+    mel[:, valid:] = 0.0
+    return mel[None].astype(np.float32), valid
+
+
+def _nemo_mel(audio_path: str, model_path: Path) -> np.ndarray:
+    """NeMo mel (Parakeet, Canary) of an audio file, from the container's facts. [1, n_mels, frames]."""
+    p = nemo_mel_params(model_path)
+    return nemo_mel_np(_load_audio(audio_path, p["sample_rate"]), p)[0]
 
 
 def resolve_preprocessing(preprocessing: str, input_shape) -> str:
@@ -335,7 +361,7 @@ def extract_features_np(preprocessing_type: str, audio_path: str, model_path: Pa
     if preprocessing_type == "conformer":
         return _conformer_mel(audio_path, model_path, n_mels_override)
     if preprocessing_type == "nemo_mel":
-        return _nemo_mel(audio_path, model_path, n_mels_override)
+        return _nemo_mel(audio_path, model_path)
     if preprocessing_type == "raw_waveform":
         return _raw_waveform(audio_path, model_path, input_shape)
     raise RuntimeError(
@@ -506,7 +532,7 @@ def ve_linear_mel_partials_np(wav_path: str, cfg: dict) -> np.ndarray:
     pcm = _load_audio(wav_path, sr).astype(np.float32)
     if cfg.get("trim_top_db") is not None:
         pcm = _trim_silence_np(pcm, float(cfg["trim_top_db"]))
-    power = _stft_power(pcm, n_fft, win, hop)
+    power = _stft_power(pcm, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
     fb = _mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney", fmin=fmin, fmax=fmax)
     mel = (fb @ power).T.astype(np.float32)  # [T, mel_bins], unnormalized linear power mel
 
