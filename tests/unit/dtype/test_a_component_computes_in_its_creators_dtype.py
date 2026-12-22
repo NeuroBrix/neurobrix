@@ -111,6 +111,16 @@ def test_the_weights_are_scanned_only_where_bfloat16_would_be_carried_in_float16
         C.served_dtype(creator, "c", supports=lambda d, card=card: d in card, weights_beyond_float16=never)
 
 
+@SIDES
+def test_a_float16_range_nobody_checked_is_said_and_never_taken_for_proven(side):
+    """The plan of a container read from its facts alone: the weights are not on this machine."""
+    dtypes, planner = {"seen": "bfloat16", "unseen": "bfloat16"}, _planner(side, {"unseen": C.NOT_CHECKED})
+    assert planner._resolve_component_dtypes(_components(dtypes), _card(*V100), None) == {
+        "seen": "float16", "unseen": "float16"}
+    said = {name: choice.reason for name, choice in planner._dtype_choices.items()}
+    assert "NOT checked" in said["unseen"] and said["seen"] == "no bfloat16 on this hardware; every weight fits float16"
+
+
 def test_a_card_that_does_not_state_float32_is_refused():
     with pytest.raises(RuntimeError, match="float32"):
         C.served_dtype("float16", "c", supports=lambda d: d == "float16", weights_beyond_float16=lambda: None)

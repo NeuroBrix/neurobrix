@@ -1394,13 +1394,7 @@ class AutoregressiveHandler(FlowHandler):
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
         lm_name = session_lm_name(gen_info, self.ctx.executors)
         device = self._parse_device()
-        # Get dtype from Prism allocation
-        dtype = torch.float32
-        if hasattr(self.ctx.plan, 'get_allocation'):
-            comp_alloc = self.ctx.plan.get_allocation(lm_name)
-            if comp_alloc and hasattr(comp_alloc, 'dtype'):
-                from neurobrix.pytorch.core.dtype.config import get_torch_dtype
-                dtype = get_torch_dtype(comp_alloc.dtype)
+        dtype = self.ctx.compute_dtype(lm_name)
         # Get/create GraphExecutor
         graph_path = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
         # The session reads the graph's input table (names, position_ids

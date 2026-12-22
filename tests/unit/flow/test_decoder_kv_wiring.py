@@ -40,8 +40,12 @@ def _handler(executor, with_plan=True, max_cache_len=448):
     kv_plan = None if not with_plan or facts is None else types.SimpleNamespace(
         num_layers=facts["num_layers"], num_kv_heads=facts["num_heads"], k_head_dim=facts["head_dim"],
         v_head_dim=facts["head_dim"], max_cache_len=max_cache_len, memory_bytes=1 << 30)
-    h.ctx = types.SimpleNamespace(executors={"dec": executor}, scope=None, plan=types.SimpleNamespace(kv_cache_plan=kv_plan),
-                                  pkg=types.SimpleNamespace(topology={}, defaults={}))
+    from neurobrix.core.flow.base import FlowContext
+    h.ctx = types.SimpleNamespace(
+        executors={"dec": executor}, scope=None, mode="triton" if branch_door.side() == "triton" else "compiled",
+        plan=types.SimpleNamespace(kv_cache_plan=kv_plan, components={"dec": types.SimpleNamespace(dtype="float16")}),
+        pkg=types.SimpleNamespace(topology={}, defaults={}))
+    h.ctx.compute_dtype = FlowContext.compute_dtype.__get__(h.ctx)
     return h
 
 

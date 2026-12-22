@@ -14,12 +14,11 @@ Interface:
 """
 
 import torch
-from typing import Any, Callable, Dict, Optional, TYPE_CHECKING, Union
+from typing import Any, Callable, Dict, Optional, TYPE_CHECKING
 
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
-from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
@@ -51,25 +50,6 @@ def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
         return variable_resolver.get(port)
     except KeyError:
         return None
-
-
-def _resolve_torch_dtype(dt: Union[torch.dtype, str, Any]) -> torch.dtype:
-    """Coerce a dtype coming from Prism into a concrete `torch.dtype`.
-
-    After the 'dtype-as-string above engines' refactor, anything flowing
-    from Prism's component allocations is a plain string like
-    ``"float16"`` or ``"bfloat16"``. Tensor ops that rely on ``.to(dt)``
-    must resolve it first because ``torch.Tensor.to(str)`` treats the
-    argument as a *device name*, not a dtype - so ``t.to("float16")``
-    raises ``RuntimeError: Invalid device string: 'float16'``.
-    """
-    if isinstance(dt, torch.dtype):
-        return dt
-    if isinstance(dt, str):
-        return get_torch_dtype(dt.removeprefix("torch."))
-    # Anything else (numpy dtype, etc.) gets stringified and re-parsed;
-    # unknown carriers raise ValueError from get_torch_dtype naming the value.
-    return get_torch_dtype(str(dt).removeprefix("torch."))
 
 
 # The cascade is torch-free and lives beside the plan's readers (`core/guidance_cascade.py`): Prism reads it on the
@@ -146,13 +126,12 @@ class CFGEngine(CFGSteps):
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
-        encoder_dtype: Union[torch.dtype, str],
     ) -> Dict[str, torch.Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
         branch."""
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale, encoder_dtype
+            comp_name, current_state, timestep, guidance_scale
         )
 
     # =========================================================================
@@ -198,7 +177,6 @@ class CFGEngine(CFGSteps):
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
-        encoder_dtype: Union[torch.dtype, str],
     ) -> Dict[str, torch.Tensor]:
         """Batched CFG: [uncond, cond] in single batch=2 forward pass."""
         encoder_key = self._get_encoder_hidden_states_key()
@@ -256,14 +234,9 @@ class CFGEngine(CFGSteps):
                 neg_mask = neg_mask.to(dtype=pos_mask.dtype)
             batched_mask = torch.cat([neg_mask, pos_mask], dim=0)
 
-        # Cast to encoder dtype. `encoder_dtype` is sourced from Prism's
-        # allocation, which after the dtype-as-string refactor can be either
-        # a torch.dtype or a str like "float16". torch.Tensor.to(str)
-        # interprets strings as *devices*, so we must resolve strings to
-        # torch.dtype first or we hit `Invalid device string: 'float16'`.
-        encoder_dtype = _resolve_torch_dtype(encoder_dtype)
-        if batched_state.dtype != encoder_dtype:
-            batched_state = batched_state.to(encoder_dtype)
+        # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
+        # (`FlowContext.compute_dtype`).
+        batched_state = batched_state.to(self._ctx.compute_dtype(comp_name))
 
         # Batch timestep
         if timestep.dim() == 0:

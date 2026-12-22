@@ -123,8 +123,11 @@ def host_tensors(monkeypatch):
         return np.promote_types(a.dtype, b.dtype)
 
     def cat(tensors, dim=0):      # the library's rule: the first tensor's dtype is the result's
-        arrays = [t.numpy() for t in tensors]
-        return host(np.concatenate([a.astype(arrays[0].dtype) for a in arrays], axis=dim))
+        dtype = tensors[0].nbx_dtype
+        joined = np.concatenate([t.to(dtype).numpy() for t in tensors], axis=dim)
+        if dtype == DType.bfloat16:                # no numpy dtype of its own: its bits travel as uint16
+            return make(joined.view(np.uint16), device="cpu", dtype=dtype)
+        return host(joined)
 
     def add(a, b):                # the library's rule: the wider of the two
         a, b = a.numpy(), b.numpy()

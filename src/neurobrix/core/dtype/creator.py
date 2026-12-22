@@ -24,6 +24,8 @@ from neurobrix.core.dtype.config import is_floating_name
 
 #: What the contract lets `config.creator_dtype` state.
 CREATOR_DTYPES = ("float32", "bfloat16", "float16")
+#: The answer about weights this machine does not hold: neither a weight past the range nor a proof that all fit.
+NOT_CHECKED = "NOT CHECKED"
 _WIDTH = {"float32": 4, "bfloat16": 2, "float16": 2}
 
 
@@ -52,7 +54,8 @@ def served_dtype(creator: str, component: str, *, supports: Callable[[str], bool
                  weights_beyond_float16: Callable[[], Optional[str]]) -> ServedDtype:
     """The dtype `component` computes in on a card. `supports(name)`: the hardware profile's own statement, for every
     device of the plan. `weights_beyond_float16()`: the first weight of THIS component past the float16 range, named
-    with its magnitude, or None; asked only when bfloat16 would be carried in float16."""
+    with its magnitude, None when a scan found every one inside it, or `NOT_CHECKED` when this machine does not hold
+    them; asked only when bfloat16 would be carried in float16."""
     if creator not in CREATOR_DTYPES:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): the creator dtype {creator!r} of {component!r} is not one "
                               f"of {CREATOR_DTYPES}.")
@@ -66,6 +69,10 @@ def served_dtype(creator: str, component: str, *, supports: Callable[[str], bool
     if not supports("float16"):
         return ServedDtype("float32", creator, "no bfloat16 and no float16 on this hardware")
     beyond = weights_beyond_float16()
+    if beyond == NOT_CHECKED:
+        return ServedDtype("float16", creator, "no bfloat16 on this hardware; its weights are not on this machine, so "
+                                               "their float16 range is NOT checked: a weight past it makes a run "
+                                               "compute this component in float32")
     if beyond is not None:
         return ServedDtype("float32", creator, f"no bfloat16 on this hardware, and float16 is refused: {beyond}")
     return ServedDtype("float16", creator, "no bfloat16 on this hardware; every weight fits float16")

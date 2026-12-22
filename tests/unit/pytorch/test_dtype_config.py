@@ -3,11 +3,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 import torch
 
-from neurobrix.pytorch.core.cfg.engine import _resolve_torch_dtype
 from neurobrix.pytorch.core.dtype.config import DTYPE_MAP, get_torch_dtype, parse_dtype
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence
 from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher
@@ -42,24 +40,6 @@ def test_unknown_dtype_raises_value_error_naming_it(bad: str) -> None:
     with pytest.raises(ValueError) as exc_parse:
         parse_dtype(bad)
     assert repr(bad) in str(exc_parse.value)
-
-
-def test_cfg_resolve_torch_dtype_behavior() -> None:
-    """CFGEngine._resolve_torch_dtype resolves valid carriers and raises on unknown ones."""
-    assert _resolve_torch_dtype(torch.bfloat16) is torch.bfloat16
-    assert _resolve_torch_dtype("float16") is torch.float16
-    assert _resolve_torch_dtype("torch.bfloat16") is torch.bfloat16
-    assert _resolve_torch_dtype(np.dtype("float16")) is torch.float16
-
-    with pytest.raises(ValueError, match="flaot16"):
-        _resolve_torch_dtype("torch.flaot16")
-
-    class _WeirdCarrier:
-        def __str__(self) -> str:
-            return "weird_dtype_carrier"
-
-    with pytest.raises(ValueError, match="weird_dtype_carrier"):
-        _resolve_torch_dtype(_WeirdCarrier())
 
 
 def test_sequential_dispatcher_resolve_attr_value_dtype() -> None:

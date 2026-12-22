@@ -52,6 +52,7 @@ def _run(split, values, topo=TOPO):
     from neurobrix.pytorch.core.cfg.engine import CFGEngine
     res = _Resolver(values)
     ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo, cache_path=profiled_cache("transformer")), loop_id="loop",
+                          compute_dtype={"transformer": torch.float32}.__getitem__,
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     seen = []
 
@@ -63,8 +64,7 @@ def _run(split, values, topo=TOPO):
         return {"out": x + w.sum(1, keepdim=True)}
 
     eng = CFGEngine(ctx, execute, lambda comp, out: out["out"], guidance_scale=3.0)
-    out = eng.execute_component_with_cfg("transformer", values["global.latents"], torch.tensor(0.5), 3.0,
-                                         torch.float32)
+    out = eng.execute_component_with_cfg("transformer", values["global.latents"], torch.tensor(0.5), 3.0)
     return out["output_0"], seen, res
 
 

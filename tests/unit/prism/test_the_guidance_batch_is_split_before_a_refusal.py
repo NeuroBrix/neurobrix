@@ -167,6 +167,7 @@ def _cfg_run(split: bool):
                      "image_encoder.image_embeds": image, "global.attention_mask": mask,
                      "global.latents": state})
     ctx = SimpleNamespace(variable_resolver=res, pkg=SimpleNamespace(topology=topo, cache_path=profiled_cache("transformer")), loop_id="loop",
+                          compute_dtype={"transformer": torch.float32}.__getitem__,
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
     passes = []
 
@@ -181,7 +182,7 @@ def _cfg_run(split: bool):
         return {"out": torch.tanh(attn + x) * (1 + t)}
 
     eng = CFGEngine(ctx, execute, lambda comp, out: out["out"], guidance_scale=4.5)
-    out = eng.execute_component_with_cfg("transformer", state, torch.tensor(0.7), 4.5, torch.float32)
+    out = eng.execute_component_with_cfg("transformer", state, torch.tensor(0.7), 4.5)
     after = {k: res.get(k) for k in ("text_encoder.hidden_state", "global.latents",
                                      "image_encoder.image_embeds")}
     return out["output_0"], passes, after, (pos, state, image)
