@@ -35,7 +35,11 @@ amd, intel and apple class) and the 4 active ones (7.0, 8.0, 9.0, apple-m4-pro),
 key dropped and found equal to the stored figure: no other value moved. The value by class, in MiB: nvidia volta and
 turing 6, ampere 40, hopper 50, ada 96, blackwell 126; amd cdna and cdna2 8, rdna4 64, rdna3 96, cdna3 and cdna4 256;
 intel mtl 4, arl_h and arl_s 8, dg2, lnl, ptl_h, ptl_u and wcl 16, bmg 24, xe_lp 36, pvc 408; apple base chips (m1 to
-m6) 8, pro 24, max 48, ultra and apple_silicon 96."""
+m6) 8, pro 24, max 48, ultra and apple_silicon 96.
+2026-12-22 (pin nbxtensor 68fc9c1): the OPEN row of every dimension ladder of a library device file (`up_to: null`) is
+a quarter-octave (`per_octave: 4`) instead of a fixed step for ever (library PR 192). The 45 entries it touched (41
+vendor, 4 active) are re-derived: the profiles of the former pin aa797ad, with those open rows alone rewritten, give
+exactly these figures, and unrewritten the figures stored before."""
 import hashlib
 import json
 import subprocess
