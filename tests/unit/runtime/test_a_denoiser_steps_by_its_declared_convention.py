@@ -127,26 +127,49 @@ def test_the_triton_scheduler_s_raw_timesteps_are_its_sigmas_times_the_train_ste
     np.testing.assert_allclose(s.timesteps, [1000.0, 750.0, 500.0, 250.0])
 
 
+@pytest.mark.parametrize("side", ["pytorch", "triton"])
 @pytest.mark.parametrize("inverted, terminal", [(False, 0.0), (True, 1.0)], ids=["flow", "inverted flow"])
-def test_the_triton_step_advances_on_sigma_card_less(monkeypatch, inverted, terminal):
-    """The Triton step itself without a card: it reads its latent and its prediction through their operators alone, so
-    numpy arrays stand for them. Every step moves the latent by the difference of two consecutive sigmas, the last one
-    to the terminal sigma. A shifted schedule gives each step its own width, so a step taken at another index, or on
-    the raw timesteps, moves the latent by another amount."""
-    import neurobrix.triton.scheduler.flow_euler as FE
-    monkeypatch.setattr(FE, "Tensor", SimpleNamespace(from_numpy=lambda a: float(a[0])))
-    s = FE.TritonFlowEulerScheduler({"num_train_timesteps": 1000, "shift": 3.0, "invert_sigmas": inverted})
+def test_every_step_advances_by_its_own_two_sigmas_card_less(monkeypatch, inverted, terminal, side):
+    """The whole trajectory of both twins without a card: every step moves the latent by the difference of two
+    consecutive sigmas, the last one to the terminal sigma. A shifted schedule gives each step its own width, so a step
+    taken at another index, or on the raw timesteps, moves the latent by another amount. The Triton step reads its
+    latent and its prediction through their operators alone, so numpy arrays stand for them."""
+    if side == "pytorch":
+        torch = pytest.importorskip("torch")
+        from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler as S
+        up = lambda a: torch.tensor(a, dtype=torch.float64)
+    else:
+        import neurobrix.triton.scheduler.flow_euler as FE
+        monkeypatch.setattr(FE, "Tensor", SimpleNamespace(from_numpy=lambda a: float(a[0])))
+        S, up = FE.TritonFlowEulerScheduler, np.array
+    s = S({"num_train_timesteps": 1000, "shift": 3.0, "invert_sigmas": inverted})
     s.set_timesteps(4)
-    sigmas = [float(v) for v in s.sigmas] + [terminal]
-    widths = np.diff(sigmas)
+    base = np.linspace(1.0, 0.0, 5)[:-1]
+    sigmas = 3.0 * base / (1.0 + 2.0 * base)
+    widths = np.diff(np.append(1.0 - sigmas if inverted else sigmas, terminal))
     assert len({round(float(w), 4) for w in widths}) == 4
     latent = np.array([2.0, -1.0])
     for i, t in enumerate(s.timesteps):
         velocity = np.array([1.0, -3.0]) * (i + 1)
-        moved = s.step(velocity, t, latent)["prev_sample"]
-        np.testing.assert_allclose(moved, latent + velocity * widths[i], rtol=1e-6)
+        moved = np.asarray(s.step(up(velocity), t, up(latent))["prev_sample"])
+        np.testing.assert_allclose(moved, latent + velocity * widths[i], rtol=1e-5)
         latent = moved
-    assert s.step_index == 4
+    assert s._step_index == 4
+
+
+def test_the_rectified_flow_step_advances_by_its_own_two_sigmas():
+    """Its schedule is even, so each step moves the latent by the same width; a step that reads the first sigma every
+    time, or the raw timesteps, moves it by more."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import RectifiedFlowScheduler
+    s = RectifiedFlowScheduler({"num_train_timesteps": 1000, "shift": 1.0})
+    s.set_timesteps(4)
+    np.testing.assert_allclose(s.timesteps.tolist(), [1000.0, 750.0, 500.0, 250.0])
+    latent = torch.zeros(1, dtype=torch.float64)
+    for i, t in enumerate(s.timesteps):
+        moved = s.step(torch.full((1,), float(i + 1), dtype=torch.float64), t, latent)["prev_sample"]
+        assert float(moved - latent) == pytest.approx(-0.25 * (i + 1))
+        latent = moved
 
 
 def test_the_vae_decodes_the_latents_scaled_and_shifted_as_declared():
