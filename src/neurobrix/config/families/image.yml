@@ -36,7 +36,6 @@ autoregressive:
     codebook_size: 16384       # Number of visual tokens
 
   # Inherits LLM architecture constants for RoPE, attention, etc.
-  # See config/families/llm.yml for rope.base, attention.head_dim, etc.
 
 # =============================================================================
 # SHARED DEFAULTS (apply to both diffusion and autoregressive)

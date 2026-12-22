@@ -15,21 +15,6 @@ defaults:
   top_k: 50                  # Top-k sampling
   repetition_penalty: 1.0    # Penalty for token repetition
 
-# Architecture constants - ZERO HARDCODE
-# These are universal defaults; model-specific values come from component config
-architecture:
-  # Rotary Position Embedding (RoPE) defaults
-  rope:
-    base: 10000.0            # Standard RoPE base (Llama, DeepSeek, Janus, etc.)
-    scaling_type: null       # null | "linear" | "dynamic" | "yarn"
-    scaling_factor: 1.0      # Scaling factor for extended context
-
-  # Attention defaults
-  attention:
-    type: "sdpa"             # sdpa | flash_attention
-    head_dim: 128            # Common head dimension
-    num_kv_heads: null       # null = same as num_heads (MHA), else GQA/MQA
-
 # KV Cache runtime configuration
 kv_cache:
   enabled: true              # Enable KV caching during inference

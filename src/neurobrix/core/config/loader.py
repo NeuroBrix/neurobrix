@@ -330,69 +330,6 @@ def list_vendors() -> Dict[str, list]:
     return result
 
 
-def get_rope_base(family: str = "llm", model_config: Optional[Dict] = None) -> float:
-    """
-    Get RoPE base value.
-
-    Priority:
-    1. Model-specific config (runtime/defaults.json or component config)
-    2. Family config (config/families/llm.yml)
-    3. Universal default (10000.0)
-
-    Args:
-        family: Family name for default lookup
-        model_config: Optional model-specific config dict
-
-    Returns:
-        RoPE base value (e.g., 10000.0)
-    """
-    # 1. Check model-specific config
-    if model_config:
-        rope_theta = model_config.get("rope_theta")
-        if rope_theta is not None:
-            return float(rope_theta)
-
-    # 2. Check family config
-    try:
-        family_cfg = get_family_config(family)
-        arch = family_cfg.get("architecture", {})
-        rope = arch.get("rope", {})
-        base = rope.get("base")
-        if base is not None:
-            return float(base)
-    except FileNotFoundError:
-        pass
-
-    # 3. Universal default
-    return 10000.0
-
-
-def get_default(family: str, key: str) -> Any:
-    """
-    Get a default value from family config.
-
-    Args:
-        family: Family name (image, llm, etc.)
-        key: Config key (e.g., "temperature", "num_inference_steps")
-
-    Returns:
-        Default value, or None if not found
-    """
-    try:
-        family_cfg = get_family_config(family)
-
-        defaults = family_cfg.get("defaults", {})
-        return defaults.get(key)
-
-    except FileNotFoundError:
-        return None
-
-
-# ============================================================================
-# Family Config Helpers (consolidated from core/runtime/family_config.py)
-# ============================================================================
-
-
 def get_output_processing(family: str) -> Dict[str, Any]:
     """
     Get output processing config for a family.

@@ -16,16 +16,6 @@ defaults:
   top_k: 50
   repetition_penalty: 1.0
 
-architecture:
-  rope:
-    base: 10000.0
-    scaling_type: null
-    scaling_factor: 1.0
-  attention:
-    type: "sdpa"
-    head_dim: 128
-    num_kv_heads: null
-
 kv_cache:
   enabled: true
   strategy: "dynamic"

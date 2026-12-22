@@ -35,9 +35,6 @@ from neurobrix.core.config.loader import (
     get_precision_support,
     list_vendors,
     list_available_vendor_configs,
-    # Helpers
-    get_rope_base,
-    get_default,
 )
 
 __all__ = [
@@ -62,7 +59,4 @@ __all__ = [
     "get_precision_support",
     "list_vendors",
     "list_available_vendor_configs",
-    # Helpers
-    "get_rope_base",
-    "get_default",
 ]
