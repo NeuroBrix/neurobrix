@@ -66,10 +66,12 @@ def _ctx(tmp_path, rank, executors, dtype):
     front_end(tmp_path)
     topology = {"flow": {"type": "vlm", "vlm": {
         "vision_component": "vision", "lm_component": "lm", "image_token_id": 9, "spatial_merge_size": 2}}}
+    resolved = {"global.prompt": PROMPT}
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 4},
                                   cache_path=str(tmp_path)),
-        variable_resolver=types.SimpleNamespace(resolved={"global.prompt": PROMPT}),
+        variable_resolver=types.SimpleNamespace(
+            resolved=resolved, get=lambda key, default=None: resolved.get(key, default)),
         modules={"tokenizer": _Tokenizer()}, executors=executors, persistent_mode=False, primary_device="cpu",
         compute_dtype={"lm": dtype}.__getitem__)
 

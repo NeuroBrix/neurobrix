@@ -700,6 +700,7 @@ def test_triton_stream_linear_chunks_rank3_uses_explicit_last_dim_index_and_prod
     np.testing.assert_allclose(out_single.numpy(), expected)
 
 def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_logits(monkeypatch):
+    from tests.unit.tokenizer_facts import runner as tokenizer_runner
     import numpy as np
     from neurobrix.triton.flow import audio_llm as triton_audio_llm
     from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
@@ -793,7 +794,6 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
     }
     defaults = {
         "max_tokens": 2,
-        "eos_token_id": 2,
         "stt_prefix_ids": [1],
         "stt_suffix_ids": [],
         "temperature": 0.0,
@@ -815,6 +815,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         executors={"lm": executor},
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: dict(resolved)),
         pkg=SimpleNamespace(topology=topology, defaults=defaults),
+        modules={"tokenizer": tokenizer_runner(eos_token="</s>", eos_token_id=2)},
         persistent_mode=True,
         plan=None,
         primary_device="cpu",
@@ -872,6 +873,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         executors={"lm": resident_executor},
         variable_resolver=SimpleNamespace(resolved=resolved2, get=resolved2.get, resolve_all=lambda: dict(resolved2)),
         pkg=SimpleNamespace(topology=topology, defaults=dict(defaults)),
+        modules={"tokenizer": tokenizer_runner(eos_token="</s>", eos_token_id=2)},
         persistent_mode=True,
         plan=None,
         primary_device="cpu",

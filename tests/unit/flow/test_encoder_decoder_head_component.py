@@ -267,6 +267,7 @@ def test_tied_and_self_logits_sources_preserved(monkeypatch):
     torch = pytest.importorskip("torch")
     import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
     import neurobrix.triton.flow.encoder_decoder as triton_flow
+    from neurobrix.triton.dtype import out_of_graph_store_half
     import nbxtensor
 
     ctx = _make_ctx({"component": "model.decoder", "execution": "autoregressive"})
@@ -282,7 +283,7 @@ def test_tied_and_self_logits_sources_preserved(monkeypatch):
     mm_calls = []
     monkeypatch.setattr(
         nbxtensor, "mm",
-        lambda a, b: (mm_calls.append("mm"), _HostNBXTensor(np.matmul(a.numpy(), b.numpy())))[1],
+        lambda a, b, *, contract_half: (mm_calls.append(contract_half), _HostNBXTensor(np.matmul(a.numpy(), b.numpy())))[1],
     )
     h_nbx = _HostNBXTensor(np.array([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32))
     e_nbx = _HostNBXTensor(np.array([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]], dtype=np.float32))
@@ -292,5 +293,5 @@ def test_tied_and_self_logits_sources_preserved(monkeypatch):
     for src in ("tied", "embed_weight_tied"):
         out_t = triton_flow._compute_logits(ctx, h_nbx, e_nbx, src)
         assert np.allclose(out_t.numpy(), np.array([[[3.0, 8.0, 7.0]]]))
-    assert mm_calls == ["mm", "mm"]
+    assert mm_calls == [out_of_graph_store_half()] * 2, "the tied head stores at the width of a value no graph op writes"
     assert np.allclose(triton_flow._compute_logits(ctx, h_nbx, e_nbx, "self").numpy(), np.array([[[3.0, 4.0]]]))

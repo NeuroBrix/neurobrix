@@ -297,10 +297,11 @@ def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(m
     import nbxtensor as nbx
     from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
 
-    seen_devices = []
+    seen_devices, seen_widths = [], []
 
     def _fake_zeros(shape, dtype=None, device=None):
         seen_devices.append(device)
+        seen_widths.append(shape[-1])
         return SimpleNamespace(shape=shape, dtype=dtype, device=device)
 
     monkeypatch.setattr(nbx, "zeros", _fake_zeros)
@@ -327,7 +328,11 @@ def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(m
         def tier_length(self):
             return self.length
 
-    primary = SimpleNamespace(k_pools=[SimpleNamespace(device="mps:0"), SimpleNamespace(device="hip:1")])
+    def pool(width, device):
+        return SimpleNamespace(shape=(1, 4, 8, width), device=device)
+
+    # each layer's own key and value widths, neither the cache's: the pools are cut to the primary's
+    primary = SimpleNamespace(k_pools=[pool(64, "mps:0"), pool(32, "hip:1")], v_pools=[pool(48, "mps:0"), pool(16, "hip:1")])
     priv = _PrivateCacheStub()
     handler = object.__new__(TritonAutoregressiveHandler)
     handler._private_kv = priv
@@ -335,6 +340,7 @@ def test_triton_place_private_cache_uses_primary_device_and_leaves_cache_empty(m
 
     handler._place_private_cache_for_restore(priv, SimpleNamespace(device="cuda:0"))
     assert seen_devices == ["mps:0", "mps:0", "hip:1", "hip:1"]
+    assert seen_widths == [64, 48, 32, 16]
     assert all(p is not None for p in priv.k_pools)
     assert priv.cleared is True
     assert priv.tier_length() == 0
