@@ -8,6 +8,19 @@ BRANCHES = ["pytorch", "triton"]
 MODES = {"pytorch": "compiled", "triton": "triton"}
 
 
+ROUNDED = {"bfloat16": 2.0 ** -7, "float16": 2.0 ** -10}     # one unit of the last place
+
+
+def assert_the_library_s_draw(got, want, dtype="float32", scale=1.0):
+    """`got`, the Triton branch's draw held in `dtype`, is torch's `want` times `scale`. torch's CPU logarithm and cosine
+    are its vector library's, which differs by processor: 16 fp32 epsilons apart at most on Apple silicon (2026-12-22),
+    counted against the draw's own scale (a value near 0 has no such ULP). A rounded dtype may then fall one unit off,
+    seldom."""
+    near = 32 * np.finfo(np.float32).eps * abs(scale)
+    np.testing.assert_allclose(got, want, rtol=ROUNDED.get(dtype, 0.0), atol=near)
+    assert dtype not in ROUNDED or (got == want).mean() > 0.9
+
+
 class Stream:
     """One branch's armed stream."""
 

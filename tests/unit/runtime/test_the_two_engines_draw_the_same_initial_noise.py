@@ -1,6 +1,6 @@
 """Every draw of a seeded run is the creator's: torch's CPU generator for the seed, continued in order, in the dtype the
 creator draws it in. The PyTorch branch's stream is that generator (`neurobrix.pytorch.run_stream`), the Triton
-branch's the library's torch-free reproduction of it (`nbxtensor.random`), within 4 ulp.
+branch's the library's torch-free reproduction of it (`nbxtensor.random`), as near as `assert_the_library_s_draw` says.
 
 The initial noise is a variable its container allocates (`runtime/variables.json`), whose rule carries its dtype in
 exactly one of two places: `dtype`, or `dtype_source`, the pointer of the fact that holds it (a denoising loop's noise
@@ -19,7 +19,8 @@ import pytest
 import torch
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from tests.unit.run_draws import BRANCHES, Stream, armed_executor, resolver, unarmed  # noqa: F401
+from tests.unit.run_draws import (BRANCHES, Stream, armed_executor, assert_the_library_s_draw,  # noqa: F401
+                                  resolver, unarmed)
 from tests.unit.host_tensor import HostTensor
 
 SHAPE = (1, 4, 3, 5)
@@ -57,11 +58,8 @@ def _is_vendors(branch, tensor, want):
     assert str(tensor.dtype).replace("torch.", "") == str(want.dtype).replace("torch.", "")
     if branch == "pytorch":
         assert torch.equal(tensor, want)
-    elif want.dtype == torch.float32:
-        np.testing.assert_array_max_ulp(_numbers(tensor), want.numpy(), maxulp=4)
-    else:                                                    # 4 ulp of the float32 normal under a coarser rounding
-        near = np.isclose(_numbers(tensor), want.float().numpy(), rtol=2.0 ** -7, atol=1e-6)
-        assert near.all() and (_numbers(tensor) == want.float().numpy()).mean() > 0.9
+    else:
+        assert_the_library_s_draw(_numbers(tensor), want.float().numpy(), str(want.dtype).replace("torch.", ""))
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
