@@ -469,3 +469,26 @@ def test_a_second_compile_serves_the_first_contract_of_its_own_compute_dtype(mon
     contract = lambda dtype: ex.precision_contract(dtype, at_compile=True)[0]
     assert [contract(d) for d in ("float16", "bfloat16", "float16", "bfloat16")] == [False, True, False, True]
     assert asked == ["float16", "bfloat16"]
+
+
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
+@pytest.mark.parametrize("path", ["compiled", "sequential"])
+def test_the_triton_engines_ask_the_contract_of_the_dtype_the_component_computes_in(monkeypatch, path, dtype):
+    from types import SimpleNamespace
+
+    from neurobrix.triton import sequence
+    from neurobrix.triton.core.runtime import graph_executor_triton as GT
+
+    class Asked(Exception):
+        pass
+
+    def contract(compute_dtype, **_):
+        raise Asked(compute_dtype)
+    monkeypatch.setattr(GT, "_nbx_device", SimpleNamespace(select=lambda i: None, select_for_launch=lambda i: None))
+    monkeypatch.setattr(sequence, "TritonSequence", lambda *a, **k: SimpleNamespace())
+    ex = SimpleNamespace(dtype=dtype, precision_contract=contract, _dag={}, _persistent_tensor_ids=set(),
+                         _resolve_config_constants=dict, _triton_stores_fp64=lambda: True,
+                         _deferred_drain_cliff_bytes=None)
+    with pytest.raises(Asked) as asked:
+        GT._ensure_triton_compiled(ex, 0) if path == "compiled" else GT._run_triton_sequential(ex, {}, 0)
+    assert asked.value.args == (dtype,)
