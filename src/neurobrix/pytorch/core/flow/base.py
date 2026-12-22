@@ -1,6 +1,5 @@
 """The PyTorch branch's component flow handler: the common `ComponentFlowHandler` (core/flow/base.py) with the
-compiled handlers' reading of a component's primary output, a `torch.Tensor`. The Triton handlers that read outputs
-(audio_llm, vlm, rnnt, encoder_decoder, tts_llm) define their own, on NBXTensor."""
+compiled handlers' reading of a component's primary output, a `torch.Tensor`."""
 from __future__ import annotations
 
 from typing import Optional

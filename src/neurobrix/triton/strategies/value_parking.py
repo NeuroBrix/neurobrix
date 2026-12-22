@@ -2,7 +2,7 @@
 `Partition.swapped` (`LayerStreamingStrategy._run_pieces`, Prism's `LayerPartitioner._greedy_swapped`).
 
 The Triton branch's twin of `pytorch/strategies/value_parking.py`, Torch-free (RED_LINES.md lines 16-19): an
-NBXTensor moves with `to_cpu(pinned=True)` / `to_cuda(index)` (the pinned host buffer is what an upload reads
+NBXTensor moves with `to_host(pinned=True)` / `to_device(device)` (the pinned host buffer is what an upload reads
 fastest); anything that is not a tensor (a dict of inputs, a scalar) passes through unchanged; a tensor of another
 class is refused by name. A device name is read by nbxtensor's `accelerator_index`."""
 from __future__ import annotations

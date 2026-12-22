@@ -162,7 +162,6 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     if ids and isinstance(ids[0], list):
         ids = ids[0]
 
-    # The engine's container, on the primary device: torch's, this branch's one
     def _place(arr):
         return to_engine_container(np.ascontiguousarray(arr), ctx.mode).to(device)
     ids_arr = np.asarray([ids], dtype=np.int64)
@@ -205,31 +204,21 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
     def _wave_shape(val):
         return tuple(getattr(val, "shape", ()) or ())
 
-    def _to_torch_wave(val):
-        # The engine's own waveform stays what it is: a torch tensor on the
-        # ATen branch, an NBXTensor on the Triton branch (the output boundary
-        # reads either - R33: no NBX→torch round trip here any more).
-        if is_torch_tensor(val) or hasattr(val, "nbx_dtype"):
-            return val
-        return None
-
     waveform = None
     resolved = ctx.variable_resolver.resolved
     for key in ["codec.decoder.output_0", "decoder.output_0", "global.output_audio"]:
         val = resolved.get(key)
         sh = _wave_shape(val)
         if len(sh) >= 2 and sh[-1] > 1000:
-            waveform = _to_torch_wave(val)
-            if waveform is not None:
-                break
+            waveform = val
+            break
 
     if waveform is None:
         for val in resolved.values():
             sh = _wave_shape(val)
             if len(sh) == 3 and sh[1] == 1 and sh[2] > 1000:
-                waveform = _to_torch_wave(val)
-                if waveform is not None:
-                    break
+                waveform = val
+                break
 
     if waveform is not None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
