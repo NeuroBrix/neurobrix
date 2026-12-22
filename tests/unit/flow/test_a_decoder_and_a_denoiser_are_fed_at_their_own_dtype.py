@@ -187,12 +187,14 @@ def _rows_asked_at(side, flow, module, monkeypatch, run):
     def gathered(*_a, dtype=None, **_k):
         asked.append(dtype if dtype is not None else _a[-1])
         raise Reached
+    table = side.tensor(np.zeros((16, H), F32))
     if side.name == "pytorch":
         monkeypatch.setattr(module, "gather_rows", gathered)
+        monkeypatch.setattr(side.torch.nn.functional, "embedding", lambda ids, table: SimpleNamespace(to=gathered))
     else:
         flow._embed_ids = gathered
     flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
-    flow._get_embed_weight = lambda name: side.tensor(np.zeros((16, H), F32))
+    flow._get_embed_weight = lambda name: table
     with pytest.raises(Reached):
         run()
     return _named(asked[0])

@@ -28,6 +28,7 @@ from neurobrix.nbx.plan_inputs import (
     fetch_hub_plan_inputs,
     materialize_plan_inputs,
 )
+from tests.unit.nbx._payload_plans import assert_the_same_plan
 
 
 def _write_synthetic_llm_nbx(
@@ -483,7 +484,7 @@ def test_plan_inputs_matches_full_container_in_both_twins(tmp_path, monkeypatch)
         p_mat = PrismSolver().solve_smart(mat_container, hw, ic_mat, mode=mode, replan=False)
         a_mat = stamp_plan(p_mat, hw)
 
-        assert plan_record(p_full) == plan_record(p_mat)
+        assert_the_same_plan(plan_record(p_full), plan_record(p_mat))
         assert a_full == a_mat
 
 
@@ -591,9 +592,11 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
                 return ("refused", str(exc), exc.strategy)
 
         o_full = outcome(full_container, full_dir)
-        assert o_full == outcome(mat_container, mat_dir)
+        o_mat = outcome(mat_container, mat_dir)
         if mode == "compiled":
-            assert isinstance(o_full, dict), o_full
+            assert_the_same_plan(o_full, o_mat)
+        else:
+            assert o_full == o_mat
 
 
 def test_m1_run_missing_local_shards_keeps_main_behavior_while_predownload_plan_uses_index(tmp_path):
