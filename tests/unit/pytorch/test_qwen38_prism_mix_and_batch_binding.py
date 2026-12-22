@@ -32,7 +32,7 @@ _CHAIN_BUDGET = 2_000_000
 def _make_batch_chain_graph(n: int = 7, attention_at: int = 2, wide: int = 4096, narrow: int = 64):
     """A chain of `n` ops, an attention among them, whose symbol `S` binds from dimension 0 of the graph's input:
     tensors 1..3 are wide, so the stretch around them is over `_CHAIN_BUDGET` whole and fits in slices of one."""
-    ids = [f"t{i}" for i in range(n + 1)]
+    ids = ["input::x", *(f"t{i}" for i in range(1, n + 1))]
 
     def tensor(width):
         return {"shape": [16, 64, width], "dtype": "float16",
