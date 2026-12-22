@@ -33,7 +33,8 @@ def observe(census, op_uid: str, result: Any) -> None:
         return
     if getattr(x, "is_cpu", False) or str(getattr(x, "device", "")).startswith("cpu"):
         import numpy as np
-        arr = np.abs(x.numpy().astype(np.float32, copy=False))
+        # numpy holds no bfloat16: the library widens the value, numpy reads the float32
+        arr = np.abs(x.to(DType.float32).numpy())
         if arr.size == 0:
             return
         m = float(np.max(arr))
