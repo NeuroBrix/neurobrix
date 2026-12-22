@@ -69,6 +69,16 @@ class InputSynthesizer:
         self._modules = modules
         self._executors = executors
 
+    def _plan_dtype(self, comp_name: str) -> Any:
+        """The dtype the plan runs `comp_name` in when no input tensor gives one (the DtypeEngine's decision, by
+        name), never a model value read from the topology; a component the plan does not allocate is refused."""
+        comp_alloc = getattr(self._plan, 'components', {}).get(comp_name)
+        if comp_alloc is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: cannot synthesize the inputs of '{comp_name}' with no tensor to take a dtype "
+                f"from: the plan allocates no such component, so no dtype is decided for it.")
+        return comp_alloc.dtype
+
     def synthesize_missing_inputs(
         self,
         comp_name: str,
@@ -155,16 +165,7 @@ class InputSynthesizer:
                 device_index = 0
             device = f"{device_prefix}:{device_index}"
 
-        # No tensor given: the dtype the plan runs this component in (the DtypeEngine's decision, by name), never
-        # a model value read from the topology
-        dominant_dtype = None
-        if dtype is None:
-            comp_alloc = getattr(self._plan, 'components', {}).get(comp_name)
-            if comp_alloc is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: cannot synthesize the inputs of '{comp_name}' with no tensor to take a dtype "
-                    f"from: the plan allocates no such component, so no dtype is decided for it.")
-            dominant_dtype = comp_alloc.dtype
+        dominant_dtype = None if dtype is not None else self._plan_dtype(comp_name)
 
         # The two constructions of the rule table below: the Triton branch's in its own module
         # (`neurobrix.triton.core.runtime.resolution.input_synthesizer`), the PyTorch branch's in

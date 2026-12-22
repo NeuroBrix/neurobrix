@@ -57,3 +57,24 @@ def test_every_stop_id_is_drawable_and_stops_on_the_triton_twin():
     sampling = {"repetition_penalty": 1.0, "repetition_window": 4}
     tok = E._draw_slow_token(logits, 10, 14, (3, 4), 0.0, 1.0, sampling, [], np.random.default_rng(0))
     assert tok == 4
+
+
+@pytest.mark.parametrize("token, ends", [(3, True), (4, True), (5, False), (10, False)])
+def test_the_turn_ends_on_each_declared_stop_id(token, ends):
+    assert AU.ends_turn(token, (3, 4)) is ends
+
+
+@pytest.mark.parametrize("path", ["pytorch/core/flow/dual_ar.py", "triton/flow/dual_ar.py"])
+def test_both_decodes_stop_through_the_one_predicate(path):
+    text = (SRC / path).read_text(encoding="utf-8")
+    assert "ends_turn(slow_token, stop_ids)" in text and "in stop_ids" not in text, path
+
+
+def test_every_stop_id_is_drawable_on_the_pytorch_twin():
+    torch = pytest.importorskip("torch", reason="the PyTorch branch's flow module imports torch")
+    from neurobrix.pytorch.core.flow.dual_ar import DualAREngine as E
+    logits = torch.full((1, 20), -5.0)
+    logits[0, 4] = 10.0       # the SECOND stop id, outside the semantic range: every listed id is drawable
+    sampling = {"repetition_penalty": 1.0, "repetition_window": 4}
+    tok = E._draw_slow_token(logits, 10, 14, (3, 4), 0.0, 1.0, sampling, [], np.random.default_rng(0))
+    assert tok == 4

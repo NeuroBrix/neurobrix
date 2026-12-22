@@ -198,14 +198,9 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     dev_idx = latent.device.index
     b, _c, latent_t, lh, lw = latent.shape
 
-    # Pixel frames folded per latent frame; profile-driven, with the flag's
-    # mask_channels as fallback (the fold width IS the temporal ratio).
+    # Pixel frames folded per latent frame: the VAE profile's declared temporal compression (the fold width IS
+    # the temporal ratio), refused by name when undeclared or not positive.
     ratio = vae_temporal_ratio(ctx, cond_comp)
-    if not ratio:
-        raise ValueError(
-            "state_video_mask conditioning needs the vae temporal compression "
-            "ratio (vae profile temporal_compression_ratio / "
-            "vae_scale_factor[0], or the flag's mask_channels)")
 
     cond_indices = list(spec["cond_frame_indices"])
     mask_np = _state_video_mask_np(b, num_frames, ratio, lh, lw, cond_indices)

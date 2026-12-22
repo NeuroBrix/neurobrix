@@ -183,6 +183,12 @@ def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str,
     return semantic_begin_id, modality_id, tuple(int(x) for x in stops)
 
 
+def ends_turn(token: int, stop_ids: Tuple[int, ...]) -> bool:
+    """Whether the dual-AR slow model's `token` ends its turn: any of the declared `stop_token_ids` (contract 2.7.3,
+    `dual_ar_ids`), each one, never only the first. One predicate for both branches."""
+    return int(token) in stop_ids
+
+
 def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults, where: str = "dual_ar runtime/defaults.json"
                      ) -> Dict[str, Any]:
     """What the dual-AR decode samples with, one reader for both branches: `temperature`, `top_p` and

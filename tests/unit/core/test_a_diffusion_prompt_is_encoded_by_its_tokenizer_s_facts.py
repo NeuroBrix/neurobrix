@@ -266,11 +266,21 @@ def test_the_mask_is_handed_on_only_when_the_model_passes_it(processor):
 
 
 def test_the_chat_template_formats_the_prompt_with_its_declared_kwargs(processor):
-    tp, tok = processor(diffusion_config(use_chat_template=True, chat_template_kwargs={"enable_thinking": True}))
+    """The creator's call arguments are the container's: Z-Image passes add_generation_prompt and enable_thinking
+    (Tongyi-MAI/Z-Image@26f23eda src/zimage/pipeline.py:112-116), the registry writes both, the engine adds none."""
+    declared = {"add_generation_prompt": True, "enable_thinking": True}
+    tp, tok = processor(diffusion_config(use_chat_template=True, chat_template_kwargs=declared))
     tp.tokenize_for_diffusion("a cat", "cpu")
     tp.tokenize_negative("cpu", negative_prompt="")
     assert tok.calls[0][0] == "<user>a cat</user>" and tok.calls[1][0] == "<user></user>"
-    assert tok.chat == [{"tokenize": False, "add_generation_prompt": True, "enable_thinking": True}] * 2
+    assert tok.chat == [{**declared, "tokenize": False}] * 2
+
+
+@pytest.mark.parametrize("declared", [None, {"enable_thinking": True}])
+def test_the_engine_adds_no_template_argument_of_its_own(processor, declared):
+    tp, tok = processor(diffusion_config(use_chat_template=True, chat_template_kwargs=declared))
+    tp.tokenize_for_diffusion("a cat", "cpu")
+    assert tok.chat == [{**(declared or {}), "tokenize": False}]
 
 
 def test_kwargs_without_use_chat_template_format_nothing(processor):

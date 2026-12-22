@@ -143,3 +143,16 @@ def test_a_model_carries_its_own_judging_size_and_frame_count(cache):
     cache(_manifest({"height": 480, "source": SRC}))
     with pytest.raises(ValueError, match="height 480 and width None"):
         T.derived_request(MODEL, "video")
+
+
+def test_a_container_built_before_the_contract_is_refused_before_its_validation_is_read(cache, tmp_path):
+    """No validation block is no key declared (amendment 16) only on a container written at the contract's symbolic
+    fixed point: one built before it is refused by name when a tool opens it, as at load, so its missing block is
+    never read as a container that declares nothing."""
+    cache(_manifest())
+    topo = tmp_path / "cache" / MODEL / "topology.json"
+    topo.write_text(json.dumps({"components": {"transformer": {"shapes": {}}}}))
+    with pytest.raises(RuntimeError, match=r"SYMBOLIC FIXED POINT.*\['transformer'\]"):
+        T.container_manifest(MODEL)
+    with pytest.raises(RuntimeError, match="SYMBOLIC FIXED POINT"):
+        T.derived_request(MODEL, "video")

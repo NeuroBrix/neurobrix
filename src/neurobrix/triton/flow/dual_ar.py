@@ -7,8 +7,8 @@ then embeds tokens for codec decoder -> waveform.
 No torch imports in hot path.
 """
 
-from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, request_voice_from_resolved, dual_ar_sampling,
-                                              creator_penalty_window)
+from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
+                                              dual_ar_sampling, creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
@@ -226,7 +226,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                                                    sampling, slow_history, sampler_rng)
                 if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                     _log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-                if slow_token in stop_ids:
+                if ends_turn(slow_token, stop_ids):
                     break
                 slow_history.append(slow_token)
 

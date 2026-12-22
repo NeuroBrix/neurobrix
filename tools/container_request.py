@@ -78,12 +78,18 @@ SOURCE = "source"
 
 
 def container_manifest(model: str) -> dict:
-    """The container's manifest.json, through the one door the run reads (`core.paths.cache_dir()`)."""
+    """The container's manifest.json, through the one door the run reads (`core.paths.cache_dir()`), opened as the
+    run opens it: a container whose graphs were not written at the symbolic fixed point (one built before the
+    contract) is refused by name here as at load (`nbx.fixed_point.refuse_unstamped`), so its missing contract
+    blocks are never read as values it declares none of."""
     from neurobrix.core.paths import cache_dir
+    from neurobrix.nbx.fixed_point import refuse_unstamped
     path = cache_dir() / model / "manifest.json"
     if not path.exists():
         raise FileNotFoundError(f"{model}: no container at {path.parent} - a request is derived from the "
                                 f"container the run will read")
+    topology = path.parent / "topology.json"
+    refuse_unstamped(path.parent, json.loads(topology.read_text()) if topology.exists() else {})
     return json.loads(path.read_text())
 
 

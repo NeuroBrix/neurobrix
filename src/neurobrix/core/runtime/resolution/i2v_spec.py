@@ -51,9 +51,13 @@ def vae_temporal_ratio(ctx: Any, component: str) -> int:
     """Pixel frames per latent frame of the VAE `component` (contract 2.2 `config.temporal_compression_ratio`, the
     video VAEs), refused by name when undeclared: the fallback to the vendor's `vae_scale_factor[0]` and the top-level
     reading are gone with the container layouts that needed them."""
-    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     config, where = _profile_config(ctx, component)
-    return int(read_fact(config, "temporal_compression_ratio", where=where, kind=int))
+    ratio = int(read_fact(config, "temporal_compression_ratio", where=where, kind=int))
+    if ratio <= 0:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'temporal_compression_ratio' = {ratio}; the "
+                              f"contract requires a positive count of pixel frames per latent frame.")
+    return ratio
 
 
 def vae_latent_stats(ctx: Any, component: str) -> tuple:

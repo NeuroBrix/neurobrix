@@ -148,10 +148,9 @@ class TextProcessor:
         if not hasattr(self._tokenizer, "apply_chat_template") or (has_template is not None and not has_template()):
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {facts.where} declares 'use_chat_template' true and "
                                   f"the tokenizer has no chat_template to format the prompt with.")
-        ct_kwargs = {"tokenize": False, "add_generation_prompt": True}
-        if facts.chat_template_kwargs is not None:
-            ct_kwargs.update(facts.chat_template_kwargs)
-        ct_kwargs["tokenize"] = False
+        # The creator's call arguments are the container's (`chat_template_kwargs`, add_generation_prompt among
+        # them): the engine adds none, it only asks for the formatted text it then encodes.
+        ct_kwargs = {**(facts.chat_template_kwargs or {}), "tokenize": False}
         return self._tokenizer.apply_chat_template([{"role": "user", "content": text}], **ct_kwargs)
 
     def _encode_for_diffusion(self, text: str, facts: DiffusionPromptFacts, device: str
