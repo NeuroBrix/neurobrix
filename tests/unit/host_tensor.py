@@ -41,7 +41,8 @@ class HostTensor:
     def to(self, target):
         if _name(target) not in _TORCH:                                          # a device
             return HostTensor(self.array, self.dtype, target)
-        return HostTensor(self.array, _name(target), self.device)
+        # the same dtype is the same tensor, as in the library
+        return self if _name(target) == self.dtype else HostTensor(self.array, _name(target), self.device)
 
     def float(self):
         return self.to("float32")
@@ -53,9 +54,12 @@ class HostTensor:
         return self.array.item()
 
     def clone(self):
+        return self._like(self.array.copy())
+
+    def detach(self):
         return self._like(self.array)
 
-    contiguous = detach = clone
+    contiguous = detach
 
     def reshape(self, *shape):
         return self._like(self.array.reshape(*shape))

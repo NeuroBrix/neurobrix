@@ -81,7 +81,10 @@ def _compare(cfg, steps, tol=2e-4, ready=None, **length):
             assert torch.allclose(ours.scale_model_input(a), theirs.scale_model_input(b, t), rtol=1e-4, atol=1e-4)
         assert np.array_equal(ours.scale_model_input(a).numpy(), twin.scale_model_input(HostTensor(a.numpy())).numpy())
         out = _prediction(i, SHAPE)
-        a, c = ours.step(out, a), twin.step(HostTensor(out.numpy()), c)
+        mine, its = out.clone(), HostTensor(out.numpy().copy())
+        a, c = ours.step(mine, a), twin.step(its, c)
+        mine.fill_(float("nan"))                                        # the denoiser's next run writes over its output
+        its.array[...] = np.nan
         b, old = _creator_step(theirs, cfg, i, t, out, b, old, noise)
         scale = max(1.0, float(b.abs().max()))
         assert float((a - b).abs().max()) <= tol * scale, (i, float((a - b).abs().max()), scale)
