@@ -36,11 +36,9 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     """
 
     def _setup_dual_ar(self, stages: List[Dict[str, Any]], defaults: Dict[str, Any]):
-        """Resolve sampling overrides, special tokens, model executors, and prompt IDs."""
-        import json as _json
-        from pathlib import Path as _Path
+        """Resolve sampling overrides, the control ids, model executors, and prompt IDs."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-        from neurobrix.core.flow.audio_utils import dual_ar_prompt_ids
+        from neurobrix.core.flow.audio_utils import dual_ar_ids, dual_ar_prompt_ids
         from neurobrix.core.module.tokenizer.contract import facts_of
         comp_name, device = stages[0]["component"], self.ctx.primary_device  # "model"
         # CLI sampling overrides (global.*) take precedence over the embedded
@@ -48,17 +46,9 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         _ov = self.ctx.variable_resolver.resolved
         sampling = dual_ar_sampling(_ov, defaults)
         temperature, top_p = sampling["temperature"], sampling["top_p"]
-        # Special token ids from the embedded tokenizer (no hardcode): the
-        # semantic-codebook offset and the stop token.
-        st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
-        special = _json.load(open(st_path, encoding="utf-8")) if st_path.exists() else {}
-        semantic_begin_id = special.get("<|semantic:0|>")
-        if semantic_begin_id is None:
-            raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (fish_speech)
-        if im_end_id is None:
-            raise RuntimeError("ZERO FALLBACK: '<|im_end|>' missing from tokenizer special_tokens; "
-                               "the dual-AR slow model has no turn end to stop on.")
+        # The control ids: creator facts the container declares (contract 2.6 and 2.7.3, amendment 15).
+        semantic_begin_id, modality_id, stop_ids = dual_ar_ids(self.ctx.pkg.topology, defaults,
+                                                               "dual_ar (compiled)")
         self._ensure_weights_loaded(comp_name)
         slow_exec = self.ctx.executors[comp_name]
         fast_exec = self.ctx.executors.get("model.fast")
@@ -83,12 +73,12 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if input_ids is None:
             raise RuntimeError("ZERO FALLBACK: DualAR requires tokenized input_ids.")
         # Vendor builds ContentSequence(modality="interleave").append([TextPart(text)],
-        # speaker=0): <|interleave|> + "<|speaker:0|>" (TEXT subwords) + the text tokens, no
+        # speaker=0): the modality id (<|interleave|>) + "<|speaker:0|>" (TEXT subwords) + the text tokens, no
         # leading BOS (fish_speech ContentSequence.encode_for_inference) - `dual_ar_prompt_ids`.
         from neurobrix.core.flow.audio_utils import request_voice_from_resolved
         prompt_ids = dual_ar_prompt_ids(
             input_ids.squeeze(0).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (compiled)").bos_token_id,
-            special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"),
+            modality_id, self.ctx.modules.get("tokenizer"),
             voice=request_voice_from_resolved(_ov), defaults=defaults,
         )
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
@@ -96,7 +86,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
         max_tokens = decode_bound(max_tokens_of(_ov, defaults,
                                                 open_bound=lambda: window_bound(defaults, len(prompt_ids))))
-        return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
+        return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
 
     @staticmethod
     def _run_fast_codebooks(fast_exec, hidden_pos: torch.Tensor, slow_token: int, semantic_begin_id: int,
@@ -128,20 +118,20 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         return ctx
 
     @staticmethod
-    def _draw_slow_token(slow_logits: torch.Tensor, sem_lo: int, sem_hi: int, im_end_id: int, temperature: float,
+    def _draw_slow_token(slow_logits: torch.Tensor, sem_lo: int, sem_hi: int, stop_ids: tuple, temperature: float,
                          top_p: float, sampling: Dict[str, Any], slow_history: List[int], sampler_rng) -> int:
-        """The slow head's draw: only semantic ids or the turn end (the creator masks the rest), penalized on the
+        """The slow head's draw: only semantic ids or a stop id (the creator masks the rest), penalized on the
         creator's window of the semantic history."""
         mask = torch.full_like(slow_logits, float("-inf"))
         mask[:, sem_lo:sem_hi] = slow_logits[:, sem_lo:sem_hi]
-        mask[:, im_end_id] = slow_logits[:, im_end_id]
+        mask[:, list(stop_ids)] = slow_logits[:, list(stop_ids)]
         return draw_from_probabilities(
             mask[0].detach().float().cpu().numpy().astype(np.float64), temperature, top_p=top_p,
             repetition_penalty=sampling["repetition_penalty"],
             seen_ids=creator_penalty_window(slow_history, sampling["repetition_window"]), rng=sampler_rng)
 
     def _run_dual_ar_loop(self, comp_name: str, slow_exec, fast_exec, prompt_ids: List[int], n_rows: int,
-                          num_codebooks: int, semantic_begin_id: int, im_end_id, max_tokens: int,
+                          num_codebooks: int, semantic_begin_id: int, stop_ids: tuple, max_tokens: int,
                           temperature: float, top_p: float, defaults: Dict[str, Any], device):
         """Run the slow+fast DualAR generation loop and pack acoustic codes into `[1, N, T]`."""
         import os as _os_diag
@@ -196,11 +186,11 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             _dsl = _os_diag.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
             if _dsl and len(slow_history) == 0:
                 np.save(_dsl, slow_logits.detach().float().cpu().numpy())
-            slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, im_end_id, temperature, top_p, sampling,
+            slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p, sampling,
                                                slow_history, sampler_rng)
             if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                 log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-            if slow_token == im_end_id:
+            if slow_token in stop_ids:
                 break
             slow_history.append(slow_token)
             ctx = self._run_fast_codebooks(fast_exec, hidden[:, pos, :], slow_token, semantic_begin_id,
@@ -300,12 +290,12 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # per position are dequantized (codec.quantizer.decode) into the features
         # the codec decoder consumes. Replaces the old text-embedding shortcut
         # that fed the codec garbage (the 689 Hz carrier-tone bug).
-        comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, im_end_id, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids = (
+        comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids = (
             self._setup_dual_ar(stages, defaults)
         )
         acoustic_codes = self._run_dual_ar_loop(
             comp_name, slow_exec, fast_exec, prompt_ids, n_rows, num_codebooks,
-            semantic_begin_id, im_end_id, max_tokens, temperature, top_p, defaults, device,
+            semantic_begin_id, stop_ids, max_tokens, temperature, top_p, defaults, device,
         )
         # ── Step 3 & 4: codes -> codec.quantizer.decode -> codec.decoder ──
         self._dequantize_and_decode(stages, num_codebooks, acoustic_codes, device)

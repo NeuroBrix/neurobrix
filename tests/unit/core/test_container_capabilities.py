@@ -7,8 +7,15 @@ from neurobrix.core.runtime.capabilities import describe_container_capabilities
 from tests.unit.tokenizer_facts import config as contract_config
 
 
-def _write_container(root, *, manifest, topology=None, defaults=None, chat_template=None, added_tokens=None):
+def _write_container(root, *, manifest, topology=None, defaults=None, chat_template=None, added_tokens=None,
+                     guidance_mode=None):
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    if guidance_mode is not None:
+        # the diffusion loop's denoiser and its contract 2.2 config.guidance_mode
+        topology = {**topology, "flow": {**topology["flow"], "loop": {"components": ["dit"]}}}
+        (root / "components" / "dit").mkdir(parents=True, exist_ok=True)
+        (root / "components" / "dit" / "profile.json").write_text(
+            json.dumps({"config": {"guidance_mode": guidance_mode}}), encoding="utf-8")
     (root / "topology.json").write_text(json.dumps(topology or {}), encoding="utf-8")
     (root / "runtime").mkdir(parents=True, exist_ok=True)
     (root / "runtime" / "defaults.json").write_text(json.dumps(defaults or {}), encoding="utf-8")
@@ -74,6 +81,7 @@ def test_image_with_and_without_vae_encoder(tmp_path):
         manifest={"family": "image", "components": {"dit": {}, "vae_decoder": {}}},
         topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_decoder": {}}},
         defaults={"width": 1024, "height": 1024, "steps": 20, "guidance_scale": 5.0},
+        guidance_mode="cfg",
     )
     caps_no = describe_container_capabilities(c_no)
     assert "t2i" in caps_no["modes"]["supported"]
@@ -89,8 +97,11 @@ def test_image_with_and_without_vae_encoder(tmp_path):
         manifest={"family": "image", "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         defaults={"width": 1024, "height": 1024, "strength": 0.65},
+        guidance_mode="embedded",
     )
     caps_yes = describe_container_capabilities(c_yes)
+    # an embedded guidance runs one pass: no negative branch to feed, whatever the scale
+    assert caps_yes["controls"]["negative_prompt"] is False
     assert "img2img" in caps_yes["modes"]["supported"]
     assert caps_yes["inputs"]["image"] is True
     assert caps_yes["controls"]["strength"] == {"supported": True, "default": 0.65}
@@ -104,12 +115,14 @@ def test_video_and_upscaler_capabilities(tmp_path):
         manifest={"family": "video", "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         defaults={"width": 832, "height": 480, "num_frames": 33, "fps": 16},
+        guidance_mode="cfg",
     )
     caps = describe_container_capabilities(c_vid)
     assert "v2v" not in caps["modes"]["supported"]
     assert caps["inputs"]["video"] is False
     assert caps["controls"]["strength"] == {"supported": False, "default": None}
     assert caps["controls"]["video"] == {"supported": True, "default_num_frames": 33, "default_fps": 16}
+    assert caps["controls"]["negative_prompt"] is True
 
     c_v2v = tmp_path / "vid_v2v"
     c_v2v.mkdir()
@@ -118,11 +131,13 @@ def test_video_and_upscaler_capabilities(tmp_path):
         manifest={"family": "video", "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         topology={"flow": {"type": "iterative_process", "v2v": True}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
         defaults={"width": 832, "height": 480, "num_frames": 33, "fps": 16, "strength": 0.6},
+        guidance_mode="none",
     )
     caps_v2v = describe_container_capabilities(c_v2v)
     assert "v2v" in caps_v2v["modes"]["supported"]
     assert caps_v2v["inputs"]["video"] is True
     assert caps_v2v["controls"]["strength"] == {"supported": True, "default": 0.6}
+    assert caps_v2v["controls"]["negative_prompt"] is False   # guidance_mode none: one unguided pass
 
     c_up = tmp_path / "up"
     c_up.mkdir()

@@ -1844,17 +1844,19 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         # [1, rows, P] (P the prompt column count, the flows' own `dual_ar_prompt_ids` over
         # `tts_llm_token_ids`), then one column per generated position against the cache.
         if "model" in comps:
-            from neurobrix.core.flow.audio_utils import (apply_tts_template, dual_ar_prompt_ids,
+            from neurobrix.core.flow.audio_utils import (apply_tts_template, dual_ar_ids, dual_ar_prompt_ids,
                                                          tts_llm_token_ids)
+            from neurobrix.core.module.tokenizer.contract import facts_of
             from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
             root = CACHE / model
             tok = load_tokenizer_from_path(root / "modules" / "tokenizer", None)
-            special_p = root / "modules" / "tokenizer" / "special_tokens.json"
-            special = json.loads(special_p.read_text()) if special_p.exists() else {}
+            # the flows' own reads: the modality id the container declares (`dual_ar_ids`), the BOS of the
+            # tokenizer's contract facts (contract 2.3), never a token name nor a runtime default
+            modality_id = dual_ar_ids(json.loads((root / "topology.json").read_text()), defaults, model)[1]
             tpl = defaults.get("tts_prompt_template")
             text_ids = tts_llm_token_ids(tok, apply_tts_template(prompt, tpl), templated=tpl is not None)
-            P = len(dual_ar_prompt_ids(text_ids, defaults.get("bos_token_id"),
-                                       special.get("<|interleave|>"), tok))
+            P = len(dual_ar_prompt_ids(text_ids, facts_of(tok, f"{model} census").bos_token_id, modality_id, tok,
+                                       voice=None, defaults=defaults))
             gm = json.loads((root / "components" / "model" / "graph.json").read_text())
             rows = gm["tensors"]["input::inp"]["shape"][1]
 
@@ -1886,7 +1888,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = AR.session_lm_name(gen, [c for c in (topo.get("components") or {}) if c in comps])
         P = prompt_tokens(model, prompt)
         image_ar = gen.get("type") == "autoregressive_image"
-        B = 2 if image_ar and AR.image_cfg_weight({}, defaults) > 1.0 else 1
+        B = 2 if image_ar and AR.guidance_cascade(topo, defaults, {}, CACHE / model)[1] else 1
         mt = _db(AR.image_token_count(defaults) if image_ar else
                  max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
         kv = plan["kv_cache"]
@@ -2713,7 +2715,8 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             # components its generation names (the understanding tower never runs)
             from neurobrix.triton.flow import autoregressive as AR_
             _d = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text())
-            lm_batch = 2 if AR_.image_cfg_weight({}, _d) > 1.0 else 1
+            lm_batch = 2 if AR_.guidance_cascade(json.loads((CACHE / a.model / "topology.json").read_text()), _d, {},
+                                                 CACHE / a.model)[1] else 1
             runs = {gen[k] for k in ("lm_component", "head_component", "embed_component",
                                      "aligner_component", "decoder_component") if gen.get(k)}
     # Every other flow: the component's symbols as Prism binds them for THIS request - the run's own

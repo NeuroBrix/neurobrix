@@ -35,7 +35,17 @@ JANUS_KV = {"kind": "kv", "layers": 30, "kv_heads": 32, "k_dim": 128, "v_dim": 1
 JANUS_TOPO = {"components": {"language_model": {}, "gen_head": {}},
               "flow": {"type": "autoregressive_generation",
                        "generation": {"type": "autoregressive_image",
-                                      "lm_component": "language_model"}}}
+                                      "lm_component": "language_model", "head_component": "gen_head"}}}
+
+
+def _guidance_facts(root):
+    """The contract 2.2 guidance facts each guided component declares (amendment 14): VibeVoice's prediction head its
+    formula, Janus' image head its guidance_mode and formula."""
+    for comp, config in (("model.prediction_head", {"cfg_formula": "uncond_plus_scale_diff"}),
+                         ("gen_head", {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"})):
+        (root / "components" / comp).mkdir(parents=True, exist_ok=True)
+        (root / "components" / comp / "profile.json").write_text(json.dumps({"config": config}))
+    return root
 
 
 def test_the_lm_facts_are_the_packages_else_the_components_extracted_values():
@@ -70,11 +80,13 @@ def test_the_decoder_is_named_by_the_flow():
     assert F.decode_lm_component({"flow": {"type": "iterative_process"}}, []) is None
 
 
-def test_the_cache_holds_every_sequence_the_decoder_runs():
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}) == 2
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.0}) == 1
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}, {"global.guidance_scale": 1.0}) == 1
-    assert F.decode_sequences(JANUS_TOPO, {"guidance_scale": 5.0}) == 2
+def test_the_cache_holds_every_sequence_the_decoder_runs(tmp_path):
+    root = _guidance_facts(tmp_path)
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}, None, root) == 2
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.0}, None, root) == 1   # the formula's neutral scale
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}, {"global.guidance_scale": 1.0}, root) == 1
+    assert F.decode_sequences(JANUS_TOPO, {"guidance_scale": 5.0}, None, root) == 2
+    assert F.decode_sequences(JANUS_TOPO, {"guidance_scale": 1.0}, None, root) == 1
     assert F.decode_sequences({"flow": {"type": "autoregressive_generation",
                                         "generation": {"type": "autoregressive"}}}, {}) == 1
 
@@ -85,7 +97,7 @@ class _Container:
     stub a working get_topology, and the solver's reads through it passed here while every real
     plan saw None (98/98 plans unchanged, 2026-09-29)."""
     def __init__(self, root, topology, defaults):
-        self.cache_path = root
+        self.cache_path = _guidance_facts(root)
         (root / "runtime").mkdir(parents=True, exist_ok=True)
         (root / "runtime" / "defaults.json").write_text(json.dumps(defaults))
         (root / "topology.json").write_text(json.dumps(topology))

@@ -45,6 +45,7 @@ import torch
 from typing import Any, Dict, List, Optional
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
+from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
@@ -118,8 +119,8 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         _ov = self.ctx.variable_resolver.resolved
         ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
         # CFG scale cascade: CLI `--cfg` (global.guidance_scale) >
-        # defaults.json cfg_scale (required - ZERO FALLBACK). cfg_scale=1.0
-        # disables guidance (negative context becomes irrelevant).
+        # defaults.json cfg_scale (required - ZERO FALLBACK). Its prediction
+        # head's neutral scale (cfg_steps.NEUTRAL_SCALE) leaves the negative context irrelevant.
         _cfg_override = _ov.get("global.guidance_scale")
         if _cfg_override is not None:
             cfg_scale = float(_cfg_override)
@@ -224,9 +225,9 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # CFG: parallel negative LM context, seeded with ONLY speech_start_id
         # (it never sees the text prompt). It grows with the SAME per-step
         # feedback embeddings as the positive context. Forwarded only on
-        # diffusion steps (the only place neg_cond is consumed). cfg_scale=1.0
-        # makes it irrelevant; cfg_scale>1 amplifies the text conditioning.
-        use_cfg = cfg_scale != 1.0
+        # diffusion steps (the only place neg_cond is consumed). The head's formula's
+        # neutral scale makes it irrelevant (amendment 14, cfg_steps.NEUTRAL_SCALE).
+        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
         neg_inputs_embeds = gather_rows(
             embed_weight, [[speech_start_id]], device=device, dtype=dtype)  # [1,1,1536]
 
@@ -391,7 +392,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         with torch.no_grad():
             valid_rows_t = gather_rows(
                 embed_weight, valid_token_ids, device=device).float().T.contiguous()           # [H, n_valid]
-        use_cfg = cfg_scale != 1.0
+        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
         pos_branch = session.branch_state()
         neg_branch = session.new_branch() if use_cfg else None
         _log.debug(f"   [{self.LM}] next-token-diffusion (max_steps={max_steps}, "

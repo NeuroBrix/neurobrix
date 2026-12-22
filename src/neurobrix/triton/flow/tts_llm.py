@@ -220,27 +220,20 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech_pos_emb_np = float32_host(speech_pos_emb_w).astype(np.float32) if speech_pos_emb_w is not None else None
         speech_head_np = float32_host(speech_head_w).astype(np.float32)
 
-        # -- CFG detection (DATA-DRIVEN, R30 mirror of core via the centralized
-        #    engine). The t3_cfg backbone is built batch=1, so CFG runs
-        #    SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
-        #    step, then the pure CFG formula. Models with no guidance_scale ->
-        #    disabled (cond-only path unchanged, R23-safe). --
+        # -- CFG detection (R30 mirror of the compiled flow): the guidance cascade gives the scale (request, else
+        #    container) and the speech LM's own decision (its contract 2.2 guidance_mode and its formula's neutral
+        #    scale, amendment 14; chatterbox guides at any cfg_weight above 0). The t3_cfg backbone is built
+        #    batch=1, so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per step, then the
+        #    component's own formula. --
         from neurobrix.triton.cfg.engine import TritonCFGEngine
-        do_cfg = False
-        guidance_scale = 1.0
-        try:
-            _cfg_engine = TritonCFGEngine.from_topology(
-                self.ctx, self._execute_component, lambda _c, _o: _o)
-            do_cfg = _cfg_engine.is_enabled
-            guidance_scale = _cfg_engine.guidance_scale
-        except KeyError:
-            do_cfg = False  # no guidance_scale in cascade -> cond-only
+        from neurobrix.core.cfg_steps import cfg_formula_of
+        from neurobrix.core.guidance_cascade import guidance_cascade
+        guidance_scale, do_cfg = guidance_cascade(self.ctx.pkg.topology, self.ctx.pkg.defaults,
+                                                  self.ctx.variable_resolver.resolved, self.ctx.pkg.cache_path)
         guidance_formula = None
         if do_cfg:
-            _log.debug(f"   [{lm_name}] CFG enabled via TritonCFGEngine "
-                       f"(guidance_scale={guidance_scale}, sequential)")
+            _log.debug(f"   [{lm_name}] CFG enabled (guidance_scale={guidance_scale}, sequential)")
             # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
-            from neurobrix.core.cfg_steps import cfg_formula_of
             guidance_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
 
         # -- Build conditioning embeddings (DATA-DRIVEN: run the built cond_enc

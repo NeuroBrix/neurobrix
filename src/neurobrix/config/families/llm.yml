@@ -9,7 +9,6 @@ output_processing:
 # Execution configuration
 execution:
   flow_type: "autoregressive_generation"
-  has_kv_cache: true         # LLM autoregressive uses KV cache
 
 inputs:
   required: [["--prompt", "--turns"]]   # one prompt, or a session of turns (run --turns FILE)

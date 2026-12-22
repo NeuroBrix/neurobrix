@@ -75,26 +75,38 @@ def test_every_guided_flow_reads_its_formula(rel):
 
 
 def test_the_t3_reads_its_formula_when_it_guides(tmp_path, monkeypatch):
-    """The compiled T3: a guided run without the T3's formula is refused by name (the Triton twin's read is pinned
-    by the spelling test above; its decode needs a card)."""
+    """The compiled T3 (amendment 14): its guidance_mode cfg and its formula's neutral scale decide; a guided run
+    without the T3's formula is refused by name; chatterbox's creator cfg_weight 0.5 guides (two passes as soon as the
+    weight is above 0, tts.py:216,237), its neutral 0.0 runs one pass, and a guidance_mode none never guides (the
+    Triton twin's read is pinned by the spelling test above; its decode needs a card)."""
     pytest.importorskip("torch")
     from types import SimpleNamespace
     import neurobrix.core.module.sampling_contract as rules
     import neurobrix.pytorch.core.flow.tts_llm as flow
-    import neurobrix.pytorch.core.cfg.engine as cfg
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(flow, "_effective_sampling", lambda c, d: ({}, set()))
-    monkeypatch.setattr(cfg.CFGEngine, "from_topology", classmethod(
-        lambda cls, *a, **k: SimpleNamespace(is_enabled=True, guidance_scale=0.5)))
     defaults = {"max_tokens": 8, "speech_start_token_id": 6561, "speech_stop_token_id": 6562,
-                "temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2}
+                "temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2, "guidance_scale": 0.5}
+    topology = {"flow": {"type": "tts_llm", "stages": [{"component": "ve", "execution": "forward"},
+                                                        {"component": "t3_cfg", "execution": "autoregressive"}]}}
+    resolved = {}
     engine = flow.TTSLLMEngine.__new__(flow.TTSLLMEngine)
-    engine.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved={}),
-                                 pkg=SimpleNamespace(cache_path=str(_profile(tmp_path, "t3_cfg", {}))))
+    engine.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved=resolved),
+                                 pkg=SimpleNamespace(topology=topology, defaults=defaults,
+                                                     cache_path=str(_profile(tmp_path, "t3_cfg", {"guidance_mode": "cfg"}))))
     engine._execute_component = None
     with pytest.raises(ContractRefusal, match="cfg_formula"):
         engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)
-    (tmp_path / "components" / "t3_cfg" / "profile.json").write_text(
-        json.dumps({"config": {"cfg_formula": "pos_plus_scale_diff"}}), encoding="utf-8")
-    out = engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)
-    assert out[7:10] == (True, 0.5, "pos_plus_scale_diff")
+    profile = tmp_path / "components" / "t3_cfg" / "profile.json"
+    profile.write_text(json.dumps({"config": {"guidance_mode": "cfg", "cfg_formula": "pos_plus_scale_diff"}}),
+                       encoding="utf-8")
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7:10] == (True, 0.5, "pos_plus_scale_diff")
+    resolved["global.guidance_scale"] = 0.0        # the formula's neutral scale: one pass
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7:10] == (False, 0.0, None)
+    resolved["global.guidance_scale"] = 1.0        # above the neutral 0.0: guided (1.0 is no threshold here)
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7] is True
+    profile.write_text(json.dumps({"config": {"guidance_mode": "none", "cfg_formula": "pos_plus_scale_diff"}}),
+                       encoding="utf-8")
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7] is False
+
+

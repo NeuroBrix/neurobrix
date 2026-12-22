@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import gc
 import importlib.util
-import json
 import weakref
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -238,13 +237,11 @@ def test_audio_llm_old_embed_weight_is_collected_after_decoder_call_swap(monkeyp
 def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, tensors, expected_codebooks):
     from neurobrix.pytorch.core.flow.dual_ar import DualAREngine
 
-    tok_dir = tmp_path / "modules" / "tokenizer"
-    tok_dir.mkdir(parents=True)
-    (tok_dir / "special_tokens.json").write_text(json.dumps({"<|semantic:0|>": 1000, "<|im_end|>": 2}))
-
     slow_exec = SimpleNamespace(_dag={"tensors": tensors})
     ctx = SimpleNamespace(
         nbx_path_str=str(tmp_path),
+        pkg=SimpleNamespace(topology={"flow": {"type": "dual_ar",
+                                               "dual_ar": {"semantic_begin_id": 1000, "modality_id": 999}}}),
         primary_device="cpu",
         variable_resolver=SimpleNamespace(resolved={"global.input_ids": torch.tensor([[1, 2]])}),
         executors={"model": slow_exec, "model.fast": SimpleNamespace()},
@@ -256,7 +253,7 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
     monkeypatch.setattr("neurobrix.core.flow.audio_utils.dual_ar_prompt_ids", lambda *_a, **_kw: [1, 2])
 
     defaults = {"max_tokens": 8, "temperature": 0.7, "top_p": 0.7, "repetition_penalty": 1.2,
-                "repetition_window": 16, "codebook_size": 4096, "residual_codebook_size": 1024}
+                "repetition_window": 16, "codebook_size": 4096, "residual_codebook_size": 1024, "stop_token_ids": [2]}
     if expected_codebooks is None:
         with pytest.raises(RuntimeError, match="codebook-row"):
             engine._setup_dual_ar([{"component": "model"}], defaults)

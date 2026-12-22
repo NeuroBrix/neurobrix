@@ -18,6 +18,7 @@ import yaml
 from neurobrix.core.module.tokenizer.chat_template import declared_kwargs
 from neurobrix.core.module.tokenizer.contract import added_tokens_decoder, read_tokenizer_config
 from neurobrix.core.runtime.build_modes import build_refuses_mode
+from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
 
 _FAMILIES_DIR = Path(__file__).resolve().parents[2] / "config" / "families"
 
@@ -334,9 +335,10 @@ def _controls_descriptor(
     modes: Dict[str, Any], has_ref_audio: bool, chat_template_text: Optional[str], tokenizer: Any,
 ) -> Dict[str, Any]:
     flow = topo.get("flow") or {}
-    is_diffusion = str(flow.get("type") or "") == "iterative_process"
-    def_cfg = defs.get("guidance_scale")
-    cfg_supported = (flow.get("cfg") is not False) and (def_cfg is None or float(def_cfg) > 1.0)
+    is_diffusion = str(flow.get("type") or "") == DIFFUSION_FLOW
+    # a negative prompt has a branch to feed when the denoisers guide by two passes (contract 2.2
+    # config.guidance_mode cfg); embedded and none run one pass
+    cfg_supported = is_diffusion and guidance_mode_of(root, topo) == "cfg"
     strength_supported = ("img2img" in modes["supported"]) or ("v2v" in modes["supported"])
     tpl_text = _read_chat_template_text(root, chat_template_text, tokenizer)
     ct_kwargs = declared_kwargs(tpl_text, strict=True) if tpl_text else []

@@ -15,6 +15,7 @@ leg hard-wired the cosine grid, built the condition on the host and ignored `--s
 """
 from __future__ import annotations
 
+import json
 import math
 import types
 from pathlib import Path
@@ -482,12 +483,11 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     import neurobrix.triton.flow.decoder_cache as tcache
     import neurobrix.triton.flow.speech_cfm as t_leg
     import neurobrix.triton.flow.tts_llm as t_tts
-    from neurobrix.triton.cfg.engine import TritonCFGEngine
     rec = _record()
-
-    def no_cfg(*_a, **_k):
-        raise KeyError("guidance_scale")
-
+    # the speech LM runs unguided: its contract 2.2 config.guidance_mode is none (amendment 14)
+    (tmp_path / "components" / "t3_cfg").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "components" / "t3_cfg" / "profile.json").write_text(
+        json.dumps({"config": {"guidance_mode": "none"}}), encoding="utf-8")
     flow = object.__new__(t_tts.TritonTTSLLMEngine)
     flow.ctx = _tts_ctx(tmp_path, {"global.prompt": "hi", "global.max_tokens": 4, **resolved}, speech, defaults,
                         persistent)
@@ -504,7 +504,6 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     monkeypatch.setattr(t_tts, "float32_host", np.asarray)
     monkeypatch.setattr(t_tts, "_get_component_output", lambda ctx, c: np.zeros((1, 1, 4)))
     monkeypatch.setattr(t_tts, "_project_speech_logits_host", lambda out, w: np.zeros((1, 1, 6563)))
-    monkeypatch.setattr(TritonCFGEngine, "from_topology", staticmethod(no_cfg))
     monkeypatch.setattr(tcache, "open_decoder_cache", lambda *a: None)
     monkeypatch.setattr(t_tts, "draw_from_masked_logits", _draw(rec))
     monkeypatch.setattr(t_tts, "release_flow_memory", lambda d: rec["log"].append("release"))

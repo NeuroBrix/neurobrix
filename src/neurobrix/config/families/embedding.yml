@@ -10,10 +10,6 @@
 output_processing:
   output_format: "json"
 
-execution:
-  # flow_type from topology.json (forward_pass: tokenize, run flow.order once; both engines)
-  has_kv_cache: false
-
 inputs:
   required: ["--prompt"]
 

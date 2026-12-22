@@ -10,10 +10,6 @@ output_processing:
   bit_depth: 8
   output_format: "png"
 
-execution:
-  # flow_type varies per model (static_graph or forward_pass).
-  has_kv_cache: false
-
 inputs:
   required: ["--input-image"]
   optional: []

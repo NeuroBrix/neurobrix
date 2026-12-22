@@ -99,8 +99,8 @@ class CFGEngine(CFGSteps):
         """
         Create CFGEngine from topology config cascade.
 
-        The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, the
-        topology's extracted values, then the container; a diffusion loop runs its two passes when its denoisers'
+        The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, then
+        the container's runtime/defaults.json; a diffusion loop runs its two passes when its denoisers'
         contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
         resolution/guidance_conditioning; `none`: one unguided pass).
         """
@@ -114,8 +114,8 @@ class CFGEngine(CFGSteps):
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(
                 f"'guidance_scale' is required to run this model and nothing declares it: container "
-                f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json, the topology's "
-                f"extracted values or the request. Declare it in the container, or pass it with the request.")
+                f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json and the "
+                f"request states none. Declare it in the container, or pass it with the request.")
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":

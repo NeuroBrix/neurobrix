@@ -55,6 +55,8 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from neurobrix.core.runtime.decode_bound import decode_bound
+from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
 from .vlm_fixed_square import run_fixed_square_vision
@@ -476,16 +478,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 str(prompt), span_token_id, span_content_type)
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        # CLI overrides first - R30 mirror of the compiled vlm flow (the
-        # request's global.* variables beat the build defaults).
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -531,6 +523,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "(no prompt tokens and no modality embeds).")
         context_embeds = (nbxtensor.cat(parts, dim=1)
                           if len(parts) > 1 else parts[0])
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
 
         # Visual spans get the 3-D grid planes with a temporal scale;
         # audio spans use 1-D text-style positions (vendor audio-only
@@ -971,14 +967,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             0 if modal_embeds is None else int(modal_embeds.shape[0]))
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: max_tokens missing from defaults.json.")
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -1389,14 +1381,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             is_video=has_video)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: max_tokens missing from defaults.json.")
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -1920,7 +1908,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
         )
 
-        max_tokens = int(resolved.get("global.max_tokens") or defaults.get("max_new_tokens") or 128)
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
+        # contract deletes, and 128 was a number of the engine.
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)

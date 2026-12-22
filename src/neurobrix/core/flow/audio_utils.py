@@ -128,11 +128,11 @@ def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
 
-def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer, *,
+def dual_ar_prompt_ids(input_ids: List[int], bos_id, modality_id: int, tokenizer, *,
                        voice: Optional[str] = None,
                        defaults: Optional[Dict[str, Any]] = None) -> List[int]:
     """The dual-AR slow model's prompt column ids: text ids without a leading BOS, after
-    `<|interleave|>` and the text subwords of the container's `speaker_tag_template`
+    the creator's modality id (`dual_ar_ids`, s1-mini `<|interleave|>`) and the text subwords of the container's `speaker_tag_template`
     (contract 2.7.5: required, a literal when the creator varies no speaker - amendment 7, s1-mini `<|speaker:0|>`;
     a `{voice}` in it takes `--voice`/`--speaker` or the container's voice, refused by name when neither names
     one). Both dual-AR flows and the derived census call it."""
@@ -158,7 +158,29 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer, *
         except TypeError:
             s = tokenizer.encode(tag)
         speaker = [int(x) for x in (s.tolist() if hasattr(s, "tolist") else s)]
-    return ([interleave_id] if interleave_id is not None else []) + speaker + ids
+    return [int(modality_id)] + speaker + ids
+
+
+def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str, Any]],
+                model: str = "dual_ar") -> Tuple[int, int, Tuple[int, ...]]:
+    """The dual-AR decode's control ids, creator facts of the model, one reader for both branches and the census
+    (contract 2.6 and 2.7.3, amendment 15): `topology.flow.dual_ar.semantic_begin_id` (the first semantic id: the
+    slow model draws only `[semantic_begin_id, semantic_begin_id + codebook_size)` or a stop id, and an acoustic
+    code is the token minus it - fish-speech `tokenizer.py:94`, `inference.py:140`), `flow.dual_ar.modality_id`
+    (the id the creator puts first in the prompt to say its modality, `inference.py:429`) and the stop ids
+    `runtime/defaults.json` `stop_token_ids` (the turn end, `inference.py:224`). Each refused by name when absent;
+    the engine reads no token name from the tokenizer's table."""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    flow = read_fact(topology or {}, "flow", where=f"{model} topology.json", kind=dict)
+    block = read_fact(flow, "dual_ar", where=f"{model} topology.json flow", kind=dict)
+    where = f"{model} topology.json flow.dual_ar"
+    semantic_begin_id = int(read_fact(block, "semantic_begin_id", where=where, kind=int))
+    modality_id = int(read_fact(block, "modality_id", where=where, kind=int))
+    stops = read_fact(defaults or {}, "stop_token_ids", where=f"{model} runtime/defaults.json", kind=list)
+    if not stops or not all(isinstance(x, int) and not isinstance(x, bool) for x in stops):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {model} runtime/defaults.json stop_token_ids is {stops!r}; "
+                              f"the dual-AR slow model stops on the ids it lists (contract 2.7.3), at least one.")
+    return semantic_begin_id, modality_id, tuple(int(x) for x in stops)
 
 
 def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults, where: str = "dual_ar runtime/defaults.json"

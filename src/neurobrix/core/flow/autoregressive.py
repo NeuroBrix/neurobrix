@@ -59,6 +59,14 @@ def claim_the_executor(ctx, session, generator) -> None:
 # Module-Level Helpers
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def image_ar_component(gen_info: Dict, role: str) -> str:
+    """The component an image-AR generation names for `role` in topology.json flow.generation (`head_component`,
+    `embed_component`, `aligner_component`, `decoder_component`), refused by name when absent: a component name is the
+    container's, never a default of the engine."""
+    from neurobrix.core.config.container_contract import read_fact
+    return read_fact(gen_info, role, where="topology.json flow.generation", kind=str)
+
+
 def build_generator_config(defaults: Dict, resolver: Any, gen_type: str, eos_token_id: Any) -> Dict:
     """Build generator config from defaults + CLI overrides. `eos_token_id` is the stop the decode ends on: the
     tokenizer's contract fact (2.3) for text, None for a VQ image decode (a fixed token count, no EOS)."""

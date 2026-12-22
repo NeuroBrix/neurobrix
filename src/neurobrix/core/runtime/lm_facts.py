@@ -118,43 +118,42 @@ def decode_lm_component(topology: Mapping[str, Any], component_names: Iterable[s
     return None
 
 
-def image_guidance_weight(resolved: Optional[Mapping[str, Any]], defaults: Mapping[str, Any]) -> float:
-    """An image-AR request's guidance weight: the CLI's, else the package's. Above 1 the flow runs
-    the LM on [cond, uncond] (batch 2) and the head once per branch."""
-    cli = (resolved or {}).get("global.guidance_scale")
-    weight = float(cli) if cli is not None else defaults.get("guidance_scale")
-    if weight is None:
-        raise RuntimeError(
-            "guidance_scale missing from defaults.json for "
-            "autoregressive_image. Set in the model registry at import.")
-    return float(weight)
-
-
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
-                     resolved: Optional[Mapping[str, Any]] = None) -> int:
+                     resolved: Optional[Mapping[str, Any]] = None, cache_path: Any = None) -> int:
     """How many sequences the decode cache holds at once: an image-AR generation under guidance
-    decodes [cond, uncond] as a batch of 2; a next-token diffusion under guidance keeps a second,
-    negative context beside the prompt's (a second branch of the same cache); a speech LM under
-    guidance (tts_llm) keeps its text-zeroed context beside the conditioned one, read through the
-    CFG engine's own cascade. One otherwise."""
+    decodes [cond, uncond] as a batch of 2; a speech LM under guidance (tts_llm) keeps its
+    text-zeroed context beside the conditioned one - both decided by the CFG engines' own cascade
+    (`core.guidance_cascade`: the guided component's contract 2.2 `config.guidance_mode` and its
+    formula's neutral scale, amendment 14); a next-token diffusion under guidance keeps a second,
+    negative context beside the prompt's (a second branch of the same cache) unless its scale is its
+    prediction head's neutral one. One otherwise."""
     flow = topology.get("flow") or {}
     kind = flow.get("type")
     if kind == "tts_llm":
         from neurobrix.core.guidance_cascade import guidance_cascade
-        _, guided = guidance_cascade(topology, defaults, resolved)
+        _, guided = guidance_cascade(topology, defaults, resolved, cache_path)
         return 2 if guided else 1
     if kind == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image":
         if flow.get("vlm") and (resolved or {}).get("global.mode") in ("text", "chat"):
             return 1
-        return 2 if image_guidance_weight(resolved, defaults) > 1.0 else 1
+        from neurobrix.core.guidance_cascade import guidance_cascade
+        _, guided = guidance_cascade(topology, defaults, resolved, cache_path)
+        return 2 if guided else 1
     if kind == "next_token_diffusion":
+        from neurobrix.core.cfg_steps import neutral_scale_of
+        from neurobrix.core.config.container_contract import ContractRefusal
         cli = (resolved or {}).get("global.guidance_scale")
         scale = float(cli) if cli is not None else defaults.get("cfg_scale")
         if scale is None:
             raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json - "
                                "next_token_diffusion refuses to invent a value.")
-        return 2 if float(scale) != 1.0 else 1
+        heads = [st.get("component") for st in (flow.get("stages") or []) if st.get("diffusion")]
+        if len(heads) != 1 or not heads[0]:
+            raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.stages of the next_token_diffusion "
+                                  f"flow name {len(heads)} diffusion head stage(s); contract 2.2 reads the "
+                                  "guidance combination of exactly one.")
+        return 2 if float(scale) != neutral_scale_of(cache_path, heads[0]) else 1
     return 1
 
 

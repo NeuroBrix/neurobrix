@@ -15,7 +15,6 @@ output_processing:
 
 execution:
   flow_type: "autoregressive_generation"
-  has_kv_cache: true
 
 inputs:
   required: ["--prompt"]

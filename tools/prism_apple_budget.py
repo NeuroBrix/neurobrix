@@ -10,8 +10,11 @@ Reads the imported model caches in place; nothing is written to the mount and
 nothing is imported locally. Weights are never loaded - Prism plans from the
 component metadata and the shard sizes.
 
-    python tools/prism_apple_budget.py --out validation_outputs/<dated>/ \
+    python tools/prism_apple_budget.py --out validation_outputs/<dated>/ --prompt "a cat" \
         --model Allegro --model DeepSeek-Coder-V2-Lite-Instruct
+
+Each model is planned at the request `neurobrix run --model <m> --prompt <p> --compiled` makes: its InputConfig is
+the run's own (`run.request_input_config`), never a size or a batch this tool picks.
 """
 
 from __future__ import annotations
@@ -33,13 +36,18 @@ def main() -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--model", action="append", required=True)
     ap.add_argument("--cache", type=Path, default=CACHE)
+    ap.add_argument("--prompt", required=True, help="the request's prompt, as `neurobrix run --prompt` takes it")
     args = ap.parse_args()
 
     sys.path.insert(0, "src")
     from neurobrix.nbx import NBXContainer
-    from neurobrix.pytorch.prism import PrismSolver, load_profile, InputConfig
+    from neurobrix import branch_door
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import request_input_config
+    from neurobrix.pytorch.prism import PrismSolver, load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
 
+    branch_door.choose("compiled")   # the PyTorch branch this tool's Prism is
     prof = load_profile(get_or_create_default_profile())
     budget_mb = sum(d.memory_mb for d in prof.devices)
     rows = []
@@ -54,28 +62,13 @@ def main() -> int:
             rec["family"] = man.get("family")
             rec["dtype"] = man.get("dtype")
             rec["components"] = [x.name for x in c.get_neural_components()]
-            # The InputConfig MUST mirror what the executor actually runs at,
-            # or Prism sizes activations for a resolution nobody asked for. A
-            # first pass here used a flat 1024x1024 and made Wan2.1's VAE
-            # 26865 MB, of which 25344 was activation -- an 8x over-estimate
-            # that turned a model into a refusal. run.py documents this exact
-            # trap; this is its chain: defaults.json -> 1024 (no family file holds a size).
-            cached_defaults = {}
-            dj = path / "runtime" / "defaults.json"
-            if dj.exists():
-                cached_defaults = json.loads(dj.read_text())
-            height = cached_defaults.get("height") or 1024
-            width = cached_defaults.get("width") or 1024
-            icfg = InputConfig(
-                batch_size=2,  # CFG effectively doubles batch, as run.py does
-                height=height, width=width, dtype="float16",
-                vae_scale=cached_defaults.get("vae_scale_factor", 8),
-                num_frames=cached_defaults.get("num_frames"),
-                temporal_compression=cached_defaults.get("temporal_compression_ratio", 4),
-            )
-            rec["input_config"] = {"batch_size": 2, "height": height, "width": width,
-                                   "num_frames": cached_defaults.get("num_frames"),
-                                   "source": "defaults.json" if cached_defaults.get("height") else "fallback 1024"}
+            # The InputConfig is the run's own (`run.request_input_config`): the request's size, else the
+            # container's; its batch from the guidance the container declares. A flat 1024x1024 batch of 2 made
+            # Wan2.1's VAE 26865 MB, an 8x over-estimate; the run's builder is the one chain, not a copy of it.
+            args_run = create_parser().parse_args(["run", "--model", name, "--prompt", args.prompt, "--compiled"])
+            icfg = request_input_config(args_run, man, man.get("family"), path)
+            rec["input_config"] = {"batch_size": icfg.batch_size, "height": icfg.height, "width": icfg.width,
+                                   "num_frames": icfg.num_frames, "source": "run.request_input_config"}
             solver = PrismSolver()
             plan = solver.solve(c, prof, icfg)
             # What the solver DECIDED to tile, before the plan filters it.

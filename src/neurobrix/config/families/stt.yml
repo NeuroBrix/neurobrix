@@ -16,11 +16,6 @@ long_form:
   # emitted at.
   rnnt_overlap_seconds: 2.0
 
-execution:
-  # flow_type varies per model (encoder_decoder Whisper, rnnt Parakeet).
-  # Read from topology.json.
-  has_kv_cache: false  # encoder-decoder uses cross-attention, not LLM KV cache
-
 inputs:
   required: ["--audio"]
   optional:

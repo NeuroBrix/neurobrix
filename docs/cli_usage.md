@@ -368,7 +368,7 @@ prints nothing under `--json`.
 ## Adding a new family
 
 1. Create `src/neurobrix/config/families/<family>.yml` with the
-   uniform schema (`output_processing`, `execution.has_kv_cache`,
+   uniform schema (`output_processing`,
    `inputs.required` / `inputs.optional`, `modes.supported` /
    `modes.default` / `modes.multimodal_strict`,
    `output.default_extension_per_mode`).

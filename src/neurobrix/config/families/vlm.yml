@@ -9,7 +9,6 @@ output_processing:
 
 execution:
   flow_type: "autoregressive_generation"
-  has_kv_cache: true
 
 inputs:
   # The prompt alone is a request: with no image, video or audio the language model reads the chat-formatted
