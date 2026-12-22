@@ -68,7 +68,7 @@ def _speech_flow(side, tmp_path, monkeypatch, positions, declared=AUX, held=tupl
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
     stages = [{"component": LM, "execution": "autoregressive", "auxiliary_weights": declared}]
     flow.ctx = side.context(tmp_path, {LM: WIDE}, {"flow": {"type": "tts_llm", "stages": stages, "audio": {"stages": stages}}},
-                            {LM: {}}, {"global.prompt": "hi"}, {**SAMPLED, "speech_start_token_id": START, "speech_stop_token_id": 8,
+                            {LM: {}}, {"global.prompt": "hi", "global.seed": 0}, {**SAMPLED, "speech_start_token_id": START, "speech_stop_token_id": 8,
                                                       "guidance_scale": 0.0, **({} if positions is None else {"speech_start_positions": positions})})
     (tmp_path / "components" / LM / "profile.json").write_text(json.dumps({"config": {"guidance_mode": "none"}}))
     tables = {"t.weight": _table(9, 1), "s.weight": _table(9, 10), "tp.weight": _table(9, 100),
