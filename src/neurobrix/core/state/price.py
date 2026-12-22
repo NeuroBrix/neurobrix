@@ -19,11 +19,11 @@ class StateUndeclared(RuntimeError):
     pass
 
 
-def kv_declaration(topology: Mapping[str, Any], component_names) -> Optional[Tuple[str, Dict[str, Any]]]:
+def kv_declaration(topology: Mapping[str, Any]) -> Optional[Tuple[str, Dict[str, Any]]]:
     """(decoder, its `kv` entry) of a container whose flow decodes, or None when the flow decodes nothing. Refused by
     name when the flow decodes with a component the container declares no KV for."""
     from neurobrix.core.runtime.lm_facts import decode_lm_component
-    decoder = decode_lm_component(topology, list(component_names))
+    decoder = decode_lm_component(topology)
     state = topology.get("state") or {}
     if decoder is None:
         return None

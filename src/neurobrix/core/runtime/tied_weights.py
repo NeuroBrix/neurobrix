@@ -6,38 +6,67 @@ reads `token_embed.weight`, UMT5EncoderModel tying its embedding to `shared`). T
 names and no other way: a graph name the container neither stores nor ties is refused at the bind by name - never
 looked up by a trailing suffix of it.
 
-This module reads the ties a component holds within itself (source_component equal to the component); a tie to
-another component is carried by the flow that hands the weight over. Torch-free and library-free.
+A tie within a component is bound by its executor (`ties_within`); a tie to another component's weight by the runtime
+that holds both executors, when it loads the one that reads it (`ties_across`, `bind_ties_across`: canary's language
+model reads its head from the token table of another component). Torch-free and library-free.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 
 class TiedWeightsError(ValueError):
     """A tied_weights entry the engine cannot read: refused by name."""
 
 
-def ties_within(topology: Dict[str, Any], component: str) -> Dict[str, str]:
-    """{graph param name: stored weight name} for the ties `component` holds within itself."""
+def _declared(topology: Mapping[str, Any], component: str) -> List[Dict[str, str]]:
+    """The ties `component` declares, each checked for its three names."""
     comp = (topology.get("components") or {}).get(component)
     entries = comp.get("tied_weights") if isinstance(comp, dict) else None
     if entries is None:
-        return {}
+        return []
     if not isinstance(entries, list):
         raise TiedWeightsError(f"topology.json components.{component}.tied_weights is {type(entries).__name__}, "
                                f"a list of {{param, source_component, source_weight}} is read")
-    out: Dict[str, str] = {}
     for i, e in enumerate(entries):
         keys = ("param", "source_component", "source_weight")
         if not isinstance(e, dict) or not all(isinstance(e.get(k), str) and e.get(k) for k in keys):
             raise TiedWeightsError(f"topology.json components.{component}.tied_weights[{i}] = {e!r}: each entry "
                                    f"names param, source_component and source_weight")
-        if e["source_component"] == component:
-            out[e["param"]] = e["source_weight"]
-    return out
+    return entries
+
+
+def ties_within(topology: Mapping[str, Any], component: str) -> Dict[str, str]:
+    """{graph param name: stored weight name} for the ties `component` holds within itself."""
+    return {e["param"]: e["source_weight"] for e in _declared(topology, component)
+            if e["source_component"] == component}
+
+
+def ties_across(topology: Mapping[str, Any], component: str) -> Dict[str, Tuple[str, str]]:
+    """{graph param name: (component, stored weight name)} for the ties `component` holds to other components."""
+    return {e["param"]: (e["source_component"], e["source_weight"]) for e in _declared(topology, component)
+            if e["source_component"] != component}
+
+
+def bind_ties_across(topology: Mapping[str, Any], component: str, executors: Mapping[str, Any],
+                     ensure_loaded: Callable[[str], None]) -> None:
+    """Hold in `component`'s weights, by reference and under its graph's names, the weights it reads from other
+    components. A parameter the component stores itself is left as loaded."""
+    held = executors[component]._weights
+    for param, (source, weight) in ties_across(topology, component).items():
+        if param in held:
+            continue
+        if source not in executors:
+            raise TiedWeightsError(f"topology.json components.{component}.tied_weights: '{param}' reads "
+                                   f"'{weight}' of '{source}', which is no component of this container")
+        ensure_loaded(source)
+        found = executors[source]._weights.get(weight)
+        if found is None:
+            raise TiedWeightsError(f"topology.json components.{component}.tied_weights: '{param}' reads '{weight}' of "
+                                   f"'{source}', which '{source}' does not hold once loaded")
+        held[param] = found
 
 
 def ties_of(cache_path: Optional[str], component: Optional[str]) -> Dict[str, str]:

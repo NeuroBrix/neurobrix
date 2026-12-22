@@ -14,7 +14,7 @@ from typing import Optional, Any, Callable, Dict, List, Tuple
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
-from nbxtensor.memory import parse_device_idx, transfer_tensor
+from nbxtensor.memory import parse_device_idx
 
 from neurobrix.core.runtime.steps import drain
 from neurobrix.triton.generator import TritonGenerator
@@ -25,7 +25,9 @@ from neurobrix.core.state.kv_session import session_turn_steps   # a serving ses
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 # the LM facts and the session's LM: one reader for the plan and both engines' sessions (core/runtime/lm_facts.py)
-from neurobrix.core.runtime.lm_facts import lm_config_of as session_lm_config, session_lm_name
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of as session_lm_config, token_table
+from neurobrix.triton.flow.logits_head import LogitsHead
+from neurobrix.triton.flow.table_gather import TokenRows
 # the guidance scale and decision: one cascade for both engines and Prism (core/guidance_cascade.py)
 from neurobrix.core.guidance_cascade import guidance_cascade
 from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component
@@ -275,7 +277,7 @@ class TritonAutoregressiveHandler:
 
         self._private_kv = None
         self._primary_kv_cache = None
-        session = self._create_session(gen_info)
+        session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
@@ -301,7 +303,7 @@ class TritonAutoregressiveHandler:
         # the plan's chunk is a SESSION's (its turns' bytes must not depend on where a turn ended); a one-shot request
         # prefills in one pass
         chunk = getattr(kv_plan, "prefill_chunk", None) if kv_session is not None else None
-        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"), gen_info)
+        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_info.get("type"))
         with _reset_triton_recurrent_on_error(session):
             # the host ids always: a prompt past a served card's pages takes the chunked path too (TritonLMSession.prefill)
             hidden = yield from session.prefill_steps(input_ids, batch_size, start=start, chunk=chunk, ids=prompt_ids)
@@ -343,11 +345,8 @@ class TritonAutoregressiveHandler:
         # the strategy actually owns one.
         is_image = isinstance(strategy, TritonImageStrategy)
         if is_image:
-            gen_info = self.ctx.pkg.topology.get("flow", {}).get(
-                "generation", {})
-            lm_name = gen_info.get("lm_component", "language_model")
             session.cleanup()
-            self._unload_component_weights(lm_name)
+            self._unload_component_weights(lm_component(self.ctx.pkg.topology))
 
         # Output
         generated_tokens = generator.get_generated_tokens()
@@ -363,7 +362,7 @@ class TritonAutoregressiveHandler:
                 # session's bare `cleanup()` released the weight dict and left the strategy holding the old load, so
                 # every later request pinned a second copy (deepseek-moe-16b-chat, `run --turns`: 30 -> 60 GB of
                 # pinned host, killed in turn 3; DeepSeek-Coder-V2-Lite on 32 GB: a device OOM in turn 2, 2026-11-08)
-                self._unload_component_weights(session_lm_name(gen_info, self.ctx.executors))
+                self._unload_component_weights(lm_component(self.ctx.pkg.topology))
             _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
             from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed as _allow_prefix
             if _allow_prefix(gen_info.get("type"), int(input_ids.shape[0])) and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged:
@@ -586,24 +585,10 @@ class TritonAutoregressiveHandler:
         """Read token IDs from GPU to Python list (small transfer)."""
         return list(input_ids.numpy().reshape(-1))
 
-    def _create_session(self, gen_info: Dict) -> TritonLMSession:
+    def _create_session(self) -> TritonLMSession:
         """Create TritonLMSession with executor and KV cache."""
-        # Resolve the LM component name against the live executor map, NOT
-        # `pkg.components`. `pkg.components` is populated only from component
-        # dirs that ship a `runtime.json` (loader.py:72-77) - a build-side
-        # artefact that is partial/empty for orpheus-class TTS builds: the
-        # 2-component build yields {} (no override, so lm_name stays "model"
-        # by luck) while the 3-component SNAC build yields {"codec.decoder"}.
-        # The old fallback then iterated that partial dict, skipped only
-        # "lm_head", and picked "codec.decoder" as the LM → prefill ran the
-        # SNAC codec graph (inputs c0/c1/c2), so its first aten::embedding
-        # received input::input_ids=None. `self.ctx.executors` is keyed by
-        # EVERY neural component (built from topology.components in
-        # RuntimeExecutor._setup_executors), so membership + fallback against
-        # it is robust regardless of which components carry a runtime.json.
-        # Mirrors the native path (core/flow/autoregressive.py), which never
-        # consults pkg.components for this. (R30: triton + triton_sequential.)
-        lm_name = session_lm_name(gen_info, self.ctx.executors)
+        topology = self.ctx.pkg.topology
+        lm_name = lm_component(topology)
 
         device_idx = parse_device_idx(self.ctx.primary_device)
 
@@ -716,6 +701,7 @@ class TritonAutoregressiveHandler:
             hidden_dim, graph_inputs, uses_embeds,
             uses_abs_pos, device_idx, position_ids_rank,
             visual_stub_specs, _phase_mark, _phase_mem_note,
+            TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)) if uses_embeds else None,
         )
 
     def _setup_kv_interceptor(
@@ -746,7 +732,6 @@ class TritonAutoregressiveHandler:
     def _restore_prefix(
         self, kv_session, session, prompt_ids, batch_size: int,
         gen_type: Optional[str] = "autoregressive_text",
-        gen_info: Optional[Dict[str, Any]] = None,
     ) -> int:
         """Restore any reusable prefix for a session or single-sequence stateless text request before prefill."""
         from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
@@ -756,7 +741,7 @@ class TritonAutoregressiveHandler:
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)
             return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
         if stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and kv_cache is not None and kv_cache.paged:
-            if not self._place_private_cache_for_restore(kv_cache, session.executor, gen_info):
+            if not self._place_private_cache_for_restore(kv_cache, session.executor):
                 return 0
             return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
         return 0
@@ -772,7 +757,7 @@ class TritonAutoregressiveHandler:
             self.ctx.kv_tier.park(prompt_ids, kv_cache)
 
     def _place_private_cache_for_restore(
-        self, kv_cache, executor, gen_info: Optional[Dict[str, Any]] = None,
+        self, kv_cache, executor,
     ) -> bool:
         """Allocate a fresh private paged KV cache's layer pools so `KVTier.restore_into` can restore a parked
         prefix into a concurrent request before its first prefill. Returns False (skipping restore cleanly) when a
@@ -782,7 +767,6 @@ class TritonAutoregressiveHandler:
         materialized through the public `prefill(li, zk, zv, real=1)` call on the primary cache's own pool device
         (backend-agnostic: CUDA, ROCm, or Metal), followed immediately by `PagedKVCache.clear()` which frees every
         table page and resets `length` and `spilled` to 0 while keeping `k_pools`/`v_pools` allocated in place."""
-        from neurobrix.core.runtime.lm_facts import session_lm_name
         from neurobrix.core.state.kv_tier import is_split_lm_plan
         primary = self._primary_kv_cache
         self._primary_kv_cache = None
@@ -796,8 +780,7 @@ class TritonAutoregressiveHandler:
             layer_k_dims = [int(kp.shape[-1]) for kp in primary.k_pools]
             layer_v_dims = [int(vp.shape[-1]) for vp in primary.v_pools]
         else:
-            lm_name = session_lm_name(gen_info, self.ctx.executors) if (gen_info and getattr(self.ctx, "executors", None)) else None
-            is_split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_name)
+            is_split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_component(self.ctx.pkg.topology))
             exec_dev = getattr(executor, "device", None)
             if exec_dev is None or is_split:
                 _log.info("[KVPrivate] prefix reuse off: no layer map on a split cache")
@@ -960,7 +943,7 @@ class TritonAutoregressiveHandler:
         self, executor, dag, kv_session, kv_interceptor,
         hidden_dim, graph_inputs, uses_embeds,
         uses_abs_pos, device_idx, position_ids_rank,
-        visual_stub_specs, phase_mark, phase_mem_note,
+        visual_stub_specs, phase_mark, phase_mem_note, token_rows,
     ):
         """Attach optional Triton hybrid recurrent state and construct TritonLMSession."""
         from neurobrix.triton.recurrent_state import attach_triton_recurrent_state
@@ -973,6 +956,7 @@ class TritonAutoregressiveHandler:
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
             chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
+            token_rows=token_rows,
         )
 
     def _create_strategy(self, gen_info: Dict,
@@ -1033,39 +1017,20 @@ class TritonAutoregressiveHandler:
                 device_idx=parse_device_idx(self.ctx.primary_device),
             )
 
-        # Default: text strategy (TinyLlama, Qwen3, DeepSeek-MoE, ...)
-        head_name = gen_info.get("head_component", "lm_head")
-        self._ensure_weights_loaded(head_name)
-        head_executor = self.ctx.executors.get(head_name)
-        return TritonTextStrategy(head_executor, session)
-
-    def _unload_non_lm_weights(self, gen_info: Dict):
-        """Unload non-persistent component weights after generation."""
-        lm_name = gen_info.get("lm_component", "language_model")
-        head_name = gen_info.get("head_component", "lm_head")
-        for comp_name in list(self.ctx.executors.keys()):
-            if comp_name not in (lm_name, head_name):
-                self._unload_component_weights(comp_name)
+        if gen_type != "autoregressive_text":
+            raise RuntimeError(f"ZERO FALLBACK: Unknown generation type '{gen_type}'.")
+        head = head_component(self.ctx.pkg.topology)
+        if head is not None:
+            self._ensure_weights_loaded(head)       # loaded as the run gets ready, not at its first token
+        return TritonTextStrategy(LogitsHead(self.ctx, self._ensure_weights_loaded, head))
 
 
 class TritonTextStrategy:
-    """Text LLM generation strategy - zero torch.
+    """Text LLM generation strategy - zero torch: the logits are the declared head's (`LogitsHead`, which hands the
+    hidden rows to the head's own card)."""
 
-    Runs lm_head executor to get logits, prepares decode inputs.
-    """
-
-    def __init__(self, lm_head_executor, session: TritonLMSession):
-        self._head = lm_head_executor
-        self._session = session
-        # Cache lm_head device index for D2D transfer in get_logits.
-        # Canonical FIRST-ordinal parse via the single triton-side helper -
-        # a compound placement ("fgp:cuda:0,cuda:1") must resolve to the
-        # component's own device (cuda:0), matching parse_device_idx at the
-        # other three sites in this file and the compiled mirror; the former
-        # last-ordinal split yielded cuda:1 and sent the logits D2D transfer
-        # to the wrong GPU on a sharded head.
-        dev_str = getattr(lm_head_executor, 'device', 'cuda:0')
-        self._head_device_idx = parse_device_idx(dev_str)
+    def __init__(self, logits_of: LogitsHead):
+        self._logits_of = logits_of
 
     def create_generator(self, defaults: Dict, resolver, tokenizer) -> TritonGenerator:
         from neurobrix.core.module.tokenizer.contract import facts_of
@@ -1075,35 +1040,13 @@ class TritonTextStrategy:
         return TritonGenerator(config)
 
     def get_logits_all(self, hidden: Tensor) -> Tensor:
-        """Run lm_head over ALL positions ([B, T, H] -> [B, T, V]) -
-        the teacher-forced scoring entry (quant-ppl-scoring). Same
-        device dance as get_logits, no last-position select."""
-        hdev = getattr(hidden, "device", None)
-        hidden_dev = hdev.index if hdev is not None and hdev.index is not None else 0
-        head_dev = self._head_device_idx
-        if hidden_dev != head_dev:      # the library's card-to-card copy (a strided view materialised, source synced)
-            hidden = transfer_tensor(hidden, head_dev)
-        outputs = self._head.run({"input": hidden})
-        for _k, val in outputs.items():
-            return val
-        raise RuntimeError("lm_head produced no output.")
+        """The logits of ALL positions ([B, T, H] -> [B, T, V]): the teacher-forced scoring entry
+        (quant-ppl-scoring)."""
+        return self._logits_of(hidden)
 
     def get_logits(self, hidden: Tensor, step_idx: int) -> Tensor:
-        """Run lm_head to get logits from last hidden state."""
-        last_hidden = hidden.select(1, hidden.shape[1] - 1).unsqueeze(1)
-
-        # Transfer hidden to lm_head's device if different (pipeline parallel)
-        ldev = getattr(last_hidden, "device", None)
-        hidden_dev = ldev.index if ldev is not None and ldev.index is not None else 0
-        head_dev = self._head_device_idx
-        if hidden_dev != head_dev:      # a [B>1] select() is a strided view: the library's copy materialises it
-            last_hidden = transfer_tensor(last_hidden, head_dev)
-
-        outputs = self._head.run({"input": last_hidden})
-        # Find the output tensor
-        for key, val in outputs.items():
-            return val
-        raise RuntimeError("lm_head produced no output.")
+        """The last position's logits, [B, 1, V]."""
+        return self._logits_of(hidden[:, -1:, :])
 
     def embed_token(self, next_token: Tensor, step_idx: int) -> None:
         """Text path: graph embeds token_ids internally → no separate embed step."""

@@ -131,9 +131,7 @@ def decoder_of(model_dir: Path) -> dict | None:
     topology's flow, which is true of autoregressive_generation, audio_llm,
     tts_llm, vlm, encoder_decoder, dual_ar and next_token_diffusion alike,
     and false of the diffusion and forward-pass flows. And which component is
-    that decoder - answered by `generation.lm_component` when the topology
-    names one, and otherwise by there being exactly one component that
-    declares an attention stack over a vocabulary.
+    that decoder - answered by `flow.generation.lm_component`.
 
     An earlier version asked only whether the flow type was literally
     "autoregressive_generation" and looked only at `lm_component`. It called
@@ -158,20 +156,15 @@ def decoder_of(model_dir: Path) -> dict | None:
         return {"skip": "it steps a decoder, but no component profile declares "
                         "both a head dimension and a vocabulary - this cell "
                         "cannot compute the length from its config"}
-    named = (flow.get("generation") or {}).get("lm_component")
+    named = flow["generation"]["lm_component"]
     chosen = next((c for c in candidates if c["component"] == named), None)
     if chosen is None:
-        if len(candidates) > 1:
-            return {"skip": "its topology names no lm_component and "
-                            + str(len(candidates)) + " components declare a "
-                            "decoder stack ("
-                            + ", ".join(c["component"] for c in candidates)
-                            + "); refusing to guess which one the loop steps"}
-        chosen = candidates[0]
+        return {"skip": f"its decoder {named!r} declares no head dimension and vocabulary in its profile (declared by "
+                        + ", ".join(c["component"] for c in candidates) + ")"}
     others = [c for c in candidates if c["component"] != chosen["component"]]
     return {
         "lm_component": chosen["component"],
-        "head_component": (flow.get("generation") or {}).get("head_component"),
+        "head_component": flow["generation"]["head_component"],
         "model_type": (topo.get("model_type") or "").lower(),
         "flow_type": flow.get("type"),
         "head_dim": chosen["head_dim"],

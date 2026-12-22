@@ -25,13 +25,12 @@ here is refused by name.
 
 from __future__ import annotations
 
-import json
 import math
 import os
 
 import torch
 
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.pytorch.strategies.base import ExecutionStrategy
@@ -282,6 +281,7 @@ class LayerStreamingStrategy(ExecutionStrategy):
         self._installed: set = set()
         self._cut_verified: set = set()
         self._non_block: Dict[str, set] = {}
+        self._read_by_the_flow: Optional[frozenset] = None      # `_flow_read`
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
@@ -350,19 +350,24 @@ class LayerStreamingStrategy(ExecutionStrategy):
                 f"budgeted.")
         return dag
 
+    def _flow_read(self, nbx_path) -> frozenset:
+        """The components whose executor the flow reads outside a graph, read from the container once."""
+        if self._read_by_the_flow is None:
+            from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of
+            self._read_by_the_flow = components_read_by_the_flow(self.context.topology, index_of(nbx_path))
+        return self._read_by_the_flow
+
     def _ensure_flow_reads(self, component_name: str, base: Any) -> None:
-        """Hold the component's non-block weights on its BASE executor, once, when a flow reads
-        it by name (`flow_reads_by_name`: the flow embeds its tokens from this executor's table, or
-        projects its logits with this head's weight) -
+        """Hold the component's non-block weights on its BASE executor, once, when the flow reads a table, a tied
+        weight or its head there (`flow_reads.components_read_by_the_flow`, the plan's own reader) or embeds into it -
         what a whole executor holds and a streamed base did not: Apple silicon's 30 "requires
         embed_tokens weight" refusals. Prism budgets these bytes as resident beside the pieces. Idempotent (a held
         key is not reloaded), and called on every entry, so a base unloaded between phases gets
         them back."""
-        from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
-        if not flow_reads_by_name(component_name, getattr(base, "_dag", None),
-                                  getattr(self.context, "topology", None)):
-            return                    # no flow reads this component by name: nothing to hold
+        from neurobrix.pytorch.prism.layer_partition import flow_embeds_into
         nbx_path = self._nbx_path(component_name)
+        if component_name not in self._flow_read(nbx_path) and not flow_embeds_into(getattr(base, "_dag", None)):
+            return                    # the flow reads nothing of this component: nothing to hold
         streamed_keys = self._wire_disk_stream_sources(component_name, base)
         if component_name not in self._non_block:            # read once, not per step
             all_keys = base.non_block_keys(nbx_path, component_name)
@@ -858,44 +863,6 @@ class LayerStreamingStrategy(ExecutionStrategy):
             }
         return built
 
-    @staticmethod
-    def _role_keys_from_facts(
-        component_name: str,
-        executor: Any,
-        streamed_keys: Mapping[str, int],
-        tensors_meta: Mapping[str, Mapping[str, Any]],
-        topology: Optional[Mapping[str, Any]],
-    ) -> Tuple[List[str], Optional[str]]:
-        """Resolve `(embed_keys, head_key)` from container `semantic` metadata and flow/graph facts."""
-        embed_keys: List[str] = []
-        head_key: Optional[str] = None
-        for key in sorted(streamed_keys):
-            sem = (tensors_meta.get(key) or {}).get("semantic") or {}
-            btype = str(sem.get("block_type") or "").strip().lower()
-            if btype == "emb" and len((tensors_meta.get(key) or {}).get("shape") or ()) == 2:
-                embed_keys.append(key)
-            elif btype in ("head", "lm_head") and head_key is None:
-                head_key = key
-
-        flow = (topology or {}).get("flow") or {}
-        vlm_info = flow.get("vlm") or {}
-        gen_info = flow.get("generation") or {}
-        head_comp = vlm_info.get("head_component") or gen_info.get("head_component")
-
-        if head_key is None and head_comp and component_name == head_comp:
-            dag_tensors = ((getattr(executor, "_dag", None) or {}).get("tensors") or {})
-            dag_2d = [
-                tid[len("param::"):]
-                for tid in dag_tensors
-                if tid.startswith("param::")
-                and tid[len("param::"):] in streamed_keys
-                and tid[len("param::"):] not in embed_keys
-                and len((tensors_meta.get(tid[len("param::"):]) or {}).get("shape") or ()) == 2
-            ]
-            if len(dag_2d) == 1:
-                head_key = dag_2d[0]
-        return embed_keys, head_key
-
     def _wire_disk_stream_sources(self, component_name: str, executor: Any) -> Dict[str, int]:
         """Populate disk-stream attributes and the streamed tensors' disk-stream specs on `executor`."""
         streamed_keys = self.disk_stream_plan_for(component_name)
@@ -908,31 +875,23 @@ class LayerStreamingStrategy(ExecutionStrategy):
             loader.evict_streamed_pages = True
 
         nbx_path = self._nbx_path(component_name)
-        index_path = os.path.join(str(nbx_path), "components", component_name, "weights_index.json")
-        if not os.path.isfile(index_path):
+        from neurobrix.core.runtime.flow_reads import disk_role, index_of
+        stored = index_of(nbx_path)
+        tensors_meta = stored(component_name)
+        if not tensors_meta:
             return streamed_keys
-        with open(index_path, encoding="utf-8") as f:
-            tensors_meta = (json.load(f).get("tensors") or {})
-
-        embed_keys, head_key = self._role_keys_from_facts(
-            component_name,
-            executor,
-            streamed_keys,
-            tensors_meta,
-            getattr(self.context, "topology", None),
-        )
-        resolved_roles = set(embed_keys) | ({head_key} if head_key is not None else set())
-        unresolved = sorted(k for k in streamed_keys if k not in resolved_roles)
+        roles = {key: disk_role(self.context.topology, stored, component_name, key,
+                                (tensors_meta.get(key) or {}).get("shape") or ()) for key in sorted(streamed_keys)}
+        unresolved = [key for key, role in roles.items() if role is None]
         if unresolved:
             raise RuntimeError(
                 f"ZERO FALLBACK: disk_stream_tensors for '{component_name}' contains key(s) "
                 f"{unresolved} with no resolvable embedding or head streaming role"
             )
 
-        roles = {ek: "embed" for ek in embed_keys}
+        head_key = next((key for key, role in roles.items() if role == "lm_head"), None)
         bias_key = None
         if head_key is not None:
-            roles[head_key] = "lm_head"
             cand_bias = "bias" if head_key == "weight" else (head_key[:-len(".weight")] + ".bias" if head_key.endswith(".weight") else None)
             bias_key = cand_bias if cand_bias and cand_bias in tensors_meta else None
             if bias_key is not None:

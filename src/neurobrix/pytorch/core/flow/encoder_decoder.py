@@ -9,7 +9,6 @@ ZERO SEMANTIC: No knowledge of "Whisper" or "speech".
 ZERO HARDCODE: All parameters from NBX container.
 """
 import time
-from neurobrix.pytorch.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
 import torch
 from neurobrix.pytorch.core.device_utils import device_multinomial
@@ -19,10 +18,8 @@ from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import maybe_log_topk   # both branches
-from neurobrix.core.flow.shared_steps import (
-    inject_tied_embed_weight, prepare_logits_head, require_logits_head,
-    run_head_executor, unload_encoder_decoder_components,
-)
+from neurobrix.core.runtime.lm_facts import head_component, lm_component
+from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 from neurobrix.core.flow.encoder_decoder import log  # this file's pure names: one object, shared state
 
 
@@ -39,20 +36,15 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
           - component: model.decoder
             execution: autoregressive
             cross_attention_from: model.encoder
-            logits_source: embed_weight_tied | tied | self | lm_head | head
+    topology.flow.generation:
+        lm_component, head_component (null: the decoder's graph gives the logits)
     """
 
-    def _resolve_stages_and_seek(self, stages, defaults):
-        """Resolve encoder/decoder stages (last match per role) and long-form timestamp-seek state."""
-        encoder_stage, decoder_stage = None, None
-        for s in stages:
-            ex = s.get("execution", "forward")
-            if ex == "forward":
-                encoder_stage = s
-            elif ex == "autoregressive":
-                decoder_stage = s
-        if encoder_stage is None or decoder_stage is None:
-            raise RuntimeError("ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage (encoder) and one 'autoregressive' stage (decoder).")
+    def _resolve_encoder_and_seek(self, stages, defaults):
+        """The encoder (the flow's forward stage) and the long-form timestamp-seek state."""
+        encoders = [s["component"] for s in stages if s.get("execution", "forward") == "forward"]
+        if len(encoders) != 1:
+            raise RuntimeError(f"ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage, its encoder; it declares {encoders}.")
         # Long-form (D-STT-LONGFORM-CHUNKING): audio longer than one
         # window runs the vendor's timestamp-seek algorithm - decode a
         # window with timestamps, seek to the end of its last complete
@@ -71,7 +63,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                     f"this container was built before the toolchain copied it. Rebuild it with the current toolchain, or pass audio no longer than one window ({seek_ctx['chunk_s']:.0f} s)."
                 )
             log.debug(f"   [Audio] Long-form: timestamp seek over {len(seek_ctx['audio']) / seek_ctx['sr']:.1f} s")
-        return encoder_stage, decoder_stage, seek_ctx, ts_ids
+        return encoders[0], seek_ctx, ts_ids
 
     def _run_encoder_window(self, enc_name: str, n_win: int, seek: int, seek_ctx):
         """Run the encoder on the current window and store its output for cross-attention."""
@@ -110,8 +102,8 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
         preprocess_audio_input(self.ctx, audio_config, stages)
         # ── Step 2: Forward encoder ──
-        encoder_stage, decoder_stage, seek_ctx, ts_ids = self._resolve_stages_and_seek(stages, defaults)
-        enc_name, dec_name = encoder_stage["component"], decoder_stage["component"]
+        enc_name, seek_ctx, ts_ids = self._resolve_encoder_and_seek(stages, defaults)
+        dec_name = lm_component(self.ctx.pkg.topology)
         feat_var = audio_config.get("input", {}).get("variable", "global.input_features")
         feat_short = feat_var.split(".")[-1]
         all_ids, all_texts, seek, n_win = [], [], 0, 0
@@ -127,7 +119,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             encoder_output = self._run_encoder_window(enc_name, n_win, seek, seek_ctx)
             enc_frames = int(encoder_output.shape[1]) if encoder_output is not None else None
             adv = self._decode_one_window(
-                decoder_stage, dec_name, defaults, all_ids, all_texts,
+                dec_name, defaults, all_ids, all_texts,
                 seek_ctx=seek_ctx, ts_ids=ts_ids, mel_frames=mel_frames, encoder_frames=enc_frames,
             )
             if not seek_ctx or decode_stop.honoured_at() is not None:
@@ -136,7 +128,9 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             if seek >= seek_total:
                 break
         if not self.ctx.persistent_mode:
-            unload_encoder_decoder_components(self.ctx, self._unload_component_weights, release_flow_memory, flow, decoder_stage, enc_name, dec_name)
+            for component in filter(None, (enc_name, dec_name, head_component(self.ctx.pkg.topology))):
+                self._unload_component_weights(component)
+            release_flow_memory(self.ctx.primary_device)
         self.ctx.variable_resolver.resolved["global.generated_token_ids"] = all_ids
         if n_win > 1:
             text = " ".join(t.strip() for t in all_texts if t and t.strip())
@@ -152,7 +146,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         from neurobrix.core.flow.decoder_cache import open_decoder_cache
         return open_decoder_cache(self.ctx, dec_name, max_tokens)
 
-    def _prepare_decoder_params(self, decoder_stage, defaults, seek_ctx, ts_ids):
+    def _prepare_decoder_params(self, defaults, seek_ctx, ts_ids):
         """Validate decoder sampling config and return forced token map and bounds."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         from neurobrix.core.module.sampling_contract import enforce_sampling_support
@@ -189,7 +183,6 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         return (
             max_tokens, temperature, eos_token_id,
             decoder_start_token_id,
-            decoder_stage.get("logits_source", "embed_weight_tied"),
             sampling_value(_res, defaults, "repetition_penalty", "encoder_decoder (compiled)"),
             forced_map, whisper_begin_index(forced_map),
         )
@@ -245,19 +238,16 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             _all_texts.append(str(generated_ids))
         return advance_samples
 
-    def _decode_one_window(self, decoder_stage, dec_name, defaults,
+    def _decode_one_window(self, dec_name, defaults,
                            _all_ids, _all_texts, seek_ctx=None, ts_ids=None,
                            mel_frames=None, encoder_frames=None):
         """Decode one window; in long-form returns the seek advance in samples (None = consume the whole window)."""
         # ── Step 3: Autoregressive decode with cross-attention ──
-        max_tokens, temperature, eos_token_id, start_id, logits_source, repetition_penalty, forced_map, begin = self._prepare_decoder_params(decoder_stage, defaults, seek_ctx, ts_ids)
+        max_tokens, temperature, eos_token_id, start_id, repetition_penalty, forced_map, begin = self._prepare_decoder_params(defaults, seek_ctx, ts_ids)
         log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
         self._ensure_weights_loaded(dec_name)
-        head_name = prepare_logits_head(self.ctx, self._ensure_weights_loaded, decoder_stage)
-        # Get embed weight for weight-tied logits
-        embed_weight = self._get_embed_weight(dec_name)
-        inject_tied_embed_weight(self.ctx, dec_name, embed_weight)
+        logits_of = LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
         device, generated_ids = self.ctx.primary_device, [start_id]
         # Decoder KV cache (the text flow's brick, adopted here): the
         # self-attentions cache their keys/values, the cross-attentions keep
@@ -275,13 +265,13 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             input_ids = torch.tensor(token_ids, dtype=torch.long, device=device)
             self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
             self.ctx.variable_resolver.resolved["input_ids"] = input_ids
-            embed_weight = decoder_call(self.ctx, self._execute_component, dec_name, embed_weight, lambda: self._get_embed_weight(dec_name))
+            self._execute_component(dec_name, "forward", None)
             if kv is not None and step == 1:
                 kv.set_decode_mode(actual_seq_len=1)
             decoder_output = self._get_component_output(dec_name)
             if decoder_output is None:
                 break
-            logits = self._compute_logits(decoder_output, embed_weight, logits_source, head_name=head_name) if head_name else self._compute_logits(decoder_output, embed_weight, logits_source)
+            logits = logits_of(decoder_output[:, -1:, :])
             pos = len(generated_ids)
             next_token = (
                 forced_map[pos] if pos in forced_map and forced_map[pos] is not None
@@ -305,48 +295,6 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         return self._finish_window_seek(dec_name, generated_ids, begin, ts_ids, eos_token_id, seek_ctx, mel_frames, encoder_frames, _all_ids, _all_texts)
 
     # ─── Helpers ──────────────────────────────────────────────────────────────
-
-    def _get_embed_weight(self, comp_name: str) -> Optional[torch.Tensor]:
-        """Get TOKEN embedding weight for weight-tied logits.
-
-        NeuroTax standard: token_embed.weight (token embeddings).
-        Must NOT match embed_positions.weight (positional embeddings)
-        which has a different shape and purpose.
-        """
-        executor = self.ctx.executors.get(comp_name)
-        if executor is not None:
-            # Priority: exact token_embed match first
-            for key in executor._weights:
-                if "token_embed" in key:
-                    return executor._weights[key]
-            # Fallback: largest 2D embed weight (vocab_size > pos_table)
-            best = None
-            for key in executor._weights:
-                if "embed" in key and executor._weights[key].ndim == 2:
-                    w = executor._weights[key]
-                    if best is None or w.shape[0] > best.shape[0]:
-                        best = w
-            return best
-        return None
-
-    def _compute_logits(
-        self, hidden_states: torch.Tensor, embed_weight: Optional[torch.Tensor],
-        logits_source: str, head_name: Optional[str] = None,
-    ) -> torch.Tensor:
-        """Compute logits from hidden states."""
-        last_hidden = hidden_states[:, -1:, :]
-
-        if logits_source in ("head", "lm_head"):
-            resolved_head = require_logits_head(self.ctx, logits_source, head_name)
-            self._ensure_weights_loaded(resolved_head)
-            executor = self.ctx.executors[resolved_head]
-            return run_head_executor(executor, last_hidden)
-
-        if logits_source in ("embed_weight_tied", "tied") and embed_weight is not None:
-            w = embed_weight.to(dtype=last_hidden.dtype)
-            return torch.matmul(last_hidden, w.T)
-
-        return last_hidden
 
     def _sample_token(
         self, logits: torch.Tensor, temperature: float,

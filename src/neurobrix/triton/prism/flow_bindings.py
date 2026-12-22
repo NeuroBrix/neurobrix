@@ -39,6 +39,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
+
 
 class _Shape:
     """A shape the runtime's binder reads (`SymbolResolver.bind_from_inputs` reads `.shape`)."""
@@ -108,14 +110,7 @@ class FlowBindings:
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
         Janus-Pro-7B, built at 704 positions (576 image tokens + 128), priced its text logits over 5 x 704 rows,
         687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the reference GPU host's split on a V100, 2026-10-28)."""
-        gen = self.flow.get("generation") or {}
-        lm = gen.get("lm_component")
-        if not lm or self.cache_path is None:
-            return None
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        if resolve_flow_name(lm, names) != comp:
+        if self.cache_path is None or decode_lm_component(self.topology) != comp:
             return None
         asked = getattr(input_config, "seq_len", None) if input_config is not None else None
         if asked:
@@ -133,29 +128,23 @@ class FlowBindings:
         a 1 024-row prefill chunk, for logits no engine computes (2026-11-10). None for any other component, and for
         a scoring request (`InputConfig.scoring`, `--set global.score_mode=1`), whose head does run every position
         (`get_logits_all`): its rows are the request's."""
-        head = (self.flow.get("generation") or {}).get("head_component")
-        if not head or self.cache_path is None or getattr(input_config, "scoring", False):
+        if getattr(input_config, "scoring", False) or not self._decodes():
             return None
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        return 1 if resolve_flow_name(head, names) == comp else None
+        generation = self.flow["generation"]
+        return 1 if comp in (generation.get("head_component"), decoder_names(self.flow)[1]) else None
 
     def head_runs_without_amp(self, comp: str) -> bool:
-        """True when `comp` is the TEXT generation head, which the compiled flow runs with AMP off
-        (`core/flow/autoregressive.py` `_create_strategy`: "logits are scores, not activations" - the fp32 upcast would
-        copy vocabulary x hidden). With AMP off no dtype wrapper copies an operand (`DtypeEngine.compile_op`), so the
-        head's transposed weight is read as the view it is: its bytes are no activation on the compiled engine either
-        (`profiler.weight_transposes_read_in_place`, the Triton engines' rule). Not the image-token head nor a VLM's
-        head: the flow leaves their AMP on, and their price is unchanged."""
-        gen = self.flow.get("generation") or {}
-        head = gen.get("head_component")
-        if gen.get("type") != "autoregressive_text" or not head or self.cache_path is None:
-            return False
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        return resolve_flow_name(head, names) == comp
+        """True when `comp` is the text head (`lm_facts.decoder_names`), which every compiled flow runs with AMP off
+        (`LogitsHead`: "logits are scores, not activations" - the fp32 upcast would copy vocabulary x hidden). With AMP
+        off no dtype wrapper copies an operand (`DtypeEngine.compile_op`), so the head's transposed weight is read as
+        the view it is: its bytes are no activation on the compiled engine either
+        (`profiler.weight_transposes_read_in_place`, the Triton engines' rule). Not the image-token head: the flow
+        leaves its AMP on."""
+        return self._decodes() and decoder_names(self.flow)[1] == comp
+
+    def _decodes(self) -> bool:
+        """Whether the container's flow decodes tokens (`lm_facts.DECODING_FLOWS`)."""
+        return self.flow.get("type") in DECODING_FLOWS
 
     def prompt_facts(self, enc: str):
         """The diffusion prompt facts of text encoder `enc` (its tokenizer's `modules/<tok>/tokenizer_config.json`,

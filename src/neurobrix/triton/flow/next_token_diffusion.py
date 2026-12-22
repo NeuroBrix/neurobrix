@@ -42,6 +42,9 @@ from neurobrix.triton.cfg.engine import TritonCFGEngine
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
+from neurobrix.triton.flow.logits_head import LogitsHead
+from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.shared_steps import (   # both branches
     _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
@@ -50,7 +53,6 @@ import logging
 from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
                                               speech_diffusion_prompt_ids)
 from nbxtensor import device as _nbx_device
-from neurobrix.triton.dtype import out_of_graph_store_half
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
 
@@ -92,12 +94,24 @@ def speaker_prompt_ids(tok, prompt: str, defaults) -> List[int]:
 class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     """Triton-mode VibeVoice next-token-diffusion TTS (Tensor end-to-end)."""
 
-    LM = "model.language_model"
     HEAD = "model.prediction_head"
     ACOUSTIC_TOK = "model.acoustic_tokenizer"
     SEMANTIC_TOK = "model.semantic_tokenizer"
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
+
+    @property
+    def _lm(self) -> str:
+        """The decoder of the control tokens, as the container names it (`lm_facts.lm_component`)."""
+        return lm_component(self.ctx.pkg.topology)
+
+    def _components(self) -> List[str]:
+        """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors."""
+        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), self.HEAD, self.ACOUSTIC_TOK,
+                            self.SEMANTIC_TOK, self.ACOUSTIC_CONN, self.SEMANTIC_CONN) if c is not None]
+
+    def _logits_head(self) -> LogitsHead:
+        return LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
 
     def _step_convention(self) -> dict:
         """Contract 2.2 (amendment 6): the prediction head's declared step convention, read once per flow - its
@@ -154,10 +168,9 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         max_steps = int(max_tokens_of(_ov, defaults, open_bound=lambda: window_bound(
             defaults, len(prompt_ids),
             times=read_fact(defaults, "max_length_times", where=_WHERE, kind=int))))
-        _log.debug(f"   [{self.LM}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
+        _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
-        for comp in (self.LM, self.HEAD, self.ACOUSTIC_TOK, self.SEMANTIC_TOK,
-                     self.ACOUSTIC_CONN, self.SEMANTIC_CONN):
+        for comp in self._components():
             self._ensure_weights_loaded(comp)
 
         with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
@@ -166,8 +179,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
                 valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias, acoustic, semantic)
         elapsed = (time.perf_counter() - start) * 1000
-        _log.debug(f"   [{self.LM}] {step + 1} steps, {n_diffusion} speech_diffusion tokens in {elapsed:.0f}ms")
-        _log.debug(f"   [{self.LM}] emitted histogram: start={emitted_tokens.count(speech_start_id)} "
+        _log.debug(f"   [{self._lm}] {step + 1} steps, {n_diffusion} speech_diffusion tokens in {elapsed:.0f}ms")
+        _log.debug(f"   [{self._lm}] emitted histogram: start={emitted_tokens.count(speech_start_id)} "
                    f"diff={emitted_tokens.count(speech_diffusion_id)} end={emitted_tokens.count(speech_end_id)} "
                    f"eos={emitted_tokens.count(eos_token_id)}")
 
@@ -181,8 +194,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
         if not self.ctx.persistent_mode:
-            for comp in (self.LM, self.HEAD, self.ACOUSTIC_TOK, self.SEMANTIC_TOK,
-                         self.ACOUSTIC_CONN, self.SEMANTIC_CONN):
+            for comp in self._components():
                 self._unload_component_weights(comp)
             release_flow_memory(self.ctx.primary_device)
 
@@ -196,25 +208,19 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         device. The CFG negative context (the open speech segment alone) is a
         second decode BRANCH of the same interceptor (kv_cache.KVBranch), run
         on the speech_diffusion steps only with what the step before fed the
-        LM. The embedding table never leaves the device: the constrained
-        argmax is a [1,H]x[H,n_valid] matmul on the device over the valid
-        tokens' rows. `acoustic` and `semantic` are the two tokenizers' open
+        LM. `acoustic` and `semantic` are the two tokenizers' open
         streams (`temporal_stream_runner.Stream`)."""
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         ar = TritonAutoregressiveHandler(self.ctx, self._execute_component,
                                          self._ensure_weights_loaded, self._unload_component_weights)
-        session = ar._create_session({"lm_component": self.LM})
-        executor = self.ctx.executors[self.LM]
-        embed_w = executor.get_embed_tokens()
-        if embed_w is None:
-            raise RuntimeError("ZERO FALLBACK: could not locate tied embed weight in language_model.")
+        session = ar._create_session()
+        token_rows = TokenRows(self.ctx, self._ensure_weights_loaded, token_table(self.ctx.pkg.topology, self._lm))
+        logits_of = self._logits_head()
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
-        valid_rows = nbxtensor.nn.functional.embedding(Tensor.from_numpy(np.asarray(valid_arr, dtype=np.int64)), embed_w)  # [n_valid, H]
-        valid_rows_t = valid_rows.to(DType.float32).transpose(0, 1).contiguous()                     # [H, n_valid]
         use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
         pos_branch = session.branch_state()
         neg_branch = session.new_branch() if use_cfg else None
-        _log.debug(f"   [{self.LM}] next-token-diffusion (max_steps={max_steps}, "
+        _log.debug(f"   [{self._lm}] next-token-diffusion (max_steps={max_steps}, "
                    f"ddpm_steps={ddpm_steps}, cfg={cfg_scale}), KV-cached decoder"
                    f"{' with a negative branch' if use_cfg else ''}...")
         start = time.perf_counter()
@@ -230,9 +236,9 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         seq = len(prompt_ids)
         dummy = ids([0])
         for step in range(max_steps):
-            logits = nbxtensor.matmul(last_hidden.to(DType.float32), valid_rows_t,
-                                      contract_half=out_of_graph_store_half())         # [1, n_valid]
-            next_token = int(valid_arr[int(nbxtensor.argmax(logits, dim=-1).item())])
+            # the creator's constraint (VibeVoiceTokenConstraintProcessor): every other token's score is minus infinity
+            logits = _to_numpy(logits_of(last_hidden.unsqueeze(1)))[0, -1]                    # [vocabulary]
+            next_token = int(valid_arr[int(np.argmax(logits[valid_arr]))])
             from neurobrix.kernels import census as _census
             if _census.active():
                 # A shadow's constrained argmax picks one control token and keeps picking it (`start=0 diff=0 end=2048`), so the branch that
@@ -245,11 +251,11 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                           "start" if next_token == speech_start_id else
                           "end" if next_token == speech_end_id else
                           "diff" if next_token == speech_diffusion_id else str(next_token))
-                _log.debug(f"   [{self.LM}] step {step}: tok={_tname} "
+                _log.debug(f"   [{self._lm}] step {step}: tok={_tname} "
                            f"(diff_so_far={n_diffusion}, seq={seq})")
             if next_token == eos_token_id:
                 break
-            next_embed = nbxtensor.nn.functional.embedding(ids([next_token]), embed_w)                              # [1,1,H]
+            next_embed = token_rows([[next_token]])                              # [1,1,H]
             if next_token == speech_diffusion_id:
                 n_diffusion += 1
                 pos_cond = last_hidden

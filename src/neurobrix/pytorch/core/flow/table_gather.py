@@ -30,12 +30,15 @@ delivery on the caller's device, in the same function.
 When table and context share a device every transfer below is a no-op and the result is the
 plain `F.embedding(ids, table)`, byte for byte.
 
-ATen only (the compiled engine). The Triton mirror gathers through `wrappers.embedding`,
+ATen only (the compiled engine). The Triton twin (`triton/flow/table_gather.py`) gathers through the library,
 and its loader keeps non-block weights on the card under the same plan
 (`triton/weight_loader.py`), so it has no such boundary to cross.
 """
-from typing import Any, Optional, Sequence, Union
+from typing import Any, Callable, Optional, Sequence, Union
+
 import torch
+
+from neurobrix.core.runtime.lm_facts import TokenTable
 
 
 def gather_rows(
@@ -48,7 +51,7 @@ def gather_rows(
     """`table[ids]`, gathered on the table's device and delivered on `device`.
 
     table   the weight the flow read by name, wherever its plan placed it, or the handle of a table the plan
-            streams from disk (`DiskStreamEmbedRef`, from the shared steps' `_get_embed_weight`)
+            streams from disk (`DiskStreamEmbedRef`, as `TokenRows` makes it)
     ids     the row indices: an integer tensor on any device, or a (nested) list of ints -
             the result has the shape of `ids` plus the table's trailing dims
     device  where the caller's context lives (required: the caller names it, the table's
@@ -83,3 +86,37 @@ def gather_rows(
     if dtype is None:
         return rows.to(device=device)
     return rows.to(device=device, dtype=dtype)
+
+
+class TokenRows:
+    """The rows of one table the container declares (`lm_facts.token_table`), multiplied by its declared scale.
+
+    The table is found by its declared name at every lookup, never held: a plan made again in the middle of a request
+    frees every table and loads it again, and a table kept from before would be the old load's."""
+
+    def __init__(self, ctx, ensure_loaded: Callable[[str], None], table: TokenTable):
+        self._ctx, self._ensure_loaded, self._table = ctx, ensure_loaded, table
+
+    def __call__(self, ids: Union[torch.Tensor, Sequence[Any]], *, device: Union[str, torch.device],
+                 dtype: Optional[torch.dtype] = None) -> torch.Tensor:
+        rows = gather_rows(self.table(), ids, device=device, dtype=dtype)
+        return rows if self._table.scale == 1.0 else rows * self._table.scale
+
+    def table(self) -> Any:
+        """The weight as its component holds it now, loaded when it is not, or the handle of its rows on disk."""
+        found = self._held()
+        if found is None:
+            self._ensure_loaded(self._table.component)
+            found = self._held()
+        if found is None:
+            raise RuntimeError(f"ZERO FALLBACK: the token table '{self._table.weight}' that topology.json declares in "
+                               f"component '{self._table.component}' is not among the weights it loaded.")
+        return found
+
+    def _held(self) -> Any:
+        executor = self._ctx.executors[self._table.component]
+        spec = (getattr(executor, "disk_stream_specs", None) or {}).get(self._table.weight)
+        if spec is not None:
+            return executor.disk_stream_strategy.make_disk_stream_embed_ref(
+                {self._table.weight: spec}, device=executor.device, compute_dtype=executor.dtype)
+        return (executor._weights or {}).get(self._table.weight)

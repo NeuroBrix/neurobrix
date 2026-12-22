@@ -58,6 +58,9 @@ from neurobrix.core.flow.placed_prompt import places_patches_and_sounds, placed_
 from neurobrix.core.runtime.prompt_length import image_positions, image_row_tokens   # the merged patch count Prism prices too
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
+from .logits_head import LogitsHead
+from .table_gather import TokenRows
 from .vlm_placed import placed_vectors
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs, with_row_tokens
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
@@ -66,7 +69,6 @@ from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this b
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device
-from neurobrix.triton.dtype import out_of_graph_store_half
 _log = logging.getLogger(__name__)
 
 
@@ -238,8 +240,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         resolved = self.ctx.variable_resolver.resolved
 
         vision_name = vlm.get("vision_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
 
         # ── Staged-splice contract detection (R30 mirror of the compiled
         # flow) - data-driven from the vision graph's declared inputs: a
@@ -253,10 +254,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _fs = is_fixed_square_vlm(vlm)
         image_token_id = vlm.get("image_token_id")
         merge = vlm.get("spatial_merge_size")
-        if not vision_name or not lm_name or image_token_id is None or (not merge and not _fs):
+        if not vision_name or image_token_id is None or (not merge and not _fs):
             raise RuntimeError(
                 "ZERO FALLBACK: topology.flow.vlm must declare "
-                "vision_component, lm_component, image_token_id and "
+                "vision_component, image_token_id and "
                 "spatial_merge_size.")
 
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
@@ -504,23 +505,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires "
-                f"embed_tokens weight.")
 
         parts: List[Tensor] = []
         if prefix_ids:
-            parts.append(self._embed_ids(prefix_ids, embed_weight, dtype))
+            parts.append(token_rows([prefix_ids], dtype=dtype))
         if modal_embeds is not None:
             if has_image and _le:
                 _rows = image_row_tokens(lm_cfg, h // merge, "runtime/defaults.json lm_config")
-                modal_embeds = with_row_tokens(modal_embeds, len(_rows), self._embed_ids(_rows, embed_weight, dtype))
+                modal_embeds = with_row_tokens(modal_embeds, len(_rows), token_rows([_rows], dtype=dtype))
                 n_modal = int(modal_embeds.shape[1])
             parts.append(modal_embeds)
         if suffix_ids:
-            parts.append(self._embed_ids(suffix_ids, embed_weight, dtype))
+            parts.append(token_rows([suffix_ids], dtype=dtype))
         if not parts:
             raise RuntimeError(
                 "ZERO FALLBACK: vlm flow assembled an empty context "
@@ -568,11 +564,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             next_pos = int(context_embeds.shape[1])
             base_positions_np = np.arange(next_pos, dtype=np.int64).reshape(1, -1)
 
-        logits_source = ("lm_head"
-                         if (head_name and head_name in self.ctx.executors)
-                         else "embed_weight_tied")
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
 
@@ -654,8 +647,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 break
             keep_hidden_tap(_tap_rows, resolved, lm_name, _was_whole)
 
-            logits = self._compute_logits(
-                output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -669,7 +661,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            token_embed = self._embed_ids([next_token], embed_weight, dtype)
+            token_embed = token_rows([[next_token]], dtype=dtype)
             _ctx_buf.append(token_embed)
             if os.environ.get("NBX_VLM_STEP_SYNC"):
                 # Binary race probe: force the flow's async tail (logits
@@ -713,7 +705,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "generated_ids": generated_ids,
                 "context_embeds": context_embeds,
                 "hidden_tap": _tap,
-                "lm_name": lm_name,
             })
 
         if not self.ctx.persistent_mode:
@@ -779,15 +770,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         vision_name = vlm.get("vision_component")
         proj_name = vlm.get("vision_projection_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
         audio_name = vlm.get("audio_component")
         aproj_name = vlm.get("audio_projection_component")
         pre = vlm.get("preprocessing") or {}
         apre = vlm.get("audio_preprocessing") or {}
-        if not lm_name:
-            raise RuntimeError(
-                "ZERO FALLBACK: staged vlm contract requires lm_component.")
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # Positions discriminator (R30 mirror): plain [B, S] positions
@@ -999,11 +986,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed "
-                "weight.")
 
         # The speech contract's tts template (`core.flow.base.tts_template`): the tts-bos marker ends the assistant
         # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
@@ -1014,18 +996,15 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
         # the context embeds the full ids, unk placeholders included.
-        context_embeds = self._embed_ids(ids, embed_weight, dtype)
+        context_embeds = token_rows([ids], dtype=dtype)
         hidden_size = context_embeds.shape[2]
         _zero_stub = Tensor.from_numpy(
             np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
         vis_src = modal_embeds if span_kind == "image" else _zero_stub
         aud_src = modal_embeds if span_kind == "audio" else _zero_stub
 
-        logits_source = ("lm_head"
-                         if (head_name and head_name in self.ctx.executors)
-                         else "embed_weight_tied")
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -1071,8 +1050,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if output is None:
                 break
             _keep_forward_rows(_kept_rows, resolved, output, _was_whole)
-            logits = self._compute_logits(
-                output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -1086,7 +1064,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            token_embed = self._embed_ids([next_token], embed_weight, dtype)
+            token_embed = token_rows([[next_token]], dtype=dtype)
             _ctx_buf.append(token_embed)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1202,15 +1180,14 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         vproj_name = vlm.get("vision_projection_component")
         audio_name = vlm.get("audio_component")
         aproj_name = vlm.get("audio_projection_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
         pre = vlm.get("preprocessing") or {}
         apre = vlm.get("audio_preprocessing") or {}
         merge = vlm.get("spatial_merge_size")
-        if not lm_name or not merge:
+        if not merge:
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice contract requires "
-                "topology.flow.vlm.lm_component and spatial_merge_size.")
+                "topology.flow.vlm.spatial_merge_size.")
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         _missing = [n for n in ("inputs_embeds", "position_ids",
@@ -1413,13 +1390,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: vlm stage '{lm_name}' requires the token "
-                "embedding weight.")
 
-        context_embeds = self._embed_ids(ids, embed_weight, dtype)
+        context_embeds = token_rows([ids], dtype=dtype)
         hidden_size = int(context_embeds.shape[2])
         _zero_stub = Tensor.from_numpy(
             np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
@@ -1466,7 +1438,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 _segments.append(("visual", _s * _s, (1, 1, _s * _s, 1.0)))
                 _gen_ids.append(_etok)
                 _segments.append(("text", 1, None))
-            _ctx_ig = self._embed_ids(_gen_ids, embed_weight, dtype)
+            _ctx_ig = token_rows([_gen_ids], dtype=dtype)
             _S_ig = int(_ctx_ig.shape[1])
             _leg = ImageGenLeg(self)
             _qts = _leg._load_query_tokens_np()
@@ -1516,11 +1488,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         base_positions_np, next_pos = self._build_mrope_positions_np(
             self._mrope_segments(len(ids), img_span, aud_span, vis_grid_llm))
 
-        logits_source = ("lm_head"
-                         if (head_name and head_name in self.ctx.executors)
-                         else "embed_weight_tied")
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -1563,8 +1532,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
-            logits = self._compute_logits(
-                output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -1578,7 +1546,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            token_embed = self._embed_ids([next_token], embed_weight, dtype)
+            token_embed = token_rows([[next_token]], dtype=dtype)
             _ctx_buf.append(token_embed)
 
         _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
@@ -1784,57 +1752,14 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
     # ─── helpers (Tensor mirrors) ───────────────────────────────────
 
-    _embed_ids = TritonAudioLLMEngine._embed_ids
-
     _get_component_output = TritonAudioLLMEngine._get_component_output
 
-    def _compute_logits(self, hidden_states: Tensor,
-                        embed_weight: Optional[Tensor],
-                        logits_source: str,
-                        head_name: Optional[str]) -> Tensor:
-        last_hidden = hidden_states[:, -1:, :]
-
-        def _proj(weight: Tensor) -> Tensor:
-            # The projection runs at the head weight's dtype - the one the DtypeEngine placed it at - the hidden row
-            # cast to it, never the weight to the hidden's: a whole fp32 copy of a 151 748 x 4 096 head is 2.4 GB at
-            # every token (MiniCPM-o-4_5 triton on a V100-16GB refused it, 2026-11-01). The vendor runs its head at
-            # the model's half dtype; the logits come back at the hidden's dtype.
-            B, S, H = last_hidden.shape
-            a2 = last_hidden.reshape(B * S, H).to(weight.dtype)
-            out = nbxtensor.matmul(a2, weight.transpose(0, 1), contract_half=out_of_graph_store_half())
-            return out.to(last_hidden.dtype).reshape(B, S, out.shape[-1])
-
-        if (logits_source == "lm_head" and head_name
-                and head_name in self.ctx.executors):
-            self._ensure_weights_loaded(head_name)
-            executor = self.ctx.executors[head_name]
-            for _key, tensor in (executor._weights or {}).items():
-                if tensor is not None and tensor.ndim == 2:
-                    return _proj(tensor)
-            ds_specs = getattr(executor, "disk_stream_specs", None)
-            ds_strat = getattr(executor, "disk_stream_strategy", None)
-            if ds_specs and ds_strat is not None:
-                B, S, H = last_hidden.shape
-                out = ds_strat.run_disk_stream_tensors(head_name, {"input": last_hidden.reshape(B * S, H)}, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
-                return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
-            # ZERO FALLBACK: the flow names this head as the logits' source; a head executor that
-            # holds no 2-D weight is a load defect, not a tied model. Falling through to the token
-            # embedding decoded garbage with GLM-4.1V and MiniCPM-o streamed (2026-10-08: the head's
-            # streamed base held nothing; `flow_reads_by_name`).
-            raise RuntimeError(
-                f"ZERO FALLBACK: logits_source is '{logits_source}' and head component "
-                f"'{head_name}' holds no 2-D weight (held: {sorted(executor._weights or {})}); "
-                f"projecting with the token embedding instead would decode another model's logits.")
-        if embed_weight is not None:
-            emb_shape = getattr(embed_weight, "shape", None)
-            if emb_shape is not None and len(emb_shape) == 2:
-                vocab_dim, hidden_dim = int(emb_shape[0]), int(emb_shape[1])
-                if int(last_hidden.shape[-1]) == vocab_dim and vocab_dim != hidden_dim:
-                    return last_hidden
-            return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
-        raise RuntimeError(
-            "ZERO FALLBACK: no lm_head weight and no embed weight - "
-            "cannot project hidden states to logits.")
+    def _decoder(self):
+        """(the language model, its token rows, its logits) as the container declares them (`lm_facts`)."""
+        topology = self.ctx.pkg.topology
+        lm_name = lm_component(topology)
+        return (lm_name, TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)),
+                LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(topology)))
 
     def _execute_patch_pos_ple_vlm(
         self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
@@ -1844,14 +1769,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         Run for a container whose images are patches at stated positions (`places_patches_and_sounds`). Zero Torch.
         """
-        import math
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
 
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
-        if not lm_name:
-            raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
+        lm_name, token_rows, logits_of = self._decoder()
         dtype = self.ctx.compute_dtype(lm_name)
 
         in_cfg = vlm.get("input", {})
@@ -1883,62 +1804,20 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        if embed_weight is None:
-            raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' requires token_embed weight.")
 
-        has_ple = "input::per_layer_inputs" in lm_tensors
-        ple_weight = None
-        ple_layers, ple_dim = 0, 0
-        if has_ple:
-            ple_weight = self._get_ple_embed_weight(lm_name)
-            if ple_weight is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: LM graph declares input::per_layer_inputs but '{lm_name}' "
-                    "has no ple_token_embed.weight."
-                )
-            ple_shape = lm_tensors["input::per_layer_inputs"].get("shape") or []
-            if len(ple_shape) != 4:
-                raise RuntimeError(f"ZERO FALLBACK: expected 4D per_layer_inputs shape, got {ple_shape}.")
-            ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
-
-        from neurobrix.core.flow.shared_steps import resolve_vlm_embed_scale
-        hidden_size = int(embed_weight.shape[1])
-        embed_scale = resolve_vlm_embed_scale(
-            lm_tensors,
-            "param::token_embed.embed_scale",
-            default_when_present=math.sqrt(float(hidden_size)),
-            fallback_if_missing=math.sqrt(float(hidden_size)) if has_ple else 1.0,
-        )
-        ple_scale = (
-            resolve_vlm_embed_scale(
-                lm_tensors,
-                "param::ple_token_embed.embed_scale",
-                default_when_present=math.sqrt(float(ple_dim)),
-                fallback_if_missing=math.sqrt(float(ple_dim)),
-            )
-            if has_ple
-            else 1.0
-        )
-
-        def _embed_text(tok_ids: List[int]) -> Tensor:
-            e = self._embed_ids(tok_ids, embed_weight, dtype)
-            if embed_scale != 1.0:
-                e = e * embed_scale
-            return e.to(dtype)
+        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)       # the rows every layer reads, or None
+        if ple_table is not None:
+            ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
+            ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
 
         def _embed_ple(tok_ids: List[int]) -> Tensor:
-            pe = self._embed_ids(tok_ids, ple_weight, dtype)
-            if ple_scale != 1.0:
-                pe = pe * ple_scale
-            return pe.reshape(1, len(tok_ids), ple_layers, ple_dim).to(dtype)
+            return ple_rows([tok_ids], dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
 
-        parts = [_embed_text(ids[start:end]) if sense == "text" else placed[sense].to(dtype)
+        parts = [token_rows([ids[start:end]], dtype=dtype) if sense == "text" else placed[sense].to(dtype)
                  for sense, start, end in turn.pieces()]
         context_embeds = nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
-        ple_hist: Optional[List[Tensor]] = [_embed_ple(row_ids)] if has_ple else None
+        ple_hist: Optional[List[Tensor]] = None if ple_table is None else [_embed_ple(row_ids)]
 
-        logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
@@ -1954,7 +1833,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             resolved["global.inputs_embeds"] = feed_embeds
             resolved["position_ids"] = position_ids
             resolved["global.position_ids"] = position_ids
-            if has_ple and ple_hist is not None:
+            if ple_hist is not None:
                 feed_ple = ple_hist[-1] if _steps.one_token else (
                     nbxtensor.cat(ple_hist, dim=1) if len(ple_hist) > 1 else ple_hist[0]
                 )
@@ -1967,7 +1846,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
-            logits = self._compute_logits(output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -1976,8 +1855,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            _ctx_buf.append(_embed_text([next_token]))
-            if has_ple and ple_hist is not None:
+            _ctx_buf.append(token_rows([[next_token]], dtype=dtype))
+            if ple_hist is not None:
                 ple_hist.append(_embed_ple([next_token]))
 
         resolved["global.generated_token_ids"] = generated_ids

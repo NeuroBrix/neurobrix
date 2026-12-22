@@ -110,7 +110,6 @@ def decoders_of(container: Container) -> List[Dict[str, Any]]:
     [{"component", "head", "layers_declared"}]. Refused when the container declares none."""
     topology = container.json("topology.json")
     state = topology.get("state") or {}
-    generation = (topology.get("flow") or {}).get("generation") or {}
     found = []
     for component, records in state.items():
         for record in records or []:
@@ -119,11 +118,10 @@ def decoders_of(container: Container) -> List[Dict[str, Any]]:
                               "kv_heads": record.get("kv_heads"), "head": None})
     if not found:
         raise Refused(f"{container.path}: `topology.json` declares no key/value cache state: no decoder to count")
-    head = generation.get("head_component")
-    lm = generation.get("lm_component")
-    if head and container.has(f"components/{head}/graph.json"):
-        owners = [d for d in found if d["component"] == lm] or (found if len(found) == 1 else [])
-        for d in owners:
+    from neurobrix.core.runtime.lm_facts import head_component, lm_component
+    lm, head = lm_component(topology), head_component(topology)
+    for d in found:
+        if d["component"] == lm:
             d["head"] = head
     return found
 

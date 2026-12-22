@@ -16,7 +16,9 @@ import json
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional, Sequence
+from neurobrix.core.runtime.lm_facts import lm_component, reads_rows_at_every_layer
 from neurobrix.core.runtime.loader import RuntimePackage
+from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
 from neurobrix.nbx.cache import ensure_extracted
@@ -177,14 +179,13 @@ class RuntimeExecutor:
             if gen_type == "encoder_decoder_audio":
                 return "audio"
             # Modality-driven selection for multimodal understanding
-            # builds (Qwen3-Omni lineage): a vlm-typed topology whose
-            # generation block names a REAL component serves both
+            # builds (Qwen3-Omni lineage): a vlm-typed topology serves both
             # image+text (vlm flow) and pure-text requests - the latter
             # on the AR flow (KV-cached, the Stage-1-proven path) with
             # empty visual stubs. Request datum: the preprocessed image
-            # input's presence. Topologies whose generation block names
-            # a non-component (GLM's legacy 'language_model' alias) keep
-            # the plain vlm routing - behavior unchanged.
+            # input's presence. A language model fed rows of a table at
+            # every layer (gemma-4-E4B) stays on the vlm flow, the one
+            # that feeds them.
             if (flow_type == "autoregressive_generation"
                     and (flow.get("generation") or {}).get("type") == "autoregressive_image"
                     and flow.get("vlm")
@@ -192,7 +193,7 @@ class RuntimeExecutor:
                 if self.variable_resolver.resolved.get("global.mode") in ("text", "chat"):
                     return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
-                _gen_lm = flow.get("generation", {}).get("lm_component")
+                _gen_lm = lm_component(self.pkg.topology)
                 _img_var = (flow.get("vlm", {}).get("input", {})
                             .get("image_variable", "global.pixel_values"))
                 _resolved = self.variable_resolver.resolved
@@ -240,9 +241,8 @@ class RuntimeExecutor:
                 _wants_speech = (
                     requests_speech(_resolved.get("global.mode"))
                     and bool(flow.get("speech")))
-                if (_gen_lm in (self.pkg.topology.get("components") or {})
-                        and not _has_modal and not _lm_splice
-                        and not _wants_speech):
+                if not (_has_modal or _lm_splice or _wants_speech
+                        or reads_rows_at_every_layer(self.pkg.topology, _gen_lm)):
                     return "autoregressive_generation"
             return flow_type
 
@@ -1581,6 +1581,7 @@ class RuntimeExecutor:
         # time, never in its time to first output (core/runtime/run_timings.py).
         with load_span():
             self._load_component_weights_now(comp_name, executor)
+            bind_ties_across(self.pkg.topology, comp_name, self.executors, self._ensure_weights_loaded)
 
     def _load_component_weights_now(self, comp_name: str, executor) -> None:
         """The body of `_ensure_weights_loaded` once it is known the weights are absent."""

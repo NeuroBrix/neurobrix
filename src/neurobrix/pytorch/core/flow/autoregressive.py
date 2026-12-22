@@ -19,7 +19,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 if TYPE_CHECKING:
     from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
 from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
-from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of, token_table
+from neurobrix.pytorch.core.flow.logits_head import LogitsHead
+from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
@@ -84,8 +86,10 @@ class GraphLMSession:
         visual_stub_specs: Optional[Dict[str, list]] = None,
         recurrent_state: Optional[Any] = None,
         chunked_prefill_tokens: int = 0,
+        token_rows: Optional[TokenRows] = None,
     ):
         self.executor = executor
+        self.token_rows = token_rows        # the table that feeds a graph taking `inputs_embeds`, None for one of ids
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
         self.chunked_prefill_tokens = int(chunked_prefill_tokens or 0)
@@ -393,9 +397,7 @@ class GraphLMSession:
         if self.kv_wrapper is None and self.recurrent_state is None:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
-                if (self.executor.get_embed_tokens() is not None
-                        or getattr(self.executor, "disk_stream_specs", None)):
-                    self._accumulated_embeds = self._embed_from_ids(input_ids)
+                self._accumulated_embeds = self._embed_from_ids(input_ids)
             else:
                 self._accumulated_ids = input_ids.clone()
 
@@ -582,20 +584,8 @@ class GraphLMSession:
         self.kv_wrapper.use_branch(st)
 
     def _embed_from_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Embed token IDs via executor's embed_tokens weight (or stream its rows from disk when planned)."""
-        specs = getattr(self.executor, "disk_stream_specs", None)
-        strat = getattr(self.executor, "disk_stream_strategy", None)
-        if specs and strat is not None:
-            streamed = strat.run_disk_stream_embed(
-                specs, input_ids, device=str(input_ids.device),
-                compute_dtype=getattr(self.executor, "dtype", None),
-            )
-            if streamed is not None:
-                return streamed
-        embed_weight = self.executor.get_embed_tokens()
-        if embed_weight is None:
-            raise RuntimeError("ZERO FALLBACK: Graph expects inputs_embeds but no embedding weight found.")
-        return gather_rows(embed_weight, input_ids, device=input_ids.device)
+        """The declared table's rows for `input_ids`, where the ids live."""
+        return self.token_rows(input_ids, device=input_ids.device)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -629,15 +619,11 @@ class GenerationStrategy(ABC):
 
 
 class TextStrategy(GenerationStrategy):
-    """Strategy for pure text LLM generation (DeepSeek, Llama, etc.).
+    """Strategy for pure text LLM generation (DeepSeek, Llama, etc.): the logits are the declared head's
+    (`LogitsHead`)."""
 
-    DATA-DRIVEN: logits computed by running lm_head graph executor.
-    The lm_head graph has symbolic seq_len - accepts any sequence length.
-    """
-
-    def __init__(self, lm_head_executor, session: GraphLMSession):
-        self._lm_head_executor = lm_head_executor
-        self._session = session
+    def __init__(self, logits_of: LogitsHead):
+        self._logits_of = logits_of
 
     def create_generator(self, defaults: Dict, resolver: Any, tokenizer: Any):
         from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
@@ -648,16 +634,7 @@ class TextStrategy(GenerationStrategy):
         return AutoregressiveGenerator(config)
 
     def get_logits(self, last_hidden: torch.Tensor, step_idx: int) -> torch.Tensor:
-        specs = getattr(self._lm_head_executor, "disk_stream_specs", None)
-        strat = getattr(self._lm_head_executor, "disk_stream_strategy", None)
-        if specs and strat is not None and any(s.get("kind") in ("linear", "lm_head") for s in specs.values()):
-            B, S, H = last_hidden.shape
-            out = strat.run_disk_stream_tensors(
-                self._lm_head_executor.disk_stream_component, {"input": last_hidden.reshape(B * S, H)},
-                device=str(last_hidden.device), compute_dtype=getattr(self._lm_head_executor, "dtype", None))
-            return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
-        outputs = self._lm_head_executor.run({"input": last_hidden})
-        return outputs["output"]
+        return self._logits_of(last_hidden)
 
     def embed_token(self, next_token: torch.Tensor, step_idx: int) -> torch.Tensor:
         # No-op for text: the graph handles embedding internally via aten::embedding.
@@ -1037,8 +1014,7 @@ class AutoregressiveHandler(FlowHandler):
             # R30 mirror of the Triton flow: a non-persistent executor releases its language model through the
             # strategy's own unload, its install (a lazy plan's pins and ratchet) uninstalled first - never the bare
             # weight release that left the strategy holding the previous request's load
-            from neurobrix.core.runtime.lm_facts import session_lm_name as _lm_name
-            self._unload_component_weights(_lm_name(gen_info, self.ctx.executors))
+            self._unload_component_weights(lm_component(self.ctx.pkg.topology))
         _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
         from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed as _allow_prefix
         if _allow_prefix(gen_info.get("type"), int(input_ids.shape[0])) and kv_session is None and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged:
@@ -1089,7 +1065,7 @@ class AutoregressiveHandler(FlowHandler):
             sync_plan(self.ctx.plan)
 
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
-        session = self._create_session(gen_info)
+        session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
@@ -1121,7 +1097,7 @@ class AutoregressiveHandler(FlowHandler):
             if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
                 self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
             start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged and self._can_restore_prefix(_kv_cache, gen_info):
+        elif stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged and self._can_restore_prefix(_kv_cache):
             start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
         else:
             start = 0
@@ -1220,13 +1196,11 @@ class AutoregressiveHandler(FlowHandler):
                     break
         cache.place(torch.device(device), layer_devs)
 
-    def _can_restore_prefix(self, kv_cache, gen_info: Optional[Dict[str, Any]] = None) -> bool:
+    def _can_restore_prefix(self, kv_cache) -> bool:
         """Return True when `kv_cache` has known device placement for every layer; skip with one log line on a
         split plan that has no complete layer map yet (never fail the request or place split layers on one card)."""
-        from neurobrix.core.runtime.lm_facts import session_lm_name
         from neurobrix.core.state.kv_tier import is_split_lm_plan
-        lm_name = session_lm_name(gen_info, self.ctx.executors) if (gen_info and getattr(self.ctx, "executors", None)) else None
-        split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_name)
+        split = is_split_lm_plan(getattr(self.ctx, "plan", None), lm_component(self.ctx.pkg.topology))
         if not kv_cache.placement_known(split=split):
             log.info("[KVTier] prefix reuse off: no layer map on a split cache")
             return False
@@ -1365,16 +1339,15 @@ class AutoregressiveHandler(FlowHandler):
         uses_absolute_position = (gen_type == "autoregressive_image") or detect_int_arange_for_rope(dag)
         # the decoder's width: contract 2.7.2 lm_config.hidden_size, refused by name when absent
         from neurobrix.core.config.container_contract import read_fact
-        from neurobrix.core.runtime.lm_facts import lm_config_of
         hidden_dim = read_fact(lm_config_of(self.ctx.pkg.defaults, lm_name), "hidden_size", kind=int,
                                where="runtime/defaults.json lm_config")
         return graph_inputs, uses_embeds, position_ids_rank, visual_stub_specs, uses_absolute_position, hidden_dim
 
-    def _create_session(self, gen_info: Dict) -> GraphLMSession:
+    def _create_session(self) -> GraphLMSession:
         """Create GraphLMSession with executor, KV cache, and interceptors."""
-        from neurobrix.core.runtime.lm_facts import lm_config_of, session_lm_name
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
-        lm_name = session_lm_name(gen_info, self.ctx.executors)
+        topology = self.ctx.pkg.topology
+        lm_name = lm_component(topology)
         device = self._parse_device()
         dtype = self.ctx.compute_dtype(lm_name)
         # Get/create GraphExecutor
@@ -1409,12 +1382,13 @@ class AutoregressiveHandler(FlowHandler):
             executor, dag, kv_session, kv_wrapper, hidden_dim, graph_inputs,
             uses_embeds, uses_absolute_position, position_ids_rank,
             visual_stub_specs, _phase_mark, _phase_mem_note,
+            TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)) if uses_embeds else None,
         )
 
     def _finalize_session(
         self, executor, dag, kv_session, kv_wrapper, hidden_dim, graph_inputs,
         uses_embeds, uses_absolute_position, position_ids_rank,
-        visual_stub_specs, phase_mark, phase_mem_note,
+        visual_stub_specs, phase_mark, phase_mem_note, token_rows,
     ) -> GraphLMSession:
         """Attach optional hybrid recurrent state and construct GraphLMSession."""
         from neurobrix.pytorch.core.runtime.graph.recurrent_state_torch import attach_torch_recurrent_state
@@ -1427,6 +1401,7 @@ class AutoregressiveHandler(FlowHandler):
             position_ids_rank=position_ids_rank, visual_stub_specs=visual_stub_specs,
             recurrent_state=recurrent_state,
             chunked_prefill_tokens=int(getattr(self.ctx, "chunked_prefill_tokens", 0) or 0),
+            token_rows=token_rows,
         )
 
     def _create_strategy(self, gen_info: Dict, session: GraphLMSession) -> GenerationStrategy:
@@ -1435,36 +1410,10 @@ class AutoregressiveHandler(FlowHandler):
         defaults = self.ctx.pkg.defaults
 
         if gen_type == "autoregressive_text":
-            # DATA-DRIVEN: the head component name comes from the topology's
-            # generation info (wrapper-nested models name it e.g.
-            # "thinker.lm_head" - Qwen3-Omni understanding branch); default
-            # "lm_head" for the classic LLM layout. R30: the triton mirror
-            # (triton/flow/autoregressive.py _create_strategy) already reads
-            # head_component - this was the asymmetric side.
-            head_name = gen_info.get("head_component", "lm_head")
-            if head_name not in self.ctx.pkg.topology.get("components", {}):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: head component '{head_name}' not found "
-                    f"for text generation.")
-
-            self._ensure_weights_loaded(head_name)
-            lm_head_executor = self.ctx.executors.get(head_name)
-            if lm_head_executor is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: head executor '{head_name}' not created.")
-
-            # Propagate persistent mode - lm_head must survive cleanup between requests
-            if self.ctx.persistent_mode and hasattr(lm_head_executor, '_persistent'):
-                lm_head_executor._persistent = True
-
-            # lm_head is a trivial Linear (4 ops). Disable AMP - logits are
-            # scores, not activations. fp32 upcast would allocate vocab_size×hidden
-            # (800MB+) for no quality benefit and cause OOM on memory-tight GPUs.
-            # Prism prices the head by this line (FlowBindings.head_runs_without_amp): change both or neither.
-            if hasattr(lm_head_executor, '_dtype_engine'):
-                lm_head_executor._dtype_engine.amp_enabled = False
-
-            return TextStrategy(lm_head_executor, session)
+            head = head_component(self.ctx.pkg.topology)
+            if head is not None:
+                self._ensure_weights_loaded(head)       # loaded as the run gets ready, not at its first token
+            return TextStrategy(LogitsHead(self.ctx, self._ensure_weights_loaded, head))
 
         elif gen_type == "autoregressive_image":
             # Get component executors

@@ -102,41 +102,6 @@ class VLMSteps:
             segments.append(("text", seq_len - cursor, None))
         return segments
 
-    def _get_embed_weight(self, comp_name: str) -> Optional[Any]:
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None:
-            return None
-        for key, tensor in executor._weights.items():
-            if ("ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key
-                    or key == "embed.weight") and tensor is not None and getattr(tensor, "ndim", 0) == 2):
-                return tensor
-        # Second pass (R30 mirror) - the NeuroTax substring rule
-        # ("embed" in key) with the declared vocab_size as the
-        # discriminator: a rank-2 weight whose rows equal vocab_size IS
-        # the token embedding (e.g. `word_embeddings.weight`). Additive:
-        # builds resolved by the exact names above never reach it.
-        vocab = (self.ctx.pkg.defaults.get("lm_config", {}) or {}).get(
-            "vocab_size")
-        if vocab is None:
-            return _disk_stream_embed_ref(executor)
-        for key, tensor in executor._weights.items():
-            if ("ple_token_embed" not in key and "embed" in key and tensor is not None
-                    and getattr(tensor, "ndim", 0) == 2
-                    and int(tensor.shape[0]) == int(vocab)):
-                return tensor
-        return _disk_stream_embed_ref(executor)
-
-    def _get_ple_embed_weight(self, comp_name: str):
-        """Return the packed per-layer token embedding weight (`ple_token_embed.weight`) when declared."""
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None:
-            return None
-        for key, tensor in executor._weights.items():
-            if (("ple_token_embed" in key or "embed_tokens_per_layer" in key)
-                    and tensor is not None and getattr(tensor, "ndim", 0) == 2):
-                return tensor
-        return _disk_stream_embed_ref(executor, ple=True)
-
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
 # Named by the running branch's NeuroTax twin AT THE CALL, never bound at import: the branch is chosen after the imports.
@@ -149,26 +114,6 @@ def _joint_keys() -> dict:
     """The joint's weights, NeuroTax name -> role, from the twin of the branch this process runs."""
     normalize = _branch_door.names("neurotax", "", "normalize_tensor_name_strict")[0]
     return {normalize(vendor): role for vendor, role in _JOINT_VENDOR}
-
-
-def _disk_stream_embed_ref(executor, *, ple: bool = False):
-    specs = getattr(executor, "disk_stream_specs", None) or {}
-    strat = getattr(executor, "disk_stream_strategy", None)
-    if strat is None:
-        return None
-    if ple:
-        sub = {
-            k: v for k, v in specs.items()
-            if v.get("kind") == "embed" and ("ple_token_embed" in k or "embed_tokens_per_layer" in k)
-        }
-    else:
-        sub = {
-            k: v for k, v in specs.items()
-            if v.get("kind") == "embed" and "ple_token_embed" not in k and "embed_tokens_per_layer" not in k
-        }
-    if sub:
-        return strat.make_disk_stream_embed_ref(sub, device=getattr(executor, "device", "cpu"), compute_dtype=getattr(executor, "dtype", None))
-    return None
 
 
 def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: int) -> int:
@@ -193,29 +138,6 @@ def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: 
 class AudioLLMSteps:
     """The steps the compiled `AudioLLMEngine` and the Triton `TritonAudioLLMEngine` ran alike (core/flow/audio_llm.py,
     triton/flow/audio_llm.py)."""
-
-    def _get_embed_weight(self, comp_name: str):
-        """The token-embedding weight [vocab, hidden] (each branch's tensor), from the LLM or its embed_tokens component."""
-        # 1. Check inside the LLM component
-        executor = self.ctx.executors.get(comp_name)
-        if executor is not None:
-            for key, tensor in executor._weights.items():
-                if ("ple_token_embed" not in key and ("embed_tokens" in key or "token_embed" in key)
-                        and tensor is not None and getattr(tensor, "ndim", 0) == 2):
-                    return tensor
-        ref = _disk_stream_embed_ref(executor) if executor is not None else None
-        if ref is not None:
-            return ref
-        # 2. Check separate embed_tokens component
-        embed_executor = self.ctx.executors.get("embed_tokens")
-        if embed_executor is not None:
-            self._ensure_weights_loaded("embed_tokens")
-            for key in embed_executor._weights:
-                if key == "weight" or "embed" in key:
-                    w = embed_executor._weights[key]
-                    if w.ndim == 2 and w.shape[0] > w.shape[1]:
-                        return w
-        return None
 
     def _audio_vectors(self, forward_stages: List[Dict]):
         """The audio vectors [1, n, hidden] the last forward stage gave, cut to the length its creator reads."""
@@ -499,139 +421,17 @@ def keep_hidden_tap(rows, resolved, lm_name, was_whole) -> None:
     rows.keep(tap, was_whole)
 
 
-def resolve_logits_head(flow: Dict[str, Any], stage: Dict[str, Any]) -> Optional[str]:
-    """Return the head component name when logits come from a separate head stage, else None."""
-    logits_source = stage.get("logits_source", "embed_weight_tied")
-    if logits_source not in ("head", "lm_head"):
-        return None
-    audio_cfg = flow.get("audio") or {}
-    gen_cfg = flow.get("generation") or {}
-    head = (
-        stage.get("head_component")
-        or audio_cfg.get("head_component")
-        or gen_cfg.get("head_component")
-    )
-    return head or ("lm_head" if logits_source == "lm_head" else None)
+def streams_its_weight(executor: Any) -> bool:
+    """Whether the plan reads this head's weight from disk chunk by chunk instead of holding it."""
+    return any(spec.get("kind") == "lm_head" for spec in (getattr(executor, "disk_stream_specs", None) or {}).values())
 
 
-def require_logits_head(ctx: Any, logits_source: str, head_name: Optional[str]) -> str:
-    """Validate and return the head component name for a 'head' or 'lm_head' logits_source."""
-    resolved = head_name or ("lm_head" if logits_source == "lm_head" else None)
-    if not resolved:
-        raise RuntimeError(
-            f"ZERO FALLBACK: logits_source is '{logits_source}' but no head_component is declared."
-        )
-    executors = getattr(ctx, "executors", None) or {}
-    if resolved not in executors:
-        raise RuntimeError(
-            f"ZERO FALLBACK: logits_source is '{logits_source}' and head component "
-            f"{resolved!r} is missing from executors (available: {sorted(executors)})."
-        )
-    return resolved
-
-
-def prepare_logits_head(ctx: Any, ensure_weights_fn, decoder_stage: Dict[str, Any]) -> Optional[str]:
-    """Resolve, validate, and load the head component when decoder_stage names one."""
-    logits_source = decoder_stage.get("logits_source", "embed_weight_tied")
-    if logits_source not in ("head", "lm_head"):
-        return None
-    flow = ctx.pkg.topology.get("flow", {})
-    head_name = require_logits_head(ctx, logits_source, resolve_logits_head(flow, decoder_stage))
-    ensure_weights_fn(head_name)
-    return head_name
-
-
-def unload_encoder_decoder_components(
-    ctx: Any, unload_fn, release_fn, flow: Dict[str, Any],
-    decoder_stage: Dict[str, Any], enc_name: str, dec_name: str,
-) -> None:
-    """Unload encoder, decoder, and optional head weights after a non-persistent request."""
-    unload_fn(enc_name)
-    unload_fn(dec_name)
-    head_name = resolve_logits_head(flow, decoder_stage)
-    if head_name and head_name in (getattr(ctx, "executors", None) or {}):
-        unload_fn(head_name)
-    release_fn(ctx.primary_device)
-
-
-def head_input_name(executor: Any) -> str:
-    """Return the primary input tensor name expected by a head graph executor."""
-    dag = getattr(executor, "_dag", None)
-    if isinstance(dag, dict):
-        tids = dag.get("input_tensor_ids") or [
-            t for t in (dag.get("tensors") or {}) if t.startswith("input::")
-        ]
-        if "input::input" in tids:
-            return "input"
-        if len(tids) == 1 and tids[0].startswith("input::"):
-            return tids[0][len("input::"):]
-    return "input"
-
-
-def run_head_executor(executor: Any, last_hidden: Any) -> Any:
-    """Execute a head component graph on `last_hidden` and return its logits tensor."""
-    output = executor.run({head_input_name(executor): last_hidden})
-    if isinstance(output, dict):
-        if not output:
-            raise RuntimeError("ZERO FALLBACK: head executor returned an empty output dict.")
-        return next(iter(output.values()))
-    return output
-
-
-def inject_tied_embed_weight(ctx: Any, dec_name: str, embed_weight: Any) -> None:
-    """Inject token embedding weight into decoder weights for weight-tied models when absent."""
-    if embed_weight is None:
-        return
-    executor = (getattr(ctx, "executors", None) or {}).get(dec_name)
-    weights = getattr(executor, "_weights", None)
-    dag = getattr(executor, "_dag", None)
-    if weights is None or not dag:
-        return
-    tensors = dag.get("tensors", {})
-    for tied_name in ("head.weight", "model.token_embed.weight"):
-        if tied_name not in weights and f"param::{tied_name}" in tensors:
-            weights[tied_name] = embed_weight
-
-
-
-def resolve_vlm_embed_scale(
-    lm_tensors: Dict[str, Any],
-    param_key: str,
-    default_when_present: float = 1.0,
-    fallback_if_missing: float = 1.0,
-) -> float:
-    """Read an unconsumed 0D embed_scale parameter from the LM graph record.
-
-    Container-driven (zero model names): if `param_key` is declared in
-    `lm_tensors` with empty `consumer_op_uids` (meaning the flow feeds
-    `inputs_embeds` and must apply the scale itself), decode its exact
-    `constant_inline` scalar; if it is already consumed inside the LM graph,
-    return 1.0 so it is never applied twice.
-    """
-    import struct
-    from neurobrix.core.runtime.stored_constants import inline_constant
-
-    rec = lm_tensors.get(param_key)
-    if not isinstance(rec, dict):
-        return float(fallback_if_missing)
-    if rec.get("consumer_op_uids"):
-        return 1.0
-    if rec.get("constant_inline") is not None:
-        itemsize = {
-            "bfloat16": 2, "bf16": 2,
-            "float16": 2, "fp16": 2,
-            "float32": 4, "fp32": 4,
-            "float64": 8, "fp64": 8,
-        }
-        sc = inline_constant(rec, lambda dt: itemsize[dt])
-        raw = bytes(sc.raw)
-        dt = sc.dtype
-        if dt in ("bfloat16", "bf16"):
-            return float(struct.unpack("<f", b"\x00\x00" + raw)[0])
-        if dt in ("float16", "fp16"):
-            return float(struct.unpack("<e", raw)[0])
-        if dt in ("float32", "fp32"):
-            return float(struct.unpack("<f", raw)[0])
-        if dt in ("float64", "fp64"):
-            return float(struct.unpack("<d", raw)[0])
-    return float(default_when_present)
+def run_head_executor(executor: Any, hidden: Any) -> Any:
+    """`hidden` through a head component's graph, which takes one tensor and gives one."""
+    inputs = [name for name in executor.dag["input_tensor_ids"]]
+    if len(inputs) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: a head's graph takes the decoder's hidden rows alone, this one takes {inputs}.")
+    outputs = executor.run({inputs[0].partition("::")[2]: hidden})
+    if len(outputs) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: a head's graph gives the logits alone, this one gives {sorted(outputs)}.")
+    return next(iter(outputs.values()))

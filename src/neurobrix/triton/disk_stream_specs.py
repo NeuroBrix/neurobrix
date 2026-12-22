@@ -9,6 +9,8 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from nbxtensor.io import SF_DTYPE_INFO
 
+from neurobrix.core.runtime.flow_reads import disk_role, index_of
+
 
 def _read_safetensors_header(shard_path: Path) -> Tuple[int, Dict[str, Any]]:
     with open(shard_path, "rb") as f:
@@ -17,39 +19,14 @@ def _read_safetensors_header(shard_path: Path) -> Tuple[int, Dict[str, Any]]:
     return header_len, header
 
 
-def _head_component_from_topology(base_dir: Path) -> Optional[str]:
-    topo_path = base_dir / "topology.json"
-    if not topo_path.is_file():
-        return None
-    topo = json.loads(topo_path.read_text(encoding="utf-8"))
-    flow = topo.get("flow") or {}
-    hc = (flow.get("vlm") or {}).get("head_component")
-    if not hc:
-        hc = (flow.get("generation") or {}).get("head_component")
-    return str(hc) if hc else None
-
-
-def _role_from_facts(comp: str, entry: Mapping[str, Any], head_component: Optional[str]) -> Optional[str]:
-    sem = entry.get("semantic") or {}
-    block_type = sem.get("block_type")
-    module = sem.get("module")
-    if block_type == "emb" and (module in (None, "", "token")):
-        return "embed"
-    if block_type == "head" or (head_component and comp == head_component):
-        return "lm_head"
-    return None
-
-
 def _spec_for_entry(
     comp: str,
     key: str,
     chunk_bytes: int,
-    entry: Mapping[str, Any],
     shard_path: Optional[Path],
     header_cache: Dict[Path, Tuple[int, Dict[str, Any]]],
-    head_component: Optional[str],
+    kind: Optional[str],
 ) -> Optional[Dict[str, Any]]:
-    kind = _role_from_facts(comp, entry, head_component)
     if kind is None or shard_path is None or not shard_path.is_file():
         return None
     if shard_path not in header_cache:
@@ -98,22 +75,23 @@ def build_disk_stream_specs(
     if base is None or not promoted_by_comp:
         return {}, 0
     base_dir = Path(base)
-    head_component = _head_component_from_topology(base_dir)
+    topology = json.loads((base_dir / "topology.json").read_text(encoding="utf-8"))
+    stored = index_of(base_dir)
     specs_by_comp: Dict[str, Dict[str, Dict[str, Any]]] = {}
     skipped_bytes = 0
     header_cache: Dict[Path, Tuple[int, Dict[str, Any]]] = {}
 
     for comp, key_chunks in promoted_by_comp.items():
-        wi_path = base_dir / "components" / comp / "weights_index.json"
-        if not wi_path.is_file():
+        tensors = stored(comp)
+        if not tensors:
             skipped_bytes += sum(int((sizes_by_comp or {}).get(comp, {}).get(k, 0)) for k in key_chunks)
             continue
-        tensors = json.loads(wi_path.read_text(encoding="utf-8")).get("tensors") or {}
         for key, chunk_bytes in key_chunks.items():
             entry = tensors.get(key) or {}
             shard_name = entry.get("shard")
             shard_path = base_dir / "components" / comp / "weights" / shard_name if shard_name else None
-            spec = _spec_for_entry(comp, key, chunk_bytes, entry, shard_path, header_cache, head_component)
+            spec = _spec_for_entry(comp, key, chunk_bytes, shard_path, header_cache,
+                                   disk_role(topology, stored, comp, key, entry.get("shape") or ()))
             if spec is None:
                 skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
             else:

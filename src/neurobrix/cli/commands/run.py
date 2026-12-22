@@ -85,7 +85,7 @@ def _has_windowless_kv_state(model_arg: Optional[str]) -> bool:
         comps = topology.get("components")
         if not isinstance(comps, dict) or not comps:
             return False
-        decl = kv_declaration(topology, list(comps.keys()))
+        decl = kv_declaration(topology)
     except (StateUndeclared, OSError, ValueError, KeyError):
         return False
     return decl is not None and not decl[1].get("window")
@@ -881,7 +881,7 @@ def model_context(cache_path, components, args) -> Optional[dict]:
     from neurobrix.core.state.price import effective_kv_window, validate_max_context
     topo_path = Path(cache_path) / "topology.json"
     topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
-    declared = declared_context(container_defaults(cache_path), topology, [c.name for c in components])
+    declared = declared_context(container_defaults(cache_path), topology)
     if not declared:
         return None
     cap = validate_max_context(getattr(args, "max_context", None))

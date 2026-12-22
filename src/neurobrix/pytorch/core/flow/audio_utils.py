@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 if TYPE_CHECKING:  # R33: the ATen branch imports it; the Triton flows share two functions of this module
-    import torch
+    pass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio, get_component_input_shape  # this file's pure names: one object, shared state
 from neurobrix.core.module.audio import mel_dsp
@@ -267,18 +267,3 @@ def find_model_config_path(ctx: FlowContext) -> Path:
         "or `modules/tokenizer/` inside the .nbx. Re-import the model "
         "with the current builder which embeds these directories."
     )
-
-
-def get_embed_weight(ctx: FlowContext, comp_name: str) -> Optional[torch.Tensor]:
-    """Get embedding weight for weight-tied logits or text→embedding conversion."""
-    executor = ctx.executors.get(comp_name)
-    if executor is not None:
-        for key in executor._weights:
-            if "token_embed" in key or "embed" in key:  # NeuroTax standard
-                return executor._weights[key]
-    embed_executor = ctx.executors.get("embed_tokens")
-    if embed_executor is not None:
-        for key in embed_executor._weights:
-            if "weight" in key or "embed" in key:
-                return embed_executor._weights[key]
-    return None

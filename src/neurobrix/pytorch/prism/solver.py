@@ -3646,28 +3646,11 @@ class PrismSolver:
         category = getattr(self, '_model_category', 'diffusion')
         needs_kv_cache = getattr(self, '_needs_kv_cache', False)
 
-        # Identify which component is the language model (for KV cache budgeting)
-        lm_component_name = self._lm_component_name = None
-        if needs_kv_cache:
-            lm_config = self._read_lm_config(container)
-            if lm_config:
-                lm_component_name = lm_config.get("component_name")
-            if not lm_component_name:
-                # The component the flow decodes with, read from the flow (`lm_facts.decode_lm_component`):
-                # an omni model's thinker (`thinker.model`) carried the KV plan under no name, so the plan
-                # charged its KV cache to nobody and the expert store's grant took that room
-                # (Qwen3-Omni-30B 32g triton, 2026-10-13). The historical names stay as the last reading.
-                from neurobrix.core.runtime.lm_facts import decode_lm_component
-                comp_names = [c.name for c in components]
-                lm_component_name = decode_lm_component(self._flow_topology(container), comp_names)
-                if not lm_component_name:
-                    for candidate in ("language_model", "model", "llm"):
-                        if candidate in comp_names:
-                            lm_component_name = candidate
-                            break
-
-        # Kept: the post-scoring KV check must know which component's estimate carries the cache.
-        self._lm_component_name = lm_component_name
+        # The decoder the flow names (`lm_facts.decode_lm_component`) carries the cache's bytes; kept: the post-scoring
+        # KV check must know which component's estimate holds them.
+        from neurobrix.core.runtime.lm_facts import decode_lm_component
+        lm_component_name = self._lm_component_name = \
+            decode_lm_component(self._flow_topology(container)) if needs_kv_cache else None
         # {component: ExpertTopology} of the routed components sized below (`expert_topology.py`).
         self._expert_topology = {}
         self._executed_graphs = {}
@@ -4126,8 +4109,7 @@ class PrismSolver:
         """The component the container's flow runs as its KV-cached decoder (`topology.json` flow, contract 2.6),
         or None when the flow decodes nothing: the one name `lm_config` describes."""
         from neurobrix.core.runtime.lm_facts import decode_lm_component
-        topology = self._flow_topology(container)
-        return decode_lm_component(topology, list((topology.get("components") or {}).keys()))
+        return decode_lm_component(self._flow_topology(container))
 
     def _read_lm_config(self, container) -> Optional[Dict]:
         """The LM facts of the decoder this container's flow runs, or None when it runs none: the
@@ -4187,7 +4169,7 @@ class PrismSolver:
         flow decodes nothing. Refused by name when it decodes with a component the container declares no KV for."""
         from neurobrix.core.state.price import kv_declaration
         topology = self._flow_topology(container)
-        return kv_declaration(topology, list((topology.get("components") or {}).keys()))
+        return kv_declaration(topology)
 
     def _kv_token_bytes(self, container, dtype_str: str) -> int:
         """Bytes one cached position costs across every sequence the cache holds (core/state/price.py), 0 when the flow
@@ -7207,8 +7189,7 @@ class PrismSolver:
         tokens = (getattr(input_config, "decode_tokens", None) or getattr(input_config, "max_tokens", None)
                   or (self._read_defaults(container) or {}).get("max_tokens"))
         try:
-            uses = TE.uses_per_request(flow, getattr(input_config, "steps", None), tokens,
-                                       components=[c.name for c in (getattr(self, "_neural_components", []) or [])])
+            uses = TE.uses_per_request(flow, getattr(input_config, "steps", None), tokens)
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
         works, runs, prompt, err = build_estimate_works(
@@ -8038,13 +8019,9 @@ class PrismSolver:
         _lm_kv = None
         if getattr(self, "_needs_kv_cache", False):
             # The cache's owner as the flow names it (core/runtime/lm_facts - the same reading that decided a
-            # cache is needed), the solver's own LM name otherwise.
-            from neurobrix.core.runtime.lm_facts import decode_lm_component, session_lm_name
-            _topo = self._flow_topology(container)
-            _gen = (_topo.get("flow") or {}).get("generation") or {}
-            _lm_kv = (decode_lm_component(_topo, list(graphs))
-                      or (session_lm_name(_gen, list(graphs)) if _gen.get("lm_component") in graphs else None)
-                      or self._lm_component_name)
+            # cache is needed).
+            from neurobrix.core.runtime.lm_facts import decode_lm_component
+            _lm_kv = decode_lm_component(self._flow_topology(container))
         if not streamed and _lm_kv in graphs and _lm_kv not in tiled:
             # Every component fits the rung ALONE, yet this rung is being asked: the whole-component
             # strategies were refused because the language model's KV cache does not fit beside it whole.
@@ -8109,15 +8086,16 @@ class PrismSolver:
             # are sized without them below. Stored bytes, as the partitioner sizes the pieces.
             # Before, the base held none (Apple silicon's 30 "requires embed_tokens weight") and every
             # piece loaded all of them, in no budget.
-            # Only for a component a flow reads by name (`flow_reads_by_name`: its graph takes
-            # `inputs_embeds`, or it is the VLM's `head_component`) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
+            # Only for a component whose table, tied weight or head the flow reads (`flow_reads.
+            # components_read_by_the_flow`) or one a flow embeds into (`flow_embeds_into`: its graph
+            # takes `inputs_embeds`) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
-            from neurobrix.pytorch.prism.layer_partition import flow_reads_by_name
+            from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
+            from neurobrix.pytorch.prism.layer_partition import flow_embeds_into
             from neurobrix.nbx.weight_presence import is_block_key   # torch-free
-            _topology = self._flow_topology(container)
-            _read = [name for name in streamed
-                     if flow_reads_by_name(name, graphs.get(name), _topology)]
+            _held = components_read_by_the_flow(self._flow_topology(container), lambda name: sizes_by_comp.get(name) or {})
+            _read = [name for name in streamed if name in _held or flow_embeds_into(graphs.get(name))]
             _unsized = [name for name in _read if not sizes_by_comp.get(name)]
             if _unsized:
                 return _no(
@@ -8359,8 +8337,7 @@ class PrismSolver:
         tokens = getattr(ic, "max_tokens", None) or (self._read_defaults(container) or {}).get("max_tokens")
         try:
             uses = TE.uses_per_request(self._flow_topology(container).get("flow") or {}, getattr(ic, "steps", None),
-                                       tokens, components=[c.name for c in (getattr(self, "_neural_components", [])
-                                                                             or [])])
+                                       tokens)
         except TE.MissingFact:
             return set()
         return {name for name, (kind, _n) in uses.items() if kind == "token"}

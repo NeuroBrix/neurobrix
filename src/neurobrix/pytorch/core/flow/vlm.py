@@ -44,7 +44,7 @@ from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids me
 from neurobrix.core.flow.base import register_flow, requests_speech, tts_template
 from neurobrix.core.module.tokenizer.contract import facts_of   # every special id a decode reads (contract 2.3)
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
-from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
@@ -52,6 +52,8 @@ from neurobrix.core.flow.placed_prompt import places_patches_and_sounds, placed_
 from neurobrix.core.runtime.prompt_length import image_positions, image_row_tokens   # the merged patch count Prism prices too
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
+from .logits_head import LogitsHead
 from .vlm_placed import placed_vectors
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs, with_row_tokens
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
@@ -150,11 +152,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
     topology.flow.vlm:
         input:  {preprocessing, image_variable, grid_variable, prompt_variable}
         output: {variable}
-        vision_component / lm_component / head_component
+        vision_component
         image_token_id / image_start_token_id / image_end_token_id
         mrope_section / spatial_merge_size
         stages: [{component, execution: forward},
-                 {component, execution: autoregressive, logits_source}]
+                 {component, execution: autoregressive}]
+    topology.flow.generation: {lm_component, head_component}
     """
 
     # ─── main ────────────────────────────────────────────────────────────
@@ -181,8 +184,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         resolved = self.ctx.variable_resolver.resolved
 
         vision_name = vlm.get("vision_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
 
         # ── Staged-splice contract detection (data-driven from the DAG) ──
         # A MiniCPM-o-class vision graph declares the packed NaViT inputs
@@ -199,10 +201,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         _fs = is_fixed_square_vlm(vlm)
         image_token_id = vlm.get("image_token_id")
         merge = vlm.get("spatial_merge_size")
-        if not vision_name or not lm_name or image_token_id is None or (not merge and not _fs):
+        if not vision_name or image_token_id is None or (not merge and not _fs):
             raise RuntimeError(
                 "ZERO FALLBACK: topology.flow.vlm must declare vision_component, "
-                "lm_component, image_token_id and spatial_merge_size.")
+                "image_token_id and spatial_merge_size.")
 
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
         device = self.ctx.primary_device
@@ -454,8 +456,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        _embed = self._embed_fn(lm_name, embed_weight, device, dtype)
+
+        def _embed(tok_ids: List[int]) -> torch.Tensor:
+            return token_rows([tok_ids], device=device, dtype=dtype)
 
         parts = []
         if prefix_ids:
@@ -519,10 +522,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             next_pos = int(context_embeds.shape[1])
             base_positions = torch.arange(next_pos, dtype=torch.long, device=device).view(1, -1)
 
-        logits_source = "lm_head" if (head_name and head_name in self.ctx.executors) \
-            else "embed_weight_tied"
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
 
@@ -603,7 +604,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 break
             keep_hidden_tap(_tap_rows, resolved, lm_name, _was_whole)
 
-            logits = self._compute_logits(output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             if step == 0 and os.environ.get("NBX_DEBUG"):
                 _l = logits.reshape(-1).float()
@@ -654,7 +655,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 "generated_ids": generated_ids,
                 "context_embeds": _ctx_buf.view(),
                 "hidden_tap": _tap,
-                "lm_name": lm_name,
             })
 
         if not self.ctx.persistent_mode:
@@ -731,15 +731,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         vision_name = vlm.get("vision_component")
         proj_name = vlm.get("vision_projection_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
         audio_name = vlm.get("audio_component")
         aproj_name = vlm.get("audio_projection_component")
         pre = vlm.get("preprocessing") or {}
         apre = vlm.get("audio_preprocessing") or {}
-        if not lm_name:
-            raise RuntimeError(
-                "ZERO FALLBACK: staged vlm contract requires lm_component.")
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # Positions discriminator (data-driven, the mandate's gate): the
@@ -961,8 +957,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        _embed = self._embed_fn(lm_name, embed_weight, device, dtype)
+
+        def _embed(tok_ids: List[int]) -> torch.Tensor:
+            return token_rows([tok_ids], device=device, dtype=dtype)
 
         # The speech contract's tts template (`core.flow.base.tts_template`): the tts-bos marker ends the assistant
         # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
@@ -980,11 +977,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         vis_src = modal_embeds if span_kind == "image" else _zero_stub
         aud_src = modal_embeds if span_kind == "audio" else _zero_stub
 
-        logits_source = ("lm_head"
-                         if (head_name and head_name in self.ctx.executors)
-                         else "embed_weight_tied")
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, KeptRows, open_decoder_cache
@@ -1029,8 +1023,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if output is None:
                 break
             _keep_forward_rows(_kept_rows, resolved, output, _was_whole)
-            logits = self._compute_logits(output, embed_weight,
-                                          logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -1198,15 +1191,14 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         vproj_name = vlm.get("vision_projection_component")
         audio_name = vlm.get("audio_component")
         aproj_name = vlm.get("audio_projection_component")
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
+        lm_name, token_rows, logits_of = self._decoder()
         pre = vlm.get("preprocessing") or {}
         apre = vlm.get("audio_preprocessing") or {}
         merge = vlm.get("spatial_merge_size")
-        if not lm_name or not merge:
+        if not merge:
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice contract requires "
-                "topology.flow.vlm.lm_component and spatial_merge_size.")
+                "topology.flow.vlm.spatial_merge_size.")
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         lm_exec = self.ctx.executors.get(lm_name)
@@ -1424,8 +1416,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The MoE is declared first: the load reads the graph that runs (an expert-files plan reads the routed
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        _embed = self._embed_fn(lm_name, embed_weight, device, dtype)
+
+        def _embed(tok_ids: List[int]) -> torch.Tensor:
+            return token_rows([tok_ids], device=device, dtype=dtype)
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
         # the context embeds the full ids, placeholders included.
@@ -1529,11 +1522,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             self._mrope_segments(len(ids), img_span, aud_span, vis_grid_llm),
             device)
 
-        logits_source = ("lm_head"
-                         if (head_name and head_name in self.ctx.executors)
-                         else "embed_weight_tied")
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]}, logits={logits_source})...")
+                   f"context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -1578,8 +1568,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
-            logits = self._compute_logits(output, embed_weight,
-                                          logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -1860,60 +1849,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
 
-    @staticmethod
-    def _embed_fn(lm_name: str, embed_weight, device: torch.device, dtype: torch.dtype):
-        """The lookup of token ids in `embed_weight` (`gather_rows`: the held table, or the handle of the table the
-        plan streams from disk); refused when the stage holds neither."""
-        if embed_weight is None:
-            raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' requires embed_tokens weight.")
-        return lambda ids: gather_rows(embed_weight, [ids], device=device, dtype=dtype)
-
-    @staticmethod
-    def _head_logits(last_hidden: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
-        """The projection at the head weight's dtype - the one the DtypeEngine placed it at - the hidden row cast to
-        it, never the weight to the hidden's (a whole fp32 copy of the head at every token, 2.4 GB on MiniCPM-o-4_5,
-        2026-11-01); the logits back at the hidden's dtype. The Triton flow's `_proj` is the same rule."""
-        w = weight.to(device=last_hidden.device)
-        return torch.matmul(last_hidden.to(w.dtype), w.T).to(last_hidden.dtype)
-
-    def _compute_logits(self, hidden_states: torch.Tensor,
-                        embed_weight: Optional[torch.Tensor],
-                        logits_source: str, head_name: Optional[str]) -> torch.Tensor:
-        last_hidden = hidden_states[:, -1:, :]
-        if logits_source == "lm_head" and head_name and head_name in self.ctx.executors:
-            self._ensure_weights_loaded(head_name)
-            executor = self.ctx.executors[head_name]
-            for key, tensor in (executor._weights or {}).items():
-                if tensor is not None and tensor.ndim == 2:
-                    return self._head_logits(last_hidden, tensor)
-            ds_specs = getattr(executor, "disk_stream_specs", None)
-            ds_strat = getattr(executor, "disk_stream_strategy", None)
-            if ds_specs and ds_strat is not None:
-                B, S, H = last_hidden.shape
-                out = ds_strat.run_disk_stream_tensors(head_name, {"input": last_hidden.reshape(B * S, H)},
-                                                       device=str(last_hidden.device),
-                                                       compute_dtype=getattr(executor, "dtype", None))
-                return next(iter(out.values())).to(last_hidden.dtype).reshape(B, S, -1)
-            # ZERO FALLBACK: the flow names this head as the logits' source; a head executor that
-            # holds no 2-D weight is a load defect, not a tied model. Falling through to the token
-            # embedding decoded garbage with GLM-4.1V and MiniCPM-o streamed (2026-10-08: the head's
-            # streamed base held nothing; `flow_reads_by_name`).
-            raise RuntimeError(
-                f"ZERO FALLBACK: logits_source is '{logits_source}' and head component "
-                f"'{head_name}' holds no 2-D weight (held: {sorted(executor._weights or {})}); "
-                f"projecting with the token embedding instead would decode another model's logits.")
-        if embed_weight is not None:
-            emb_shape = getattr(embed_weight, "shape", None)
-            if emb_shape is not None and len(emb_shape) == 2:
-                vocab_dim, hidden_dim = int(emb_shape[0]), int(emb_shape[1])
-                if int(last_hidden.shape[-1]) == vocab_dim and vocab_dim != hidden_dim:
-                    return last_hidden
-            if hasattr(embed_weight, "stream_logits"):
-                return embed_weight.stream_logits(last_hidden)
-            return self._head_logits(last_hidden, embed_weight)
-        raise RuntimeError(
-            "ZERO FALLBACK: no lm_head weight and no embed weight - "
-            "cannot project hidden states to logits.")
+    def _decoder(self):
+        """(the language model, its token rows, its logits) as the container declares them (`lm_facts`)."""
+        topology = self.ctx.pkg.topology
+        lm_name = lm_component(topology)
+        return (lm_name, TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)),
+                LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(topology)))
 
     def _execute_patch_pos_ple_vlm(
         self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
@@ -1923,16 +1864,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         PyTorch twin of TritonVLMEngine._execute_patch_pos_ple_vlm.
         """
-        import math
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         device = self.ctx.primary_device
 
-        lm_name = vlm.get("lm_component")
-        head_name = vlm.get("head_component")
-        if not lm_name:
-            raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
+        lm_name, token_rows, logits_of = self._decoder()
         dtype = self.ctx.compute_dtype(lm_name)
 
         in_cfg = vlm.get("input", {})
@@ -1968,70 +1905,23 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-        if embed_weight is None:
-            raise RuntimeError(f"ZERO FALLBACK: vlm stage '{lm_name}' requires token_embed weight.")
 
-        has_ple = "input::per_layer_inputs" in lm_tensors
-        ple_weight = None
-        ple_layers, ple_dim = 0, 0
-        if has_ple:
-            ple_weight = self._get_ple_embed_weight(lm_name)
-            if ple_weight is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: LM graph declares input::per_layer_inputs but '{lm_name}' "
-                    "has no ple_token_embed.weight."
-                )
-            ple_shape = lm_tensors["input::per_layer_inputs"].get("shape") or []
-            if len(ple_shape) != 4:
-                raise RuntimeError(f"ZERO FALLBACK: expected 4D per_layer_inputs shape, got {ple_shape}.")
-            ple_layers, ple_dim = int(ple_shape[2]), int(ple_shape[3])
+        def _embed(tok_ids: List[int]) -> torch.Tensor:
+            return token_rows([tok_ids], device=device, dtype=dtype)
 
-        from neurobrix.core.flow.shared_steps import resolve_vlm_embed_scale
-        hidden_size = int(embed_weight.shape[1])
-        embed_scale = resolve_vlm_embed_scale(
-            lm_tensors,
-            "param::token_embed.embed_scale",
-            default_when_present=math.sqrt(float(hidden_size)),
-            fallback_if_missing=math.sqrt(float(hidden_size)) if has_ple else 1.0,
-        )
-        ple_scale = (
-            resolve_vlm_embed_scale(
-                lm_tensors,
-                "param::ple_token_embed.embed_scale",
-                default_when_present=math.sqrt(float(ple_dim)),
-                fallback_if_missing=math.sqrt(float(ple_dim)),
-            )
-            if has_ple
-            else 1.0
-        )
-
-        def _embed_text(tok_ids: List[int]) -> torch.Tensor:
-            if hasattr(embed_weight, "stream_ids"):
-                e = embed_weight.stream_ids(tok_ids).to(device=device, dtype=dtype)
-            else:
-                idx = torch.tensor([tok_ids], dtype=torch.long, device=embed_weight.device)
-                e = torch.nn.functional.embedding(idx, embed_weight).to(device=device, dtype=dtype)
-            if embed_scale != 1.0:
-                e = e * embed_scale
-            return e.to(dtype)
+        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)       # the rows every layer reads, or None
+        if ple_table is not None:
+            ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
+            ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
 
         def _embed_ple(tok_ids: List[int]) -> torch.Tensor:
-            if hasattr(ple_weight, "stream_ids"):
-                pe = ple_weight.stream_ids(tok_ids).to(device=device, dtype=dtype)
-            else:
-                idx = torch.tensor([tok_ids], dtype=torch.long, device=ple_weight.device)
-                pe = torch.nn.functional.embedding(idx, ple_weight).to(device=device, dtype=dtype)
-            if ple_scale != 1.0:
-                pe = pe * ple_scale
-            return pe.reshape(1, len(tok_ids), ple_layers, ple_dim).to(dtype)
+            return ple_rows([tok_ids], device=device, dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
 
-        parts = [_embed_text(ids[start:end]) if sense == "text" else placed[sense].to(device=device, dtype=dtype)
+        parts = [_embed(ids[start:end]) if sense == "text" else placed[sense].to(device=device, dtype=dtype)
                  for sense, start, end in turn.pieces()]
         context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else parts[0]
-        ple_hist: Optional[List[torch.Tensor]] = [_embed_ple(row_ids)] if has_ple else None
+        ple_hist: Optional[List[torch.Tensor]] = None if ple_table is None else [_embed_ple(row_ids)]
 
-        logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
@@ -2047,7 +1937,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             resolved["global.inputs_embeds"] = feed_embeds
             resolved["position_ids"] = position_ids
             resolved["global.position_ids"] = position_ids
-            if has_ple and ple_hist is not None:
+            if ple_hist is not None:
                 feed_ple = ple_hist[-1] if _steps.one_token else (
                     torch.cat(ple_hist, dim=1) if len(ple_hist) > 1 else ple_hist[0]
                 )
@@ -2060,7 +1950,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
-            logits = self._compute_logits(output, embed_weight, logits_source, head_name)
+            logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
             next_token = sample_next_id(sampler, logits, generated_ids)
             generated_ids.append(next_token)
@@ -2069,8 +1959,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            _ctx_buf.append(_embed_text([next_token]))
-            if has_ple and ple_hist is not None:
+            _ctx_buf.append(_embed([next_token]))
+            if ple_hist is not None:
                 ple_hist.append(_embed_ple([next_token]))
 
         resolved["global.generated_token_ids"] = generated_ids
