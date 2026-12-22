@@ -58,18 +58,17 @@ def test_ensure_python_dep_returns_already_installed_module(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "stdin_tty, stderr_tty, env_key, env_val, allow_prompt",
+    "stdin_tty, stderr_tty, env_key, env_val",
     [
-        (False, False, None, None, True),
-        (True, False, None, None, True),
-        (False, True, None, None, True),
-        (True, True, "CI", "true", True),
-        (True, True, "NBX_NONINTERACTIVE", "1", True),
-        (True, True, None, None, False),
+        (False, False, None, None),
+        (True, False, None, None),
+        (False, True, None, None),
+        (True, True, "CI", "true"),
+        (True, True, "NBX_NONINTERACTIVE", "1"),
     ],
 )
 def test_ensure_python_dep_missing_non_interactive_or_ci_raises(
-    monkeypatch, stdin_tty, stderr_tty, env_key, env_val, allow_prompt
+    monkeypatch, stdin_tty, stderr_tty, env_key, env_val
 ):
     _clear_non_interactive_env(monkeypatch)
     _fake_tty(monkeypatch, stdin_tty=stdin_tty, stderr_tty=stderr_tty)
@@ -88,7 +87,6 @@ def test_ensure_python_dep_missing_non_interactive_or_ci_raises(
             "missing_codec_pkg",
             "missing-codec-pkg>=1.2.3",
             "decoding test media",
-            allow_prompt=allow_prompt,
         )
 
     msg = str(exc_info.value)
@@ -210,7 +208,7 @@ def test_resolve_ffmpeg_exe_falls_back_to_system_path_when_imageio_ffmpeg_missin
     _block_import(monkeypatch, "imageio_ffmpeg")
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
 
-    assert runtime_deps.resolve_ffmpeg_exe(allow_prompt=False) == "/usr/bin/ffmpeg"
+    assert runtime_deps.resolve_ffmpeg_exe() == "/usr/bin/ffmpeg"
 
 
 def test_resolve_ffmpeg_exe_falls_back_to_system_path_when_get_ffmpeg_exe_raises(monkeypatch):
@@ -224,7 +222,7 @@ def test_resolve_ffmpeg_exe_falls_back_to_system_path_when_get_ffmpeg_exe_raises
     )
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/local/bin/ffmpeg" if name == "ffmpeg" else None)
 
-    assert runtime_deps.resolve_ffmpeg_exe(allow_prompt=False) == "/usr/local/bin/ffmpeg"
+    assert runtime_deps.resolve_ffmpeg_exe() == "/usr/local/bin/ffmpeg"
 
 
 def test_resolve_ffmpeg_exe_prompts_and_installs_when_all_missing_tty_yes(monkeypatch):

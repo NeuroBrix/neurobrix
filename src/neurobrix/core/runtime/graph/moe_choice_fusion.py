@@ -105,7 +105,7 @@ def _sargs(op: Dict[str, Any]) -> List[Any]:
     return out
 
 
-def _topk_k(op: Dict[str, Any]) -> Optional[int]:
+def topk_k(op: Dict[str, Any]) -> Optional[int]:
     """Extract integer k from an ``aten::topk`` op."""
     k = graph_argument(op.get("attributes") or {}, "k", 1, None)
     return k if isinstance(k, int) else None
@@ -214,7 +214,7 @@ def _parse_group_mask_subgraph(ops, tensors, consumer_map, producer_map, mask_ti
     if select_group_topk is None or not _topk_largest(ops[select_group_topk]):
         return declined_cls("group mask has no valid 2D group-selection top-k")
     n_group = int(_tshape(tensors, _in0(ops[select_group_topk]))[1])
-    topk_group = _topk_k(ops[select_group_topk])
+    topk_group = topk_k(ops[select_group_topk])
     if topk_group is None or topk_group < 1 or topk_group > n_group or n_group < 1 or E % n_group != 0:
         return declined_cls(f"invalid group parameters n_group={n_group}, topk_group={topk_group}, E={E}")
 
@@ -239,7 +239,7 @@ def _parse_per_group_reducer(ops, tensors, group_ops: Set[str], per_group_topk: 
         pg_sh = _tshape(tensors, _in0(ops[per_group_topk]))
         if int(pg_sh[1]) != n_group or int(pg_sh[2]) != E // n_group:
             return declined_cls(f"per-group top-k shape {pg_sh} disagrees with n_group={n_group}, E={E}")
-        gtk = _topk_k(ops[per_group_topk])
+        gtk = topk_k(ops[per_group_topk])
         if gtk is None or gtk < 1 or gtk > E // n_group:
             return declined_cls(f"invalid group_topk_k={gtk}")
         return gtk
@@ -326,7 +326,7 @@ def _parse_renorm_pair(ops, consumer_map, w_tid: str, wcs: List[str], routing_op
 def parse_choice_routing(ops, tensors, consumer_map, producer_map, topk_uid: str, declined_cls):
     """Parse a choice-score routing cluster around ``topk_uid`` into a ``ChoiceRoutingPlan`` or ``declined_cls``."""
     topk = ops[topk_uid]
-    k = _topk_k(topk)
+    k = topk_k(topk)
     if k is None or k <= 1:
         return declined_cls("the choice top-k selects at most one expert")
     topk_in = _in0(topk)

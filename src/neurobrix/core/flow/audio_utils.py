@@ -189,14 +189,13 @@ def ends_turn(token: int, stop_ids: Tuple[int, ...]) -> bool:
     return int(token) in stop_ids
 
 
-def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults, where: str = "dual_ar runtime/defaults.json"
-                     ) -> Dict[str, Any]:
+def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults) -> Dict[str, Any]:
     """What the dual-AR decode samples with, one reader for both branches: `temperature`, `top_p` and
     `repetition_penalty` the request's (`global.<key>`, a user choice) else the container's (contract 2.7.3); the
     penalty's `repetition_window`, the semantic `codebook_size` and the `residual_codebook_size` the container's
     (contract 2.7.5, amendment 7, fish-speech `inference.py:151,197`). Each refused by name when absent."""
     from neurobrix.core.config.container_contract import read_fact
-    d, req = defaults or {}, resolved or {}
+    d, req, where = defaults or {}, resolved or {}, "dual_ar runtime/defaults.json"
     out: Dict[str, Any] = {}
     for key in ("temperature", "top_p", "repetition_penalty"):
         asked = req.get(f"global.{key}")

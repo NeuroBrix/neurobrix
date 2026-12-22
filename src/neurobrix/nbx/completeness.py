@@ -43,7 +43,8 @@ def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path:
     marker's fingerprint names a cache directory of either branch (`quant_cache_layout.quant_cache_root`) whose
     manifest has the marker's mode, whose every indexed `.nbxq1` file is there, and whose quantized and dense weights
     together cover every tensor the component's index declares."""
-    from neurobrix.core.state.quant_cache_layout import QUANT_CACHE_BRANCHES, quant_cache_root, read_dropped_marker
+    from neurobrix.core.state.quant_cache_layout import quant_cache_root, read_dropped_marker
+    from neurobrix.core.state.engine_stores import BRANCHES
     info = read_dropped_marker(str(cache_path), component)
     if not info:
         return False
@@ -51,7 +52,7 @@ def _has_valid_dropped_quant_cache(cache_path: Path, component: str, index_path:
     if not fp:
         return False
     mode = str(info.get("mode") or "")
-    for cdir in (quant_cache_root(branch) / fp for branch in QUANT_CACHE_BRANCHES):
+    for cdir in (quant_cache_root(branch) / fp for branch in BRANCHES):
         try:
             manifest = json.loads((cdir / "manifest.json").read_text(encoding="utf-8"))
             index = json.loads((cdir / "weights_index.json").read_text(encoding="utf-8"))

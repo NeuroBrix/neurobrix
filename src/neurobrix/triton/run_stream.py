@@ -14,6 +14,6 @@ def normal(shape: Sequence[int], dtype: DType, device: Any = None) -> Tensor:
     return Tensor.from_numpy(next_normal(shape, dtype=dtype), dtype=dtype, device=device)
 
 
-def uniform(shape: Sequence[int], dtype: DType, device: Any = None) -> Tensor:
+def uniform(shape: Sequence[int], dtype: DType) -> Tensor:
     """The stream's next [0, 1) uniforms (drawn in float32)."""
-    return Tensor.from_numpy(next_uniform(shape), device=device).to(dtype)
+    return Tensor.from_numpy(next_uniform(shape)).to(dtype)

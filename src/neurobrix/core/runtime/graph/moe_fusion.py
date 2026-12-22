@@ -18,7 +18,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 from ..op_arguments import graph_argument
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
-    resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs,
+    resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs, topk_k,
 )
 import re
 import os
@@ -316,7 +316,7 @@ def _wide_topks(ops: Dict[str, Any], order: List[str]) -> List[str]:
     for uid in order:
         op = ops.get(uid)
         if op is not None and op.get("op_type") == "aten::topk":
-            k = _extract_topk_k(op)
+            k = topk_k(op)
             if k is not None and k > 1:
                 out.append(uid)
     return out
@@ -450,7 +450,7 @@ def _fuse_one_moe_layer(
     # --- Extract MoE parameters from graph (ZERO HARDCODE) ---
 
     # k from topk attributes
-    top_k = _extract_topk_k(topk_data)
+    top_k = topk_k(topk_data)
 
     # Collect ALL ops that belong to this MoE layer
     moe_op_uids: Set[str] = set()
@@ -1395,12 +1395,6 @@ def _count_total_experts(
 # UTILITY FUNCTIONS
 # ============================================================================
 
-def _extract_topk_k(op_data: Dict[str, Any]) -> Optional[int]:
-    """The k of an aten::topk."""
-    k = graph_argument(op_data.get("attributes") or {}, "k", 1, None)
-    return k if isinstance(k, int) else None
-
-
 def _get_input_tensor_id(op_data: Dict[str, Any], idx: int) -> Optional[str]:
     """Get tensor_id from op's args at position idx."""
     attrs = op_data.get("attributes", {})
@@ -1731,7 +1725,7 @@ def _fuse_softmax_after_topk_layer(dag, ops, execution_order, tensors,
     split sizes."""
     D = Declined
     topk_data = ops[topk_uid]
-    k = _extract_topk_k(topk_data)
+    k = topk_k(topk_data)
     if k is None or k <= 1:
         return D("the top-k selects at most one expert")
     logits_tid = _get_input_tensor_id(topk_data, 0)
@@ -1975,7 +1969,7 @@ def _fuse_softmax_first_dense_layer(dag, ops, execution_order, tensors,
     it (a declared pass), None otherwise; a contradiction is raised by name."""
     D = Declined
     topk = ops[topk_uid]
-    k = _extract_topk_k(topk)
+    k = topk_k(topk)
     if k is None or k <= 1:
         return D("the top-k selects at most one expert")
     gs_tid = _get_input_tensor_id(topk, 0)

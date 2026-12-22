@@ -17,11 +17,10 @@ _FFMPEG_PIP_SPEC = "imageio-ffmpeg>=0.4.0"
 _FFMPEG_PURPOSE = "encoding/decoding video streams (H.264/MP4)"
 
 
-def _can_prompt(allow_prompt: bool) -> bool:
+def _can_prompt() -> bool:
     """Return True only when interactive confirmation on a real TTY is permitted."""
     return (
-        bool(allow_prompt)
-        and sys.stdin.isatty()
+        sys.stdin.isatty()
         and sys.stderr.isatty()
         and not os.environ.get("CI")
         and not os.environ.get("NBX_NONINTERACTIVE")
@@ -51,13 +50,11 @@ def ensure_python_dep(
     import_name: str,
     pip_spec: str,
     purpose: str,
-    *,
-    allow_prompt: bool = True,
 ) -> ModuleType:
     """Import an optional Python runtime dependency or interactively install it.
 
     When ``import_name`` is missing:
-    - If ``allow_prompt`` is True on an interactive TTY (and neither ``CI`` nor
+    - On an interactive TTY (and neither ``CI`` nor
       ``NBX_NONINTERACTIVE`` is set), explains why ``pip_spec`` is needed for
       ``purpose`` and prompts to install it via ``pip``.
     - Otherwise (declined, non-interactive, or CI), raises an actionable
@@ -66,7 +63,7 @@ def ensure_python_dep(
     try:
         return importlib.import_module(import_name)
     except ImportError as exc:
-        if not _can_prompt(allow_prompt):
+        if not _can_prompt():
             raise _missing_dep_error(import_name, pip_spec, purpose) from exc
 
         print(
@@ -94,7 +91,7 @@ def ensure_python_dep(
         return importlib.import_module(import_name)
 
 
-def resolve_ffmpeg_exe(*, allow_prompt: bool = True) -> str:
+def resolve_ffmpeg_exe() -> str:
     """Resolve an ffmpeg executable via imageio-ffmpeg, system PATH, or pip prompt.
 
     Resolution order:
@@ -119,7 +116,6 @@ def resolve_ffmpeg_exe(*, allow_prompt: bool = True) -> str:
         "imageio_ffmpeg",
         _FFMPEG_PIP_SPEC,
         _FFMPEG_PURPOSE,
-        allow_prompt=allow_prompt,
     )
     exe = imageio_ffmpeg.get_ffmpeg_exe()
     if not isinstance(exe, str) or not exe.strip():

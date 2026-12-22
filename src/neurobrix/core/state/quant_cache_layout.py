@@ -38,26 +38,21 @@ def triton_quant_cache_limits() -> tuple[int, int]:
     return max(1, int(max_entries)), max(1, int(max_bytes))
 
 
-#: the branches that each keep their own NBXQ1 cache (`<branch>/runtime_quant._quant_cache_root`): the engine's
-#: branches, as every branch-keyed store under the engine home names them (`engine_stores.BRANCHES`)
-QUANT_CACHE_BRANCHES = BRANCHES
-
-
 def quant_cache_root(branch: str) -> Path:
     """The NBXQ1 cache root of `branch`: `engine_home() / cache / quant / <branch>`, one directory a fingerprint, each
     holding its `manifest.json`, its `weights_index.json` and its `.nbxq1` files. Not a work file of `.cache/`: for a
     model imported with --drop-original-weights these files are its only weights, so they stay with the extracted
     models."""
-    if branch not in QUANT_CACHE_BRANCHES:
-        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
+    if branch not in BRANCHES:
+        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {BRANCHES}")
     return engine_home() / "cache" / "quant" / branch
 
 
 def quant_cache_lock_name(branch: str) -> str:
     """The name of `branch`'s cache lock file, kept in its cache root: eviction and the drop take it exclusive, the warm
     load shared, and the purge exclusive on every branch before its component locks (the drop's own order)."""
-    if branch not in QUANT_CACHE_BRANCHES:
-        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {QUANT_CACHE_BRANCHES}")
+    if branch not in BRANCHES:
+        raise ValueError(f"ZERO FALLBACK: no quant cache for branch {branch!r}; expected one of {BRANCHES}")
     return f".{branch}_quant_cache.lock"
 
 
@@ -427,7 +422,7 @@ def _scan_quant_caches(extracted_root: Path, raw_path: Path) -> Dict[str, int]:
     targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
     model_prefix = f"{extracted_root.name}_"
     bytes_by_mode: Dict[str, int] = {}
-    for branch in QUANT_CACHE_BRANCHES:
+    for branch in BRANCHES:
         for cdir, mode in _iter_matching_cache_dirs(quant_cache_root(branch), "manifest.json", targets, model_prefix):
             bytes_by_mode[mode] = bytes_by_mode.get(mode, 0) + _dir_size_bytes(cdir)
     return bytes_by_mode
@@ -468,7 +463,7 @@ def _matching_cache_dirs(extracted_root: Path, raw_path: Path) -> List[Tuple[Pat
     targets = {str(extracted_root.resolve()), str(raw_path.resolve())}
     model_prefix = f"{extracted_root.name}_"
     matched: List[Tuple[Path, str]] = []
-    for branch in QUANT_CACHE_BRANCHES:
+    for branch in BRANCHES:
         matched.extend(_iter_matching_cache_dirs(quant_cache_root(branch), "manifest.json", targets, model_prefix))
     matched.extend(_iter_matching_cache_dirs(quant_cache_root("pytorch").parent, "component_index.json", targets,
                                              model_prefix))
@@ -486,7 +481,7 @@ def _purge_under_component_locks(extracted_root: Path, raw_path: Path) -> List[T
     with ExitStack() as stack:
         # every branch's cache lock first, blocking: a drop holds its branch's from the cache check to the shards'
         # unlink, so the purge waits for it to finish (then refuses below on its marker) or runs before its check
-        for branch in QUANT_CACHE_BRANCHES:
+        for branch in BRANCHES:
             stack.enter_context(quant_cache_lock(quant_cache_root(branch), branch, exclusive=True,
                                                  operation="--purge-quant-cache"))
         for cname in comp_names:
