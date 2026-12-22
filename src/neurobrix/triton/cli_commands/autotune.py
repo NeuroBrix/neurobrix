@@ -63,22 +63,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
             if problems:
                 bad += 1
                 print(f"GATE: {path}: {problems[0]}")
-        unreachable = summary.get("unreachable", 0)
-        print(f"[certify] {summary['certified']} shape(s) certified, {summary['excluded_configs']} config(s) excluded, "
-              f"{summary['failed']} failed, {unreachable} unreachable, {summary.get('oversize', 0)} too large for the "
-              f"class (named in its refusal register), {summary.get('refused_known', 0)} refused before at this bound, "
-              f"{len(summary.get('owed_oversize', ()))} of these formed by a model and still owed; "
-              f"directory gate: {'every file re-reads' if not bad else f'{bad} file(s) refused'}")
-        if unreachable:
-            # Said in clear, and NOT folded into the exit code. The census
-            # accumulates across engine versions and a key recorded under an
-            # older rule can never be presented again, so refusing it is the
-            # correct outcome, not a fault. Conflating the two made this command
-            # exit 1 on every run of a healthy directory - a status that cries
-            # wolf is a status nobody reads on the day it is right.
-            print(f"[certify] {unreachable} census key(s) are unreachable to this engine - the debt "
-                  f"D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE, not a failure. Each is named above "
-                  f"with both keys, and nothing was certified for it.")
+        _say_the_pass(summary, bad)
         return 0 if not bad and not summary["failed"] and owed_ok else 1
     if action == "check":
         root = Path(args.dir) if getattr(args, "dir", None) else C.directory()
@@ -154,6 +139,26 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
         return 0
     print("usage: neurobrix autotune {certify,check,status} …")
     return 2
+
+
+def _say_the_pass(summary: dict, bad: int) -> None:
+    """The closing words of `autotune certify`: what the pass counted, and the `bad` files its directory gate refused."""
+    unreachable = summary.get("unreachable", 0)
+    print(f"[certify] {summary['certified']} shape(s) certified, {summary['excluded_configs']} config(s) excluded, "
+          f"{summary['failed']} failed, {unreachable} unreachable, {summary.get('oversize', 0)} too large for the "
+          f"class (named in its refusal register), {summary.get('refused_known', 0)} refused before at this bound, "
+          f"{len(summary.get('owed_oversize', ()))} of these formed by a model and still owed; "
+          f"directory gate: {'every file re-reads' if not bad else f'{bad} file(s) refused'}")
+    if unreachable:
+        # Said in clear, and NOT folded into the exit code. The census
+        # accumulates across engine versions and a key recorded under an
+        # older rule can never be presented again, so refusing it is the
+        # correct outcome, not a fault. Conflating the two made this command
+        # exit 1 on every run of a healthy directory - a status that cries
+        # wolf is a status nobody reads on the day it is right.
+        print(f"[certify] {unreachable} census key(s) are unreachable to this engine - the debt "
+              f"D-CENSUS-HOLDS-KEYS-THE-ENGINE-CANNOT-PRODUCE, not a failure. Each is named above "
+              f"with both keys, and nothing was certified for it.")
 
 
 def _status_counts(prof) -> dict:

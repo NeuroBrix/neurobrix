@@ -43,6 +43,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.symbols import InputSource, lengths_read, op_symbols, output_symbols, source_of
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
@@ -466,6 +467,9 @@ class TokenAxis:
         #: S-carrying tensors without a derivable layout, with why.
         self.bad: Dict[str, str] = {}
         self.verdicts: List[Verdict] = []
+        #: The ops that make or read a length known only when an op returned: a slice of one would give, or be given, a
+        #: length of its own, so no stretch encloses them.
+        self.waiting: FrozenSet[str] = frozenset(lengths_read(graph)) | {s.op_uid for s in output_symbols(graph).values()}
         self._dims_memo: Dict[str, Optional[List[Optional[Mono]]]] = {}
         self._propagate()
 
@@ -553,6 +557,8 @@ class TokenAxis:
             outs = list(op.get("output_tensor_ids") or [])
             if uid in self.intercepted_op_uids or _short(str(op.get("op_type") or "")) in self.intercepted_op_types:
                 v, lays = Verdict(MIX, "stateful runtime interceptor"), {}
+            elif uid in self.waiting:
+                v, lays = Verdict(MIX, "it makes or reads a length known only when an op returned"), {}
             else:
                 try:
                     v, lays = self._rule(op)
@@ -1333,17 +1339,9 @@ def sliced_reads(plan: "RegionPlan", ops: Dict[str, Any]) -> Set[str]:
 
 
 def dim_source(info: Any) -> Optional[Tuple[str, int]]:
-    """(tensor id, dimension) a symbol binds from, or None (a value-sourced or unknown source)."""
-    if not isinstance(info, dict):
-        return None
-    raw = info.get("source")
-    if isinstance(raw, dict):
-        tid, dim = raw.get("tensor_id"), raw.get("dim")
-        return (str(tid), int(dim)) if tid is not None and isinstance(dim, int) else None
-    if isinstance(raw, str) and "::dim_" in raw:
-        tid, _, d = raw.rpartition("::dim_")
-        return (tid, int(d)) if d.isdigit() else None
-    return None
+    """(input, dimension) a symbol binds from, or None (an input's value, or a length an op of the graph makes)."""
+    src = source_of(info)
+    return (src.tensor_id, src.dim) if isinstance(src, InputSource) and src.dim is not None else None
 
 
 def token_symbols(graph: Dict[str, Any], symbol_map: Dict[str, int]) -> List[str]:
@@ -1354,43 +1352,6 @@ def token_symbols(graph: Dict[str, Any], symbol_map: Dict[str, int]) -> List[str
                   if dim_source(info) is not None and int(symbol_map.get(sid, 0) or 0) >= 2)
 
 
-def op_symbols(graph: Dict[str, Any]) -> Dict[str, FrozenSet[str]]:
-    """op uid -> the symbols its attributes and its tensors' symbolic shapes mention. Computed once
-    per graph: a stretch's carriers are the union over its ops (`region_carriers`)."""
-    syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})
-    ops = graph.get("ops") or {}
-    tensors = graph.get("tensors") or {}
-    per_tensor: Dict[str, FrozenSet[str]] = {}
-
-    def walk(obj: Any, used: Set[str]) -> None:
-        if isinstance(obj, dict):
-            sid = _symbol_id(obj)
-            if sid:
-                used.add(sid)
-            if isinstance(obj.get("symbol_id"), str):
-                used.add(obj["symbol_id"])
-            for v in obj.values():
-                walk(v, used)
-        elif isinstance(obj, list):
-            for v in obj:
-                walk(v, used)
-        elif isinstance(obj, str) and obj in syms:
-            used.add(obj)
-
-    out: Dict[str, FrozenSet[str]] = {}
-    for uid, op in ops.items():
-        used: Set[str] = set()
-        walk((op or {}).get("attributes"), used)
-        for t in list((op or {}).get("input_tensor_ids") or []) + list((op or {}).get("output_tensor_ids") or []):
-            if t not in per_tensor:
-                got: Set[str] = set()
-                walk((tensors.get(t) or {}).get("symbolic_shape"), got)
-                per_tensor[t] = frozenset(got)
-            used |= per_tensor[t]
-        out[uid] = frozenset(used)
-    return out
-
-
 def region_carriers(graph: Dict[str, Any], op_uids: Sequence[str],
                     symbols_of: Optional[Dict[str, FrozenSet[str]]] = None) -> List[str]:
     """The component inputs the symbols of these ops bind from - what `build_segment_graph`
@@ -1398,9 +1359,7 @@ def region_carriers(graph: Dict[str, Any], op_uids: Sequence[str],
     for many stretches of one graph."""
     syms = ((graph.get("symbolic_context") or {}).get("symbols") or {})
     if symbols_of is None:
-        symbols_of = op_symbols({"ops": {u: (graph.get("ops") or {}).get(u) for u in op_uids},
-                                 "tensors": graph.get("tensors"),
-                                 "symbolic_context": graph.get("symbolic_context")})
+        symbols_of = op_symbols(graph, op_uids)
     used: Set[str] = set()
     for uid in op_uids:
         used |= symbols_of.get(uid, frozenset())

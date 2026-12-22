@@ -225,7 +225,7 @@ def test_an_audio_model_s_features_are_made_at_its_first_stage_s_dtype(wide, tmp
     clip = tmp_path / "clip.wav"
     clip.touch()
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda path: {"type": "conformer_mel"})
-    monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: np.zeros((1, 6, 4), F32))
+    monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: (np.zeros((1, 6, 4), F32), 6))
     resolved = {"global.audio_path": str(clip)}
     ctx = side.context(tmp_path, plan, {"flow": {"type": "audio_llm"}}, {"encoder": {"input_features": [1, "T", 4]}},
                        resolved, {})

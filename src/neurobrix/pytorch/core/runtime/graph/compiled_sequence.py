@@ -28,7 +28,7 @@ import torch
 
 from neurobrix.pytorch.core.dtype.config import parse_dtype as _cfg_parse_dtype, DTYPE_MAP as _DTYPE_MAP
 from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
-from neurobrix.core.runtime.symbols import ShapeResolutionError
+from neurobrix.core.runtime.symbols import ShapeResolutionError, binding_lengths, refuse_a_lost_length
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
 from neurobrix.pytorch.core.runtime.graph.decode_steps import CONST, FN, NOP, SLOT, DecodeSteps, join_list
@@ -565,7 +565,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         patched = 0
         for op in self._ops:
             if op.op_type in interceptors:
-                op.func = self._bind_sdpa_layout(op.op_uid, interceptors[op.op_type])
+                op.func = self._given(op.op_uid, interceptors[op.op_type])
                 patched += 1
 
     def register_op_uid_interceptor(self, op_uid: str, interceptor: Callable) -> None:
@@ -595,7 +595,12 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             return
         for op in self._ops:
             if op.op_uid in interceptors:
-                op.func = self._bind_sdpa_layout(op.op_uid, interceptors[op.op_uid])
+                op.func = self._given(op.op_uid, interceptors[op.op_uid])
+
+    def _given(self, op_uid: str, func):
+        """The function `op_uid` runs, whichever serves it: the attention layout the graph records and the lengths the
+        op makes travel with it (`core/runtime/symbols.binding_lengths`)."""
+        return binding_lengths(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._shape_resolver)
 
     def _bind_sdpa_layout(self, op_uid: str, func):
         """Attach the graph's recorded K/V layout to an attention callable.
@@ -687,6 +692,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         dead_at_op = self._compute_liveness(execution_order, ops_metadata)
 
         # Phase 3: Compile each op with closure resolvers and kill_slots
+        refuse_a_lost_length(self.dag, execution_order)
         for op_idx, op_uid in enumerate(execution_order):
             op_data = ops_metadata.get(op_uid)
             if op_data is None:
@@ -1468,7 +1474,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         return CompiledOp(
             op_uid=op_uid,
             op_type=op_type,
-            func=func,
+            func=binding_lengths(self.dag, op_uid, func, lambda: self._shape_resolver),
             # closure resolvers (KEY INNOVATION)
             args_resolver=self._make_args_resolver(compiled_args),
             kwargs_resolver=self._make_kwargs_resolver(compiled_kwargs),

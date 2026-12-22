@@ -22,7 +22,6 @@ import pytest
 
 from neurobrix.core.runtime import symexpr
 from neurobrix.core.runtime.symbols import ShapeResolutionError, SymbolResolver
-from neurobrix.core.runtime.symbols import SymbolResolver
 
 
 def _available_prism_branches() -> tuple[str, ...]:
@@ -153,34 +152,24 @@ def test_multiple_of_constraint_enforced_symmetrically_on_both_binders():
     # Valid multiple of 4 (s0=12) binds cleanly on both binders
     sr = SymbolResolver(sym_ctx)
     sr.bind_from_inputs(
-        {"hidden_states": np.zeros((12, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
-        dag["tensors"],
-    )
+        {"hidden_states": np.zeros((12, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)})
     assert sr.resolve("s0") == 12
 
     tr = SymbolResolver(sym_ctx)
     tr.bind_from_inputs(
-        {"input::hidden_states": np.zeros((12, 1536), dtype=np.float16), "input::grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
-        dag["input_tensor_ids"],
-        dag["tensors"],
-    )
+        {"input::hidden_states": np.zeros((12, 1536), dtype=np.float16), "input::grid_thw": np.array([[1, 20, 34]], dtype=np.int64)})
     assert tr.get("s0") == 12
 
     # Non-multiple of 4 (s0=10) refused loudly by BOTH binders
     sr_bad = SymbolResolver(sym_ctx)
     with pytest.raises(ShapeResolutionError, match="multiple of 4"):
         sr_bad.bind_from_inputs(
-            {"hidden_states": np.zeros((10, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
-            dag["tensors"],
-        )
+            {"hidden_states": np.zeros((10, 1536), dtype=np.float16), "grid_thw": np.array([[1, 20, 34]], dtype=np.int64)})
 
     tr_bad = SymbolResolver(sym_ctx)
     with pytest.raises(RuntimeError, match="multiple of 4"):
         tr_bad.bind_from_inputs(
-            {"input::hidden_states": np.zeros((10, 1536), dtype=np.float16), "input::grid_thw": np.array([[1, 20, 34]], dtype=np.int64)},
-            dag["input_tensor_ids"],
-            dag["tensors"],
-        )
+            {"input::hidden_states": np.zeros((10, 1536), dtype=np.float16), "input::grid_thw": np.array([[1, 20, 34]], dtype=np.int64)})
 
 
 def test_val_source_list_divisor_and_out_of_range_symmetric_across_binders():
@@ -195,19 +184,19 @@ def test_val_source_list_divisor_and_out_of_range_symmetric_across_binders():
         }
     }
     sr = SymbolResolver(sym_ctx)
-    sr.bind_from_inputs({"grid_thw": [1, 24, 34]}, {})
+    sr.bind_from_inputs({"grid_thw": [1, 24, 34]})
     tr = SymbolResolver(sym_ctx)
-    tr.bind_from_inputs({"input::grid_thw": [1, 24, 34]}, ["input::grid_thw"], {})
+    tr.bind_from_inputs({"input::grid_thw": [1, 24, 34]})
     assert sr.resolve("s2") == 12
     assert tr.get("s2") == 12
 
     # Out-of-range flat index on list input must refuse on BOTH binders
     sr_oor = SymbolResolver(sym_ctx)
     with pytest.raises(ShapeResolutionError, match="out of range"):
-        sr_oor.bind_from_inputs({"grid_thw": [1]}, {})
+        sr_oor.bind_from_inputs({"grid_thw": [1]})
     tr_oor = SymbolResolver(sym_ctx)
     with pytest.raises(RuntimeError, match="out of range"):
-        tr_oor.bind_from_inputs({"input::grid_thw": [1]}, ["input::grid_thw"], {})
+        tr_oor.bind_from_inputs({"input::grid_thw": [1]})
 
 
 @pytest.mark.parametrize("p_name,s0_val,s1_val,grid_h", [("P1", 4080, 6, 20), ("P2", 8180, 9, 28)])
@@ -220,7 +209,7 @@ def test_vlm_visual_symbolic_graph_bipoint_parity_across_core_and_both_prism_bra
 
     # 1. core/runtime/shape_resolver.py (PyTorch runtime binder)
     sr = SymbolResolver(dag["symbolic_context"])
-    sr.bind_from_inputs({"hidden_states": hidden_arr, "grid_thw": grid_arr}, dag["tensors"])
+    sr.bind_from_inputs({"hidden_states": hidden_arr, "grid_thw": grid_arr})
     sr_shapes = {
         tid: list(sr.resolve(dag["tensors"][tid]["symbolic_shape"]["dims"]))
         for tid in dag["output_tensor_ids"]
@@ -229,10 +218,7 @@ def test_vlm_visual_symbolic_graph_bipoint_parity_across_core_and_both_prism_bra
     # 2. core/runtime/symbols.py (Triton runtime binder)
     tr = SymbolResolver(dag["symbolic_context"])
     tr.bind_from_inputs(
-        {"input::hidden_states": hidden_arr, "input::grid_thw": grid_arr},
-        dag["input_tensor_ids"],
-        dag["tensors"],
-    )
+        {"input::hidden_states": hidden_arr, "input::grid_thw": grid_arr})
     tr_shapes = {
         tid: [tr.resolve(d) for d in dag["tensors"][tid]["symbolic_shape"]["dims"]]
         for tid in dag["output_tensor_ids"]

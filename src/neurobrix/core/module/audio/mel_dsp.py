@@ -303,11 +303,6 @@ def nemo_mel_np(audio: np.ndarray, p: dict) -> Tuple[np.ndarray, int]:
     return mel[None].astype(np.float32), valid
 
 
-def _nemo_mel(audio_path: str, p: dict) -> np.ndarray:
-    """NeMo mel (Parakeet, Canary) of an audio file, from the container's facts (`nemo_mel_params`). [1, n_mels, frames]."""
-    return nemo_mel_np(load_audio(audio_path, p["sample_rate"]), p)[0]
-
-
 # The axis each feature extractor's clip extent runs along ([1, frames, feats] for the conformer front end,
 # [1, mels | channels, frames | samples] for every other); every other axis is a feature axis.
 _TIME_DIM = {"whisper_mel": 2, "nemo_mel": 2, "raw_waveform": 2, "conformer_mel": 1}
@@ -359,20 +354,24 @@ def _raw_waveform(audio_path: str, p: dict, input_shape) -> np.ndarray:
 
 
 def extract_features_np(front: dict, audio_path: str,
-                        input_shape: Optional[Tuple[int, ...]] = None) -> np.ndarray:
-    """The features of one clip by the front end `front` (`audio_front_end`) declares."""
+                        input_shape: Optional[Tuple[int, ...]] = None) -> Tuple[np.ndarray, int]:
+    """(features, valid extent) of one clip by the front end `front` (`audio_front_end`) declares. The valid extent is
+    the length a graph's length input takes, along the features' time axis: NeMo's counts the frames its creator
+    counts (`nemo_mel_valid_frames`: a masked last frame is in the features and not in the length)."""
     kind = front["type"]
-    if kind == "whisper_mel":
-        return _whisper_mel(audio_path, front)
-    if kind == "conformer_mel":
-        return _conformer_mel(audio_path, front)
     if kind == "nemo_mel":
-        return _nemo_mel(audio_path, front)
-    return _raw_waveform(audio_path, front, input_shape)
+        return nemo_mel_np(load_audio(audio_path, front["sample_rate"]), front)
+    if kind == "whisper_mel":
+        feats = _whisper_mel(audio_path, front)
+    elif kind == "conformer_mel":
+        feats = _conformer_mel(audio_path, front)
+    else:
+        feats = _raw_waveform(audio_path, front, input_shape)
+    return feats, time_extent(feats.shape, kind)
 
 
 def time_extent(feats_shape, front_end: str) -> int:
-    """The clip's extent along the time axis of `front_end`'s features: the length a graph's length input takes."""
+    """The extent of `front_end`'s features along their time axis."""
     return int(feats_shape[_TIME_DIM[front_end]])
 
 

@@ -34,7 +34,7 @@ from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 from nbxtensor.device import invalidate_device_cache
 from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
-from .symbols import SymbolResolver, impossible_extent_context
+from .symbols import SymbolResolver, binding_lengths, impossible_extent_context, refuse_a_lost_length
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
 from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
@@ -442,7 +442,7 @@ class TritonSequence(SequenceSteps):
         if self._compiled:
             for op in self._ops:
                 if op.op_type == op_type:
-                    op.func = self._bind_sdpa_layout(op.op_uid, interceptor)
+                    op.func = self._given(op.op_uid, interceptor)
 
     def register_op_uid_interceptor(self, op_uid: str, interceptor: Callable):
         """Register a fine-grained interceptor for one specific op instance.
@@ -456,7 +456,7 @@ class TritonSequence(SequenceSteps):
         if self._compiled:
             for op in self._ops:
                 if op.op_uid == op_uid:
-                    op.func = self._bind_sdpa_layout(op.op_uid, interceptor)
+                    op.func = self._given(op.op_uid, interceptor)
 
     def update_op_uid_interceptors(self, interceptors: Dict[str, Callable]):
         """Hot-swap per-op_uid interceptors on an already-compiled sequence."""
@@ -465,7 +465,12 @@ class TritonSequence(SequenceSteps):
             return
         for op in self._ops:
             if op.op_uid in interceptors:
-                op.func = self._bind_sdpa_layout(op.op_uid, interceptors[op.op_uid])
+                op.func = self._given(op.op_uid, interceptors[op.op_uid])
+
+    def _given(self, op_uid: str, func):
+        """The function `op_uid` runs, whichever serves it: the attention layout the graph records and the lengths the
+        op makes travel with it (`core/runtime/symbols.binding_lengths`)."""
+        return binding_lengths(self.dag, op_uid, self._bind_sdpa_layout(op_uid, func), lambda: self._symbol_resolver)
 
     def _bind_sdpa_layout(self, op_uid: str, func):
         """Attach the graph's recorded K layout to an attention callable.
@@ -564,6 +569,7 @@ class TritonSequence(SequenceSteps):
         dead_at_op = self._compute_liveness(exec_order, ops_by_uid)
 
         # Phase 4: Compile each op
+        refuse_a_lost_length(self.dag, exec_order)
         for op_idx, op_uid in enumerate(exec_order):
             op_data = ops_by_uid.get(op_uid)
             if op_data is None:
@@ -1250,7 +1256,8 @@ class TritonSequence(SequenceSteps):
         weight_slots = self._extract_weight_slots(op_data)
 
         return CompiledOp(
-            op_uid=op_uid, op_type=op_type, func=func,
+            op_uid=op_uid, op_type=op_type,
+            func=binding_lengths(self.dag, op_uid, func, lambda: self._symbol_resolver),
             args_resolver=args_resolver,
             kwargs_resolver=kwargs_resolver,
             output_slots=tuple(output_slots),
@@ -2259,8 +2266,7 @@ class TritonSequence(SequenceSteps):
     def bind_symbols(self, inputs: dict):
         """Bind symbolic shapes from actual input tensors."""
         if self._symbol_resolver:
-            self._symbol_resolver.bind_from_inputs(
-                inputs, self._input_ids, self.dag.get("tensors", {}))
+            self._symbol_resolver.bind_from_inputs(inputs)
 
     def run(self, skip_kills: bool = False,
             pre_op_callback: Optional[Callable[[int, 'CompiledOp'], None]] = None,

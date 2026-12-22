@@ -24,6 +24,7 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
 
 def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int) -> int:
@@ -847,8 +848,9 @@ class ActivationProfiler:
         flow_ovr = (input_config.flow.overrides(self.dag, input_config)
                     if flow and getattr(input_config, "flow", None) is not None else {})
         pixel_space = is_downscale_graph(self.dag)
+        born = output_symbols(self.dag)                  # sized last, from the request's own extents
         for sid, info in syms.items():
-            if not isinstance(info, dict):
+            if not isinstance(info, dict) or sid in born:
                 continue
             name = info.get("name")
             built = info.get("trace_value")
@@ -915,6 +917,7 @@ class ActivationProfiler:
             symbol_map[sid] = int(v)
         if getattr(input_config, "cut_extents", None):
             self._apply_cut_extents(symbol_map, syms, input_config)
+        size_output_symbols(self.dag, symbol_map)
         return symbol_map
 
     def sample_symbol_map(self) -> Dict[str, int]:

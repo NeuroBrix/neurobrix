@@ -148,7 +148,7 @@ def _sequence(dag, weights, backend=None, interceptor=True):
 
 def _step(seq, resolver, weights, x, decode, out="t::y"):
     seq.bind_weights(weights)                              # the decode loop binds the same map every token
-    resolver.bind_from_inputs({"x": x}, seq.dag["tensors"])
+    resolver.bind_from_inputs({"x": x})
     seq.bind_symbols(resolver)
     seq.bind_inputs({"input::x": x})
     seq.run(decode_step=decode)

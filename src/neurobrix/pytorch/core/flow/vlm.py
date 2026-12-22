@@ -49,11 +49,11 @@ from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.flow.placed_prompt import places_patches_and_sounds, placed_prompt
-from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from neurobrix.core.runtime.prompt_length import image_positions, image_row_tokens   # the merged patch count Prism prices too
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from .vlm_placed import placed_vectors
-from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
+from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs, with_row_tokens
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
 from .vlm_fixed_square import run_fixed_square_vision
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
@@ -221,7 +221,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
         has_image = pixel_values is not None
         has_video = pixel_values_videos is not None
-        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw)
+        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw, audio_path)
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class): a --mode audio
         # request on a build declaring the generative-speech contract
@@ -461,7 +461,12 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if prefix_ids:
             parts.append(_embed(prefix_ids))
         if modal_embeds is not None:
-            parts.append(modal_embeds.to(device=device))
+            modal_embeds = modal_embeds.to(device=device)
+            if has_image and _le:
+                _rows = image_row_tokens(lm_cfg, h // merge, "runtime/defaults.json lm_config")
+                modal_embeds = with_row_tokens(modal_embeds, len(_rows), _embed(_rows))
+                n_modal = int(modal_embeds.shape[1])
+            parts.append(modal_embeds)
         if suffix_ids:
             parts.append(_embed(suffix_ids))
         if not parts:
@@ -498,7 +503,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         segments: List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]] = []
         if prefix_ids:
             segments.append(("text", len(prefix_ids), None))
-        if has_visual and merge is not None:
+        if has_visual and merge is not None and not _le:
             segments.append(("visual", n_modal,
                              (t, h // merge, w // merge, _t_scale)))
         elif n_modal:
