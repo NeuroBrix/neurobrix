@@ -439,11 +439,7 @@ def _run_triton(self, inputs: Dict[str, Any],
         if value is None and "." in input_name:
             cur = inputs
             for part in input_name.split("."):
-                if isinstance(cur, dict) and part in cur:
-                    cur = cur[part]
-                else:
-                    cur = None
-                    break
+                cur = cur.get(part) if isinstance(cur, dict) else None
             value = cur
         if value is None:
             continue

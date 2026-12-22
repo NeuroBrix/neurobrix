@@ -5214,10 +5214,9 @@ class PrismSolver:
         if not needs_fgp:
             return self._decline("block_scatter", "every component fits a card whole: nothing to scatter")
 
-        fgp_target = PRISM_DEFAULTS["fgp_utilization_target"]
         # Use full device capacity (already has 0.95 safety margin from _prepare_devices).
-        # fgp_target is applied as per-block inflation, not capacity reduction.
-        packing_overhead = 1.0 / fgp_target  # ~1.087x per-block inflation
+        # The utilization target is applied as per-block inflation, not capacity reduction.
+        packing_overhead = 1.0 / PRISM_DEFAULTS["fgp_utilization_target"]  # ~1.087x per-block inflation
         fresh = [
             DeviceState(
                 device_string=d.device_string,
