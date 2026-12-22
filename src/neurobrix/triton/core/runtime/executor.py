@@ -14,13 +14,16 @@ if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the libra
 import copy
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, List, Optional, Sequence
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
 from neurobrix.nbx.cache import ensure_extracted
 from neurobrix.core.flow import FlowContext
 from neurobrix.core.flow.base import requests_speech
+from neurobrix.core.flow.shared_steps import sole_input_name
+from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
 from neurobrix.core.runtime.resolution.output_extractor import OutputExtractor
@@ -473,6 +476,7 @@ class RuntimeExecutor:
             nbx_path_str=self._nbx_path_str,
             mode=self.mode,
             primary_device=self._get_primary_device(),
+            open_stream=self.open_stream,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -1311,8 +1315,9 @@ class RuntimeExecutor:
         # VENDOR TILING: the cut the component's vendor's own reference makes (declared with its source), each
         # tile run whole or in its temporal stream.
         vendor_tiling = (getattr(self.plan, "component_tiling", None) or {}).get(comp_name)
-        if output is None and vendor_tiling is not None and vendor_tiling.get("vendor"):
-            output = self._run_vendor_tiling(comp_name, executor, comp_inputs, vendor_tiling)
+        decl = self._vendor_cut_of_run(comp_name, executor, comp_inputs, bool(vendor_tiling and vendor_tiling.get("vendor")))
+        if decl is not None:
+            output = self._run_vendor_tiling(comp_name, phase, executor, comp_inputs, vendor_tiling, decl)
 
         # TEMPORAL STREAM: the plan runs this component in exact time chunks (Prism Strategy 3.4, or the
         # chunks its vendor's own reference runs in) through the two graphs the container builder derived from its clip graph.
@@ -1484,23 +1489,20 @@ class RuntimeExecutor:
 
     # ========== WEIGHT MANAGEMENT ==========
 
-    def _run_temporal_stream(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
-        """The component's output, computed in the plan's temporal chunks (`triton/prism/temporal_stream.py`).
-        The two chunk graphs run on piece executors that BORROW the component's loaded weights (one copy, the
-        layer-streaming pieces' rule), on its device, in the run's engine."""
-        _ts = _branch_door.names("prism", "", "temporal_stream")[0]
-        from neurobrix.core.module.temporal_stream_runner import run_stream
-        LayerStreamingStrategy = _branch_door.names("strategies", "layer_streaming", "LayerStreamingStrategy")[0]
-        cache_path = ensure_extracted(Path(self._nbx_path_str))
+    def _stream_pieces(self, comp_name: str, executor, park: bool):
+        """(the component's stream declaration, its two chunk graphs' executors, their weights loaded). The pieces
+        BORROW the component's loaded weights (one copy, the layer-streaming pieces' rule), on its device, in the run's
+        engine; `park` puts the states a chunk leaves on the host. A container without the declaration is refused."""
         memo = self.__dict__.setdefault("_stream_runtime", {})
-        park = bool(spec.get("park_states"))
         if memo.get(comp_name, (None, None, park))[2] != park:
             memo.pop(comp_name)                 # the pieces were built for the other state placement
         if comp_name not in memo:
-            decl = _ts.load(cache_path, comp_name)
+            _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+            LayerStreamingStrategy = _branch_door.names("strategies", "layer_streaming", "LayerStreamingStrategy")[0]
+            decl = _ts.load(ensure_extracted(Path(self._nbx_path_str)), comp_name)
             if decl is None:
                 raise RuntimeError(
-                    f"ZERO FALLBACK: the plan runs '{comp_name}' as a temporal stream and its container carries "
+                    f"ZERO FALLBACK: '{comp_name}' runs as a temporal stream and its container carries "
                     f"no stream declaration (components/{comp_name}/stream.json)")
             from neurobrix.core.module.temporal_stream_runner import handed_inputs, state_interceptors
             pieces = {k: LayerStreamingStrategy._piece_executor(executor, decl["dags"][k], comp_name, executor,
@@ -1514,14 +1516,38 @@ class RuntimeExecutor:
         params = getattr(executor, "_weight_loading_params", None) or {}
         for p in pieces.values():
             p.load_weights(params.get("nbx_path", self._nbx_path_str), comp_name, params.get("shard_map"))
-        input_name = decl["dags"]["first"]["tensors"][decl["input"]].get("input_name")
-        if input_name not in comp_inputs:
-            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams its input {input_name!r} and the run gave "
-                               f"{sorted(comp_inputs)}")
-        if extra := sorted(set(comp_inputs) - {input_name}):
-            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams one input, {input_name!r}; the run also gives "
-                               f"{extra}, which no chunk graph reads")
+        return decl, pieces
+
+    @contextmanager
+    def open_stream(self, comp_name: str, lengths: Sequence[int]):
+        """The component's stream (`core/module/temporal_stream_runner.Stream`), open for a flow that makes its input
+        a chunk at a time: `lengths` are the input frames of the first chunk and of each later one. A length the
+        declaration does not hold exact is refused before anything runs."""
+        from neurobrix.core.module.temporal_stream_runner import Stream, stream_input
+        _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+        decl, pieces = self._stream_pieces(comp_name, self.executors[comp_name], park=False)
         try:
+            if broken := _ts.broken(decl, list(lengths)):
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' cannot stream chunks of {list(lengths)} frames: "
+                                   f"{'; '.join(broken)}")
+            yield Stream(decl, pieces["first"].run, pieces["next"].run, stream_input(decl),
+                         release=lambda kind: pieces[kind].release_run_tensors())
+        finally:
+            for p in pieces.values():
+                p.unload_weights()
+
+    def _run_temporal_stream(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
+        """The component's output, computed in the plan's temporal chunks (`core/module/temporal_stream_runner.py`)."""
+        from neurobrix.core.module.temporal_stream_runner import run_stream, stream_input
+        decl, pieces = self._stream_pieces(comp_name, executor, park=bool(spec.get("park_states")))
+        try:
+            input_name = stream_input(decl)
+            if input_name not in comp_inputs:
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams its input {input_name!r} and the run gave "
+                                   f"{sorted(comp_inputs)}")
+            if extra := sorted(set(comp_inputs) - {input_name}):
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams one input, {input_name!r}; the run also "
+                                   f"gives {extra}, which no chunk graph reads")
             return run_stream(decl, list(spec["schedule"]), comp_inputs[input_name], input_name,
                               pieces["first"].run, pieces["next"].run,
                               release=lambda kind: (pieces[kind].release_run_tensors(),     # + its freed heaps
@@ -1530,24 +1556,34 @@ class RuntimeExecutor:
             for p in pieces.values():
                 p.unload_weights()
 
-    def _run_vendor_tiling(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
+    def _vendor_cut_of_run(self, comp_name: str, executor, comp_inputs: Dict[str, Any], planned: bool):
+        """The component's vendor tiling declaration when its vendor tiles this run's input, else None. A plan that says
+        otherwise (`planned`) was made for another input: refused by name."""
+        memo = self.__dict__.setdefault("_vendor_cuts", {})
+        if comp_name not in memo:
+            _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+            memo[comp_name] = _ts.load_vendor_tiling(ensure_extracted(Path(self._nbx_path_str)), comp_name)
+        decl, cut, extents = memo[comp_name], False, None
+        if decl is not None:
+            name = sole_input_name(executor, comp_name)
+            if set(comp_inputs) != {name}:
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' tiles one input, {name!r}; the run gives "
+                                   f"{sorted(comp_inputs)}")
+            extents = [int(comp_inputs[name].shape[axis]) for axis in decl["in_axes"]]
+            cut = vendor_cut.tiles(decl, extents)
+        if cut != planned:
+            raise RuntimeError(f"ZERO FALLBACK: the plan runs '{comp_name}' {'in' if planned else 'without'} its vendor's "
+                               f"tiles and its vendor {'tiles' if cut else 'does not tile'} an input of {extents} on its "
+                               f"tiled axes")
+        return decl if cut else None
+
+    def _run_vendor_tiling(self, comp_name: str, phase: str, executor, comp_inputs: Dict[str, Any],
+                           spec: Dict[str, Any], decl: Dict[str, Any]):
         """The component's output through its vendor's own tiling (`core/module/vendor_tiling.py`): each tile run
         by the component's executor, or in the plan's temporal stream for that tile (CogVideoX's tiles in its
-        frame batches)."""
-        _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+        frame batches); then what the vendor runs once on the joined tiles (`tail_component`)."""
         from neurobrix.triton.core.module.vendor_tiling import run_vendor_tiling
-        cache_path = ensure_extracted(Path(self._nbx_path_str))
-        decl = _ts.load_vendor_tiling(cache_path, comp_name)
-        if decl is None:
-            raise RuntimeError(f"ZERO FALLBACK: the plan tiles '{comp_name}' as its vendor does and its container "
-                               f"carries no vendor_tiling.json")
-        dag = executor._dag
-        input_name = dag["tensors"][dag["input_tensor_ids"][0]].get("input_name")
-        out_tid = dag["output_tensor_ids"][0]
-        out_key = dag["tensors"][out_tid].get("output_name") or out_tid
-        if input_name not in comp_inputs or len(comp_inputs) != 1:
-            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' tiles one input, {input_name!r}; the run gives "
-                               f"{sorted(comp_inputs)}")
+        input_name, out_key = sole_input_name(executor, comp_name), self._sole_output_key(comp_name)
         if spec.get("tile_stream"):
             stream_spec = dict(spec, schedule=list(spec["tile_stream"]), park_states=spec.get("tile_stream_park"))
 
@@ -1556,7 +1592,29 @@ class RuntimeExecutor:
         else:
             def run_tile(tile):
                 return executor.run({input_name: tile})[out_key]
-        return run_vendor_tiling(comp_inputs[input_name], decl, run_tile)
+        joined = run_vendor_tiling(comp_inputs[input_name], decl, run_tile)
+        tail = decl["tail_component"]
+        return joined if tail is None else self._run_on_the_joined_tiles(tail, phase, joined)
+
+    def _sole_output_key(self, comp_name: str) -> str:
+        """The key under which `comp_name`'s executor answers its one output; a graph of several is refused by name."""
+        dag = self.executors[comp_name]._dag
+        if len(dag["output_tensor_ids"]) != 1:
+            raise RuntimeError(f"ZERO FALLBACK: a vendor's tiling reads one output of '{comp_name}' and its graph gives "
+                               f"{dag['output_tensor_ids']}")
+        tid = dag["output_tensor_ids"][0]
+        return dag["tensors"][tid].get("output_name") or tid
+
+    def _run_on_the_joined_tiles(self, tail: str, phase: str, joined):
+        """The output of the component the vendor runs once on its joined tiles: the tiled component's own output."""
+        if tail not in self.executors:
+            raise RuntimeError(f"ZERO FALLBACK: a vendor's tiling runs '{tail}' on its joined tiles and the run holds no such "
+                               f"component (it holds {sorted(self.executors)})")
+        self._ensure_weights_loaded(tail)
+        executor = self.executors[tail]
+        output = self._execute_component_inputs(tail, phase, executor, {sole_input_name(executor, tail): joined})
+        self._unload_component_weights(tail)
+        return output[self._sole_output_key(tail)] if isinstance(output, dict) else output
 
     def _ensure_weights_loaded(self, comp_name: str) -> None:
         """Lazily load weights for a component if not already loaded."""

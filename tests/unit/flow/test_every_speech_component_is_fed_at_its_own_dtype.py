@@ -12,6 +12,7 @@ handed; a component the plan does not place is refused by the door the context a
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import numpy as np
@@ -127,7 +128,7 @@ def _diffusion_model(torch, plan, flow):
     fed = {}
 
     class Component:
-        _dag = {}
+        _dag = {"tensors": {"input::features": {"input_name": "features"}}, "input_tensor_ids": ["input::features"]}
 
         def __init__(self, name, shape):
             self.name, self.shape, self.dtype = name, shape, getattr(torch, plan[name])
@@ -141,6 +142,13 @@ def _diffusion_model(torch, plan, flow):
         def answer(self):
             return torch.zeros(self.shape, dtype=self.dtype)
 
+    class Stream(Component):
+        """A tokenizer, open as a stream."""
+        input_name, step = "chunk", Component.run
+
+        def width(self, _kind, frames):
+            return frames
+
     class LanguageModel(Component):
         _weights = {"token_embed.weight": torch.eye(EMBED)}
         embed = _weights["token_embed.weight"]
@@ -151,8 +159,10 @@ def _diffusion_model(torch, plan, flow):
         def hidden(self):
             return self.embed[DIFFUSED if flow.HEAD not in fed else EOS].reshape(1, 1, EMBED).to(self.dtype)
         answer = hidden
-    shapes = {flow.HEAD: (2, LATENT), flow.ACOUSTIC_TOK: (1, 1, 6), flow.SEMANTIC_TOK: (1, 1, 5),
-              flow.ACOUSTIC_CONN: (1, EMBED), flow.SEMANTIC_CONN: (1, EMBED)}
+    shapes = {flow.HEAD: (2, LATENT), flow.ACOUSTIC_CONN: (1, 1, EMBED), flow.SEMANTIC_CONN: (1, 1, EMBED)}
+    streams = {flow.ACOUSTIC_TOK: Stream(flow.ACOUSTIC_TOK, (1, 1, 6)),
+               flow.SEMANTIC_TOK: Stream(flow.SEMANTIC_TOK, (1, 1, 5))}
+    flow.ctx.open_stream = lambda name, _lengths: nullcontext(streams[name])
     return fed, {flow.LM: LanguageModel(flow.LM, None), **{c: Component(c, s) for c, s in shapes.items()}}
 
 
@@ -160,9 +170,8 @@ DIFFUSION_PARTS = [f"model.{p}" for p in ("language_model", "prediction_head", "
                                           "semantic_tokenizer", "acoustic_connector", "semantic_connector")]
 
 
-@pytest.mark.parametrize("whole_context", [False, True], ids=["one-row-per-step", "the-whole-context-each-step"])
 @pytest.mark.parametrize("plan", plans_apart(DIFFUSION_PARTS), ids=["plan-0", "plan-1", "plan-2"])
-def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan, whole_context, tmp_path, monkeypatch):
+def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan, tmp_path, monkeypatch):
     side = Side("pytorch", monkeypatch)
     import neurobrix.pytorch.core.flow.autoregressive as autoregressive
     import neurobrix.pytorch.core.flow.next_token_diffusion as module
@@ -173,14 +182,13 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
                 "latent_channels": LATENT, "speech_scaling_factor": 1.0, "speech_bias_factor": 0.0}}),
             ("components/model.prediction_head/profile.json", {"config": {
                 "timestep_scale": 1.0, "timestep_convention": "identity", "output_sign": 1,
-                "cfg_formula": "uncond_plus_scale_diff"}}),
+                "cfg_formula": "uncond_plus_scale_diff", "timestep_dtype": "bfloat16"}}),
             ("modules/scheduler/scheduler_config.json", {"_class_name": "S"})):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(json.dumps(content))
     monkeypatch.setattr(SchedulerFactory, "create", staticmethod(lambda config: _Scheduler()))
     monkeypatch.setattr(module, "speech_diffusion_ids", lambda *a: (START, END, DIFFUSED))
     monkeypatch.setattr(module, "speech_diffusion_prompt_ids", lambda *a: [5, 6, START])
-    monkeypatch.setenv("NBX_NTD_REPREFILL", "1" if whole_context else "0")
 
     flow = object.__new__(module.NextTokenDiffusionEngine)
     flow.ctx = side.context(tmp_path, plan, {"flow": {}}, {}, {"global.prompt": "hi", "global.max_tokens": 4},
@@ -191,8 +199,8 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
         _create_session=lambda stage: _Session(flow.ctx.executors[stage["lm_component"]])))
     flow._ensure_weights_loaded = flow._unload_component_weights = flow._execute_component = lambda *a: None
     flow.execute()
-    inputs = {flow.LM: ["inputs_embeds"], flow.HEAD: ["noisy_images", "condition"], flow.ACOUSTIC_TOK: ["latents"],
-              flow.SEMANTIC_TOK: ["input_values"], flow.ACOUSTIC_CONN: ["x"], flow.SEMANTIC_CONN: ["x"]}
+    inputs = {flow.LM: ["inputs_embeds"], flow.HEAD: ["noisy_images", "condition"], flow.ACOUSTIC_TOK: ["chunk"],
+              flow.SEMANTIC_TOK: ["chunk"], flow.ACOUSTIC_CONN: ["features"], flow.SEMANTIC_CONN: ["features"]}
     assert fed == {c: {key: {plan[c]} for key in keys} for c, keys in inputs.items()}
 
 
@@ -226,7 +234,7 @@ def test_an_audio_model_s_features_are_made_at_its_first_stage_s_dtype(wide, tmp
     clip.touch()
     (tmp_path / "modules" / "processor").mkdir(parents=True)
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda path: {"type": "conformer_mel"})
-    monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: np.zeros((1, 6, 4), F32))
+    monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: (np.zeros((1, 6, 4), F32), 6))
     resolved = {"global.audio_path": str(clip)}
     ctx = side.context(tmp_path, plan, {"flow": {"type": "audio_llm"}}, {"encoder": {"input_features": [1, "T", 4]}},
                        resolved, {})

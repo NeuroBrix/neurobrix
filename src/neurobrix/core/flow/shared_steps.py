@@ -171,6 +171,25 @@ def _disk_stream_embed_ref(executor, *, ple: bool = False):
     return None
 
 
+def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: int) -> int:
+    """How many of the `extent` audio vectors of `stage` its creator reads: the count its own graph gives, at the output
+    rank `length_output` states (contract, amendment 28), or all of them where that fact is null. Never a formula of
+    the engine's; a stage without the fact, a count the graph did not give or cannot be is refused by name."""
+    from neurobrix.core.config.container_contract import read_fact
+    comp = stage["component"]
+    rank = read_fact(stage, "length_output", kind=int, nullable=True, where=f"topology.json flow.audio.stages[{comp}]")
+    if rank is None:
+        return extent
+    counts = resolved.get(f"{comp}.output_{rank}")
+    if counts is None:
+        raise RuntimeError(f"ZERO FALLBACK: {comp!r} states its valid length as output {rank}, which its graph did not "
+                           f"give.")
+    n = int(counts.reshape(-1)[0].item())
+    if not 0 < n <= extent:
+        raise RuntimeError(f"ZERO FALLBACK: {comp!r} counts {n} valid audio vectors out of {extent}.")
+    return n
+
+
 class AudioLLMSteps:
     """The steps the compiled `AudioLLMEngine` and the Triton `TritonAudioLLMEngine` ran alike (core/flow/audio_llm.py,
     triton/flow/audio_llm.py)."""
@@ -198,13 +217,17 @@ class AudioLLMSteps:
                         return w
         return None
 
-    def _get_last_forward_output(self, forward_stages: List[Dict]):
-        """Get output from the last forward stage (projector output)."""
-        for s in reversed(forward_stages):
-            output = self._get_component_output(s["component"])
-            if output is not None:
-                return output
-        return None
+    def _audio_vectors(self, forward_stages: List[Dict]):
+        """The audio vectors [1, n, hidden] the last forward stage gave, cut to the length its creator reads."""
+        if not forward_stages:
+            raise RuntimeError("ZERO FALLBACK: the audio_llm flow declares no forward stage to give the audio vectors.")
+        stage = forward_stages[-1]
+        comp = stage["component"]
+        vectors = self._get_component_output(comp)
+        if vectors is None:
+            raise RuntimeError(f"ZERO FALLBACK: the audio_llm flow reads its audio vectors from {comp!r}, which gave "
+                               f"no output.")
+        return vectors[:, :valid_audio_length(stage, self.ctx.variable_resolver.resolved, int(vectors.shape[1]))]
 
 
 class RNNTSteps:
@@ -232,22 +255,29 @@ class RNNTSteps:
     def _rnnt_facts(self) -> Dict[str, Any]:
         """The TDT decode's facts from `runtime/defaults.json` (contract 2.7.5), refused by name when
         absent: the blank id (the joint's token logits are ids 0..blank_id, the blank last, NeMo's
-        layout; the duration logits follow), the durations (their count checked), the symbols allowed
-        per frame and the encoder's subsampling factor. No value of the engine's own."""
+        layout; the duration logits follow), the durations (their count checked) and the symbols allowed
+        per frame. No value of the engine's own."""
         from neurobrix.core.config.container_contract import ContractRefusal, read_fact
         d, where = self.ctx.pkg.defaults, "rnnt runtime/defaults.json"
         facts = {k: read_fact(d, k, where=where, kind=int) for k in
-                 ("blank_id", "num_tdt_durations", "max_symbols_per_step", "subsampling_factor")}
+                 ("blank_id", "num_tdt_durations", "max_symbols_per_step")}
         durations = read_fact(d, "tdt_durations", where=where, kind=list)
         if len(durations) != facts["num_tdt_durations"] or not all(
                 isinstance(x, int) and not isinstance(x, bool) for x in durations):
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'tdt_durations' = {durations!r} is not "
                                   f"{facts['num_tdt_durations']} ints ('num_tdt_durations').")
-        if facts["max_symbols_per_step"] < 1 or facts["subsampling_factor"] < 1:
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_symbols_per_step' and "
-                                  f"'subsampling_factor' are > 0: {facts}.")
+        if facts["max_symbols_per_step"] < 1:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_symbols_per_step' is > 0: {facts}.")
         facts["tdt_durations"] = list(durations)
         return facts
+
+    def _encoder_length(self, extent: int) -> int:
+        """The encoder frames the greedy decode walks, out of the `extent` its graph gave (`valid_audio_length`)."""
+        stages = ((self.ctx.pkg.topology.get("flow") or {}).get("audio") or {}).get("stages") or []
+        stage = next((s for s in stages if s.get("component") == "encoder"), None)
+        if stage is None:
+            raise RuntimeError("ZERO FALLBACK (red line 23): topology.json flow.audio.stages has no 'encoder' stage.")
+        return valid_audio_length(stage, self.ctx.variable_resolver.resolved, extent)
 
     def _bind_window(self, features, length) -> None:
         # Bind under all possible keys the executor might look for (each branch's own tensors)
@@ -357,6 +387,15 @@ def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):
 
 
 # next_token_diffusion, both branches
+def sole_input_name(executor: Any, component: str) -> str:
+    """The name the component's graph gives its one input; a graph of several inputs is refused by name."""
+    tensors = executor._dag["tensors"]
+    names = [tensors[t]["input_name"] for t in executor._dag["input_tensor_ids"] if str(t).startswith("input::")]
+    if len(names) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} is fed one tensor and its graph reads {names}.")
+    return names[0]
+
+
 def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     """ZERO FALLBACK read of a semantic key from the .nbx defaults.json (both next_token_diffusion handlers).
 

@@ -78,6 +78,30 @@ def test_the_model_timestep_is_the_declared_arithmetic_on_the_raw_timestep():
     np.testing.assert_allclose(DS.model_timestep(t, FLUX), [1.0, 0.5])
 
 
+@pytest.mark.parametrize("dtype, raw, fed", [
+    ("bfloat16", 999.0, 1000.0), ("bfloat16", 998.0, 1000.0), ("bfloat16", 994.0, 992.0), ("bfloat16", 251.0, 251.0),
+    ("bfloat16", 499.0, 500.0), ("bfloat16", 497.0, 496.0), ("bfloat16", 0.0, 0.0),
+    ("float16", 999.7, 999.5), ("float32", 0.1, float(np.float32(0.1))), ("int64", 999.7, 999.0)])
+def test_a_timestep_is_the_creator_s_cast_whatever_the_card_computes_in(dtype, raw, fed):
+    assert DS.timestep_in(dtype, raw) == fed
+
+
+def test_the_timestep_s_cast_is_torch_s():
+    torch = pytest.importorskip("torch")
+    raw = torch.cat([torch.arange(0, 1001, dtype=torch.float32), torch.linspace(0, 1000, 997)])
+    for name in DS.TIMESTEP_DTYPES:
+        want = raw.to(getattr(torch, name)).double().tolist()
+        assert [DS.timestep_in(name, float(t)) for t in raw] == want, name
+
+
+def test_the_timestep_s_dtype_is_declared_or_refused_by_name(tmp_path):
+    assert DS.declared_timestep_dtype(_container(tmp_path, {"timestep_dtype": "bfloat16"}), "transformer") == "bfloat16"
+    with pytest.raises(ContractRefusal, match="has no 'timestep_dtype'"):
+        DS.declared_timestep_dtype(_container(tmp_path, FLUX), "transformer")
+    with pytest.raises(ContractRefusal, match="timestep_dtype"):
+        DS.declared_timestep_dtype(_container(tmp_path, {"timestep_dtype": "double"}), "transformer")
+
+
 def test_the_prediction_is_signed_as_declared():
     v = np.array([1.0, -2.5])
     np.testing.assert_array_equal(DS.signed_prediction(v, FLUX), v)

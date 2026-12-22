@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from neurobrix.core.module.vendor_tiling import read_facts_around_the_cut
 from neurobrix.core.runtime import symexpr as _symexpr
 
 
@@ -168,6 +169,7 @@ def load_vendor_tiling(cache_path: Path, comp: str) -> Optional[Dict[str, Any]]:
         raise StreamDeclarationError(f"{path}: carries 'when' ({decl['when']!r}); a vendor tiling declaration is the "
                                      f"vendor's reference cut or does not exist - re-derive it with the "
                                      f"container builder")
+    read_facts_around_the_cut(decl, str(path))
     return decl
 
 

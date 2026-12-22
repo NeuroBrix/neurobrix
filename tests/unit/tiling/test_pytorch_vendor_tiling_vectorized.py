@@ -153,9 +153,8 @@ def test_pytorch_vendor_tiling_op_count_is_o1_in_overlap(monkeypatch):
     assert len(calls_small) == len(calls_large) > 0
 
 
-def test_executor_run_vendor_tiling_imports_and_dispatches(monkeypatch):
+def test_executor_run_vendor_tiling_imports_and_dispatches():
     from types import SimpleNamespace
-    import neurobrix.pytorch.core.runtime.executor as rt_exec
 
     assert set(pt_vt.METHODS) == {"ramp_crop", "mask_sum"}
     decl = {
@@ -166,25 +165,21 @@ def test_executor_run_vendor_tiling_imports_and_dispatches(monkeypatch):
         "crop": [8, 8],
         "in_axes": [2, 3],
         "out_axes": [2, 3],
+        "tiles_when": "always",
+        "tail_component": None,
     }
-    monkeypatch.setattr(rt_exec, "ensure_extracted", lambda p: p)
-    monkeypatch.setattr(
-        rt_exec._branch_door,
-        "names",
-        lambda *a, **k: (SimpleNamespace(load_vendor_tiling=lambda c, n: decl),),
-    )
     rt = RuntimeExecutor.__new__(RuntimeExecutor)
-    rt._nbx_path_str = "/tmp/fake.nbx"
     comp_exec = SimpleNamespace(
         _dag={
-            "input_tensor_ids": ["vae::z"],
+            "input_tensor_ids": ["input::z"],
             "output_tensor_ids": ["vae::out"],
-            "tensors": {"vae::z": {"input_name": "z"}, "vae::out": {"output_name": "out"}},
+            "tensors": {"input::z": {"input_name": "z"}, "vae::out": {"output_name": "out"}},
         },
         run=lambda inputs: {"out": inputs["z"].repeat_interleave(2, dim=2).repeat_interleave(2, dim=3)},
     )
+    rt.executors = {"vae": comp_exec}
     z = torch.randn((1, 2, 10, 10), dtype=torch.float32)
-    res = rt._run_vendor_tiling("vae", comp_exec, {"z": z}, {})
+    res = rt._run_vendor_tiling("vae", "post_loop", comp_exec, {"z": z}, {}, decl)
     assert res.shape == (1, 2, 20, 20)
 
 

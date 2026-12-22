@@ -373,16 +373,20 @@ _SAMPLING = {"temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penal
 def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
     flow = {"type": "tts_llm", "stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
                                           {"component": "t3_cfg", "execution": "autoregressive",
-                                           "role": "speech_lm"}]}
+                                           "role": "speech_lm", "auxiliary_weights": {
+                                               "text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}]}
     if speech:
         flow["speech"] = _speech()
     res = dict(resolved)
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology={"flow": flow}, cache_path=str(tmp_path),
-                                  defaults={"speech_stop_token_id": 6562, "speech_start_token_id": 6561, **_SAMPLING, **(defaults or {})}),
+                                  defaults={"speech_stop_token_id": 6562, "speech_start_token_id": 6561,
+                                            "speech_start_positions": [0, 0], **_SAMPLING, **(defaults or {})}),
         variable_resolver=types.SimpleNamespace(resolved=res, resolve_all=lambda: dict(res)),
         persistent_mode=persistent, primary_device="cuda:0", modules={"tokenizer": object()},
-        executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561))})
+        executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561)),
+                   "t3_cfg": types.SimpleNamespace(_weights={
+                       "te": np.zeros((256, 4)), "se": np.zeros((6563, 4)), "sh": np.zeros((6563, 4))})})
 
 
 def _tts_flow(which):
@@ -464,7 +468,6 @@ def _pytorch_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persist
     flow._run_voice_encoder = lambda st: None
     flow._resolve_t3_sampling_and_cfg = lambda lm, d: (4, 0.8, 0.95, 0.05, 1.2, 6562, 6561, False, 1.0, None, None)
     flow._ensure_weights_loaded = lambda c: None
-    flow._load_auxiliary_weights = lambda c, cfg: {}
     flow._build_t3_contexts = lambda *a: (torch.zeros(1, 3, 4), None, torch.zeros(6563, 4), None,
                                           torch.zeros(6563, 4))
     flow._t3_step_logits = lambda lm, *a: rec["lm"].append(lm) or torch.zeros(1, 1, 6563)
@@ -496,8 +499,6 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     monkeypatch.setattr(t_tts, "_nbx_device", types.SimpleNamespace(select=lambda i: None))
     monkeypatch.setattr(t_tts, "Tensor", _T)
     monkeypatch.setattr(t_tts, "tts_llm_text_ids", lambda tok, prompt, d: rec["tok"].append(1) or [255, 9, 0])
-    monkeypatch.setattr(t_tts, "_load_auxiliary_weights", lambda ctx, c, cfg: {
-        "text_emb": np.zeros((256, 4)), "speech_emb": np.zeros((6563, 4)), "speech_head": np.zeros((6563, 4))})
     monkeypatch.setattr(t_tts, "float32_host", np.asarray)
     monkeypatch.setattr(t_tts, "_get_component_output", lambda ctx, c: np.zeros((1, 1, 4)))
     monkeypatch.setattr(t_tts, "_project_speech_logits_host", lambda out, w: np.zeros((1, 1, 6563)))

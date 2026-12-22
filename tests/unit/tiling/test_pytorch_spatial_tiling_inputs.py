@@ -20,6 +20,7 @@ class _DummyTiling:
 def test_spatial_tiling_forwards_all_comp_inputs_and_routes_through_strategy():
     """Tiled execution forwards conditioning inputs, preserves non-first spatial key, and uses strategy."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    ex._vendor_cuts = {"decoder": None}                      # its container declares no vendor tiling
     ex._component_tiling = {"decoder": _DummyTiling()}
     ex.plan = SimpleNamespace(components={}, allocations=[], strategy="zero3")
     seen_strategy = []
@@ -54,6 +55,7 @@ def test_spatial_tiling_forwards_all_comp_inputs_and_routes_through_strategy():
 def test_spatial_tiling_refuses_secondary_matching_spatial_tensor():
     """ZERO FALLBACK: refuse silent whole-tensor pass when another input matches tiled (H, W)."""
     ex = RuntimeExecutor.__new__(RuntimeExecutor)
+    ex._vendor_cuts = {"vae": None}
     ex._component_tiling = {"vae": _DummyTiling()}
     ex.plan = SimpleNamespace(components={}, allocations=[], strategy="single_gpu")
     ex.strategy = None

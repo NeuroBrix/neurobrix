@@ -27,7 +27,7 @@ from itertools import product
 from typing import Any, Callable, Dict, List
 import torch
 
-from neurobrix.core.module.vendor_tiling import at
+from neurobrix.core.module.vendor_tiling import at, summed_shape
 
 
 def _ramp_tensor(
@@ -134,9 +134,7 @@ def mask_sum(x: Any, decl: Dict[str, Any], run_tile: Callable[[Any], Any]) -> An
         y = run_tile(x[tuple(sl)].contiguous()).clone()
         r = len(y.shape)
         if out is None:
-            shape = list(y.shape)
-            for a, (num, den) in zip(out_axes, decl["out_scale"]):
-                shape[a] = int(x.shape[in_axes[out_axes.index(a)]]) * num // den
+            shape = summed_shape(decl, y.shape, [x.shape[a] for a in in_axes])
             out = torch.zeros(shape, dtype=y.dtype, device=y.device)
         _apply_overlap_ramps(y, r, out_axes, idx, counts, overlap)
         osl = [slice(None)] * r

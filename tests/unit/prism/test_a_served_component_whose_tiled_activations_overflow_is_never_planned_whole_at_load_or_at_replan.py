@@ -154,7 +154,7 @@ def test_a_vendor_declared_tiling_replaces_the_estimate_and_never_the_observed_f
     s = PrismSolver()
     s._mode, s._component_tiling, s._input_config = "triton", {}, None
     s._kv_declared = lambda _c: None
-    s._vendor_tiling_declaration = lambda _n: {"declared": True}
+    s._vendor_tiling_declaration = lambda _n: {"tiles_when": "always"}
     s._vendor_tiling = lambda _c, _n, _r: {"tiled_activation_bytes": 5000 * _MB}
     s._overhead_bytes = lambda *_a: 0
     mem = {"vae": _floored(9000, 18000), "other": _floored(9000, 0)}

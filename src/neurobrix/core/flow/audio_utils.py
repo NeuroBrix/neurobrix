@@ -8,7 +8,7 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import logging
 
@@ -253,42 +253,107 @@ def speech_diffusion_prompt_ids(encode, defaults, prompt: str, where: str) -> Li
     return ids
 
 
-_SNAC_CODEBOOK_SIZE = 4096   # each of the SNAC codec's three codebooks (Orpheus' 24 kHz SNAC)
+AUDIO_TOKEN_OUTPUT = "snac_codec"     # the one audio token output the contract types (2.7.5)
 
 
-def audio_token_span(defaults, topology, component_names, where: str) -> Tuple[int, int]:
-    """(first audio token id, vocabulary size) of an SNAC-token model: `audio_token_start` from
-    runtime/defaults.json (contract 2.7.5) and the decoder's `lm_config.vocab_size` (2.7.2; the defaults'
-    own `vocab_size` copy is gone, amendment 17). Each refused by name when absent."""
+class AudioTokenCodec(NamedTuple):
+    """How a container's audio tokens become codec codes: the facts of its codec stage (`audio_codes`)."""
+    component: str
+    token_start: int
+    codebook_size: int
+    layout: Dict[str, List[int]]      # codec graph input -> its places inside one frame of tokens
+    window_frames: int
+    keep_samples: Tuple[int, int]     # the samples kept of each decoded window
+
+    @property
+    def frame_tokens(self) -> int:
+        return sum(len(places) for places in self.layout.values())
+
+
+def auxiliary_weights(weights: Mapping[str, Any], declared: Mapping[str, str], where: str) -> Dict[str, Any]:
+    """The weights a stage's flow reads beside its component's graph, by the names the stage declares for them
+    (`auxiliary_weights`: name -> key of the component's store). A declared weight the store does not hold is refused
+    by name: a flow that went on without it would compute another model."""
+    missing = {name: key for name, key in declared.items() if key not in weights}
+    if missing:
+        raise RuntimeError(f"ZERO FALLBACK: {where} declares auxiliary weights its component does not hold: {missing}.")
+    return {name: weights[key] for name, key in declared.items()}
+
+
+def speech_start_positions(defaults, where: str) -> List[int]:
+    """The position of each speech start token written after the text, in order (contract, amendment 28)."""
     from neurobrix.core.config.container_contract import read_fact
-    from neurobrix.core.runtime.lm_facts import decode_lm_component, lm_config_of
-    start = read_fact(defaults or {}, "audio_token_start", kind=int, where=f"{where} runtime/defaults.json")
-    lm = decode_lm_component(topology or {}, component_names)
-    vocab = read_fact(lm_config_of(defaults, lm), "vocab_size", kind=int,
-                      where=f"{where} runtime/defaults.json lm_config")
-    return start, vocab
+    positions = read_fact(defaults or {}, "speech_start_positions", kind=list, where=where)
+    if not positions or not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in positions):
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {where} 'speech_start_positions' = {positions!r} is not a list "
+                           f"of positions, one per start token.")
+    return positions
 
 
-def redistribute_snac_codes(generated_ids, audio_token_start, vocab_size):
-    """Zero Outsider (ZO-0): redistribute an orpheus SNAC token stream (7 tokens
-    per frame) into the 3 SNAC codebooks. PURE python (no torch, no `snac`):
-    c0=[0], c1=[1,4], c2=[2,3,5,6] per frame, each modulo _SNAC_CODEBOOK_SIZE. Returns
-    (c0, c1, c2) lists or None if there are no full frames. The neural decode of
-    these codes runs through the BUILT codec.decoder component (in the .nbx)."""
-    at = [t - audio_token_start for t in generated_ids
-          if audio_token_start <= t < vocab_size]
-    n = len(at) // 7
-    if n == 0:
+def audio_code_stages(flow) -> List[Dict[str, Any]]:
+    """The stages of a flow that decode audio tokens: those that carry `audio_codes` (contract, amendment 28)."""
+    return [s for s in (flow.get("audio") or {}).get("stages") or [] if "audio_codes" in s]
+
+
+def audio_token_codec(defaults, topology, components, where: str) -> Optional[AudioTokenCodec]:
+    """The codec that decodes this container's generated tokens to sound, None when it generates no audio token.
+
+    `audio_output_type` and `audio_token_start` come from runtime/defaults.json, the codec and its `audio_codes` from
+    the stage of the flow that carries them. Each fact is refused by name when absent, and so is a codec that is not
+    one of the container's `components`: only the container's own codec decodes its tokens, never a vendor package."""
+    from neurobrix.core.config.container_contract import read_fact
+    d = defaults or {}
+    if d.get("audio_output_type") is None:
         return None
-    at = at[:n * 7]
-    c0, c1, c2 = [], [], []
-    for i in range(n):
-        b = i * 7
-        c0.append(at[b] % _SNAC_CODEBOOK_SIZE)
-        c1.append(at[b + 1] % _SNAC_CODEBOOK_SIZE); c1.append(at[b + 4] % _SNAC_CODEBOOK_SIZE)
-        c2.append(at[b + 2] % _SNAC_CODEBOOK_SIZE); c2.append(at[b + 3] % _SNAC_CODEBOOK_SIZE)
-        c2.append(at[b + 5] % _SNAC_CODEBOOK_SIZE); c2.append(at[b + 6] % _SNAC_CODEBOOK_SIZE)
-    return c0, c1, c2
+    read_fact(d, "audio_output_type", kind=str, allowed=(AUDIO_TOKEN_OUTPUT,), where=f"{where} runtime/defaults.json")
+    stages = audio_code_stages((topology or {}).get("flow") or {})
+    if len(stages) != 1:
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {where} generates audio tokens and {len(stages)} stage(s) of its "
+                           f"flow carry 'audio_codes'; exactly one, its codec, must say how the tokens are laid out.")
+    component = read_fact(stages[0], "component", kind=str, where=f"{where} topology.json flow.audio.stages")
+    if component not in components:
+        raise RuntimeError(f"ZERO FALLBACK: {where} generates audio tokens but carries no {component!r} component; the "
+                           f"tokens are decoded only by the codec built into the container. Remedy: the corrected "
+                           f"container with its codec built in.")
+    at = f"{where} topology.json flow.audio.stages[{component}].audio_codes"
+    codes = stages[0]["audio_codes"]
+    layout = {name: [int(p) for p in places] for name, places in read_fact(codes, "layout", kind=dict, where=at).items()}
+    keep = read_fact(codes, "keep_samples", kind=list, where=at)
+    codec = AudioTokenCodec(component, read_fact(d, "audio_token_start", kind=int, where=f"{where} runtime/defaults.json"),
+                            read_fact(codes, "codebook_size", kind=int, where=at), layout,
+                            read_fact(codes, "window_frames", kind=int, where=at), tuple(keep))
+    if sorted(p for places in layout.values() for p in places) != list(range(codec.frame_tokens)) or not layout:
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {at} 'layout' = {layout} does not name each place of a frame "
+                           f"exactly once.")
+    if len(keep) != 2 or not 0 <= keep[0] < keep[1] or codec.window_frames < 1 or codec.codebook_size < 1:
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {at} states an impossible window: {codes}.")
+    return codec
+
+
+def audio_code_windows(token_ids, codec: AudioTokenCodec) -> List[Dict[str, List[int]]]:
+    """The codec's inputs, one entry per window it decodes, from the generated ids. Pure Python.
+
+    The creator's reading of its own stream: a token at place p of its frame holds `id - token_start - p *
+    codebook_size`, and p counts the KEPT tokens alone; a code that is not above zero is dropped (every text id is).
+    Each complete frame closes a window of the last `window_frames` frames; the tokens of an unfinished frame are not
+    spoken. A window holding a code past the table is not decoded, as the creator's is not."""
+    frame, size = codec.frame_tokens, codec.codebook_size
+    kept: List[int] = []
+    for token in token_ids:
+        code = int(token) - codec.token_start - (len(kept) % frame) * size
+        if code > 0:
+            kept.append(code)
+    windows = []
+    for end in range(codec.window_frames * frame, len(kept) + 1, frame):
+        codes = kept[end - codec.window_frames * frame:end]
+        if max(codes) > size:
+            continue
+        if max(codes) == size:
+            raise RuntimeError(f"ZERO FALLBACK: the generated tokens hold the audio code {size}, one past the codec's "
+                               f"{size} rows; its creator reads no value there.")
+        windows.append({name: [codes[f * frame + p] for f in range(codec.window_frames) for p in places]
+                        for name, places in codec.layout.items()})
+    return windows
 
 
 # ─── Shared helpers ──────────────────────────────────────────────────────────

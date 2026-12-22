@@ -198,14 +198,19 @@ def test_a_vendor_tile_run_in_chunks_is_floored_once_over_its_whole_cost(tmp_pat
     from neurobrix.pytorch.prism.profiler import ActivationProfiler
     comp = tmp_path / "components" / "decoder"
     comp.mkdir(parents=True)
-    tensor = {"symbolic_shape": {"dims": [50, 1024, 1024]}}          # 100 MB at fp16
+    dims = [{"type": "symbol", "id": s} for s in ("t", "h", "w")]    # 100 MB at fp16
+    tensor = {"symbolic_shape": {"dims": dims}}
     comp.joinpath("graph.json").write_text(json.dumps(
-        {"tensors": {"x": tensor, "y": tensor}, "input_tensor_ids": ["x"], "output_tensor_ids": ["y"]}))
-    monkeypatch.setattr(ActivationProfiler, "build_symbol_map", lambda self, ic, *a, **k: {})
+        {"tensors": {"x": tensor, "y": tensor}, "input_tensor_ids": ["x"], "output_tensor_ids": ["y"],
+         "symbolic_context": {"symbols": {"t": {"name": "time"}, "h": {"name": "height"}, "w": {"name": "width"}}}}))
+    monkeypatch.setattr(ActivationProfiler, "build_symbol_map", lambda self, ic, *a, **k: {"t": 50, "h": 1024, "w": 1024})
     s = PrismSolver()
     s._input_config = SimpleNamespace()
     monkeypatch.setattr("dataclasses.replace", lambda ic, **kw: ic)
-    s._vendor_tiling_declaration = lambda _n: {"method": "mask_sum", "tile_in": [4, 32, 32], "source": "vendor"}
+    s._vendor_tiling_declaration = lambda _n: {
+        "method": "mask_sum", "tile_in": [4, 32, 32], "source": "vendor", "in_axes": [0, 1, 2], "out_axes": [0, 1, 2],
+        "out_scale": [[1, 1]] * 3, "tiles_when": "always", "tail_component": None}
+    s._container_for_cuts = SimpleNamespace(_cache_path=tmp_path)
     s._stream_declaration = lambda _c, _n: {"vendor_chunks": {"source": "vendor"}}
     s._run_dtype = lambda _n: "float16"
     asked = []

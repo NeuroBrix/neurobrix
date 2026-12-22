@@ -77,6 +77,7 @@ from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weigh
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
+from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from nbxtensor import tuning as _tuning
@@ -6521,41 +6522,87 @@ class PrismSolver:
             memo[key] = _ts.load_vendor_tiling(cache_path, comp_name)
         return memo[key]
 
+    def _clip_graph(self, comp_name: str) -> Dict[str, Any]:
+        """The clip graph of a component a vendor's tiling runs, read once per solve."""
+        memo = self.__dict__.setdefault("_clip_graphs", {})
+        path = Path(self._container_for_cuts._cache_path) / "components" / comp_name / "graph.json"
+        if path not in memo:
+            memo[path] = json.loads(path.read_text(encoding="utf-8"))
+        return memo[path]
+
+    def _tiled_extents(self, comp_name: str, decl: Dict[str, Any]) -> Dict[str, int]:
+        """{symbol: this request's extent} on the input axes the vendor cuts, in their order."""
+        from neurobrix.triton.prism.profiler import ActivationProfiler
+        clip = self._clip_graph(comp_name)
+        smap = ActivationProfiler(clip).build_symbol_map(self._input_config)
+        extents = {sid: smap.get(sid) for sid in vendor_cut.tiled_symbols(clip, comp_name, decl)}
+        if unknown := sorted(sid for sid, n in extents.items() if n is None):
+            raise PlanNotComputable(f"the vendor of {comp_name!r} tiles its input and this request binds no extent to its "
+                                    f"tiled axes {unknown}")
+        return {sid: int(n) for sid, n in extents.items()}
+
+    def _vendor_tiling_of_request(self, comp_name: str):
+        """The component's vendor tiling declaration when its vendor tiles THIS request (`tiles_when`), else None: its
+        vendor then runs it as it runs any component, whole or in its chunks of time."""
+        decl = self._vendor_tiling_declaration(comp_name)
+        if decl is None or decl["tiles_when"] == vendor_cut.ALWAYS:
+            return decl
+        return decl if vendor_cut.tiles(decl, list(self._tiled_extents(comp_name, decl).values())) else None
+
+    def _clip_peak(self, container, comp_name: str, ic) -> int:
+        """The peak activation bytes of one whole run of `comp_name`'s clip graph on the request `ic`."""
+        from types import SimpleNamespace
+        from neurobrix.triton.prism.profiler import ActivationProfiler
+        clip, dtype = self._clip_graph(comp_name), self._run_dtype(comp_name)
+        prof, profile = ActivationProfiler(clip), getattr(self, "_profile", None)
+        widths = self._activation_widths(SimpleNamespace(name=comp_name, graph=clip), container, prof, ic, dtype, profile)
+        return int(prof.estimate_peak_memory(
+            input_config=ic, dtype_bytes=_itemsize.itemsize(dtype), widths=widths,
+            attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=self._conv3d_workspace(profile),
+            op_workspace=self._op_workspace(profile)).peak_bytes)
+
+    def _tail_of_tiles(self, container, tail: str, joined: List[int]) -> Dict[str, Any]:
+        """The component the vendor runs once on its joined tiles, at their shape: {component, extents, bytes}, its bytes
+        being its weights and its run's activations."""
+        held = self.__dict__.get("_cut_basis", {})
+        if tail not in held:
+            raise PlanNotComputable(f"a vendor's tiling runs {tail!r} on its joined tiles and the container holds no such "
+                                    f"component (it holds {sorted(held)})")
+        extents = vendor_cut.fed_symbols(self._clip_graph(tail), tail, joined)
+        ic = dataclasses.replace(self._input_config, cut_extents=extents)
+        return {"component": tail, "extents": extents, "bytes": int(held[tail].weight_bytes) + self._clip_peak(container, tail, ic)}
+
     def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
         """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
         None (the reason recorded): one tile's run - whole, or in the component's temporal stream when it carries
         one - at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
-        it blends them. `room_bytes` None: no fit asked (the vendor has no other path)."""
-        import dataclasses
-        import json as _json
-        from types import SimpleNamespace
+        it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_of_tiles`) beside them.
+        `room_bytes` None: no fit asked (the vendor has no other path)."""
         from neurobrix.triton.prism import temporal_stream as _ts
         from neurobrix.triton.prism.profiler import ActivationProfiler
         from neurobrix.core.runtime import symexpr as _symexpr
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
-        cache_path = getattr(container, "_cache_path")
-        clip = _json.loads((cache_path / "components" / comp_name / "graph.json").read_text(encoding="utf-8"))
+        clip = self._clip_graph(comp_name)
         prof = ActivationProfiler(clip)
         smap = prof.build_symbol_map(ic)
-        syms = {v.get("name"): k for k, v in (clip.get("symbolic_context") or {}).get("symbols", {}).items()}
-        tile = _ts.vendor_tile_extent(decl)
-        cut = {}
-        for axis, n in tile.items():                  # a tile never exceeds the request's own extent
-            have = smap.get(syms.get(axis))
-            cut[axis] = min(int(n), int(have)) if isinstance(have, int) else int(n)
+        table = clip["symbolic_context"]["symbols"]
+        tile, extents = _ts.vendor_tile_extent(decl), self._tiled_extents(comp_name, decl)
+        # a tile never exceeds the request's own extent
+        cut = {table[sid]["name"]: min(n, have) for n, (sid, have) in zip(tile.values(), extents.items())}
         tic = dataclasses.replace(ic, cut_extents=cut)
         comp_dtype = self._run_dtype(comp_name)
         dtype_bytes = _itemsize.itemsize(comp_dtype)
 
-        def tensor_bytes(tid, binding):
-            n = 1
-            for d in clip["tensors"][tid]["symbolic_shape"]["dims"]:
-                n *= int(_symexpr.evaluate(d, lambda sid, _n: binding[sid], _symexpr.SHAPE))
-            return n * dtype_bytes
+        def shape_of(tid):
+            return [int(_symexpr.evaluate(d, lambda sid, _n: smap[sid], _symexpr.SHAPE))
+                    for d in clip["tensors"][tid]["symbolic_shape"]["dims"]]
 
-        out_bytes = tensor_bytes(clip["output_tensor_ids"][0], smap)
-        in_bytes = sum(tensor_bytes(t, smap) for t in clip.get("input_tensor_ids", [])
+        joined = shape_of(clip["output_tensor_ids"][0])
+        if decl["method"] == "mask_sum":              # its tiles are summed into the extent the vendor states
+            joined = vendor_cut.summed_shape(decl, joined, list(extents.values()))
+        out_bytes = math.prod(joined) * dtype_bytes
+        in_bytes = sum(math.prod(shape_of(t)) * dtype_bytes for t in clip.get("input_tensor_ids", [])
                        if not clip["tensors"][t].get("is_parameter"))
         # ramp_crop keeps every decoded tile until it blends: the output once more, times the overlap's share
         if decl["method"] == "ramp_crop":
@@ -6576,22 +6623,16 @@ class PrismSolver:
                                                            f"{self._stream_declined.get(comp_name)}")
                 tile_cost = int(stream_spec["activation_bytes"])
             else:
-                tprof = ActivationProfiler(clip)
-                widths = self._activation_widths(SimpleNamespace(name=comp_name, graph=clip), container, tprof, tic,
-                                                 comp_dtype, getattr(self, "_profile", None))
-                tile_cost = int(tprof.estimate_peak_memory(
-                    input_config=tic, dtype_bytes=dtype_bytes, widths=widths,
-                    attention_scratch=self._attention_scratch(getattr(self, "_profile", None), comp_dtype),
-                    conv3d_workspace=self._conv3d_workspace(getattr(self, "_profile", None)),
-                    op_workspace=self._op_workspace(getattr(self, "_profile", None))).peak_bytes)
+                tile_cost = self._clip_peak(container, comp_name, tic)
         finally:
             self._input_config = saved_ic
-        cost = tile_cost + out_bytes + in_bytes + kept
+        tail = self._tail_of_tiles(container, decl["tail_component"], joined) if decl["tail_component"] else None
+        cost = max(tile_cost + out_bytes + in_bytes + kept, tail["bytes"] + out_bytes + in_bytes if tail else 0)
         if room_bytes is not None and cost > room_bytes:
             return self._tiling_decline(comp_name, f"its vendor's tiles ({decl['method']}) need {cost / 2**20:,.0f} "
                                                    f"MB of the {room_bytes / 2**20:,.0f} MB the rung leaves")
         spec = {"vendor": decl["method"], "source": decl["source"],
-                "tiled_activation_bytes": cost, "tile_extent": tile}
+                "tiled_activation_bytes": cost, "tile_extent": tile, "tail": tail}
         if stream_spec is not None:
             spec["tile_stream"] = stream_spec["schedule"]
             spec["tile_stream_park"] = bool(stream_spec.get("park_states"))
@@ -6622,9 +6663,9 @@ class PrismSolver:
         from neurobrix.triton.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
                          self._mode, self._overhead_bytes, lambda: self._read_lm_config(container))
+        self._cut_basis = dict(component_memory)
         for name, mem in component_memory.items():
-            vt = self._vendor_tiling_declaration(name)
-            if vt is not None:          # a declaration IS the vendor's reference cut (none says "memory")
+            if self._vendor_tiling_of_request(name) is not None:     # the vendor's reference cut of this request
                 spec = self._vendor_tiling(container, name, None)
                 if spec is None:
                     raise RuntimeError(
@@ -6656,7 +6697,7 @@ class PrismSolver:
         descends the ladder of EXACT strategies for it (Hocine Benkelaya, 2026-10-16 18:42) and refuses only at its bottom
         (`machine_cannot_run`)."""
         from neurobrix.triton.prism.profiler import spatial_coupling
-        declared = self._vendor_tiling_declaration(comp_name)
+        declared = self._vendor_tiling_of_request(comp_name)
         if declared:
             # The vendor's reference itself tiles: the declaration, with its source, written by the container builder from the
             # registry, is the one exception - and then the cut is the vendor's (`_vendor_tiling`), never a size
@@ -6725,6 +6766,11 @@ class PrismSolver:
                 f"for it."
             ) from exc
 
+        # A vendor whose reference tiles: its own cut, priced per tile - never a tile Prism sizes.
+        if self._vendor_tiling_of_request(comp_name) is not None:
+            self._tile_only_if_exact(comp_name, graph, profile_j, 0, int(tile_rung_mb))   # records the exception
+            return self._vendor_tiling(container, comp_name, int(int(tile_rung_mb) * 1024 * 1024))
+
         # A temporal stream is an exact cut of a component that does not fit whole, wherever a rung asks for one
         # (the card's placement, the layer-streaming rung, a host rung's card): its chunks, priced like the
         # component held whole, within the rung. The plan carries it in `component_stream`.
@@ -6742,14 +6788,9 @@ class PrismSolver:
                 streams[comp_name] = stream
                 return {"stream": True, "tiled_activation_bytes": int(stream["activation_bytes"]),
                         "schedule": list(stream["schedule"])}
-        elif comp_name in streams and not self._vendor_tiling_declaration(comp_name):
+        elif comp_name in streams:
             return {"stream": True, "tiled_activation_bytes": int(streams[comp_name]["activation_bytes"]),
                     "schedule": list(streams[comp_name]["schedule"])}
-
-        # A vendor whose reference tiles: its own cut, priced per tile - never a tile Prism sizes.
-        if self._vendor_tiling_declaration(comp_name) is not None:
-            self._tile_only_if_exact(comp_name, graph, profile_j, 0, int(tile_rung_mb))   # records the exception
-            return self._vendor_tiling(container, comp_name, int(int(tile_rung_mb) * 1024 * 1024))
 
         # Spatial input: 4D NCHW or 5D NCDHW; build_size = H (index -2).
         tensors = graph.get("tensors", {})
