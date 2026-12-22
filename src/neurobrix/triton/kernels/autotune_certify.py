@@ -1402,14 +1402,14 @@ def _shipped_entries(cache: Dict[str, Dict[str, Dict]], dtype: str, path: Path) 
 
 
 def _covered_by_shipped(entries: Dict[str, Dict], qual: str, key: tuple, ktext: str, cls: Optional[int],
-                        reprove_unclocked: bool, reprove_generator: bool) -> bool:
+                        reprove_unclocked: bool, reprove_generator: bool, measures_units: bool) -> bool:
     """`--only-missing`'s question asked of the shipped tables, by the very rule it asks of the draft
-    (`coverage_asked` under the running generator; a matrix-unit measurement still owed is not coverage)."""
+    (`coverage_asked` under the running generator; where the pass `measures_units`, one still owed is not coverage)."""
     running = C.proof_backend({"backend": _backend()})
     if not C.coverage_asked(entries, ktext, cls, True, reprove_unclocked, reprove_generator, running):
         return False
-    return not unit_owed(qual, key, C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls),
-                                                                  running))
+    return not (measures_units and unit_owed(
+        qual, key, C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls), running)))
 
 
 def _read_file(path: Path) -> Dict[str, Dict]:
@@ -1963,6 +1963,50 @@ def _read_skip_keys(path: Optional[str]):
     return out
 
 
+def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unclocked, reprove_generator, measures_units,
+              summary):
+    """(True, None) where this key is proven already for this card's memory class - in the engine's `shipped` entries
+    (None: not asked) or in the draft's `entries`, under the running code generator (the one the runtime serves), and,
+    with `--reprove-unclocked`, at a recorded clock. Else (False, owed): `owed` is the certificate whose configuration is
+    kept, proven and timed once while the matrix unit's tiles are measured beside it (`unit_owed`), or None. A pass that
+    only re-proves what is stored (`measures_units` False) chooses no tile: a proven key owes it nothing."""
+    if shipped is not None and _covered_by_shipped(shipped, qual, key, ktext, cls, reprove_unclocked, reprove_generator,
+                                                   measures_units):
+        summary["covered_by_shipped"] = summary.get("covered_by_shipped", 0) + 1
+        return True, None
+    running = C.proof_backend({"backend": _backend()})
+    if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running):
+        return False, None
+    held = C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls), running) if only_missing else None
+    owed = held if measures_units and unit_owed(qual, key, held) else None
+    return owed is None, owed
+
+
+def _prove(qual, tuner, key, tol, rng, common, summary, log, dtype, owed, stored, stored_label, stored_only,
+           reprove_generator, certifying_class):
+    """One key's entry: its owed unit measured beside the kept configuration, its stored configuration proven again (and
+    alone when `stored_only`: an epoch re-prove or `--reprove-only`, which sweep nothing), or its sweep."""
+    if owed is not None:
+        entry = certify_key(qual, tuner, key, tol, rng, only_config=owed["config"],
+                            reproven_from=f"the unit measured beside the FMA configuration proven "
+                                          f"{owed.get('proof', {}).get('date', '?')}", **common)
+        summary["unit_owed"] = summary.get("unit_owed", 0) + 1
+        return entry
+    if stored_only:
+        if stored_label is None:
+            raise LookupError(f"no configuration is stored of class {certifying_class} GB for this key: "
+                              f"nothing to re-prove, and --reprove-only sweeps nothing")
+        return _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary)
+    if stored_label is not None:
+        return _reprove_or_sweep(qual, tuner, key, tol, rng, stored, stored_label, common, summary, log, dtype)
+    entry = certify_key(qual, tuner, key, tol, rng, **common)
+    if reprove_generator:
+        summary["swept"] = summary.get("swept", 0) + 1
+        why = "no entry for this class" if not stored else "no configuration in the stored entry"
+        summary.setdefault("swept_why", {})[why] = summary.get("swept_why", {}).get(why, 0) + 1
+    return entry
+
+
 def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                   reprove_generator, certifying_device, certifying_class, budget_bytes, floor_bytes,
                   rng, summary, log, writer, bench, skip_proven_since=None, skip_keys=None,
@@ -2000,24 +2044,14 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 # proofs) is done - a stopped re-sweep restarts where it was instead of from the first key
                 if C.class_proven_since(C.entry_for_memory_gb(entries.get(ktext), certifying_class), skip_proven_since):
                     continue
-            owed = None
             if reprove_from is not None and C.entry_for_memory_gb(entries.get(ktext), certifying_class) is not None:
                 continue                      # the draft holds this class's re-proof already (a resumed re-prove)
-            if shipped_root is not None and _covered_by_shipped(
-                    _shipped_entries(shipped_per_dtype, dtype, C.file_for(vendor, profile, qual, dtype, root=shipped_root)),
-                    qual, key, ktext, certifying_class, reprove_unclocked, reprove_generator):
-                summary["covered_by_shipped"] = summary.get("covered_by_shipped", 0) + 1
-                continue                      # the engine ships it for this class, epoch and generator: not owed
-            if C.coverage_asked(entries, ktext, certifying_class, only_missing, reprove_unclocked, reprove_generator,
-                                C.proof_backend({"backend": _backend()})):
-                # certified FOR THIS CARD's memory class already, under the running code generator (the one the
-                # runtime serves; --only-missing asks it too), and, with --reprove-unclocked, at a recorded clock -
-                # unless the matrix unit's measurement is still owed to it (`unit_owed`): then the stored
-                # configuration is kept, proven and timed once, and the unit's tiles are measured beside it
-                owed = (C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), certifying_class),
-                                                      C.proof_backend({"backend": _backend()})) if only_missing else None)
-                if not unit_owed(qual, key, owed):
-                    continue
+            shipped = None if shipped_root is None else _shipped_entries(
+                shipped_per_dtype, dtype, C.file_for(vendor, profile, qual, dtype, root=shipped_root))
+            covered, owed = _coverage(qual, key, ktext, entries, shipped, certifying_class, only_missing, reprove_unclocked,
+                                      reprove_generator, ledger is None, summary)
+            if covered:
+                continue
             _r = refused.get((qual, ktext))
             if only_missing and _r is not None and int(_r.get("usable_bytes", -1)) == usable_now:
                 summary["refused_known"] = summary.get("refused_known", 0) + 1
@@ -2028,7 +2062,6 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             # there is no entry at all; the summary says how many of each and why.
             # The class head's configuration is re-proven; its proof is ADDED beside the other generators' (`file_certification`).
             stored, stored_label = _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifying_class)
-            reprove = stored_label is not None
             attempts += 1
             t0 = time.time()
             if budget_bytes is not None:
@@ -2042,26 +2075,8 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                               unified=bool(certifying_device.get("unified")),
                               num_stages=_num_stages_space(vendor, profile),
                               budget_bytes=budget_bytes, floor_bytes=floor_bytes, bench=bench)
-                if owed is not None:
-                    entry = certify_key(qual, tuner, key, tol, rng, only_config=owed["config"],
-                                        reproven_from=f"the unit measured beside the FMA configuration proven "
-                                                      f"{owed.get('proof', {}).get('date', '?')}", **common)
-                    summary["unit_owed"] = summary.get("unit_owed", 0) + 1
-                elif reprove and ledger is not None:
-                    entry = _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary)
-                elif reprove_from is not None:
-                    continue                  # no stored head for this class: nothing to re-prove
-                elif ledger is not None:
-                    raise LookupError(f"the draft stores no configuration of class {certifying_class} GB for this key: "
-                                      f"nothing to re-prove, and --reprove-only sweeps nothing")
-                elif reprove:
-                    entry = _reprove_or_sweep(qual, tuner, key, tol, rng, stored, stored_label, common, summary, log, dtype)
-                else:
-                    entry = certify_key(qual, tuner, key, tol, rng, **common)
-                    if reprove_generator:
-                        summary["swept"] = summary.get("swept", 0) + 1
-                        why = "no entry for this class" if not stored else "no configuration in the stored entry"
-                        summary.setdefault("swept_why", {})[why] = summary.get("swept_why", {}).get(why, 0) + 1
+                entry = _prove(qual, tuner, key, tol, rng, common, summary, log, dtype, owed, stored, stored_label,
+                               ledger is not None, reprove_generator, certifying_class)
             except UnreachableCensusKey as exc:
                 # Known debt, not a break: no run will ever present this key
                 # again. Counted apart so the exit code can still mean something.
