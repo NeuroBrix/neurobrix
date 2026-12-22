@@ -1942,7 +1942,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
         # own function, named here as the census row that should hold its keys).
-        lmc = session_lm_config(defaults, topo, lm)
+        lmc = session_lm_config(defaults, lm)
         if not plan.get("kv_cache"):
             raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the session refuses "
                              f"it; the census cannot key a decode the run would not reach")
@@ -3280,7 +3280,7 @@ def table(a) -> int:
     for model in models:
         fam = CC._family(model)
         reqs = CC.census_requests(model, fam, [], None)
-        probe = CC._tiling_probe(model, fam, reqs[0], Path(a.logs))
+        probe = CC._tiling_probe(model, reqs[0], Path(a.logs))
         if probe is not None:
             reqs.append(probe)
         container = CC._graph_sha(model)

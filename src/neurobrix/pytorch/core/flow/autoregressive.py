@@ -1381,11 +1381,11 @@ class AutoregressiveHandler(FlowHandler):
             raise RuntimeError("ZERO FALLBACK: 'family' missing from manifest.json. Reimport the model.")
         gen_type = self.ctx.pkg.topology.get("flow", {}).get("generation", {}).get("type", "")
         uses_absolute_position = (gen_type == "autoregressive_image") or detect_int_arange_for_rope(dag)
-        # Get hidden_dim
-        lm_extracted = self.ctx.pkg.topology.get("extracted_values", {}).get(lm_name, {})
-        hidden_dim = lm_extracted.get("hidden_size") or self.ctx.pkg.defaults.get("lm_config", {}).get("hidden_size")
-        if hidden_dim is None:
-            raise RuntimeError(f"ZERO FALLBACK: 'hidden_size' not found for '{lm_name}'.")
+        # the decoder's width: contract 2.7.2 lm_config.hidden_size, refused by name when absent
+        from neurobrix.core.config.container_contract import read_fact
+        from neurobrix.core.runtime.lm_facts import lm_config_of
+        hidden_dim = read_fact(lm_config_of(self.ctx.pkg.defaults, lm_name), "hidden_size", kind=int,
+                               where="runtime/defaults.json lm_config")
         return graph_inputs, uses_embeds, position_ids_rank, visual_stub_specs, uses_absolute_position, hidden_dim
 
     def _create_session(self, gen_info: Dict) -> GraphLMSession:
@@ -1411,7 +1411,7 @@ class AutoregressiveHandler(FlowHandler):
         # 8.3k context (2026-09-03 reconciliation, xlong int4 row).
         dag = session_dag(self.ctx.executors.get(lm_name), graph_path, lm_name)
         executor = self._resolve_or_create_executor(lm_name, dag)
-        lm_config = lm_config_of(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
+        lm_config = lm_config_of(self.ctx.pkg.defaults, lm_name)
         # MoE config - values MUST come from lm_config (built by the build toolchain from model_registry.yml)
         num_experts = lm_config.get("num_experts")
         if num_experts is not None and num_experts > 1:

@@ -64,27 +64,19 @@ calibration:
   prompt: "a red apple rolling slowly across a wooden table"
   seed: 42
 
-# Kernel census (tools/certified_census.py)
-census:
-  # A request large enough to TILE on every rung of the memory ladder (Hocine Benkelaya's tiling standard,
-  # 2026-09-21): run at each rung beside the ordinary request.
-  tiling_probe:
-    height: 720
-    width: 1280
-
 # Confirmation request (tools/regression_matrix.py)
 gate:
   # The request a GATE cell runs (tools/container_request.gate_request; the validation regime, Hocine Benkelaya 2026-10-13 and
   # 2026-10-21 02:47): a gate proves rc 0, zero certified miss and the arms' agreement, not quality - two steps run
   # every op of the denoising loop (its first step and a step that reads the scheduler's state) and the classifier-
   # free guidance's branches. Quality is judged once per model and branch at the confirmation request below.
-  # A model's container states its own gate values over these (extracted_values._global.gate, with its source).
+  # A model's container states its own gate values over these (manifest.json validation.gate, with its source).
   steps: 2
 
 confirmation:
   # The smallest request that still judges a video model (the owner's method, 2026-09-28): four
   # steps run every op of the loop; half the container's size, away from the build size.
-  # A model these values do not judge carries its own (extracted_values._global.confirmation,
+  # A model these values do not judge carries its own (manifest.json validation.confirmation,
   # written by the build from the registry with its source), read over these by
   # tools/container_request.model_confirmation - a key it names must be named here first.
   steps: 4

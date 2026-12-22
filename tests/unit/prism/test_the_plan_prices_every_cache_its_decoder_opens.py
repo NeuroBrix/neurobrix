@@ -1,7 +1,7 @@
 """The plan prices every decode cache the flow opens, from the facts the session builds it from.
 
-`core.runtime.lm_facts` is the one reader: the LM facts (the package's `lm_config`, else the LM
-component's extracted values), the component a flow decodes with, and how many sequences the
+`core.runtime.lm_facts` is the one reader: the LM facts (the package's `lm_config`, contract 2.7.2,
+refused by name when absent), the component a flow decodes with, and how many sequences the
 cache holds at once. Before it, Prism read `lm_config` alone and priced no cache for VibeVoice's
 next-token diffusion, whose session opened two (the prompt context and the CFG negative one):
 714 MiB unplanned (2026-09-29, the derived census). Janus's image generation decodes
@@ -18,6 +18,8 @@ import inspect
 import json
 import textwrap
 
+import pytest
+
 from neurobrix.core.runtime import lm_facts as F
 
 VIBEVOICE_TOPO = {
@@ -26,8 +28,6 @@ VIBEVOICE_TOPO = {
              "stages": [{"component": "model.language_model", "execution": "forward"},
                         {"component": "model.prediction_head", "execution": "diffusion",
                          "diffusion": {"condition_from": "model.language_model"}}]},
-    "extracted_values": {"model.language_model": {"num_layers": 28, "num_heads": 12,
-                                                  "hidden_size": 1536}},
 }
 # the state the build declares for each decoder (core/state/price.py): what Prism prices the cache from
 VIBEVOICE_KV = {"kind": "kv", "layers": 28, "kv_heads": 12, "k_dim": 128, "v_dim": 128, "dtype": "bfloat16"}
@@ -48,30 +48,19 @@ def _guidance_facts(root):
     return root
 
 
-def test_the_lm_facts_are_the_packages_else_the_components_extracted_values():
-    assert F.lm_config_of({"lm_config": {"num_layers": 3}}, VIBEVOICE_TOPO, "model.language_model") \
-        == {"num_layers": 3}
-    got = F.lm_config_of({}, VIBEVOICE_TOPO, "model.language_model")
-    assert (got["num_layers"], got["num_heads"], got["hidden_size"], got["num_kv_heads"]) \
-        == (28, 12, 1536, None)
+def test_the_lm_facts_are_the_packages_lm_config():
+    assert F.lm_config_of({"lm_config": {"num_layers": 3}}, "model.language_model") == {"num_layers": 3}
 
 
-def test_a_decoder_without_config_facts_takes_them_from_its_declared_state():
-    """canary-qwen's llm and chatterbox's t3_cfg: no lm_config, extracted values without an architecture; the
-    KV state the build declares (read from the graph) is the record the facts are read from."""
-    topo = {"components": {"perception": {}, "llm": {}},
-            "flow": {"type": "audio_llm", "audio": {"stages": [{"component": "perception", "execution": "forward"},
-                                                               {"component": "llm", "execution": "autoregressive"}]}},
-            "extracted_values": {"llm": {"dtype": "bfloat16"}},
-            "state": {"llm": [{"kind": "kv", "layers": 28, "kv_heads": 16, "k_dim": 128, "v_dim": 128,
-                               "dtype": "bfloat16", "window": 40960}]}}
-    assert F.decode_lm_component(topo, topo["components"]) == "llm"
-    facts = F.lm_config_of({}, topo, "llm")
-    assert (facts["num_layers"], facts["num_kv_heads"], facts["head_dim"], facts["max_position_embeddings"]) == (28, 16, 128, 40960)
-    assert facts["num_heads"] is None and facts["hidden_size"] is None
-    import pytest
-    with pytest.raises(RuntimeError, match="declares no KV state"):
-        F.lm_config_of({}, {**topo, "state": {}}, "llm")
+def test_a_decoder_without_lm_config_is_refused_by_name_whatever_else_the_package_records():
+    """Contract 2.7.2: the decoder's geometry lives in runtime/defaults.json lm_config alone. The component's extracted
+    values and the topology state's layers / kv_heads / k_dim aliases (canary-qwen's llm, chatterbox's t3_cfg) stood
+    here as fallbacks; the contract removes both, so a package without lm_config is refused, naming the decoder."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    with pytest.raises(ContractRefusal, match=r"runtime/defaults.json \(the decode cache of 'llm'\) has no 'lm_config'"):
+        F.lm_config_of({}, "llm")
+    with pytest.raises(ContractRefusal, match="'lm_config' is null"):
+        F.lm_config_of({"lm_config": None}, "llm")
 
 
 def test_the_decoder_is_named_by_the_flow():
@@ -144,7 +133,6 @@ def test_both_sessions_refuse_a_plan_without_the_cache():
     """The constant-sized cache both sessions fell back on (22 layers, 32 heads, float16 in the
     Triton session; the request's budget in the compiled one) ran VibeVoice unplanned; a plan
     without a cache is refused by name in both engines now."""
-    import pytest
     from types import SimpleNamespace
     from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
     from neurobrix.triton.flow.autoregressive import session_kv_params
@@ -156,19 +144,9 @@ def test_both_sessions_refuse_a_plan_without_the_cache():
         StateCacheFactory.create(ctx, lmc, "cuda", "float16")
 
 
-def test_a_decoder_without_its_facts_is_refused_by_name():
-    """No lm_config and no extracted values for the decoding component: refused, naming what is
-    missing - never a dict of Nones that every `if not lm_config` gate lets through (review
-    2026-09-29)."""
-    import pytest
-    with pytest.raises(RuntimeError, match="num_layers, num_heads, hidden_size"):
-        F.lm_config_of({}, {"extracted_values": {}}, "model.language_model")
-
-
 def test_serving_a_decoder_without_a_declared_window_is_refused_by_that_name(tmp_path):
     """Serve plans the full context window; VibeVoice's decoder declares none (its declared KV state carries no
     window). The plan said 'no strategy can fit model + KV cache' - a budget - where the cause is the missing window."""
-    import pytest
     from neurobrix.pytorch.prism.solver import PrismSolver
     solver = PrismSolver()
     solver._serve_mode = True

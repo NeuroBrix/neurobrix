@@ -13,9 +13,9 @@ with the_workshop_configuration():
 
 
 def test_the_family_gate_steps_apply_without_a_container_value():
-    assert T.model_gate("video", {"extracted_values": {"_global": {}}}) == {"steps": 2}
+    assert T.model_gate("video", {"validation": {}}) == {"steps": 2}
 
 
 def test_the_container_s_gate_value_wins():
-    topo = {"extracted_values": {"_global": {"gate": {"steps": 6, "source": "s"}}}}
-    assert T.model_gate("video", topo) == {"steps": 6}
+    manifest = {"validation": {"gate": {"steps": 6, "source": "s"}}}     # contract 2.8, amendment 16
+    assert T.model_gate("video", manifest) == {"steps": 6}

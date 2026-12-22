@@ -21,15 +21,15 @@ So the derivation lives here and both tools import it:
 * `derived_request(model, family)` - the family's judged request (`precision_zoo_campaign.
   request_args`: its calibration section, its media, its bound) with the family's `confirmation:`
   values (the owner's method, 2026-09-28: the smallest request that still judges), at that size.
-* `model_confirmation(family, topology)` - those values for ONE model: the family's, with the
-  container's own (`extracted_values["_global"]["confirmation"]`, written by the build from the
+* `model_confirmation(family, manifest)` - those values for ONE model: the family's, with the
+  container's own (manifest.json `validation.confirmation`, contract 2.8 amendment 16, written by the build from the
   registry with its source) over them. The supervisor, 2026-10-04 00:33: a model is judged at the
   smallest request where the vendor's own pipeline gives a correct output - Allegro's vendor is
   blank at the video family's 4 steps and recognisable at 10. The model carries its value; no
   model is named here.
 * `gate_request(model, family)` - the request a GATE cell runs (the validation regime, Hocine Benkelaya 2026-10-13 14:20,
   rule 2): the derived request with the model's gate values (`model_gate`: the container's own
-  `extracted_values["_global"]["gate"]`, written by the build from the registry with its source) over it -
+  manifest.json `validation.gate`, written by the build from the registry with its source) over it -
   the fewest steps, frames and pixels that still exercise the path, a gate run lasting at most ten minutes.
   A gate proves rc 0, zero certified miss and the arms' agreement; quality is judged once per model and branch at
   the derived (judging) request, recorded in docs/reference/judgments.jsonl. A model whose container states no
@@ -77,46 +77,62 @@ def confirmation(family: str) -> dict:
 SOURCE = "source"
 
 
-def container_topology(model: str) -> dict:
-    """The container's topology.json, through the one door the run reads (`core.paths.cache_dir()`)."""
+def container_manifest(model: str) -> dict:
+    """The container's manifest.json, through the one door the run reads (`core.paths.cache_dir()`)."""
     from neurobrix.core.paths import cache_dir
-    path = cache_dir() / model / "topology.json"
+    path = cache_dir() / model / "manifest.json"
     if not path.exists():
         raise FileNotFoundError(f"{model}: no container at {path.parent} - a request is derived from the "
                                 f"container the run will read")
     return json.loads(path.read_text())
 
 
-def model_confirmation(family: str, topology: dict) -> dict:
+#: contract 2.8 (amendment 16) manifest.json `validation`: what a validation run of the model is derived from
+VALIDATION_KEYS = ("tiling_probe", "envelope", "confirmation", "gate")
+
+
+def validation_value(manifest: dict, key: str, model: str = "the container") -> Optional[dict]:
+    """manifest.json `validation.<key>` (contract 2.8, amendment 16: every key optional, each with its `source`), or
+    None when the container declares none - said plainly on stderr, never filled in. A container with no validation
+    block at all predates the contract and is refused by name."""
+    block = manifest.get("validation")
+    if not isinstance(block, dict):
+        raise ValueError(f"{model}: manifest.json carries no validation block (contract 2.8, amendment 16) - this "
+                         f"container predates it; validate the rebuilt container")
+    value = block.get(key)
+    if value is None:
+        print(f"[{model}] manifest.json validation.{key}: not declared", file=sys.stderr)
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"{model}: manifest.json validation.{key} is {type(value).__name__} {value!r}, not a "
+                         f"mapping with its source")
+    return value
+
+
+def model_confirmation(family: str, manifest: dict, model: str = "the container") -> dict:
     """The confirmation values of ONE model: the family's section, with the container's own values
-    (extracted_values["_global"]["confirmation"]) over them - the model carries its value, the
+    (manifest.json validation.confirmation, `validation_value`) over them - the model carries its value, the
     family's is kept for every key the container does not declare, and for a container that
     declares none. A container key the family's section does not name is refused by name: a request
     value is first named in the family's YAML (a typo here would otherwise reach the run as a flag)."""
     fam = confirmation(family)
-    own = ((topology.get("extracted_values") or {}).get("_global") or {}).get("confirmation")
+    own = validation_value(manifest, "confirmation", model)
     if own is None:
         return fam
-    if not isinstance(own, dict):
-        raise ValueError(f"the container's _global.confirmation is {type(own).__name__} {own!r}, not a "
-                         f"mapping of the {family} family's confirmation values")
     values = {k: v for k, v in own.items() if k != SOURCE}
     unknown = sorted(set(values) - set(fam))
     if unknown:
-        raise ValueError(f"the container's _global.confirmation names {unknown}: the {family} family's "
+        raise ValueError(f"{model}: manifest.json validation.confirmation names {unknown}: the {family} family's "
                          f"confirmation section knows {sorted(fam)} (config/families/{family}.yml) - a "
                          f"request value is named there first")
     return {**fam, **values}
 
 
-def model_gate(family: str, topology: dict) -> dict:
-    """The gate values of ONE model: the container's own (extracted_values["_global"]["gate"]), each a key the
+def model_gate(family: str, manifest: dict, model: str = "the container") -> dict:
+    """The gate values of ONE model: the container's own (manifest.json validation.gate), each a key the
     family's confirmation section names ({} when the container states none). A key the family does not name is
     refused by name; half a size is refused by `gate_request`."""
-    own = ((topology.get("extracted_values") or {}).get("_global") or {}).get("gate")
-    if own is not None and not isinstance(own, dict):
-        raise ValueError(f"the container's _global.gate is {type(own).__name__} {own!r}, not a mapping of the "
-                         f"{family} family's request values")
+    own = validation_value(manifest, "gate", model)
     # the family's gate values (config/families/<family>.yml `gate:`), the container's own over them: a video cell
     # ran its judging request (40-50 steps, hours a cell) where the gate proves rc 0, zero miss and the agreement
     # (Hocine Benkelaya 2026-10-21 02:47: a gate run lasts at most ten minutes, quality is judged once per model)
@@ -139,7 +155,7 @@ def gate_request(model: str, family: Optional[str] = None) -> list:
     model's floor (rule 2 of the validation regime). The derived request when the container states none."""
     family = family or Z.family_of(model)
     req = derived_request(model, family)
-    values = model_gate(family, container_topology(model))
+    values = model_gate(family, container_manifest(model), model)
     if not values:
         return req
     req = _with_flags(req, {k: v for k, v in values.items() if k not in ("height", "width") and v is not None})
@@ -167,7 +183,7 @@ def off_build_size(model: str, family: str) -> Optional[Tuple[int, int]]:
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
     from neurobrix.core.runtime.resolution.container_size import container_output_size
     pkg = NBXRuntimeLoader().load(str(cache_dir() / model))
-    frac = model_confirmation(family, pkg.topology)["size_fraction"]
+    frac = model_confirmation(family, pkg.manifest, model)["size_fraction"]
     size = container_output_size(pkg.manifest, pkg.defaults,
                                  pkg.topology.get("components", {}) or {}, pkg.components)
     if size is None:
@@ -179,20 +195,20 @@ def off_build_size(model: str, family: str) -> Optional[Tuple[int, int]]:
     w2 = max(step, int(w * float(frac)) // step * step)
     if (h2, w2) == (h, w):
         h2 = max(step, h - step)
-    return inside_envelope((h2, w2), pkg.topology)
+    return inside_envelope((h2, w2), pkg.manifest, model)
 
 
-def inside_envelope(size: Tuple[int, int], topology: dict) -> Tuple[int, int]:
+def inside_envelope(size: Tuple[int, int], manifest: dict, model: str = "the container") -> Tuple[int, int]:
     """`size` when it is inside the model's documented envelope, else the envelope's minimum.
 
-    The container carries the envelope (extracted_values["_global"]["envelope"], written by the
+    The container carries the envelope (manifest.json validation.envelope, written by the
     build from the registry with its citation): `min`, the smallest size the vendor states the
     model supports, or None when it states none (the supervisor, 2026-09-29 15:20, reading (b)).
     A half size under that minimum judged nothing (CogVideoX at 160x352: flat orange; Wan2.2-I2V
     at 32x32: colour fields), so the confirmation moves up to it; inside, the half size is kept -
     its keys and its judged results with it. Compared by pixel count, whatever the orientation.
     A container without the value keeps the half size."""
-    env = ((topology.get("extracted_values") or {}).get("_global") or {}).get("envelope") or {}
+    env = validation_value(manifest, "envelope", model) or {}
     lo = env.get("min")
     if lo and size[0] * size[1] < int(lo["height"]) * int(lo["width"]):
         return (int(lo["height"]), int(lo["width"]))
@@ -217,7 +233,7 @@ def derived_request(model: str, family: Optional[str] = None) -> list:
     `confirmation:` section, the container's own over it - `model_confirmation`), at the
     confirmation size (no size flag for a family that has none)."""
     family = family or Z.family_of(model)
-    values = model_confirmation(family, container_topology(model))
+    values = model_confirmation(family, container_manifest(model), model)
     # a null value is a key the family names and no one states: never a flag
     req = _with_flags(Z.request_args(model, family, []),
                       {k: v for k, v in values.items() if k not in ("size_fraction", "height", "width") and v is not None})

@@ -4,7 +4,7 @@ The supervisor, 2026-10-04 00:33: a model is judged at the smallest request insi
 envelope where the vendor's own pipeline gives a correct output. Allegro's vendor pipeline is blank
 at the video family's confirmation (4 steps, 256x640) and recognisable at 720x1280 / 10 steps. The
 step count is declared for the model in the container builder's registry with its source, written by the build (and
-the in-place pass) into topology.json's extracted_values["_global"]["confirmation"], and read here
+the in-place pass) into manifest.json validation.confirmation (contract 2.8, amendment 16), and read here
 over the family's `confirmation:` section. No model is named in the tool.
 
 The fake container below is a video container built at 720x1280 (a latent 90x160 under a VAE scale
@@ -42,62 +42,64 @@ MODEL = "FakeVideo-720x1280"
 SRC = ["measured: the vendor's own pipeline is blank at 4 steps and recognisable at 10"]
 
 
-def _topo(conf=None, env=None):
-    g = {}
+def _manifest(conf=None, env=None):
+    """manifest.json's validation block (amendment 16): the keys the container declares, none when it declares none."""
+    v = {}
     if conf is not None:
-        g["confirmation"] = conf
+        v["confirmation"] = conf
     if env is not None:
-        g["envelope"] = env
-    return {"extracted_values": {"_global": g},
-            "components": {"transformer": {"shapes": {"hidden_states": [2, 4, 22, 90, 160]}}}}
+        v["envelope"] = env
+    return {"validation": v}
 
 
 def test_the_family_value_is_kept_when_the_container_declares_none():
     fam = T.confirmation("video")
     assert fam["steps"] != 10, "the family's own value must differ from the test's override to judge anything"
-    assert T.model_confirmation("video", _topo()) == fam
-    assert T.model_confirmation("video", {}) == fam
-    assert T.model_confirmation("video", {"extracted_values": {}}) == fam
+    assert T.model_confirmation("video", _manifest()) == fam
+
+
+def test_a_container_without_a_validation_block_is_refused_by_name():
+    """A container that predates amendment 16 carries no validation block: refused, never read as declaring none."""
+    with pytest.raises(ValueError, match="carries no validation block"):
+        T.model_confirmation("video", {}, MODEL)
 
 
 def test_the_containers_value_wins_and_the_familys_other_values_stay():
     fam = T.confirmation("video")
-    got = T.model_confirmation("video", _topo({"steps": 10, "source": SRC}))
+    got = T.model_confirmation("video", _manifest({"steps": 10, "source": SRC}))
     assert got == {**fam, "steps": 10}
     assert got["size_fraction"] == fam["size_fraction"] and "source" not in got
 
 
 def test_an_unknown_key_is_refused_by_name():
     with pytest.raises(ValueError, match=r"\['stpes'\].*video.*steps"):
-        T.model_confirmation("video", _topo({"stpes": 10, "source": SRC}))
+        T.model_confirmation("video", _manifest({"stpes": 10, "source": SRC}))
     with pytest.raises(ValueError, match="not a mapping"):
-        T.model_confirmation("video", _topo(10))
+        T.model_confirmation("video", _manifest(10))
 
 
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
-    """A cache holding one video container built at 720x1280; returns a writer of its topology."""
+    """A cache holding one video container built at 720x1280; returns a writer of its manifest's validation."""
     from neurobrix.nbx.spec import REQUIRED_NBX_CONTAINER_VERSION
     from neurobrix.pytorch.neurotax import NEUROTAX_VERSION
     d = tmp_path / "cache" / MODEL
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({
-        "model_name": MODEL, "family": "video", "vae_scale_factor": 8,
-        "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
-        "neurotax_version": NEUROTAX_VERSION}))
     (d / "runtime" / "variables.json").write_text("{}")
     (d / "runtime" / "defaults.json").write_text("{}")
     (d / "components" / "transformer" / "graph.json").write_text("{}")
+    # every graph declares its symbolic fixed point where the loader reads it (`nbx.fixed_point`)
+    (d / "topology.json").write_text(json.dumps({"components": {"transformer": {
+        "symbolic_fixed_point": "fixture", "shapes": {"hidden_states": [2, 4, 22, 90, 160]}}}}))
     monkeypatch.setenv("NEUROBRIX_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(T.Z, "CACHE", tmp_path / "cache")
 
-    def write(topology):
-        # every graph declares the symbolic fixed point, as the loader requires (`nbx.fixed_point`)
-        from neurobrix.nbx.fixed_point import FIXED_POINT_FLAG
-        topology = json.loads(json.dumps(topology))
-        topology.setdefault("extracted_values", {})["transformer"] = {FIXED_POINT_FLAG: "fixture"}
-        (d / "topology.json").write_text(json.dumps(topology))
+    def write(manifest):
+        (d / "manifest.json").write_text(json.dumps({
+            "model_name": MODEL, "family": "video", "vae_scale_factor": 8,
+            "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
+            "neurotax_version": NEUROTAX_VERSION, **manifest}))
     return write
 
 
@@ -109,35 +111,35 @@ def _flag(req, flag):
 def test_the_derived_request_carries_the_containers_steps_at_its_envelope(cache):
     fam_steps = str(T.confirmation("video")["steps"])
     # declares nothing: the family's steps at the half size
-    cache(_topo())
+    cache(_manifest())
     req = T.derived_request(MODEL, "video")
     assert (_flag(req, "--steps"), _flag(req, "--height"), _flag(req, "--width")) == (fam_steps, "256", "640"), req
     # declares its steps and its envelope: both carried, the citation never a flag
-    cache(_topo({"steps": 10, "source": SRC}, {"min": {"height": 720, "width": 1280}, "source": ["card"]}))
+    cache(_manifest({"steps": 10, "source": SRC}, {"min": {"height": 720, "width": 1280}, "source": ["card"]}))
     req = T.derived_request(MODEL, "video")
     assert (_flag(req, "--steps"), _flag(req, "--height"), _flag(req, "--width")) == ("10", "720", "1280"), req
     assert "--source" not in req and not any("measured" in str(a) for a in req), req
     # a typo in the carried value stops the derivation, it never reaches a run
-    cache(_topo({"stpes": 10, "source": SRC}))
+    cache(_manifest({"stpes": 10, "source": SRC}))
     with pytest.raises(ValueError, match="stpes"):
         T.derived_request(MODEL, "video")
 
 
 def test_a_model_absent_from_the_cache_is_refused_by_name(cache):
     with pytest.raises(FileNotFoundError, match="Absent-Model"):
-        T.container_topology("Absent-Model")
+        T.container_manifest("Absent-Model")
 
 
 def test_a_model_carries_its_own_judging_size_and_frame_count(cache):
     # the model states where its vendor renders: that size, as stated, the frame count a flag
-    cache(_topo({"steps": 4, "height": 480, "width": 848, "num_frames": 25, "source": SRC}))
+    cache(_manifest({"steps": 4, "height": 480, "width": 848, "num_frames": 25, "source": SRC}))
     req = T.derived_request(MODEL, "video")
     assert (_flag(req, "--steps"), _flag(req, "--height"), _flag(req, "--width"), _flag(req, "--num-frames")) == ("4", "480", "848", "25"), req
     # a family key no one states is never a flag
-    cache(_topo({"steps": 4, "source": SRC}))
+    cache(_manifest({"steps": 4, "source": SRC}))
     req = T.derived_request(MODEL, "video")
     assert "--num-frames" not in req and "None" not in req, req
     # half a size is refused by name
-    cache(_topo({"height": 480, "source": SRC}))
+    cache(_manifest({"height": 480, "source": SRC}))
     with pytest.raises(ValueError, match="height 480 and width None"):
         T.derived_request(MODEL, "video")

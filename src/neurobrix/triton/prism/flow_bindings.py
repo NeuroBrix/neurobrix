@@ -157,19 +157,34 @@ class FlowBindings:
             if (self.cache_path / "components").exists() else []
         return resolve_flow_name(head, names) == comp
 
+    def prompt_facts(self, enc: str):
+        """The diffusion prompt facts of text encoder `enc` (its tokenizer's `modules/<tok>/tokenizer_config.json`,
+        contract 2.3), the facts the run tokenizes and finalizes with; None for a component that is no text
+        encoder. A text encoder without its tokenizer file is refused by name."""
+        from neurobrix.core.module.tokenizer.contract import (
+            diffusion_prompt_facts, read_tokenizer_config, tokenizer_of_text_encoder,
+        )
+        tok = tokenizer_of_text_encoder(enc)
+        if tok is None:
+            return None
+        if self.cache_path is None:
+            from neurobrix.core.config.container_contract import ContractRefusal
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {self.container_name or 'the container'} text "
+                                  f"encoder '{enc}' is planned with no container to read modules/{tok} from.")
+        return diffusion_prompt_facts(read_tokenizer_config(self.cache_path / "modules" / tok),
+                                      f"{self.container_name or 'the container'} modules/{tok}/tokenizer_config.json")
+
     def encoder_lengths(self) -> Dict[str, int]:
-        """{pre-loop text encoder: tokenized length} of an iterative (diffusion) flow."""
+        """{pre-loop text encoder: tokenized length} of an iterative (diffusion) flow: the length its tokenizer's
+        facts tokenize the prompt to (`diffusion_max_length`)."""
         if self.flow.get("type") != "iterative_process":
             return {}
         from neurobrix.core.module.text.processor import diffusion_max_length
         out = {}
         for enc in self.flow.get("pre_loop") or []:
-            tok = "tokenizer" + (("_" + enc.split("text_encoder_", 1)[1])
-                                 if enc.startswith("text_encoder_") else "")
-            n = diffusion_max_length(self.topology, enc,
-                                     (self.topology.get("extracted_values") or {}).get(tok) or {})
-            if n:
-                out[enc] = n
+            prompt = self.prompt_facts(enc)
+            if prompt is not None:
+                out[enc] = diffusion_max_length(prompt)
         return out
 
     @staticmethod
@@ -305,7 +320,6 @@ class FlowBindings:
         feeding a loop input, finalized as the handler finalizes it (a pooled vector is no
         sequence)."""
         from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
-        from neurobrix.core.runtime.registry_flags import get_component_flag
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         pre = self.flow.get("pre_loop") or []
         enc_len = self.encoder_lengths()
@@ -328,10 +342,8 @@ class FlowBindings:
                 if not lens:
                     continue
                 n = max(lens)
-            cfg = dict((self.topology.get("extracted_values") or {}).get("tokenizer") or {})
-            if get_component_flag(self.container_name, enc, "zero_pad_embeddings", default=False):
-                cfg["zero_pad_embeddings"] = True
-            out[(comp, inp)] = finalized_text_length(cfg, n)
+            prompt = self.prompt_facts(enc)                 # each encoder finalizes with its own tokenizer's facts
+            out[(comp, inp)] = n if prompt is None else finalized_text_length(prompt, n)
         return out
 
     def packed_denoiser_inputs(self, comp: str, dag: Dict[str, Any], input_config,

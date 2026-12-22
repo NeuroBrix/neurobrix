@@ -57,7 +57,6 @@ family's tiling probe) is the census's, not the table's, and is kept.
 """
 from __future__ import annotations
 
-import shlex
 import argparse
 import datetime as _dt
 import json
@@ -274,28 +273,23 @@ def _graph_sha(model: str) -> str:
     return container_sha(CACHE / model)
 
 
-def tiling_probe_spec(model: str, fam: str):
-    """(spec, origin): the tiling probe the CONTAINER carries (topology.json
-    extracted_values["_global"]["tiling_probe"] - the largest request the vendor documents, declared
-    per model in the build's registry with its source and written by the build or the in-place
-    pass; the owner's method, 2026-09-29 13:45), else the family profile's `census.tiling_probe`
-    (Hocine Benkelaya's tiling standard, 2026-09-21), else ({}, None). No size lives in this tool's code."""
-    topo = CACHE / model / "topology.json"
-    if topo.exists():
-        g = (json.loads(topo.read_text()).get("extracted_values") or {}).get("_global") or {}
-        carried = g.get("tiling_probe")
-        if carried:
-            return dict(carried), "container"
-    from neurobrix.core.runtime.output_dispatch import get_family_config
-    spec = ((get_family_config(fam) or {}).get("census") or {}).get("tiling_probe") or {}
-    return (dict(spec), "family") if spec else ({}, None)
+def tiling_probe_spec(model: str):
+    """(spec, origin): the tiling probe the CONTAINER carries (manifest.json validation.tiling_probe,
+    contract 2.8 amendment 16 - the largest request the vendor documents, declared per model in the
+    build's registry with its source; the owner's method, 2026-09-29 13:45), else ({}, None), the
+    absence said plainly (`container_request.validation_value`). No size lives in this tool's code
+    or in a family profile: the family's census.tiling_probe stood here as a fallback and is gone."""
+    carried = _request.validation_value(_request.container_manifest(model), "tiling_probe", model)
+    if not carried:
+        return {}, None
+    return {k: v for k, v in carried.items() if k != _request.SOURCE}, "container"
 
 
-def _tiling_probe(model: str, fam: str, request: list, log_dir: Path):
-    """The request large enough to TILE (`tiling_probe_spec`: the container's, else the family's):
+def _tiling_probe(model: str, request: list, log_dir: Path):
+    """The request large enough to TILE (`tiling_probe_spec`, the container's own):
     an upscaler's input image resized to `image_px` a side, an image or video request at `height` x
     `width`. None when neither declares one."""
-    spec, _origin = tiling_probe_spec(model, fam)
+    spec, _origin = tiling_probe_spec(model)
     if not spec:
         return None
     req = list(request)
@@ -386,10 +380,10 @@ def census_model(model: str, hardware: str, modes: list, extra: list, requests: 
         # model is certified for what it can run today. Dropping it harvested nothing for 17
         # of 59 containers (2026-09-21).
         row.update(status="rebuild", frozen=frozen)
-    probe = _tiling_probe(model, fam, reqs[0], log_dir)
+    probe = _tiling_probe(model, reqs[0], log_dir)
     if probe is not None:
         reqs = list(reqs) + [probe]
-        row["probe_origin"] = tiling_probe_spec(model, fam)[1]
+        row["probe_origin"] = tiling_probe_spec(model)[1]
     row["requests"] = [" ".join(r) for r in reqs]
     keys = set()
     for mode in modes:
