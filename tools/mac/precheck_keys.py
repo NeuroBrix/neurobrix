@@ -40,7 +40,7 @@ def state(r):
     if C.entry_covers(entries, C.key_repr(key), klass, need_clock=False, need_generator=gen):
         return "served"
     # the certifier's own rule for a key it cannot draw here (KeyTooLargeForClass): no certification can come first, so
-    # the run is not withheld for it, but the row says a run forms the key and its first launch sweeps it. It counted
+    # the run is not withheld for it, but it is not covered either: a --certified-only run that forms it misses. It counted
     # as served until 2026-12-22, and the precheck of Sana 4K answered 0 missing.
     # v3: the certifier's unified rule since mq20 is `_refuse_unified` (the key's phase price against the card);
     # `_refuse_oversize` is the discrete card's and no longer takes `unified=`
@@ -56,8 +56,8 @@ for mode in modes:
     states = [state(r) for r in mine]
     missing, owed = ([r for r, s in zip(mine, states) if s == want] for want in ("missing", "owed"))
     for r in owed:
-        print(f"OWED {model} {mode}: {r['kernel']} {r['key']} is too large to certify on this class; the first launch "
-              f"sweeps it", flush=True)
+        print(f"OWED {model} {mode}: {r['kernel']} {r['key']} is too large to certify on this class; an ordinary "
+              f"run sweeps it at its first launch, a --certified-only run that forms it records a miss", flush=True)
     print(f"PRECHECK {model} {mode}: {len(mine)} rows at the profile's budget, {states.count('served')} served under "
           f"{gen}, {len(owed)} owed (too large to certify), {len(missing)} missing" + (f" - first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
                                               if missing else ""), flush=True)
