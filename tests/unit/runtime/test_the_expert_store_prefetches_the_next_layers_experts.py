@@ -82,7 +82,7 @@ F, H, E = 32, 16, 8
 def test_the_compiled_store_serves_a_prefetched_expert_with_the_hosts_bytes(monkeypatch):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
-        pytest.skip("no card")
+        pytest.skip("the compiled store copies on CUDA streams from page-locked memory: needs a CUDA card")
     monkeypatch.setenv("NBX_EXPERT_PREFETCH", "1")
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     gen = torch.Generator().manual_seed(7)

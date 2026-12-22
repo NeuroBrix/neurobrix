@@ -100,20 +100,22 @@ def test_the_executor_runs_the_items_group_by_group_and_joins_them_in_order():
         Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x}, fed=4, per_pass=3)
 
 
-def _cuda() -> bool:
+def _triton_device() -> bool:
+    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
     try:
-        return bool(torch.cuda.is_available())
+        import nbxtensor
+        return nbxtensor.device.count() > 0
     except Exception:
         return False
 
 
-@pytest.mark.skipif(not _cuda(), reason="the Triton kind lives on a card")
+@pytest.mark.skipif(not _triton_device(), reason="the Triton kind lives on a card")
 def test_the_join_is_the_run_s_own_tensor_kind():
     from neurobrix import branch_door as _branch_door
     Executor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
     from nbxtensor import Tensor
     fake = _Fake()
-    x = Tensor.from_numpy(torch.arange(2 * 3, dtype=torch.float32).view(2, 3).numpy()).to_cuda()
+    x = Tensor.from_numpy(torch.arange(2 * 3, dtype=torch.float32).view(2, 3).numpy())
     out = Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x, "count": 1}, fed=2, per_pass=1)
     assert isinstance(out["out"], Tensor)
     assert torch.equal(torch.from_numpy(out["out"].numpy()), torch.arange(6, dtype=torch.float32).view(2, 3) * 2)

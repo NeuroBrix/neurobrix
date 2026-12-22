@@ -339,9 +339,11 @@ def _half_graph_of(make, name):
     return g
 
 
-def _cuda() -> bool:
+def _triton_device() -> bool:
+    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
     try:
-        return bool(torch.cuda.is_available())
+        import nbxtensor
+        return nbxtensor.device.count() > 0
     except Exception:
         return False
 
@@ -349,7 +351,7 @@ def _cuda() -> bool:
 def _on_card(monkeypatch, half):
     """The test's graph and weights in `half` on card 0, for the Triton modes."""
     from nbxtensor import Tensor
-    card = lambda t: Tensor.from_numpy(t.to(torch.float16).numpy()).to_cuda()
+    card = lambda t: Tensor.from_numpy(t.to(torch.float16).numpy())
     monkeypatch.setitem(globals(), "WEIGHTS", {w: card(v) for w, v in WEIGHTS.items()})
     monkeypatch.setattr(sys.modules[__name__], "_graph", lambda _g=_graph: _half_graph_of(_g, half))
 
@@ -362,7 +364,7 @@ def _on_card(monkeypatch, half):
     return ex, card
 
 
-@pytest.mark.skipif(not _cuda(), reason="the Triton modes live on a card")
+@pytest.mark.skipif(not _triton_device(), reason="the Triton modes live on a card")
 @pytest.mark.parametrize("mode", ["triton", "triton_sequential"])
 def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype(mode, monkeypatch, declared_profile):
     """The same stitch in the two Triton modes (R30), fp16 on the card: every partial summed is at the
@@ -373,7 +375,7 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
 
     Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `DType(dtype)`
     as on main -> "triton.language.float32 is not a valid DType" at the first partial, both modes."""
-    CP = branch_door.module("strategies", "chunked_piece", mode=mode)      # the Triton branch's own stitch
+    from nbxtensor.tuning import axis_slices as CP      # the library's stitch, which the Triton branch's piece calls
     from nbxtensor.dtype.nbx_dtype import parse_dtype
     name = lambda d: parse_dtype(d).name
     seen = {"acc": [], "store": []}
@@ -415,7 +417,7 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
     contract without the plan's pins -> the output stays half in the four modes."""
     from neurobrix.pytorch.core.dtype import engine as DE
     if mode.startswith("triton"):
-        if not _cuda():
+        if not _triton_device():
             pytest.skip("the Triton modes live on a card")
         request.getfixturevalue("declared_profile")      # a Triton sequence runs under the declared profile, on a card
         ex, card = _on_card(monkeypatch, "float16")

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from nbxtensor import DType
 from nbxtensor import Tensor
 from neurobrix.triton import replay
 
@@ -25,4 +24,4 @@ def test_an_output_carved_from_the_slab_is_replaced_by_a_heap_copy_with_its_byte
     assert replay._outputs_off_the_slab(seq, slab) == 1
     assert not (slab.base <= seq._arena[0].data_ptr() < slab.base + slab.size)
     assert seq._arena[1] is kept
-    assert np.array_equal(seq._arena[0].to_cpu().numpy(), np.arange(16, dtype=np.float32))
+    assert np.array_equal(seq._arena[0].numpy(), np.arange(16, dtype=np.float32))

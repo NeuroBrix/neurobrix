@@ -139,7 +139,8 @@ class _BlockNbxtensor(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, _BlockNbxtensor())
-import neurobrix
+from neurobrix import branch_door
+branch_door.choose("compiled")
 
 import torch
 import numpy as np
@@ -149,7 +150,7 @@ from neurobrix.pytorch import seeded_draw
 assert shared_steps._is_tensor(torch.zeros(2, 3))
 g = seeded_draw.seeded_gaussian(7, (1, 2, 4))
 assert g.shape == (1, 2, 4) and g.dtype == np.float32
-newly = {k for k in sys.modules if (k == "nbxtensor" or k.startswith("nbxtensor.")) and k not in pre_nbxt}
+newly = {k for k in sys.modules if k == "nbxtensor" or k.startswith("nbxtensor.")}
 assert not newly, f"unexpected nbxtensor imports: {newly}"
 print("OK")
 """

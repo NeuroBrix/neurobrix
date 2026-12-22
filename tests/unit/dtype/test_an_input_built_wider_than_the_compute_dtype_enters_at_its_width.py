@@ -164,7 +164,7 @@ def test_an_fp32_input_value_survives_the_entry_of_an_fp16_component(mode, devic
     x = torch.tensor([2049.0, 4097.0], dtype=torch.float32)      # exact in fp32, 2048 / 4096 in fp16
     if mode.startswith("triton"):
         from nbxtensor import Tensor
-        t = Tensor.from_numpy(x.numpy()).to_cuda()
+        t = Tensor.from_numpy(x.numpy())
     else:
         t = x.to(device)
     out = ex.run({"t": t})["out"]

@@ -54,7 +54,7 @@ def test_a_long_row_reduction_reserves_no_local_memory():
         def used():
             f, t = ctypes.c_size_t(), ctypes.c_size_t(); rt.cudaMemGetInfo(ctypes.byref(f), ctypes.byref(t))
             return (t.value - f.value) >> 20
-        x = Tensor.empty((2, 36, 12, 60, 104), DType.float32, "cuda:0"); DeviceAllocator.sync_device()
+        x = nbxtensor.empty((2, 36, 12, 60, 104), dtype=DType.float32); DeviceAllocator.sync_device()
         u0 = used(); nbxtensor.sum(x, dim=[0, 1, 3, 4]); DeviceAllocator.sync_device()
         print(used() - u0)
     """)

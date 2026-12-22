@@ -27,17 +27,17 @@ import pytest
 
 from neurobrix.kernels import census_table as T
 from neurobrix.triton.kernels.census_table import census_row
+from tests.unit.child_env import pythonpath
 
 SRC = Path(__file__).resolve().parents[3] / "src"
 
 SCRIPT = r'''
 import logging, sys  # the library logs, it does not print: this application shows its developer lines
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG, format="%(message)s")
-import neurobrix  # the application: nbxtensor's host services
-import nbxtensor.ops.linalg_wrappers as _nbx_linalg_wrappers
-from nbxtensor import Tensor
-a = Tensor.empty((19, 2048), "float16", 0)
-b = Tensor.empty((2048, 2048), "float16", 0)
+import neurobrix.triton  # the application: nbxtensor's host services
+import nbxtensor
+a = nbxtensor.empty((19, 2048), dtype="float16")
+b = nbxtensor.empty((2048, 2048), dtype="float16")
 out = nbxtensor.matmul(a, b)
 print("OUT", tuple(out.shape))
 '''
@@ -53,7 +53,7 @@ needs_a_card = pytest.mark.skipif(not _card(), reason="needs a device to run the
 
 def _run(tmp_path, **env_extra):
     env = dict(os.environ)
-    env.update({"PYTHONPATH": str(SRC), "NEUROBRIX_REPLAY_CACHE": str(tmp_path / "replay"),
+    env.update({"PYTHONPATH": pythonpath(SRC), "NEUROBRIX_REPLAY_CACHE": str(tmp_path / "replay"),
                 # the injected missing key: serving switched off, every key is a miss
                 "NBX_AUTOTUNE_CERTIFIED": "off"})
     env.pop("NBX_AUTOTUNE_CERTIFIED_ONLY", None)
@@ -94,7 +94,6 @@ def _key():
 
 def _table(tmp_path, monkeypatch, rows):
     """A real census table (the P1 format) for nvidia/volta 16 GB under a tmp root, and that profile bound."""
-    from neurobrix.kernels import census_table as T
     from nbxtensor.ops import autotune_certified as C
     monkeypatch.setattr(T, "ROOT", tmp_path / "census")
     monkeypatch.setattr(C, "active_profile", lambda: ("nvidia", "volta"))

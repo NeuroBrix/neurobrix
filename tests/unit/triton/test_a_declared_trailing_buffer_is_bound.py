@@ -174,6 +174,7 @@ def test_triton_ext_reports_a_failing_device_assert():
     import numpy as np
     import triton
     import triton.language as tl
+    import nbxtensor
     from nbxtensor import Tensor
 
     @triton.jit(debug=True)
@@ -189,7 +190,7 @@ def test_triton_ext_reports_a_failing_device_assert():
     # The kernel declares the buffer: the seam must see it.
     prep, _ = L.prepare(_guarded,
                         (Tensor.from_numpy(np.arange(n, dtype=np.float32)),
-                         Tensor.zeros((n,), dtype="float32"), n),
+                         nbxtensor.zeros((n,), dtype="float32"), n),
                         {"BLOCK": BLOCK})
     assert prep.trailing is not None, (
         "a debug=True kernel carrying tl.device_assert declares an assert "
@@ -198,9 +199,9 @@ def test_triton_ext_reports_a_failing_device_assert():
 
     # Predicate holds: ordinary result, no raise.
     ok_in = Tensor.from_numpy(np.arange(n, dtype=np.float32))
-    ok_out = Tensor.zeros((n,), dtype="float32")
+    ok_out = nbxtensor.zeros((n,), dtype="float32")
     L.launch(_guarded, (1,), ok_in, ok_out, n, BLOCK=BLOCK)
-    np.testing.assert_allclose(ok_out.to_cpu().numpy(),
+    np.testing.assert_allclose(ok_out.numpy(),
                                2.0 * np.arange(n, dtype=np.float32))
 
     # Predicate fails on every lane: this MUST raise. Before 2026-09-17 it
@@ -208,10 +209,10 @@ def test_triton_ext_reports_a_failing_device_assert():
     # run, at the next flush (a host read, here) or the next launch, never by a
     # wait after every launch: triton-ext's own contract (`device_assert.defer`).
     bad_in = Tensor.from_numpy(np.full(n, 5000.0, dtype=np.float32))
-    bad_out = Tensor.zeros((n,), dtype="float32")
+    bad_out = nbxtensor.zeros((n,), dtype="float32")
     with pytest.raises(Exception) as e:
         L.launch(_guarded, (1,), bad_in, bad_out, n, BLOCK=BLOCK)
-        bad_out.to_cpu()
+        bad_out.numpy()
     assert "assert" in str(e.value).lower()
     assert "v must stay under 1000" in str(e.value), (
         "the raise must carry the author's own message, which is the only "
@@ -225,6 +226,7 @@ def test_a_kernel_without_an_assert_declares_nothing():
     import numpy as np
     import triton
     import triton.language as tl
+    import nbxtensor
     from nbxtensor import Tensor
 
     @triton.jit
@@ -237,7 +239,7 @@ def test_a_kernel_without_an_assert_declares_nothing():
     n = BLOCK = 64
     prep, _ = L.prepare(_plain,
                         (Tensor.from_numpy(np.arange(n, dtype=np.float32)),
-                         Tensor.zeros((n,), dtype="float32"), n),
+                         nbxtensor.zeros((n,), dtype="float32"), n),
                         {"BLOCK": BLOCK})
     assert prep.trailing is None
 

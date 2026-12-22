@@ -11,7 +11,6 @@ and the backend's fence (nbxtensor.memory.pages.MetalStateFence, the library's d
 
 Compiled branch: through MPS events (core/state/mps_fence.py). A backend without a fence is refused by name.
 """
-import ctypes
 import time
 from pathlib import Path
 
@@ -93,7 +92,7 @@ def test_a_page_a_running_kernel_reads_is_rewritten_only_after_it():
     launch(_slow_copy, (_N // _BLOCK,), page, out, 200000, BLOCK=_BLOCK)               # still running on return
     refill = np.full(_N, -1.0, dtype=np.float32)
     DeviceAllocator.memcpy(page.data_ptr(), refill.ctypes.data, refill.nbytes, kind=1)  # the page, rewritten at once
-    got = out.to_cpu().numpy()
+    got = out.numpy()
     assert int((got == 7.0).sum()) == _N, (
         f"{int((got == 7.0).sum())} of {_N} values read the page's old contents: the host rewrote a page a kernel was "
         f"still reading, so memory.async_release: false on Apple is false - release pages past the backend's fence "

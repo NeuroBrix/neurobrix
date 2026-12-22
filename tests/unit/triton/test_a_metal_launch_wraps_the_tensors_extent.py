@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 
+import nbxtensor
 import numpy as np
 import pytest
 
@@ -56,31 +57,26 @@ def _ms_per_launch(fn, n=60):
 @pytest.fixture(scope="module")
 def placed():
     _metal_or_skip()
-    from nbxtensor import Tensor
     from nbxtensor import DType
     rng = np.random.default_rng(0)
     own, vec = _bf16(rng, (N, K)), _bf16(rng, (K,))
-    block = Tensor.empty((1 << 30) // 2, device=own.device, dtype=DType.bfloat16)   # 1 GiB
+    block = nbxtensor.empty((1 << 30) // 2, dtype=DType.bfloat16)   # 1 GiB
     view = block.narrow(0, 0, N * K).view(N, K)                                           # at the block's START
     view.copy_(own)
     yield own, view, vec, block
 
 
 def test_a_view_at_the_start_of_a_large_block_launches_as_cheaply_as_its_own_buffer(placed):
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     own, view, vec, _ = placed
-    t_own = _ms_per_launch(lambda: _nbx_linalg_wrappers.mv_wrapper(own, vec))
-    t_view = _ms_per_launch(lambda: _nbx_linalg_wrappers.mv_wrapper(view, vec))
+    t_own = _ms_per_launch(lambda: nbxtensor.mv(own, vec))
+    t_view = _ms_per_launch(lambda: nbxtensor.mv(view, vec))
     assert t_view < 3 * t_own + 0.5, (
         f"a gemv on a view at the start of a 1 GiB block costs {t_view:.2f} ms per launch against {t_own:.2f} ms on "
         f"its own buffer: the launch wraps the rest of the allocation, not the tensor")
 
 
 def test_the_view_computes_what_its_own_buffer_computes(placed):
-    from nbxtensor.ops import wrappers as W
-    from nbxtensor.ops import linalg_wrappers as _nbx_linalg_wrappers  # the family the moved names live in (M2 split)
     own, view, vec, _ = placed
-    a = _nbx_linalg_wrappers.mv_wrapper(own, vec).numpy()
-    b = _nbx_linalg_wrappers.mv_wrapper(view, vec).numpy()
+    a = nbxtensor.mv(own, vec).numpy()
+    b = nbxtensor.mv(view, vec).numpy()
     assert np.array_equal(a, b)

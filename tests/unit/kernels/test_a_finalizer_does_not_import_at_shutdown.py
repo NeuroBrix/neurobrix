@@ -51,9 +51,10 @@ _SRC = Path(__file__).resolve().parents[3] / "src"
 # the cell costs no real memory.
 _CHILD = """
 import neurobrix
+import nbxtensor
 from nbxtensor import Tensor
 def body():
-    x = Tensor.ones((256, 256), dtype="float16")
+    x = nbxtensor.ones((256, 256), dtype="float16")
     y = x.t().contiguous()
 body()
 print("ALLOCATED", flush=True)

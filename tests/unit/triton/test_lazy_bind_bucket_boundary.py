@@ -68,7 +68,7 @@ def _backend() -> str | None:
     test can run. What it cannot do is skip: a boundary crossing is a
     boundary crossing on every backend.
     """
-    nbx = pytest.importorskip("nbxtensor.tensor")
+    pytest.importorskip("nbxtensor.tensor")
     detect = _nbx_runtime.gpu_backend   # a renamed probe raises here, loudly
     try:
         return detect()
@@ -113,6 +113,9 @@ def _arm_timeout(backend: str | None) -> int:
     return 1200 if backend == "cuda" else 7200
 
 
+_MODEL = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"      # the one name import records
+
+
 def _run(arm_env: dict, tag: str, outdir: Path) -> tuple[str, str]:
     backend = _backend()
     env = dict(os.environ)
@@ -142,7 +145,7 @@ def _run(arm_env: dict, tag: str, outdir: Path) -> tuple[str, str]:
     # anything the test is about.
     r = subprocess.run(
         [sys.executable, "-u", "-m", "neurobrix", "run", *hardware,
-         "--model", "TinyLlama/TinyLlama-1.1B-Chat-v1.0",   # the one name import records
+         "--model", _MODEL,
          "--prompt", _PROMPT, "--max-tokens", "120",
          "--temperature", "0", "--triton", "--output", str(out)],
         env=env, cwd=str(REPO), capture_output=True, text=True,
@@ -153,9 +156,19 @@ def _run(arm_env: dict, tag: str, outdir: Path) -> tuple[str, str]:
     return sha, r.stdout + r.stderr   # the developer lines go to stderr (the terminal rule)
 
 
-def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
+def test_lazy_bind_is_byte_exact_across_a_bucket_boundary(real_home) -> None:
+    """In the caller's own home (`real_home`): it runs an installed model, and says so where there is none."""
     if _backend() is None:
         pytest.skip("no GPU backend the engine can resolve")
+    from neurobrix.cli.utils import find_model
+    try:
+        find_model(_MODEL)
+    except FileNotFoundError:
+        pytest.skip(f"needs {_MODEL} installed (neurobrix import {_MODEL})")
+    _the_arms_agree()
+
+
+def _the_arms_agree() -> None:
     with tempfile.TemporaryDirectory() as td:
         outdir = Path(td)
         sha_off, _ = _run({"NBX_LAZY_BIND": "0"}, "off", outdir)
@@ -195,5 +208,5 @@ def test_lazy_bind_is_byte_exact_across_a_bucket_boundary() -> None:
 if __name__ == "__main__":
     if _backend() is None:
         raise SystemExit("no GPU backend the engine can resolve")
-    test_lazy_bind_is_byte_exact_across_a_bucket_boundary()
+    _the_arms_agree()
     print("PASS: byte-exact across the boundary; skip->eager->re-record->skip cycle proven")

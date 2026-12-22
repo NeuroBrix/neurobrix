@@ -15,6 +15,18 @@ import pytest
 from tests.unit.kernels._expert_tables import expert_tables_released
 
 
+def _certify_a_windowed_key(monkeypatch):
+    """Certify one fused-MoE key above the oracle's cap on this card, as the certification does."""
+    import numpy as np
+    from nbxtensor import tuning
+    from neurobrix.triton.kernels import autotune_certify as AC
+    AC._bind_hardware_profile()
+    monkeypatch.setattr(tuning.oracles(), "ORACLE_MAX_MACS", 3 * 64 * 96 * 128)
+    key = (96, 128, 64, 8, True, False, "fp16", "int64", "fp16", "fp16", "int64", "int64", "int64")
+    AC.certify_key("fused_moe", tuning.autotuner("fused_moe"), key, 2e-2, np.random.default_rng(3),
+                   bench=lambda fn: (fn(), 1.0)[1])
+
+
 def test_the_certification_releases_every_pin_it_took(monkeypatch):
     """Certify the device cell's key inside `expert_tables_released` and find the pin registry and the harness's
     tables as they were before."""
@@ -23,9 +35,9 @@ def test_the_certification_releases_every_pin_it_took(monkeypatch):
         pytest.skip("needs a device")
     from nbxtensor.backend import triton_ext_driver as D
     from nbxtensor.ops import autotune_harness as H
-    import tests.unit.kernels.test_a_fused_moe_key_is_priced_and_windowed as cell
     pins, tables = dict(D._PIN_COUNTS), list(H._EXPERT_TABLES)
     with expert_tables_released():
-        cell.certify_a_windowed_key(monkeypatch)
+        _certify_a_windowed_key(monkeypatch)
+        assert len(H._EXPERT_TABLES) > len(tables), "the certification built no expert table: this cell proves nothing"
     assert dict(D._PIN_COUNTS) == pins, f"the certification left {len(D._PIN_COUNTS) - len(pins)} base(s) pinned"
     assert len(H._EXPERT_TABLES) == len(tables), "the certification left its expert tables in the harness"

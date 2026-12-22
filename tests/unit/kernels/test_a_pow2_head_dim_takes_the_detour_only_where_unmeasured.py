@@ -29,7 +29,7 @@ def test_a_measured_arch_runs_the_dim_as_it_is():
 def test_an_unmeasured_arch_keeps_the_detour():
     from nbxtensor import tuning
     for prof in ({}, {"flash": {}}, {"flash": {"pow2_head_dim_correct": "yes"}}):
-        with tuning.bind_hardware_file(prof, exact=False):
+        with tuning.bind_hardware_file(prof):
             assert [LK.flash_headdim_detour(d) for d in (96, 128, 256)] == [96, 129, 257]
 
 

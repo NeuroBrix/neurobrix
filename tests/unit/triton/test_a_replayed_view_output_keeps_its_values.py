@@ -12,6 +12,7 @@ scrambled copy. One card. (The hand-over's copies are the library's: the library
 import numpy as np
 import pytest
 
+import nbxtensor
 from nbxtensor import Tensor
 from neurobrix.triton import replay
 
@@ -28,7 +29,7 @@ def _view():
 def test_the_verify_hash_tells_a_view_from_its_scrambled_copy():
     from types import SimpleNamespace
     base, v = _view()
-    scrambled = Tensor.empty((3, 2, 4), v.nbx_dtype, "cuda:0")
+    scrambled = nbxtensor.empty((3, 2, 4), dtype=v.nbx_dtype)
     from nbxtensor.memory.allocator import DeviceAllocator
     DeviceAllocator.memcpy(scrambled.data_ptr(), v.data_ptr(), v._nbytes, 3)     # the former hand-over
     good = replay._heap_copy(v)

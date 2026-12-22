@@ -64,7 +64,9 @@ def test_each_branch_draws_the_vendors_bytes_for_one_seed():
     assert a.shape == (1, 4, 6, 8) and a.dtype == np.float32
     assert np.array_equal(a, _vendor(42, (1, 4, 6, 8))), "the PyTorch draw is the vendor's CPU draw for the seed"
     assert np.array_equal(b, mt_randn(42, (1, 4, 6, 8))), "the Triton draw is the library's reproduction of it"
-    np.testing.assert_array_max_ulp(a, b, maxulp=4)
+    # torch's CPU logarithm and cosine are its vector library's, which differs by processor: 16 fp32 epsilons apart at
+    # most on Apple silicon (2026-12-22), counted against 1, the draw's own scale (a value near 0 has no such ULP)
+    np.testing.assert_allclose(a, b, rtol=0, atol=32 * np.finfo(np.float32).eps)
 
 
 @pytest.mark.parametrize("mode", ["compiled", "triton"])

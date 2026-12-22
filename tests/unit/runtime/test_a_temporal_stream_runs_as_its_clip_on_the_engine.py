@@ -47,10 +47,16 @@ def _machine_profile():
     vendor file, and refuses without it."""
     from neurobrix.pytorch.prism import load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
+    from neurobrix import branch_door
     from neurobrix.triton.dtype import declare_hardware_profile
     prof = load_profile(get_or_create_default_profile())
     if getattr(prof, "devices", None):        # a host with no card has no device to declare: its cases are the CPU's
-        declare_hardware_profile(prof)
+        before = branch_door._CHOSEN[0]
+        branch_door._CHOSEN[0] = "triton"     # its float64 facts are the Triton side's half of the vendor file
+        try:
+            declare_hardware_profile(prof)
+        finally:
+            branch_door._CHOSEN[0] = before
 
 
 def _case(model, comp):
@@ -85,7 +91,7 @@ def _input(x, mode, device):
     """The run's own tensor kind: torch for the two torch engines, Tensor for the two Triton ones (R30/R33)."""
     if mode.startswith("triton"):
         from nbxtensor import Tensor
-        return Tensor.from_numpy(x.numpy()).to_cuda()
+        return Tensor.from_numpy(x.numpy())
     return x.to(device)
 
 

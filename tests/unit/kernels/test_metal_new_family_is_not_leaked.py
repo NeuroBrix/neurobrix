@@ -14,11 +14,10 @@ import gc
 import numpy as np
 import pytest
 
-from nbxtensor.backend import metal_device
-from nbxtensor import tensor as nbx_tensor
 import nbxtensor.backend.runtime as _nbx_runtime
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor import DType
+import nbxtensor
 from nbxtensor import Tensor
 
 
@@ -34,7 +33,7 @@ metal_only = pytest.mark.skipif(not _on_metal(), reason="needs an Apple GPU with
 
 @metal_only
 def test_a_new_buffer_is_owned_once():
-    Tensor.empty((16,), dtype=DType.float32)          # the runtime exists and has declared
+    nbxtensor.empty((16,), dtype=DType.float32)          # the runtime exists and has declared
     import Metal
     dev = Metal.MTLCreateSystemDefaultDevice()
     buf = dev.newBufferWithLength_options_(1 << 20, Metal.MTLResourceStorageModeShared)
@@ -52,7 +51,7 @@ def test_freed_device_memory_leaves_metal_including_after_gpu_work():
     DeviceAllocator.release_cached(); gc.collect()
     before = mib()
     for _ in range(3):                                         # a blit makes the GPU hold the buffer
-        t = Tensor.empty((64 << 20,), dtype=DType.float32)   # 256 MiB
+        t = nbxtensor.empty((64 << 20,), dtype=DType.float32)   # 256 MiB
         for k in range(64):
             DeviceAllocator.memcpy(t.data_ptr() + k * src._nbytes, src.data_ptr(), src._nbytes, kind=3)
         DeviceAllocator.stream_synchronize(0)
