@@ -1,4 +1,4 @@
-"""Prism's bfloat16 -> float16 fit scan (`PrismSolver._container_fits_float16`) reads the shards' bfloat16 patterns
+"""Prism's bfloat16 -> float16 fit scan (`PrismSolver._component_beyond_float16`) reads the shards' bfloat16 patterns
 itself and asks nbxtensor (one conversion module, one table) - it used to open every shard through
 `safetensors.safe_open(framework="pt")`, i.e. torch, in a planning process (R33: Prism is shared by both branches and
 its import and run of the Triton branch must load no torch)."""
@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from nbxtensor.dtype.convert import f32_to_bf16_bits
+from tests.unit.child_env import child_env     # the test's own home: the scan keeps its answer in the engine store
 
 SRC = Path(__file__).resolve().parents[3] / "src"
 
@@ -37,10 +38,10 @@ def _container(tmp: Path, peak: float) -> Path:
 def _fits(root: Path) -> str:
     code = ("import sys; from types import SimpleNamespace as N; from pathlib import Path; "
             "from neurobrix.pytorch.prism.solver import PrismSolver; "
-            f"r = PrismSolver()._container_fits_float16(N(cache_path=Path({str(root)!r}))); "
-            "print(r, 'torch' in sys.modules)")
+            f"r = PrismSolver()._component_beyond_float16(N(cache_path=Path({str(root)!r})), 'denoiser'); "
+            "print(r is None, 'torch' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
-                         env={"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin"})
+                         env=child_env({"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin"}))
     assert out.returncode == 0, out.stderr[-800:]
     return out.stdout.split()
 

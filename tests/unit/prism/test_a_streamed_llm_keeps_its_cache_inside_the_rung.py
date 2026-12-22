@@ -173,48 +173,6 @@ def test_the_reserve_refuses_to_invent_a_dtype(monkeypatch):
         s._try_layer_streaming(sorted_comps, comp_mem, devices, shard_sizes, prof, container)
 
 
-def test_after_the_fp32_fallback_the_reserve_and_the_plan_read_fp32(monkeypatch):
-    """Force the fallback path: the first evaluation yields nothing, the fallback applies. Every
-    KV figure taken after it must be taken at float32.
-
-    "After" is read from the fallback itself, not from an evaluation count: the rungs between the
-    first evaluation and the fallback (the token-axis slices, `_split_token_axis`) re-evaluate at
-    the dtype that just failed, as they must."""
-    no_door(monkeypatch)
-    pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
-    # the planning process's own resident memory, pinned: it enters the plan's host side, and after the file's earlier
-    # cells loaded their containers the rack's test process held enough to fire the execution door - a busy re-plan
-    # this stub of the fallback (it sets no dtype) was never meant to reach; red in file order on the rack only
-    import neurobrix.pytorch.prism.host_footprint as _HF
-    monkeypatch.setattr(_HF, "process_footprint_now", lambda: 200 << 20)
-    s = PrismSolver()
-    calls = {"n": 0}
-    real_eval = s._evaluate_all_strategies
-
-    def first_empty(*a, **k):
-        calls["n"] += 1
-        return [] if calls["n"] == 1 else real_eval(*a, **k)
-
-    dtypes = []
-    fell = {"back": False}
-    real_est, real_min, real_plan = s._estimate_kv_cache_bytes, s._kv_min_bytes, s._compute_kv_cache_plan
-    s._evaluate_all_strategies = first_empty
-
-    def fall_back(*a, **k):
-        fell["back"] = True
-        return True
-    s._try_fp32_fallback = fall_back
-    s._estimate_kv_cache_bytes = lambda c, d: (dtypes.append(("estimate", fell["back"], d)), real_est(c, d))[1]
-    s._kv_min_bytes = lambda c, d: (dtypes.append(("minimum", fell["back"], d)), real_min(c, d))[1]
-    s._compute_kv_cache_plan = lambda c, d, r, **k: (dtypes.append(("plan", fell["back"], d)), real_plan(c, d, r, **k))[1]
-    s.solve_smart(NBXContainer.load(str(container_root(LLMS[0]))), profile(APPLE_M4_PRO),
-                  InputConfig(batch_size=1), mode="triton")
-    assert fell["back"], "the fallback was never reached"
-    after = [(what, d) for what, back, d in dtypes if back]
-    assert any(w == "minimum" for w, _ in after) and any(w == "plan" for w, _ in after), dtypes
-    assert all(d == "float32" for _, d in after), after
-
-
 def test_every_rung_starts_unsliced(monkeypatch):
     """`solve` re-enters `_solve_at_rung` down the unified ladder; a token-axis slicing a previous
     rung kept (`_split_token_axis` sets `_token_split`) must not reach the next rung's first

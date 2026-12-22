@@ -31,14 +31,14 @@ from neurobrix.triton.prism import autodetect as triton_autodetect
 ENGINE = CONFIG_ROOT / "vendors" / "nvidia"
 LIBRARY = Path(importlib.util.find_spec("nbxtensor").origin).parent / "backend" / "devices" / "nvidia"
 
-# (nvidia-smi name, memory MiB, compute capability) -> the architecture the detector names, the dtypes it lists, the
-# preferred dtype. Capabilities and names: NVIDIA's lists; the memory is the card's size class.
+# (nvidia-smi name, memory MiB, compute capability) -> the architecture the detector names, the dtypes it lists.
+# Capabilities and names: NVIDIA's lists; the memory is the card's size class.
 CARDS = {
-    "5.2": (("NVIDIA GeForce GTX 980", 4096), "maxwell", ["float32", "float16"], "float16"),
-    "6.1": (("NVIDIA GeForce GTX 1080", 8192), "pascal", ["float32", "float16"], "float16"),
-    "8.6": (("NVIDIA GeForce RTX 3090", 24576), "ampere", ["float32", "float16", "bfloat16"], "bfloat16"),
+    "5.2": (("NVIDIA GeForce GTX 980", 4096), "maxwell", ["float32", "float16"]),
+    "6.1": (("NVIDIA GeForce GTX 1080", 8192), "pascal", ["float32", "float16"]),
+    "8.6": (("NVIDIA GeForce RTX 3090", 24576), "ampere", ["float32", "float16", "bfloat16"]),
     "12.0": (("NVIDIA GeForce RTX 5090", 32607), "blackwell_consumer",
-             ["float32", "float16", "bfloat16", "float8_e4m3fn"], "bfloat16"),
+             ["float32", "float16", "bfloat16", "float8_e4m3fn"]),
 }
 TWINS = {"pytorch": pytorch_autodetect, "triton": triton_autodetect}
 
@@ -59,7 +59,7 @@ def _detected(monkeypatch, detector, cc):
 @pytest.mark.parametrize("cc", sorted(CARDS, key=lambda c: tuple(map(int, c.split(".")))))
 def test_the_capability_names_an_architecture_both_halves_describe(monkeypatch, twin, cc):
     """The detected capability names an architecture whose engine and library halves both exist and merge."""
-    _card, arch, dtypes, _preferred = CARDS[cc]
+    _card, arch, dtypes = CARDS[cc]
     device = _detected(monkeypatch, TWINS[twin], cc)
     assert device["architecture"] == arch and device["supports_dtypes"] == dtypes, device
     assert (ENGINE / f"{arch}.yml").is_file(), f"no engine vendor file for {arch} (cc {cc})"
@@ -73,7 +73,7 @@ def test_the_capability_names_an_architecture_both_halves_describe(monkeypatch, 
 
 def test_the_engine_half_repeats_no_library_figure():
     """The new engine halves hold only device_prefix, memory and precision: no hardware figure of the library's."""
-    for cc, (_card, arch, _d, _p) in CARDS.items():
+    for cc, (_card, arch, _d) in CARDS.items():
         if arch == "ampere":
             continue                                     # ampere's engine file is main's, unchanged
         engine_half = yaml.safe_load((ENGINE / f"{arch}.yml").read_text()) or {}
@@ -87,7 +87,7 @@ def test_a_hardware_profile_is_built_from_the_detected_card(monkeypatch, tmp_pat
     """The profile `detect_hardware` writes for a machine holding the card (CPU, GPU and vendor detection patched),
     loaded back through the engine's own profile loader, then read by the compiled branch's readers."""
     detector = TWINS[twin]
-    _card, arch, dtypes, preferred = CARDS[cc]
+    _card, arch, dtypes = CARDS[cc]
     device = _detected(monkeypatch, detector, cc)
     monkeypatch.setattr(detector, "HARDWARE_DIR", tmp_path)
     monkeypatch.setattr(detector, "_detect_cpu", lambda os_type: {
@@ -97,8 +97,9 @@ def test_a_hardware_profile_is_built_from_the_detected_card(monkeypatch, tmp_pat
     monkeypatch.setattr(detector, "_beside", lambda brand: [])
     monkeypatch.setattr(detector, "_detect_system_vendor", lambda os_type: "custom")
     data = detector.detect_hardware()
-    assert data["preferred_dtype"] == preferred, data["preferred_dtype"]
+    assert "preferred_dtype" not in data                 # a card says what it computes, never what a model runs in
     (written,) = data["devices"]
+    assert written["supports_dtypes"] == dtypes
     assert (written["architecture"], written["compute_capability"]) == (arch, cc)
 
     (tmp_path / f"{data['id']}.yml").write_text(yaml.safe_dump(data))
@@ -205,7 +206,7 @@ def test_no_first_launch_probe_is_added_for_the_new_classes():
     """The new classes read the family's arena factor; the first launch measures none (the 2026-11-07 rule,
     held by tests/unit/prism/test_the_arena_factor_is_measured_where_no_vendor_declares_it.py)."""
     from neurobrix.core.config.loader import declared_arena_factor
-    for cc, (_card, arch, _d, _p) in CARDS.items():
+    for cc, (_card, arch, _d) in CARDS.items():
         if arch == "ampere":
             continue                                     # ampere's own factor, unchanged (the fingerprint test)
         value, why = declared_arena_factor("nvidia", arch, cc)

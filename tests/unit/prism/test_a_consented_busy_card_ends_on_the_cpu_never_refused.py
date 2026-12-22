@@ -58,7 +58,7 @@ def _solver(branch, monkeypatch, free_mb=FREE_MB):
     profile = structure.PrismProfile(id="v100-16g", vendor="nvidia", devices=[spec],
                                      cpu=CPUConfig(model="Xeon", cores=16, threads=32, ram_mb=257530,
                                                    architecture="x86_64"))
-    comps = {n: SimpleNamespace(name=n, get_dominant_dtype=lambda: "float16") for n in COMPONENTS}
+    comps = {n: SimpleNamespace(name=n, profile={"config": {"creator_dtype": "float16"}}) for n in COMPONENTS}
 
     class _Container:
         cache_path = None

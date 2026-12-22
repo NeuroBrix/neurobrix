@@ -58,43 +58,47 @@ def test_prism_imports_the_library_range_scan(side):
     assert expected in imported
 
 
-@SIDES
-def test_prism_container_fits_float16_decides_from_scan(side, tmp_path, monkeypatch):
-    from neurobrix.core.dtype import calibration
-    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path / "cache")     # the branch's record, kept in its own store
+def _prism(side):
     if side == "pytorch":
         from neurobrix.pytorch.prism.solver import PrismSolver
     else:
         from neurobrix.triton.prism.solver import PrismSolver
+    return PrismSolver()
+
+
+def _record(calibration, model, side):
+    return json.loads((calibration.store_dir(model, side) / "float16_range.json").read_text())
+
+
+@SIDES
+def test_prism_answers_a_component_s_float16_fit_from_its_scan(side, tmp_path, monkeypatch):
+    from neurobrix.core.dtype import calibration
+    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path / "cache")     # the branch's record, kept in its own store
 
     ok_container = _write_bf16_container(tmp_path / "in_range", 0x477F)      # 65280.0 <= 65504.0
     bad_container = _write_bf16_container(tmp_path / "out_of_range", 0x4780) # 65536.0 > 65504.0
 
-    assert PrismSolver()._container_fits_float16(ok_container) is True
-    assert json.loads((calibration.store_dir("in_range", side) / "bf16_safety.json").read_text())["bf16_fp16_safe"] is True
+    assert _prism(side)._component_beyond_float16(ok_container, "model") is None
+    assert _record(calibration, "in_range", side)["components"]["model"]["beyond"] is None
 
-    assert PrismSolver()._container_fits_float16(bad_container) is False
-    assert not list(tmp_path.glob("*/bf16_safety.json")), "a record written into the extracted container"
-    assert json.loads((calibration.store_dir("out_of_range", side) / "bf16_safety.json").read_text())["bf16_fp16_safe"] is False
+    beyond = _prism(side)._component_beyond_float16(bad_container, "model")
+    assert "the weight w reaches 65536" in beyond, beyond
+    assert not list(tmp_path.glob("*/float16_range.json")), "a record written into the extracted container"
+    assert _record(calibration, "out_of_range", side)["components"]["model"]["beyond"] == beyond
 
 
 @SIDES
 def test_a_record_of_another_container_of_the_same_name_is_scanned_again(side, tmp_path, monkeypatch):
     """The record is filed by model name: /a/M (in range) and /b/M (out of range) share it. B's answer is its own
-    scan, never A's record, even when B's weights are older than that record."""
+    scan, never A's record, even when B's weights carry the very time A's record was scanned at."""
     import os
     from neurobrix.core.dtype import calibration
     monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path / "store")
-    if side == "pytorch":
-        from neurobrix.pytorch.prism.solver import PrismSolver
-    else:
-        from neurobrix.triton.prism.solver import PrismSolver
     a = _write_bf16_container(tmp_path / "a" / "M", 0x477F)
     b = _write_bf16_container(tmp_path / "b" / "M", 0x4780)
-    for shard in (tmp_path / "b").rglob("*.safetensors"):
-        os.utime(shard, (1, 1))                                            # older than any record
-    assert PrismSolver()._container_fits_float16(a) is True
-    record = calibration.store_dir("M", side) / "bf16_safety.json"
-    assert json.loads(record.read_text())["container"] == str((tmp_path / "a" / "M").resolve())
-    assert PrismSolver()._container_fits_float16(b) is False
-    assert json.loads(record.read_text())["container"] == str((tmp_path / "b" / "M").resolve())
+    for shard in tmp_path.rglob("*.safetensors"):
+        os.utime(shard, (1, 1))
+    assert _prism(side)._component_beyond_float16(a, "model") is None
+    assert _record(calibration, "M", side)["container"] == str((tmp_path / "a" / "M").resolve())
+    assert "65536" in _prism(side)._component_beyond_float16(b, "model")
+    assert _record(calibration, "M", side)["container"] == str((tmp_path / "b" / "M").resolve())

@@ -398,15 +398,15 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
 
     spec = struct_mod.DeviceSpec(
         index=0, name="Tesla V100-SXM2-16GB", memory_mb=16_000,
-        compute_capability="7.0", supports_dtypes=["float16"],
+        compute_capability="7.0", supports_dtypes=["float32", "float16"],
         architecture="volta", brand=struct_mod.DeviceBrand.NVIDIA, unified_memory=False,
     )
     profile = struct_mod.PrismProfile(
         id="v100-host9g", vendor="nvidia", devices=[spec],
         cpu=cpu_mod.CPUConfig(model="Xeon", cores=8, threads=16, ram_mb=18_000, architecture="x86_64"),
     )
-    aux_comp = SimpleNamespace(name="aux", get_dominant_dtype=lambda: "float16")
-    lm_comp = SimpleNamespace(name="lm", get_dominant_dtype=lambda: "float16")
+    aux_comp = SimpleNamespace(name="aux", profile={"config": {"creator_dtype": "float16"}})
+    lm_comp = SimpleNamespace(name="lm", profile={"config": {"creator_dtype": "float16"}})
 
     _write_weights_index(tmp_path, _topology(topo_mod), "float16")
 

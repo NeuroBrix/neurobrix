@@ -38,9 +38,9 @@ from tests.conftest import installed_container
 
 # ─────────────────────────────── the containers ───────────────────────────────
 
-def container_root(model: str) -> Path:
+def container_root(model: str, weights_read: bool = False) -> Path:
     """The container's directory in the cache the ENGINE resolves; a named skip when absent."""
-    return installed_container(model)
+    return installed_container(model, weights_read)
 
 
 # ─────────────────────────────── the profiles ───────────────────────────────
@@ -56,7 +56,7 @@ def _vendor_measured(vendor: str) -> dict:
 
 
 APPLE_M4_PRO = {        # the Mac's `default-9f169c79`, 2026-09-24; its engine base as remeasured 2026-10-29 01:47
-    "id": "scenario-apple-m4-pro-18g", "vendor": "apple", "preferred_dtype": "bfloat16",
+    "id": "scenario-apple-m4-pro-18g", "vendor": "apple",
     "cpu": {"model": "Apple M4 Pro", "cores": 12, "threads": 12, "ram_mb": 24576,
             "architecture": "arm64", "features": [],
             # what the engine's device work adds to a process that has planned, measured on the Mac by
@@ -82,7 +82,7 @@ APPLE_M4_PRO = {        # the Mac's `default-9f169c79`, 2026-09-24; its engine b
 }
 
 V100_16GB = {           # the rack's `default-ff6008b7`, one V100-SXM2-16GB, 2026-09-24
-    "id": "scenario-v100-16gb", "vendor": "dell", "preferred_dtype": "float16",
+    "id": "scenario-v100-16gb", "vendor": "dell",
     "cpu": {"model": "Intel(R) Xeon(R) Gold 6230 CPU @ 2.10GHz", "cores": 40, "threads": 80,
             "ram_mb": 257530, "architecture": "x86_64", "features": ["avx2", "avx512f"]},
     "devices": [{"index": 0, "brand": "nvidia", "model": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
@@ -95,7 +95,7 @@ V100_16GB = {           # the rack's `default-ff6008b7`, one V100-SXM2-16GB, 202
 
 
 V100_32GB = {           # the rack's `default-5ca6057c`, one V100-SXM2-32GB (cards 2 and 3), 2026-11-12
-    "id": "scenario-v100-32gb", "vendor": "dell", "preferred_dtype": "float16",
+    "id": "scenario-v100-32gb", "vendor": "dell",
     "cpu": dict(V100_16GB["cpu"]),
     "devices": [{"index": 0, "brand": "nvidia", "model": "Tesla V100-SXM2-32GB", "memory_mb": 32768,
                  "runtime_total_mb": 32501, "runtime_context_mb": {"compiled": 306, "triton": 306},   # the profile's measured runtime facts

@@ -111,8 +111,6 @@ def test_a_tree_gate_pointing_into_the_live_repo_is_refused_by_arm(tmp_path):
     (repo / "src").mkdir(parents=True)
     good = tmp_path / "wt_ok"
     (good / "src").mkdir(parents=True)
-    for ptr in _tool().FROZEN_POINTERS:
-        (good / ptr).write_text("")
 
     why = frozen_trees_refusal(f"before={repo / 'src'},after={good / 'src'}", repo)
     assert why and "before" in why and "inside the live repository" in why

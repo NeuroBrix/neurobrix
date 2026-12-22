@@ -75,9 +75,6 @@ def _write_synthetic_llm_nbx(
                 "window": 512,
             }],
         },
-        "extracted_values": {
-            "model": {"requires_fp32_compute": False},
-        },
     }
     defaults = {
         "batch_size": 1,
@@ -108,13 +105,13 @@ def _write_synthetic_llm_nbx(
             "layers.0.attn.q.weight": {
                 "shard": "shard_000.safetensors",
                 "dtype": "bfloat16",
-                "shape": [64, 64],
+                "shape": [shard0_bytes // 2],         # as many bfloat16 values as its bytes hold
                 "size_bytes": shard0_bytes,
             },
             "embed_tokens.weight": {
                 "shard": "shard_001.safetensors",
                 "dtype": "bfloat16",
-                "shape": [128, 64],
+                "shape": [shard1_bytes // 2],
                 "size_bytes": shard1_bytes,
             },
         },
@@ -168,7 +165,7 @@ def _write_synthetic_llm_nbx(
             "logits": {"shape": [1, 8, 128], "symbolic_shape": ["s0", "s1", 128], "dtype": "bfloat16"},
         },
     }
-    profile_json = {"version": "2.0", "component": {"name": "model", "backbone_type": "transformers"}, "config": {}, "hints": {"dtype": "bfloat16"}}
+    profile_json = {"version": "2.0", "component": {"name": "model", "backbone_type": "transformers"}, "config": {"creator_dtype": "bfloat16"}}
     with zipfile.ZipFile(nbx_path, "w") as zf:
         zf.writestr("manifest.json", json.dumps(manifest))
         zf.writestr("topology.json", json.dumps(topology))
@@ -551,6 +548,9 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
             spath = full_dir / "components" / comp_name / "weights" / sname
             spath.write_bytes(struct.pack("<Q", len(hdr)) + hdr)
             os.truncate(spath, per_shard[sname])
+    # 20 GB of sparse zeros: their float16 range is known, and reading them back is not this test's subject
+    for reader in ("neurobrix.nbx.safetensors_scan", "nbxtensor.io"):
+        monkeypatch.setattr(f"{reader}.fp16_range_scan", lambda shards: SimpleNamespace(fits=True))
     full_container = NBXContainer.load(str(full_dir))
     pi = extract_plan_inputs(nbx_path)
     mat_container, mat_dir = materialize_plan_inputs(pi, tmp_path / "mat")

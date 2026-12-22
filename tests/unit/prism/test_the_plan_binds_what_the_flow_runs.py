@@ -56,7 +56,7 @@ def _tokenizer(root, max_sequence_length=512):
 
 def test_the_loop_denoiser_runs_the_cfg_batch_and_the_encoder_its_tokenized_length(tmp_path):
     topo, te, tr = _container(tmp_path)
-    ic = InputConfig(batch_size=2, seq_len=None, dtype="float16", flow=FlowBindings(topo, tmp_path))
+    ic = InputConfig(batch_size=2, seq_len=None, flow=FlowBindings(topo, tmp_path))
     m_te = ActivationProfiler(te).build_symbol_map(ic)
     m_tr = ActivationProfiler(tr).build_symbol_map(ic)
     assert m_te["s1"] == 512 and m_te["s0"] == 1          # the encoder: its length, no CFG batch
@@ -67,13 +67,13 @@ def test_the_loop_denoiser_runs_the_cfg_batch_and_the_encoder_its_tokenized_leng
 
 def test_a_guidance_embedding_denoiser_runs_no_cfg_batch(tmp_path):
     topo, te, tr = _container(tmp_path, guidance_input=True)
-    ic = InputConfig(batch_size=2, seq_len=None, dtype="float16", flow=FlowBindings(topo, tmp_path))
+    ic = InputConfig(batch_size=2, seq_len=None, flow=FlowBindings(topo, tmp_path))
     assert ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
 
 
 def test_without_a_flow_the_map_is_the_name_driven_one(tmp_path):
     topo, te, tr = _container(tmp_path)
-    ic = InputConfig(batch_size=2, seq_len=None, dtype="float16")
+    ic = InputConfig(batch_size=2, seq_len=None)
     assert ActivationProfiler(te).build_symbol_map(ic)["s1"] == 31
     assert ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
 

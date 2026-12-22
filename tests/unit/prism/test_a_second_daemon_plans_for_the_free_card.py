@@ -113,7 +113,7 @@ def _served_solver(branch, monkeypatch, raw_free_mb=RAW_FREE_MB):
     model's figures given, the cascade's strategies left to choose (the cut rungs aside: no graph here to cut)."""
     profile, _spec = _profile(branch)
     solver, mod = _bare_solver(branch, monkeypatch, raw_free_mb)
-    comps = {n: SimpleNamespace(name=n, get_dominant_dtype=lambda: "float16") for n in COMPONENTS}
+    comps = {n: SimpleNamespace(name=n, profile={"config": {"creator_dtype": "float16"}}) for n in COMPONENTS}
 
     class _Container:
         cache_path = None

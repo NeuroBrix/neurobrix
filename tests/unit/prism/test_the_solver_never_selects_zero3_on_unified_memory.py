@@ -24,12 +24,12 @@ class _NoComponents:
     from pathlib import Path as _P
     cache_path = _P("/nonexistent-prism-fixture")
 
-    # The components this fixture places, DECLARED, with the dtype the cells assumed. It returned
-    # [] and the solver answered every dtype question with an invented "bfloat16"; that default
-    # is now a refusal (`_get_component_dtype`), so the fixture says what it holds.
+    # The components this fixture places, DECLARED. It returned [] and the solver answered every
+    # dtype question with an invented "bfloat16"; that default is now a refusal
+    # (`_get_component_dtype`), so the fixture says what it holds and the solver what each runs in.
     def get_neural_components(self):
         from types import SimpleNamespace
-        return [SimpleNamespace(name=n, get_dominant_dtype=lambda: "bfloat16")
+        return [SimpleNamespace(name=n)
                 for n in ['model']]
 
 
@@ -37,6 +37,7 @@ def _place(profile, device_string):
     solver = PrismSolver.__new__(PrismSolver)   # no machine probing
     from neurobrix.core.config.system import PRISM_DEFAULTS
     solver.oom_reserve_mb = PRISM_DEFAULTS["oom_reserve_mb"]
+    solver._component_dtypes = {"model": "bfloat16"}
     spec = DeviceSpec(index=0, name="dev", memory_mb=24576,
                       compute_capability="0.0", supports_dtypes=["bfloat16"],
                       architecture="apple_silicon", brand=DeviceBrand.APPLE)

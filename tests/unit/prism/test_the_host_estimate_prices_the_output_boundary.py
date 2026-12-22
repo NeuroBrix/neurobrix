@@ -33,7 +33,7 @@ def test_the_profiler_counts_its_graph_outputs_at_the_binding():
     dag = {"ops": {}, "execution_order": [], "output_tensor_ids": ["t0"],
            "tensors": {"t0": {"shape": [1, 3, 23, 23], "dtype": "float16",
                               "symbolic_shape": {"dims": [1, 3, sym, sym], "concrete": [1, 3, 23, 23]}}}}
-    assert ActivationProfiler(dag).estimate_peak_memory().output_elements == 3 * 23 * 23
+    assert ActivationProfiler(dag).estimate_peak_memory(dtype_bytes=2).output_elements == 3 * 23 * 23
 
 
 def test_the_output_term_is_part_of_the_figure():

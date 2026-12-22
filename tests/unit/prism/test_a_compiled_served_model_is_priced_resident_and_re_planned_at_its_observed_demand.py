@@ -100,7 +100,7 @@ def test_the_observed_demand_raises_the_price_whole_and_tiled():
     assert "21448 MB at its observed out-of-memory over the 16735 MB room" in why
 
 
-def test_the_solve_floors_its_own_request_at_both_sites_and_at_the_guidance_and_token_splits():
+def test_the_solve_floors_its_own_request_and_at_the_guidance_and_token_splits():
     import neurobrix.pytorch.prism.solver as S
     tree = ast.parse(inspect.getsource(S))
     funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
@@ -110,7 +110,7 @@ def test_the_solve_floors_its_own_request_at_both_sites_and_at_the_guidance_and_
         return [isinstance(parents.get(n), ast.Call) and getattr(parents[n].func, "id", "") == "priced_at_observed"
                 for n in ast.walk(funcs[fn])
                 if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_compute_memory"]
-    assert calls("_solve_at_rung") == [True, True]
+    assert calls("_solve_at_rung") == [True]
     assert calls("_split_guidance_batch") == [True] and calls("_split_token_axis") == [False]
     # the token split prices its request apart (`raw`) and floors it, but a component it cuts, after placement
     assert any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "priced_at_observed"

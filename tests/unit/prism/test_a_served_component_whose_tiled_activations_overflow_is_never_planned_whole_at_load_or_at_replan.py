@@ -112,9 +112,9 @@ def test_only_the_solve_s_own_request_is_floored_and_the_memory_cache_keeps_the_
     assert s._compute_memory("container", [], "input", "bfloat16")["denoiser"].activation_mb == 9000
 
 
-def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
-    """Where the floor is wired (solver.py): both `_compute_memory` calls of `_solve_at_rung` (its request and its fp32
-    fallback) are the argument of `priced_at_observed`; the splits' calls are not."""
+def test_the_solve_floors_its_own_request_and_the_splits_never():
+    """Where the floor is wired (solver.py): the one `_compute_memory` call of `_solve_at_rung` (its request; no component is
+    priced again at another dtype) is the argument of `priced_at_observed`; the splits' calls are not."""
     import ast
     import inspect
 
@@ -130,7 +130,7 @@ def test_the_solve_floors_its_own_request_at_both_sites_and_the_splits_never():
                 up = parents.get(node)
                 out.append(isinstance(up, ast.Call) and getattr(up.func, "id", "") == "priced_at_observed")
         return out
-    assert calls("_solve_at_rung") == [True, True]
+    assert calls("_solve_at_rung") == [True]
     assert calls("_split_guidance_batch") == [False] and calls("_split_token_axis") == [False]
 
 

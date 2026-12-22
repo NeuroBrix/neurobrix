@@ -166,7 +166,8 @@ def test_the_image_leg_denoises_as_its_denoiser_declares(monkeypatch, tmp_path, 
         torch = pytest.importorskip("torch")
         from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
         from neurobrix.pytorch.seeded_draw import seeded_gaussian
-        state = {"gen_hidden": torch.from_numpy(hidden), "device": "cpu", "dtype": torch.float32}
+        state = {"gen_hidden": torch.from_numpy(hidden), "device": "cpu"}
+        ctx.compute_dtype = {"the_denoiser": torch.float32}.__getitem__
     else:
         import neurobrix.triton.flow.image_gen as leg_module
         import neurobrix.triton.scheduler.flow_euler as FE
@@ -175,7 +176,7 @@ def test_the_image_leg_denoises_as_its_denoiser_declares(monkeypatch, tmp_path, 
         monkeypatch.setattr(leg_module, "Tensor", Host)
         monkeypatch.setattr(leg_module, "nbxtensor", SimpleNamespace(cat=_cat))
         monkeypatch.setattr(FE, "Tensor", Host)
-        state = {"gen_hidden": Host.from_numpy(hidden), "dtype": "float32"}
+        state = {"gen_hidden": Host.from_numpy(hidden)}
     timesteps = []
 
     def run(self, comp, **inputs):
@@ -246,7 +247,8 @@ def test_the_speech_head_samples_as_it_declares(monkeypatch, tmp_path, side, con
     flow._head_forward = head_forward
     pos, neg = up(np.full((1, 4), 3.0, dtype=np.float32)), up(np.full((1, 4), 1.0, dtype=np.float32))
     if side == "pytorch":
-        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, torch.float32, "cpu", gen=np.random.RandomState(5))
+        flow.ctx.compute_dtype = {"model.prediction_head": torch.float32}.__getitem__
+        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, "cpu", gen=np.random.RandomState(5))
     else:
         flow._rng = np.random.RandomState(5)
         got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, {})

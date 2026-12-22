@@ -264,23 +264,17 @@ def test_a_record_from_another_build_is_ignored_and_the_env_switch_rules(tmp_pat
     assert ex._resolve_fp16_activation_policy(torch.float16) == (False, frozenset(), frozenset())
 
 
-def test_an_engine_without_per_op_islands_takes_the_contract_only_when_none_is_needed(tmp_path, monkeypatch):
+def test_a_record_that_needs_no_island_takes_the_contract_with_none(tmp_path, monkeypatch):
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.runtime.precision_contract import resolve
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
     monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
     dag = _dag_with_over_range_down_projection()
     ex = _executor(tmp_path, "ModelX", "text_encoder", dag)
-    cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {"aten.mm::0": 1e6},
-                                stimulus={}, passes=1, reference="conservative"
-                                ).save(cal.store_path("ModelX", "text_encoder"))
-    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
-                   supports_op_pins=False)[0] is False
     cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {u: 10.0 for u in dag["ops"]},
                                 stimulus={}, passes=1, reference="conservative"
                                 ).save(cal.store_path("ModelX", "text_encoder"))
-    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
-                   supports_op_pins=False)[0] is True
+    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16)[:2] == (True, frozenset())
 
 
 def test_an_unrecognised_env_switch_value_raises(monkeypatch):

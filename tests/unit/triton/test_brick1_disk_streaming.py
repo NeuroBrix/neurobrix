@@ -818,12 +818,11 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         persistent_mode=True,
         plan=None,
         primary_device="cpu",
-        compute_dtype="float32",
+        compute_dtype=lambda component: np.float32,
     )
 
     flow = object.__new__(TritonAudioLLMEngine)
     flow.ctx = ctx
-    flow._compute_dtype = lambda: np.float32
     flow._ensure_weights_loaded = lambda comp: None
     flow._get_embed_weight = lambda comp: ref
     flow._get_last_forward_output = lambda stages: resolved["encoder.output_0"]
@@ -877,11 +876,10 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         persistent_mode=True,
         plan=None,
         primary_device="cpu",
-        compute_dtype="float32",
+        compute_dtype=lambda component: np.float32,
     )
     flow2 = object.__new__(TritonAudioLLMEngine)
     flow2.ctx = ctx2
-    flow2._compute_dtype = lambda: np.float32
     flow2._ensure_weights_loaded = lambda comp: None
     flow2._get_embed_weight = lambda comp: resident_weight
     flow2._get_last_forward_output = lambda stages: resolved2["encoder.output_0"]

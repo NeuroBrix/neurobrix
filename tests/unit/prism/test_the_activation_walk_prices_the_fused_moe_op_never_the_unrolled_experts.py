@@ -154,14 +154,14 @@ def test_a_declared_moe_is_profiled_at_one_token_as_its_fused_op(branch, mode, m
     monkeypatch.setattr(P.ActivationProfiler, "estimate_peak_memory",
                         lambda self, *a, **k: walked.append(list(self.execution_order)) or real_walk(self, *a, **k))
     graph = _traced_moe_layer()
-    comp = SimpleNamespace(graph=graph, weights_index={"tensors": {}}, name="model",
-                           get_dominant_dtype=lambda: "float16")
+    comp = SimpleNamespace(graph=graph, weights_index={"tensors": {}}, name="model")
     s = S.PrismSolver()
     s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
     # the decoder the flow decodes with: its captured step is priced too (compiled), at one token
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
-    one_token = P.InputConfig(batch_size=1, seq_len=1, dtype="float16", max_tokens=8)
-    mem = s._compute_memory(_Container(), [comp], one_token, "float16", profile=L.load_profile("v100-32g"))["model"]
+    one_token = P.InputConfig(batch_size=1, seq_len=1, max_tokens=8)
+    mem = s._compute_memory(_Container(), [comp], one_token, "float16", profile=L.load_profile("v100-32g"),
+                            component_dtypes={"model": "float16"})["model"]
     assert mem.peak_op_uid == "moe_fused::block.0", mem.peak_op_uid
     if mode == "compiled":             # its captured decode step was priced, the fused op eager in it
         assert mem.sequence_graph_bytes > 0
@@ -343,13 +343,13 @@ def _planned(branch, mode, monkeypatch):
     real_walk = P.ActivationProfiler.estimate_peak_memory
     monkeypatch.setattr(P.ActivationProfiler, "estimate_peak_memory",
                         lambda self, *a, **k: walked.append(list(self.execution_order)) or real_walk(self, *a, **k))
-    comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index={"tensors": {}}, name="model",
-                           get_dominant_dtype=lambda: "float16")
+    comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index={"tensors": {}}, name="model")
     s = S.PrismSolver()
     s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
     s._neural_components, s._target_dtype_str = [comp], "float16"
-    return s, comp, walked, P.InputConfig(batch_size=1, seq_len=1, dtype="float16", max_tokens=8), \
+    s._component_dtypes = {"model": "float16"}
+    return s, comp, walked, P.InputConfig(batch_size=1, seq_len=1, max_tokens=8), \
         L.load_profile("v100-32g")
 
 

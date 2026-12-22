@@ -7,11 +7,11 @@ clusters:
     replaced the hand-rolled `gc.collect(); device_empty_cache(dev)` pairs
     in core/flow/. The sync-BEFORE-collect ordering (err-700 protection) is
     asserted via recorded call sequences.
-  - `FlowContext.compute_dtype` - the SINGLE compiled-side compute-dtype
-    resolver: Prism-RESOLVED plan is the authority, the manifest only the
-    no-plan fallback. Pins the fix for the dead `plan.allocations` walk
-    (ExecutionPlan carries `.components`, never `.allocations`) and for the
-    three flow copies that read `manifest["dtype"]` directly.
+  - `FlowContext.compute_dtype` - the one place a flow's dtype comes from: the
+    dtype the plan gives the component it names, on `ExecutionPlan.components`.
+    The manifest's build dtype, the plan's own and another component's are
+    never an answer; its Triton half is in
+    tests/unit/triton/test_device_parse_and_flow_memory.py.
 
 Runnable two ways:
   - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/runtime/test_flow_memory_and_dtype_resolver.py -v
@@ -71,13 +71,13 @@ def test_release_flow_memory_convenience_function(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# FlowContext.compute_dtype - Prism plan is the authority
+# FlowContext.compute_dtype - the plan's dtype of the component named
 # ---------------------------------------------------------------------------
 
-def _flow_ctx(plan, manifest_dtype="float16"):
-    manifest = {} if manifest_dtype is None else {"dtype": manifest_dtype}
+def _flow_ctx(plan):
+    # the container's own build dtype is no answer: it is there to be ignored
     return FlowContext(
-        pkg=SimpleNamespace(manifest=manifest),
+        pkg=SimpleNamespace(manifest={"dtype": "bfloat16"}),
         plan=plan,
         variable_resolver=None,
         executors={},
@@ -86,48 +86,27 @@ def _flow_ctx(plan, manifest_dtype="float16"):
         connections_index={},
         loop_id="",
         nbx_path_str="",
+        mode="compiled",
     )
 
 
-def _plan(components=None, target=None):
-    return SimpleNamespace(components=components, target_dtype=target)
+def _plan(**dtypes):
+    return SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in dtypes.items()}, target_dtype="float32")
 
 
-def test_compute_dtype_plan_wins_over_manifest():
-    # bf16 manifest resolved to fp32 by Prism (e.g. non-bf16 hardware):
-    # the RESOLVED allocation dtype must win - this is the stale-authority
-    # bug the three manifest-reading flow copies carried.
-    plan = _plan({"model": SimpleNamespace(dtype="float32")}, target="float32")
-    assert _flow_ctx(plan, "bfloat16").compute_dtype() == torch.float32
+def test_compute_dtype_is_the_one_the_plan_gives_the_component_named():
+    # two components of one model compute in two dtypes: neither the first allocation's nor the plan's widest answers
+    # for the other (a decoder's context made at its vocoder's float32, or a vocoder's input rounded to float16)
+    ctx = _flow_ctx(_plan(vae="float32", lm="float16"))
+    assert ctx.compute_dtype("vae") == torch.float32
+    assert ctx.compute_dtype("lm") == torch.float16
 
 
-def test_compute_dtype_reads_the_first_allocation_carrying_a_dtype():
-    # No flow names the component it synthesises for (the per-component rung went, 2026-11-02): the model-wide
-    # answer is the first allocation carrying a dtype.
-    plan = _plan({"vae": SimpleNamespace(dtype="float32"),
-                  "lm": SimpleNamespace(dtype="float16")})
-    assert _flow_ctx(plan).compute_dtype() == torch.float32
-
-
-def test_compute_dtype_target_dtype_fallback():
-    plan = _plan(components={}, target="float16")
-    assert _flow_ctx(plan, "bfloat16").compute_dtype() == torch.float16
-
-
-def test_compute_dtype_manifest_only_without_plan():
-    assert _flow_ctx(None, "bfloat16").compute_dtype() == torch.bfloat16
-    assert _flow_ctx(None, None).compute_dtype() == torch.float16
-
-
-def test_compute_dtype_reads_components_not_allocations():
-    # Regression pin for the dead-code walk: the old tts_llm copy guarded
-    # on `hasattr(plan, 'allocations')`, an attribute ExecutionPlan never
-    # had, and silently fell back to defaults.json. A plan exposing ONLY
-    # `.components` must be honoured.
-    plan = SimpleNamespace(components={"m": SimpleNamespace(dtype="float32")},
-                           target_dtype="float32")
-    assert not hasattr(plan, "allocations")
-    assert _flow_ctx(plan, "float16").compute_dtype() == torch.float32
+@pytest.mark.parametrize("plan", [None, SimpleNamespace(target_dtype="float16"), _plan(), _plan(lm="float16"),
+                                  _plan(vae=None)], ids=["no-plan", "no-components", "empty", "another", "no-dtype"])
+def test_compute_dtype_of_a_component_the_plan_does_not_give_one_is_refused_by_name(plan):
+    with pytest.raises(RuntimeError, match="no compute dtype for component 'vae'"):
+        _flow_ctx(plan).compute_dtype("vae")
 
 
 if __name__ == "__main__":

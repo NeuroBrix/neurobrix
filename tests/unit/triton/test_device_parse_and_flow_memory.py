@@ -11,8 +11,8 @@ Covers the three consolidated triton-side bricks of P-BRICK-CONSOLIDATION
   - `memory_pool.release_flow_memory` - the flow-boundary release mirror of
     the compiled MemoryManager discipline: sync-before-free ordering is
     asserted via recorded call sequences (no CUDA needed).
-  - `dtype.resolve_compute_dtype` - the Prism-plan (not manifest) compute
-    dtype resolver, string-dtype boundary (R33).
+  - `FlowContext.compute_dtype` - the dtype the plan gives the component a
+    flow names, as the library's DType on this branch (R33).
 
 Runnable two ways:
   - pytest:  PYTHONPATH=src python3 -m pytest tests/unit/triton/test_device_parse_and_flow_memory.py -v
@@ -26,7 +26,8 @@ import pytest
 
 from nbxtensor.memory import memory_pool
 from nbxtensor.memory.device_transfer import parse_device_idx, parse_device_idxs
-from neurobrix.triton.dtype import resolve_compute_dtype
+from nbxtensor import DType
+from neurobrix.core.flow.base import FlowContext
 
 
 # ---------------------------------------------------------------------------
@@ -133,40 +134,27 @@ def test_release_flow_memory_cpu_skips_device_calls(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# resolve_compute_dtype - Prism plan is the authority, manifest the fallback
+# FlowContext.compute_dtype - the plan's dtype of the component named, as the library's DType
 # ---------------------------------------------------------------------------
 
-def _ctx(plan, manifest_dtype="float16"):
-    manifest = {} if manifest_dtype is None else {"dtype": manifest_dtype}
-    return SimpleNamespace(plan=plan, pkg=SimpleNamespace(manifest=manifest))
+def _ctx(**dtypes):
+    # the container's own build dtype is no answer: it is there to be ignored
+    return FlowContext(
+        pkg=SimpleNamespace(manifest={"dtype": "bfloat16"}),
+        plan=SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in dtypes.items()}, target_dtype="float32"),
+        variable_resolver=None, executors={}, modules={}, strategy=None, connections_index={}, loop_id="",
+        nbx_path_str="", mode="triton")
 
 
-def _plan(components=None, target=None):
-    return SimpleNamespace(components=components, target_dtype=target)
+def test_compute_dtype_is_the_library_dtype_the_plan_gives_the_component_named():
+    ctx = _ctx(vae="float32", lm="float16")
+    assert ctx.compute_dtype("vae") is DType.float32
+    assert ctx.compute_dtype("lm") is DType.float16
 
 
-def test_resolve_compute_dtype_plan_wins_over_manifest():
-    # bf16 manifest resolved to fp32 by Prism (e.g. non-bf16 hardware):
-    # the RESOLVED plan dtype must win - this is the stale-authority bug.
-    plan = _plan({"model": SimpleNamespace(dtype="float32")}, target="float32")
-    assert resolve_compute_dtype(_ctx(plan, "bfloat16")) == "float32"
-
-
-def test_resolve_compute_dtype_reads_the_first_allocation_carrying_a_dtype():
-    # No flow names the component it synthesises for (the per-component rung went, 2026-11-02).
-    plan = _plan({"vae": SimpleNamespace(dtype="float32"),
-                  "lm": SimpleNamespace(dtype="float16")})
-    assert resolve_compute_dtype(_ctx(plan)) == "float32"
-
-
-def test_resolve_compute_dtype_target_dtype_fallback():
-    plan = _plan(components={}, target="float16")
-    assert resolve_compute_dtype(_ctx(plan, "bfloat16")) == "float16"
-
-
-def test_resolve_compute_dtype_manifest_only_without_plan():
-    assert resolve_compute_dtype(_ctx(None, "bfloat16")) == "bfloat16"
-    assert resolve_compute_dtype(_ctx(None, None)) == "float16"
+def test_compute_dtype_of_a_component_the_plan_does_not_place_is_refused_by_name():
+    with pytest.raises(RuntimeError, match="no compute dtype for component 'vae'"):
+        _ctx(lm="float16").compute_dtype("vae")
 
 
 if __name__ == "__main__":

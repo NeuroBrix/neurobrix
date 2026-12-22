@@ -231,7 +231,7 @@ def tl_dot_gemms(monkeypatch):
         yield
 
 
-def installed_container(name: str) -> Path:
+def installed_container(name: str, weights_read: bool = False) -> Path:
     """The container `name` in the cache the ENGINE resolves, or a skip that names it and the path.
 
     THE ONE PLACE a test learns whether a real container is on this machine. The cache root is
@@ -244,13 +244,18 @@ def installed_container(name: str) -> Path:
     (the M4, 140 failed + 14 errors under tests/unit/{prism,runtime}) reported one red per test that
     plans it, and a real red drowned in them. Everything PAST the manifest - a missing component, a
     graph that will not load - is the container's defect and fails, so this helper is called first
-    and never wrapped in a try."""
+    and never wrapped in a try.
+
+    A container built before the contract's `creator_dtype` is served with the registry's own values, as a view that
+    leaves the installed one untouched and holds no weight values (`tests/unit/_pre_contract_prompts.with_creator_dtypes`);
+    a test that computes with the weights passes `weights_read=True` and is refused such a container."""
     from neurobrix.core import paths
+    from tests.unit._pre_contract_prompts import with_creator_dtypes
     with real_home_environment():                 # the machine's installed models: read, never written
         root = paths.cache_dir(create=False) / name
     if not (root / "manifest.json").is_file():
         pytest.skip(f"container {name} not installed at {root}")
-    return root
+    return with_creator_dtypes(root, weights_read)
 
 # The engine provides its tensor library with what the library does not own (src/neurobrix/triton/_nbxtensor_host.py): a test
 # that imports nbxtensor alone runs under the engine all the same, whatever test ran before it.

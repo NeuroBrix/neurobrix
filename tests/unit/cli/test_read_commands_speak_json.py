@@ -98,14 +98,12 @@ def test_inspect_and_coverage_speak_records(real_home):    # the installed model
 
 
 def test_hub_speaks_one_record_from_the_registry_answer(monkeypatch):
-    import urllib.request
     payload = json.dumps({"models": [{"slug": "acme/tiny", "name": "tiny", "category": "llm", "fileSize": 12,
                                       "license": "apache-2.0", "downloadCount": 3, "visibility": "PUBLIC"}],
                           "total": 1}).encode()
 
     # The registry speaks through `requests` (b58ab485); the answer is handed to
     # that seam, not to urlopen, which the command no longer calls.
-    from neurobrix.cli.commands import registry as reg
 
     class _Resp:
         status_code = 200
@@ -123,10 +121,11 @@ def test_every_schema_is_versioned_and_named():
         assert isinstance(v, int) and v >= 1 and "/" not in cmd
 
 
-@pytest.mark.skipif(not (CACHE / "TinyLlama-1.1B-Chat-v1.0" / "manifest.json").exists(), reason="TinyLlama not installed")
-def test_explain_plan_speaks_one_record(real_home, monkeypatch):        # the installed model
+def test_explain_plan_speaks_one_record(monkeypatch):
     pytest.importorskip("torch")
     from tests.unit._pre_contract_prompts import pin_pre_contract_prompt_lengths
+    from tests.conftest import installed_container
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(installed_container("TinyLlama-1.1B-Chat-v1.0").parent))
     pin_pre_contract_prompt_lengths(monkeypatch)   # an installed container built before the tokenizer contract
     from one_name import cli_name                    # the model's one name (tools/one_name.py)
     with the_workshop_configuration():

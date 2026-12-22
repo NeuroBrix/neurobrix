@@ -59,7 +59,7 @@ def _embed_stops_the_run(*args, **kwargs):
     raise _Embedded(sys._getframe(1))
 
 
-def _stub_handler(cache_path, primary_device, **methods):
+def _stub_handler(cache_path, primary_device, dtype, **methods):
     resolved = {"global.prompt": "transcribe", "global.audio_path": "clip.wav", "global.mode": "text"}
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
@@ -70,7 +70,8 @@ def _stub_handler(cache_path, primary_device, **methods):
             cache_path=str(cache_path)),
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get),
         executors={}, modules={"tokenizer": runner(eos_token_id=END)}, persistent_mode=True,
-        primary_device=primary_device)
+        primary_device=primary_device,
+        compute_dtype={c: dtype for c in ("lm", "audio", "audio_proj")}.__getitem__)
     outputs = {"audio": _Rows((1, 5, 4)), "audio_proj": _Rows((1, AUDIO_TOKENS, 4))}
     return SimpleNamespace(
         ctx=ctx,
@@ -96,8 +97,7 @@ def test_the_compiled_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypa
     monkeypatch.setattr(mel_dsp, "vlm_audio_mel",
                         lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     lm_exec = SimpleNamespace(_dag={"tensors": {"input::position_ids": {"shape": [1, "S"]}}})
-    stub = _stub_handler("unused", torch.device("cpu"),
-                         _get_compute_dtype=lambda: torch.float32,
+    stub = _stub_handler("unused", torch.device("cpu"), torch.float32,
                          _get_embed_weight=lambda name: None,
                          _embed_fn=lambda *a: _embed_stops_the_run)
     stub.ctx.executors["lm"] = lm_exec
@@ -115,8 +115,7 @@ def test_the_triton_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypatc
                         lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     monkeypatch.setattr(handler_mod, "Tensor",
                         SimpleNamespace(from_numpy=lambda arr: _Rows(arr.shape)))
-    stub = _stub_handler(tmp_path, None,
-                         _compute_dtype=lambda: "float32",
+    stub = _stub_handler(tmp_path, None, "float32",
                          _get_embed_weight=lambda name: _Rows((16, 4)),
                          _embed_ids=_embed_stops_the_run)
     _assert_tail_and_stop(lambda vlm: handler_mod.TritonVLMEngine._execute_staged_splice(stub, vlm), VLM)

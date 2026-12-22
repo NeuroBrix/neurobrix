@@ -50,7 +50,7 @@ def test_the_pytorch_speech_step_binds_the_waveform_and_leaves_the_working_direc
         def __init__(self, engine):
             self.resolved = engine.ctx.variable_resolver.resolved
 
-        def token2wav(self, codes, seed, device, dtype, span_ids):
+        def token2wav(self, codes, seed, device, span_ids):
             seen["codes"] = codes
             self.resolved["global.output_audio"] = wave
 
@@ -63,7 +63,7 @@ def test_the_pytorch_speech_step_binds_the_waveform_and_leaves_the_working_direc
                                variable_resolver=SimpleNamespace(resolved={}))
     monkeypatch.chdir(tmp_path)
 
-    flow._speak([5, 6, 7], [1], 0, "cpu", torch.float32)
+    flow._speak([5, 6, 7], [1], 0, "cpu")
 
     assert list(tmp_path.iterdir()) == []
     assert flow.ctx.variable_resolver.resolved["global.output_audio"] is wave
