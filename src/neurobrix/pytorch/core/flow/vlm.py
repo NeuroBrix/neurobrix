@@ -49,6 +49,8 @@ from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from neurobrix.core.runtime.decode_bound import decode_bound
+from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
 from .vlm_fixed_square import run_fixed_square_vision
@@ -416,16 +418,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 str(prompt), span_token_id, span_content_type)
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        # CLI overrides first (mirror of the AR flow's _CLI_OVERRIDES):
-        # the request's --max-tokens/--temperature land in the resolver as
-        # global.* variables; pkg.defaults holds only the build defaults.
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
@@ -474,6 +466,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 "ZERO FALLBACK: vlm flow assembled an empty context "
                 "(no prompt tokens and no modality embeds).")
         context_embeds = torch.cat(parts, dim=1)
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
 
         # segment layout for mrope positions: (kind, length,
         # (t, h, w, t_scale) or None). Visual spans get the 3-D grid
@@ -922,14 +918,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             0 if modal_embeds is None else int(modal_embeds.shape[0]))
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: max_tokens missing from defaults.json.")
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
@@ -1387,13 +1379,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             is_video=has_video)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
-        from neurobrix.core.runtime.decode_bound import decode_bound
-        max_tokens = decode_bound(
-            int(resolved["global.max_tokens"])
-            if resolved.get("global.max_tokens") is not None
-            else defaults.get("max_tokens"))
-        if max_tokens is None:
-            raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
+        max_tokens = decode_bound(max_tokens_of(
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
@@ -1997,7 +1986,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
         )
 
-        max_tokens = int(resolved.get("global.max_tokens") or defaults.get("max_new_tokens") or 128)
+        # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
+        # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
+        # contract deletes, and 128 was a number of the engine.
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
         from neurobrix.core.module.sampling_contract import (
             sampler_config, enforce_sampling_support, SAMPLER_IMPLEMENTS,

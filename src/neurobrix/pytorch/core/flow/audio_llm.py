@@ -108,25 +108,13 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
     def _prepare_ar_decoder(self, ar_stage: Dict[str, Any], forward_stages: List[Dict[str, Any]], defaults: Dict[str, Any]):
         """Resolve AR sampling bounds/contract, load LM weights, and build [prefix, audio, suffix] context."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
+        from neurobrix.core.runtime_values import max_tokens_of, window_bound
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
         from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS, sampler_config
         from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         lm_name = ar_stage["component"]
         logits_source = ar_stage.get("logits_source", "lm_head")
         dtype, device = get_compute_dtype(self.ctx), self.ctx.primary_device
-        # The request's own budget first (global.max_tokens from the CLI /
-        # serve request), the container default after - the mirror of the
-        # autoregressive generator's resolver cascade (R30). A 600 s
-        # recording needs ~2,000 tokens; the default 448 truncated the
-        # long-form transcript (2026-09-03 gate).
-        _mt = self.ctx.variable_resolver.resolved.get("global.max_tokens")
-        if _mt is None:
-            _mt = self.ctx.variable_resolver.resolved.get("max_tokens")
-        if _mt is None:
-            _mt = defaults.get("max_tokens")
-        max_tokens = decode_bound(_mt)
-        if max_tokens is None:
-            raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.
@@ -172,6 +160,12 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         if suffix_ids:
             parts.append(gather_rows(embed_weight, [suffix_ids], device=audio_embeds.device, dtype=dtype))
         context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else audio_embeds
+        # The bound: the request's global.max_tokens, else the container's; a null (the creator fixes no number,
+        # contract 2.7.3, amendment 15) is the window the prompt leaves - the order of every flow of both branches
+        # (core/runtime_values.max_tokens_of). A 600 s recording needs ~2,000 tokens; a fixed 448 truncated the
+        # long-form transcript (2026-09-03 gate).
+        max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
+                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
         return lm_name, logits_source, dtype, device, max_tokens, sampler, eos_token_id, embed_weight, context_embeds
 
     def _run_audio_ar_loop(self, ar_stage: Dict[str, Any], forward_stages: List[Dict[str, Any]],

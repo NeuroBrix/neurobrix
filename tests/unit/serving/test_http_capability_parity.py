@@ -10,10 +10,30 @@ from neurobrix.serving.openai_api import errors, routes
 from tests.unit.tokenizer_facts import config as contract_config
 
 
+def _diffusion(components, guidance_mode):
+    """A diffusion topology as the contract writes it: its denoiser `dit` named in flow.loop.components, its
+    guidance in components/dit/profile.json config.guidance_mode (contract 2.2, written by `_profiles`)."""
+    return {"flow": {"type": "iterative_process", "loop": {"components": ["dit"]}},
+            "components": {c: {} for c in components}, "_guidance_mode": guidance_mode}
+
+
+def _profiles(root, topology):
+    """Write each loop denoiser's profile.json with the guidance mode `_diffusion` carries; returns the topology
+    the container holds (without the test's own key)."""
+    topology = dict(topology or {})
+    mode = topology.pop("_guidance_mode", None)
+    for comp in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []:
+        d = root / "components" / comp
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "profile.json").write_text(json.dumps({"config": {"guidance_mode": mode}}), encoding="utf-8")
+    return topology
+
+
 def _fake_door(tmp_path, *, family, manifest=None, topology=None, defaults=None,
                chat_template="", added_tokens=None, out_bytes=b"FAKE"):
     root = tmp_path / f"pkg_{family}"
     root.mkdir(parents=True, exist_ok=True)
+    topology = _profiles(root, topology)
     man = dict(manifest or {"family": family, "model_name": f"demo-{family}"})
     (root / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
     (root / "topology.json").write_text(json.dumps(topology or {}), encoding="utf-8")
@@ -98,7 +118,7 @@ def test_images_generations_img2img_upscaler_and_refusals(tmp_path, monkeypatch)
     door_no, h_no, _ = _fake_door(
         tmp_path / "no",
         family="image",
-        topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_decoder": {}}},
+        topology=_diffusion(("dit", "vae_decoder"), "cfg"),
     )
     with pytest.raises(errors.ApiError) as exc:
         routes.images_generations(door_no, h_no, {"model": "demo-image", "prompt": "cat", "input_image": b64_png})
@@ -111,7 +131,7 @@ def test_images_generations_img2img_upscaler_and_refusals(tmp_path, monkeypatch)
     door_yes, h_yes, calls = _fake_door(
         tmp_path / "yes",
         family="image",
-        topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
+        topology=_diffusion(("dit", "vae_encoder", "vae_decoder"), "cfg"),
     )
     out = routes.images_generations(
         door_yes, h_yes,
@@ -136,7 +156,7 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     door_v, h_v, calls = _fake_door(
         tmp_path / "vid",
         family="video",
-        topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_encoder": {}, "vae_decoder": {}}},
+        topology=_diffusion(("dit", "vae_encoder", "vae_decoder"), "cfg"),
     )
     # t2v succeeds and forwards num_frames + fps
     resp = routes.videos_generations(
@@ -160,7 +180,7 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     door_no, h_no, _ = _fake_door(
         tmp_path / "vid_no",
         family="video",
-        topology={"flow": {"type": "iterative_process"}, "components": {"dit": {}, "vae_decoder": {}}},
+        topology=_diffusion(("dit", "vae_decoder"), "cfg"),
     )
     with pytest.raises(errors.ApiError) as exc:
         routes.videos_generations(door_no, h_no, {"model": "demo-video", "prompt": "waves", "input_video": b64_vid})
@@ -201,7 +221,7 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     eng_img = InferenceEngine.__new__(InferenceEngine)
     eng_img._family = "image"
     eng_img._pkg = SimpleNamespace(
-        topology={"flow": {"type": "iterative_process", "cfg": True}},
+        topology={"flow": {"type": "iterative_process"}},
         defaults={},
     )
     inp, _ = eng_img._request_inputs(
@@ -292,7 +312,7 @@ def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_re
     c_v = tmp_path / "vid_nocfg"
     c_v.mkdir()
     (c_v / "manifest.json").write_text(json.dumps({"family": "video", "components": {"dit": {}, "vae_decoder": {}}}))
-    (c_v / "topology.json").write_text(json.dumps({"flow": {"type": "iterative_process", "cfg": False}}))
+    (c_v / "topology.json").write_text(json.dumps(_profiles(c_v, _diffusion(("dit", "vae_decoder"), "none"))))
     (c_v / "runtime").mkdir()
     (c_v / "runtime" / "defaults.json").write_text(json.dumps({"guidance_scale": 1.0}))
     caps_v = describe_container_capabilities(c_v)
@@ -300,7 +320,7 @@ def test_audio_llm_no_stt_tasks_no_thinking_and_video_non_cfg_negative_prompt_re
 
     door_vn, h_vn, _ = _fake_door(
         tmp_path / "vn_door", family="video",
-        topology={"flow": {"type": "iterative_process", "cfg": False}, "components": {"dit": {}, "vae_decoder": {}}},
+        topology=_diffusion(("dit", "vae_decoder"), "none"),
         defaults={"guidance_scale": 1.0},
     )
     with pytest.raises(errors.ApiError) as exc_neg:
