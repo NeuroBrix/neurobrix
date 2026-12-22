@@ -13,7 +13,6 @@ output_processing:
   vocab_axis: -1
   valid_channels: [1, 3, 4]
   bit_depth: 8
-  output_range: [-1.0, 1.0]
   output_format: "mode_dependent"
 
 # Text-mode defaults (Qwen-style chat)

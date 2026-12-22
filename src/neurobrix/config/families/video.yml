@@ -8,7 +8,6 @@ output_processing:
   batch_axis: 0              # Batch at dimension 0
   valid_channels: [3]        # RGB video (no alpha typically)
   bit_depth: 8               # 8-bit output per channel
-  output_range: [-1.0, 1.0]  # Model output range
   output_format: "mp4"       # Default output file format
 
 # Model values (frame count, steps, guidance scale, frame rate) are the CONTAINER's: the build embeds them in

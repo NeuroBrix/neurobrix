@@ -98,7 +98,6 @@ def save_image(
     CLI, and the warm path shipped padded output while cold cropped).
     Callers pass the orig size they already own; None saves untouched.
     """
-    import numpy as np
     from PIL import Image
 
     from neurobrix.core.module.output_processor import OutputProcessor
@@ -111,7 +110,6 @@ def save_image(
         )
 
     output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
     batch_axis = output_cfg.get("batch_axis", 0)
     channel_axis = output_cfg.get("channel_axis", 1)
     valid_channels = output_cfg.get("valid_channels", [1, 3, 4])
@@ -126,8 +124,7 @@ def save_image(
             _ch, _cw = int(orig_hw[0]) * _scale, int(orig_hw[1]) * _scale
             if tensor.shape[-2] >= _ch and tensor.shape[-1] >= _cw:
                 tensor = tensor[..., :_ch, :_cw]
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
+    tensor = processor.process_array(tensor)
 
     # save_image only fires when we've already picked image as the output
     # modality, so a "mode_dependent" layout means CHW here.
@@ -136,10 +133,7 @@ def save_image(
         if tensor.shape[actual_channel_axis] in valid_channels:
             tensor = tensor.transpose(1, 2, 0)
 
-    if bit_depth == 16:
-        img_np = (tensor * np.float32(65535)).astype(np.uint16)
-    else:
-        img_np = (tensor * np.float32(255)).astype(np.uint8)
+    img_np = processor.to_integers(tensor, bit_depth)
 
     if img_np.shape[-1] == 1:
         img_np = img_np.squeeze(-1)
@@ -160,7 +154,6 @@ def save_video(
     pkg,
 ) -> str:
     """Save video tensor as H.264/mp4."""
-    import numpy as np
 
     from neurobrix.core.module.output_processor import OutputProcessor
 
@@ -172,7 +165,6 @@ def save_video(
         )
 
     output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
     batch_axis = output_cfg.get("batch_axis", 0)
     layout = output_cfg.get("layout", "CTHW")
     # The frame rate is the model's: the request's (`--fps`), else the container's; the family file holds none, and a
@@ -188,8 +180,7 @@ def save_video(
 
     processor = OutputProcessor.from_package(pkg)
     tensor = final_as_array(final, batch_axis)
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
+    tensor = processor.process_array(tensor)
 
     if layout == "CTHW":
         frames = tensor.transpose(1, 2, 3, 0)
@@ -198,7 +189,7 @@ def save_video(
     else:
         frames = tensor.transpose(1, 2, 3, 0)
 
-    frames_uint8 = (frames * np.float32(255)).astype(np.uint8)
+    frames_uint8 = processor.to_integers(frames, 8)
     say_frames_delivered(pkg, executor, int(frames_uint8.shape[0]))
     dump_decoded_frames(frames_uint8, output_path)
     write_video_h264(output_path, frames_uint8, fps)

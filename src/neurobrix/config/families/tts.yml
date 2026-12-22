@@ -9,7 +9,6 @@ output_processing:
   batch_axis: 0
   bit_depth: 16
   sample_rate: 24000  # Common TTS default; per-model overrides via defaults.json
-  output_range: [-1.0, 1.0]
   output_format: "wav"
 
 defaults:

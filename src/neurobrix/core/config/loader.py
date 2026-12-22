@@ -403,7 +403,6 @@ def get_output_processing(family: str) -> Dict[str, Any]:
     - batch_axis: int
     - valid_channels: List[int]
     - bit_depth: int
-    - output_range: List[float]
     """
     try:
         config = get_family_config(family)

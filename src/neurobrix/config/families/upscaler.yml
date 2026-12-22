@@ -8,7 +8,6 @@ output_processing:
   batch_axis: 0
   valid_channels: [3]
   bit_depth: 8
-  output_range: [0.0, 1.0]  # Upscalers typically output [0,1] not [-1,1]
   output_format: "png"
 
 defaults:
