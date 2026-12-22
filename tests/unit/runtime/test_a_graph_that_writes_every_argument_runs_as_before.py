@@ -327,6 +327,21 @@ def test_a_tiled_band_is_priced_at_the_convolution_s_own_stride_padding_and_dila
     assert len({band(1, 1, 1), band(2, 1, 1), band(1, 8, 1), band(1, 1, 7)}) == 4
 
 
+def test_a_video_convolution_s_declared_cost_follows_the_arguments_its_graph_writes():
+    solver = _twin("triton", "solver").PrismSolver()
+    solver._mode = "triton_sequential"
+    declared = solver._conv3d_workspace(_twin("triton", "loader").load_profile("v100-16g"), "float16")
+
+    def cost(stride=1, padding=1, dilation=1, groups=1):
+        args = [_s(None), _l(stride, 1, 1), _l(padding, 1, 1), _l(dilation, 1, 1), _s(False), _l(0, 0, 0), _s(groups)]
+        x, w = (1, 64, 17, 64, 64), (64, 64 // groups, 3, 3, 3)
+        a, b = (declared(x, w, op["attributes"], 2, 2)
+                for op in _spellings("aten::convolution", ["x", "w"], args, ["bias", *CONV]))
+        assert a == b
+        return a
+    assert len({cost(), cost(stride=2), cost(padding=4), cost(dilation=2), cost(groups=2)}) == 5
+
+
 @BRANCHES
 def test_a_cast_s_dtype_is_read_at_its_position(branch):
     read = _twin(branch, "runtime_widths")._explicit_dtype
@@ -364,6 +379,14 @@ def test_an_axis_is_followed_through_the_dimension_the_graph_writes(branch, kind
     y = {0: [_sym("s1"), 16], 1: x, 2: x}[across] if kind == "aten::unbind" else [4, _sym("s1"), 4 if kind == "aten::slice" else 16]
     assert _one_op_axis(branch, _op(kind, ["x"], ["y"], [_t("x"), *args(across)]), x, y) == CR.SLICE
     assert _one_op_axis(branch, _op(kind, ["x"], ["y"], [_t("x"), *args(along)]), x, y) != CR.SLICE
+
+
+@BRANCHES
+def test_a_flip_s_dimensions_are_read_under_their_own_name(branch):
+    """`flip` names its dimensions `dims`, where the other operations name one `dim`."""
+    x = [4, _sym("s1"), 16]
+    across, along = (_one_op_axis(branch, _op("aten::flip", ["x"], ["y"], kwargs={"dims": _l(d)}), x, x) for d in (2, 1))
+    assert across == _twin(branch, "chunked_region").SLICE != along
 
 
 @BRANCHES
