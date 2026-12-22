@@ -197,6 +197,7 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
     assert pi["family"] == "llm"
     assert pi["total_weight_bytes"] >= 512_016_384
     assert pi["dtype_breakdown"] == {"bfloat16": 512_016_384}
+    assert {name: c["dtype"] for name, c in pi["components"].items()} == {"model": "bfloat16", "lm_head": "bfloat16"}
     assert pi["download_size_bytes"] == nbx_path.stat().st_size
     const_tensor = pi["components"]["model"]["graph"]["tensors"]["const_0"]
     assert const_tensor["constant_data"] == "1"
