@@ -7,6 +7,7 @@ positions one by one (`processing_pixtral.py`). A weight a stage declares and it
 given with an image to a flow that reads one of them, are refused by name. Both branches, walked on the host up to the
 language model. No card."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -203,3 +204,19 @@ def test_a_sound_given_with_what_is_seen_is_refused_and_not_left_unread(side, se
     resolved[seen] = resolved.pop("global.pixel_values")
     with pytest.raises(RuntimeError, match="would leave the sound unread"):
         _refused(flow)
+
+
+@pytest.mark.parametrize("places", [[0, 0], [0]])
+def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkeypatch, places):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
+    import derived_census as D
+    from neurobrix.triton.flow import tts_llm
+    graphs = {tts_llm.COND_ENCODER: {"tensors": {"out": {"shape": [1, 34, 8]}}, "output_tensor_ids": ["out"]},
+              "t3": {"tensors": {"input::inputs_embeds": {"shape": [2, 9, 8]}}}}
+    monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
+    monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
+    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults: [5] * 7)
+    monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, most, _shapes: (lm, first, most))
+    topo = {"flow": {"audio": {"stages": [{"component": "t3", "execution": "autoregressive"}]}}}
+    site = D._tts_llm_sites("speaker", topo, {"speech_start_positions": places}, {}, "hello", 50)
+    assert site[:2] == ("t3", 34 + 7 + len(places))
