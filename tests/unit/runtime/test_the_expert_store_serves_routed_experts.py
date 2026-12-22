@@ -18,7 +18,6 @@ the triton store's experts one slot off and asserts the comparison sees it.
 """
 from __future__ import annotations
 
-import ctypes
 
 import numpy as np
 import pytest
@@ -91,10 +90,8 @@ def _card():
 
 def _host(arr):
     from nbxtensor import DType
-    from nbxtensor import Tensor
-    t = Tensor.empty_cpu(arr.shape, DType.float16)
-    ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
-    return t
+    import nbxtensor
+    return nbxtensor.from_numpy(np.ascontiguousarray(arr), device="cpu", dtype=DType.float16)
 
 
 def _problem(tokens, seed):
@@ -185,7 +182,7 @@ def test_the_triton_store_refuses_a_foreign_geometry():
 def test_the_compiled_store_hands_out_the_host_bytes_after_evictions():
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
-        pytest.skip("no card")
+        pytest.skip("the compiled store copies on CUDA streams from page-locked memory: needs a CUDA card")
     from neurobrix.pytorch.core.runtime.graph.expert_store import TorchExpertStore
     gen = torch.Generator().manual_seed(5)
     host = {e: tuple(torch.randn(s, generator=gen).half().pin_memory() for s in ((F, H), (F, H), (H, F)))

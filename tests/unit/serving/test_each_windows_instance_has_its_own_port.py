@@ -58,10 +58,10 @@ def test_a_named_instance_without_a_daemon_is_refused_by_name(tmp_path):
         a.connect_address()
 
 
-def test_unix_instances_are_unchanged(tmp_path):
-    u = Instance("linux", {"NBX_SOCKET_PATH": str(tmp_path / "u.sock")})
-    assert u.bind_address() == str(tmp_path / "u.sock") == u.connect_address()
-    assert u.endpoint() == {"kind": "unix", "path": str(tmp_path / "u.sock")}
-    assert u.pid_path == tmp_path / "u.pid" and u.port_path is None
-    d = Instance("linux", {})
+def test_unix_instances_are_unchanged(short_tmp_path):
+    u = Instance("linux", {"NBX_SOCKET_PATH": str(short_tmp_path / "u.sock")})
+    assert u.bind_address() == str(short_tmp_path / "u.sock") == u.connect_address()
+    assert u.endpoint() == {"kind": "unix", "path": str(short_tmp_path / "u.sock")}
+    assert u.pid_path == short_tmp_path / "u.pid" and u.port_path is None
+    d = Instance("linux", {}, daemon_dir=short_tmp_path)
     assert d.socket_path.name == "daemon.sock" and d.pid_path.name == "daemon.pid"

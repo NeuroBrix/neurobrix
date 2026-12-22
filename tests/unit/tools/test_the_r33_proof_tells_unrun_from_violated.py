@@ -96,7 +96,7 @@ def test_the_control_and_the_observation_are_not_counted_as_owned_steps():
     assert code == 0 and "TORCH-FREE" in text
 
 
-@pytest.mark.parametrize("label", ["COLD compile a kernel to MSL (our driver)",
+@pytest.mark.parametrize("label", ["import the launcher contract + Metal driver",
                                    "the FULL launcher contract checker, cold"])
 def test_the_metal_cases_in_the_real_table_declare_the_platform_they_need(label):
     # Without this the tool is green here for the wrong reason.

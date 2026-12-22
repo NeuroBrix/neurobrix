@@ -14,9 +14,9 @@ The final 24 kHz waveform is the concatenation of the per-step chunks.
 
 Zero torch: the heavy compute (LM forward, diffusion head, acoustic/semantic
 tokenizers, connectors) runs through the component graphs as Tensor; the
-diffusion sampler is the zero-torch `TritonDPMSolverPPScheduler` + the
-`TritonCFGEngine` guidance formula; init noise comes from a seeded numpy RNG
-uploaded as an Tensor. numpy is used only for CPU coordination glue
+diffusion sampler is the zero-torch scheduler the container declares + the
+`TritonCFGEngine` guidance formula; init noise is the run stream's next draw.
+numpy is used only for CPU coordination glue
 (prompt assembly, embedding-table lookups, scalar latent scaling) exactly as the
 sibling triton/flow/tts_llm.py does - numpy is not torch and never touches the
 GPU compute path.
@@ -35,6 +35,7 @@ import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
+from neurobrix.triton import run_stream
 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 
@@ -140,8 +141,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         _cfg_override = _ov.get("global.guidance_scale")
         cfg_scale = (float(_cfg_override) if _cfg_override is not None
                      else float(_require_default(defaults, "guidance_scale")))
-        _seed = _ov.get("global.seed")
-        self._rng = np.random.RandomState(int(_seed) if _seed is not None else 0)
         vae_dim, scaling, bias = speech_latent_facts(
             self.ctx.pkg.cache_path, self.ACOUSTIC_TOK, self.ctx.pkg.manifest.get("model_name") or "")
 
@@ -303,7 +302,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
     def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim) -> Tensor:
         # the class and configuration the container declares (`shared_steps.declared_scheduler_config`)
-        sched = TritonSchedulerFactory.create(declared_scheduler_config(
+        sched = TritonSchedulerFactory.create(*declared_scheduler_config(
             self.ctx.pkg.cache_path, self.ctx.pkg.manifest.get("model_name") or ""))
         sched.set_timesteps(ddpm_steps)
 
@@ -312,25 +311,24 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                                       neg_cond_np.to(DType.float32).contiguous()], 0)  # [2,H]
         else:
             cond_nbx = Tensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
-        speech = Tensor.from_numpy(self._rng.standard_normal((2, vae_dim)).astype(np.float32))               # [2,vae]
+        # The creator draws both rows of a token's noise from its one generator, token after token.
+        speech = run_stream.normal((2, vae_dim), getattr(DType, sched.noise_dtype), cond_nbx.device).to(
+            getattr(DType, sched.latents_dtype))                             # [2,vae]
 
-        from neurobrix.core.runtime.resolution.denoiser_step import (
-            declared_timestep_dtype, model_timestep, signed_prediction, timestep_in)
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
         conv = self._step_convention()
-        t_dtype = declared_timestep_dtype(self.ctx.pkg.cache_path, self.HEAD)
-        for i, t in enumerate(sched.timesteps):
+        for t in sched.timesteps:
             half = speech[:1]                                                # [1,vae]
             combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
-            t_val = model_timestep(timestep_in(t_dtype, float(sched._ts_np[i])), conv)
-            t_batch = Tensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
-            eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
+            value, t_dtype = model_timestep(t, conv)
+            t_batch = Tensor.from_numpy(np.array([value, value], dtype=t_dtype))     # [2]
+            eps = self._head_forward(combined.to(DType.float32), t_batch, cond_nbx)  # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
             half_eps = signed_prediction(
                 TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
-            out = sched.step(eps_full, t, speech)
-            speech = out["prev_sample"] if isinstance(out, dict) else out
+            speech = sched.step(eps_full, speech)
         return speech[:1]                                                    # [1,vae]
 
     # ─── component invocations (executor.run, Tensor in/out) ────────────────

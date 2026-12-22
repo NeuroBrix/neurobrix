@@ -423,7 +423,7 @@ def test_a_weight_the_graph_returns_itself_or_through_its_transpose_stays_dense(
 def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_retries(tmp_path, monkeypatch):
     """Without fcntl the file lock goes through msvcrt.locking on byte 0 (a shared request held exclusive): a busy
     non-blocking request raises BlockingIOError (the drop's busy path), a blocking one waits past LK_LOCK's own retries
-    (EDEADLOCK), and the release unlocks that byte."""
+    (EDEADLK), and the release unlocks that byte."""
     import errno
     import neurobrix.core.state.quant_cache_layout as qcl
 
@@ -436,7 +436,7 @@ def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_re
             raise OSError(errno.EACCES, "locked")
         if mode == 1 and busy["left"]:
             busy["left"] -= 1
-            raise OSError(errno.EDEADLOCK, "retries ran out")
+            raise OSError(errno.EDEADLK, "retries ran out")
 
     monkeypatch.setattr(qcl, "_fcntl", None)
     monkeypatch.setattr(qcl, "_msvcrt", SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=_locking),

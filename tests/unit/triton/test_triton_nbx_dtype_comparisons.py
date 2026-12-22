@@ -43,11 +43,14 @@ def test_rnnt_to_numpy_f32_decodes_bf16_nbxtensor():
     np.testing.assert_allclose(out, np.array([1.0], dtype=np.float32))
 
 
-def test_graph_executor_fp32_constant_binding_uses_nbx_dtype():
+def test_graph_executor_fp32_constant_binding_uses_nbx_dtype(monkeypatch):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
 
     w = Tensor.from_numpy(np.ones((2, 2), dtype=np.float16), device="cpu")
-    w._device = "cuda"
+    w._device = "cuda"                  # a card's constant; its cast is a stand-in: no kernel reads a host address
+    asked = []
+    monkeypatch.setattr(Tensor, "to", lambda self, dt: (asked.append((self, dt)), Tensor.from_numpy(
+        np.ones((2, 2), dtype=np.float32), device="cpu"))[1])
     ex = GraphExecutor.__new__(GraphExecutor)
     ex.mode = "triton"
     ex._fp32_constants_bound = False
@@ -55,9 +58,12 @@ def test_graph_executor_fp32_constant_binding_uses_nbx_dtype():
     ex._weights = {"const.fp16": w}
     ex._dag = {"ops": []}
 
-    ex._bind_fp32_constants(names={"const.fp16"})
+    from neurobrix.triton import dtype as triton_dtype
+    monkeypatch.setattr(triton_dtype, "fp32_constant_names", lambda *a, **k: {"const.fp16"})
+    ex._bind_fp32_constants()                   # the first bind derives the names, and keeps them for a reload
     assert ex._fp32_bound_names == frozenset({"const.fp16"})
     assert ex._weights["const.fp16"].nbx_dtype == DType.float32
+    assert len(asked) == 1 and asked[0][0] is w and asked[0][1] == DType.float32
 
 
 def test_complex_ops_as_fp32_skips_float32_and_casts_float16(monkeypatch):

@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from tests.unit.tokenizer_facts import runner
+from tests.unit.vlm_container import front_end
 
 NARROW, WIDE = "float16", "float32"
 SIDES = pytest.mark.parametrize("side", ["pytorch", "triton"])
@@ -68,8 +69,10 @@ class Side:
         shape}}), each branch reading them where it does (the executor's graph, the container's file)."""
         from neurobrix.core.flow.base import FlowContext
         executors = {}
+        if not (tmp_path / "modules" / "processor" / "preprocessor_config.json").exists():
+            front_end(tmp_path)
         for component, inputs in graphs.items():
-            graph = {"tensors": {f"input::{n}": {"input_name": n, "shape": s, "consumer_op_uids": []}
+            graph = {"tensors": {f"input::{n}": {"input_name": n, "shape": s, "consumer_op_uids": [], "is_input": True}
                                  for n, s in inputs.items()}}
             path = tmp_path / "components" / component / "graph.json"
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,11 +91,11 @@ class Side:
 
 def walk(side, flow, run, shapes, until, unscoped=()):
     """Run `run()` up to the component `until` and return {component: {input: dtype name}} of the floating tensors
-    each component was handed. `shapes` gives each component's output; `unscoped` names the inputs a flow leaves under
+    each component was handed. `shapes` gives each component's output (a shape, or its values); `unscoped` names the inputs a flow leaves under
     their bare name for the component `until` (a language model's context)."""
     ctx, fed = flow.ctx, {}
     resolved = ctx.variable_resolver.resolved
-    outputs = {c: side.tensor(np.zeros(s, np.float32), ctx.plan.components[c].dtype) for c, s in shapes.items()}
+    outputs = {c: side.tensor(np.zeros(s, np.float32) if isinstance(s, tuple) else s, ctx.plan.components[c].dtype) for c, s in shapes.items()}
 
     def execute(component, *_a):
         prefix = component + "."
@@ -139,5 +142,6 @@ def host_tensors(monkeypatch):
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(host))
     monkeypatch.setattr(nbxtensor, "cat", cat)
     monkeypatch.setattr(nbxtensor, "add", add)
+    monkeypatch.setattr(nbxtensor, "index_select", lambda t, dim, index: host(np.take(t.numpy(), index.numpy(), dim)))
     monkeypatch.setattr(nbxtensor, "zeros", zeros)
     monkeypatch.setattr(nbxtensor.nn.functional, "embedding", lambda ids, table: host(table.numpy()[ids.numpy()]))

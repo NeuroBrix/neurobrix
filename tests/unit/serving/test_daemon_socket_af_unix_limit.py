@@ -32,8 +32,8 @@ def _long_home(tmp_path: Path, tag: str) -> Path:
     return home
 
 
-def test_short_home_keeps_default_socket_path_unchanged(tmp_path):
-    short_dir = tmp_path / "nbx"
+def test_short_home_keeps_default_socket_path_unchanged(short_tmp_path):
+    short_dir = short_tmp_path / "nbx"
     short_dir.mkdir()
     for plat in ("linux", "darwin"):
         inst = Instance(plat, {}, daemon_dir=short_dir)
@@ -43,9 +43,9 @@ def test_short_home_keeps_default_socket_path_unchanged(tmp_path):
         assert inst.ready_path == short_dir / "daemon.ready"
 
 
-def test_long_home_linux_uses_xdg_runtime_dir_with_0700_dir(tmp_path):
-    long_dir = _long_home(tmp_path, "lin_xdg")
-    xdg = tmp_path / "xdg"
+def test_long_home_linux_uses_xdg_runtime_dir_with_0700_dir(short_tmp_path):
+    long_dir = _long_home(short_tmp_path, "lin_xdg")
+    xdg = short_tmp_path / "xdg"
     xdg.mkdir(mode=0o700)
 
     inst = Instance("linux", {"XDG_RUNTIME_DIR": str(xdg)}, daemon_dir=long_dir)
@@ -80,9 +80,9 @@ def test_long_home_linux_falls_back_to_tmp_when_xdg_absent_or_too_long(tmp_path)
     assert len(str(inst_long_xdg.socket_path).encode("utf-8")) < 108
 
 
-def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp_path):
-    long_dir = _long_home(tmp_path, "mac")
-    darwin_tmp = tmp_path / "ut"
+def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(short_tmp_path):
+    long_dir = _long_home(short_tmp_path, "mac")
+    darwin_tmp = short_tmp_path / "ut"
     darwin_tmp.mkdir(mode=0o700)
 
     # 1. CS_DARWIN_USER_TEMP_DIR (short)
@@ -94,7 +94,7 @@ def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp
     assert stat.S_IMODE(os.lstat(inst_darwin.socket_path.parent).st_mode) == 0o700
 
     # 2. TMPDIR (short) when CS_DARWIN_USER_TEMP_DIR is unavailable
-    short_tmpdir = tmp_path / "td"
+    short_tmpdir = short_tmp_path / "td"
     short_tmpdir.mkdir(mode=0o700)
     inst_tmpdir = Instance("darwin", {"TMPDIR": str(short_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
     assert inst_tmpdir.socket_path is not None
@@ -102,7 +102,7 @@ def test_long_home_darwin_uses_user_temp_dir_or_tmpdir_and_falls_back_to_tmp(tmp
     assert inst_tmpdir.socket_path.parent.parent == short_tmpdir
 
     # 3. Fallback to /tmp when TMPDIR is itself too long
-    long_tmpdir = tmp_path / ("t" * 150)
+    long_tmpdir = short_tmp_path / ("t" * 150)
     long_tmpdir.mkdir()
     inst_fallback = Instance("darwin", {"TMPDIR": str(long_tmpdir)}, daemon_dir=long_dir, darwin_user_temp_dir="")
     assert inst_fallback.socket_path is not None

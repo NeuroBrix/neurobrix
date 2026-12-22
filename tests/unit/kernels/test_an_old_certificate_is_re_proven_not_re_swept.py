@@ -33,14 +33,12 @@ def root(tmp_path, monkeypatch):
 
 
 def _matmul_key():
-    from nbxtensor import Tensor
-    import nbxtensor
     from nbxtensor import tuning
     matmul_kernel = tuning.autotuner("matmul")
     rng = np.random.default_rng(7)
     a = (rng.standard_normal((96, 64)) * 0.1).astype(np.float16)
     b = (rng.standard_normal((64, 80)) * 0.1).astype(np.float16)
-    key = _recorded_key(matmul_kernel, lambda: nbxtensor.matmul(Tensor.from_numpy(a), Tensor.from_numpy(b)))
+    key = _recorded_key(matmul_kernel, a, b)
     matmul_kernel.cache.pop(key, None)
     return matmul_kernel, key
 

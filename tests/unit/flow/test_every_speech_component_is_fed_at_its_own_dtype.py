@@ -19,6 +19,8 @@ import numpy as np
 import pytest
 
 from tests.unit.flow._component_dtypes import NARROW, SIDES, WIDE, Side, only_wide, plans_apart, walk
+from tests.unit.run_draws import Stream, unarmed  # noqa: F401
+from tests.unit.scheduler.scheduler_configs import config
 from tests.unit.tokenizer_facts import runner
 
 F32 = np.float32
@@ -52,7 +54,7 @@ def _leg(side, tmp_path, monkeypatch, plan, embedding):
         import neurobrix.triton.flow.speech as module
         from neurobrix.triton.flow.speech import SpeechLeg
         monkeypatch.setattr(module, "needs_move", lambda tensor, device: False)          # one host, nothing to move
-    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, {"flow": {"speech": SPEECH}}, {}, {}, {"seed": 0}))
+    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, {"flow": {"speech": SPEECH}}, {}, {"global.seed": 0}, {}))
     engine._get_embed_weight = lambda name: side.tensor(np.full((16, WIDTH), embedding, F32))
     leg = SpeechLeg(engine)
     ids = [IM_START, ASSISTANT, 11, 12, 13]
@@ -96,15 +98,6 @@ def test_the_talker_s_context_is_summed_in_the_talker_s_dtype(side, tmp_path, mo
 
 DIFFUSED, START, END, EOS = 3, 1, 2, 4                       # token ids, and the rows of an identity embedding
 LATENT, EMBED = 4, 8
-
-
-class _Scheduler:
-    def set_timesteps(self, steps, device=None):
-        import torch
-        self.timesteps = torch.tensor([900.0])
-
-    def step(self, prediction, t, sample):
-        return {"prev_sample": sample - prediction}
 
 
 class _Session:
@@ -171,11 +164,10 @@ DIFFUSION_PARTS = [f"model.{p}" for p in ("language_model", "prediction_head", "
 
 
 @pytest.mark.parametrize("plan", plans_apart(DIFFUSION_PARTS), ids=["plan-0", "plan-1", "plan-2"])
-def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan, tmp_path, monkeypatch):
+def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan, tmp_path, monkeypatch, unarmed):  # noqa: F811
     side = Side("pytorch", monkeypatch)
     import neurobrix.pytorch.core.flow.autoregressive as autoregressive
     import neurobrix.pytorch.core.flow.next_token_diffusion as module
-    from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 
     for path, content in (
             ("components/model.acoustic_tokenizer/profile.json", {"config": {
@@ -183,10 +175,10 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
             ("components/model.prediction_head/profile.json", {"config": {
                 "timestep_scale": 1.0, "timestep_convention": "identity", "output_sign": 1,
                 "cfg_formula": "uncond_plus_scale_diff", "timestep_dtype": "bfloat16"}}),
-            ("modules/scheduler/scheduler_config.json", {"_class_name": "S"})):
+            ("modules/scheduler/scheduler_config.json", config("FlowMatchEulerDiscreteScheduler"))):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(json.dumps(content))
-    monkeypatch.setattr(SchedulerFactory, "create", staticmethod(lambda config: _Scheduler()))
+    Stream("pytorch").arm(0)
     monkeypatch.setattr(module, "speech_diffusion_ids", lambda *a: (START, END, DIFFUSED))
     monkeypatch.setattr(module, "speech_diffusion_prompt_ids", lambda *a: [5, 6, START])
 
@@ -232,7 +224,6 @@ def test_an_audio_model_s_features_are_made_at_its_first_stage_s_dtype(wide, tmp
     from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input
     clip = tmp_path / "clip.wav"
     clip.touch()
-    (tmp_path / "modules" / "processor").mkdir(parents=True)
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda path: {"type": "conformer_mel"})
     monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: (np.zeros((1, 6, 4), F32), 6))
     resolved = {"global.audio_path": str(clip)}

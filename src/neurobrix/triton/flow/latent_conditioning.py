@@ -69,15 +69,7 @@ def condition_latents_from_vae_encoder(
     vae_spec: Mapping[str, Any],
 ) -> Tensor:
     """Normalize `clean_latents` from `vae_spec`, advance `driver` via `set_begin_index`, and return `add_noise`."""
-    timesteps = getattr(driver, "timesteps", None)
-    if timesteps is None or len(timesteps) == 0:
-        raise RuntimeError("ZERO FALLBACK: scheduler has no timesteps set before latent conditioning")
-    if not hasattr(driver, "set_begin_index") or not hasattr(driver, "add_noise"):
-        raise RuntimeError(
-            f"ZERO FALLBACK: scheduler {type(driver).__name__} does not implement "
-            f"set_begin_index/add_noise for img2img/v2v latent conditioning"
-        )
-    start_idx, _ = strength_start_step(len(timesteps), strength)
+    start_idx, _ = strength_start_step(len(driver.timesteps), strength)
     aligned = _align_latent_layout(
         clean_latents, noise, vae_spec.get("latent_channels"), vae_spec.get("output_layout"),
     )
@@ -88,4 +80,4 @@ def condition_latents_from_vae_encoder(
         latents = latents.to(noise.dtype)
     latents = _apply_vae_norm(latents, vae_spec)
     driver.set_begin_index(start_idx)
-    return driver.add_noise(latents, noise, driver.timesteps[0])
+    return driver.add_noise(latents, noise)

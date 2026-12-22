@@ -55,7 +55,8 @@ def test_every_card_of_a_mixed_machine_gets_its_own_model_s_chunk(hw):
 
 def test_a_profile_written_before_without_the_other_model_s_chunk_is_completed(hw):
     root, probed = hw
-    measured = {"vmm_chunk_bytes": 32 << 20, "vmm_chunk_under": card_key(), "matmul_tflops": {"float16": 100.0}}
+    measured = {"vmm_chunk_bytes": 32 << 20, "vmm_chunk_under": card_key(), "matmul_tflops": {"triton": {"float16": 100.0}},
+                **{k: {"triton": 10.0} for k in ("memory_gbps", "h2d_gbps", "d2h_gbps")}}     # this engine's speeds: none owed
     _write(root / "default-mix.yml", [dict(SMALL, index=0, measured=measured), dict(LARGE, index=1)])
     A.ensure_measured_facts("default-mix")
     devices = yaml.safe_load((root / "default-mix.yml").read_text())["devices"]

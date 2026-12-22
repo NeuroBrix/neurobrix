@@ -29,6 +29,7 @@ from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_masked_logits
 
 # The rule and its history live in core.runtime_values.
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
@@ -132,12 +133,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
         # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
-        from neurobrix.triton.core.runtime.executor import RuntimeExecutor
-        seed = RuntimeExecutor.run_seed(self.ctx.variable_resolver.resolved, defaults)
-        if seed is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
-                               "re-import a current build or pass --seed.")
-        seed = int(seed)
+        seed = seed_of(self.ctx.variable_resolver.resolved)
         ve_stage, lm_stage = tts_llm_stages(stages)
 
         if lm_stage is None:

@@ -26,9 +26,31 @@ def _oracle(x, gates, ups, downs, ids, wts):
     return out
 
 
+@pytest.fixture
+def launched():
+    """The names of the tuned kernels launched during the test, as the library's launch observer reports them."""
+    from nbxtensor.tuning import autotune_cache, launch_observer
+    door, names = launch_observer(), []
+    before = door.launch_observer()
+
+    class _Names:
+        active = staticmethod(lambda: False)      # every launch runs
+
+        @staticmethod
+        def record(tuned, key):
+            names.append(autotune_cache().qual_of(tuned))
+
+        @staticmethod
+        def shadow_run(*args, **kwargs):
+            raise AssertionError("a dry run was never asked")
+    door.set_launch_observer(_Names)
+    yield names
+    door.set_launch_observer(before)
+
+
 @pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
-def test_the_half_band_is_the_routed_swiglu_sum(dtype, monkeypatch):
+def test_the_half_band_is_the_routed_swiglu_sum(dtype, launched):
     from nbxtensor import Tensor
     from nbxtensor import DType
     from neurobrix.triton import moe
@@ -46,19 +68,11 @@ def test_the_half_band_is_the_routed_swiglu_sum(dtype, monkeypatch):
         return Tensor.from_numpy(a).to(dt).to("cuda:0")
     half = lambda a: dev(a, nbx)                                        # noqa: E731
     rounded = lambda ws: [half(w).to(DType.float32).numpy() for w in ws]  # noqa: E731
-    used = []
-    import nbxtensor.ops.moe_wrappers as band
-    real = band.moe_decode_vec_half_pass
-
-    def spy(*a, **k):
-        used.append(True)
-        return real(*a, **k)
-    monkeypatch.setattr(band, "moe_decode_vec_half_pass", spy)
     out = moe.execute_moe_fused(
         None, half(x), [half(g) for g in gates], [half(u) for u in ups], [half(d) for d in downs],
         top_k=top_k, num_experts=E, cache_key=f"half_band_{dtype}",
         topk_indices=dev(ids, DType.int64), topk_weights=dev(wts, DType.float32))
-    assert used, "the decode token did not take the half SIMT band"
+    assert "moe_decode_vec.gateup_vec_half" in launched, f"the decode token did not take the half SIMT band: {launched}"
     ref = _oracle(half(x).to(DType.float32).numpy()[0], rounded(gates), rounded(ups), rounded(downs),
                   ids[0], half(wts).to(DType.float32).numpy()[0])
     got = out.to(DType.float32).numpy().reshape(-1).astype(np.float64)

@@ -23,8 +23,10 @@ import pytest
 
 from neurobrix import branch_door
 from tests.unit.child_env import child_env
+from tests.unit.scheduler.scheduler_configs import config
 
 SRC = Path(__file__).resolve().parents[3] / "src"
+FLOW = config("FlowMatchEulerDiscreteScheduler")
 
 
 @pytest.mark.parametrize("mode", ["compiled", "sequential"])
@@ -55,7 +57,7 @@ ex.mode = inspect.signature(RuntimeExecutor.__init__).parameters["mode"].default
 ex.modules = {}
 ex.pkg = SimpleNamespace(manifest={"model_name": "a-model-no-registry-names"}, modules={"scheduler": {
     "type": "scheduler",
-    "config": {"_class_name": "FlowMatchEulerDiscreteScheduler", "num_train_timesteps": 1000, "shift": 3.0}}})
+    "config": json.loads(sys.argv[1])}})
 ex._setup_modules()
 print(json.dumps({"scheduler": type(ex.modules["scheduler"]).__module__,
                   "torch": sorted(m for m in sys.modules if m == "torch" or m.startswith("torch.")),
@@ -64,7 +66,7 @@ print(json.dumps({"scheduler": type(ex.modules["scheduler"]).__module__,
 
 
 def test_the_triton_executor_builds_its_scheduler_with_no_torch():
-    out = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=300,
+    out = subprocess.run([sys.executable, "-c", PROBE, json.dumps(FLOW)], capture_output=True, text=True, timeout=300,
                          env=child_env({"PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")])),
                               "PATH": "/usr/bin:/bin", "CUDA_VISIBLE_DEVICES": ""}))
     assert out.returncode == 0, f"the probe process failed:\n{out.stderr[-1500:]}"

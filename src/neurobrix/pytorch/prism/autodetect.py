@@ -422,12 +422,13 @@ _BASE_PROBES = {
         "import torch\n"
         "import torch.nn.functional as F\n"
         "import neurobrix.core.runtime.graph_executor\n"
-        "if torch.cuda.is_available():\n"
-        "    a = torch.ones(64, 64, device='cuda', dtype=torch.float16)\n"
+        "d = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else None\n"
+        "if d:\n"
+        "    a = torch.ones(64, 64, device=d, dtype=torch.float16)\n"
         "    (a @ a).sum().item()\n"
-        "    x = torch.ones(1, 4, 8, 8, device='cuda', dtype=torch.float16)\n"
-        "    F.conv2d(x, torch.ones(4, 4, 3, 3, device='cuda', dtype=torch.float16), padding=1).sum().item()\n"
-        "    q = torch.ones(1, 2, 16, 32, device='cuda', dtype=torch.float16)\n"
+        "    x = torch.ones(1, 4, 8, 8, device=d, dtype=torch.float16)\n"
+        "    F.conv2d(x, torch.ones(4, 4, 3, 3, device=d, dtype=torch.float16), padding=1).sum().item()\n"
+        "    q = torch.ones(1, 2, 16, 32, device=d, dtype=torch.float16)\n"
         "    F.scaled_dot_product_attention(q, q, q).sum().item()\n"),
 }
 _PEAK_MB = "print(_mb('peak'))\n"

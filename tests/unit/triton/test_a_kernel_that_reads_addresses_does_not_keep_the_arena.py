@@ -30,6 +30,7 @@ import triton.language as tl  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
 from nbxtensor import DType
 from nbxtensor import Tensor
+import nbxtensor
 from nbxtensor.backend.launcher import launch  # noqa: E402
 
 ARENA_MB = 512
@@ -68,7 +69,7 @@ def _read_through(tab_ptr, out_ptr, BLOCK: tl.constexpr):
 
 def _arena(chunk):
     n = (ARENA_MB << 20) // 4
-    t = Tensor.empty((n,), device="cuda", dtype=DType.float32)
+    t = nbxtensor.empty((n,), dtype=DType.float32)
     v = np.ctypeslib.as_array((ctypes.c_float * n).from_address(t.data_ptr()))
     for i in range(0, n, chunk.size):                  # incompressible: zeros would hide in the compressor
         v[i:i + chunk.size] = chunk[:min(chunk.size, n - i)]
@@ -96,6 +97,7 @@ def _settle():
 def test_the_arena_leaves_the_footprint_after_a_kernel_read_through_its_address():
     drv = _metal_or_skip()
     chunk = np.random.default_rng(0).standard_normal(1 << 22, dtype=np.float32)
+    pinned_before = dict(drv._PIN_COUNTS)            # tables an earlier test's models still hold
 
     warm = Tensor.from_numpy(chunk.copy())           # compile the kernel and pay a first launch's own residue
     _read_one_view_through_its_address(drv, warm, float(chunk[1024]))
@@ -110,7 +112,7 @@ def test_the_arena_leaves_the_footprint_after_a_kernel_read_through_its_address(
     del t
     _settle()
     kept = _footprint_mb() - before
-    assert not drv._PIN_COUNTS
+    assert drv._PIN_COUNTS == pinned_before
     assert kept < KEPT_MB, (
         f"{kept} MB of a {ARENA_MB} MB arena are still in the footprint after it was freed: the launch that read "
         f"through its address left the exposed buffer retained")

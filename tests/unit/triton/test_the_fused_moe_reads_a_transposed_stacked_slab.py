@@ -17,7 +17,6 @@ O(1) against the oracle; the bound is the fp16 rounding of a three-GEMM chain.
 """
 from __future__ import annotations
 
-import ctypes
 
 import numpy as np
 import pytest
@@ -25,6 +24,7 @@ import pytest
 pytest.importorskip("triton")
 
 from nbxtensor import DType  # noqa: E402
+import nbxtensor
 from nbxtensor import Tensor
 
 E, K_, H, F, T = 8, 2, 64, 32, 5
@@ -49,9 +49,7 @@ def _oracle(h, probs, w_in, w_out, g_off, renorm):
 
 
 def _host(arr):
-    t = Tensor.empty_cpu(arr.shape, DType.float16)
-    ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
-    return t
+    return nbxtensor.from_numpy(np.ascontiguousarray(arr), device="cpu", dtype=DType.float16)
 
 
 @pytest.mark.parametrize("where", ["resident", "host"])
