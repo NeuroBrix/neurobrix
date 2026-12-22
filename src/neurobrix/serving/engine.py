@@ -109,6 +109,7 @@ class InferenceEngine:
                  speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
+        self._one_name: Optional[str] = None     # the served name, bound to the artefact this engine loads (one_name)
         self.hardware_id = hardware_id
         self.mode = mode
         self.max_context = validate_max_context(max_context)
@@ -374,6 +375,7 @@ class InferenceEngine:
         self._maybe_prewarm()
 
         t_load = time.time() - t_start
+        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
         self._is_loaded = True
         from neurobrix.core.workspace import weight_reader_said
         launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
@@ -1094,7 +1096,15 @@ class InferenceEngine:
         return status
 
     def one_name(self) -> str:
-        """The model's one name (its recorded hub name; nbx/names.py), the served cache entry's otherwise."""
+        """The model's one name (its recorded hub name; nbx/names.py), the served cache entry's otherwise. Read once
+        and bound to the engine (again when `load` loads the artefact): a later edit of the name on disk does not
+        rename a loaded model, so what the daemon advertises and what it admits stay the artefact it serves."""
+        if self._one_name is None:
+            self._one_name = self._name_on_disk()
+        return self._one_name
+
+    def _name_on_disk(self) -> str:
+        """The name the served cache entry has now."""
         from neurobrix.core.paths import cache_dir
         from neurobrix.nbx.names import name_of
         return name_of(cache_dir(), self.model_name)
