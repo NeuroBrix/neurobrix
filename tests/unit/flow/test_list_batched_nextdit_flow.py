@@ -494,23 +494,26 @@ def test_vae_handler_applies_scaling_and_shift_factor():
 # 8. TextProcessor chat_template for diffusion
 # ---------------------------------------------------------------------------
 
+def _z_image_facts(**kwargs):
+    """Z-Image-Turbo's tokenizer facts as the registry writes them: its Qwen3 encoder reads a chat-formatted prompt."""
+    from neurobrix.core.module.tokenizer.contract import tokenizer_facts
+    from tests.unit.tokenizer_facts import diffusion_config
+    return tokenizer_facts(diffusion_config(max_sequence_length=4, use_chat_template=True, **kwargs), "Z modules/tokenizer")
+
+
+def _encode_with_mask(text, max_length=None, padding=True, add_special_tokens=True):
+    return {"input_ids": [1, 2, 3, 0][:max_length], "attention_mask": [1, 1, 1, 0][:max_length]}
+
+
 def test_text_processor_diffusion_applies_chat_template_when_declared():
     tok = MagicMock()
+    tok.facts = _z_image_facts(chat_template_kwargs={"enable_thinking": True})
     tok.has_chat_template.return_value = True
     tok.apply_chat_template.return_value = "<|im_start|>user\na cat<|im_end|>\n<|im_start|>assistant\n<think>\n"
-    tok.return_value = {"input_ids": [[1, 2, 3, 0]], "attention_mask": [[1, 1, 1, 0]]}
+    tok.encode_with_mask.side_effect = _encode_with_mask
 
-    topo = {
-        "components": {"text_encoder": {"shapes": {"input_ids": [1, 4]}}},
-        "extracted_values": {
-            "tokenizer": {
-                "max_sequence_length": 4,
-                "chat_template_kwargs": {"enable_thinking": True},
-            }
-        },
-    }
     vr = SimpleNamespace(mode="compiled", resolved={})
-    tp = TextProcessor(tok, defaults={}, topology=topo, variable_resolver=vr)
+    tp = TextProcessor(tok, defaults={}, topology={}, variable_resolver=vr)
     ids, mask = tp.tokenize_for_diffusion("a cat", device="cpu")
     tok.apply_chat_template.assert_called_once_with(
         [{"role": "user", "content": "a cat"}],
@@ -526,6 +529,9 @@ def test_text_processor_diffusion_handles_add_generation_prompt_in_chat_template
     calls = []
 
     class _StrictChatTokenizer:
+        facts = _z_image_facts(chat_template_kwargs={"add_generation_prompt": True, "enable_thinking": True,
+                                                     "tokenize": True})
+
         def has_chat_template(self):
             return True
 
@@ -539,24 +545,10 @@ def test_text_processor_diffusion_handles_add_generation_prompt_in_chat_template
             calls.append((messages, tokenize, add_generation_prompt, enable_thinking))
             return f"templated:{messages[0]['content']}"
 
-        def __call__(self, prompt=None, text=None, max_length=None, padding=None, truncation=None):
-            return {"input_ids": [[1, 2, 3, 0]], "attention_mask": [[1, 1, 1, 0]]}
+        encode_with_mask = staticmethod(_encode_with_mask)
 
-    topo = {
-        "components": {"text_encoder": {"shapes": {"input_ids": [1, 4]}}},
-        "extracted_values": {
-            "tokenizer": {
-                "max_sequence_length": 4,
-                "chat_template_kwargs": {
-                    "add_generation_prompt": True,
-                    "enable_thinking": True,
-                    "tokenize": True,
-                },
-            }
-        },
-    }
     vr = SimpleNamespace(mode="compiled", resolved={})
-    tp = TextProcessor(_StrictChatTokenizer(), defaults={}, topology=topo, variable_resolver=vr)
+    tp = TextProcessor(_StrictChatTokenizer(), defaults={}, topology={}, variable_resolver=vr)
 
     ids, mask = tp.tokenize_for_diffusion("a cat", device="cpu")
     neg_ids, neg_mask = tp.tokenize_negative(device="cpu", negative_prompt="")
