@@ -135,7 +135,7 @@ def test_pad_square_resize_preprocessing_contract(tmp_path):
         ImageInputProcessor.process("pad_square_resize", str(img_path), preprocessor_config=bad_cfg)
 
 
-def test_tokenize_fixed_square_canonical_forge_contract_and_multiturn():
+def test_tokenize_fixed_square_container_contract_and_multiturn():
     vlm = DUAL_TOPOLOGY["flow"]["vlm"]
     defaults = {"lm_config": {"image_start_token_id": 100016, "image_end_token_id": 100593}}
     assert is_fixed_square_vlm(vlm)

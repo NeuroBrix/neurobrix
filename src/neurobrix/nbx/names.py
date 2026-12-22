@@ -97,7 +97,7 @@ def name_of(cache: Path, entry_name: str) -> str:
     """The one name of the entry `entry_name`: its recorded hub name, else (no record) its directory name. A model given
     as a directory path (`--model /some/dir`, an extracted container outside the cache) is named the same way, its
     record else the container's own name (its manifest's `model_name`): never the path, which says where this machine
-    keeps it, not what the model is (the API served `/mnt/.../Qwen2.5-Coder-7B-Instruct` as its model id, 2026-12-20)."""
+    keeps it, not what the model is (the API served a directory path as its model id, 2026-12-20)."""
     entry = Path(cache) / entry_name
     rec = recorded_name(entry) if entry.is_dir() else None
     if rec is not None:

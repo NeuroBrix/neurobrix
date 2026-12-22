@@ -474,7 +474,7 @@ def _originates_from(
     tid: str, ops: Dict[str, Any], producer: Dict[str, str],
     sources: set, bridge_ops: frozenset, max_depth: int = 4,
 ) -> bool:
-    """True when `tid` traces back through `bridge_ops` to a producer in `sources`."""
+    """True when `tid` leads back through `bridge_ops` to a producer in `sources`."""
     uid = producer.get(tid)
     for _ in range(max_depth + 1):
         if uid is None:

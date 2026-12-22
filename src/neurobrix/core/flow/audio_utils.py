@@ -31,7 +31,7 @@ def _no_symbol(sid, node):
 
 def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[Optional[int], ...]]:
     """First input tensor shape of the component's graph (DATA-DRIVEN, both branches read it): an int per dim
-    the graph freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
+    the graph freezes, None per dim it declares symbolic (a variable extent, whatever its build-time value)."""
     if comp_name is None:
         return None
     executor = ctx.executors.get(comp_name)

@@ -1,8 +1,8 @@
 """Pure-Python contract helpers for fixed-square (`pad_square_resize`) VLM flows.
 
 Shared by `pytorch/core/flow/vlm_fixed_square.py` and `triton/flow/vlm_fixed_square.py`
-(zero Torch, zero nbxtensor, zero vendor role literals). Matches the canonical Forge PR #55
-(`#3520`) `flow.vlm` contract (`preprocessing.type == "pad_square_resize"`, `num_image_tokens`, `prompt_template`
+(zero Torch, zero nbxtensor, zero vendor role literals). Reads the container's
+`flow.vlm` contract (`preprocessing.type == "pad_square_resize"`, `num_image_tokens`, `prompt_template`
 with `{modality}` and `{text}`); the image bounds are `runtime/defaults.json` `lm_config.image_start_token_id` /
 `image_end_token_id` and the BOS is the tokenizer's fact (container contract 2.7.2, 2.3)."""
 from __future__ import annotations

@@ -5,7 +5,7 @@ Covers:
    factors/operands, real nodes in SCALAR vs SHAPE slots, division-by-zero refusals).
 2. Symmetric constraints.multiple_of enforcement in both SymbolResolver and SymbolResolver.
 3. Symmetric input::<name>::val_<i>_fd<d> binding on ndarray/tensor and Python list/tuple inputs.
-4. Upgraded Forge VLM visual rotary/merger symbolic graph (floordiv(s0, 4), ceildiv(s0, 4),
+4. A container's VLM visual rotary/merger symbolic graph (floordiv(s0, 4), ceildiv(s0, 4),
    add(s1, 1), grid_thw value symbols) evaluated at two distinct points P1 != P2 through
    core/runtime/shape_resolver.py, core/runtime/symbols.py, pytorch/prism, and triton/prism.
 5. Twin prism loop_state and chunked_region parity on floordiv and ceildiv expressions.
@@ -39,8 +39,8 @@ def _available_prism_branches() -> tuple[str, ...]:
 BRANCHES = _available_prism_branches()
 
 
-def _sym(sid: str, trace: int) -> Dict[str, Any]:
-    return {"type": "symbol", "id": sid, "trace": trace}
+def _sym(sid: str, built: int) -> Dict[str, Any]:
+    return {"type": "symbol", "id": sid, "trace": built}
 
 
 def _vlm_visual_dag() -> Dict[str, Any]:
