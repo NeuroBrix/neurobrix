@@ -75,6 +75,27 @@ def test_plan_local_nbx_both_branches_and_matches_explain_plan(tmp_path, monkeyp
         assert isinstance(rec["components"], list) and len(rec["components"]) == 2
 
 
+@pytest.mark.parametrize("flag", ["--compiled", "--triton"])
+def test_a_plan_read_without_the_weights_says_their_float16_range_is_not_checked(flag, tmp_path, monkeypatch):
+    """The V100 carries a bfloat16 component in float16 where its weights fit; this plan has not seen them."""
+    pytest.importorskip("torch")
+    from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
+    pin_no_calibration(monkeypatch)
+    pin_host(monkeypatch, 257530, 200000, "test")
+    pin_dedicated_card(monkeypatch, 16151, 306, "test")
+    monkeypatch.setattr("neurobrix.cli.commands.run._resolve_plan_hw_profile", lambda *a: profile(V100_16GB))
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+    nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
+    _write_synthetic_llm_nbx(nbx_path, weight_bytes=2_000_000_000, match_shard_bytes=False)
+    branch_door._CHOSEN[0] = None
+    rec, _ = _plan_json(["plan", str(nbx_path), flag, "--json"])
+    assert {c["dtype"] for c in rec["components"]} == {"float16"}
+    assert all("NOT checked" in c["dtype_reason"] for c in rec["components"]), rec["components"]
+    out, err, rc = _run_cli(["plan", str(nbx_path), flag])
+    assert rc == 0, err
+    assert out.count("their float16 range is NOT checked") == len(rec["components"]), out
+
+
 def test_plan_never_refuses_huge_model_and_marks_slow_consent(tmp_path, monkeypatch):
     pytest.importorskip("torch")
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile

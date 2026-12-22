@@ -148,42 +148,6 @@ class IterativeSteps:
                        f"boundary={boundary:.1f} (ratio={br} x {num_train})")
         return {"high": high, "low": low, "boundary": boundary}
 
-    def _get_encoder_dtype(self) -> Any:
-        """
-        Get encoder dtype from Prism plan allocation.
-
-        Priority:
-        1. First pre_loop component's dtype (encoder)
-        2. First available component's dtype (fallback)
-
-        ZERO FALLBACK: Crashes if no dtype found.
-        """
-        pre_loop = self.ctx.pkg.topology.get("flow", {}).get("pre_loop", [])
-        plan_components = getattr(self.ctx.plan, 'components', None) if self.ctx.plan else None
-
-        if plan_components:
-            # Priority 1: pre_loop encoder dtype
-            for comp in pre_loop:
-                if comp in plan_components:
-                    dtype = getattr(plan_components[comp], 'dtype', None)
-                    if dtype is not None:
-                        if DEBUG:
-                            _log.debug(f"[Executor] Encoder dtype from Prism plan: {comp}={dtype}")
-                        return dtype
-
-            # Priority 2: any component's dtype
-            for comp_name, alloc in plan_components.items():
-                dtype = getattr(alloc, 'dtype', None)
-                if dtype is not None:
-                    if DEBUG:
-                        _log.debug(f"[Executor] Using {comp_name} dtype as encoder_dtype: {dtype}")
-                    return dtype
-
-        raise RuntimeError(
-            "ZERO FALLBACK: encoder_dtype not found in Prism plan.\n"
-            "Expected: plan.components[encoder].dtype"
-        )
-
     @staticmethod
     def _pack_latents(latents):
         """
@@ -334,7 +298,7 @@ class IterativeSteps:
 
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
-        do_cfg: bool, guidance_scale: float, encoder_dtype, list_spec, flow_conv,
+        do_cfg: bool, guidance_scale: float, list_spec, flow_conv,
         i2v_apply_fn, tensor_cls,
     ):
         """Run one loop component (list-batched, CFG, or standard non-CFG)."""
@@ -344,7 +308,7 @@ class IterativeSteps:
             )
         if do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
             return self._cfg_engine.execute_component_with_cfg(
-                comp_name, scaled_state, scaled_timestep, guidance_scale, encoder_dtype=encoder_dtype,
+                comp_name, scaled_state, scaled_timestep, guidance_scale,
             )
         if getattr(self, "_i2v_condition", None) is not None and self._is_loop_component(comp_name):
             self.ctx.variable_resolver.set(

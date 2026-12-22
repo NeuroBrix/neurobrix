@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import torch
 import torch.nn.functional as F
 
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 _log = logging.getLogger(__name__)
@@ -192,55 +193,25 @@ def _is_tensor_tid(tid: Any, tensors: Dict[str, Any]) -> bool:
 
 
 def _add_alpha_is_one(op_data: Dict[str, Any]) -> bool:
-    attrs = op_data.get("attributes") or {}
-    alpha = attrs.get("alpha")
-    if alpha is None:
-        alpha = (attrs.get("kwargs") or {}).get("alpha")
-    if isinstance(alpha, dict):
-        alpha = alpha.get("value")
-    if alpha is not None:
-        try:
-            return float(alpha) == 1.0
-        except (TypeError, ValueError):
-            return False
-    return True
+    return graph_argument(op_data.get("attributes") or {}, "alpha", 2, 1) == 1
 
 
 def _gelu_approximate(op_data: Dict[str, Any]) -> Optional[str]:
-    attrs = op_data.get("attributes") or {}
-    approx = attrs.get("approximate")
-    if approx is None:
-        approx = (attrs.get("kwargs") or {}).get("approximate", "none")
-    if isinstance(approx, dict):
-        approx = approx.get("value", "none")
+    approx = graph_argument(op_data.get("attributes") or {}, "approximate", None, "none")
     return approx if approx in ("none", "tanh") else None
 
 
 def _rms_epsilon(op_data: Dict[str, Any]) -> float:
-    attrs = op_data.get("attributes") or {}
-    eps = attrs.get("epsilon", (attrs.get("kwargs") or {}).get("epsilon", 1e-6))
-    if isinstance(eps, dict):
-        eps = eps.get("value", 1e-6)
-    try:
-        return float(eps)
-    except (TypeError, ValueError):
-        return 1e-6
+    return float(graph_argument(op_data.get("attributes") or {}, "epsilon", None, 1e-6))
 
 
 def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
     if op_data.get("op_type") != "aten::_to_copy":
         return False
-    in_tids = op_data.get("input_tensor_ids") or ()
-    out_tids = op_data.get("output_tensor_ids") or ()
-    if len(in_tids) != 1 or len(out_tids) != 1:
+    if len(op_data.get("input_tensor_ids") or ()) != 1 or len(op_data.get("output_tensor_ids") or ()) != 1:
         return False
-    kwargs = (op_data.get("attributes") or {}).get("kwargs") or {}
-    if set(kwargs) - {"dtype"}:
-        return False
-    dt = kwargs.get("dtype")
-    if isinstance(dt, dict):
-        dt = dt.get("value")
-    return dt in ("torch.float32", "float32")
+    attrs = op_data.get("attributes") or {}
+    return asks_only_a_dtype(attrs) and graph_argument(attrs, "dtype", None, None) in ("torch.float32", "float32")
 
 
 def _build_consumer_maps(

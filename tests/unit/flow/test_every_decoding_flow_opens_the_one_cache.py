@@ -158,13 +158,18 @@ class _Executor:
         self.registered.update(interceptors)
 
 
-def _ctx(ex):
+def _ctx(ex, mode="compiled"):
+    from neurobrix.core.flow.base import FlowContext
     from neurobrix.core.runtime.lm_facts import decoder_cache_facts
     f = decoder_cache_facts(ex._dag)
     plan = types.SimpleNamespace(num_layers=f["num_layers"], num_kv_heads=f["num_heads"], k_head_dim=f["head_dim"],
                                  v_head_dim=f["head_dim"], max_cache_len=448, memory_bytes=1 << 30)
-    return types.SimpleNamespace(executors={"dec": ex}, scope=None, plan=types.SimpleNamespace(kv_cache_plan=plan),
-                                 pkg=types.SimpleNamespace(topology={}, defaults={}))
+    ctx = types.SimpleNamespace(executors={"dec": ex}, scope=None, mode=mode,
+                                plan=types.SimpleNamespace(kv_cache_plan=plan,
+                                                           components={"dec": types.SimpleNamespace(dtype="float16")}),
+                                pkg=types.SimpleNamespace(topology={}, defaults={}))
+    ctx.compute_dtype = FlowContext.compute_dtype.__get__(ctx)
+    return ctx
 
 
 def test_the_opener_registers_the_self_attentions_and_the_positional_op_the_plan_names(monkeypatch):

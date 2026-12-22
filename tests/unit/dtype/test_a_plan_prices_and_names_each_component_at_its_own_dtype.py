@@ -122,6 +122,22 @@ def test_each_allocation_carries_its_component_s_dtype_and_the_plan_the_widest(b
     assert plan.target_dtype == "float32"
 
 
+@BRANCHES
+def test_the_reason_of_a_component_s_dtype_stays_with_the_plan(branch, tmp_path):
+    """Printed under its component, and kept by a plan saved and loaded again."""
+    dtypes, twin = {"lm": "float16", "vae": "float32"}, _twin(branch)
+    memory = {name: _memory(branch, name, 10) for name in dtypes}
+    plan = _solver(branch, **dtypes)._build_plan({name: ("cuda:0", {}) for name in dtypes}, memory,
+                                                 _cards(branch, 16000.0), dtypes,
+                                                 _twin(branch, "loader").load_profile("v100-16g"), "single_gpu")
+    plan.components["lm"].dtype_reason = "why it is so"
+    plan.save(tmp_path / "plan.json")
+    loaded = twin.ExecutionPlan.load(tmp_path / "plan.json")
+    assert {n: a.dtype_reason for n, a in loaded.components.items()} == {"lm": "why it is so", "vae": None}
+    said = twin.explain_plan(plan)
+    assert said.count("computed in") == 1 and "computed in float16: why it is so" in said
+
+
 # ───────────────────────────── the decode cache ─────────────────────────────
 
 def _decoding(branch, lm_dtype):
@@ -292,6 +308,37 @@ def test_a_weight_file_written_since_the_kept_answer_is_scanned_again(branch, tm
     assert _solver(branch)._component_beyond_float16(container, "model") is None  # the same file: the kept answer
     os.utime(shard, (2, 2))
     assert "65536" in _solver(branch)._component_beyond_float16(container, "model")
+
+
+@BRANCHES
+def test_weights_that_are_not_on_this_machine_are_answered_not_checked(branch, tmp_path):
+    from neurobrix.core.dtype.creator import NOT_CHECKED
+    (tmp_path / "components" / "model").mkdir(parents=True)
+    assert _solver(branch)._component_beyond_float16(SimpleNamespace(cache_path=tmp_path), "model") == NOT_CHECKED
+
+
+@BRANCHES
+def test_a_scan_stopped_while_it_is_kept_leaves_the_answers_kept_before(branch, tmp_path, monkeypatch):
+    """Written in place, a run stopped there left half a file and every later plan failed to parse it."""
+    from neurobrix.core.dtype import calibration
+    from tests.unit.prism.test_prism_asks_the_library_whether_weights_fit_float16 import _write_bf16_container
+    monkeypatch.setattr(calibration, "STORE_ROOT", tmp_path / "store")
+    container = _write_bf16_container(tmp_path / "M", 0x477F)
+    assert _solver(branch)._component_beyond_float16(container, "model") is None
+    (kept,) = (tmp_path / "store").rglob("float16_range.json")
+    before = kept.read_bytes()
+    shard = tmp_path / "M" / "components" / "model" / "weights" / "model.safetensors"
+    os.utime(shard, (7, 7))                                                       # to be scanned, and kept, again
+
+    class Stopped(BaseException):
+        pass
+
+    def stopped(_src, _dst):
+        raise Stopped
+    monkeypatch.setattr(calibration.os, "replace", stopped)
+    with pytest.raises(Stopped):
+        _solver(branch)._component_beyond_float16(container, "model")
+    assert kept.read_bytes() == before and [p.name for p in kept.parent.iterdir()] == [kept.name]
 
 
 @BRANCHES

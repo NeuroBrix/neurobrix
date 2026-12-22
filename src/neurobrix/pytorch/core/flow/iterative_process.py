@@ -573,8 +573,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # Get iterator
         iterator = driver.timesteps if hasattr(driver, "timesteps") else range(num_steps)
 
-        encoder_dtype = self._get_encoder_dtype()
-
         # Dual-denoiser (Wan2.2-A14B) boundary switch - one expert per step.
         dual = self._setup_dual_denoiser(components, driver)
 
@@ -659,7 +657,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 scaled_timestep, _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
-                    encoder_dtype, _list_spec, _flow_conv, i2v_conditioning.apply, torch.Tensor)
+                    _list_spec, _flow_conv, i2v_conditioning.apply, torch.Tensor)
 
                 # Update state via driver step
                 if output is not None:

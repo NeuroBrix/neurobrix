@@ -25,10 +25,14 @@ BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def _opener(branch):
     if branch == "triton":
         from neurobrix.triton.flow.decoder_cache import open_decoder_cache
-        return open_decoder_cache
-    pytest.importorskip("torch")
-    from neurobrix.core.flow.decoder_cache import open_decoder_cache
-    return open_decoder_cache
+    else:
+        pytest.importorskip("torch")
+        from neurobrix.core.flow.decoder_cache import open_decoder_cache
+
+    def opened(ctx, *args, **kwargs):
+        ctx.mode = {"pytorch": "compiled", "triton": "triton"}[branch]
+        return open_decoder_cache(ctx, *args, **kwargs)
+    return opened
 
 
 def _ctx(decode_lm="dec", **facts):

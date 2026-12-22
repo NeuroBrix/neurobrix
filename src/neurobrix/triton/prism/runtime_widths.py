@@ -353,7 +353,7 @@ def _aten_to_copy(name: str, c: str) -> str:
 
 def _explicit_dtype(op: Dict[str, Any]) -> Optional[str]:
     attrs = op.get("attributes") or {}
-    for src in ((attrs.get("kwargs") or {}).get("dtype"), attrs.get("dtype")):
+    for src in (*(attrs.get("args") or ()), *(attrs.get("kwargs") or {}).values()):
         if isinstance(src, dict) and src.get("type") == "dtype" and src.get("value"):
             return _name(src["value"])
     return None

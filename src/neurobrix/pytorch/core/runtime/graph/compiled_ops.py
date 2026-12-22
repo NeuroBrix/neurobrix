@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
+from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 
@@ -390,9 +391,7 @@ class CompiledOpResolver:
         is a builder bug, not the actual expected output.
         """
         output_shapes = attrs.get("output_shapes", [])
-        input_shapes = attrs.get("input_shapes", [])
         expected_output_shape = output_shapes[0] if output_shapes else None
-        expected_input_shape = input_shapes[0] if input_shapes else None
 
         # Case 1: Graph expected scalar (shape=[])
         if expected_output_shape == []:
@@ -684,7 +683,7 @@ class CompiledOpResolver:
         # built attribute - otherwise a causal attention silently runs bidirectional
         # (future-token leakage). Mask-based models build is_causal=None and keep the
         # explicit-mask path below; non-causal encoders build is_causal=None too.
-        _attr_is_causal = _safe_is_causal(attrs.get("is_causal", False))
+        _attr_is_causal = _safe_is_causal(graph_argument(attrs, "is_causal", 5, False))
         _causal_from_mask = bool(attrs.get(CAUSAL_FROM_MASK))
 
         if base_name == "_scaled_dot_product_flash_attention_for_cpu":

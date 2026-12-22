@@ -5,6 +5,8 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+
 _log = logging.getLogger(__name__)
 
 
@@ -94,40 +96,17 @@ def resolve_fused_kernel(op_type: str) -> Callable[..., Any] | None:
     return FUSION_KERNEL_STORE.get(bare)
 
 
-def _extract_kw(op_data: Dict[str, Any], name: str, default: Any) -> Any:
-    kw = (op_data.get("attributes") or {}).get("kwargs") or {}
-    val = kw.get(name, default)
-    if isinstance(val, dict) and "value" in val:
-        return val["value"]
-    return val
-
-
 def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
     if op_data.get("op_type") != "aten::_to_copy":
         return False
-    in_tids = op_data.get("input_tensor_ids") or ()
-    out_tids = op_data.get("output_tensor_ids") or ()
-    if len(in_tids) != 1 or len(out_tids) != 1:
+    if len(op_data.get("input_tensor_ids") or ()) != 1 or len(op_data.get("output_tensor_ids") or ()) != 1:
         return False
-    kwargs = (op_data.get("attributes") or {}).get("kwargs") or {}
-    if set(kwargs) - {"dtype"}:
-        return False
-    dt = _extract_kw(op_data, "dtype", None)
-    return dt in ("torch.float32", "float32")
+    attrs = op_data.get("attributes") or {}
+    return asks_only_a_dtype(attrs) and graph_argument(attrs, "dtype", None, None) in ("torch.float32", "float32")
 
 
 def _add_alpha_is_one(op_data: Dict[str, Any]) -> bool:
-    alpha = (op_data.get("attributes") or {}).get("alpha")
-    if alpha is None:
-        alpha = _extract_kw(op_data, "alpha", None)
-    if isinstance(alpha, dict):
-        alpha = alpha.get("value")
-    if alpha is None:
-        return True
-    try:
-        return float(alpha) == 1.0
-    except (TypeError, ValueError):
-        return False
+    return graph_argument(op_data.get("attributes") or {}, "alpha", 2, 1) == 1
 
 
 def _has_intervening_mutation(
@@ -369,7 +348,7 @@ def fuse_geglu_ops(
         if tensors.get(gate_tid, {}).get("dtype") != tensors.get(up_tid, {}).get("dtype"):
             continue
         gelu_op = ops_metadata[gelu_uid]
-        approx = str(_extract_kw(gelu_op, "approximate", "none") or "none")
+        approx = graph_argument(gelu_op.get("attributes") or {}, "approximate", None, "none")
         if approx not in ("none", "tanh"):
             continue
         new_uid = f"custom.geglu_fused::{fuse_idx}"
@@ -421,7 +400,7 @@ def _build_residual_rms_op(
     rms_outs = rms_op["output_tensor_ids"]
     w_tid, norm_tid = rms_ins[1], rms_outs[0]
     x_dt = tensors.get(x_tid, {}).get("dtype")
-    raw_eps = _extract_kw(rms_op, "epsilon", None)
+    raw_eps = graph_argument(rms_op.get("attributes") or {}, "epsilon", None, None)
     eps = 1e-6 if raw_eps is None else float(raw_eps)
     return {
         "op_uid": "",

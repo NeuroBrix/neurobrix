@@ -325,7 +325,6 @@ def test_the_triton_diffusion_loop_steps_as_its_denoiser_declares(monkeypatch, t
     handler = IP.TritonIterativeProcessHandler(
         ctx, execute, lambda comp, out: out["output_0"] if isinstance(out, dict) else out,
         unload_weights_fn=lambda *a, **k: None)
-    monkeypatch.setattr(handler, "_get_encoder_dtype", lambda: "float32")
     monkeypatch.setattr(handler, "_open_checkpoint", lambda steps: None)
     handler._execute_main_loop("scheduler", ["transformer"], do_cfg=False, guidance_scale=0.0)
 

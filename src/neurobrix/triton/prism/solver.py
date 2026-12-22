@@ -73,10 +73,11 @@ class PlanNotComputable(RuntimeError):
     """
 
 
-from neurobrix.core.dtype.creator import held_weight_factor, plan_dtype
+from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weight_factor, plan_dtype
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
+from neurobrix.core.runtime.op_arguments import graph_argument
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
 from nbxtensor import memory as _nbx_memory
@@ -271,6 +272,9 @@ class ComponentAllocation:
     # ops its chip lists, `fusion_store_torch.inductor_fusions`): set where this Prism builds a compiled executor
     # itself, the compiled reload probe (`arena_probe.reloads`). Empty: a Triton plan, which reads none.
     vendor_profile: str = ""
+    # Why `dtype` is not the one the component's creator runs it in (`core/dtype/creator.served_dtype`), a float16
+    # range nobody checked included; None when it is.
+    dtype_reason: Optional[str] = None
     # zero3 only: the MB of this component's weights its card keeps resident across passes, the room
     # the plan leaves beside everything it holds with the component (`_zero3_resident_budgets`). The
     # ratchet streams only the blocks beyond it. 0 streams every block on every pass.
@@ -673,6 +677,7 @@ class ExecutionPlan:
                     "devices": alloc.devices,
                     "primary_device": alloc.device,
                     "dtype": alloc.dtype,
+                    "dtype_reason": alloc.dtype_reason,
                     "memory_mb": alloc.memory_mb,
                     "architecture": alloc.architecture,
                     "vendor": alloc.vendor,
@@ -723,6 +728,7 @@ class ExecutionPlan:
                 # required, like `devices` and `memory_mb` beside it: a plan
                 # serialised without a dtype is a defect, not a float32 request
                 dtype=comp["dtype"],
+                dtype_reason=comp.get("dtype_reason"),
                 memory_mb=comp["memory_mb"],
                 architecture=comp.get("architecture", ""),
                 vendor=comp.get("vendor", ""),
@@ -1679,8 +1685,8 @@ class PrismSolver:
                 w = Spec(ws, _contiguous_strides(ws), names[int(x_width)])
                 worst = 0
                 for unit in units:
-                    cost = conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
-                                           attrs.get("dilation", 1), int(attrs.get("groups", 1) or 1),
+                    cost = conv3d_cost(x, w, graph_argument(attrs, "stride", 3, 1), graph_argument(attrs, "padding", 4, 0),
+                                           graph_argument(attrs, "dilation", 5, 1), int(graph_argument(attrs, "groups", 8, 1)),
                                            bool(attrs.get("has_bias")), names[int(out_width)], unit)
                     worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))
                 return worst
@@ -3132,6 +3138,9 @@ class PrismSolver:
         # The guidance split the cascade was re-run under (`_split_guidance_batch`): the CFG engines
         # run these components' branches one pass each, the batch every figure above was priced at.
         plan.cfg_split_components = list(self._cfg_split)
+        # what each component's dtype is answered by, where it is not its creator's
+        for _name, _alloc in plan.components.items():
+            _alloc.dtype_reason = self._dtype_choices[_name].reason
         # The components whose fed items the vendor's reference runs in separate passes: priced per pass above, run
         # per pass by the executor (the declaration is the container's, read through the request's flow bindings).
         _flow = getattr(input_config, "flow", None)
@@ -3718,10 +3727,10 @@ class PrismSolver:
             if len(w) != 5 or len(x) != 5:
                 continue
             at = op.get("attributes") or {}
-            if at.get("transposed"):
+            if graph_argument(at, "transposed", 6, False):
                 continue
-            need, _frame = _ts.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
-                                           at.get("dilation", 1), dtype_bytes, dtype_bytes)
+            need, _frame = _ts.conv3d_need(x, w, graph_argument(at, "stride", 3, 1), graph_argument(at, "padding", 4, 0),
+                                           graph_argument(at, "dilation", 5, 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
         return out
@@ -9307,13 +9316,15 @@ class PrismSolver:
         return parse_blocks(container, comp_name, _itemsize)
 
     def _component_beyond_float16(self, container: "NBXContainer", name: str) -> Optional[str]:
-        """The first weight of component `name` past the float16 range, named with its magnitude, or None.
+        """The first weight of component `name` past the float16 range, named with its magnitude; None when every one
+        is inside it; `creator.NOT_CHECKED` when its weight files are not on this machine.
 
         Asked for a component its creator runs in bfloat16, on a card that computes float16 and not bfloat16. The
         answer is kept in `float16_range.json`, in this branch's part of the engine store and never in the container,
         by component, with the container it scanned: read again only for that container, and only while no weight file
         of the component is newer."""
-        from neurobrix.core.dtype.calibration import store_dir
+        from neurobrix.core.dtype.calibration import store_dir, write_whole
+        from neurobrix.core.dtype.creator import NOT_CHECKED
         from neurobrix.core.runtime.precision_contract import registry_model_name
         from nbxtensor.io import fp16_range_scan
         root = container.cache_path
@@ -9324,8 +9335,7 @@ class PrismSolver:
         if not shards:
             # weights the container names and this machine does not hold: a plan drawn from the container's facts alone
             # (`plan` from the hub). A run reads them, and asks this again before it computes
-            _log.info(f"[Prism] {name}: its weights are not on this machine, so their float16 range is not checked here")
-            return None
+            return NOT_CHECKED
         kept_file = store_dir(registry_model_name(str(root)), "triton") / "float16_range.json"
         container_id = str(Path(root).resolve())
         kept = json.loads(kept_file.read_text(encoding="utf-8")) if kept_file.is_file() else {}
@@ -9339,8 +9349,7 @@ class PrismSolver:
                      "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
             kept["components"][name] = entry
             try:
-                kept_file.parent.mkdir(parents=True, exist_ok=True)
-                kept_file.write_text(json.dumps(kept), encoding="utf-8")
+                write_whole(kept_file, json.dumps(kept))
             except OSError as exc:              # a store that cannot be written: the next solve scans again
                 _log.debug(f"[Prism] the float16 range scan could not be kept at {kept_file}: {exc}")
         return entry["beyond"]
@@ -9360,9 +9369,10 @@ class PrismSolver:
         for comp in components:
             choice = served_dtype(creator_dtype(comp.profile, comp.name), comp.name, supports=supports,
                                   weights_beyond_float16=lambda name=comp.name: self._component_beyond_float16(container, name))
-            if choice.reason and self.__dict__.setdefault("_dtype_said", {}).get(comp.name) != choice:
-                self._dtype_said[comp.name] = choice
+            chosen = self.__dict__.setdefault("_dtype_choices", {})
+            if choice.reason and chosen.get(comp.name) != choice:
                 _log.info(f"[Prism] {comp.name}: created in {choice.creator}, computed in {choice.dtype} ({choice.reason})")
+            chosen[comp.name] = choice
             served[comp.name] = choice.dtype
         return served
 
@@ -9692,7 +9702,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     for name, alloc in plan.components.items():
         mem = plan.component_memory.get(name)
         entry = {"name": name, "devices": list(getattr(alloc, "devices", None) or [str(getattr(alloc, "device", ""))]),
-                 "dtype": getattr(alloc, "dtype", None), "sharded": bool(getattr(alloc, "sharded", False))}
+                 **dtype_record(alloc), "sharded": bool(getattr(alloc, "sharded", False))}
         if getattr(alloc, "strategy", None) == "zero3":
             entry["zero3_resident_weight_mb"] = float(alloc.resident_weight_mb)
         if getattr(alloc, "strategy", None) == "expert_store":
@@ -9807,7 +9817,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                       + (f"  (peak at {mem.peak_op_uid})" if mem.peak_op_uid else "")
                       + ("" if mem.activation_profiled else "  [activations estimated, not profiled]"))
         shard = "  sharded" if getattr(alloc, "sharded", False) else ""
-        lines.append(f"  {name:<20} -> {where}{shard}{detail}")
+        lines += [f"  {name:<20} -> {where}{shard}{detail}", *explain_dtype(alloc)]
         if getattr(alloc, "strategy", None) == "zero3":
             lines.append(f"  {'':<20}    zero3: weights on the host, {alloc.resident_weight_mb:.0f} MB of them "
                          f"kept resident on {alloc.device} across passes, the rest streamed per pass")

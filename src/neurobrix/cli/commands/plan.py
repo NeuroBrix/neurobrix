@@ -427,6 +427,9 @@ def cmd_plan(args: Any) -> int:
         free_txt = f" ({rec['card_free_mb']:.0f} MB free)" if rec["card_free_mb"] is not None else ""
         print(f"  Card:     {rec['card_memory_mb']:.0f} MB{free_txt}")
     print(f"  Strategy: {rec['strategy']} ({rec['strategy_tier']}: {rec['strategy_label']})")
+    for comp in rec["components"]:
+        if comp["dtype_reason"]:
+            print(f"  Dtype:    {comp['name']} in {comp['dtype']}: {comp['dtype_reason']}")
     if rec["needs_consent"]:
         est = f" ({rec['estimate_display']})" if rec["estimate_display"] else ""
         print(f"  Consent:  slow plan - requires user confirmation{est}")

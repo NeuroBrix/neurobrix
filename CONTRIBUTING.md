@@ -207,7 +207,6 @@ Adding a hardware profile is one of the easiest ways to contribute. Create a YAM
 # src/neurobrix/config/hardware/rtx4090-24g.yml
 id: rtx4090-24g
 vendor: nvidia
-preferred_dtype: bfloat16
 summary:
   total_gpus: 1
   total_vram_gb: 24

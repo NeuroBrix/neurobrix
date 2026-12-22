@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype
+
 from .report import AnalysisReport, Finding, graph_fingerprint
 
 # Ops whose output is NOT a pure function of inputs - never const-fold,
@@ -229,12 +231,11 @@ class GraphAnalyzer:
                     detail = "pow 1"
             elif t == "aten::_to_copy":
                 # Identity ONLY when nothing changes: same dtype AND no
-                # device/memory_format request in kwargs (_to_copy also
-                # encodes transfers, which are never identities).
+                # device/memory_format asked (_to_copy also encodes
+                # transfers, which are never identities).
                 ind = op.get("input_dtypes") or []
                 outd = op.get("output_dtypes") or []
-                kw = set(op.get("attributes", {}).get("kwargs", {}))
-                if ind and ind == outd and kw <= {"dtype"}:
+                if ind and ind == outd and asks_only_a_dtype(op.get("attributes") or {}):
                     detail = f"cast to same dtype {outd[0]}"
             elif t in _VIEW_LIKE_SAME_SHAPE:
                 # Same-shape is only an identity if it holds SYMBOLICALLY
@@ -396,7 +397,7 @@ class GraphAnalyzer:
             args = op.get("attributes", {}).get("args", [])
             canon_args = [
                 {**a, "tensor_id": alias.get(a["tensor_id"], a["tensor_id"])}
-                if a.get("type") == "tensor" else a
+                if isinstance(a, dict) and a.get("type") == "tensor" else a
                 for a in args
             ]
             key = _json.dumps(

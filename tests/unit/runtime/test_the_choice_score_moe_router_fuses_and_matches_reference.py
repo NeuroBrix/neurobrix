@@ -295,6 +295,19 @@ def test_choice_score_grouped_mm_fuses_and_reads_all_graph_attrs(n_group, topk_g
     assert st["gate_offset"] == 0
 
 
+@pytest.mark.parametrize("dim, fuses", [(1, True), (0, False)])
+def test_the_experts_are_combined_over_the_dimension_the_sum_writes_at_its_position(dim, fuses):
+    dag = _make_grouped_mm_choice_dag()
+    dag["ops"]["aten.sum::2"]["attributes"] = {
+        "args": [{"type": "tensor", "tensor_id": "unflat_h"}, {"type": "list", "value": [dim]}], "kwargs": {}}
+    if fuses:
+        assert detect_and_fuse_moe(dag, "llm", norm_topk_prob=True, declared=True,
+                                   tokens=moe_tokens())["execution_order"] == ["moe_fused::block.1"]
+    else:
+        with pytest.raises(RuntimeError, match="not over dim=1"):
+            detect_and_fuse_moe(dag, "llm", norm_topk_prob=True, declared=True, tokens=moe_tokens())
+
+
 def test_zero_fallback_refuses_unrecognised_choice_router_and_norm_mismatch():
     bad_dag = _make_grouped_mm_choice_dag(consume_topk_vals=True)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):

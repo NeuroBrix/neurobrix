@@ -10,12 +10,8 @@ ZERO FALLBACK: Missing required cpu: fields = crash with explicit error.
 
 import os
 import logging
-from typing import Dict, TYPE_CHECKING
-
-if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    pass
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
