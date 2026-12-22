@@ -47,7 +47,7 @@ def test_the_register_round_trips_and_refuses_a_line_it_cannot_read(tmp_path):
         AC.C.read_refused(p)
 
 
-def _loop(monkeypatch, tmp_path, memory_mb, calls):
+def _loop(monkeypatch, tmp_path, memory_mb, calls, say=lambda _m: None):
     monkeypatch.setattr(AC.C, "output_dtype", lambda tuner, key: "fp32")
     monkeypatch.setattr(AC.C, "file_for", lambda v, p, q, d, root=None: tmp_path / v / p / f"{q.rsplit('.', 1)[-1]}.{d}.json")
     monkeypatch.setattr(AC.C, "entry_covers", lambda *a, **k: False)
@@ -55,6 +55,7 @@ def _loop(monkeypatch, tmp_path, memory_mb, calls):
     monkeypatch.setattr(AC, "_tolerance", lambda *a: 1e-4)
     monkeypatch.setattr(AC, "_num_stages_space", lambda *a: [3])
     monkeypatch.setattr(AC, "_release_between_keys", lambda: None)
+    monkeypatch.setattr(AC, "_backend", lambda: {"triton": "0.0.0", "name": "none"})     # no card is asked its name
 
     def certify_key(qual, tuner, key, tol, rng, card_bytes=None, **k):
         calls.append(key)
@@ -66,10 +67,10 @@ def _loop(monkeypatch, tmp_path, memory_mb, calls):
                "kernels": {}, "started": 0.0}
     dev = {"memory_mb": memory_mb, "name": "card", "ordinal": 0, "visible_devices": "0"}
     return AC._certify_loop({RMS: [KEY]}, {RMS: object()}, "nvidia", "volta", tmp_path, None, True, False, False,
-                            dev, 16, None, None, None, summary, lambda _m: None, types.SimpleNamespace(add=None), None)
+                            dev, 16, None, None, None, summary, say, types.SimpleNamespace(add=None), None)
 
 
-def test_a_pass_that_fills_what_is_missing_does_not_draw_a_refused_key_again(needs_device, monkeypatch, tmp_path):
+def test_a_pass_that_fills_what_is_missing_does_not_draw_a_refused_key_again(monkeypatch, tmp_path):
     calls = []
     first = _loop(monkeypatch, tmp_path, 16384, calls)
     assert first["oversize"] == 1 and first["failed"] == 0 and len(calls) == 1
@@ -79,8 +80,25 @@ def test_a_pass_that_fills_what_is_missing_does_not_draw_a_refused_key_again(nee
     assert second.get("refused_known") == 1 and len(calls) == 1, (second, calls)
 
 
-def test_a_refusal_made_at_another_bound_is_tried_again(needs_device, monkeypatch, tmp_path):
+def test_a_refusal_made_at_another_bound_is_tried_again(monkeypatch, tmp_path):
     calls = []
     _loop(monkeypatch, tmp_path, 16384, calls)
     again = _loop(monkeypatch, tmp_path, 32768, calls)                 # the class's capacity moved: drawn again
     assert len(calls) == 2 and again.get("refused_known", 0) == 0
+
+
+def test_every_pass_names_the_models_that_form_the_refused_key_in_its_own_class(monkeypatch, tmp_path):
+    asked, calls, said = [], [], []
+    monkeypatch.setattr(AC, "models_forming", lambda *a: asked.append(a) or ["Sana_1600M_4Kpx_BF16"])
+    owed = [{"key": AC.C.key_repr(KEY), "models": ["Sana_1600M_4Kpx_BF16"]}]
+    first, second = (_loop(monkeypatch, tmp_path, 16384, calls, said.append) for _ in range(2))
+    assert len(calls) == 1 and second["refused_known"] == 1                      # the second pass draws nothing ...
+    assert first["owed_oversize"] == owed and second["owed_oversize"] == owed    # ... and still owes the key
+    assert asked == [(RMS, AC.C.key_repr(KEY), "nvidia", "volta", 16)] * 2
+    assert sum("Sana_1600M_4Kpx_BF16 form it" in line for line in said) == 2, said
+
+
+def test_a_refused_key_no_model_forms_is_owed_by_no_pass(monkeypatch, tmp_path):
+    monkeypatch.setattr(AC, "models_forming", lambda *a: [])
+    passes = [_loop(monkeypatch, tmp_path, 16384, []) for _ in range(2)]
+    assert passes[1]["refused_known"] == 1 and not any("owed_oversize" in s for s in passes)

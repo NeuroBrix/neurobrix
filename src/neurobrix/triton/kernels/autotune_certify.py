@@ -413,13 +413,13 @@ def price_key(qual: str, tuner, key: tuple) -> Optional[Dict[str, int]]:
                 "peak": draws + device + n * 8 + n * (4 + 8)}
     if ops["family"] in ("softmax", "rownorm"):
         # `F.softmax_oracle`: per row window, the window cast to float64 plus the fp64 arrays it computes
-        # (`F.ROW_F64_ARRAYS`), the windows' results kept (`RowWindowedOracle`); whole under the cap.
+        # (`F.ROW_F64_ARRAYS`), one window's result held at a time (`RowWindowedOracle`); whole under the cap.
         # Priced with the mm and conv families: without it a softmax key read the conv geometry and every Apple
         # softmax certification failed on 'geometry' before its first launch (Mac, 2026-10-21).
         m, n, _ = ops["mnk"]
         wins = F.row_windows(m, n, F.ROW_F64_ARRAYS * 8)          # the oracle's own windows (bytes)
         rows = m if wins is None else wins[0][1] - wins[0][0]
-        kept = (m if wins is None else len(wins) * rows) * n * 8           # the windows' fp64 results (whole: all)
+        kept = rows * n * 8                           # the reference held: whole, or one window's at a time (`_by_rows`)
         if wins is not None:
             # the draw is on the device once and the host keeps only the windows' rows (`F.oracle_rows`), as numbers
             _, xs, xdt = ops["inputs"][0]
@@ -1444,12 +1444,10 @@ def oversize_for_class(exc: BaseException):
     """The bytes asked and the card's total when a key's tensors cannot FIT the memory class,
     else None.
 
-    This is not a certification failure, it is a CENSUS defect arriving late: Wan2.1-T2V's
-    video VAE projects 81 frames of 722x1282x96 to RGB, whose input alone is 28.8 GB, and the
-    16 GB census recorded it because the shadow planned the op at its graph shape. A real
-    16 GB run never forms that key - Prism tiles the decode long before it - so no certified
-    entry is owed for it and reporting it beside genuine failures buries both. Named, counted
-    apart, and left for the census to stop recording (2026-09-22)."""
+    This is not a certification failure: the key was never proven wrong, it could not be drawn here, and reporting
+    it beside genuine failures buries both. Named and counted apart. Whether an entry is OWED is another question,
+    read in the class's census table (`models_forming`): Wan2.1-T2V's 28.8 GB projection was a census defect no 16 GB
+    run forms (2026-09-22), Sana 4K's RMS norm is formed by its runs (2026-12-22)."""
     if isinstance(exc, H.KeyTooLargeForClass):
         return (exc.asked, exc.card)
     m = _OVERSIZE.search(str(exc))
@@ -1510,7 +1508,8 @@ def _release_after_failure(exc: BaseException) -> None:
     _release_between_keys()
 
 
-def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals, usable_now) -> bool:
+def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals, usable_now,
+                      formed_by: Optional[List[str]] = None) -> bool:
     """A key that FAILED, handled once its except block is left (the interpreter's handled-exception state then holds
     no traceback): its memory given back first (`_release_after_failure`), then said, noted, its size refusal recorded
     when it is one; True when the run must stop (`after_key_failure`)."""
@@ -1520,15 +1519,40 @@ def _after_failed_key(exc, summary, log, note, path, ktext, t0, qual, dtype, tun
     big = oversize_for_class(exc)
     if big is not None:
         record_refusal(refusals, qual, ktext, big[0], getattr(exc, "usable", usable_now), big[1], str(exc)[:300])
-    if after_key_failure(exc, summary, ktext, log):
+    if after_key_failure(exc, summary, ktext, log, formed_by):
         summary["seconds"] = round(time.time() - summary["started"], 1)
         return True
     return False
 
 
-def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log) -> bool:
+def models_forming(qual: str, ktext: str, vendor: str, profile: str, memory_class: int) -> Optional[List[str]]:
+    """The models whose runs form this key on this memory class, by its census table; None without a table."""
+    from neurobrix.kernels import census_table as T
+    if not T.table_path(vendor, profile, memory_class).exists():
+        return None
+    return sorted({row["model"] for row in T.rows_for(qual, ktext, vendor, profile, memory_class)[1]})
+
+
+def _who_forms_it(models: Optional[List[str]]) -> str:
+    if models is None:
+        return "There is no census table of this class to say which models form it."
+    if not models:
+        return "No model of this class's census table forms it: no entry is owed."
+    return (f"The census of this class says {', '.join(models)} form it: it stays WITHOUT a certified setting here, and "
+            f"their first launch sweeps it. What does not fit is the certification, not always the run.")
+
+
+def _keep_owed(summary: Dict[str, Any], key_text: str, formed_by: Optional[List[str]]) -> None:
+    """A key too large to certify that models form stays owed, at the pass that refuses it and at every later one."""
+    if formed_by:
+        summary.setdefault("owed_oversize", []).append({"key": key_text, "models": list(formed_by)})
+
+
+def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log,
+                      formed_by: Optional[List[str]] = None) -> bool:
     """Count a key's failure; return True when the run must STOP because the
-    context is poisoned (the summary then names the key and the reason)."""
+    context is poisoned (the summary then names the key and the reason). `formed_by`: the models that form the key
+    (`models_forming`), named when it is too large to certify."""
     big = oversize_for_class(exc)
     if big is not None:
         asked, card = big
@@ -1536,9 +1560,8 @@ def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str
         usable = getattr(exc, "usable", card)
         log(f"[certify] TOO LARGE FOR THIS CLASS at {key_text}: the key's tensors ask "
             f"{asked / 2**30:.1f} GiB of the {usable / 2**30:.1f} GiB a {card / 2**30:.1f} GiB card plans against. "
-            f"No entry is owed - a run "
-            f"of this class never forms this key, because the plan tiles before it. The CENSUS "
-            f"recorded a shape this class cannot reach; that is where it is fixed.")
+            f"{_who_forms_it(formed_by)}")
+        _keep_owed(summary, key_text, formed_by)
         return False
     summary["failed"] = summary.get("failed", 0) + 1
     if sticky_cuda_error(exc):
@@ -2054,8 +2077,11 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 continue
             _r = refused.get((qual, ktext))
             if only_missing and _r is not None and int(_r.get("usable_bytes", -1)) == usable_now:
-                summary["refused_known"] = summary.get("refused_known", 0) + 1
-                continue                      # refused by size at this very bound: named in the register, not owed
+                summary["refused_known"] = summary.get("refused_known", 0) + 1     # not drawn again at this very bound
+                formed_by = models_forming(qual, ktext, vendor, profile, certifying_class)
+                log(f"[certify] {qual} {ktext}: refused by size before, at this bound. {_who_forms_it(formed_by)}")
+                _keep_owed(summary, ktext, formed_by)
+                continue
             # RE-PROVE, NOT RE-SWEEP (the owner, 2026-09-29 01:37): a certificate this class holds under
             # another code generator keeps its configuration - proven again here by the oracle and one
             # timing under the witness. A sweep only where that configuration fails the oracle, or where
@@ -2088,7 +2114,8 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 failed = exc                          # handled AFTER the block: no frame of the key is held then
             if failed is not None:
                 if _after_failed_key(failed, summary, log, note, path, ktext, t0, qual, dtype, tuner, key, refusals,
-                                     usable_now):
+                                     usable_now, models_forming(qual, ktext, vendor, profile, certifying_class)
+                                     if oversize_for_class(failed) else None):
                     return summary                    # a poisoned context: stop, say it, exit non-zero
                 continue
             _release_between_keys()

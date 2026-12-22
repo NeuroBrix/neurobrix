@@ -66,7 +66,8 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
         unreachable = summary.get("unreachable", 0)
         print(f"[certify] {summary['certified']} shape(s) certified, {summary['excluded_configs']} config(s) excluded, "
               f"{summary['failed']} failed, {unreachable} unreachable, {summary.get('oversize', 0)} too large for the "
-              f"class (named in its refusal register), {summary.get('refused_known', 0)} refused before at this bound; "
+              f"class (named in its refusal register), {summary.get('refused_known', 0)} refused before at this bound, "
+              f"{len(summary.get('owed_oversize', ()))} of these formed by a model and still owed; "
               f"directory gate: {'every file re-reads' if not bad else f'{bad} file(s) refused'}")
         if unreachable:
             # Said in clear, and NOT folded into the exit code. The census
