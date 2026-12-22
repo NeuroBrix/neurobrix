@@ -539,10 +539,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 self.ctx.variable_resolver.resolved[
                     vace_control_conditioning.SCALE_VAR] = _scale
 
-        # Expose the active scheduler to _get_component_timestep_scale (video
-        # FlowEuler denoisers need num_train_timesteps as their timestep scale).
-        self._active_driver = driver
-
         # Initialize driver - pass image_seq_len for dynamic shifting
         if hasattr(driver, "set_timesteps"):
             kwargs = {}
@@ -660,8 +656,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 scaled_state = driver.scale_model_input(current_state, timestep)
                 self.ctx.variable_resolver.set(state_key, scaled_state)
 
-                scaled_timestep, _list_spec, _flow_conv = self._step_timestep_and_convention(
-                    comp_name, timestep, driver, do_cfg)
+                scaled_timestep, _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
                     encoder_dtype, _list_spec, _flow_conv, i2v_conditioning.apply, torch.Tensor)
@@ -689,7 +684,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     if model_channels == 2 * state_channels:
                         split_dim = 2 if current_state.dim() == 3 else 1
                         model_output = model_output.chunk(2, dim=split_dim)[0]
-                    model_output = self._apply_step_velocity_sign(model_output, _flow_conv)
+                    model_output = self._signed_prediction(model_output, _flow_conv)
 
                     # DiT velocity-diff capture (NBX_DUMP_DIT): step-0 transformer
                     # inputs + raw velocity, for a matched-input comparison against
@@ -1265,106 +1260,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         latents = latents.permute(0, 4, 1, 2, 5, 3, 6)  # b c t (h/2) ph (w/2) pw
         latents = latents.reshape(b, channels, frames, height, width)
         return latents
-
-    def _get_component_timestep_scale(self, comp_name: str) -> float:
-        """
-        Get timestep scale for a loop component.
-
-        The built graph captures the model's own timestep scaling (e.g.,
-        FLUX `timestep * 1000` in forward()). The scheduler already produces
-        raw sigmas (0-1 for flow matching). NO compensation needed - the
-        graph handles the scaling internally.
-
-        Only applies explicit override from topology if set.
-        """
-        comp_info = self.ctx.pkg.topology.get("components", {}).get(comp_name, {})
-        attrs = comp_info.get("attributes", {})
-
-        explicit = attrs.get("timestep_scale")
-        if explicit is not None:
-            return float(explicit)
-
-        # Video flow-match denoisers (e.g. Mochi) consume the scheduler's RAW
-        # [0, num_train_timesteps] timesteps: the vendor pipeline passes
-        # `scheduler.timesteps` (= sigma * num_train) to the transformer
-        # un-normalized, and the transformer embeds them directly (no in-graph
-        # scaling). NeuroBrix's FlowEuler produces [0,1] sigmas, so the loop must
-        # scale by num_train_timesteps or the timestep embedding collapses to
-        # near-zero -> a coherent-but-unconditioned frame. Image flow models
-        # (Flux) normalize in-pipeline (t/1000) and scale in-graph, so they stay
-        # at 1.0. Gated on video + FlowEuler so non-flow video schedulers (Wan
-        # UniPC, CogVideoX DDIM - already at [0,1000]) are untouched.
-        driver = getattr(self, "_active_driver", None)
-        if (self.ctx.pkg.manifest.get("family") == "video"
-                and type(driver).__name__ == "FlowEulerScheduler"
-                and getattr(driver, "num_train_timesteps", None)):
-            num_train = float(getattr(driver, "num_train_timesteps"))
-            # Data-driven discriminator: some flow-match denoisers scale the
-            # timestep INTERNALLY (FLUX/MMDiT `t = time_factor * t`, captured as
-            # an in-graph `mul(input::timesteps, ~num_train)`). Those EXPECT the
-            # scheduler's raw [0,1] sigmas - applying the [0,num_train] scale here
-            # too would DOUBLE-scale (sigma*num_train then *time_factor in-graph),
-            # blowing past fp16 range -> inf -> cos/sin NaN -> dead latent
-            # (Open-Sora-v2). Mochi-style denoisers have NO in-graph scaling and
-            # genuinely need [0,num_train]. Detect per component, never branch on
-            # model name.
-            if self._graph_scales_timestep_internally(comp_name, num_train):
-                return 1.0
-            return num_train
-
-        return 1.0
-
-    def _graph_scales_timestep_internally(self, comp_name: str, num_train: float) -> bool:
-        """True if the component graph already up-scales the timestep input by
-        ~num_train (in-graph `time_factor` mul/div on a 'timestep' tensor).
-
-        Reads the captured DAG (executor._dag if loaded, else the component's
-        graph.json in the runtime cache). Result cached per component. Pure graph
-        inspection - no execution, no model-name branch. See
-        _get_component_timestep_scale for why this gates the [0,num_train] scale.
-        """
-        cache = getattr(self, "_ts_inscale_cache", None)
-        if cache is None:
-            cache = {}
-            self._ts_inscale_cache = cache
-        if comp_name in cache:
-            return cache[comp_name]
-
-        result = False
-        try:
-            ops = None
-            executor = self.ctx.executors.get(comp_name)
-            dag = getattr(executor, "_dag", None) if executor is not None else None
-            if isinstance(dag, dict):
-                ops = dag.get("ops")
-            if not ops:
-                import json as _json
-                gp = self.ctx.pkg.cache_path / "components" / comp_name / "graph.json"
-                if gp.exists():
-                    with open(gp, encoding="utf-8") as _f:
-                        ops = _json.load(_f).get("ops", {})
-            if ops:
-                lo, hi = num_train * 0.5, num_train * 2.0
-                for op in ops.values():
-                    if op.get("op_type") not in ("aten::mul", "aten::div"):
-                        continue
-                    ins = op.get("inputs", op.get("input_tensor_ids", [])) or []
-                    if not any("timestep" in str(t).lower() for t in ins):
-                        continue
-                    for a in op.get("attributes", {}).get("args", []) or []:
-                        if isinstance(a, dict) and a.get("type") == "scalar":
-                            v = abs(float(a.get("value", 0.0)))
-                            if lo <= v <= hi:
-                                result = True
-                                break
-                    if result:
-                        break
-        except Exception:
-            result = False
-
-        cache[comp_name] = result
-        return result
-
 
 def _place_scheduler_state(driver, ref) -> None:
     """Move a restored scheduler's tensors onto the latent's device.

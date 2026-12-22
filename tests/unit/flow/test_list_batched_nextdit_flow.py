@@ -1,4 +1,4 @@
-"""Unit tests for list-batched NextDiT denoiser I/O, flow-matching step conventions,
+"""Unit tests for list-batched NextDiT denoiser I/O, the declared step convention in the loop,
 VAE shift_factor, FlowEuler linspace_inclusive sigmas, and diffusion chat-template tokenization.
 
 All tests run 100 % on CPU without GPU.
@@ -33,9 +33,6 @@ from neurobrix.pytorch.core.runtime.resolution.list_batched_denoiser import (
     trim_caption_embedding as _torch_trim_caption_embedding,
 )
 from neurobrix.core.runtime.resolution.list_batched_denoiser import (
-    apply_model_timestep_convention,
-    apply_velocity_sign,
-    flow_step_convention,
     list_batched_spec,
     unpack_list_batched_output,
 )
@@ -202,56 +199,6 @@ def test_list_batched_spec_on_real_zimage_container_if_present():
 
 
 # ---------------------------------------------------------------------------
-# 2. Flow step convention (timestep inversion, velocity sign, CFG formula)
-# ---------------------------------------------------------------------------
-
-def test_flow_step_convention_nextdit_vs_standard():
-    sched = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 3.0})
-    ctx = _make_ctx(_make_nextdit_dag(2))
-    spec = list_batched_spec(ctx, "transformer")
-
-    conv = flow_step_convention(ctx, "transformer", sched, list_spec=spec)
-    assert conv == {
-        "invert_model_timestep": True,
-        "velocity_sign": -1.0,
-        "cfg_formula": "pos_plus_scale_diff",
-    }
-
-    # Standard denoiser (no list_spec): untouched
-    std_conv = flow_step_convention(ctx, "transformer", sched, list_spec=None)
-    assert std_conv == {
-        "invert_model_timestep": False,
-        "velocity_sign": 1.0,
-        "cfg_formula": "standard",
-    }
-
-    # Explicit overrides in topology take precedence
-    ctx_override = _make_ctx(
-        _make_nextdit_dag(2),
-        loop_extra={"invert_model_timestep": False, "velocity_sign": 1.0, "cfg_formula": "standard"},
-    )
-    over = flow_step_convention(ctx_override, "transformer", sched, list_spec=spec)
-    assert over == {
-        "invert_model_timestep": False,
-        "velocity_sign": 1.0,
-        "cfg_formula": "standard",
-    }
-
-
-def test_apply_timestep_and_velocity_conventions():
-    conv = {"invert_model_timestep": True, "velocity_sign": -1.0, "cfg_formula": "pos_plus_scale_diff"}
-    sigma = torch.tensor([0.75], dtype=torch.float32)
-    t_model = apply_model_timestep_convention(sigma, conv)
-    assert torch.allclose(t_model, torch.tensor([0.25]))
-
-    v = torch.tensor([1.0, -2.5])
-    assert torch.equal(apply_velocity_sign(v, conv), torch.tensor([-1.0, 2.5]))
-
-    nbx_v = _FakeTensor(np.array([1.0, -2.5], dtype=np.float32))
-    np.testing.assert_array_equal(apply_velocity_sign(nbx_v, conv).numpy(), np.array([-1.0, 2.5], dtype=np.float32))
-
-
-# ---------------------------------------------------------------------------
 # 3. Caption trimming (PyTorch + Tensor narrow path)
 # ---------------------------------------------------------------------------
 
@@ -386,7 +333,11 @@ def test_iterative_process_handler_nextdit_loop_matches_zimage_math(tmp_path):
 
     vr = _MockVR()
     (tmp_path / "components" / "transformer").mkdir(parents=True)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    # Z-Image's declared step convention (contract 2.2): (1000 - t) / 1000 on the raw timestep, the prediction
+    # negated, the guidance pos + s * (pos - neg) (Tongyi-MAI/Z-Image@26f23eda pipeline.py:223, :274, :253-268)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {
+        "timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
+        "cfg_formula": "pos_plus_scale_diff"}}))
     pkg = SimpleNamespace(
         topology=topology,
         manifest={"family": "image", "model_name": "test-nextdit"},
@@ -435,17 +386,18 @@ def test_iterative_process_handler_nextdit_loop_matches_zimage_math(tmp_path):
     ref_sched = FlowEulerScheduler(sched_cfg)
     ref_sched.set_timesteps(4)
     ref_state = init_latent.clone()
-    for step_idx, sigma in enumerate(ref_sched.timesteps):
+    for step_idx, (sigma, t) in enumerate(zip(ref_sched.sigmas, ref_sched.timesteps)):
         call = seen_calls[step_idx]
-        # Model received t_model = 1.0 - sigma with shape [2]
-        assert torch.allclose(call["t"], torch.full((2,), 1.0 - float(sigma.item())))
+        # The scheduler emits the raw t = sigma * 1000; the model received (1000 - t) / 1000 = 1 - sigma, shape [2]
+        assert torch.allclose(t, sigma * 1000.0)
+        assert torch.allclose(call["t"], torch.full((2,), 1.0 - float(sigma.item())), atol=1e-6)
         # Model received x.0 [16, 1, 4, 4] and trimmed cap_feats.0 [3, 8]
         assert tuple(call["x.0"].shape) == (16, 1, 4, 4)
         assert tuple(call["cap_feats.0"].shape) == (3, 8)
         assert torch.equal(call["cap_feats.0"], pos_emb[0, :3])
         # Negated velocity fed to scheduler.step
         noise_pred = -(ref_state * 2.0)
-        ref_state = ref_sched.step(noise_pred, sigma, ref_state)["prev_sample"]
+        ref_state = ref_sched.step(noise_pred, t, ref_state)["prev_sample"]
 
     assert torch.allclose(vr.get("global.x"), ref_state, atol=1e-6)
 

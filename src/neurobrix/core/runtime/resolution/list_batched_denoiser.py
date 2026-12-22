@@ -1,4 +1,7 @@
-"""List-batched denoiser I/O & flow-matching step convention (NextDiT / Lumina2 / Z-Image).
+"""List-batched denoiser I/O (NextDiT / Lumina2 / Z-Image).
+
+The step convention (timestep, prediction sign, guidance formula) is the denoiser's declared one
+(`core.runtime.resolution.denoiser_step`).
 
 Pure, torch-free brick (R33): works identically on torch.Tensor (compiled branch)
 and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
@@ -8,12 +11,7 @@ and NBXTensor (Triton branch) through their shared tensor methods (`narrow`,
 1. `list_batched_spec(ctx, comp_name)` inspects the denoiser graph / topology inputs
    for dot-indexed list slots (`x.0`, `x.1`, ..., `cap_feats.0`, `cap_feats.1`, ...).
    Returns None for every standard batched denoiser (Flux, SD3, SDXL, Wan, Sana, ...).
-2. `flow_step_convention(ctx, comp_name, driver, list_spec)` resolves the denoiser
-   timestep transform (`invert_model_timestep`: t_model = 1.0 - sigma), velocity sign
-   (`velocity_sign`: -1.0 or +1.0), and CFG formula (`pos_plus_scale_diff` vs `standard`)
-   from explicit container declarations first, then from the structural NextDiT +
-   FlowEuler(invert_sigmas=False) contract.
-3. `trim_caption_embedding`, `build_list_batched_passes`, `unpack_list_batched_output`
+2. `trim_caption_embedding`, `build_list_batched_passes`, `unpack_list_batched_output`
    handle unbatched `[C, 1, H, W]` state slices, mask-trimmed `[L_i, D]` captions,
    1-slot or 2-slot graphs, with or without CFG, and output reassembly to `[B, C, H, W]`.
 """
@@ -26,7 +24,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix import branch_door as _branch_door
 
 _INDEXED_RE = re.compile(r"^(.+)\.(\d+)$")
-_FLOW_EULER_CLASSES = ("FlowEulerScheduler", "TritonFlowEulerScheduler")
 
 
 def _component_dag(ctx: Any, comp_name: str) -> Optional[Dict[str, Any]]:
@@ -154,94 +151,6 @@ def list_batched_spec(ctx: Any, comp_name: str) -> Optional[Dict[str, Any]]:
         "output_names": _resolve_list_output_names(dag, slot_count),
         "state0_shape": state0_shape,
     }
-
-
-def flow_step_convention(
-    ctx: Any,
-    comp_name: str,
-    driver: Any,
-    list_spec: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Resolve timestep inversion, velocity sign, and CFG formula for a loop component.
-
-    Precedence:
-      1. Explicit container declarations (topology.flow.loop / component attributes /
-         extracted_values.<comp_name>).
-      2. Structural NextDiT contract: list-batched `[C, 1, H, W]` + caption denoiser
-         paired with FlowEulerScheduler(invert_sigmas=False) ->
-         invert_model_timestep=True, velocity_sign=-1.0, cfg_formula="pos_plus_scale_diff".
-      3. Standard defaults (invert_model_timestep=False, velocity_sign=1.0, cfg_formula="standard").
-    """
-    topo = ctx.pkg.topology
-    loop_def = topo.get("flow", {}).get("loop", {}) or {}
-    comp_attrs = (topo.get("components", {}).get(comp_name, {}) or {}).get("attributes", {}) or {}
-    extracted = (topo.get("extracted_values", {}).get(comp_name, {}) or {})
-
-    def _lookup(key: str):
-        for src in (loop_def, comp_attrs, extracted):
-            if key in src and src[key] is not None:
-                return src[key]
-        return None
-
-    invert_ts = _lookup("invert_model_timestep")
-    vel_sign = _lookup("velocity_sign")
-    if vel_sign is None:
-        neg_flag = _lookup("negate_model_output")
-        if neg_flag is not None:
-            vel_sign = -1.0 if bool(neg_flag) else 1.0
-    cfg_formula = _lookup("cfg_formula")
-
-    is_nextdit_flow = (
-        list_spec is not None
-        and list_spec.get("cond_prefix") is not None
-        and list_spec.get("frame_axis") == 1
-        and type(driver).__name__ in _FLOW_EULER_CLASSES
-        and not getattr(driver, "invert_sigmas", False)
-    )
-
-    if invert_ts is None:
-        invert_ts = bool(is_nextdit_flow)
-    else:
-        invert_ts = bool(invert_ts)
-
-    if vel_sign is None:
-        vel_sign = -1.0 if is_nextdit_flow else 1.0
-    else:
-        vel_sign = float(vel_sign)
-
-    if cfg_formula is None:
-        cfg_formula = "pos_plus_scale_diff" if is_nextdit_flow else "standard"
-    else:
-        cfg_formula = str(cfg_formula)
-        if cfg_formula not in ("standard", "pos_plus_scale_diff"):
-            raise RuntimeError(
-                f"ZERO FALLBACK: unknown cfg_formula {cfg_formula!r} on component {comp_name}."
-            )
-
-    return {
-        "invert_model_timestep": invert_ts,
-        "velocity_sign": vel_sign,
-        "cfg_formula": cfg_formula,
-    }
-
-
-def apply_model_timestep_convention(timestep: Any, convention: Dict[str, Any]) -> Any:
-    """Transform scheduler timestep into the denoiser input convention (e.g. 1.0 - sigma)."""
-    if not convention.get("invert_model_timestep"):
-        return timestep
-    if isinstance(timestep, (int, float)):
-        return 1.0 - float(timestep)
-    return 1.0 - timestep
-
-
-def apply_velocity_sign(model_output: Any, convention: Dict[str, Any]) -> Any:
-    """Apply the declared velocity sign convention before scheduler.step."""
-    sign = float(convention.get("velocity_sign", 1.0))
-    if sign == 1.0:
-        return model_output
-    if sign == -1.0:
-        return -model_output
-    return model_output * sign
 
 
 def resolve_state_variable_alias(ctx: Any, state_key: str) -> Any:

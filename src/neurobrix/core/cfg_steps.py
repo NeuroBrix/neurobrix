@@ -4,9 +4,7 @@ loads torch); the tensors `apply_guidance` combines are each branch's own.
 """
 from __future__ import annotations
 
-import json
 from enum import Enum, auto
-from pathlib import Path
 from typing import Any, Callable
 
 #: contract 2.2 `config.cfg_formula`: how a component's two guidance branches combine (closed set)
@@ -22,16 +20,9 @@ def _component_fact(cache_path: Any, component: str, key: str, allowed: tuple) -
     """Contract 2.2 `config.<key>` of `component` (`components/<component>/profile.json`), in its closed set, or a
     refusal naming the component and the key. (The contract reader is imported here: this module loads standalone,
     with no package import, test-proved.)"""
-    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-    path = Path(cache_path) / "components" / component / "profile.json"
-    if not path.is_file():
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} does not exist; contract 2.2 places "
-                              f"'{component}' config.{key} in it.")
-    with open(path, encoding="utf-8") as f:
-        profile = json.load(f)
-    where = f"components/{component}/profile.json"
-    config = read_fact(profile, "config", where=where, kind=dict)
-    return read_fact(config, key, where=f"{where} config", kind=str, allowed=allowed)
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    return read_fact(config, key, where=where, kind=str, allowed=allowed)
 
 
 def cfg_formula_of(cache_path: Any, component: str) -> str:

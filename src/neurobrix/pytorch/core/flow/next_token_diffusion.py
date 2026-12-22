@@ -85,12 +85,17 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
 
+    def _step_convention(self) -> dict:
+        """Contract 2.2 (amendment 6): the prediction head's declared step convention, read once per flow - its
+        timestep scale and convention, prediction sign and guidance combination (`denoiser_step_convention`)."""
+        if getattr(self, "_head_convention", None) is None:
+            from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
+            self._head_convention = denoiser_step_convention(self.ctx.pkg.cache_path, self.HEAD)
+        return self._head_convention
+
     def _guidance_formula(self) -> str:
-        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
-        if getattr(self, "_cfg_formula", None) is None:
-            from neurobrix.core.cfg_steps import cfg_formula_of
-            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
-        return self._cfg_formula
+        """The prediction head's declared guidance combination (`_step_convention`)."""
+        return self._step_convention()["cfg_formula"]
 
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
@@ -491,17 +496,19 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         timesteps = scheduler.timesteps
         if timesteps is None:
             raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
+        conv = self._step_convention()
         for t in timesteps:
             half = speech[: speech.shape[0] // 2]
             combined = torch.cat([half, half], dim=0)                        # [2, 64]
             # Float timesteps: the diffusion head graph built a float timestep
             # (vendor head's sinusoid embedding follows t's dtype).
-            t_batch = t.repeat(combined.shape[0]).to(device=device).float()  # [2]
+            t_batch = model_timestep(t.repeat(combined.shape[0]).to(device=device).float(), conv)  # [2]
             eps = self._head_forward(combined, t_batch, cond)                # [2, 64]
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
-            # CFG guidance via the unified CFGEngine (single formula authority).
-            # Identical to the prior inline `uncond + scale*(cond - uncond)`.
-            half_eps = CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
+            # CFG guidance via the unified CFGEngine (single formula authority), signed as the head declares.
+            half_eps = signed_prediction(
+                CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
             eps = torch.cat([half_eps, half_eps], dim=0)
             out = scheduler.step(eps, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out

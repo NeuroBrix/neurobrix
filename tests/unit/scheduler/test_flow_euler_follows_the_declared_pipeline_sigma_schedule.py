@@ -38,7 +38,7 @@ def _triton(decl):
 
 
 def _ts(s):
-    return [float(t) for t in (s._ts_np if hasattr(s, "_ts_np") else s.timesteps)]
+    return [float(t) for t in s.sigmas]       # the schedule; the raw timesteps are sigma * num_train_timesteps
 
 
 @pytest.mark.parametrize("engine", [_torch, _triton])
@@ -59,9 +59,9 @@ def test_the_vendor_run_s_four_step_sigmas_are_reproduced():
 
 def test_absent_the_scheduler_keeps_its_own_linspace_byte_for_byte():
     s = _torch(None); s.set_timesteps(20)
-    assert torch.equal(s.timesteps, 1.0 - torch.linspace(1, 0, 21)[:-1])
+    assert torch.equal(s.sigmas, 1.0 - torch.linspace(1, 0, 21)[:-1])
     s2 = _torch({"family": "linspace"}); s2.set_timesteps(20)
-    assert torch.equal(s2.timesteps, s.timesteps)
+    assert torch.equal(s2.sigmas, s.sigmas)
 
 
 @pytest.mark.parametrize("decl", [{"family": "cosine"}, {"family": "linear_quadratic"}, "linear_quadratic"])

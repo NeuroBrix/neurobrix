@@ -269,19 +269,18 @@ class IterativeSteps:
         from neurobrix.core.runtime.resolution.list_batched_denoiser import resolve_encoder_hidden_key
         return resolve_encoder_hidden_key(self.ctx, enc_name)
 
-    def _flow_component_convention(self, comp_name: str, driver, do_cfg: bool):
-        """Cached (list_batched_spec, flow_step_convention) for a loop component."""
+    def _flow_component_convention(self, comp_name: str):
+        """Cached (list_batched_spec, contract 2.2 step convention) for a loop component: the convention is what the
+        denoiser declares in its profile config (`denoiser_step_convention`), refused by name when it declares none."""
         cache = getattr(self, "_flow_conv_cache", None)
         if cache is None:
             cache = {}
             self._flow_conv_cache = cache
         if comp_name not in cache:
-            from neurobrix.core.runtime.resolution.list_batched_denoiser import (
-                list_batched_spec, flow_step_convention,
-            )
+            from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
+            from neurobrix.core.runtime.resolution.list_batched_denoiser import list_batched_spec
             lspec = list_batched_spec(self.ctx, comp_name) if self._is_loop_component(comp_name) else None
-            conv = flow_step_convention(self.ctx, comp_name, driver, list_spec=lspec)
-            cache[comp_name] = (lspec, conv)
+            cache[comp_name] = (lspec, denoiser_step_convention(self.ctx.pkg.cache_path, comp_name))
         return cache[comp_name]
 
     def _execute_list_batched_step(
@@ -326,13 +325,12 @@ class IterativeSteps:
         )
 
 
-    def _step_timestep_and_convention(self, comp_name: str, timestep, driver, do_cfg: bool):
-        """Scale timestep + apply flow convention; return (scaled_timestep, list_spec, flow_conv)."""
-        from neurobrix.core.runtime.resolution.list_batched_denoiser import apply_model_timestep_convention
-        comp_scale = self._get_component_timestep_scale(comp_name)
-        scaled_ts = timestep * comp_scale if comp_scale != 1.0 else timestep
-        list_spec, flow_conv = self._flow_component_convention(comp_name, driver, do_cfg)
-        return apply_model_timestep_convention(scaled_ts, flow_conv), list_spec, flow_conv
+    def _step_timestep_and_convention(self, comp_name: str, timestep):
+        """The denoiser's timestep input from the scheduler's raw `timestep` (its declared convention and scale);
+        returns (model_timestep, list_spec, flow_conv)."""
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
+        list_spec, flow_conv = self._flow_component_convention(comp_name)
+        return model_timestep(timestep, flow_conv), list_spec, flow_conv
 
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
@@ -356,9 +354,9 @@ class IterativeSteps:
         return self._execute_component(comp_name, "loop", ts_arg)
 
     @staticmethod
-    def _apply_step_velocity_sign(model_output, flow_conv):
-        from neurobrix.core.runtime.resolution.list_batched_denoiser import apply_velocity_sign
-        return apply_velocity_sign(model_output, flow_conv)
+    def _signed_prediction(model_output, flow_conv):
+        from neurobrix.core.runtime.resolution.denoiser_step import signed_prediction
+        return signed_prediction(model_output, flow_conv)
 
 
 def required_num_steps(ctx):

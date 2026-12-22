@@ -23,7 +23,7 @@ mirrors the vendor pipeline op-for-op:
     -> image_vae decode leg -> resolved["global.output_image"]
        (the CLI writes the PNG; the flow never writes files)
 
-Every quantity is read from topology.flow.image_gen / pkg.defaults -
+Every model value is read at its contract place (core.flow.image_gen.image_gen_facts):
 no model names, no literals (ZERO FALLBACK on missing contract keys).
 The RNG is the generation.seed chain (CLI global.seed override >
 defaults.seed > raise), driving latent init deterministically.
@@ -32,7 +32,7 @@ import time
 from typing import Any, Dict
 import torch
 from neurobrix.core.flow.base import FlowLeg
-from neurobrix.core.flow.image_gen import log, require  # this file's pure names: one object, shared state
+from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts, log  # this file's pure names: one object, shared state
 
 
 class ImageGenLeg(FlowLeg):
@@ -58,49 +58,21 @@ class ImageGenLeg(FlowLeg):
 
     # ── the leg ──
 
-    def _resolve_image_gen_cfg(self):
-        """Read and validate image_gen topology, dimensions, guidance, and seed."""
-        ig = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
-        if not ig:
-            raise RuntimeError("ZERO FALLBACK: image-gen leg invoked without topology.flow.image_gen.")
-        comps = require(ig, "components", "functional component slots")
-        c_conn = require(comps, "connector", "image_gen components")
-        c_den = require(comps, "denoiser", "image_gen components")
-        c_vae = require(comps, "vae", "image_gen components")
-        sched_c = require(ig, "scheduler", "scheduler contract")
-        # Per-component timestep scale (the
-        # _get_component_timestep_scale doctrine): our flow schedulers
-        # expose raw [0,1] sigmas; the DiT conditions on sigma*1000.
-        ts_scale = float(require(ig, "timestep_scale", "timestep conditioning"))
-        vae_c = require(ig, "vae", "vae contract")
-        vae_scale = int(require(vae_c, "vae_scale_factor", "vae contract"))
-        lat_ch = int(require(vae_c, "latent_channels", "vae contract"))
-        vae_scaling = float(require(vae_c, "scaling_factor", "vae contract"))
-        vae_shift = float(require(vae_c, "shift_factor", "vae contract"))
-        steps = int(self.resolved.get("global.steps") or require(ig, "steps", "guidance contract"))
-        gscale = float(self.resolved.get("global.guidance_scale") or require(ig, "guidance_scale", "guidance contract"))
-        height = int(self.resolved.get("global.height") or require(ig, "height", "geometry"))
-        width = int(self.resolved.get("global.width") or require(ig, "width", "geometry"))
-        # Registry-driven seed (generation.seed → defaults.json);
-        # CLI global.seed overrides. `is None` checks - seed 0 legal.
-        seed_v = self.resolved.get("global.seed")
-        if seed_v is None:
-            seed_v = self.ctx.pkg.defaults.get("seed")
-        if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; re-import a current build or pass --set global.seed.")
-        return c_conn, c_den, c_vae, sched_c, ts_scale, vae_scale, lat_ch, vae_scaling, vae_shift, steps, gscale, height, width, int(seed_v)
-
-    def _denoise_image_latents(self, c_den, sched_c, ts_scale, vae_scale, lat_ch, cond, steps, gscale, height, width, seed, device, dtype):
-        """Initialize latents from the shared seeded draw and run FlowMatchEuler with 2-chunk CFG."""
+    def _denoise_image_latents(self, facts, cond, device, dtype):
+        """Initialize latents from the shared seeded draw and run the declared scheduler with 2-chunk CFG."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         from neurobrix.pytorch.seeded_draw import seeded_gaussian
         from neurobrix.core.flow.step_cache import StepCache
-        scheduler = SchedulerFactory.create({"_class_name": str(require(sched_c, "type", "scheduler contract")), **{k: v for k, v in sched_c.items() if k != "type"}})
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
+        scheduler = SchedulerFactory.create(facts["scheduler_config"])
+        steps, vae_scale = facts["steps"], facts["vae_scale_factor"]
         # Latent init through the SHARED seeded frontier (R30): both
         # engines consume the same CPU fp32 array, so they start from
         # bit-identical noise - RNG provenance can never explain a
         # cross-engine divergence.
-        latents = torch.from_numpy(seeded_gaussian(seed, (1, lat_ch, height // vae_scale, width // vae_scale))).to(device=device, dtype=dtype)
+        latents = torch.from_numpy(seeded_gaussian(
+            facts["seed"], (1, facts["latent_channels"], facts["height"] // vae_scale, facts["width"] // vae_scale),
+        )).to(device=device, dtype=dtype)
         scheduler.set_timesteps(steps, device=device)
         if scheduler.timesteps is None:
             raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
@@ -115,14 +87,15 @@ class ImageGenLeg(FlowLeg):
                 guided = sc.prev_pred
             else:
                 noise_pred = self._run(
-                    c_den, hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
-                    timestep=torch.full((2,), float(t) * ts_scale, device=device, dtype=dtype),
+                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
+                    timestep=torch.full((2,), float(model_timestep(float(t), facts["convention"])),
+                                        device=device, dtype=dtype),
                     encoder_hidden_states=cond, return_dict=False,
                 )
                 if isinstance(noise_pred, (tuple, list)):
                     noise_pred = noise_pred[0]
                 uncond, text = noise_pred.chunk(2)
-                guided = uncond + gscale * (text - uncond)
+                guided = guided_prediction(uncond, text, facts)
                 if sc is not None:
                     sc.observe(guided)
             latents = scheduler.step(guided.float(), t, latents.float(), return_dict=False).to(dtype)
@@ -134,25 +107,24 @@ class ImageGenLeg(FlowLeg):
 
     def run(self, state: Dict[str, Any]) -> None:
         t0 = time.perf_counter()
-        c_conn, c_den, c_vae, sched_c, ts_scale, vae_scale, lat_ch, vae_scaling, vae_shift, steps, gscale, height, width, seed = self._resolve_image_gen_cfg()
+        facts = image_gen_facts(self.ctx, self.resolved)
         device, dtype = state["device"], state["dtype"]
         self._device = device
-        log.debug(f"   [image_gen] leg start: {width}x{height} steps={steps} cfg={gscale} seed={seed}")
+        log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={facts['steps']} "
+                  f"cfg={facts['guidance_scale']} seed={facts['seed']}")
         # ── 1. connector → prompt embeds ─────────────────────────────
         # The condition ENCODER pass lives in the vlm splice branch
         # (the gen spans + query-token constants ride the six-input
         # splice contract; the graph splices them) - the leg receives
         # the LAST scale's gen hiddens ready for the bridge.
         gen_hidden = state["gen_hidden"]  # [1, s², H]
-        prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)
+        prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0  # vendor contract
         cond = torch.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
-        latents = self._denoise_image_latents(
-            c_den, sched_c, ts_scale, vae_scale, lat_ch, cond, steps, gscale, height, width, seed, device, dtype
-        )
+        latents = self._denoise_image_latents(facts, cond, device, dtype)
         # ── 6. VAE decode ─────────────────────────────────────────────
-        z = latents.float() / vae_scaling + vae_shift
-        image = self._run(c_vae, sample=z.to(dtype))
+        z = decoded_latents(latents.float(), facts)
+        image = self._run(facts["vae"], sample=z.to(dtype))
         self.resolved["global.output_image"] = image
         log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")

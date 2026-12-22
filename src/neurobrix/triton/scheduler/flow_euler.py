@@ -1,8 +1,10 @@
 """Triton FlowEuler - zero-torch mirror of core/module/scheduler/flow/flow_euler.py.
 
-Flow-matching Euler: timesteps run 1 -> 0 (with optional time-shift), sigma == t,
-and each step is  prev = sample + (t_next - t) * model_output. numpy for the
-timestep schedule, Python float for the dt scalar, Tensor for the latent.
+Flow-matching Euler: sigmas run 1 -> 0 (with optional time-shift), the timesteps the
+loop reads are the raw `sigma * num_train_timesteps` (contract 2.2: the denoiser's
+declared timestep_scale and convention apply to them), and each step is
+prev = sample + (sigma_next - sigma) * model_output. numpy for the sigma schedule,
+Python float for the dt scalar, Tensor for the latent.
 No torch. Used by Sana/Flex/SD3-class flow-matching diffusion in triton mode.
 """
 import math
@@ -32,9 +34,7 @@ class TritonFlowEulerScheduler(TritonScheduleBeginMixin):
         # R30 mirror: the length the pipeline's dynamic shift reads.
         self.dynamic_shift_length = _validate_dynamic_shift_length(config.get("dynamic_shift_length"))
         self.shift_frames_pointer = (self.dynamic_shift_length or {}).get("frames")
-        # Video flow-match denoisers (Mochi) consume RAW [0, num_train_timesteps]
-        # timesteps; the loop scales the [0,1] sigma by this (R30 mirror of core
-        # _get_component_timestep_scale, commit 3770103 part 2).
+        # The raw timestep is sigma * num_train_timesteps (R30 mirror of core flow_euler.py).
         self.num_train_timesteps = int(config.get("num_train_timesteps", 1000))
         self.num_inference_steps = None
         self._ts_np = None          # np.float64 [N] - internal
@@ -57,8 +57,8 @@ class TritonFlowEulerScheduler(TritonScheduleBeginMixin):
             ts = mu * ts / (1 + (mu - 1) * ts)
         if self.invert_sigmas:
             ts = 1.0 - ts
-        self._ts_np = ts.copy()
         self.sigmas = ts.copy()
+        self._ts_np = ts * self.num_train_timesteps
         # Exposed as Tensor [1] floats (tensor-like timesteps for loop/CFG).
         self.timesteps = [Tensor.from_numpy(np.array([float(t)], dtype=np.float32))
                           for t in self._ts_np]
@@ -76,14 +76,15 @@ class TritonFlowEulerScheduler(TritonScheduleBeginMixin):
              return_dict: bool = True, **kwargs):
         if self.num_inference_steps is None:
             raise RuntimeError("ZERO FALLBACK: set_timesteps() before step()")
-        t = float(timestep.item()) if isinstance(timestep, Tensor) else float(timestep)
-        if self._step_index < len(self._ts_np) - 1:
-            t_next = float(self._ts_np[self._step_index + 1])
+        # The step reads the sigmas at its own index (the raw timestep is the denoiser's input) - R30 mirror.
+        sigma = float(self.sigmas[self._step_index])
+        if self._step_index < len(self.sigmas) - 1:
+            sigma_next = float(self.sigmas[self._step_index + 1])
         else:
             # Terminal sigma: 1.0 for inverted flow (Mochi), 0.0 otherwise -
             # mirrors core flow_euler.py + diffusers' torch.cat([sigmas, 1/0]).
-            t_next = 1.0 if self.invert_sigmas else 0.0
-        dt = t_next - t
+            sigma_next = 1.0 if self.invert_sigmas else 0.0
+        dt = sigma_next - sigma
         prev = sample + model_output * dt
         self._step_index += 1
         return {"prev_sample": prev} if return_dict else prev

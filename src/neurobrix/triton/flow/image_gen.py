@@ -12,21 +12,19 @@ Structure is the compiled leg's, section for section:
   1. condition_connector run on the LAST scale's gen hiddens (delivered
      by the vlm splice branch) -> prompt_embeds; negative = zero embeds
      (vendor contract).
-  2. FlowMatchEuler loop (TritonSchedulerFactory, shift from the
-     contract) with 2-chunk CFG over the denoiser component; timestep
-     conditioning through the contract's timestep_scale
-     (per-component-scale doctrine: our flow schedulers expose raw
-     [0,1] sigmas; the DiT conditions on sigma*1000).
-  3. image_vae decode leg (contract scaling/shift factors) ->
+  2. The declared scheduler's loop (TritonSchedulerFactory over
+     modules/scheduler/scheduler_config.json) with 2-chunk CFG over the
+     denoiser component; its timestep, guidance formula and prediction
+     sign are the denoiser's declared step convention.
+  3. image_vae decode leg (the VAE's declared scaling/shift factors) ->
      resolved["global.output_image"] (the CLI writes the PNG; the flow
      never writes files).
 
-Every quantity comes from topology.flow.image_gen / pkg.defaults - no
-model names, no literals (ZERO FALLBACK on missing contract keys).
+Every model value is read at its contract place (core.flow.image_gen.image_gen_facts):
+no model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
 import nbxtensor
-import functools
 import time
 from typing import Any, Dict
 
@@ -36,12 +34,9 @@ from nbxtensor import Tensor
 from nbxtensor.random import seeded_gaussian
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
-from neurobrix.core.flow.shared_steps import require_contract
+from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts
 import logging
 _log = logging.getLogger(__name__)
-
-
-_require = functools.partial(require_contract, "image_gen")   # this leg's contract block
 
 
 class ImageGenLeg(FlowLeg):
@@ -78,70 +73,31 @@ class ImageGenLeg(FlowLeg):
     # ── the leg ──
 
     def run(self, state: Dict[str, Any]) -> None:
-        ig = self.ctx.pkg.topology.get("flow", {}).get("image_gen")
-        if not ig:
-            raise RuntimeError(
-                "ZERO FALLBACK: image-gen leg invoked without "
-                "topology.flow.image_gen.")
+        facts = image_gen_facts(self.ctx, self.resolved)
         t0 = time.perf_counter()
         gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
         dtype = state["dtype"]
         self._dev = int(gen_hidden.device.index)
-
-        comps = _require(ig, "components", "functional component slots")
-        c_conn = _require(comps, "connector", "image_gen components")
-        c_den = _require(comps, "denoiser", "image_gen components")
-        c_vae = _require(comps, "vae", "image_gen components")
-
-        steps = int(self.resolved.get("global.steps")
-                    or _require(ig, "steps", "guidance contract"))
-        gscale = float(self.resolved.get("global.guidance_scale")
-                       or _require(ig, "guidance_scale", "guidance contract"))
-        height = int(self.resolved.get("global.height")
-                     or _require(ig, "height", "geometry"))
-        width = int(self.resolved.get("global.width")
-                    or _require(ig, "width", "geometry"))
-        sched_c = _require(ig, "scheduler", "scheduler contract")
-        # Per-component timestep scale (the
-        # _get_component_timestep_scale doctrine): our flow schedulers
-        # expose raw [0,1] sigmas; the DiT conditions on sigma*1000.
-        ts_scale = float(_require(ig, "timestep_scale",
-                                  "timestep conditioning"))
-
-        # Registry-driven seed (generation.seed → defaults.json);
-        # CLI global.seed overrides. `is None` checks - seed 0 legal.
-        _seed_v = self.resolved.get("global.seed")
-        if _seed_v is None:
-            _seed_v = self.ctx.pkg.defaults.get("seed")
-        if _seed_v is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed - the build must emit "
-                "generation.seed into defaults.json; re-import a current "
-                "build or pass --set global.seed.")
-        seed = int(_seed_v)
-        _log.debug(f"   [image_gen] leg start: {width}x{height} steps={steps} "
-                   f"cfg={gscale} seed={seed}")
+        steps = facts["steps"]
+        _log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={steps} "
+                   f"cfg={facts['guidance_scale']} seed={facts['seed']}")
 
         # ── 1. connector → prompt embeds ─────────────────────────────
-        prompt_embeds = self._run(c_conn, hidden_states=gen_hidden)
+        prompt_embeds = self._run(facts["connector"], hidden_states=gen_hidden)
         neg_embeds = prompt_embeds * 0.0                     # vendor contract
         cond = nbxtensor.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
 
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
-        scheduler = TritonSchedulerFactory.create({
-            "_class_name": str(_require(sched_c, "type",
-                                        "scheduler contract")),
-            **{k: v for k, v in sched_c.items() if k != "type"}})
-        vae_c = _require(ig, "vae", "vae contract")
-        vae_scale = int(_require(vae_c, "vae_scale_factor", "vae contract"))
-        lat_ch = int(_require(vae_c, "latent_channels", "vae contract"))
-        h_lat, w_lat = height // vae_scale, width // vae_scale
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
+        scheduler = TritonSchedulerFactory.create(facts["scheduler_config"])
+        vae_scale, lat_ch = facts["vae_scale_factor"], facts["latent_channels"]
+        h_lat, w_lat = facts["height"] // vae_scale, facts["width"] // vae_scale
         # Latent init through the SHARED seeded frontier (R30): both
         # engines consume the same CPU fp32 array - RNG provenance can
         # never explain a cross-engine divergence.
         latents = Tensor.from_numpy(
-            seeded_gaussian(seed, (1, lat_ch, h_lat, w_lat)), device=self._dev)
+            seeded_gaussian(facts["seed"], (1, lat_ch, h_lat, w_lat)), device=self._dev)
 
         scheduler.set_timesteps(steps)
         timesteps = scheduler.timesteps
@@ -169,10 +125,10 @@ class ImageGenLeg(FlowLeg):
             lat_h = latents.to(dtype)
             lat_in = nbxtensor.cat([lat_h, lat_h], dim=0)
             t_in = Tensor.from_numpy(
-                np.full((2,), t_f * ts_scale, dtype=np.float32),
+                np.full((2,), model_timestep(t_f, facts["convention"]), dtype=np.float32),
                 device=self._dev).to(dtype)
             noise_pred = self._run(
-                c_den, hidden_states=lat_in,
+                facts["denoiser"], hidden_states=lat_in,
                 timestep=t_in, encoder_hidden_states=cond,
                 return_dict=False)
             if isinstance(noise_pred, (tuple, list)):
@@ -180,7 +136,7 @@ class ImageGenLeg(FlowLeg):
             half = int(noise_pred.shape[0]) // 2
             uncond = noise_pred.narrow(0, 0, half).contiguous()
             text = noise_pred.narrow(0, half, half).contiguous()
-            guided = uncond + (text - uncond) * gscale
+            guided = guided_prediction(uncond, text, facts)
             if _sc is not None:
                 _sc.observe(guided)
             latents = scheduler.step(
@@ -192,10 +148,8 @@ class ImageGenLeg(FlowLeg):
             _sc.report()
 
         # ── 3. VAE decode ─────────────────────────────────────────────
-        sf = float(_require(vae_c, "scaling_factor", "vae contract"))
-        sh = float(_require(vae_c, "shift_factor", "vae contract"))
-        z = latents.to("float32") / sf + sh
-        image = self._run(c_vae, sample=z.to(dtype))
+        z = decoded_latents(latents.to("float32"), facts)
+        image = self._run(facts["vae"], sample=z.to(dtype))
         self.resolved["global.output_image"] = image
         dt = time.perf_counter() - t0
         _log.debug(f"   [image_gen] image {list(image.shape)} in {dt:.1f}s")
