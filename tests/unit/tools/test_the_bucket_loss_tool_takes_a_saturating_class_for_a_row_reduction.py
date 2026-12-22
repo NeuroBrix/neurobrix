@@ -55,9 +55,47 @@ def test_every_kernel_the_tool_sweeps_is_found_under_its_declared_name(name):
     # the tool looked tuners up by the end of their old module path (".matmul_kernel"); since the library files them
     # by declared name (2026-12-08) that lookup ended every sweep in a bare StopIteration
     tuner = _tool()._tuner(name)
-    assert len(tuner.configs) >= 1
+    from nbxtensor import tuning
+    assert tuner is tuning.autotuners()[name] and len(tuner.configs) >= 1
 
 
 def test_a_kernel_name_the_library_does_not_declare_stops_by_name():
     with pytest.raises(SystemExit, match="no autotuner declared"):
         _tool()._tuner(".matmul_kernel")
+
+
+class _Tuner:
+    """A tuner whose launch benches (`benched`) or finds its configuration already stored (None)."""
+
+    def __init__(self, benched):
+        self.cache, self.configs_timings, self.benched = {"old": "old"}, {"another size's": 1.0}, benched
+
+    def run(self, *args, **kwargs):
+        assert not self.cache, "the size was launched with a winner still held"
+        self.cache["key"] = "winner"
+        if self.benched:
+            self.configs_timings = self.benched
+
+
+def _swept(monkeypatch, tuner):
+    from nbxtensor.ops import autotune_cache
+    tool = _tool()
+    monkeypatch.setattr(autotune_cache, "key_of", lambda at, args, kwargs: "key")
+    monkeypatch.setattr(autotune_cache, "qual_of", lambda at: "sum.forward")
+    monkeypatch.setattr(tool, "_key_text", str)
+    monkeypatch.setattr(tool, "_cfg_repr", str)
+    run = tuner.run
+    try:
+        return tool._swept(tuner, lambda: tuner.run())
+    finally:
+        assert tuner.run == run, "the tuner's launch was left replaced"
+
+
+def test_a_sweep_writes_the_times_it_benched(monkeypatch):
+    assert _swept(monkeypatch, _Tuner({"a": 2.0, "b": [3.0], "c": None})) == {
+        "key": "key", "best": "winner", "timings_ms": {"a": 2.0, "b": 3.0}}
+
+
+def test_a_size_served_by_a_stored_winner_is_refused_and_never_given_another_size_s_times(monkeypatch):
+    with pytest.raises(SystemExit, match="sum.forward at key: nothing was benched.*NEUROBRIX_REPLAY_CACHE"):
+        _swept(monkeypatch, _Tuner(None))

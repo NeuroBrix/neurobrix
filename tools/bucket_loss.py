@@ -214,34 +214,48 @@ def _tuner(name: str):
     return tuners[name]
 
 
+def _swept(tuner, launch):
+    """One size's sweep: `launch()` runs the operation once with `tuner` holding nothing, and the row says the key it
+    formed, the winner and every candidate's time.
+
+    A configuration the machine kept from an earlier run is put back at the launch (`ops.autotune_cache.seed_late`)
+    and a certified one is applied, so nothing is benched. The tuner's `configs_timings` then still holds the LAST
+    sweep's times, another size's: they are dropped before the launch, and a launch that benched nothing is refused
+    by name instead of written as a measurement."""
+    from nbxtensor.ops import autotune_cache as atc
+    seen = {}
+    saved = tuner.run
+
+    def spy(*args, **kwargs):
+        seen["key"] = atc.key_of(tuner, args, kwargs)
+        return saved(*args, **kwargs)
+    tuner.configs_timings = None
+    tuner.cache.clear()
+    tuner.run = spy
+    try:
+        launch()
+    finally:
+        tuner.run = saved
+    key = seen.get("key")
+    timings = tuner.configs_timings
+    if not timings:
+        raise SystemExit(f"{atc.qual_of(tuner)} at {_key_text(key)}: nothing was benched - a stored or certified "
+                         "configuration was applied, or a single candidate was left. Run with an empty "
+                         "NEUROBRIX_REPLAY_CACHE folder and NBX_AUTOTUNE_CERTIFIED=off")
+    best = tuner.cache.get(key)
+    return {"key": _key_text(key),
+            "best": _cfg_repr(best) if best else None,
+            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
+                           for c, t in timings.items() if t is not None}}
+
+
 def sweep_matmul(M, N, K, dtype, dev):
     import numpy as np
     import nbxtensor
-    matmul_kernel = _tuner("matmul")
-    from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M)
     a = _synth(rng, (M, K), dtype)   # lands on the visible card
     b = _synth(rng, (K, N), dtype)
-    seen = {}
-    saved = matmul_kernel.run
-
-    def spy(*args, **kwargs):
-        seen["key"] = atc.key_of(matmul_kernel, args, kwargs)
-        return saved(*args, **kwargs)
-    matmul_kernel.run = spy
-    try:
-        matmul_kernel.cache.clear()
-        nbxtensor.mm(a, b)
-    finally:
-        matmul_kernel.run = saved
-    key = seen.get("key")
-    best = matmul_kernel.cache.get(key)
-    timings = getattr(matmul_kernel, "configs_timings", None) or {}
-    row = {"size": M, "key": _key_text(key),
-           "best": _cfg_repr(best) if best else None,
-           "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
-                          for c, t in timings.items() if t is not None}}
-    return row
+    return {"size": M, **_swept(_tuner("matmul"), lambda: nbxtensor.mm(a, b))}
 
 
 def sweep_bmm(B, M, N, K, dtype):
@@ -250,30 +264,10 @@ def sweep_bmm(B, M, N, K, dtype):
     scores at the request's length - with N the key length and K the head dim."""
     import numpy as np
     import nbxtensor
-    baddbmm_kernel = _tuner("baddbmm")
-    from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(M * 1000 + N)
     a = _synth(rng, (B, M, K), dtype)
     b = _synth(rng, (B, K, N), dtype)
-    seen = {}
-    saved = baddbmm_kernel.run
-
-    def spy(*args, **kwargs):
-        seen["key"] = atc.key_of(baddbmm_kernel, args, kwargs)
-        return saved(*args, **kwargs)
-    baddbmm_kernel.run = spy
-    try:
-        baddbmm_kernel.cache.clear()
-        nbxtensor.bmm(a, b)
-    finally:
-        baddbmm_kernel.run = saved
-    key = seen.get("key")
-    best = baddbmm_kernel.cache.get(key)
-    timings = getattr(baddbmm_kernel, "configs_timings", None) or {}
-    return {"size": M if N is None else (M, N), "key": _key_text(key),
-            "best": _cfg_repr(best) if best else None,
-            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
-                           for c, t in timings.items() if t is not None}}
+    return {"size": M if N is None else (M, N), **_swept(_tuner("baddbmm"), lambda: nbxtensor.bmm(a, b))}
 
 
 def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
@@ -283,31 +277,11 @@ def sweep_conv(B, C_in, C_out, H, W, k, dtype, kh=None, kw=None):
     Request-dependent: B (frames as batch), H, W (resolution, tile extent, sequence length)."""
     import numpy as np
     import nbxtensor
-    conv2d_forward_kernel = _tuner("conv2d.forward")
-    from nbxtensor.ops import autotune_cache as atc
     kh = int(kh or k); kw = int(kw or k)
     rng = np.random.default_rng(H * 7919 + W)
     x = _synth(rng, (B, C_in, H, W), dtype)
     w = _synth(rng, (C_out, C_in, kh, kw), dtype)
-    seen = {}
-    saved = conv2d_forward_kernel.run
-
-    def spy(*args, **kwargs):
-        seen["key"] = atc.key_of(conv2d_forward_kernel, args, kwargs)
-        return saved(*args, **kwargs)
-    conv2d_forward_kernel.run = spy
-    try:
-        conv2d_forward_kernel.cache.clear()
-        nbxtensor.conv2d(x, w, None, stride=1, padding=(kh // 2, kw // 2))
-    finally:
-        conv2d_forward_kernel.run = saved
-    key = seen.get("key")
-    best = conv2d_forward_kernel.cache.get(key)
-    timings = getattr(conv2d_forward_kernel, "configs_timings", None) or {}
-    return {"key": _key_text(key),
-            "best": _cfg_repr(best) if best else None,
-            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
-                           for c, t in timings.items() if t is not None}}
+    return _swept(_tuner("conv2d.forward"), lambda: nbxtensor.conv2d(x, w, None, stride=1, padding=(kh // 2, kw // 2)))
 
 
 def sweep_sum(rows, feat, dtype):
@@ -316,29 +290,9 @@ def sweep_sum(rows, feat, dtype):
     rows = tokens x hidden, 2.6 to 537 million in the Volta census (certification r5, 2026-12-21, card 3702)."""
     import numpy as np
     import nbxtensor
-    sum_forward_kernel = _tuner("sum.forward")
-    from nbxtensor.ops import autotune_cache as atc
     rng = np.random.default_rng(rows * 31 + feat)
     x = _synth(rng, (rows, feat), dtype)
-    seen = {}
-    saved = sum_forward_kernel.run
-
-    def spy(*args, **kwargs):
-        seen["key"] = atc.key_of(sum_forward_kernel, args, kwargs)
-        return saved(*args, **kwargs)
-    sum_forward_kernel.run = spy
-    try:
-        sum_forward_kernel.cache.clear()
-        nbxtensor.sum(x, -1)
-    finally:
-        sum_forward_kernel.run = saved
-    key = seen.get("key")
-    best = sum_forward_kernel.cache.get(key)
-    timings = getattr(sum_forward_kernel, "configs_timings", None) or {}
-    return {"key": _key_text(key),
-            "best": _cfg_repr(best) if best else None,
-            "timings_ms": {_cfg_repr(c): (float(t[0]) if isinstance(t, (list, tuple)) else float(t))
-                           for c, t in timings.items() if t is not None}}
+    return _swept(_tuner("sum.forward"), lambda: nbxtensor.sum(x, -1))
 
 
 def measure(a):
