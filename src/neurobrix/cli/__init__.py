@@ -302,6 +302,9 @@ _REPROVE_GENERATOR_HELP = ('skip only the shapes certified for this card\'s clas
                            'pass - until then the RUNTIME DOES NOT SERVE IT (a configuration is a property of the compiler '
                            'that produced it: the shape sweeps at runtime and lands in the local replay cache; '
                            'NBX_AUTOTUNE_ANY_GENERATOR=1 serves it anyway, at the caller\'s risk)')
+_REPROVE_ONLY_HELP = ('with --reprove-generator and a draft --out: never sweep. A key whose stored configuration '
+                      'fails under the running code generator, or that holds none for this card\'s class, is listed '
+                      'in the draft\'s reprove_epoch_ledger.tsv with its reason')
 _GENERATOR_PYTHON_HELP = ('the interpreter of an environment that runs another triton the engine pins (one per '
                           'pinned generator other than the running one; each is asked which it runs): every key '
                           'this pass files is re-proven under it after the pass, on the same card, into the same '
@@ -539,6 +542,7 @@ def create_parser(show_dev: bool = False):
                            help='skip only the shapes certified for this card\'s class AT A RECORDED CLOCK; a proof that '
                                 'does not say its clock is re-proven at the protocol clock')
     certify_p.add_argument('--reprove-generator', action='store_true', help=_REPROVE_GENERATOR_HELP)
+    certify_p.add_argument('--reprove-only', action='store_true', help=_REPROVE_ONLY_HELP)
     certify_p.add_argument('--reprove-epoch-from', default=None, metavar='CERTIFIED_TREE', help=_REPROVE_EPOCH_HELP)
     certify_p.add_argument('--generator-python', action='append', default=None, metavar='PYTHON', help=_GENERATOR_PYTHON_HELP)
     certify_p.add_argument('--one-generator', action='store_true', help=_ONE_GENERATOR_HELP)
