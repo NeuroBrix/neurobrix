@@ -235,3 +235,12 @@ def test_a_chunk_holds_one_dense_mask_per_read_pattern():
                               v_pre_transposed=False, enable_gqa=True)
     dense = [m for m in w._chunk_masks.values() if isinstance(m, torch.Tensor)]
     assert len(dense) == mask_patterns(facts, "x") == 2 and all(tuple(m.shape) == (8, 8) for m in dense)
+
+
+def test_a_prefill_with_neither_a_mask_nor_the_causal_flag_reads_every_key():
+    """An attention its graph gives no mask and no causal flag stays so: no mask was dropped, nothing replaces one."""
+    q, k, v = _qkv(7)
+    w = _wrapper(masks=(CAUSAL,)); w.reset_for_new_sequence()
+    out = w.intercept_attention(q, k, v, attn_mask=None, is_causal=False, layer_idx=0, k_pre_transposed=False,
+                                v_pre_transposed=False, enable_gqa=True)
+    assert torch.allclose(out, _want(q, k, v, np.ones((7, 7), bool)), atol=1e-5)
