@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.pytorch.prism import PrismSolver
-from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN, kv_min_tokens
+from neurobrix.core.state.price import kv_min_tokens
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, no_door, pin_dedicated_card, pin_no_calibration,
                                               profile)
 
@@ -44,6 +44,7 @@ def _solver(mode, vendor_mb=None, serve=False, asked=5):
     s._effective_capacity_mb = lambda d: RUNGS[d.device_string]
     s._serve_mode = serve
     s._kv_declared = lambda container: ("language_model", KV)
+    s._component_dtypes = {"language_model": "float16"}
     s._read_defaults = lambda container: dict(PACKAGE)
     s._kv_token_bytes = lambda container, dtype: TOKEN
     s._request_max_tokens = lambda defaults: defaults["max_tokens"] if serve else asked
@@ -73,15 +74,15 @@ def test_a_run_plan_grows_its_cache_only_above_the_reserve():
     s, reserve = _solver("compiled"), RESERVE_MB * MIB
     floor = 5 + PACKAGE["prompt_margin"]
     with pytest.raises(RuntimeError, match="above the reserve of"):
-        s._compute_kv_cache_plan(None, "float16", 477 * MIB, growth_reserve_bytes=reserve)
-    tight = s._compute_kv_cache_plan(None, "float16", reserve + floor * TOKEN, growth_reserve_bytes=reserve)
+        s._compute_kv_cache_plan(None, 477 * MIB, growth_reserve_bytes=reserve)
+    tight = s._compute_kv_cache_plan(None, reserve + floor * TOKEN, growth_reserve_bytes=reserve)
     assert tight.max_cache_len == floor and tight.memory_bytes == floor * TOKEN, "the floor, above the reserve"
-    roomy = s._compute_kv_cache_plan(None, "float16", reserve + 100 * MIB, growth_reserve_bytes=reserve)
+    roomy = s._compute_kv_cache_plan(None, reserve + 100 * MIB, growth_reserve_bytes=reserve)
     assert roomy.max_cache_len == (100 * MIB) // TOKEN, "the growth takes the room above the reserve"
-    whole = s._compute_kv_cache_plan(None, "float16", 500 * MIB)
+    whole = s._compute_kv_cache_plan(None, 500 * MIB)
     assert whole.max_cache_len == PACKAGE["max_tokens"] + PACKAGE["prompt_margin"], "no reserve named: the package bound"
     with pytest.raises(RuntimeError, match="KV cache budget too small"):
-        s._compute_kv_cache_plan(None, "float16", reserve + (floor - 1) * TOKEN, growth_reserve_bytes=reserve)
+        s._compute_kv_cache_plan(None, reserve + (floor - 1) * TOKEN, growth_reserve_bytes=reserve)
 
 
 def test_a_served_window_and_the_session_reach_keep_the_same_reserve():
@@ -93,16 +94,16 @@ def test_a_served_window_and_the_session_reach_keep_the_same_reserve():
     session_floor = kv_min_tokens(PACKAGE["max_tokens"], PACKAGE["prompt_margin"], True)
     room = reserve + session_floor * TOKEN + 100 * MIB
     above = (room - reserve) // TOKEN
-    served = _solver("compiled", serve=True)._compute_kv_cache_plan(None, "float16", room, growth_reserve_bytes=reserve)
+    served = _solver("compiled", serve=True)._compute_kv_cache_plan(None, room, growth_reserve_bytes=reserve)
     assert served.max_cache_len == above == served.session_reach, "the served window grows above the reserve only"
-    assert _solver("compiled", serve=True)._compute_kv_cache_plan(None, "float16", room).max_cache_len == KV["window"]
-    run = _solver("compiled")._compute_kv_cache_plan(None, "float16", room, growth_reserve_bytes=reserve)
+    assert _solver("compiled", serve=True)._compute_kv_cache_plan(None, room).max_cache_len == KV["window"]
+    run = _solver("compiled")._compute_kv_cache_plan(None, room, growth_reserve_bytes=reserve)
     assert run.session_reach == above, "a run plan's reach is what serving would hold in the same room"
-    floor_only = _solver("compiled", serve=True)._compute_kv_cache_plan(None, "float16", reserve + session_floor * TOKEN,
+    floor_only = _solver("compiled", serve=True)._compute_kv_cache_plan(None, reserve + session_floor * TOKEN,
                                                                         growth_reserve_bytes=reserve)
     assert floor_only.max_cache_len == session_floor == floor_only.session_reach, "the session floor, above the reserve"
     with pytest.raises(RuntimeError, match="above the reserve of"):
-        _solver("compiled", serve=True)._compute_kv_cache_plan(None, "float16", session_floor * TOKEN,
+        _solver("compiled", serve=True)._compute_kv_cache_plan(None, session_floor * TOKEN,
                                                                growth_reserve_bytes=reserve)
 
 
@@ -136,9 +137,9 @@ def _plan(monkeypatch, mode, asked=120):
     rooms = []
     sized = s._compute_kv_cache_plan
 
-    def _sized(container, dtype, remaining, **kw):
+    def _sized(container, remaining, **kw):
         rooms.append((remaining, kw.get("growth_reserve_bytes", 0)))
-        return sized(container, dtype, remaining, **kw)
+        return sized(container, remaining, **kw)
     monkeypatch.setattr(s, "_compute_kv_cache_plan", _sized)
     plan = s.solve(c, hw, request_input_config(create_parser().parse_args(argv), man, man.get("family"),
                                                                c.cache_path), mode=mode)

@@ -401,7 +401,6 @@ def test_segments_cut_in_another_phase_still_reserve_the_cache(tmp_path, minimum
     the model is released and the cache's buffers are still allocated: the whole need is reserved."""
     def reserve(mode, streamed):
         s, c = _built(tmp_path, mode)
-        s._target_dtype_str = "bfloat16"
         s._estimate_kv_cache_bytes = lambda *_: KV
         s._kv_min_bytes = lambda *_: minimum * KV
         comps = sorted(COMPS.items(), key=lambda kv: -kv[1].total_bytes)

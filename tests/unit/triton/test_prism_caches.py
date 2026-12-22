@@ -79,13 +79,13 @@ def test_compute_memory_cache_hit_restores_full_solver_dict():
 
     ref_solver = PrismSolver()
     ref_solver._mode = "compiled"
-    ref_out = ref_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
+    ref_out = ref_solver._compute_memory(container, container.get_components(), cfg, profile, {"dit": "float16"})
     ref_dict = {k: v for k, v in ref_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 
     cached_solver = PrismSolver()
     cached_solver._mode = "compiled"
     init_solve_caches(cached_solver)
-    out1 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
+    out1 = cached_solver._compute_memory(container, container.get_components(), cfg, profile, {"dit": "float16"})
     dict_after_first = {k: v for k, v in cached_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 
     # Wipe every cached side-effect attribute before the 2nd (cache-hit) call
@@ -93,7 +93,7 @@ def test_compute_memory_cache_hit_restores_full_solver_dict():
         cached_solver.__dict__.pop(attr, None)
 
     with patch.object(ActivationProfiler, "estimate_peak_memory", side_effect=AssertionError("must hit cache")):
-        out2 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
+        out2 = cached_solver._compute_memory(container, container.get_components(), cfg, profile, {"dit": "float16"})
 
     dict_after_second = {k: v for k, v in cached_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 

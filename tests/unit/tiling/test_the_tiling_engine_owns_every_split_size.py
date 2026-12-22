@@ -202,12 +202,13 @@ def _op_level_plan(monkeypatch, card_mb, resident_mb, chain_bytes_fp32):
     monkeypatch.setattr(s, "_identify_residual_chain_specs",
                         lambda g, ic=None: [{"fork_uid": "f", "merge_uid": "m", "chain_uids": [], "halo": 2,
                                     "bytes_fp32": chain_bytes_fp32}])
+    s._component_dtypes = {"vae": "float16"}
     comp = SimpleNamespace(name="vae", graph=_op_level_graph())
     dev = SimpleNamespace(memory_mb=card_mb, get_device_string=lambda: "cuda:0")
     alloc = SimpleNamespace(device="cuda:0", memory_mb=resident_mb, shard_map={})
     plans = s._detect_op_level_tiling_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
-        profile=SimpleNamespace(devices=[dev]), input_config=None, target_dtype_str="float16")
+        profile=SimpleNamespace(devices=[dev]), input_config=None)
     return plans["vae"], seen["safety"]
 
 

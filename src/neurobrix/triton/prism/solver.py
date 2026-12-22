@@ -1364,7 +1364,7 @@ class PrismSolver:
         by_name = {d.device_string: d for d in (devices or [])}
         lm = self._lm_component_name
         kv_planned = int(getattr(plan.kv_cache_plan, "memory_bytes", 0) or 0)
-        kv_priced = (self._estimate_kv_cache_bytes(container, self._target_dtype_str)
+        kv_priced = (self._estimate_kv_cache_bytes(container)
                      if (plan.kv_cache_plan is not None and lm is not None) else 0)
         granted: Dict[str, int] = {}
         granted_windows: Dict[str, int] = {}
@@ -1415,8 +1415,7 @@ class PrismSolver:
         place_discrete_stores(
             discrete_stores, profile,
             lambda n, a, m: self._place_discrete_experts(container, plan, n, a, devices, m, profile),
-            container, getattr(self, "_expert_topology", None), getattr(self, "_component_dtypes", None),
-            self._target_dtype_str, getattr(self, "_mode", "compiled"), can_read_discrete_expert_files, engine_of,
+            container, getattr(self, "_expert_topology", None), getattr(self, "_mode", "compiled"), can_read_discrete_expert_files, engine_of,
         )
 
     def _spread_experts(self, plan, name: str, alloc, devices, mult: float, container=None) -> None:
@@ -1543,7 +1542,6 @@ class PrismSolver:
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
-            component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
             exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
             stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None),
             disk_stream_tensors=ds)
@@ -1554,8 +1552,8 @@ class PrismSolver:
             p.components, p.component_memory, devices, profile, container, strategy=p.strategy, exclude=comp,
             holding=comp, layer_stream_host_held=getattr(p, "layer_stream_host_held", None)).total_mb
         can_read = discrete_store_can_read_files(
-            container, getattr(self, "_expert_topology", None) or {}, getattr(self, "_component_dtypes", None),
-            self._target_dtype_str, getattr(self, "_mode", "compiled"), name, alloc,
+            container, getattr(self, "_expert_topology", None) or {},
+            getattr(self, "_mode", "compiled"), name, alloc,
             can_read_discrete_expert_files, engine_of,
         )
         pin_experts_to_host_budget(self._expert_store_floor, self._host_budget_mb, _device_is_unified,
@@ -2538,11 +2536,9 @@ class PrismSolver:
                     f"the cache cannot be sized, so the plan cannot be computed. The package is incomplete.")
 
         # Step 1: the dtype each component computes in - what every figure of this solve is priced at, and the map
-        # the executor receives. The plan-wide one is the decoder's, whose cache the solve sizes; without a decoder,
-        # the widest (`_kv_or_plan_dtype`).
+        # the executor receives.
         component_dtypes = self._resolve_component_dtypes(neural_components, profile, container)
         self._component_dtypes = component_dtypes
-        target_dtype_str = self._target_dtype_str = self._kv_or_plan_dtype(container, component_dtypes)
         # what the Triton loader holds in flight of a UNIFIED pool beside the device plan (`_rung_part_mb`), and the
         # keys it reads channels-innermost on the planned devices, placed whole (`host_footprint.unified_load`)
         self._krsc_keys, self._load_copies_mb = unified_load(neural_components, profile.devices, component_dtypes,
@@ -2576,7 +2572,7 @@ class PrismSolver:
         # Step 2: Compute memory requirements (tiling-aware via profile)
         # floored at what a component was seen to need under THIS request (`observed_demand`); a split's request is not
         component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
-            container, neural_components, input_config, target_dtype_str,
+            container, neural_components, input_config,
             profile=profile, component_dtypes=component_dtypes,
         ))
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
@@ -2711,13 +2707,13 @@ class PrismSolver:
         self._cfg_split = []
         self._cfg_split_reason = ""
         _split = self._split_guidance_batch(
-            candidates, container, neural_components, input_config, target_dtype_str, profile,
+            candidates, container, neural_components, input_config, profile,
             component_dtypes, strategies, devices, shard_sizes)
         if _split is not None:
             candidates, component_memory, input_config, devices = _split
             sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
         _sliced = self._split_token_axis(
-            candidates, container, neural_components, input_config, target_dtype_str, profile,
+            candidates, container, neural_components, input_config, profile,
             component_dtypes, strategies, devices, shard_sizes)
         if _sliced is not None:
             candidates, component_memory, input_config, devices = _sliced
@@ -2817,7 +2813,7 @@ class PrismSolver:
             down before it is weighed (`_declined_why`) is neither measured nor timed."""
             group = OF.eligible(group, self._declined_why)
             OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
-            return self._estimate_times(group, container, input_config, profile, target_dtype_str,
+            return self._estimate_times(group, container, input_config, profile,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
         ranked = order_candidates(candidates, self._time_estimates)
@@ -2851,7 +2847,7 @@ class PrismSolver:
 
             if self._needs_kv_cache:
                 # KV cache is already included in LM activation_bytes - subtract to avoid double-counting
-                kv_already_counted = self._estimate_kv_cache_bytes(container, target_dtype_str)
+                kv_already_counted = self._estimate_kv_cache_bytes(container)
 
                 # Strategy-aware capacity and allocation calculation
                 if strat_name in ("cpu_execution", "cpu_streaming"):
@@ -3032,15 +3028,13 @@ class PrismSolver:
                 # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
                 # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
                 if getattr(self, "_serve_mode", False):
-                    total_allocated += self._served_residency_bytes(container, target_dtype_str, strat_allocs,
+                    total_allocated += self._served_residency_bytes(container, strat_allocs,
                                                                     component_memory, strat_devices, profile,
                                                                     total_allocated)
                 remaining = max(total_capacity - total_allocated, 0)
                 _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, self._kv_growth_reserve_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, kv_growth_reserve, _bounded)
                 try:
-                    # `target_dtype_str`: the dtype the component that reads the cache computes in
-                    # (`_kv_or_plan_dtype`).
-                    kv_plan = self._compute_kv_cache_plan(container, target_dtype_str, remaining, profile=profile,
+                    kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
                         kv_devices=self._kv_devices(strat_allocs, profile), growth_reserve_bytes=kv_growth_reserve)
                 except RuntimeError as exc:
                     # The whole-precision cache does not fit this rung: the state engine's policies are scored
@@ -3048,7 +3042,7 @@ class PrismSolver:
                     # none is declared yet, so the decision is a refusal that names what was considered.
                     try:
                         decision = self._state_policy_for(
-                            container, target_dtype_str, remaining,
+                            container, remaining,
                             discrete=not any(d.has_unified_memory for d in profile.devices),
                             host_bytes=(profile.cpu.ram_mb << 20) if profile.cpu else 0)
                     except RuntimeError as pexc:
@@ -3082,7 +3076,7 @@ class PrismSolver:
             # Point B (docs/design/prism-time-score.md), step 3: every ranked candidate's estimated time beside
             # today's score - said, never deciding yet; nothing when the profile carries no measured facts
             if not getattr(self, "_time_estimates", None):
-                self._time_estimates = self._estimate_times(ranked, container, input_config, profile, target_dtype_str)
+                self._time_estimates = self._estimate_times(ranked, container, input_config, profile)
             if self._time_estimates:
                 _t = self._time_estimates
                 _best = min((v, k) for k, v in _t.items() if isinstance(v, float)) if any(
@@ -3122,7 +3116,7 @@ class PrismSolver:
         if (_held or _stores) and isinstance(plan.estimated_s, float):
             # the chosen plan re-timed with the blocks its other cards hold whole (`_spread_experts`)
             _again = self._estimate_times([(0.0, plan.strategy, allocations, chosen_devices)], container,
-                                          input_config, profile, target_dtype_str, held_blocks=_held,
+                                          input_config, profile, held_blocks=_held,
                                           store_cache_mb=_stores).get(plan.strategy)
             if not isinstance(_again, float):
                 # the chosen plan cannot be timed without a fact it now needs (the routing's reuse curve): said, never
@@ -3239,7 +3233,6 @@ class PrismSolver:
         # the runtime executor to wire as op_uid interceptors.
         plan.runtime_op_tiling = self._detect_op_level_tiling_pairs(
             container, neural_components, allocations, profile, input_config,
-            target_dtype_str,
         )
         # If the op_level_tiling RUNG won, its plans are the reason the component
         # is on the accelerator at all, and they must survive this second look:
@@ -3455,7 +3448,6 @@ class PrismSolver:
 
     def _detect_op_level_tiling_pairs(
         self, container, components, allocations, profile, input_config,
-        target_dtype_str: str,
     ):
         """For each component, scan the DAG for upsample→conv pairs whose
         intermediate tensor exceeds the assigned GPU's safe VRAM budget.
@@ -3475,7 +3467,6 @@ class PrismSolver:
         # can't hold the op).
         device_caps = {dev.get_device_string(): int(dev.memory_mb * 1024 * 1024) for dev in profile.devices}
 
-        dtype_bytes = _itemsize.itemsize(target_dtype_str)
 
         # a component the request never loads (`_unloaded_by_request`, empty with no container) runs no op to tile
         unloaded = self._unloaded_by_request(container)
@@ -3485,6 +3476,7 @@ class PrismSolver:
             alloc = allocations.get(comp.name)
             if alloc is None:
                 continue
+            dtype_bytes = _itemsize.itemsize(self._run_dtype(comp.name))
             assigned_dev_str = alloc[0] if isinstance(alloc, tuple) else alloc.device
             comp_vram = device_caps.get(assigned_dev_str, 0)
             if comp_vram == 0:
@@ -4142,7 +4134,7 @@ class PrismSolver:
 
     def _compute_memory(
         self, container: "NBXContainer", components: List["ComponentData"],
-        input_config: InputConfig, target_dtype_str: str,
+        input_config: InputConfig,
         profile: Optional["PrismProfile"] = None,
         component_dtypes: Optional[Dict[str, str]] = None,
     ) -> Dict[str, ComponentMemory]:
@@ -4173,7 +4165,7 @@ class PrismSolver:
         more fusion than strictly needed. For POINT 9 scope (v100-16g and
         v100-16g-x2-01 - both uniform 16 GiB), this caveat does not apply.
         """
-        cached, _mem_key = lookup_memory_cache(self, container, target_dtype_str, input_config, profile, component_dtypes)
+        cached, _mem_key = lookup_memory_cache(self, container, input_config, profile, component_dtypes)
         if cached is not None:
             return cached
 
@@ -4510,7 +4502,7 @@ class PrismSolver:
             # Add KV cache to activation budget for the LM component
             kv_estimate = 0
             if needs_kv_cache and lm_component_name and comp.name == lm_component_name:
-                kv_estimate = self._estimate_kv_cache_bytes(container, target_dtype_str)
+                kv_estimate = self._estimate_kv_cache_bytes(container)
                 activation_bytes += kv_estimate
 
             overhead_bytes = self._overhead_bytes(weight_bytes, activation_bytes, activation_profiled)
@@ -5004,19 +4996,11 @@ class PrismSolver:
                     prompt_margin += _soft
         return prompt_margin
 
-    def _kv_or_plan_dtype(self, container, component_dtypes: Dict[str, str]) -> str:
-        """The dtype of the component whose cache the solve sizes (the decoder the container declares a KV state for),
-        else the plan's widest (`core/dtype/creator.plan_dtype`)."""
-        declared = self._kv_declared(container) if self._needs_kv_cache else None
-        return plan_dtype(component_dtypes) if declared is None else component_dtypes[declared[0]]
+    def _kv_dtype(self, declared) -> str:
+        """The dtype of the decode cache: the one its decoder computes in (`declared`: `_kv_declared`'s entry)."""
+        return self._run_dtype(declared[0])
 
-    def _kv_effective_dtype(self, container, dtype_str: str) -> str:
-        declared = self._kv_declared(container)
-        if declared is None:
-            return dtype_str
-        return self._component_dtypes.get(declared[0]) or dtype_str
-
-    def _estimate_kv_cache_bytes(self, container, target_dtype_str: str) -> int:
+    def _estimate_kv_cache_bytes(self, container) -> int:
         """The KV bytes a strategy is priced for before the cache is sized (core/state/price.py): max_tokens + margin
         positions, else the declared window, at the compute dtype, across every sequence. 0 when the flow decodes
         nothing. The cache itself is sized later by `_compute_kv_cache_plan`, within the remaining budget."""
@@ -5027,7 +5011,7 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         prompt_margin = self._effective_prompt_margin(container, defaults)
         tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context())
-        return tokens * self._kv_token_bytes(container, self._kv_effective_dtype(container, target_dtype_str))
+        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
     def _kv_min_tokens(self, container) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
@@ -5055,18 +5039,19 @@ class PrismSolver:
             return int(asked)
         return int(defaults.get("max_tokens") or 0)
 
-    def _kv_min_bytes(self, container, dtype_str: str) -> int:
+    def _kv_min_bytes(self, container) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
-        return self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_effective_dtype(container, dtype_str))
+        declared = self._kv_declared(container)
+        return 0 if declared is None else self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_dtype(declared))
 
-    def _state_policy_for(self, container, target_dtype: str, room_bytes: int, discrete: bool = False,
+    def _state_policy_for(self, container, room_bytes: int, discrete: bool = False,
                           host_bytes: int = 0):
         """The state engine's policy when the whole cache does not fit (core/state/policy.py): candidates priced from
         the container's declared KV at the minimum the request needs. `pages` at full precision; `offload` only on a
         DISCRETE device (on unified memory the host is the same pool); output-changing ones carry the quality cost the
         vendor file measures for them (memory.state_policy_costs), None when unmeasured, so they are never taken."""
         from neurobrix.core.state.policy import PolicyCandidate, choose_policy
-        need = self._kv_min_bytes(container, target_dtype)
+        need = self._kv_min_bytes(container)
         costs = getattr(self, "_state_policy_costs", None) or {}
         cands = [PolicyCandidate("pages", need, exact=True),
                  PolicyCandidate("quantize_kv", need // 2, exact=False,
@@ -5079,7 +5064,7 @@ class PrismSolver:
             cands.append(PolicyCandidate("offload", 2 * -(-need // layers), exact=True))
         return choose_policy(cands, int(room_bytes))
 
-    def _served_residency_bytes(self, container, target_dtype: str, strat_allocs: Dict, component_memory: Dict,
+    def _served_residency_bytes(self, container, strat_allocs: Dict, component_memory: Dict,
                                 strat_devices, profile, allocated_bytes: int) -> int:
         """What the zero3 components on the cards a SERVED cache lives on keep resident before the window is sized: on
         each such card, the usable part less what the plan already holds there and the session's floor cache, capped
@@ -5088,7 +5073,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        floor_bytes = compute_kv_floor_bytes(self._read_defaults(container) or {}, self._max_context(), self._kv_token_bytes(container, target_dtype))
+        floor_bytes = compute_kv_floor_bytes(self._read_defaults(container) or {}, self._max_context(), self._kv_token_bytes(container, self._kv_dtype(declared)))
         kv_cards = self._kv_devices(strat_allocs, profile)
         mib = 1024 * 1024
         reserved = 0
@@ -5108,7 +5093,7 @@ class PrismSolver:
         return reserved
 
     def _compute_kv_cache_plan(
-        self, container, target_dtype: str, remaining_vram_bytes: int, profile=None, kv_devices=None, growth_reserve_bytes: int = 0,
+        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None, growth_reserve_bytes: int = 0,
     ) -> Optional[KVCachePlan]:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
@@ -5119,7 +5104,7 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        kv_dtype = self._component_dtypes.get(decoder) or target_dtype
+        kv_dtype = self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         prompt_margin = self._effective_prompt_margin(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
@@ -7563,7 +7548,7 @@ class PrismSolver:
     )
 
     def _split_guidance_batch(self, candidates, container, neural_components, input_config,
-                              target_dtype_str, profile, component_dtypes, strategies, devices,
+                              profile, component_dtypes, strategies, devices,
                               shard_sizes):
         """Re-plan the request with the guidance branches run one pass each, when that holds its
         weights closer to the card than the guidance batch can. Returns (candidates, component memory,
@@ -7606,7 +7591,7 @@ class PrismSolver:
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
         memory = self._compute_memory(
-            container, neural_components, split_ic, target_dtype_str,
+            container, neural_components, split_ic,
             profile=profile, component_dtypes=component_dtypes)
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
@@ -7633,7 +7618,7 @@ class PrismSolver:
         return None
 
     def _split_token_axis(self, candidates, container, neural_components, input_config,
-                          target_dtype_str, profile, component_dtypes, strategies, devices,
+                          profile, component_dtypes, strategies, devices,
                           shard_sizes):
         """Re-plan with a streamed component's over-budget stretches run in slices of a token axis
         (`LayerPartitioner._chunk_regions`), when no candidate holds the request on the accelerator
@@ -7667,7 +7652,7 @@ class PrismSolver:
         self._input_config = request
         self._token_split = True
         memory = self._compute_memory(
-            container, neural_components, request, target_dtype_str,
+            container, neural_components, request,
             profile=profile, component_dtypes=component_dtypes)
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         sliced_devices = self._prepare_devices(profile)
@@ -7762,7 +7747,7 @@ class PrismSolver:
                 candidates.append((score, strategy_name, allocations, used_devices))
         return candidates
 
-    def _estimate_times(self, ranked, container, input_config, profile, dtype: str,
+    def _estimate_times(self, ranked, container, input_config, profile,
                         held_blocks: Optional[Dict[str, set]] = None,
                         store_cache_mb: Optional[Dict[str, float]] = None,
                         component_memory: Optional[Dict[str, Any]] = None, devices=None) -> Dict[str, Any]:
@@ -7798,7 +7783,7 @@ class PrismSolver:
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
         works, runs, prompt, err = build_estimate_works(
-            self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
+            self, container, input_config, uses, held_blocks, store_cache_mb,
             ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
         )
         if err is not None:
@@ -7832,16 +7817,15 @@ class PrismSolver:
         for _s, name, allocs, _d in ranked:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
-                out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, str(dtype), prompt=prompt,
+                out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, self._component_dtypes, prompt=prompt,
                                                   resident=resident,
                                                   phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container),
                                                   held=held if name == "layer_streaming" else None,
-                                                  component_dtypes=self._component_dtypes,
                                                   flow=flow))
                 if name == "layer_streaming":
-                    out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
+                    out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host)
             except (TE.MissingFact, RuntimeError) as exc:
                 out[name] = f"not estimated: {exc}"
         return out
@@ -7868,7 +7852,7 @@ class PrismSolver:
         return {n: float(plan.components[n].resident_weight_mb) for n in zero3
                 if plan.components[n].strategy == "zero3"}
 
-    def _sliced_stretch_seconds(self, allocs, runs, devices, host, dtype: str) -> float:
+    def _sliced_stretch_seconds(self, allocs, runs, devices, host) -> float:
         """What running stretches in slices adds to a layer-streaming plan (`Partition.chunks`), per use of each component
         that runs them: (1) each slice recomputes its halo - the stretch's own work (`component_work` over its ops)
         times the share its slices read beyond their rows (`slice_reads`), at the device's roofline; (2) a stretch whose
@@ -7904,7 +7888,7 @@ class PrismSolver:
                     continue
                 reads = slice_reads(total, int(c["count"]), int(c.get("margin", 0)), bool(c.get("cyclic")))
                 widen = sum(r[3] for r in reads) / total - 1.0
-                comp_dtype = self._component_dtypes.get(comp_name, dtype)
+                comp_dtype = self._run_dtype(comp_name)
                 w = component_work(prof, smap, widths=sizing[2] or None, ops=ops, weight_dtype=comp_dtype)
                 per_use += widen * TE.compute_seconds(w, devices[dev], comp_dtype)
                 moved = int(c.get("host_moved_bytes", 0) or 0)
@@ -8435,11 +8419,8 @@ class PrismSolver:
 
         components = getattr(self, "_neural_components", None)
         input_config = getattr(self, "_input_config", None)
-        dtype_str = getattr(self, "_target_dtype_str", None)
-        if not components or dtype_str is None:
-            self._op_tiling_declined = (
-                "the solver did not stash the components or the target dtype, so the "
-                "detector could not be asked")
+        if not components:
+            self._op_tiling_declined = "the solver did not stash the components, so the detector could not be asked"
             return self._decline("op_level_tiling", str(self._op_tiling_declined))
 
         # The hypothetical placement: every component on the accelerator. This is
@@ -8448,7 +8429,7 @@ class PrismSolver:
         hypothetical = {n: (largest.device_string, {}) for n, _ in sorted_comps}
         try:
             plans = self._detect_op_level_tiling_pairs(
-                container, components, hypothetical, profile, input_config, dtype_str)
+                container, components, hypothetical, profile, input_config)
         except Exception as e:
             # A bare `except: return None` here is the silent-failure class this
             # repository catalogues: the rung would decline for a reason nobody
@@ -8506,7 +8487,7 @@ class PrismSolver:
         from neurobrix.triton.prism.runtime_widths import TilingView
         comp = self._graph_as_executed(       # the graph as the engines run it, as `_compute_memory` prices it
             next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name), container)
-        comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or self._target_dtype_str
+        comp_dtype = self._run_dtype(comp_name)
         dtype_bytes = _itemsize.itemsize(comp_dtype)
         profiler = ActivationProfiler(comp.graph)
         engine = engine_of(getattr(self, "_mode", "compiled"))
@@ -8844,14 +8825,6 @@ class PrismSolver:
             # segments are cut. A model with no cache estimates zero and nothing changes.
             kv_bytes = kv_in_window = 0
             if getattr(self, "_needs_kv_cache", False):
-                # The dtype `solve` decided (`_target_dtype_str`), the one the post-scoring KV check
-                # sizes the cache with. It read `getattr(..., "float16")`: a dtype invented when the
-                # decision was absent, sizing the reserve at 2 bytes whatever the plan ran at.
-                if not hasattr(self, "_target_dtype_str"):
-                    raise RuntimeError(
-                        "ZERO FALLBACK: layer_streaming must reserve the KV cache at the dtype the "
-                        "solver decided, and no dtype was decided (_target_dtype_str unset); refusing "
-                        "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
@@ -8924,8 +8897,8 @@ class PrismSolver:
                     # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
                     # declared fusion normalize_for_branch would apply): only the branch's rewrites are left
                     _normalized[comp_name] = (
-                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))) if _moe is None
-                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))))
+                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, compute_dtype=self._run_dtype(comp_name)) if _moe is None
+                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name, compute_dtype=self._run_dtype(comp_name)))
                 graph = _normalized[comp_name]
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a
@@ -9174,8 +9147,8 @@ class PrismSolver:
         one, no named one (the estimate is then in no component), or a whole one that is NOT beside
         these segments - another phase of the flow: the cache's buffers outlive it - reserves the
         whole need."""
-        _kv_est = self._estimate_kv_cache_bytes(container, self._target_dtype_str)
-        _kv_need = max(_kv_est, self._kv_min_bytes(container, self._target_dtype_str))
+        _kv_est = self._estimate_kv_cache_bytes(container)
+        _kv_need = max(_kv_est, self._kv_min_bytes(container))
         _lm = self._lm_component_name
         _carried = 0
         if _lm is not None and _lm not in streamed:

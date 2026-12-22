@@ -28,7 +28,6 @@ def _setup(branch, usable_mb=8000.0):
     s = mod.PrismSolver()
     s._mode = "triton" if branch == "triton" else "compiled"
     s._lm_component_name = None
-    s._target_dtype_str = "float16"
     s._component_dtypes = {"a": "float16", "b": "float16"}
     blocks = {"a": _parsed(100.0), "b": _parsed(200.0)}
     s._parse_blocks = lambda c, n: blocks[n]

@@ -119,7 +119,7 @@ def test_the_sana_4k_decoder_is_priced_at_what_it_held():
     for mode in ("triton", "compiled"):
         s = PrismSolver()
         s._mode, s._model_category, s._needs_kv_cache = mode, "diffusion", False
-        m = s._compute_memory(container, vae, request, "float16", profile=load_profile("v100-32g"),
+        m = s._compute_memory(container, vae, request, profile=load_profile("v100-32g"),
                               component_dtypes={"vae": "float16"})["vae"]
         got[mode] = (m.activation_bytes / 2**20, m.peak_op_uid)
     print(f"Sana_1600M_4Kpx_BF16 vae at 3072x4096, float16, v100-32g: {got}")

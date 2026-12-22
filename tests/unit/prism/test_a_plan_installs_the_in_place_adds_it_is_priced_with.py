@@ -53,13 +53,14 @@ def _graph(h: int, w: int) -> dict:
 
 def _detect(graph: dict, card_mb: int = 32768):
     solver = PrismSolver()
+    solver._component_dtypes = {"vae": "float16"}
     comp = SimpleNamespace(name="vae", graph=graph)
     dev = SimpleNamespace(memory_mb=card_mb, get_device_string=lambda: "cuda:0")
     profile = SimpleNamespace(devices=[dev])
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
     return solver._detect_op_level_tiling_pairs(
         container=None, components=[comp], allocations={"vae": alloc}, profile=profile,
-        input_config=InputConfig(batch_size=1, height=1024, width=1024), target_dtype_str="float16")
+        input_config=InputConfig(batch_size=1, height=1024, width=1024))
 
 
 def test_an_add_priced_in_place_is_installed_in_place_when_nothing_overflows():
@@ -100,6 +101,7 @@ def test_an_add_is_sized_at_the_request_not_at_the_build():
     g = _symbolic_graph(7, 10, 32)         # built at 224x320: 36 MiB fp32-equivalent, under 1 GiB
     request = InputConfig(batch_size=1, height=3072, width=4096, vae_scale=32)
     solver = PrismSolver()
+    solver._component_dtypes = {"vae": "float16"}
     assert solver._identify_inplace_add_candidates_static(g) == []          # the build's answer
     priced = solver._identify_inplace_add_candidates_static(g, input_config=request)
     assert priced == [("aten.add::0", 0)], priced                           # 6 GiB at 3072x4096
@@ -108,7 +110,7 @@ def test_an_add_is_sized_at_the_request_not_at_the_build():
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
     plans = solver._detect_op_level_tiling_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
-        profile=SimpleNamespace(devices=[dev]), input_config=request, target_dtype_str="float16")
+        profile=SimpleNamespace(devices=[dev]), input_config=request)
     assert "vae" in plans and plans["vae"].inplace_adds == priced, plans
 
 
@@ -125,6 +127,7 @@ def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch
     g = _symbolic_graph(7, 10, 32)
     request = InputConfig(batch_size=1, height=3072, width=4096, vae_scale=32)
     solver = PrismSolver()
+    solver._component_dtypes = {"vae": "float16"}
     spec = {"fork_uid": "aten.relu::0", "merge_uid": "aten.add::0", "chain_uids": ["aten.relu::1"],
             "spatial_axis": 2, "halo": 0, "shape": [1, 128, 3072, 4096], "bytes_fp32": 6 * GiB}
     monkeypatch.setattr(PrismSolver, "_identify_residual_chain_specs", lambda self, graph, ic=None: [spec])
@@ -133,7 +136,7 @@ def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch
     alloc = SimpleNamespace(device="cuda:0", memory_mb=300, shard_map={})
     plans = solver._detect_op_level_tiling_pairs(
         container=None, components=[comp], allocations={"vae": alloc},
-        profile=SimpleNamespace(devices=[dev]), input_config=request, target_dtype_str="float16")
+        profile=SimpleNamespace(devices=[dev]), input_config=request)
     assert "vae" in plans and plans["vae"].residual_chains, plans       # the chain branch ran
     assert plans["vae"].inplace_adds == [("aten.add::0", 0)], plans["vae"].inplace_adds
 

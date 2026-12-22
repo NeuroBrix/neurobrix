@@ -40,8 +40,7 @@ def _solver(branch, usable_mb, routed=False):
     s = mod.PrismSolver()
     s._mode = "triton" if branch == "triton" else "compiled"
     s._lm_component_name = "lm"
-    s._target_dtype_str = "float16"
-    s._estimate_kv_cache_bytes = lambda c, d: int(600 * MB)
+    s._estimate_kv_cache_bytes = lambda c: int(600 * MB)
     s._parse_blocks = lambda c, n: {"block_sizes": {0: 400.0, 1: 400.0, 2: 300.0}}
     s._usable_mb = lambda dev: usable_mb
     s._get_component_dtype = lambda c, n: "float16"
