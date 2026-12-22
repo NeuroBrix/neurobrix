@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- A plan on a card that computes in float16 counts the memory of a product the engine widens to float32 to keep it from overflowing: the square of a tensor (Triton engine) and a tensor times a number above 1 (both engines). It counted float16, half of what the step holds.
+- On a Mac, a new hardware profile measures the memory the PyTorch engine takes before any model with the GPU's own work in it, as on an NVIDIA card. It measured the imports alone, 162 MB instead of 289 MB on an M4 Pro. A profile already written keeps its figure.
 - A graphics card given back and used again keeps every live tensor's memory: a tensor left from before the release could free the block of a new one at the same address, and that memory was handed out twice.
 - A tuned setting kept from an earlier version and too wide for the device's launch counters is thrown away and measured again, with a warning, instead of refusing every launch of that shape.
 - A replay is measured with the memory the library keeps parked given back first, so its plan is sized on what the step needs.
