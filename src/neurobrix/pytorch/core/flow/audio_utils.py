@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio, get_component_input_shape  # this file's pure names: one object, shared state
-from neurobrix.core.module.audio.mel_dsp import frozen_dim_padding, resolve_preprocessing
+from neurobrix.core.module.audio import mel_dsp
 
 
 def fit_features_to_build(feats, input_shape, preprocessing: str):
@@ -22,7 +22,7 @@ def fit_features_to_build(feats, input_shape, preprocessing: str):
     (`mel_dsp.frozen_dim_padding`: a symbolic dim keeps the input's length, a longer input than a frozen
     dim or a feature axis that differs from the graph's is refused)."""
     import torch
-    for dim_idx, pad in enumerate(frozen_dim_padding(tuple(feats.shape), input_shape, preprocessing) or ()):
+    for dim_idx, pad in enumerate(mel_dsp.frozen_dim_padding(tuple(feats.shape), input_shape, preprocessing) or ()):
         if pad:
             pad_shape = list(feats.shape)
             pad_shape[dim_idx] = pad
@@ -30,25 +30,30 @@ def fit_features_to_build(feats, input_shape, preprocessing: str):
     return feats
 
 
-def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, input_shape, device, dtype, AudioInputProcessor):
-    """Extract single-window or chunked long-form audio features fitted to `input_shape`."""
+def _extract_audio_features(ctx: FlowContext, audio_path, front: dict, input_shape, device, dtype):
+    """Extract single-window or chunked long-form audio features fitted to `input_shape`, by the container's
+    front end `front` (`mel_dsp.audio_front_end`)."""
     import os as _os_sw
     import numpy as _np_sw
     import torch
+    preprocessing = front["type"]
+
+    def _to_device(feats_np):
+        return torch.from_numpy(_np_sw.ascontiguousarray(feats_np)).to(device=device, dtype=dtype)
+
     ctx._stt_seek = None
     ctx._audio_windows = None
     features = None
     flow_type = ctx.pkg.topology.get("flow", {}).get("type")
-    chunking_on = preprocessing == "mel_spectrogram" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"
+    chunking_on = preprocessing == "whisper_mel" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"
     # Only the encoder_decoder flow consumes the seek context (the
     # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     if chunking_on and flow_type == "encoder_decoder":
-        from neurobrix.core.module.audio import mel_dsp as _mel_dsp
-        seek = _mel_dsp.whisper_seek_context(str(audio_path), find_model_config_path(ctx), input_shape)
+        seek = mel_dsp.whisper_seek_context(str(audio_path), front)
         if seek is not None:
-            seek["build"] = lambda mel_np: fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(mel_np)).to(device=device, dtype=dtype), input_shape, preprocessing)
+            seek["build"] = lambda mel_np: fit_features_to_build(_to_device(mel_np), input_shape, preprocessing)
             ctx._stt_seek = seek
-            features = torch.from_numpy(_np_sw.ascontiguousarray(_mel_dsp.whisper_window_mel(seek, 0))).to(device=device, dtype=dtype)
+            features = _to_device(mel_dsp.whisper_window_mel(seek, 0))
     # Audio-LLM long-form (D-AUDIOLLM-LONGFORM): the whisper-class encoder
     # of an audio_llm flow sees every fixed 30 s window of the recording;
     # the flow runs encoder + projector per window and concatenates the
@@ -56,16 +61,14 @@ def _extract_audio_features(ctx: FlowContext, audio_path, preprocessing: str, in
     # windows live on `ctx._audio_windows`; window 0 is bound below as
     # the classic single-window input.
     elif chunking_on and flow_type == "audio_llm":
-        from neurobrix.core.module.audio import mel_dsp as _mel_dsp
-        wins = _mel_dsp.fixed_window_mels(str(audio_path), find_model_config_path(ctx), input_shape)
+        wins = mel_dsp.fixed_window_mels(str(audio_path), front)
         if wins is not None:
-            ctx._audio_windows = [fit_features_to_build(torch.from_numpy(_np_sw.ascontiguousarray(w[None])).to(device=device, dtype=dtype), input_shape, preprocessing) for w in wins]
+            ctx._audio_windows = [fit_features_to_build(_to_device(w[None]), input_shape, preprocessing) for w in wins]
             features = ctx._audio_windows[0]
     if features is None:
-        features = AudioInputProcessor.process(
-            preprocessing_type=preprocessing, audio_path=str(audio_path),
-            model_path=find_model_config_path(ctx), device=device, dtype=dtype, input_shape=input_shape,
-        )
+        if not Path(audio_path).exists():
+            raise FileNotFoundError(f"Audio file not found: {audio_path}")
+        features = _to_device(mel_dsp.extract_features_np(front, str(audio_path), input_shape))
     return fit_features_to_build(features, input_shape, preprocessing)
 
 
@@ -82,13 +85,6 @@ def preprocess_audio_input(
             "Use --audio <path> to provide an audio file."
         )
 
-    preprocessing = input_config.get("preprocessing")
-    if preprocessing is None:
-        raise RuntimeError(
-            "ZERO FALLBACK: topology.flow.audio.input.preprocessing is required.\n"
-            "Types: mel_spectrogram, nemo_mel, conformer, raw_waveform, dac_codec, text_only"
-        )
-
     variable = input_config.get("variable", "global.input_features")
     device = torch.device(ctx.primary_device)
     dtype = get_compute_dtype(ctx)
@@ -96,15 +92,13 @@ def preprocess_audio_input(
     # Read expected input shape from first stage's graph (DATA-DRIVEN)
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-
-    # Auto-correct preprocessing type from graph input shape
-    preprocessing = resolve_preprocessing(preprocessing, input_shape)
+    front = mel_dsp.audio_front_end(find_model_config_path(ctx))
+    preprocessing = front["type"]
 
     log.debug(f"   [Audio] Loading: {audio_path}")
     if input_shape:
         log.debug(f"   [Audio] Expected input shape: {input_shape}")
 
-    from neurobrix.pytorch.core.module.audio.input_processor import AudioInputProcessor
     # Long-form (D-STT-LONGFORM-CHUNKING, 2026-09-02): audio longer than
     # the whisper-class window runs the vendor's timestamp-seek
     # algorithm (rules in core/module/audio/stt_longform.py, shared with
@@ -112,7 +106,7 @@ def preprocess_audio_input(
     # from this context. One window == the exact pre-change path
     # (byte-identical short clips). NBX_DISABLE_STT_CHUNKING=1 restores
     # the truncating path for diagnosis.
-    features = _extract_audio_features(ctx, audio_path, preprocessing, input_shape, device, dtype, AudioInputProcessor)
+    features = _extract_audio_features(ctx, audio_path, front, input_shape, device, dtype)
 
     log.debug("%s", f"   [Audio] Features: {features.shape} ({preprocessing})"
                      + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
@@ -124,7 +118,7 @@ def preprocess_audio_input(
     ctx.variable_resolver.resolved[short_key] = features
 
     # Bind audio length for models that need it
-    actual_frames = features.shape[-1] if preprocessing in ("mel_spectrogram", "nemo_mel") else features.shape[1]
+    actual_frames = mel_dsp.time_extent(features.shape, preprocessing)
     length_tensor = torch.tensor([actual_frames], dtype=torch.long, device=features.device)
     for key in ["global.audio_signal_length", "audio_signal_length", "global.length", "length"]:
         ctx.variable_resolver.resolved[key] = length_tensor

@@ -16,6 +16,13 @@ import pytest
 SNAP = Path(os.path.expanduser("~/.cache/neurobrix/hf_snapshots/Voxtral-Mini-3B-2507"))
 
 
+def _front(cfg):
+    """The whisper front end the container carries for this creator file (contract 2.5 names)."""
+    return {"type": "whisper_mel", "sample_rate": cfg["sampling_rate"], "n_fft": cfg["n_fft"],
+            "hop_length": cfg["hop_length"], "n_mels": cfg["feature_size"],
+            "chunk_length": cfg["chunk_length"], "n_samples": cfg["n_samples"]}
+
+
 @pytest.mark.skipif(not (SNAP / "preprocessor_config.json").exists(),
                     reason="Voxtral snapshot (preprocessor_config.json) not on this node")
 def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
@@ -31,7 +38,7 @@ def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
     wav = tmp_path / "synthetic_75s.wav"
     sf.write(str(wav), audio, sr)
 
-    ours = fixed_window_mels(str(wav), SNAP, (1, cfg["feature_size"], 3000))
+    ours = fixed_window_mels(str(wav), _front(cfg))
     assert ours is not None and ours.shape == (3, cfg["feature_size"], 3000)
 
     # (1) Structure and padding are the vendor's: 75.3 s → 3 windows of
@@ -60,7 +67,7 @@ def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
     # exactly that baseline, no more.
     classic = fe(audio[: cfg["chunk_length"] * sr], sampling_rate=sr, return_tensors="np")["input_features"][0]
     from neurobrix.core.module.audio.mel_dsp import _whisper_mel
-    classic_ours = _whisper_mel(str(wav), SNAP, None)[0]
+    classic_ours = _whisper_mel(str(wav), _front(cfg))[0]
     baseline = float(np.abs(classic_ours - classic).max())
     dev = float(np.abs(ours - ref).max())
     assert dev <= max(baseline, 0.02) * 2.5, (dev, baseline)
@@ -76,4 +83,4 @@ def test_single_window_audio_is_the_classic_path(tmp_path):
     sr = cfg["sampling_rate"]
     wav = tmp_path / "short.wav"
     sf.write(str(wav), np.zeros(int(11 * sr), np.float32), sr)
-    assert fixed_window_mels(str(wav), SNAP, (1, cfg["feature_size"], 3000)) is None
+    assert fixed_window_mels(str(wav), _front(cfg)) is None

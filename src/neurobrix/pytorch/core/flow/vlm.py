@@ -352,26 +352,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
             self._ensure_weights_loaded(audio_name)
-            aud_exec = self.ctx.executors.get(audio_name)
-            _aud_spec = (getattr(aud_exec, "_dag", None) or {}).get(
-                "tensors", {}).get("input::input_features", {})
-            _in_shape = _aud_spec.get("shape")
             _ap = vlm.get("audio_preprocessing") or {}
-            # Registry naming → runtime DSP naming (the flow.audio
-            # precedent's map, e.g. whisper_mel → mel_spectrogram).
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                _ap.get("type", "whisper_mel"), _ap.get("type"))
-            from pathlib import Path as _Path
-            from neurobrix.pytorch.core.module.audio.input_processor import (
-                AudioInputProcessor,
-            )
-            feats = AudioInputProcessor.process(
-                _ptype, str(audio_path), _Path(self.ctx.pkg.cache_path),
-                device, dtype,
-                tuple(_in_shape) if _in_shape else None,
-                params=_ap)
-            while feats.dim() > 2:
-                feats = feats.squeeze(0)                       # [mel, L]
+            from neurobrix.core.module.audio import mel_dsp
+            feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
+                str(audio_path), _ap, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
             L = int(feats.shape[1])
             # Windowed-stem length arithmetic (the vendor signature's
             # aftercnn contract): W = 2*n_window; each stride-2 conv
@@ -854,17 +838,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     "audio_projection_component in topology.flow.vlm.")
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                apre.get("type", "whisper_mel"), apre.get("type"))
-            from pathlib import Path as _Path
-            from neurobrix.pytorch.core.module.audio.input_processor import (
-                AudioInputProcessor,
-            )
-            feats = AudioInputProcessor.process(
-                _ptype, str(audio_path), _Path(self.ctx.pkg.cache_path),
-                device, dtype, None, params=apre)
-            while feats.dim() > 2:
-                feats = feats.squeeze(0)                        # [mel, L]
+            from neurobrix.core.module.audio import mel_dsp
+            feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
+                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
             L = int(feats.shape[1])
             s_cnn = (L - 1) // 2 + 1        # stride-2 conv stem length
             # Chunked additive encoder mask - the vendor
@@ -1347,17 +1323,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                     "audio_projection_component in topology.flow.vlm.")
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                apre.get("type", "whisper_mel"), apre.get("type"))
-            from pathlib import Path as _Path
-            from neurobrix.pytorch.core.module.audio.input_processor import (
-                AudioInputProcessor,
-            )
-            feats = AudioInputProcessor.process(
-                _ptype, str(audio_path), _Path(self.ctx.pkg.cache_path),
-                device, dtype, None, params=apre)
-            while feats.dim() > 2:
-                feats = feats.squeeze(0)                        # [n_mels, L]
+            from neurobrix.core.module.audio import mel_dsp
+            feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
+                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
             L = int(feats.shape[1])
             # Vendor encode_audio_segments length arithmetic, verbatim:
             # whisper stem conv (k3 s2 p1) then the projection ds conv
@@ -1571,7 +1539,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
-        from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
         for _step in range(max_tokens):
@@ -1961,9 +1928,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         PyTorch twin of TritonVLMEngine._execute_patch_pos_ple_vlm.
         """
-        import json
         import math
-        from pathlib import Path
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
@@ -2031,7 +1996,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             self.ctx, prompt,
             has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
         )
-        tokenizer = self.ctx.modules["tokenizer"]
 
         max_tokens = int(resolved.get("global.max_tokens") or defaults.get("max_new_tokens") or 128)
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler

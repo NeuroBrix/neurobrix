@@ -5,7 +5,8 @@ penalty of 1.2 written in the flow, Kokoro spoke American English when its conta
 audio-LLM prompt began with the id 1 when its container named no prefix, and VibeVoice timed its audio at 24 kHz when
 its container named no rate. Each now reads the container, the request first where the contract lets the user choose,
 and refuses by name. Mutations (each seen red): a literal put back in the T3 sampling, in the lexicon language, in the
-audio-LLM prefix. (The mel front ends' sample rates enter this scan with their own reader.)
+audio-LLM prefix. (The mel front ends' rates are scanned with their reader, in
+test_an_audio_front_end_is_its_container_s.)
 """
 from __future__ import annotations
 
