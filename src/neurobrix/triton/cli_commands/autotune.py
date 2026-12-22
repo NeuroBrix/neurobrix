@@ -39,6 +39,7 @@ def cmd_autotune(args, *, emit, refuse_without_a_checkpointer) -> int:
                               recertify_shipped=getattr(args, "recertify_shipped", False),
                               reprove_unclocked=getattr(args, "reprove_unclocked", False),
                               reprove_generator=getattr(args, "reprove_generator", False),
+                              reprove_only=getattr(args, "reprove_only", False),
                               working_set_mb=getattr(args, "working_set_mb", None),
                               allow_off_protocol=getattr(args, "allow_off_protocol_clock", False),
                               models=[m for m in (getattr(args, "models", None) or "").split(",") if m] or None,

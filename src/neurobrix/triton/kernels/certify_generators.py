@@ -143,6 +143,8 @@ def child_argv(args) -> List[str]:
         out.append("--allow-uncheckpointed")
     if getattr(args, "allow_off_protocol_clock", False):
         out.append("--allow-off-protocol-clock")
+    if getattr(args, "reprove_only", False):      # a pass that never sweeps owes no sweep under another generator either
+        out.append("--reprove-only")
     return out
 
 
