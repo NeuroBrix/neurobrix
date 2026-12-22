@@ -28,34 +28,38 @@ gen = C.proof_backend({"backend": A._backend()})
 vendor, profile = C.active_profile()
 rows = T.read(T.table_path(vendor, profile, klass, root=tree / "src" / "neurobrix" / "config" / "census"))
 import ast
-from nbxtensor import tuning
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
-tuners = tuning.autotuners()
+tuners = A.census_tuners({r["kernel"] for r in rows if r["model"] == model})
 per = {}
-def covered(r):
+def state(r):
+    """"served", "missing", or "owed": too large to certify on this class, formed by the model all the same."""
     # the certifier's own path (`_certify_loop`): the key's output dtype names its file, read once per pass
     qual = r["kernel"]; tuner = tuners[qual]; key = ast.literal_eval(r["key"])
     dtype = C.output_dtype(tuner, key)
     entries = A._file_entries(per.setdefault(qual, {}), dtype, C.file_for(vendor, profile, qual, dtype))
     if C.entry_covers(entries, C.key_repr(key), klass, need_clock=False, need_generator=gen):
-        return True
-    # the certifier's own rule for a key its class never forms (`autotune_harness.Room.refuse` -> KeyTooLargeForClass, read
-    # by `oversize_for_class`: "no entry is owed, the plan tiles before it"): its tensors exceed the CARD, counted
-    # as on this unified device - not owed, so not missing (swin2SR-realworld's 4 416 px conv, 2026-10-04)
+        return "served"
+    # the certifier's own rule for a key it cannot draw here (KeyTooLargeForClass): no certification can come first, so
+    # the run is not withheld for it, but it is not covered either: a --certified-only run that forms it misses. It counted
+    # as served until 2026-12-22, and the precheck of Sana 4K answered 0 missing.
     # v3: the certifier's unified rule since mq20 is `_refuse_unified` (the key's phase price against the card);
     # `_refuse_oversize` is the discrete card's and no longer takes `unified=`
     try:
         A._refuse_unified(qual, tuner, key, int(A._certifying_device()["memory_mb"]) * 2**20)
     except H.KeyTooLargeForClass:
-        return True
-    return False
+        return "owed"
+    return "missing"
 rc = 0
 for mode in modes:
     mine = [r for r in rows if r["model"] == model and r["mode"] == mode
             and (not r.get("rungs_mb") or 16384 in (r.get("rungs_mb") or []))]
-    missing = [r for r in mine if not covered(r)]
-    print(f"PRECHECK {model} {mode}: {len(mine)} rows at the profile's budget, {len(mine)-len(missing)} served under "
-          f"{gen}, {len(missing)} missing" + (f" - first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
+    states = [state(r) for r in mine]
+    missing, owed = ([r for r, s in zip(mine, states) if s == want] for want in ("missing", "owed"))
+    for r in owed:
+        print(f"OWED {model} {mode}: {r['kernel']} {r['key']} is too large to certify on this class; an ordinary "
+              f"run sweeps it at its first launch, a --certified-only run that forms it records a miss", flush=True)
+    print(f"PRECHECK {model} {mode}: {len(mine)} rows at the profile's budget, {states.count('served')} served under "
+          f"{gen}, {len(owed)} owed (too large to certify), {len(missing)} missing" + (f" - first: {missing[0]['kernel'].split('.')[-1]} {missing[0]['key'][:120]}"
                                               if missing else ""), flush=True)
     rc |= bool(missing)
 if rc:
