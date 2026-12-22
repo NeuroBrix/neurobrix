@@ -45,6 +45,12 @@ CASES = [
 
 
 def _prism(op_type, dtypes, same, engine):
+    """The operand copies Prism prices for one op: [(argument, dtype)]."""
+    return _priced(op_type, dtypes, same, engine)[0]
+
+
+def _priced(op_type, dtypes, same, engine, rw=None):
+    """(the operand copies, the output's dtype) Prism prices for one op, `rw` the pricing module (`_widths`)."""
     args = [d if isinstance(d, float) else "input::a" if same else f"input::x{i}" for i, d in enumerate(dtypes)]
     ins = [a for a in args if isinstance(a, str)]                  # a scalar is an argument, never an input tensor
     T = {t: {"shape": [4, 4], "dtype": d, "is_input": True, "seam_alias_of": "test"} for t, d in zip(args, dtypes)
@@ -56,12 +62,10 @@ def _prism(op_type, dtypes, same, engine):
     dag = {"tensors": T, "ops": {"op::0": op}, "execution_order": ["op::0"], "input_tensor_ids": sorted(set(ins)),
            "output_tensor_ids": ["out"], "torch_dtype": "float16"}
     casts = {}
-    rw = _widths(engine)
+    rw = rw or _widths(engine)
     widths = rw.runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest",
                       contract=rw.conservative_contract("test: no contract"), stores_fp64=False, casts=casts)
-    if any(isinstance(a, float) for a in args):                    # its output, stored in fp32 when guarded
-        assert widths["out"] == ("float32" if casts.get("op::0") else "float16"), widths["out"]
-    return sorted((args.index(t) if not same else 0, d) for t, d in casts.get("op::0", []))
+    return sorted((args.index(t) if not same else 0, d) for t, d in casts.get("op::0", [])), widths["out"]
 
 
 def _spied(wrap, args):
@@ -102,6 +106,25 @@ def test_a_triton_engine_s_copies_are_priced_by_triton_prism(engine):
     # aligns its operands inside the kernel wrapper (no copy priced), the compiled one widens both fp16 operands.
     assert _prism("aten::mm", ["float16", "float16"], False, engine) == []
     assert _prism("aten::mm", ["float16", "float16"], False, "compiled") == [(0, "float32"), (1, "float32")]
+
+
+@pytest.mark.parametrize("engine", ["triton", "triton_sequential", "compiled"])
+@pytest.mark.parametrize("dtypes,same,copies,stored", [
+    (["float16", "float16"], True, [(0, "float32"), (0, "float32")], "float32"),      # x * x: one copy per argument
+    (["float16", 33.941125], False, [(0, "float32")], "float32"),
+    ([33.941125, "float16"], False, [(1, "float32")], "float32"),
+    (["float16", -2.0], False, [(0, "float32")], "float32"),                          # the magnitude, not the sign
+    (["float16", 1.0], False, [], "float16"),
+    (["float16", 0.125], False, [], "float16"),
+    (["float16", "float16"], False, [], "float16"),                                   # two tensors: no guard
+    (["float32", 33.941125], False, [], "float32"),
+], ids=["square", "scalar", "scalar-first", "negative", "one", "fraction", "two-tensors", "fp32"])
+def test_the_triton_price_of_a_guarded_product(engine, dtypes, same, copies, stored):
+    """The copies and the stored dtype of a product under fp16 compute, stated as `TritonDtypeEngine._wrap_mul_safe`
+    makes them, and by the Triton Prism's own rules of the compiled engine. Arithmetic: no device, so it judges the
+    price on a seat without a card too."""
+    got, out = _priced("aten::mul", dtypes, same, engine, rw=triton_widths)
+    assert (got, out) == (copies, stored)
 
 
 def _triton_device() -> bool:
