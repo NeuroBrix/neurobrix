@@ -61,7 +61,7 @@ def _sequence(w1, w2, backend=None, **backend_of):
 
 def _run(seq, resolver, x, prefill=True, decode=False, served=True, **kw):
     """One run of `seq` on `x`: a served request's prefill run by default."""
-    resolver.bind_from_inputs({"x": x}, seq.dag["tensors"])
+    resolver.bind_from_inputs({"x": x})
     seq.bind_symbols(resolver)
     seq.bind_inputs({"input::x": x})
     seq.run(prefill_step=prefill, decode_step=decode, served=served, **kw)

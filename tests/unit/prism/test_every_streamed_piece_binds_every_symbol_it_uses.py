@@ -225,7 +225,7 @@ def _check_every_piece(model, root, plan, family, size):
                 f"{model}.{comp} piece {k}/{len(bounds)}: ops name tensors the piece does not "
                 f"hold: {dangling[:4]}")
             resolver = SymbolResolver(seg["symbolic_context"])
-            resolver.bind_from_inputs(inputs, seg["input_tensor_ids"], seg["tensors"])
+            resolver.bind_from_inputs(inputs)
             bound = resolver.bindings
             used = _referenced(seg)
             unbound = sorted(used - set(bound))

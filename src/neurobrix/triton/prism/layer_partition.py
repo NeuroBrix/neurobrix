@@ -36,12 +36,14 @@ reported with its arithmetic rather than approximated.
 
 from __future__ import annotations
 
-
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 import nbxtensor.dtype.itemsize as _itemsize
 from nbxtensor.shape import numel as _numel
+
+from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
+                                            source_tensor)
 
 
 def tensor_bytes(tensor: Dict[str, Any]) -> Optional[int]:
@@ -272,6 +274,8 @@ class LayerPartitioner:
             self._resolver = ActivationProfiler(graph)
         self.ops: Dict[str, Any] = graph.get("ops") or {}
         self.order: List[str] = list(graph.get("execution_order") or [])
+        #: {op uid: the tensors that give the lengths it reads}, for the lengths born in the graph
+        self._lengths: Dict[str, List[str]] = lengths_read(graph)
         # Authoritative sizes when the caller has the weights index; the
         # graph's own shape/dtype otherwise. The index wins because it
         # records what is STORED, which is what a load actually costs.
@@ -303,7 +307,13 @@ class LayerPartitioner:
         refusal, 2026-10-04); this rule prices 7 737 MB."""
         from neurobrix.triton.prism.profiler import dag_last_uses
         index = {uid: i for i, uid in enumerate(self.order)}
-        return {tid: index[uid] for tid, uid in dag_last_uses(self._dag).items() if uid in index}
+        last = {tid: index[uid] for tid, uid in dag_last_uses(self._dag).items() if uid in index}
+        # a tensor that gives a length lives to the last op that reads the length: a piece past a cut is handed it
+        # (`build_segment_graph`)
+        for uid, tids in self._lengths.items():
+            for tid in tids:
+                last[tid] = max(last.get(tid, -1), index[uid])
+        return last
 
     def live_activation_curve(self) -> List[int]:
         """Bytes of activation alive after each op in the order.
@@ -368,7 +378,8 @@ class LayerPartitioner:
             during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + self._op_extra.get(op_uid, 0))
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
-            for tid in list(op.get("input_tensor_ids") or []) + list(op.get("output_tensor_ids") or []):
+            for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
+                        *self._lengths.get(op_uid, ())):
                 if tid in alive and last.get(tid) == i and tid not in outputs:
                     live -= alive.pop(tid)
             curve.append(live)
@@ -682,7 +693,8 @@ class LayerPartitioner:
                 op = self.ops.get(self.order[i]) or {}
                 op_names = names | self._op_weight_names(self.order[i])
                 op_w = wbytes + sum(self._bytes_for(m) for m in op_names - names)
-                reads = dict.fromkeys(root.get(t, t) for t in op.get("input_tensor_ids") or [])
+                reads = dict.fromkeys(root.get(t, t) for t in (*(op.get("input_tensor_ids") or []),
+                                                               *self._lengths.get(self.order[i], ())))
                 new_in = [t for t in reads if t in size and prod.get(t, -1) < s and t not in inputs]
                 op_in = in_bytes + sum(size[t] for t in new_in)
                 outs = [t for t in op.get("output_tensor_ids") or [] if t in size and t not in active]
@@ -895,7 +907,6 @@ class LayerPartitioner:
         return self._axes[(sym, unit)]
 
     def _op_symbols(self) -> Dict[str, Any]:
-        from neurobrix.triton.prism.chunked_region import op_symbols
         if self._op_syms is None:
             self._op_syms = op_symbols(self._dag)
         return self._op_syms
@@ -1484,12 +1495,16 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
             if t is not None and t.get("is_parameter"):
                 continue
             seg_inputs.append(tid)
+    # ...and the tensors that give the lengths its ops read, made in an earlier piece (`core/runtime/symbols`).
+    lengths = lengths_read(graph)
+    seg_inputs += dict.fromkeys(t for u in inside for t in lengths.get(u, ()) if t not in produced_here and t not in seg_inputs)
 
     # Outputs: produced here and read later, or an output of the component.
     component_outputs = set(graph.get("output_tensor_ids") or [])
     read_later: Set[str] = set()
     for op_uid in order[last + 1:]:
         read_later.update((ops.get(op_uid) or {}).get("input_tensor_ids") or [])
+        read_later.update(lengths.get(op_uid, ()))
     seg_outputs = [tid for tid in produced_here
                    if (tid in read_later and tid not in views) or tid in component_outputs]
     if outputs is not None:
@@ -1690,48 +1705,30 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
     # cross. A source form this function does not know is refused HERE, at partition time.
     sym_ctx = graph.get("symbolic_context")
     if isinstance(sym_ctx, dict) and isinstance(sym_ctx.get("symbols"), dict):
-        used: Set[str] = set()
-
-        known = set(sym_ctx["symbols"])
-
-        def _walk(obj):
-            # Every form the resolvers accept: `{"type": "symbol", "id"}`, a `symbol_id` key
-            # (scaled / derived nodes, shape_resolver + triton/sequence), and a bare string that
-            # IS a symbol id (triton/symbols.resolve).
-            if isinstance(obj, dict):
-                if obj.get("type") == "symbol" and obj.get("id"):
-                    used.add(str(obj["id"]))
-                if isinstance(obj.get("symbol_id"), str):
-                    used.add(obj["symbol_id"])
-                for v in obj.values():
-                    _walk(v)
-            elif isinstance(obj, str):
-                if obj in known:
-                    used.add(obj)
-            elif isinstance(obj, list):
-                for v in obj:
-                    _walk(v)
-
-        _walk(out["tensors"])
-        _walk(out["ops"])
+        used = mentioned_symbols([out["tensors"], out["ops"]], sym_ctx["symbols"])
         component_inputs = set(graph.get("input_tensor_ids") or [])
         carried: List[str] = []
+        table = {}                 # the segment's OWN copy: a partition must not damage the graph it was cut from
         for sid, info in sym_ctx["symbols"].items():
-            if sid not in used or not isinstance(info, dict):
+            src = source_of(info)
+            if isinstance(src, OutputSource):
+                # a length an op makes: bound when that op returned where it runs here, else an axis of the tensor the
+                # earlier piece hands over; no concern of a piece that reads it nowhere
+                tid = source_tensor(graph, src)
+                if tid in produced_here:
+                    table[sid] = dict(info)
+                elif tid in alias_of:
+                    table[sid] = {**info, "source": f"{alias_of[tid]}::dim_{src.dim}", "constraints": {"min": 0}}
                 continue
-            raw = info.get("source")
-            if isinstance(raw, dict) and raw.get("tensor_id") is not None:
-                src_tid = str(raw["tensor_id"])
-            else:
-                source = str(raw or "")
-                sep = ("::dim_" if "::dim_" in source else "::val_" if "::val_" in source
-                       else None)
-                if not source.startswith("input::") or sep is None:
-                    raise ValueError(
-                        f"symbol {sid!r} ({info.get('name')}) used in segment {segment.index} has "
-                        f"a source this partitioner cannot carry: {raw!r}. Refused at partition "
-                        f"time rather than left to refuse at runtime, pointing at the wrong place.")
-                src_tid = source.rsplit(sep, 1)[0]
+            table[sid] = dict(info) if isinstance(info, dict) else info
+            if sid not in used:
+                continue
+            if src is None:
+                raise ValueError(
+                    f"symbol {sid!r} ({info.get('name')}) used in segment {segment.index} has a source this "
+                    f"partitioner cannot carry: {info.get('source')!r}. Refused at partition time rather than left "
+                    f"to refuse at runtime, pointing at the wrong place.")
+            src_tid = src.tensor_id
             if (src_tid in component_inputs and src_tid not in out["input_tensor_ids"]
                     and src_tid not in carried):
                 carried.append(src_tid)
@@ -1742,10 +1739,7 @@ def build_segment_graph(graph: Dict[str, Any], segment: Segment,
             out["input_tensor_ids"].append(tid)
             out["segment_input_names"].append(tid[7:])
         out["symbol_carriers"] = carried
-        # The segment's OWN copy: a later pass (promotion) mutates `symbols` in place per segment
-        # executor, and a partition must not damage the graph it was cut from.
-        out["symbolic_context"] = {**sym_ctx, "symbols": {k: (dict(v) if isinstance(v, dict) else v)
-                                                          for k, v in sym_ctx["symbols"].items()}}
+        out["symbolic_context"] = {**sym_ctx, "symbols": table}
 
     return out
 

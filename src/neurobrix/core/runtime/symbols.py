@@ -1,7 +1,8 @@
 """Unified strict symbolic shape resolution - pure Python math shared across engines.
 
 Resolves symbolic dimensions (s0=batch, s1=seq_len, height/width, ...) from live input
-tensor shapes or value-sourced tensor data (::dim_<d>, ::val_<i>, ::val_<i>_fd<k>).
+tensor shapes or value-sourced tensor data (::dim_<d>, ::val_<i>, ::val_<i>_fd<k>), and the
+lengths only the computation gives (`<op>::out_<k>::dim_<n>`) when the op that makes them returned.
 Evaluates expression trees through the ONE vocabulary in neurobrix.core.runtime.symexpr.
 Zero torch or nbxtensor dependency; strict ZERO FALLBACK behavior only.
 """
@@ -9,14 +10,14 @@ Zero torch or nbxtensor dependency; strict ZERO FALLBACK behavior only.
 import logging
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, Union
 
 from neurobrix.core.runtime import symexpr as _symexpr
 
 logger = logging.getLogger(__name__)
 _SHAPE_DEBUG = bool(os.environ.get("NEUROBRIX_SHAPE_DEBUG"))
-_VAL_SOURCE_RE = re.compile(r"^val_(-?\d+)(?:_fd(\d+))?$")
-_DIM_SOURCE_RE = re.compile(r"^dim_(\d+)$")
+_INPUT_SOURCE_RE = re.compile(r"^(?:input::)?(?P<name>.+)::(?:dim_(?P<dim>\d+)|val_(?P<val>-?\d+)(?:_fd(?P<fd>\d+))?)$")
+_OUTPUT_SOURCE_RE = re.compile(r"^(?!input::)(?P<uid>.+)::out_(?P<out>\d+)::dim_(?P<dim>\d+)$")
 
 
 class ShapeResolutionError(RuntimeError):
@@ -30,6 +31,204 @@ class UnboundSymbolError(ShapeResolutionError):
     """
 
 
+class InputSource(NamedTuple):
+    """An axis of a component input, or one of its values (`index`, floor-divided by `divisor`)."""
+    tensor_id: str
+    dim: Optional[int]
+    index: Optional[int] = None
+    divisor: int = 1
+
+
+class OutputSource(NamedTuple):
+    """An axis of an op's output: a length known when that op returned (the kept rows of a mask, a sum of durations)."""
+    op_uid: str
+    output: int
+    dim: int
+
+
+def source_of(info: Any) -> Union[InputSource, OutputSource, None]:
+    """Where a symbol of a graph's table takes its value, or None when its `source` is neither form of the contract."""
+    raw = info.get("source") if isinstance(info, dict) else None
+    if not isinstance(raw, str):
+        return None
+    made = _OUTPUT_SOURCE_RE.match(raw)
+    if made:
+        return OutputSource(made["uid"], int(made["out"]), int(made["dim"]))
+    fed = _INPUT_SOURCE_RE.match(raw)
+    if fed is None:
+        return None
+    tensor_id = raw.rsplit("::", 1)[0]
+    if fed["dim"] is not None:
+        return InputSource(tensor_id, int(fed["dim"]))
+    return InputSource(tensor_id, None, int(fed["val"]), int(fed["fd"] or 1))
+
+
+def symbol_table(graph: Dict[str, Any]) -> Dict[str, Any]:
+    """The graph's symbols, {} for one that names none."""
+    return (graph.get("symbolic_context") or {}).get("symbols") or {}
+
+
+def output_symbols(graph: Dict[str, Any]) -> Dict[str, OutputSource]:
+    """{symbol: the op output it is an axis of}, {} for a graph whose every length is known from its inputs."""
+    found = {sid: source_of(info) for sid, info in symbol_table(graph).items()}
+    return {sid: src for sid, src in found.items() if isinstance(src, OutputSource)}
+
+
+def mentioned_symbols(node: Any, known: Any, into: Optional[Set[str]] = None) -> Set[str]:
+    """The symbols of `known` a serialized tree names, in every form the resolvers accept: a symbol node, a
+    `symbol_id` key, a bare string that is the id."""
+    used = set() if into is None else into
+    if isinstance(node, dict):
+        if node.get("type") == "symbol" and node.get("id") in known:
+            used.add(node["id"])
+        for v in node.values():
+            mentioned_symbols(v, known, used)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            mentioned_symbols(v, known, used)
+    elif isinstance(node, str) and node in known:
+        used.add(node)
+    return used
+
+
+def op_symbols(graph: Dict[str, Any], op_uids: Optional[Any] = None) -> Dict[str, FrozenSet[str]]:
+    """{op uid: the symbols its attributes and its tensors' symbolic shapes name}, of `op_uids` or of every op."""
+    known, ops, tensors = symbol_table(graph), graph.get("ops") or {}, graph.get("tensors") or {}
+    of_tensor: Dict[str, Set[str]] = {}
+    out: Dict[str, FrozenSet[str]] = {}
+    for uid in (ops if op_uids is None else op_uids):
+        op = ops.get(uid) or {}
+        used = mentioned_symbols(op.get("attributes"), known)
+        for t in list(op.get("input_tensor_ids") or []) + list(op.get("output_tensor_ids") or []):
+            if t not in of_tensor:
+                of_tensor[t] = mentioned_symbols((tensors.get(t) or {}).get("symbolic_shape"), known)
+            used |= of_tensor[t]
+        out[uid] = frozenset(used)
+    return out
+
+
+def source_tensor(graph: Dict[str, Any], src: OutputSource) -> str:
+    """The id of the tensor a length born in the graph is an axis of."""
+    return graph["ops"][src.op_uid]["output_tensor_ids"][src.output]
+
+
+def lengths_read(graph: Dict[str, Any]) -> Dict[str, List[str]]:
+    """{op uid: the tensors whose axes give the lengths born in the graph that this op reads}: an op after the one that
+    makes such a length depends on it as on a tensor it is fed, whatever carries its value."""
+    born = output_symbols(graph)
+    if not born:
+        return {}
+    out: Dict[str, List[str]] = {}
+    for uid, used in op_symbols(graph, graph.get("execution_order") or []).items():
+        tids = sorted({source_tensor(graph, born[s]) for s in used if s in born and born[s].op_uid != uid})
+        if tids:
+            out[uid] = tids
+    return out
+
+
+def refuse_unknown_sources(graph: Dict[str, Any], component: str = "") -> None:
+    """Refuse by name, at load, a symbol whose length nothing can give (container contract, amendment 20).
+
+    A source is an axis or a value of one of the graph's inputs, or an axis of an op's output that carries the symbol.
+    The second kind is known when its op returned: it declares `constraints.min` = 0 and `constraints.max` (the greatest
+    length possible, an expression of input symbols, or null), and every op that reads it runs after the one that
+    makes it. A piece cut from a graph keeps the whole table: only the symbols it uses are its own."""
+    table = symbol_table(graph)
+    if not table:
+        return
+    tensors, ops, order = graph.get("tensors") or {}, graph.get("ops") or {}, graph.get("execution_order") or []
+    place = {uid: i for i, uid in enumerate(order)}
+
+    def refuse(sid: str, why: str) -> None:
+        info = table[sid]
+        raise ShapeResolutionError(
+            f"ZERO FALLBACK: symbol {sid!r} ({info.get('name') if isinstance(info, dict) else info!r}) of "
+            f"{component or graph.get('component_name') or 'this graph'} {why}")
+
+    def carries(tid: str, dim: int, sid: str) -> bool:
+        dims = ((tensors.get(tid) or {}).get("symbolic_shape") or {}).get("dims") or []
+        return dim < len(dims) and sid in mentioned_symbols(dims[dim], table)
+
+    born = output_symbols(graph)
+    read = op_symbols(graph, order) if born or "segment_index" in graph else {}
+    own = set(table) if "segment_index" not in graph else {s for used in read.values() for s in used}
+    for sid in sorted(own):
+        info, src = table[sid], source_of(table[sid])
+        raw = info.get("source") if isinstance(info, dict) else None
+        if src is None:
+            refuse(sid, f"takes its value from {raw!r}: neither an axis or a value of an input (input::<name>::dim_<n>, "
+                        f"::val_<i>) nor an axis of an op's output (<op>::out_<k>::dim_<n>).")
+        if isinstance(src, InputSource):
+            if src.tensor_id not in tensors:
+                refuse(sid, f"takes its value from {raw!r}, and the graph has no input {src.tensor_id!r}.")
+            continue
+        made = (ops.get(src.op_uid) or {}).get("output_tensor_ids") or []
+        if src.op_uid not in place or src.output >= len(made):
+            refuse(sid, f"takes its value from {raw!r}, and the graph runs no such op with an output {src.output}.")
+        if not carries(made[src.output], src.dim, sid):
+            refuse(sid, f"takes its value from {raw!r}, and axis {src.dim} of {made[src.output]!r} does not carry it.")
+        limits = info.get("constraints") or {}
+        if limits.get("min") != 0 or "max" not in limits:
+            refuse(sid, f"is made by {src.op_uid!r} and declares constraints {limits!r}: such a length declares min = 0 "
+                        f"and max, the greatest length possible or null.")
+        unknown = mentioned_symbols(limits["max"], table) & set(born)
+        if unknown:
+            refuse(sid, f"declares a greatest length read from {sorted(unknown)}, which the graph's inputs do not give.")
+        for tid in graph.get("input_tensor_ids") or []:
+            if sid in mentioned_symbols((tensors.get(tid) or {}).get("symbolic_shape"), table):
+                refuse(sid, f"is made by {src.op_uid!r} and is an extent of the input {tid!r}, known before it.")
+        early = [u for u in order[:place[src.op_uid]] if sid in read[u]]
+        if sid in mentioned_symbols((ops[src.op_uid] or {}).get("attributes"), table):
+            early.append(src.op_uid)
+        if early:
+            refuse(sid, f"is made by {src.op_uid!r} and read by {early[0]!r}, which runs before that op returned.")
+
+
+def size_output_symbols(graph: Dict[str, Any], symbol_map: Dict[str, int]) -> None:
+    """Set in `symbol_map` each length born in the graph at its declared greatest, evaluated on the request's own
+    extents. One the container declares unbounded (null) stays at the extent the graph was built at, and the plan says
+    so by name (`unbounded_lengths`)."""
+    for sid in output_symbols(graph):
+        info = symbol_table(graph)[sid]
+        most = info["constraints"]["max"]
+        symbol_map[sid] = int(info["trace_value"] if most is None else
+                              _symexpr.evaluate(most, lambda s, _node=None: symbol_map[s], _symexpr.SHAPE))
+
+
+def unbounded_lengths(graphs: Dict[str, Any]) -> str:
+    """What a plan says of the lengths no container bounds, over its components' graphs {name: graph}; '' for none."""
+    named = [f"{sid} ({symbol_table(graph)[sid].get('name')}) of {comp}, made by {src.op_uid}, planned at the "
+             f"{symbol_table(graph)[sid]['trace_value']} it was built at"
+             for comp, graph in graphs.items() for sid, src in output_symbols(graph or {}).items()
+             if symbol_table(graph)[sid]["constraints"]["max"] is None]
+    return f"no greatest length declared for {'; '.join(named)}: a longer one takes more memory than planned" if named else ""
+
+
+def binding_lengths(graph: Dict[str, Any], op_uid: str, func: Callable, resolver: Callable[[], "SymbolResolver"]) -> Callable:
+    """`func`, the function that runs `op_uid`, made to bind the lengths it makes when it returns; `func` itself for an
+    op that makes none. Every function a compiled op is given goes through here, one swapped in after compile included.
+    `resolver()`: the resolver of the run."""
+    if all(src.op_uid != op_uid for src in output_symbols(graph).values()):
+        return func
+
+    def op_that_binds(*args: Any, **kwargs: Any) -> Any:
+        result = func(*args, **kwargs)
+        resolver().bind_from_output(op_uid, result)
+        return result
+    op_that_binds.__dict__.update(getattr(func, "__dict__", {}))
+    return op_that_binds
+
+
+def refuse_a_lost_length(graph: Dict[str, Any], op_uids: Any) -> None:
+    """Refuse, at compile, a sequence that no longer runs an op whose output gives a length (a fusion took it)."""
+    run = set(op_uids)
+    for sid, src in sorted(output_symbols(graph).items()):
+        if src.op_uid not in run:
+            raise ShapeResolutionError(
+                f"ZERO FALLBACK: symbol {sid!r} ({symbol_table(graph)[sid].get('name')}) is an axis of what {src.op_uid!r} "
+                f"returns, and the compiled sequence no longer runs that op.")
+
+
 class SymbolResolver:
     """Strict runtime binder and evaluator for symbolic shape variables."""
 
@@ -37,19 +236,29 @@ class SymbolResolver:
         ctx = symbolic_context or {}
         self._symbols: Dict[str, Dict[str, Any]] = ctx.get("symbols", {})
         self._bindings: Dict[str, int] = {}
+        #: {op uid: [(symbol, its source)]} of the lengths known only when that op returned
+        self._made_by: Dict[str, List[Any]] = {}
+        for sid, src in output_symbols({"symbolic_context": ctx}).items():
+            self._made_by.setdefault(src.op_uid, []).append((sid, src))
 
     @property
     def symbolic_shapes_enabled(self) -> bool:
         """Return True if this graph declares symbolic shape variables."""
         return bool(self._symbols)
 
+    @property
+    def waits_for_an_op(self) -> bool:
+        """Whether a length of this graph is known only when one of its ops returned."""
+        return bool(self._made_by)
+
     def _bind(self, sym_id: str, value: int) -> None:
-        """Record one symbol runtime extent, enforcing declared min/max/multiple_of bounds."""
+        """Record one symbol runtime extent, enforcing declared min/max/multiple_of bounds. The `max` of a length born
+        in the graph sizes a plan and refuses no request (contract, amendment 20)."""
         val = int(value)
         info = self._symbols.get(sym_id) or {}
         constraints = info.get("constraints") or {}
         lo = constraints.get("min", info.get("min", 0))
-        hi = constraints.get("max", info.get("max"))
+        hi = None if isinstance(source_of(info), OutputSource) else constraints.get("max", info.get("max"))
         if lo is not None and val < lo:
             raise ShapeResolutionError(
                 f"Symbol {sym_id} ({info.get('name', '?')}) = {val}, below "
@@ -158,27 +367,8 @@ class SymbolResolver:
             )
         self._bind(sym_id, int(tensor.shape[dim_idx]))
 
-    def _bind_one_source(self, sym_id: str, src: Any, inputs: Dict[str, Any]) -> None:
-        if isinstance(src, str) and "::" in src:
-            tensor_id, spec = src.rsplit("::", 1)
-            input_name = tensor_id.split("::", 1)[1] if tensor_id.startswith("input::") else tensor_id
-            val_match = _VAL_SOURCE_RE.match(spec)
-            if val_match:
-                fdiv = int(val_match.group(2)) if val_match.group(2) else 1
-                self._bind_val_source(sym_id, tensor_id, input_name, int(val_match.group(1)), fdiv, inputs)
-                return
-            dim_match = _DIM_SOURCE_RE.match(spec)
-            if dim_match:
-                self._bind_dim_source(sym_id, tensor_id, input_name, int(dim_match.group(1)), inputs)
-            return
-        if isinstance(src, dict):
-            tensor_id, dim = src.get("tensor_id"), src.get("dim")
-            if tensor_id and dim is not None:
-                input_name = tensor_id.split("::", 1)[1] if tensor_id.startswith("input::") else tensor_id
-                self._bind_dim_source(sym_id, tensor_id, input_name, int(dim), inputs)
-
-    def bind_from_inputs(self, inputs: Dict[str, Any], *args: Any, **kwargs: Any) -> None:
-        """Bind all declared symbols from live runtime inputs.
+    def bind_from_inputs(self, inputs: Dict[str, Any]) -> None:
+        """Bind every symbol the live runtime inputs give; one born in the graph waits for its op (`bind_from_output`).
 
         Clears prior bindings on every call so autoregressive loops never retain stale extents.
         """
@@ -186,10 +376,29 @@ class SymbolResolver:
         if not self._symbols:
             return
         for sym_id, sym_info in self._symbols.items():
-            self._bind_one_source(sym_id, sym_info.get("source", ""), inputs)
+            src = source_of(sym_info)
+            if not isinstance(src, InputSource):
+                continue            # an op's output binds later; any other source was refused at load, and is at its reader
+            name = src.tensor_id.split("::", 1)[1] if src.tensor_id.startswith("input::") else src.tensor_id
+            if src.dim is None:
+                self._bind_val_source(sym_id, src.tensor_id, name, src.index, src.divisor, inputs)
+            else:
+                self._bind_dim_source(sym_id, src.tensor_id, name, src.dim, inputs)
         if _SHAPE_DEBUG:
             _shapes = {k: tuple(v.shape) for k, v in inputs.items() if hasattr(v, "shape")}
             logger.debug("[SYMBOLS] bound=%s from inputs=%s", self._bindings, _shapes)
+
+    def bind_from_output(self, op_uid: str, result: Any) -> None:
+        """Bind the lengths `op_uid` makes, from what it returned."""
+        outputs = result if isinstance(result, (list, tuple)) else (result,)
+        for sym_id, src in self._made_by.get(op_uid, ()):
+            shape = getattr(outputs[src.output], "shape", None) if src.output < len(outputs) else None
+            if shape is None or src.dim >= len(shape):
+                raise ShapeResolutionError(
+                    f"ZERO FALLBACK: symbol {sym_id!r} ({self._symbols[sym_id].get('name')}) is axis {src.dim} of output "
+                    f"{src.output} of {op_uid!r}, which returned "
+                    f"{'no tensor there' if shape is None else f'the shape {tuple(shape)}'}.")
+            self._bind(sym_id, int(shape[src.dim]))
 
     def _resolve_single(self, val: Any) -> Any:
         if val is None or isinstance(val, bool):
