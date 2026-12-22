@@ -157,7 +157,7 @@ def test_a_vendor_whose_reference_tiles_declares_it_and_keeps_its_tile(tmp_path,
             "clip_graph_sha256": hashlib.sha256((comp / "graph.json").read_bytes()).hexdigest(),
             "tile_in": [8, 128, 128], "stride_in": [4, 96, 96], "tile_out": [2, 16, 16], "stride_out": [1, 12, 12],
             "in_axes": [2, 3, 4], "out_axes": [2, 3, 4], "out_scale": [[1, 4], [1, 8], [1, 8]],
-            "source": ["autoencoder_kl_allegro.py:804"]}
+            "source": ["autoencoder_kl_allegro.py:804"], "tiles_when": "always", "tail_component": None}
     (comp / "vendor_tiling.json").write_text(json.dumps(decl))
     s, mem = _solver()
     monkeypatch.setattr(s, "_get_component_dtype", lambda c, n: "float32")
