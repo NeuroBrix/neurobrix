@@ -210,10 +210,10 @@ def test_the_image_leg_denoises_as_its_denoiser_declares(monkeypatch, tmp_path, 
 def test_the_speech_head_samples_as_it_declares(monkeypatch, tmp_path, side, conv):
     head = tmp_path / "components" / "model.prediction_head"
     head.mkdir(parents=True)
-    (head / "profile.json").write_text(json.dumps({"config": conv}))
+    (head / "profile.json").write_text(json.dumps({"config": {**conv, "timestep_dtype": "bfloat16"}}))
     (tmp_path / "modules" / "scheduler").mkdir(parents=True)
     (tmp_path / "modules" / "scheduler" / "scheduler_config.json").write_text(json.dumps({"_class_name": "S"}))
-    raw, seen = [900.0, 400.0], []
+    raw, seen = [999.0, 400.0], []
 
     class Scheduler:
         _ts_np = np.array(raw)
@@ -251,10 +251,10 @@ def test_the_speech_head_samples_as_it_declares(monkeypatch, tmp_path, side, con
         got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, "cpu", gen=np.random.RandomState(5))
     else:
         flow._rng = np.random.RandomState(5)
-        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, {})
+        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4)
 
     x = np.random.RandomState(5).standard_normal((2, 4)).astype(np.float32)[:1].astype(np.float64)
-    for i, t in enumerate(_model_t(r, conv) for r in raw):
+    for i, t in enumerate(_model_t(r, conv) for r in (1000.0, 400.0)):      # 999 in bfloat16 is 1000
         np.testing.assert_allclose(seen[i], [t, t], atol=1e-6)
         x = x - 0.1 * _guided(0.5 * x + 1.0 + t, 0.5 * x + 3.0 + t, 2.0, conv)
     np.testing.assert_allclose(_np(got), x, rtol=1e-5, atol=1e-5)

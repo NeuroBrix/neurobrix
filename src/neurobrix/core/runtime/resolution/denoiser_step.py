@@ -15,12 +15,37 @@ Pure Python (no tensor import): one copy for both engine branches. The arithmeti
 through their operators alone."""
 from __future__ import annotations
 
+import math
+import struct
 from typing import Any, Dict
 
 #: contract 2.2 `config.timestep_convention` (closed set)
 TIMESTEP_CONVENTIONS = ("identity", "one_minus_t_over_1000")
 #: contract 2.2 `config.output_sign` (closed set)
 OUTPUT_SIGNS = (-1, 1)
+
+
+#: contract 2.2 `config.timestep_dtype` (closed set)
+TIMESTEP_DTYPES = ("float32", "bfloat16", "float16", "int64")
+
+
+def declared_timestep_dtype(cache_path: Any, component: str) -> str:
+    """The dtype the creator gives the timestep it feeds `component` (contract 2.2), refused by name when absent."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    return read_fact(config, "timestep_dtype", where=where, kind=str, allowed=TIMESTEP_DTYPES)
+
+
+def timestep_in(dtype: str, timestep: float) -> float:
+    """The scheduler's raw `timestep` as the creator's cast to `dtype` leaves it, whatever dtype the card computes in:
+    bfloat16 keeps 8 significant bits, ties to even (999 becomes 1000), int64 drops the fraction."""
+    if dtype == "int64":
+        return float(int(timestep))
+    if dtype == "bfloat16":
+        mantissa, exponent = math.frexp(timestep)
+        return math.ldexp(round(math.ldexp(mantissa, 8)), exponent - 8)
+    code = {"float32": "f", "float16": "e"}[dtype]
+    return struct.unpack(code, struct.pack(code, timestep))[0]
 
 
 def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:

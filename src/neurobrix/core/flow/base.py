@@ -68,6 +68,10 @@ class FlowContext:
     # Primary device string - ALWAYS derived from Prism allocation (executor.py:_get_primary_device)
     primary_device: str = ""
 
+    # A component's temporal stream, open for a flow that makes its input a chunk at a time (the executor's
+    # `open_stream(component, (first chunk's frames, each later chunk's))`, a context manager)
+    open_stream: Any = None
+
     # Resolution binning (`resolution.resolution_binning.BinnedRequest`): set when the request
     # runs at a trained bin instead of its own size; the flow restores the requested size after
     # the decoder. None when the request is not binned.

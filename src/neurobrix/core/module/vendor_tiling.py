@@ -19,13 +19,86 @@ line) - never from a model name:
   time then height then width - and summed into an output of zeros at `stride_out`. Where no tile reaches, the output
   is zero, as the vendor's.
 
+Two facts say what stands around the cut. `tiles_when`: the vendor tiles every request ("always"), or only one whose
+latent height or width is above a tile's ("latent_extent_above_tile"), and decodes any other as it does without tiles.
+`tail_component`: the component the vendor runs once on the joined tiles, None when it runs nothing after them.
+
 Mode-polymorphic (torch or NBXTensor, the run's own kind); R33: no torch at import. The weights are computed as the
 vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
 Python float (1 - y / blend).
 """
 from __future__ import annotations
 
+from typing import Any, Dict, Mapping, Sequence
+
 import numpy as np
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+
+ALWAYS = "always"
+LATENT_ABOVE_TILE = "latent_extent_above_tile"
+
+
+def read_facts_around_the_cut(decl: Mapping[str, Any], where: str) -> None:
+    """Refuse by name a declaration that does not say when its vendor tiles and what it runs after the tiles."""
+    when = read_fact(decl, "tiles_when", where=where, kind=str, allowed=(ALWAYS, LATENT_ABOVE_TILE))
+    tail = read_fact(decl, "tail_component", where=where, kind=str, nullable=True)
+    if tail is not None and when != ALWAYS:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} runs {tail!r} on its joined tiles and tiles only some "
+                              f"requests ('tiles_when' = {when!r}); the contract does not say what runs it on the others.")
+
+
+def tiles(decl: Mapping[str, Any], extents: Sequence[int]) -> bool:
+    """Whether the vendor tiles an input of `extents` on its tiled axes (`in_axes`, height and width the last two)."""
+    if decl["tiles_when"] == ALWAYS:
+        return True
+    tile = decl["tile"] if decl["method"] == "ramp_crop" else decl["tile_in"]
+    return any(int(have) > int(n) for have, n in zip(list(extents)[-2:], tile[-2:]))
+
+
+def summed_shape(decl: Mapping[str, Any], out: Sequence[int], extents: Sequence[int]) -> list[int]:
+    """The shape `mask_sum` sums its tiles into for an input of `extents` on its tiled axes, `out` being the shape of any
+    output of the component: the declaration states each tiled axis's extent per input unit."""
+    shape = [int(n) for n in out]
+    for axis, n, (num, den) in zip(decl["out_axes"], extents, decl["out_scale"]):
+        shape[axis] = int(n) * num // den
+    return shape
+
+
+def _fed(clip: Mapping[str, Any], component: str) -> list:
+    """The dimensions of the one tensor `component` is fed."""
+    fed = [t for t in clip["input_tensor_ids"] if not clip["tensors"][t].get("is_parameter")]
+    if len(fed) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: a vendor's tiling feeds {component!r} one tensor and its graph reads {fed}.")
+    return clip["tensors"][fed[0]]["symbolic_shape"]["dims"]
+
+
+def _symbol(dim: Any) -> str | None:
+    return dim["id"] if isinstance(dim, dict) and dim.get("type") == "symbol" else None
+
+
+def tiled_symbols(clip: Mapping[str, Any], component: str, decl: Mapping[str, Any]) -> list[str]:
+    """The symbols of the input axes the vendor cuts, in `in_axes`'s order. An axis its graph holds at one extent cannot
+    be fed a tile: refused by name."""
+    dims = _fed(clip, component)
+    sids = [_symbol(dims[axis]) for axis in decl["in_axes"]]
+    if None in sids:
+        axis = decl["in_axes"][sids.index(None)]
+        raise RuntimeError(f"ZERO FALLBACK: the vendor of {component!r} cuts axis {axis} of its input, and its graph holds "
+                           f"that axis at {dims[axis]!r}.")
+    return sids
+
+
+def fed_symbols(clip: Mapping[str, Any], component: str, shape: Sequence[int]) -> Dict[str, int]:
+    """{symbol name: extent} of `component`'s one input fed a tensor of `shape`; a shape its graph does not read is
+    refused by name."""
+    dims, table, bound = _fed(clip, component), clip["symbolic_context"]["symbols"], {}
+    if len(dims) != len(shape) or any(_symbol(d) is None and d != n for d, n in zip(dims, shape)):
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} reads {dims} and its vendor's tiling feeds it {list(shape)}.")
+    for dim, n in zip(dims, shape):
+        if (sid := _symbol(dim)) is not None:
+            bound[table[sid]["name"]] = int(n)
+    return bound
 
 
 def at(rank: int, axis: int, index) -> tuple:

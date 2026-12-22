@@ -1604,12 +1604,17 @@ def cut_bindings(model: str, comp: str, g: dict, syms: dict, plan: dict) -> list
     """[(component name to derive, symbol binding)] the plan runs `comp` at: its temporal stream's chunk graphs at
     each chunk length (`plan.component_stream`), its vendor's tiles at each tile extent the request makes
     (`plan.component_tiling[comp]["vendor"]`, `core/module/vendor_tiling.py`), each tile in its stream when the plan
-    streams it; an engine tile (`tile_bindings`); else the component whole at the request."""
+    streams it; the component a vendor runs on its joined tiles at their shape; an engine tile (`tile_bindings`); else the
+    component whole at the request."""
     from neurobrix.triton.prism import temporal_stream as _ts
     table = (g.get("symbolic_context") or {}).get("symbols") or {}
     by_name = {v.get("name"): k for k, v in table.items()}
     tilings = plan.get("component_tiling") or {}
     stream = (plan.get("component_stream") or {}).get(comp)
+    for tiled in tilings.values():                  # what a vendor runs once on its joined tiles, at their shape
+        tail = tiled.get("tail")
+        if tail and tail["component"] == comp:
+            return [(comp, dict(syms, **{by_name[name]: n for name, n in tail["extents"].items()}))]
     spec = tilings.get(comp)
 
     def streamed(b, schedule):
@@ -1917,8 +1922,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             sites.append(("image-AR step and VQ decode", 1, 1, lambda _n, st=steps: st))
     # next_token_diffusion (triton/flow/next_token_diffusion.py `_generate_kv`): the LM prefills
     # the speaker prompt (the flow's own `speaker_prompt_ids`) and, under CFG, a negative context
-    # of the speech start token alone; then every step decodes ONE position per context against
-    # its KV cache - the prompt context P + 1 .. P + max_steps, the negative 2 .. 1 + max_steps.
+    # of one token at each speech start; then every step decodes ONE position of the prompt context against
+    # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
         from neurobrix.triton.flow import next_token_diffusion as NTD
@@ -1926,10 +1931,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = NTD.TritonNextTokenDiffusionEngine.LM
         root = CACHE / model
         tok = container_tokenizer(model)
-        start_id = NTD.special_token_id(tok, NTD.SPEECH_START_TOKEN)
-        if start_id is None:
-            raise SystemExit(f"{model}: its tokenizer has no {NTD.SPEECH_START_TOKEN}")
-        P = len(NTD.speaker_prompt_ids(tok, prompt, start_id))
+        P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
         mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
         cfg = float(NTD._require_default(defaults, "guidance_scale"))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
