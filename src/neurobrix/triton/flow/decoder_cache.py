@@ -15,6 +15,21 @@ import logging
 _log = logging.getLogger(__name__)
 
 
+def _interceptor_of_each_op(interceptor, plan: dict, dag: dict) -> dict:
+    """{op uid: the interceptor's method that serves it}: the decoder's self-attentions by the attention op the graph
+    names, and its positional ops by how each one places a token."""
+    variant = {
+        "aten::_scaled_dot_product_efficient_attention": interceptor.intercept_efficient,
+        "aten::_scaled_dot_product_cudnn_attention": interceptor.intercept_efficient,
+        "aten::_scaled_dot_product_flash_attention": interceptor.intercept_flash,
+    }
+    per_uid = {uid: variant.get(dag["ops"][uid]["op_type"], interceptor.intercept) for uid in plan["self_attn_uids"]}
+    per_uid.update(dict.fromkeys(plan["arange_uids"], interceptor.intercept_arange))
+    per_uid.update(dict.fromkeys(plan["position_slice_uids"], interceptor.intercept_position_slice))
+    per_uid.update(dict.fromkeys(plan["position_cumsum_uids"], interceptor.intercept_position_cumsum))
+    return per_uid
+
+
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     """Build (once per executor) and reset the decoder's Tensor KV cache, interceptors registered
     on its self-attentions and positional ops; None when the recompute oracle is requested, when the
@@ -52,20 +67,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
                                getattr(ctx.plan, "kv_cache_plan", None), hardware=hw)
         interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"],
                                                  masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
-        variant = {
-            "aten::_scaled_dot_product_efficient_attention": interceptor.intercept_efficient,
-            "aten::_scaled_dot_product_cudnn_attention": interceptor.intercept_efficient,
-            "aten::_scaled_dot_product_flash_attention": interceptor.intercept_flash,
-        }
-        per_uid = {uid: variant.get(dag["ops"][uid]["op_type"], interceptor.intercept)
-                   for uid in plan["self_attn_uids"]}
-        for uid in plan["arange_uids"]:
-            per_uid[uid] = interceptor.intercept_arange
-        for uid in plan["position_slice_uids"]:
-            per_uid[uid] = interceptor.intercept_position_slice
-        for uid in plan["position_cumsum_uids"]:
-            per_uid[uid] = interceptor.intercept_position_cumsum
-        executor.register_op_uid_interceptors(per_uid)
+        executor.register_op_uid_interceptors(_interceptor_of_each_op(interceptor, plan, dag))
         executor._decoder_kv_interceptor = interceptor
         how = ("positions from the caller" if plan["positions_input"] else
                f"{len(plan['arange_uids'])} arange, {len(plan['position_slice_uids'])} table slice, "

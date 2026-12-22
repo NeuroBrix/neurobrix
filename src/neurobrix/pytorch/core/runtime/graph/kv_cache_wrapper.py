@@ -355,34 +355,8 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
         # Update cache (lazy allocation on k's device)
         k_full, v_full = self.cache.update(layer_idx, k, v)
 
-        # Drop stale mask from pattern-reassembled SDPA.
-        # After KV cache concatenation, k_full's seq_len grows beyond
-        # the mask's static dimensions. The wrapper handles causal
-        # masking via is_causal.
-        mask_dropped = False
-        kv_seq = int(k_full.shape[2])
-        rows = int(q.shape[2])
-        window, spans = self.mask_of(layer_idx)
-        covers = attn_mask is not None and int(attn_mask.shape[-1]) == kv_seq
-        if not reads_every_key(window, spans, kv_seq) and not covers:
-            refuse_a_missing_mask(f"KV interceptor (layer {layer_idx}, prefill)", window, spans, kv_seq)
-        if covers:
-            # the graph's own mask over the whole prompt, handed on as it is: the steps after it apply the declared
-            # pattern, so it must be that pattern
-            self._require_declared(attn_mask, rows, layer_idx, "prefill", window, whole_spans(spans, 0, rows), 0)
-        if attn_mask is not None:
-            if not covers:
-                # The mask's content decides, never its shape alone: only the
-                # exact causal pattern has a defined extension (prefill: the
-                # causal flag with equal query and key lengths; decode: every
-                # cached key). Anything else - padding, a window, a bias - is
-                # refused by name (attention_mask.require_causal_frozen_mask).
-                require_causal_frozen_mask(
-                    attn_mask, q.shape[2], kv_seq,
-                    f"KV interceptor (layer {layer_idx}, prefill)",
-                    align_lengths=True)
-                attn_mask = None
-                mask_dropped = True
+        # A stale mask gives way to causal masking; a mask over the whole prompt is handed on.
+        attn_mask, mask_dropped = self._prefill_mask(attn_mask, int(q.shape[2]), int(k_full.shape[2]), layer_idx)
 
         # Determine causal masking (prefill: a decode step attends in the cache above)
         # Prefill with a dropped mask: causal masking replaces it. Pattern-reassembled
@@ -423,6 +397,28 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
             scale=scale,
             **({"enable_gqa": True} if k_full.shape[1] != q.shape[1] else {}),
         )
+
+    def _prefill_mask(self, attn_mask, rows: int, kv_seq: int, layer_idx: int):
+        """(the mask the prefill's attention reads, whether the graph's own was dropped for the causal flag). The
+        cached keys grow past the graph's static mask dimensions: such a mask is dropped, and only the exact causal
+        pattern may be."""
+        window, spans = self.mask_of(layer_idx)
+        covers = attn_mask is not None and int(attn_mask.shape[-1]) == kv_seq
+        if covers:
+            # the graph's own mask over the whole prompt, handed on as it is: the steps after it apply the declared
+            # pattern, so it must be that pattern
+            self._require_declared(attn_mask, rows, layer_idx, "prefill", window, whole_spans(spans, 0, rows), 0)
+            return attn_mask, False
+        if not reads_every_key(window, spans, kv_seq):
+            refuse_a_missing_mask(f"KV interceptor (layer {layer_idx}, prefill)", window, spans, kv_seq)
+        if attn_mask is None:
+            return None, False
+        # The mask's content decides, never its shape alone: only the exact causal pattern has a defined extension
+        # (the causal flag with equal query and key lengths). Anything else - padding, a window, a bias - is refused
+        # by name (attention_mask.require_causal_frozen_mask).
+        require_causal_frozen_mask(attn_mask, rows, kv_seq, f"KV interceptor (layer {layer_idx}, prefill)",
+                                   align_lengths=True)
+        return None, True
 
     def _require_declared(self, mask, rows: int, layer_idx: int, phase: str, window, spans, start: int) -> None:
         """`require_declared_mask`, read once for a mask object several layers share in one prefill."""

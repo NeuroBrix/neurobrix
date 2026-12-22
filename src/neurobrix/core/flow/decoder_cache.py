@@ -28,6 +28,22 @@ def claim_for_uid_hooks(ctx) -> None:
         ctx.scope.demand_alone("a decoder cache hooks the executor's ops by uid for the whole decode")
 
 
+def _interceptor_of_each_op(wrapper, plan: dict, dag: dict) -> dict:
+    """{op uid: the wrapper's method that serves it}: the decoder's self-attentions by the attention op the graph names
+    (one with no interceptor is refused), and its positional ops by how each one places a token."""
+    by_type = wrapper.get_interceptors()
+    per_uid = {}
+    for uid in plan["self_attn_uids"]:
+        fn = by_type.get(dag["ops"][uid]["op_type"])
+        if fn is None:
+            raise RuntimeError(f"ZERO FALLBACK: no KV interceptor for {dag['ops'][uid]['op_type']}")
+        per_uid[uid] = fn
+    per_uid.update(dict.fromkeys(plan["arange_uids"], wrapper.intercept_arange))
+    per_uid.update(dict.fromkeys(plan["position_slice_uids"], wrapper.intercept_position_slice))
+    per_uid.update(dict.fromkeys(plan["position_cumsum_uids"], wrapper.intercept_position_cumsum))
+    return per_uid
+
+
 def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     """Build (once per executor) and reset the decoder's KV cache, interceptors registered on its
     self-attentions and positional ops; None when the recompute oracle is requested, when the graph
@@ -70,20 +86,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
             page_tokens=page_tokens, async_release=async_release)
         wrapper = KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
                                           masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
-        by_type = wrapper.get_interceptors()
-        per_uid = {}
-        for uid in plan["self_attn_uids"]:
-            fn = by_type.get(dag["ops"][uid]["op_type"])
-            if fn is None:
-                raise RuntimeError(f"ZERO FALLBACK: no KV interceptor for {dag['ops'][uid]['op_type']}")
-            per_uid[uid] = fn
-        for uid in plan["arange_uids"]:
-            per_uid[uid] = wrapper.intercept_arange
-        for uid in plan["position_slice_uids"]:
-            per_uid[uid] = wrapper.intercept_position_slice
-        for uid in plan["position_cumsum_uids"]:
-            per_uid[uid] = wrapper.intercept_position_cumsum
-        executor.register_op_uid_interceptors(per_uid)
+        executor.register_op_uid_interceptors(_interceptor_of_each_op(wrapper, plan, dag))
         executor._decoder_kv_wrapper = wrapper
         how = ("positions from the caller" if plan["positions_input"] else
                f"{len(plan['arange_uids'])} arange, {len(plan['position_slice_uids'])} table slice, "
