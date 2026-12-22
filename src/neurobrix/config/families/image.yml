@@ -9,10 +9,6 @@ output_processing:
   bit_depth: 8               # 8-bit output (0-255)
   output_format: "png"       # Default output file format
 
-execution:
-  # flow_type varies per model (iterative_process diffusion vs autoregressive_generation VQ)
-  has_kv_cache: false        # Diffusion path; VQ-image override via topology check
-
 inputs:
   required: ["--prompt"]
   optional:

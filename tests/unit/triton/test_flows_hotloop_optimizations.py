@@ -101,10 +101,8 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     monkeypatch.setattr(tts_llm_mod._triton_census, "pace", lambda n: 0)
     monkeypatch.setattr(tts_llm_mod.decode_stop, "requested", lambda n: False)
     monkeypatch.setattr(tts_llm_mod, "draw_from_masked_logits", lambda *a, **k: 2)
-    monkeypatch.setattr(
-        "neurobrix.triton.cfg.engine.TritonCFGEngine.from_topology",
-        classmethod(lambda cls, *a, **k: (_ for _ in ()).throw(KeyError("guidance_scale"))),
-    )
+    # an unguided speech LM (its guidance decision is the cascade's, not this cell's subject)
+    monkeypatch.setattr("neurobrix.core.guidance_cascade.guidance_cascade", lambda *a, **k: (None, False))
 
     concat_calls = []
     orig_concat = np.concatenate
@@ -119,7 +117,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     eng = object.__new__(tts_llm_mod.TritonTTSLLMEngine)
     eng.ctx = SimpleNamespace(
         pkg=SimpleNamespace(
-            manifest={},
+            manifest={}, cache_path=None,
             topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {}}]},
                                "speech": {"components": {}}}},
             defaults={"max_tokens": 4, "temperature": 0.0, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "speech_stop_token_id": 99, "speech_start_token_id": 0},

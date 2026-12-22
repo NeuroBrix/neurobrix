@@ -9,7 +9,6 @@ output_processing:
 
 execution:
   flow_type: "audio_llm"
-  has_kv_cache: true
 
 inputs:
   required: ["--audio", "--prompt"]

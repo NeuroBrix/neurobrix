@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
-from typing import Dict, List, Mapping, Optional, Any, Tuple, TYPE_CHECKING
+from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 
 from neurobrix.core.memory.observed_demand import declared_activation, priced_at_observed, tiled_peak_at_observed
 from neurobrix.pytorch.prism.host_footprint import engine_of, streamed_loads
@@ -2052,47 +2052,10 @@ class PrismSolver:
         # _detect_op_level_tiling_pairs() below. This comment marks where
         # the data lives in the plan: plan.runtime_op_tiling.
 
-        # Step 0: Determine model category from manifest family - DATA-DRIVEN
-        # Reads execution.has_kv_cache from config/families/<family>.yml plus
-        # topology.flow.generation.type to discriminate VQ-image autoregressive
-        # paths from text autoregressive paths. Falls back to legacy detection
-        # for the unknown case (defensive).
+        # Step 0: the model category and the decode cache, from the container (`_decode_category`)
         manifest = container.get_manifest() or {}
         family = manifest.get("family", "unknown")
-        has_lm_config = bool(self._read_lm_config(container))
-        # a family without its file is refused by get_family_config by name (every family of the 49 has one), never
-        # read as "no KV cache"
-        from neurobrix.core.config import get_family_config
-        family_kv_cache = bool(get_family_config(family).get("execution", {}).get("has_kv_cache", False))
-
-        # Inspect topology for autoregressive_image (VQ multimodal Janus pattern)
-        try:
-            topology = self._flow_topology(container)
-        except Exception as exc:
-            # `gen_type = ""` stood here, and an empty generation type reads as
-            # "not an image-VQ model" - a container whose topology cannot be
-            # read was silently planned as something else.
-            raise PlanNotComputable(
-                f"the container's topology could not be read "
-                f"({type(exc).__name__}: {exc}), so the generation type is "
-                f"unknown and the plan cannot tell which flow this model runs."
-            ) from exc
-        gen_type = (topology.get("flow", {})
-                            .get("generation", {}).get("type", "") or "")
-        is_image_vq = (gen_type == "autoregressive_image") and has_lm_config
-
-        if is_image_vq:
-            self._model_category = "image_vq"
-        elif family_kv_cache:
-            self._model_category = "llm"
-        else:
-            self._model_category = "diffusion"
-
-        # A plan needs a decode cache exactly when the container declares the KV its flow's decoder keeps
-        # (core/state/price.py, the build's `state` section): a flow that decodes with an undeclared component is
-        # refused by name there. The family's category no longer decides it: Prism priced a cache for every
-        # `has_kv_cache` family, flows that allocate none included (docs/design/state-engine.md §1).
-        self._needs_kv_cache = self._kv_declared(container) is not None
+        self._model_category, self._needs_kv_cache = self._decode_category(container)
         # The cache is sized for the request the package declares (runtime/defaults.json: max_tokens, its margin); a
         # decoding package without that file has no request to size it for. Planned anyway, its estimate fell to the
         # decoder's whole window (Qwen3-Coder-30B-A3B on Apple silicon, its package without runtime/defaults.json: 24 GB of
@@ -4264,6 +4227,26 @@ class PrismSolver:
         declared = self._kv_declared(container)
         return int(keys) if declared is not None and declared[0] == comp_name else None
 
+    def _decode_category(self, container) -> Tuple[str, bool]:
+        """(model category, whether the plan needs a decode cache), from the container alone. A flow whose decoder
+        keeps a KV cache declares it in topology.json `state` (core/state/price.py; contract, amendment 14: the family
+        file's has_kv_cache is gone, it planned a cache for every family its file said kept one, flows that allocate
+        none included, docs/design/state-engine.md §1); topology.flow.generation.type tells a VQ-image autoregressive
+        path (`image_vq`) from a text one (`llm`); a flow that decodes nothing is `diffusion`."""
+        try:
+            topology = self._flow_topology(container)
+        except Exception as exc:
+            # `gen_type = ""` stood here, and an empty generation type reads as "not an image-VQ model" - a container
+            # whose topology cannot be read was silently planned as something else.
+            raise PlanNotComputable(
+                f"the container's topology could not be read ({type(exc).__name__}: {exc}), so the generation type is "
+                f"unknown and the plan cannot tell which flow this model runs.") from exc
+        kv_declared = self._kv_declared(container)
+        gen_type = ((topology.get("flow") or {}).get("generation") or {}).get("type") or ""
+        if gen_type == "autoregressive_image" and self._read_lm_config(container):
+            return "image_vq", kv_declared is not None
+        return ("llm" if kv_declared is not None else "diffusion"), kv_declared is not None
+
     def _kv_declared(self, container):
         """(decoder, its declared KV state) - the container's `state` section (core/state/price.py) - or None when the
         flow decodes nothing. Refused by name when it decodes with a component the container declares no KV for."""
@@ -4634,7 +4617,7 @@ class PrismSolver:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
         beyond the window. None when the flow decodes nothing; refused by name below the minimum. ZERO FALLBACK."""
-        from neurobrix.core.state.price import kv_cache_size, DEFAULT_PROMPT_MARGIN
+        from neurobrix.core.state.price import kv_cache_size
         declared = self._kv_declared(container)
         if declared is None:
             return None
@@ -5704,7 +5687,6 @@ class PrismSolver:
             cost_mult = available[0].get_cost_multiplier(model_dtype)
             act_per_gpu = attn_per_block_mb if attn_per_block_mb > 0 else mem.activation_mb
             comp_shards = sorted(shard_sizes.get(comp_name, {}).items(), key=lambda x: x[1], reverse=True)
-            mib = 1024 * 1024
             chosen = None
             for n in range(2, len(available) + 1):
                 group = available[:n]

@@ -10,11 +10,6 @@ output_processing:
   bit_depth: 16
   output_format: "wav"
 
-execution:
-  # flow_type varies per model (tts_llm Chatterbox, dual_ar OpenAudio,
-  # autoregressive_generation Orpheus). Read from topology.json.
-  has_kv_cache: true  # Most TTS LLM-based models use KV cache
-
 inputs:
   required: ["--prompt"]
   optional:
