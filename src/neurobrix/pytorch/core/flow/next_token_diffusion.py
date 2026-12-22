@@ -20,24 +20,13 @@ ZERO SEMANTIC: no model-specific names beyond NeuroTax-standard keys.
 ZERO HARDCODE: all parameters read from defaults.json / topology.json.
 
 CFG (classifier-free guidance):
-  * A parallel "negative" LM context runs alongside the positive one. It is
-    seeded with ONLY `speech_start_id` (it never sees the text prompt) and is
-    fed the SAME per-step feedback embeddings as the positive context (the
-    default token embed on non-diffusion steps, the same diffusion_embeds on
-    diffusion steps). On each speech_diffusion token the positive last-hidden
-    (`pos_cond`) and the negative last-hidden (`neg_cond`) are passed to
-    `_sample_speech_tokens`, which forms the vendor batch=2 guidance
-    `half_eps = uncond + cfg_scale*(cond - uncond)`. At cfg_scale=1.0 this
-    collapses to cond (negative irrelevant); at cfg_scale>1 the `cond - uncond`
-    delta amplifies the text's influence → prompt-faithful speech. This mirrors
-    the vendor oracle (negative context init ~line 379, refresh ~line 578-591,
-    sample_speech_tokens ~line 699). The LM is a stateless full re-forward per
-    step in this design, so the negative context is re-forwarded from its
-    growing inputs_embeds each diffusion step (no KV cache surgery needed - that
-    is a batch>1 concern in the vendor and a near-no-op at batch=1).
-  * Full-decode-each-step is O(n^2) in latent count; fine for short utterances.
-    The non-streaming decode is the correctness reference; incremental decode is
-    a future optimisation, not a correctness requirement.
+  * A "negative" LM context never sees the text. It opens on `speech_start` alone, runs one pass on every
+    speech_diffusion step and on no other, and takes there the embedding the step before fed the LM; every new
+    `speech_start` reopens it, so it holds the open speech segment and nothing older. This is the creator's default
+    (`refresh_negative`, modeling_vibevoice_inference.py L547-588, one speaker: the mask it zeroes at `speech_start`
+    keeps only the token to come). On each speech_diffusion token the positive last hidden (`pos_cond`) and the
+    negative one (`neg_cond`) go to `_sample_speech_tokens`, combined by the head's declared formula. At the formula's
+    neutral scale the negative context is irrelevant and none is opened.
 """
 
 import time
@@ -166,9 +155,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             self._ensure_weights_loaded(comp)
 
         import os as _os_ntd
-        gen = (self._generate_reprefill if _os_ntd.environ.get("NBX_NTD_REPREFILL") == "1"
-               else self._generate_kv)
-        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = gen(
+        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
             prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
             valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias,
             dtype, device, diffusion_gen)
@@ -208,177 +195,15 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     # ─── Diffusion sampling (mirror of vendor sample_speech_tokens) ────────────
 
-    # ─── the two generation paths (R30 mirror of triton/flow/next_token_diffusion.py) ───
-    def _generate_reprefill(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
-                            eos_token_id, valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                            defaults, scaling, bias, dtype, device, diffusion_gen):
-        """The reference path (NBX_NTD_REPREFILL=1): the LM re-run on the WHOLE
-        growing context every step. Kept as the equivalence reference of the
-        KV path below; never the default."""
-        embed_weight = self._embed_weight(self.LM)
-        if embed_weight is None:
-            raise RuntimeError("ZERO FALLBACK: could not locate tied embed weight in language_model.")
-        # This reference path contracts the hidden state against the WHOLE
-        # table below (the tied head), so it moves the table to the compute
-        # device - bytes a host placement of the table never priced. The
-        # default KV path below reads rows only and moves nothing.
-        embed_weight = embed_weight.to(device)
-
-        # Prefill embeddings: embed_tokens(prompt_ids)
-        inputs_embeds = gather_rows(embed_weight, [prompt_ids], device=device, dtype=dtype)
-
-        # CFG: parallel negative LM context, seeded with ONLY speech_start_id
-        # (it never sees the text prompt). It grows with the SAME per-step
-        # feedback embeddings as the positive context. Forwarded only on
-        # diffusion steps (the only place neg_cond is consumed). The head's formula's
-        # neutral scale makes it irrelevant (amendment 14, cfg_steps.NEUTRAL_SCALE).
-        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
-        neg_inputs_embeds = gather_rows(
-            embed_weight, [[speech_start_id]], device=device, dtype=dtype)  # [1,1,1536]
-
-        _log.debug(f"   [{self.LM}] next-token-diffusion generation "
-                   f"(max_steps={max_steps}, ddpm_steps={ddpm_steps}, cfg={cfg_scale})...")
-        start = time.perf_counter()
-
-        emitted_tokens: List[int] = []
-        n_diffusion = 0
-        step = -1  # defensive: bound even if max_steps == 0
-        import os as _os_vv
-        _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
-        _vv_dump_k = int(_os_vv.environ.get("NBX_VV_DUMP_K", "4"))
-        _vv_latents: list = []
-        # Per-step audio chunks. The acoustic decoder builds at CONCRETE T=1 and we
-        # decode exactly ONE latent per step (→ a fixed 3200-sample chunk). Per-step
-        # independent T=1 decode is bit-equivalent to a cumulative full decode
-        # (max|diff|=0.0001) - the causal-conv decoder needs no left context here.
-        # (Symbolic-T decode is NOT usable: the decoder bakes build-T-specific pad
-        # constants, so a T!=build_T runtime decode produces a wrong-length output.)
-        audio_chunks: List[torch.Tensor] = []        # each [1, 1, 3200]
-
-        for step in range(max_steps):
-            seq_len = inputs_embeds.shape[1]
-            position_ids = torch.arange(seq_len, dtype=torch.long, device=device).unsqueeze(0)
-
-            hidden = self._lm_forward(inputs_embeds, position_ids)
-            if hidden is None:
-                raise RuntimeError(f"ZERO FALLBACK: language_model produced no hidden state at step {step}.")
-
-            # logits = hidden[:, -1] @ embed.T ; constrain to valid ids ; argmax (greedy)
-            last_hidden = hidden[:, -1, :]                                  # [1, 1536]
-            logits = torch.matmul(last_hidden, embed_weight.to(last_hidden.dtype).T)  # [1, vocab]
-            masked = torch.full_like(logits, float("-inf"))
-            for vid in valid_token_ids:
-                masked[:, vid] = logits[:, vid]
-            next_token = int(torch.argmax(masked, dim=-1).item())
-            emitted_tokens.append(next_token)
-
-            # Lightweight per-step progress (so a CFG-destabilised non-terminating
-            # LM regime is visible live rather than only on a wall-clock timeout).
-            if step < 8 or step % 16 == 0:
-                _tname = ("eos" if next_token == eos_token_id else
-                          "start" if next_token == speech_start_id else
-                          "end" if next_token == speech_end_id else
-                          "diff" if next_token == speech_diffusion_id else str(next_token))
-                _log.debug(f"   [{self.LM}] step {step}: tok={_tname} "
-                           f"(diff_so_far={n_diffusion}, seq={inputs_embeds.shape[1]})")
-
-            if next_token == eos_token_id:
-                break
-
-            # default next embedding = embed_tokens(next_token)
-            next_embed = gather_rows(
-                embed_weight, [[next_token]], device=device, dtype=dtype)  # [1,1,1536]
-
-            if next_token == speech_diffusion_id:
-                n_diffusion += 1
-                pos_cond = last_hidden                                       # [1, 1536]
-                if use_cfg:
-                    # Forward the negative context (prompt-free) and take its
-                    # last hidden as the unconditional condition. The negative
-                    # context has already been grown with the same feedback
-                    # embeddings the positive context consumed.
-                    neg_seq_len = neg_inputs_embeds.shape[1]
-                    neg_position_ids = torch.arange(
-                        neg_seq_len, dtype=torch.long, device=device
-                    ).unsqueeze(0)
-                    neg_hidden = self._lm_forward(neg_inputs_embeds, neg_position_ids)
-                    if neg_hidden is None:
-                        raise RuntimeError(
-                            f"ZERO FALLBACK: negative language_model produced no "
-                            f"hidden state at step {step}."
-                        )
-                    neg_cond = neg_hidden[:, -1, :]                          # [1, 1536]
-                    # Diagnostic: is the CFG signal (cond - uncond) meaningful?
-                    # A tiny delta ⇒ degenerate guidance; wildly different
-                    # magnitudes ⇒ neg context in a bad subspace (stateless
-                    # re-forward != oracle KV-cache semantics).
-                    if n_diffusion in (1, 6):
-                        _d = (pos_cond - neg_cond).float()
-                        _log.debug(f"   [CFG diag] diff#{n_diffusion}: "
-                                   f"|pos|={pos_cond.float().norm().item():.3f} "
-                                   f"|neg|={neg_cond.float().norm().item():.3f} "
-                                   f"|pos-neg|={_d.norm().item():.3f} "
-                                   f"cos={torch.nn.functional.cosine_similarity(pos_cond.float(), neg_cond.float()).item():.4f}")
-                else:
-                    neg_cond = pos_cond                                      # cfg=1.0 -> irrelevant
-                speech_latent = self._sample_speech_tokens(
-                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, dtype, device,
-                    gen=diffusion_gen,
-                )                                                            # [1, 64]
-                # Cross-engine validation dump (NBX_VV_DUMP_LATENTS=<path.npy>):
-                # the first-K diffusion latents, BEFORE the chaotic feedback loop
-                # amplifies fp16 differences. Same seeded noise as triton ⇒ these
-                # must match the triton dump within fp16 tol = kernels validated.
-                if _vv_dump_path and n_diffusion <= _vv_dump_k:
-                    _vv_latents.append(speech_latent.detach().float().cpu().numpy().reshape(-1))
-
-                # Vendor: scaled_latent = speech_latent / scaling - bias (decoder input scale).
-                scaled = (speech_latent / scaling - bias).unsqueeze(0)       # [1, 1, 64]
-                # Per-step T=1 decode → one 3200-sample chunk.
-                chunk = self._acoustic_decode(scaled, dtype, device)         # [1, 1, 3200]
-                if chunk is None:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}."
-                    )
-                audio_chunks.append(chunk)
-
-                # Re-add semantic feedback (vendor lines 660-671): encode this
-                # chunk → semantic features → semantic_connector; add to
-                # acoustic_connector(speech_latent) = diffusion_embeds.
-                acoustic_embed = self._connector(
-                    self.ACOUSTIC_CONN, speech_latent, dtype, device
-                )                                                            # [1, 1536]
-                semantic_features = self._semantic_encode(chunk, dtype, device)  # [1, T_down, 128]
-                # The connector graph builds a 2D input [B, in_dim] (addmm). A
-                # 3200-sample chunk yields T_down == 1, so collapse the frame axis
-                # to feed [1, 128] (mean over T_down for robustness if >1).
-                if semantic_features.dim() == 3:
-                    semantic_features = semantic_features.mean(dim=1)        # [1, 128]
-                semantic_embed = self._connector(
-                    self.SEMANTIC_CONN, semantic_features, dtype, device
-                )                                                            # [1, 1536]
-                diffusion_embeds = (acoustic_embed + semantic_embed).to(dtype=dtype)
-                next_embed = diffusion_embeds.unsqueeze(1)                   # [1, 1, 1536]
-
-            inputs_embeds = torch.cat([inputs_embeds, next_embed], dim=1)
-            # Grow the negative context with the SAME feedback embedding the
-            # positive context just consumed (default token embed on
-            # non-diffusion steps, the same diffusion_embeds on diffusion steps).
-            # The negative context thus tracks the positive one byte-for-byte
-            # except for its prompt-free prefix.
-            if use_cfg:
-                neg_inputs_embeds = torch.cat([neg_inputs_embeds, next_embed], dim=1)
-
-        return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
-
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim,
                      defaults, scaling, bias, dtype, device, diffusion_gen):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context; the CFG negative
         context is a second decode branch of the same attention wrapper
-        (kv_cache_wrapper.KVBranch). Both contexts ingest the same feedback
-        embedding each step, as the re-prefill path grew both sequences."""
+        (kv_cache_wrapper.KVBranch), run on the speech_diffusion steps only:
+        it takes what the step before fed the LM, and holds the open speech
+        segment alone (the header's CFG section)."""
         import os as _os_vv
         from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -416,12 +241,10 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             h = h[:, -1, :] if h.dim() == 3 else h
             return h.contiguous()
 
-        neg_last = None
+        # what the step before this one fed the LM (the prompt ends on speech_start), and whether the negative context
+        # reopens on it: the creator empties it at every speech_start (modeling_vibevoice_inference.py L547-564)
+        fed_token, fed_embed, neg_reopens = speech_start_id, None, True
         with torch.no_grad():
-            if use_cfg:
-                session.use_branch(neg_branch)
-                neg_last = last(session.prefill(ids([speech_start_id]), 1))                 # [1,H]
-                session.use_branch(pos_branch)
             last_hidden = last(session.prefill(ids(prompt_ids), 1))                          # [1,H]
         seq = len(prompt_ids)
         dummy = ids([0])
@@ -444,7 +267,14 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             if next_token == speech_diffusion_id:
                 n_diffusion += 1
                 pos_cond = last_hidden
-                neg_cond = neg_last if use_cfg else pos_cond
+                neg_cond = pos_cond
+                if use_cfg:
+                    with torch.no_grad():
+                        session.use_branch(neg_branch)
+                        neg_cond = last(session.prefill(ids([fed_token]), 1) if neg_reopens
+                                        else session.decode_step(dummy, inputs_embeds=fed_embed))   # [1,H]
+                        session.use_branch(pos_branch)
+                    neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
                     pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, dtype, device, gen=diffusion_gen)  # [1,vae]
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
@@ -462,10 +292,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                 next_embed = (acoustic_embed + semantic_embed).to(dtype=dtype).unsqueeze(1)      # [1,1,H]
             with torch.no_grad():
                 last_hidden = last(session.decode_step(dummy, inputs_embeds=next_embed))
-                if use_cfg:
-                    session.use_branch(neg_branch)
-                    neg_last = last(session.decode_step(dummy, inputs_embeds=next_embed))
-                    session.use_branch(pos_branch)
+            fed_token, fed_embed, neg_reopens = next_token, next_embed, neg_reopens or next_token == speech_start_id
             seq += 1
         return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
 
@@ -524,12 +351,6 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     # ─── Component invocations (direct executor.run for full input control) ────
 
-    def _lm_forward(self, inputs_embeds: torch.Tensor, position_ids: torch.Tensor):
-        out = self.ctx.executors[self.LM].run(
-            {"inputs_embeds": inputs_embeds, "position_ids": position_ids}
-        )
-        return self._primary(out)
-
     def _head_forward(self, noisy_images, timesteps, condition) -> torch.Tensor:
         out = self.ctx.executors[self.HEAD].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition}
@@ -575,16 +396,3 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                     return v
             return None
         return out
-
-
-    def _embed_weight(self, comp_name: str) -> Optional[torch.Tensor]:
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None or not hasattr(executor, "_weights"):
-            return None
-        # NeuroTax: tied embed key is "token_embed.weight" / contains "embed".
-        for key in executor._weights:
-            if "token_embed" in key or "embed" in key:
-                w = executor._weights[key]
-                if isinstance(w, torch.Tensor) and w.ndim == 2:
-                    return w
-        return None

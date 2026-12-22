@@ -1923,8 +1923,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             sites.append(("image-AR step and VQ decode", 1, 1, lambda _n, st=steps: st))
     # next_token_diffusion (triton/flow/next_token_diffusion.py `_generate_kv`): the LM prefills
     # the speaker prompt (the flow's own `speaker_prompt_ids`) and, under CFG, a negative context
-    # of the speech start token alone; then every step decodes ONE position per context against
-    # its KV cache - the prompt context P + 1 .. P + max_steps, the negative 2 .. 1 + max_steps.
+    # of one token at each speech start; then every step decodes ONE position of the prompt context against
+    # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
         from neurobrix.triton.flow import next_token_diffusion as NTD
@@ -1932,10 +1932,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = NTD.TritonNextTokenDiffusionEngine.LM
         root = CACHE / model
         tok = container_tokenizer(model)
-        start_id = NTD.special_token_id(tok, NTD.SPEECH_START_TOKEN)
-        if start_id is None:
-            raise SystemExit(f"{model}: its tokenizer has no {NTD.SPEECH_START_TOKEN}")
-        P = len(NTD.speaker_prompt_ids(tok, prompt, start_id))
+        P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
         mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
         cfg = float(NTD._require_default(defaults, "guidance_scale"))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())

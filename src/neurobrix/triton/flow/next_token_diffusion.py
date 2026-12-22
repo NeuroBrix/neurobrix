@@ -18,9 +18,9 @@ uploaded as an Tensor. numpy is used only for CPU coordination glue
 sibling triton/flow/tts_llm.py does - numpy is not torch and never touches the
 GPU compute path.
 
-CFG mirrors the compiled engine: a prompt-free negative LM context grows with the
-same per-step feedback embeddings as the positive one and is forwarded on
-diffusion steps; the batch=2 head output is split into cond/uncond and combined
+CFG mirrors the compiled engine: a prompt-free negative LM context, reopened on
+every speech_start and run on the speech_diffusion steps only, takes there the
+embedding the step before fed the LM; the batch=2 head output is split into cond/uncond and combined
 via `uncond + scale*(cond - uncond)`. The head formula's neutral scale disables it (cfg_steps.NEUTRAL_SCALE).
 """
 
@@ -159,9 +159,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             self._ensure_weights_loaded(comp)
 
         import os as _os_ntd
-        gen = (self._generate_reprefill if _os_ntd.environ.get("NBX_NTD_REPREFILL") == "1"
-               else self._generate_kv)
-        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = gen(
+        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
             prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
             valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias)
         _vv_dump_path = _os_ntd.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -191,138 +189,17 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
-    # ─── the two generation paths ───────────────────────────────────────────
-    def _generate_reprefill(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
-                            eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                            defaults, scaling, bias):
-        """The reference path (NBX_NTD_REPREFILL=1): the LM re-run on the WHOLE
-        growing context every step through numpy - one autotune shape per
-        length, one prefill per token. Kept as the equivalence reference of
-        the KV path below; never the default."""
-        embed_np = self._embed_weight_np(self.LM)
-        if embed_np is None:
-            raise RuntimeError("ZERO FALLBACK: could not locate tied embed weight in language_model.")
-
-        # Prefill embeddings (numpy gather over the embedding table).
-        inputs_embeds_np = embed_np[np.array(prompt_ids, dtype=np.int64)][np.newaxis, :, :]  # [1,S,H]
-        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
-        neg_inputs_embeds_np = embed_np[np.array([speech_start_id], dtype=np.int64)][np.newaxis, :, :]  # [1,1,H]
-
-        _log.debug(f"   [{self.LM}] next-token-diffusion (max_steps={max_steps}, "
-                   f"ddpm_steps={ddpm_steps}, cfg={cfg_scale})...")
-        start = time.perf_counter()
-
-        emitted_tokens: List[int] = []
-        audio_chunks: List[Tensor] = []
-        n_diffusion = 0
-        step = -1
-        import os as _os_vv
-        _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
-        _vv_dump_k = int(_os_vv.environ.get("NBX_VV_DUMP_K", "4"))
-        _vv_latents: list = []
-
-        for step in range(max_steps):
-            hidden_np = self._lm_forward_np(inputs_embeds_np)
-            if hidden_np is None:
-                raise RuntimeError(f"ZERO FALLBACK: language_model produced no hidden state at step {step}.")
-            last_hidden_np = hidden_np[:, -1, :]                              # [1,H]
-
-            # logits constrained to the valid control-token ids, greedy argmax.
-            logits_valid = last_hidden_np @ embed_np[valid_arr].T             # [1, n_valid]
-            next_token = int(valid_arr[int(np.argmax(logits_valid[0]))])
-            from neurobrix.kernels import census as _census
-            if _census.active():
-                # A shadow has no values, so the constrained argmax over meaningless logits
-                # picks ONE control token and keeps picking it: the census of 2026-09-22 read
-                # `start=0 diff=0 end=2048 eos=0` - every step took the cheap branch, the
-                # diffusion branch was never entered, and 193 s of shadow produced none of the
-                # keys the model actually demands. The branch a census needs is the one that
-                # COMPUTES, so the shadow announces the start once and then takes the
-                # diffusion branch; the keys of the branches that only append an embedding are
-                # already met by the step that appends one.
-                next_token = speech_start_id if step == 0 else speech_diffusion_id
-            emitted_tokens.append(next_token)
-
-            if step < 8 or step % 16 == 0:
-                _tname = ("eos" if next_token == eos_token_id else
-                          "start" if next_token == speech_start_id else
-                          "end" if next_token == speech_end_id else
-                          "diff" if next_token == speech_diffusion_id else str(next_token))
-                _log.debug(f"   [{self.LM}] step {step}: tok={_tname} "
-                           f"(diff_so_far={n_diffusion}, seq={inputs_embeds_np.shape[1]})")
-
-            if next_token == eos_token_id:
-                break
-
-            next_embed_np = embed_np[np.array([next_token], dtype=np.int64)][np.newaxis, :, :]  # [1,1,H]
-
-            if next_token == speech_diffusion_id:
-                n_diffusion += 1
-                pos_cond_np = last_hidden_np                                  # [1,H]
-                if use_cfg:
-                    neg_hidden_np = self._lm_forward_np(neg_inputs_embeds_np)
-                    if neg_hidden_np is None:
-                        raise RuntimeError(f"ZERO FALLBACK: negative language_model gave no hidden at step {step}.")
-                    neg_cond_np = neg_hidden_np[:, -1, :]                     # [1,H]
-                else:
-                    neg_cond_np = pos_cond_np
-                speech_latent = self._sample_speech_tokens(
-                    pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults)  # Tensor [1,vae]
-
-                latent_np = _to_numpy(speech_latent)                          # [1,vae]
-                # Cross-engine validation dump (mirror of the pytorch handler):
-                # first-K diffusion latents before chaos amplification.
-                if _vv_dump_path and n_diffusion <= _vv_dump_k:
-                    _vv_latents.append(latent_np.astype(np.float32).reshape(-1))
-                scaled_np = (latent_np / scaling - bias)[:, np.newaxis, :]    # [1,1,vae]
-                chunk = self._acoustic_decode(scaled_np)                      # Tensor [1,1,3200]
-                if chunk is None:
-                    raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
-                audio_chunks.append(chunk)
-
-                acoustic_embed_np = _to_numpy(self._connector(self.ACOUSTIC_CONN, latent_np))   # [1,H]
-                semantic_features_np = _to_numpy(self._semantic_encode(chunk))                  # [1,Td,128] or [1,128]
-                if semantic_features_np.ndim == 3:
-                    semantic_features_np = semantic_features_np.mean(axis=1)                    # [1,128]
-                semantic_embed_np = _to_numpy(self._connector(self.SEMANTIC_CONN, semantic_features_np))  # [1,H]
-                next_embed_np = (acoustic_embed_np + semantic_embed_np)[:, np.newaxis, :]       # [1,1,H]
-
-            inputs_embeds_np = np.concatenate([inputs_embeds_np, next_embed_np], axis=1)
-            if use_cfg:
-                neg_inputs_embeds_np = np.concatenate([neg_inputs_embeds_np, next_embed_np], axis=1)
-            if _census.active():
-                # The loop is walked by the key classes of the context length, not step by
-                # step (triton/census.py::pace): every bucket top is still met once, and a
-                # request whose bound is 2 048 steps costs the number of BUCKETS instead.
-                _skip = min(_triton_census.pace(int(inputs_embeds_np.shape[1])),
-                            max(0, max_steps - len(emitted_tokens)))
-                if _skip:
-                    _pad = np.repeat(next_embed_np, _skip, axis=1)
-                    inputs_embeds_np = np.concatenate([inputs_embeds_np, _pad], axis=1)
-                    if use_cfg:
-                        neg_inputs_embeds_np = np.concatenate([neg_inputs_embeds_np, _pad], axis=1)
-                    emitted_tokens.extend([next_token] * _skip)
-                    if len(emitted_tokens) >= max_steps:
-                        break
-
-        return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
-
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
                      defaults, scaling, bias):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context, everything on the
-        device. The CFG negative context (the audio-only context that grows
-        beside the prompt context) is a second decode BRANCH of the same
-        interceptor (kv_cache.KVBranch): both contexts ingest the same
-        feedback embedding each step, exactly as the re-prefill path fed
-        both grown sequences. The embedding table never leaves the device:
-        the constrained argmax is a [1,H]x[H,n_valid] matmul on the
-        device over the valid tokens' rows.
-
-        Measured before (VibeVoice-1.5B, --triton, quiet card): 92 full
-        re-prefills = 35 s of a 48 s request, 743 autotune shapes, the
-        table's 900 MB exported to numpy once (7 s)."""
+        device. The CFG negative context (the open speech segment alone) is a
+        second decode BRANCH of the same interceptor (kv_cache.KVBranch), run
+        on the speech_diffusion steps only with what the step before fed the
+        LM. The embedding table never leaves the device: the constrained
+        argmax is a [1,H]x[H,n_valid] matmul on the device over the valid
+        tokens' rows."""
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         import os as _os_vv
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -350,11 +227,9 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         n_diffusion = 0
         step = -1
         ids = lambda xs: Tensor.from_numpy(np.asarray([xs], dtype=np.int64))      # [1, len(xs)]
-        neg_last = None
-        if use_cfg:
-            session.use_branch(neg_branch)
-            neg_last = self._last_hidden(session.prefill(ids([speech_start_id]), 1))     # [1,H]
-            session.use_branch(pos_branch)
+        # what the step before this one fed the LM (the prompt ends on speech_start), and whether the negative context
+        # reopens on it: the creator empties it at every speech_start (modeling_vibevoice_inference.py L547-564)
+        fed_token, fed_embed, neg_reopens = speech_start_id, None, True
         last_hidden = self._last_hidden(session.prefill(ids(prompt_ids), 1))              # [1,H]
         seq = len(prompt_ids)
         dummy = ids([0])
@@ -364,8 +239,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             next_token = int(valid_arr[int(nbxtensor.argmax(logits, dim=-1).item())])
             from neurobrix.kernels import census as _census
             if _census.active():
-                # See the re-prefill path: a shadow's constrained argmax picks one control
-                # token and keeps picking it (`start=0 diff=0 end=2048`), so the branch that
+                # A shadow's constrained argmax picks one control token and keeps picking it (`start=0 diff=0 end=2048`), so the branch that
                 # COMPUTES is never entered and the census harvests none of its keys. The
                 # shadow announces the start once, then takes the diffusion branch.
                 next_token = speech_start_id if step == 0 else speech_diffusion_id
@@ -383,7 +257,13 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             if next_token == speech_diffusion_id:
                 n_diffusion += 1
                 pos_cond = last_hidden
-                neg_cond = neg_last if use_cfg else pos_cond
+                neg_cond = pos_cond
+                if use_cfg:
+                    session.use_branch(neg_branch)
+                    neg_cond = self._last_hidden(session.prefill(ids([fed_token]), 1) if neg_reopens
+                                                 else session.decode_step(dummy, inputs_embeds=fed_embed))   # [1,H]
+                    session.use_branch(pos_branch)
+                    neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
                     pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, defaults)         # Tensor [1,vae]
                 latent_np = _to_numpy(speech_latent)                                          # [1,vae]
@@ -401,12 +281,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features_np)    # NBX [1,H]
                 summed = nbxtensor.add(acoustic_embed, semantic_embed)                                # [1,H]
                 next_embed = summed.view((1, 1, summed.shape[-1]))                            # [1,1,H]
-            # Both contexts ingest the same embedding (the re-prefill path grew both sequences with it).
             last_hidden = self._last_hidden(session.decode_step(dummy, inputs_embeds=next_embed))
-            if use_cfg:
-                session.use_branch(neg_branch)
-                neg_last = self._last_hidden(session.decode_step(dummy, inputs_embeds=next_embed))
-                session.use_branch(pos_branch)
+            fed_token, fed_embed, neg_reopens = next_token, next_embed, neg_reopens or next_token == speech_start_id
             seq += 1
             if _census.active():
                 # Walked by the key classes of the context length, not step by step: the
@@ -462,14 +338,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         return speech[:1]                                                    # [1,vae]
 
     # ─── component invocations (executor.run, Tensor in/out) ────────────────
-    def _lm_forward_np(self, inputs_embeds_np) -> Optional[np.ndarray]:
-        seq = inputs_embeds_np.shape[1]
-        embeds = Tensor.from_numpy(inputs_embeds_np.astype(np.float32))
-        pos = Tensor.from_numpy(np.arange(seq, dtype=np.int64)[np.newaxis, :])
-        out = self.ctx.executors[self.LM].run({"inputs_embeds": embeds, "position_ids": pos})
-        t = self._primary(out)
-        return _to_numpy(t) if t is not None else None
-
     def _head_forward(self, noisy_images, timesteps, condition) -> Tensor:
         out = self.ctx.executors[self.HEAD].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition})
@@ -509,15 +377,3 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                     return v
             return None
         return out
-
-    def _embed_weight_np(self, comp_name: str) -> Optional[np.ndarray]:
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None or not hasattr(executor, "_weights"):
-            return None
-        for key in executor._weights:
-            if "token_embed" in key or "embed" in key:
-                w = executor._weights[key]
-                arr = _to_numpy(w)
-                if arr.ndim == 2:
-                    return arr.astype(np.float32)
-        return None
