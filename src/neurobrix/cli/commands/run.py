@@ -478,8 +478,9 @@ def request_image_positions(flow) -> Optional[int]:
     if not fed or fed.get("grid_thw") is None:
         return None
     import numpy as np
-    from neurobrix.core.runtime.prompt_length import image_positions
-    return image_positions(np.asarray(fed["grid_thw"]).reshape(-1, 3).tolist(), int(merge))
+    from neurobrix.core.runtime.prompt_length import image_positions, is_longest_edge_vlm
+    return image_positions(np.asarray(fed["grid_thw"]).reshape(-1, 3).tolist(), int(merge),
+                           row_tokens=is_longest_edge_vlm(vlm))
 
 
 def binning_asked(args) -> Optional[bool]:

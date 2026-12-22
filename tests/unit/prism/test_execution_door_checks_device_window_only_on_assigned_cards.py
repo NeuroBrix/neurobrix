@@ -54,7 +54,7 @@ def _run_hetero_solve(
         cpu=CPUConfig(model="Xeon", cores=16, threads=32, ram_mb=257530, architecture="x86_64"),
     )
 
-    comp = SimpleNamespace(name="dit", profile={"config": {"creator_dtype": "bfloat16"}})
+    comp = SimpleNamespace(name="dit", graph=None, profile={"config": {"creator_dtype": "bfloat16"}})
 
     class _FakeContainer:
         cache_path = None

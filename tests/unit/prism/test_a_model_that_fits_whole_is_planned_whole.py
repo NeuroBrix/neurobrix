@@ -276,8 +276,8 @@ def test_the_phases_are_the_release_order_the_handlers_have():
         "compiled: the decoder no longer runs beside the loaded language model - one phase is no "
         "longer what this handler does")
     # a text decode: the codec stage precedes the session's release in both
-    assert triton.index("self._run_snac_codec_decoder(") < triton.rindex("session.cleanup(")
-    assert compiled.index("self._run_snac_codec_decoder(") < compiled.index("session.cleanup(")
+    assert triton.index("self._decode_audio_tokens(") < triton.rindex("session.cleanup(")
+    assert compiled.index("self._decode_audio_tokens(") < compiled.index("session.cleanup(")
 
 
 def test_a_text_decode_declares_no_phases():

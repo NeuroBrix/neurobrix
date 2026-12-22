@@ -37,6 +37,7 @@ def test_executor_spatial_tiling_preserves_conditioning_and_uses_strategy():
     rt = object.__new__(RuntimeExecutor)
     rt.plan = SimpleNamespace(components={}, allocations=[])
     rt._component_tiling = {"vae": _FakeTiling()}
+    rt._vendor_cuts = {"vae": None}                          # its container declares no vendor tiling
     rt._strategy_name = "lazy_sequential"
     rt.strategy = fake_strategy
 
@@ -95,6 +96,7 @@ def test_executor_spatial_tiling_rejects_secondary_matching_spatial_tensor():
     rt = object.__new__(RuntimeExecutor)
     rt.plan = SimpleNamespace(components={}, allocations=[])
     rt._component_tiling = {"vae": _FakeTiling()}
+    rt._vendor_cuts = {"vae": None}                          # its container declares no vendor tiling
     rt._strategy_name = "none"
     rt.strategy = None
 

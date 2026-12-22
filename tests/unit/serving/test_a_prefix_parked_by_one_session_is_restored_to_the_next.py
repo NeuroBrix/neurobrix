@@ -660,7 +660,7 @@ def test_pytorch_finalize_skips_stateless_park_for_batch2_and_session():
         )
         kv_sess = SimpleNamespace(record=lambda *a: None) if is_session else None
         ctx = SimpleNamespace(
-            pkg=SimpleNamespace(defaults={}),
+            pkg=SimpleNamespace(defaults={}, topology={}, manifest={}),
             persistent_mode=True,
             kv_tier=SimpleNamespace(park=lambda *a: parked.append(a)),
             executors={},
@@ -806,7 +806,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
     tr_h = object.__new__(TritonAutoregressiveHandler)
     tr_h.ctx = SimpleNamespace(kv_tier=fake_tier, persistent_mode=True, plan=None, executors={})
     tr_h._unload_non_lm_weights = lambda *a, **kw: None
-    tr_h._run_snac_codec_decoder = lambda *a, **kw: None
+    tr_h._decode_audio_tokens = lambda *a, **kw: None
     tr_h._resolved_with_the_prefilled_ids = lambda ids: {}
     assert tr_h._restore_prefix(None, fake_session, [1, 2, 3], 1, "autoregressive_image", {"type": "autoregressive_image"}) == 0
     tr_h._park_prefix_after_prefill(None, fake_session, [1, 2, 3], 1, "autoregressive_image")
@@ -830,7 +830,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
         pkg=SimpleNamespace(topology={"flow": {"type": "autoregressive_image", "generation": {"type": "autoregressive_image"}}}, defaults={}),
         variable_resolver=SimpleNamespace(get=lambda k, default=None: default, resolved={}),
     )
-    pt_h._run_snac_codec_decoder = lambda *a, **kw: None
+    pt_h._decode_audio_tokens = lambda *a, **kw: None
     pt_h._unload_non_lm_weights = lambda *a, **kw: None
     pt_h._resolved_with_the_prefilled_ids = lambda ids: {}
     class _FG:

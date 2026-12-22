@@ -143,14 +143,17 @@ def test_every_assignment_to_op_func_goes_through_the_helper(module):
             through_helper = (
                 isinstance(value, ast.Call)
                 and isinstance(value.func, ast.Attribute)
-                and value.func.attr == "_bind_sdpa_layout")
+                and value.func.attr in ("_bind_sdpa_layout", "_given"))
             if not through_helper:
                 offenders.append(f"{path.name}:{node.lineno}")
     assert not offenders, (
-        "these assignments to op.func bypass _bind_sdpa_layout, so an "
+        "these assignments to op.func bypass _given and _bind_sdpa_layout, so an "
         "attention op patched there would lose its recorded K/V layout and "
         "fall back to reading it off a shape that cannot express it at "
         "seq_len == head_dim: " + ", ".join(offenders))
+    given = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_given")
+    assert any(isinstance(n, ast.Attribute) and n.attr == "_bind_sdpa_layout" for n in ast.walk(given)), (
+        f"{path.name}: _given hands the function on without its recorded layout")
 
 
 def _slots_of(cls_node: ast.ClassDef) -> set | None:

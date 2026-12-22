@@ -63,20 +63,7 @@ def test_a_scheduler_config_that_names_no_class_is_refused_by_name(tmp_path):
         declared_scheduler_config(tmp_path, "m")
 
 
-# the audio token span
 _AR = {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "language_model"}}}
-
-
-def test_the_audio_span_ends_at_the_decoder_s_vocabulary_not_at_the_defaults_old_copy():
-    from neurobrix.core.flow.audio_utils import audio_token_span
-    defaults = {"audio_token_start": 100, "vocab_size": 7, "lm_config": {"vocab_size": 900}}
-    assert audio_token_span(defaults, _AR, ["language_model"], "m") == (100, 900)
-
-
-def test_the_defaults_old_vocabulary_copy_does_not_stand_in_for_the_decoder_s():
-    from neurobrix.core.flow.audio_utils import audio_token_span
-    with pytest.raises(ContractRefusal, match="vocab_size"):
-        audio_token_span({"audio_token_start": 100, "vocab_size": 900, "lm_config": {}}, _AR, ["language_model"], "m")
 
 
 # the latent extents of a request

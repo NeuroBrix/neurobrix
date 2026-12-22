@@ -139,7 +139,7 @@ def _decode(monkeypatch, table, context_device, script):
         logits[0, -1, script[len(contexts) - 1]] = 1.0
         resolved[f"{name}.output_0"] = logits
 
-    stages = [{"component": "projector", "execution": "forward"},
+    stages = [{"component": "projector", "execution": "forward", "length_output": None},
               {"component": "language_model", "execution": "autoregressive",
                "logits_source": "self"}]
     ctx = types.SimpleNamespace(

@@ -91,7 +91,8 @@ def test_a_vendor_tiling_declaration_that_says_when_is_refused(tmp_path):
     comp.mkdir(parents=True)
     (comp / "graph.json").write_text("{}")
     decl = {"format": "vendor_tiling", "version": 1, "method": "ramp_crop", "when": "memory",
-            "clip_graph_sha256": hashlib.sha256(b"{}").hexdigest(), "source": ["x"]}
+            "clip_graph_sha256": hashlib.sha256(b"{}").hexdigest(), "source": ["x"],
+            "tiles_when": "always", "tail_component": None}
     (comp / "vendor_tiling.json").write_text(json.dumps(decl))
     with pytest.raises(ts.StreamDeclarationError, match="carries 'when'"):
         ts.load_vendor_tiling(tmp_path, "vae")
