@@ -242,10 +242,6 @@
     86,
     3
    ],
-   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine._generate_reprefill": [
-    98,
-    4
-   ],
    "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute": [
     106,
     2
@@ -692,10 +688,6 @@
    ],
    "src/neurobrix/triton/flow/next_token_diffusion.py::TritonNextTokenDiffusionEngine._generate_kv": [
     93,
-    4
-   ],
-   "src/neurobrix/triton/flow/next_token_diffusion.py::TritonNextTokenDiffusionEngine._generate_reprefill": [
-    82,
     4
    ],
    "src/neurobrix/triton/flow/next_token_diffusion.py::special_token_id": [

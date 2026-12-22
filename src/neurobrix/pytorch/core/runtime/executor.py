@@ -14,7 +14,8 @@ if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
 import copy
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, List, Optional, Sequence
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
@@ -447,6 +448,7 @@ class RuntimeExecutor:
             nbx_path_str=self._nbx_path_str,
             mode=self.mode,
             primary_device=self._get_primary_device(),
+            open_stream=self.open_stream,
             persistent_mode=self._persistent_mode,
             binned_request=self._binned_request,
             kv_session=kv_session, scope=scope,
@@ -1453,23 +1455,20 @@ class RuntimeExecutor:
 
     # ========== WEIGHT MANAGEMENT ==========
 
-    def _run_temporal_stream(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
-        """The component's output, computed in the plan's temporal chunks (`core/module/temporal_stream_runner.py`).
-        The two chunk graphs run on piece executors that BORROW the component's loaded weights (one copy, the
-        layer-streaming pieces' rule), on its device, in the run's engine."""
-        _ts = _branch_door.names("prism", "", "temporal_stream")[0]
-        from neurobrix.core.module.temporal_stream_runner import run_stream
-        LayerStreamingStrategy = _branch_door.names("strategies", "layer_streaming", "LayerStreamingStrategy")[0]
-        cache_path = ensure_extracted(Path(self._nbx_path_str))
+    def _stream_pieces(self, comp_name: str, executor, park: bool):
+        """(the component's stream declaration, its two chunk graphs' executors, their weights loaded). The pieces
+        BORROW the component's loaded weights (one copy, the layer-streaming pieces' rule), on its device, in the run's
+        engine; `park` puts the states a chunk leaves on the host. A container without the declaration is refused."""
         memo = self.__dict__.setdefault("_stream_runtime", {})
-        park = bool(spec.get("park_states"))
         if memo.get(comp_name, (None, None, park))[2] != park:
             memo.pop(comp_name)                 # the pieces were built for the other state placement
         if comp_name not in memo:
-            decl = _ts.load(cache_path, comp_name)
+            _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+            LayerStreamingStrategy = _branch_door.names("strategies", "layer_streaming", "LayerStreamingStrategy")[0]
+            decl = _ts.load(ensure_extracted(Path(self._nbx_path_str)), comp_name)
             if decl is None:
                 raise RuntimeError(
-                    f"ZERO FALLBACK: the plan runs '{comp_name}' as a temporal stream and its container carries "
+                    f"ZERO FALLBACK: '{comp_name}' runs as a temporal stream and its container carries "
                     f"no stream declaration (components/{comp_name}/stream.json)")
             from neurobrix.core.module.temporal_stream_runner import handed_inputs, state_interceptors
             pieces = {k: LayerStreamingStrategy._piece_executor(executor, decl["dags"][k], comp_name, executor,
@@ -1483,14 +1482,38 @@ class RuntimeExecutor:
         params = getattr(executor, "_weight_loading_params", None) or {}
         for p in pieces.values():
             p.load_weights(params.get("nbx_path", self._nbx_path_str), comp_name, params.get("shard_map"))
-        input_name = decl["dags"]["first"]["tensors"][decl["input"]].get("input_name")
-        if input_name not in comp_inputs:
-            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams its input {input_name!r} and the run gave "
-                               f"{sorted(comp_inputs)}")
-        if extra := sorted(set(comp_inputs) - {input_name}):
-            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams one input, {input_name!r}; the run also gives "
-                               f"{extra}, which no chunk graph reads")
+        return decl, pieces
+
+    @contextmanager
+    def open_stream(self, comp_name: str, lengths: Sequence[int]):
+        """The component's stream (`core/module/temporal_stream_runner.Stream`), open for a flow that makes its input
+        a chunk at a time: `lengths` are the input frames of the first chunk and of each later one. A length the
+        declaration does not hold exact is refused before anything runs."""
+        from neurobrix.core.module.temporal_stream_runner import Stream, stream_input
+        _ts = _branch_door.names("prism", "", "temporal_stream")[0]
+        decl, pieces = self._stream_pieces(comp_name, self.executors[comp_name], park=False)
         try:
+            if broken := _ts.broken(decl, list(lengths)):
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' cannot stream chunks of {list(lengths)} frames: "
+                                   f"{'; '.join(broken)}")
+            yield Stream(decl, pieces["first"].run, pieces["next"].run, stream_input(decl),
+                         release=lambda kind: pieces[kind].release_run_tensors())
+        finally:
+            for p in pieces.values():
+                p.unload_weights()
+
+    def _run_temporal_stream(self, comp_name: str, executor, comp_inputs: Dict[str, Any], spec: Dict[str, Any]):
+        """The component's output, computed in the plan's temporal chunks (`core/module/temporal_stream_runner.py`)."""
+        from neurobrix.core.module.temporal_stream_runner import run_stream, stream_input
+        decl, pieces = self._stream_pieces(comp_name, executor, park=bool(spec.get("park_states")))
+        try:
+            input_name = stream_input(decl)
+            if input_name not in comp_inputs:
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams its input {input_name!r} and the run gave "
+                                   f"{sorted(comp_inputs)}")
+            if extra := sorted(set(comp_inputs) - {input_name}):
+                raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' streams one input, {input_name!r}; the run also "
+                                   f"gives {extra}, which no chunk graph reads")
             return run_stream(decl, list(spec["schedule"]), comp_inputs[input_name], input_name,
                               pieces["first"].run, pieces["next"].run,
                               release=lambda kind: (pieces[kind].release_run_tensors(),     # + its freed heaps
