@@ -1,0 +1,84 @@
+"""The sound of a model that also reads images, from the `audio` block of its container's
+`modules/processor/preprocessor_config.json` (contract 2.5), in numpy, for both branches.
+
+Two front ends, by the block's `type`:
+  semicausal_log_mel  `win_length // 2` zeros before the sound, frames of `win_length` samples every `hop_length` (the
+                      last one asks for one sample more), a periodic Hann window, the magnitude over `n_fft` points, HTK
+                      mel filters without a norm, `log(mel + mel_floor)`. It returns the frames and which of them are
+                      real; the others hold zeros.
+  waveform_frames     the raw samples, zero-padded to a multiple of `samples_per_token` and cut into rows, all real.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+import numpy as np
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.module.audio import mel_dsp
+
+WHERE = "modules/processor/preprocessor_config.json audio"
+_COUNTS = {
+    "semicausal_log_mel": ("sample_rate", "n_fft", "win_length", "hop_length", "n_mels", "max_samples",
+                           "pad_to_multiple_of"),
+    "waveform_frames": ("sample_rate", "samples_per_token"),
+}
+
+
+class Sound(NamedTuple):
+    """`frames` [1, T, width] in float32; `real` [1, T], the frames made of the sound alone, None when all are."""
+    frames: np.ndarray
+    real: Optional[np.ndarray]
+
+
+def sound_facts(cache_path) -> dict:
+    """The `audio` block's `type` and what that type reads, each refused by name when missing or mistyped. A null block
+    is a creator that takes no sound."""
+    member = read_member(Path(cache_path) / "modules" / "processor" / "preprocessor_config.json")
+    block = read_fact(member, "audio", where="modules/processor/preprocessor_config.json", kind=dict)
+    kind = read_fact(block, "type", where=WHERE, kind=str, allowed=tuple(_COUNTS))
+    facts = {"type": kind}
+    for key in _COUNTS[kind]:
+        facts[key] = read_fact(block, key, where=WHERE, kind=int)
+        if facts[key] <= 0:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {WHERE} '{key}' = {facts[key]}; it is a count.")
+    if kind == "semicausal_log_mel":
+        for key in ("mel_floor", "fmin", "fmax"):
+            facts[key] = float(read_fact(block, key, where=WHERE, kind=float))
+        facts["padding_side"] = read_fact(block, "padding_side", where=WHERE, kind=str, allowed=("right", "left"))
+        for key in ("dither", "preemphasis"):              # neither is computed here: a creator that sets one is refused
+            read_fact(block, key, where=WHERE, kind=float, allowed=(0.0,))
+    return facts
+
+
+def read_sound(audio_path: str, facts: dict) -> Sound:
+    """The sound at `audio_path` as the front end `facts` (`sound_facts`) names makes it."""
+    audio = mel_dsp.load_audio(str(audio_path), facts["sample_rate"])
+    if not len(audio):
+        raise RuntimeError(f"ZERO FALLBACK: {audio_path} holds no sample.")
+    if facts["type"] == "waveform_frames":
+        width = facts["samples_per_token"]
+        return Sound(np.pad(audio, (0, -len(audio) % width)).reshape(1, -1, width).astype(np.float32), None)
+    return _semicausal_log_mel(audio, facts)
+
+
+def _semicausal_log_mel(audio: np.ndarray, facts: dict) -> Sound:
+    audio = audio[:facts["max_samples"]]
+    added = -len(audio) % facts["pad_to_multiple_of"]
+    sides = (added, 0) if facts["padding_side"] == "left" else (0, added)
+    window, hop = facts["win_length"], facts["hop_length"]
+    before = window // 2
+    held = np.pad(np.pad(audio, sides), (before, 0)).astype(np.float64)
+    real = np.pad(np.pad(np.ones(len(audio), bool), sides), (before, 0))
+    count = (len(held) - window - 1) // hop + 1
+    if count < 1:
+        raise RuntimeError(f"ZERO FALLBACK: a sound of {len(audio)} samples gives no frame of {window} samples.")
+    starts = hop * np.arange(count)
+    frames = held[starts[:, None] + np.arange(window)] * mel_dsp.hann_window(window, periodic=True)
+    filters = mel_dsp.mel_filters(facts["sample_rate"], facts["n_fft"], facts["n_mels"], htk=True, norm=None,
+                                   fmin=facts["fmin"], fmax=facts["fmax"])
+    mel = np.abs(np.fft.rfft(frames, n=facts["n_fft"], axis=1)) @ filters.T
+    kept = real[starts + window]
+    log = np.log(mel + facts["mel_floor"]) * kept[:, None]
+    return Sound(log[None].astype(np.float32), kept[None])

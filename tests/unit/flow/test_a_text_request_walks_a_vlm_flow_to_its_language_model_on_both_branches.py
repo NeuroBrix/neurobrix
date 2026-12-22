@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from tests.unit.tokenizer_facts import facts
+from tests.unit.vlm_container import front_end
 
 PROMPT = "Write one sentence about rivers."
 PROMPT_IDS = [11, 12, 13, 14, 15]
@@ -62,6 +63,7 @@ def _ctx(tmp_path, rank, executors, dtype):
     lm_dir = tmp_path / "components" / "lm"
     lm_dir.mkdir(parents=True)
     (lm_dir / "graph.json").write_text(json.dumps({"tensors": _lm_tensors(rank)}))
+    front_end(tmp_path)
     topology = {"flow": {"type": "vlm", "vlm": {
         "vision_component": "vision", "lm_component": "lm", "image_token_id": 9, "spatial_merge_size": 2}}}
     return types.SimpleNamespace(

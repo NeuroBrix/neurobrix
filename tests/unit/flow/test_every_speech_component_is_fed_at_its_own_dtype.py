@@ -224,7 +224,6 @@ def test_an_audio_model_s_features_are_made_at_its_first_stage_s_dtype(wide, tmp
     from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input
     clip = tmp_path / "clip.wav"
     clip.touch()
-    (tmp_path / "modules" / "processor").mkdir(parents=True)
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda path: {"type": "conformer_mel"})
     monkeypatch.setattr(mel_dsp, "extract_features_np", lambda *a: np.zeros((1, 6, 4), F32))
     resolved = {"global.audio_path": str(clip)}

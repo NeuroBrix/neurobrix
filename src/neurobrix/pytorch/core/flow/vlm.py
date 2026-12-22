@@ -48,9 +48,11 @@ from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
+from neurobrix.core.flow.placed_prompt import places_patches_and_sounds, placed_prompt
 from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
+from .vlm_placed import placed_vectors
 from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
 from .vlm_fixed_square import run_fixed_square_vision
@@ -166,8 +168,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         _lm_tensors = (getattr(_lm_exec0, "_dag", None) or {}).get("tensors", {})
         if "input::image_pos_masks" in _lm_tensors:
             return self._execute_mrope_masked_splice(vlm), _vis_tensors
-        if "input::pixel_position_ids" in _vis_tensors or "input::per_layer_inputs" in _lm_tensors:
-            return self._execute_patch_pos_ple_vlm(vlm, _vis_tensors, _lm_tensors), _vis_tensors
+        if places_patches_and_sounds(self.ctx.pkg.cache_path):
+            return self._execute_patch_pos_ple_vlm(vlm, _lm_tensors), _vis_tensors
         return None, _vis_tensors
 
     def execute(self) -> Dict[str, Any]:
@@ -1909,9 +1911,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             "cannot project hidden states to logits.")
 
     def _execute_patch_pos_ple_vlm(
-        self, vlm: Dict[str, Any], vis_tensors: Dict[str, Any], lm_tensors: Dict[str, Any]
+        self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Data-driven patch-position vision + optional Per-Layer Embeddings (PLE) VLM flow.
+        """Data-driven patch-position vision, sound and optional Per-Layer Embeddings (PLE) VLM flow: the vectors of
+        an image and of a sound are read at places of the prompt (`vlm_placed`, `placed_prompt`), the sound causally.
 
         PyTorch twin of TritonVLMEngine._execute_patch_pos_ple_vlm.
         """
@@ -1921,11 +1924,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         resolved = self.ctx.variable_resolver.resolved
         device = self.ctx.primary_device
 
-        vision_name = vlm.get("vision_component")
-        proj_name = vlm.get("vision_projection_component")
         lm_name = vlm.get("lm_component")
         head_name = vlm.get("head_component")
-        image_token_id = vlm.get("image_token_id")
         if not lm_name:
             raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
         dtype = self.ctx.compute_dtype(lm_name)
@@ -1935,54 +1935,18 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if not prompt:
             raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
         pixel_values = resolved.get(in_cfg.get("image_variable", "global.pixel_values"))
-        pixel_pos_ids = resolved.get("global.pixel_position_ids")
-        has_image = pixel_values is not None
-
-        modal_embeds: Optional[torch.Tensor] = None
-        n_soft = 0
-        if has_image:
-            if not vision_name or not proj_name:
-                raise RuntimeError(
-                    "ZERO FALLBACK: patch-pos image path requires vision_component and vision_projection_component."
-                )
-            if pixel_pos_ids is None:
+        image = None
+        if pixel_values is not None:
+            image = {"pixel_values": pixel_values, "pixel_position_ids": resolved.get("global.pixel_position_ids")}
+            if image["pixel_position_ids"] is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: vision graph declares pixel_position_ids but preprocessing emitted none."
                 )
-            self._ensure_weights_loaded(vision_name)
-            resolved["global.pixel_values"] = pixel_values
-            resolved[f"{vision_name}.pixel_values"] = pixel_values
-            resolved["global.pixel_position_ids"] = pixel_pos_ids
-            resolved[f"{vision_name}.pixel_position_ids"] = pixel_pos_ids
-            self._execute_component(vision_name, "forward", None)
-            vis_hidden = self._get_component_output(vision_name)
-            if vis_hidden is None:
-                raise RuntimeError(f"ZERO FALLBACK: vision component '{vision_name}' produced no output.")
-            if vis_hidden.ndim == 2:
-                vis_hidden = vis_hidden.unsqueeze(0)
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(vision_name)
-                release_flow_memory(device)
-
-            self._ensure_weights_loaded(proj_name)
-            resolved["global.inputs_embeds"] = vis_hidden
-            resolved[f"{proj_name}.inputs_embeds"] = vis_hidden
-            self._execute_component(proj_name, "forward", None)
-            modal_embeds = self._get_component_output(proj_name)
-            if modal_embeds is None:
-                raise RuntimeError(f"ZERO FALLBACK: vision projection '{proj_name}' produced no output.")
-            if modal_embeds.ndim == 2:
-                modal_embeds = modal_embeds.unsqueeze(0)
-            n_soft = int(modal_embeds.shape[1])
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(proj_name)
-                release_flow_memory(device)
-
-        from neurobrix.core.flow.shared_steps import prepare_patch_pos_vlm_prompt_ids
-        ids, pad_id, span_lo, span_hi = prepare_patch_pos_vlm_prompt_ids(
-            self.ctx, prompt,
-            has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
-        )
+        if resolved.get("global.pixel_values_videos") is not None:
+            raise RuntimeError("ZERO FALLBACK: this flow reads images and sounds; a video request is refused.")
+        placed = placed_vectors(self, vlm, image, resolved.get("global.audio_path"))
+        ids, row_ids, spans = turn = placed_prompt(
+            self.ctx, vlm, prompt, {sense: int(vectors.shape[1]) for sense, vectors in placed.items()})
 
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
@@ -2057,27 +2021,16 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 pe = pe * ple_scale
             return pe.reshape(1, len(tok_ids), ple_layers, ple_dim).to(dtype)
 
-        if has_image:
-            parts: List[torch.Tensor] = []
-            if span_lo > 0:
-                parts.append(_embed_text(ids[:span_lo]))
-            parts.append(modal_embeds.to(device=device, dtype=dtype))
-            if span_hi < len(ids):
-                parts.append(_embed_text(ids[span_hi:]))
-            context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else parts[0]
-        else:
-            context_embeds = _embed_text(ids)
-
-        ple_hist: Optional[List[torch.Tensor]] = None
-        if has_ple:
-            ple_ids = [pad_id if (has_image and span_lo <= i < span_hi) else t for i, t in enumerate(ids)]
-            ple_hist = [_embed_ple(ple_ids)]
+        parts = [_embed_text(ids[start:end]) if sense == "text" else placed[sense].to(device=device, dtype=dtype)
+                 for sense, start, end in turn.pieces()]
+        context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        ple_hist: Optional[List[torch.Tensor]] = [_embed_ple(row_ids)] if has_ple else None
 
         logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
-                                                image_spans=((span_lo, span_hi),) if has_image else ()))
+                                                image_spans=(spans["image"],) if image else ()))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):
