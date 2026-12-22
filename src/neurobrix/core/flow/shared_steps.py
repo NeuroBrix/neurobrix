@@ -357,6 +357,15 @@ def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):
 
 
 # next_token_diffusion, both branches
+def sole_input_name(executor: Any, component: str) -> str:
+    """The name the component's graph gives its one input; a graph of several inputs is refused by name."""
+    tensors = executor._dag["tensors"]
+    names = [tensors[t]["input_name"] for t in executor._dag["input_tensor_ids"] if str(t).startswith("input::")]
+    if len(names) != 1:
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} is fed one tensor and its graph reads {names}.")
+    return names[0]
+
+
 def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     """ZERO FALLBACK read of a semantic key from the .nbx defaults.json (both next_token_diffusion handlers).
 

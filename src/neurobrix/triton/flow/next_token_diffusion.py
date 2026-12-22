@@ -4,9 +4,12 @@ Port of pytorch/core/flow/next_token_diffusion.py to the Tensor + Triton substra
 (R33). Same algorithm: an autoregressive LM emits a control token per step
 (speech_start / speech_end / speech_diffusion / eos); on every speech_diffusion
 token a small DPM-Solver++ v-prediction head samples one acoustic latent
-conditioned on the LM hidden state; the latent is decoded to a 3200-sample chunk
-by the acoustic tokenizer, re-encoded by the semantic tokenizer, and the
-acoustic+semantic connectors fuse the two into the embedding fed back to the LM.
+conditioned on the LM hidden state; the acoustic tokenizer decodes that latent to
+its chunk of waveform and the semantic tokenizer encodes the chunk, each a causal
+stream that carries the open speech segment's states from step to step and starts
+afresh after speech_end, as the creator's loop does (modeling_vibevoice_inference.py
+L541-545); the acoustic+semantic connectors fuse the two into the embedding fed
+back to the LM.
 The final 24 kHz waveform is the concatenation of the per-step chunks.
 
 Zero torch: the heavy compute (LM forward, diffusion head, acoustic/semantic
@@ -26,7 +29,7 @@ via `uncond + scale*(cond - uncond)`. The head formula's neutral scale disables 
 
 import time
 import numpy as np
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import nbxtensor
 from nbxtensor import DType, Tensor
@@ -39,7 +42,7 @@ from neurobrix.triton.cfg.engine import TritonCFGEngine
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, speech_latent_facts)
+    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -159,9 +162,11 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             self._ensure_weights_loaded(comp)
 
         import os as _os_ntd
-        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
-            prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
-            valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias)
+        with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
+                self.SEMANTIC_TOK, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
+            emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
+                prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
+                valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias, acoustic, semantic)
         _vv_dump_path = _os_ntd.environ.get("NBX_VV_DUMP_LATENTS", "")
         elapsed = (time.perf_counter() - start) * 1000
         if _vv_dump_path and _vv_latents:
@@ -191,7 +196,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                     defaults, scaling, bias):
+                     defaults, scaling, bias, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context, everything on the
         device. The CFG negative context (the open speech segment alone) is a
@@ -199,7 +204,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         on the speech_diffusion steps only with what the step before fed the
         LM. The embedding table never leaves the device: the constrained
         argmax is a [1,H]x[H,n_valid] matmul on the device over the valid
-        tokens' rows."""
+        tokens' rows. `acoustic` and `semantic` are the two tokenizers' open
+        streams (`temporal_stream_runner.Stream`)."""
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         import os as _os_vv
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -269,18 +275,17 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 latent_np = _to_numpy(speech_latent)                                          # [1,vae]
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
                     _vv_latents.append(latent_np.astype(np.float32).reshape(-1))
-                scaled_np = (latent_np / scaling - bias)[:, np.newaxis, :]                    # [1,1,vae]
-                chunk = self._acoustic_decode(scaled_np)                                      # Tensor [1,1,3200]
-                if chunk is None:
-                    raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
-                audio_chunks.append(chunk)
-                acoustic_embed = self._connector(self.ACOUSTIC_CONN, latent_np)               # NBX [1,H]
-                semantic_features_np = _to_numpy(self._semantic_encode(chunk))                # [1,Td,128] or [1,128]
-                if semantic_features_np.ndim == 3:
-                    semantic_features_np = semantic_features_np.mean(axis=1)                  # [1,128]
-                semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features_np)    # NBX [1,H]
-                summed = nbxtensor.add(acoustic_embed, semantic_embed)                                # [1,H]
-                next_embed = summed.view((1, 1, summed.shape[-1]))                            # [1,1,H]
+                scaled_np = (latent_np / scaling - bias)[:, :, np.newaxis]                    # [1,vae,1]
+                chunk = acoustic.step({acoustic.input_name: Tensor.from_numpy(scaled_np.astype(np.float32))})
+                audio_chunks.append(chunk)                                                    # [1,1,samples]
+                acoustic_embed = self._connector(self.ACOUSTIC_CONN, latent_np[:, np.newaxis, :])      # [1,1,H]
+                # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
+                features = semantic.step({semantic.input_name: chunk.clone()})                # [1,1,sem]
+                semantic_embed = self._connector(self.SEMANTIC_CONN, _to_numpy(features))      # [1,1,H]
+                next_embed = nbxtensor.add(acoustic_embed, semantic_embed)                    # [1,1,H]
+            if next_token == speech_end_id:                       # the segment is closed: the next one opens its own
+                acoustic.restart()
+                semantic.restart()
             last_hidden = self._last_hidden(session.decode_step(dummy, inputs_embeds=next_embed))
             fed_token, fed_embed, neg_reopens = next_token, next_embed, neg_reopens or next_token == speech_start_id
             seq += 1
@@ -320,12 +325,14 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             cond_nbx = Tensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
         speech = Tensor.from_numpy(self._rng.standard_normal((2, vae_dim)).astype(np.float32))               # [2,vae]
 
-        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
+        from neurobrix.core.runtime.resolution.denoiser_step import (
+            declared_timestep_dtype, model_timestep, signed_prediction, timestep_in)
         conv = self._step_convention()
+        t_dtype = declared_timestep_dtype(self.ctx.pkg.cache_path, self.HEAD)
         for i, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
             combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
-            t_val = model_timestep(float(sched._ts_np[i]), conv)
+            t_val = model_timestep(timestep_in(t_dtype, float(sched._ts_np[i])), conv)
             t_batch = Tensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
@@ -343,18 +350,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition})
         return self._require(out, self.HEAD)
 
-    def _acoustic_decode(self, scaled_np) -> Optional[Tensor]:
-        latents = Tensor.from_numpy(scaled_np.astype(np.float32))
-        out = self.ctx.executors[self.ACOUSTIC_TOK].run({"latents": latents})
-        return self._primary(out)
-
-    def _semantic_encode(self, waveform_chunk) -> Tensor:
-        out = self.ctx.executors[self.SEMANTIC_TOK].run({"input_values": waveform_chunk})
-        return self._require(out, self.SEMANTIC_TOK)
-
-    def _connector(self, comp_name, x_2d_np) -> Tensor:
-        x = Tensor.from_numpy(np.asarray(x_2d_np).astype(np.float32))
-        out = self.ctx.executors[comp_name].run({"x": x})
+    def _connector(self, comp_name, x_np) -> Tensor:
+        """[B,T,D] -> [B,T,H], the creator's connectors' own form."""
+        executor = self.ctx.executors[comp_name]
+        out = executor.run({sole_input_name(executor, comp_name): Tensor.from_numpy(x_np.astype(np.float32))})
         return self._require(out, comp_name)
 
     # ─── helpers ───────────────────────────────────────────────────────────────

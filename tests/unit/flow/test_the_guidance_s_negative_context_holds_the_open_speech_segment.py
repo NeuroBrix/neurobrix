@@ -5,7 +5,11 @@ speech_diffusion step and on no other, takes there the embedding the step before
 
 The control tokens are scripted and the LM is a session that writes down what each context is fed. If the code is wrong:
 a pass on a control token, a context that keeps the segment before, an embedding of the wrong step or a condition read
-from the wrong context changes the log or the conditions the head receives. Both branches, no card."""
+from the wrong context changes the log or the conditions the head receives.
+
+The two tokenizers are streams (L541-545): one latent, then its samples, run with the open segment's states, and both
+restart on `speech_end`. A stream that restarts at another token, or a tokenizer fed another form than the creator's
+([B, D, T] latents, [B, T, D] at the connectors) changes the streams' log. Both branches, no card."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -51,8 +55,30 @@ class _Session:
         return self._hidden()
 
 
-def _run(monkeypatch, side, script, scale=2.0):
-    """(what the negative context was fed, the negative condition of each diffusion step, the tokens emitted)."""
+class _Stream:
+    """An open stream that writes down what it is handed, takes it over as an engine's run does (it blanks it), and
+    answers `answer(the chunk's number in its segment)`."""
+
+    def __init__(self, input_name, answer, read, log):
+        self.input_name, self.answer, self.read, self.log, self.n = input_name, answer, read, log, 0
+
+    def restart(self):
+        self.n = 0
+        self.log.append((self.input_name, "restart"))
+
+    def step(self, inputs):
+        (name, x), = inputs.items()
+        inputs.clear()
+        self.n += 1
+        self.log.append((name, self.n, tuple(x.shape), float(self.read(x).reshape(-1)[0])))
+        x[...] = -1.0
+        return self.answer(self.n)
+
+
+def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
+    """(what the negative context was fed, the negative condition of each diffusion step, the tokens emitted);
+    `streams` and `fed`, when given, take the two tokenizers' log and each connector's input shape."""
+    streams, fed = [] if streams is None else streams, [] if fed is None else fed
     conditions, made = [], []
     if side == "pytorch":
         torch = pytest.importorskip("torch")
@@ -79,16 +105,23 @@ def _run(monkeypatch, side, script, scale=2.0):
         return up(np.full((1, 4), float(made[-1]), dtype=np.float32))
 
     flow._sample_speech_tokens = sample
-    flow._acoustic_decode = lambda *_a: up(np.zeros((1, 1, 16), dtype=np.float32))
-    flow._semantic_encode = lambda *_a: up(np.zeros((1, 1, 4), dtype=np.float32))
-    flow._connector = lambda name, x, *_a: up(np.full(
-        (1, H), float(np.asarray(read(x) if hasattr(x, "numpy") else x).reshape(-1)[0]) * 10, dtype=np.float32))
+    acoustic = _Stream("z", lambda n: up(np.full((1, 1, 16), 0.5 + n, dtype=np.float32)), read, streams)
+    semantic = _Stream("samples", lambda _n: up(np.zeros((1, 1, 4), dtype=np.float32)), read, streams)
+
+    def connector(name, x, *_a):
+        x = np.asarray(read(x) if hasattr(x, "numpy") else x)
+        fed.append((name, x.shape))
+        return up(np.full((1, 1, H), float(x.reshape(-1)[0]) * 10, dtype=np.float32))
+    flow._connector = connector
     head = [[START], START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, {}, 1.0, 0.0]
     if side == "pytorch":
-        got = flow._generate_kv(*head, torch.float32, "cpu", None)
+        flow.ctx.compute_dtype = lambda _component: torch.float32
+        got = flow._generate_kv(*head, torch.float32, "cpu", None, acoustic, semantic)
     else:
         head[5] = np.asarray(head[5])
-        got = flow._generate_kv(*head)
+        got = flow._generate_kv(*head, acoustic, semantic)
+    assert [float(read(a).reshape(-1)[0]) for a in got[1]] == [e[3] for e in streams if e[0] == "samples" and
+                                                              e[1] != "restart"], "a chunk kept as audio changed"
     return session.log, conditions, got[0]
 
 
@@ -103,6 +136,9 @@ def _host(monkeypatch, NTD):
             return self
 
         def contiguous(self):
+            return self.copy()
+
+        def clone(self):
             return self.copy()
 
         def numpy(self):
@@ -170,3 +206,66 @@ def test_a_start_that_follows_no_diffusion_opens_once(monkeypatch, side):
 def test_the_neutral_scale_opens_no_negative_context(monkeypatch, side):
     log, conditions, _ = _run(monkeypatch, side, [DIFF, DIFF, EOS], scale=1.0)
     assert log == [] and all(neg == 0.0 for _pos, neg in conditions)      # the condition is the prompt context's own
+
+
+@SIDES
+def test_each_speech_segment_is_one_stream_of_each_tokenizer(monkeypatch, side):
+    streams, fed = [], []
+    _run(monkeypatch, side, [DIFF, DIFF, END, START, DIFF, EOS], streams=streams, fed=fed)
+    assert streams == [
+        ("z", 1, (1, 4, 1), 1.0), ("samples", 1, (1, 1, 16), 1.5),
+        ("z", 2, (1, 4, 1), 2.0), ("samples", 2, (1, 1, 16), 2.5),
+        ("z", "restart"), ("samples", "restart"),
+        ("z", 1, (1, 4, 1), 3.0), ("samples", 1, (1, 1, 16), 1.5)]
+    assert fed == [("model.acoustic_connector", (1, 1, 4)), ("model.semantic_connector", (1, 1, 4))] * 3
+
+
+@SIDES
+def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(monkeypatch, side):
+    """One latent a step, first and later; the encoder's chunks are the samples the decoder gives of one latent, at
+    the first step (4) and at a later one (3)."""
+    from contextlib import contextmanager
+    if side == "pytorch":
+        pytest.importorskip("torch")
+        import neurobrix.pytorch.core.flow.next_token_diffusion as NTD
+        Engine = NTD.NextTokenDiffusionEngine
+    else:
+        import neurobrix.triton.flow.next_token_diffusion as NTD
+        Engine = NTD.TritonNextTokenDiffusionEngine
+        monkeypatch.setattr(NTD, "_nbx_device", SimpleNamespace(select=lambda _i: None))
+        monkeypatch.setattr(NTD, "parse_device_idx", lambda _d: 0)
+        monkeypatch.setattr(NTD, "control_token_ids", lambda *_a: (START, END, DIFF, EOS, [START, END, DIFF, EOS]))
+        monkeypatch.setattr(NTD, "speaker_prompt_ids", lambda *_a: [START])
+    import neurobrix.core.module.tokenizer.contract as contract
+    monkeypatch.setattr(contract, "facts_of", lambda *_a: SimpleNamespace(require_one=lambda _k: EOS, bos_token_id=None))
+    monkeypatch.setattr(NTD, "speech_diffusion_ids", lambda *_a: (START, END, DIFF))
+    monkeypatch.setattr(NTD, "speech_diffusion_prompt_ids", lambda *_a: [START])
+    monkeypatch.setattr(NTD, "speech_latent_facts", lambda *_a: (4, 1.0, 0.0))
+    monkeypatch.setattr(NTD, "max_tokens_of", lambda *_a, **_k: 8)
+    log = []
+
+    @contextmanager
+    def open_stream(component, lengths):
+        log.append(("open", component, tuple(lengths)))
+        try:
+            yield SimpleNamespace(component=component, width=lambda kind, n: {"first": 4, "next": 3}[kind] * n)
+        finally:
+            log.append(("close", component))
+    flow = Engine.__new__(Engine)
+    flow.ctx = SimpleNamespace(
+        primary_device="cpu", executors={}, modules={"tokenizer": object()}, persistent_mode=True, open_stream=open_stream,
+        compute_dtype=lambda _c: None, variable_resolver=SimpleNamespace(resolved={"global.prompt": "a", "global.seed": 1}),
+        pkg=SimpleNamespace(cache_path="c", manifest={}, topology={},
+                            defaults={"num_inference_steps": 2, "guidance_scale": 1.0}))
+    flow._ensure_weights_loaded = lambda _c: None
+    flow._resolved_with_the_prefilled_ids = lambda _ids: "done"
+
+    def generate(*args):
+        log.append(("generate", args[-2].component, args[-1].component))
+        return [DIFF, EOS], ["wave"], 1, 1, [], 0.0
+    monkeypatch.setattr(NTD, "torch" if side == "pytorch" else "nbxtensor", SimpleNamespace(
+        cat=lambda chunks, *_a, **_k: SimpleNamespace(shape=(1, 1, len(chunks)))))
+    flow._generate_kv = lambda *a: (generate(*a)[0], ["wave", "wave"], 1, 1, [], 0.0)
+    assert Engine.execute.__wrapped__(flow) == "done"
+    dec, enc = Engine.ACOUSTIC_TOK, Engine.SEMANTIC_TOK
+    assert log == [("open", dec, (1, 1)), ("open", enc, (4, 3)), ("generate", dec, enc), ("close", enc), ("close", dec)]

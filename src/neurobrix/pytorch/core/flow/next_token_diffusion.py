@@ -4,17 +4,16 @@ NextTokenDiffusion Engine - VibeVoice next-token-diffusion TTS flow.
 Handles the VibeVoice architecture: an autoregressive language model emits a
 control token per step (speech_start / speech_end / speech_diffusion / eos);
 on every `speech_diffusion` token a small diffusion head (DDPM/DPM++ v-pred)
-samples one acoustic latent conditioned on the LM hidden state. The accumulated
-latents are decoded to a waveform by the acoustic tokenizer (full non-streaming
-decode each step - bit-equivalent to the vendor's chunked streaming decode:
-max|diff|=0.0); the NEW chunk (the tail beyond the previous decode, a fixed 3200
-samples) is re-encoded by the semantic tokenizer, and the acoustic+semantic
-connectors fuse the two into the embedding fed back to the LM for the next step.
-The final 24 kHz waveform is the last full decode of all accumulated latents.
+samples one acoustic latent conditioned on the LM hidden state. The acoustic
+tokenizer decodes that latent to its chunk of waveform and the semantic tokenizer
+encodes the chunk, each a causal stream that carries the open speech segment's
+states from step to step and starts afresh after `speech_end`; the
+acoustic+semantic connectors fuse the two into the embedding fed back to the LM
+for the next step. The final 24 kHz waveform is the chunks end to end.
 
-Replicates `VibeVoiceForConditionalGenerationInference.generate` (batch=1) and
-`sample_speech_tokens` from the vendor oracle, with full non-streaming
-decode/encode in place of the vendor's streaming caches (proven equivalent).
+The loop is `VibeVoiceForConditionalGenerationInference.generate` for one
+speaker, its two streaming caches included (modeling_vibevoice_inference.py
+L541-545 empties them at `speech_end`), and `sample_speech_tokens`.
 
 ZERO SEMANTIC: no model-specific names beyond NeuroTax-standard keys.
 ZERO HARDCODE: all parameters read from defaults.json / topology.json.
@@ -31,13 +30,13 @@ CFG (classifier-free guidance):
 
 import time
 import torch
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, speech_latent_facts)
+    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
@@ -155,10 +154,12 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             self._ensure_weights_loaded(comp)
 
         import os as _os_ntd
-        emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
-            prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
-            valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias,
-            dtype, device, diffusion_gen)
+        with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
+                self.SEMANTIC_TOK, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
+            emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
+                prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
+                valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias,
+                dtype, device, diffusion_gen, acoustic, semantic)
         _vv_dump_path = _os_ntd.environ.get("NBX_VV_DUMP_LATENTS", "")
         elapsed = (time.perf_counter() - start) * 1000
         if _vv_dump_path and _vv_latents:
@@ -180,7 +181,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                 "The LM did not emit speech_diffusion tokens - check prompt format / embed weight."
             )
 
-        # ── Final audio = concatenation of per-step 3200-sample chunks (24 kHz) ──
+        # ── Final audio = the steps' chunks end to end (24 kHz) ──
         waveform = torch.cat(audio_chunks, dim=-1)                           # [1, 1, T_total]
         _log.debug(f"   [Output] waveform {list(waveform.shape)} samples")
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
@@ -197,13 +198,14 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                     defaults, scaling, bias, dtype, device, diffusion_gen):
+                     defaults, scaling, bias, dtype, device, diffusion_gen, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context; the CFG negative
         context is a second decode branch of the same attention wrapper
         (kv_cache_wrapper.KVBranch), run on the speech_diffusion steps only:
         it takes what the step before fed the LM, and holds the open speech
-        segment alone (the header's CFG section)."""
+        segment alone (the header's CFG section). `acoustic` and `semantic` are
+        the two tokenizers' open streams (`temporal_stream_runner.Stream`)."""
         import os as _os_vv
         from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
         _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
@@ -279,17 +281,19 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                     pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, device, gen=diffusion_gen)  # [1,vae]
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
                     _vv_latents.append(speech_latent.detach().float().cpu().numpy().reshape(-1))
-                scaled = (speech_latent / scaling - bias).unsqueeze(0)                          # [1,1,vae]
-                chunk = self._acoustic_decode(scaled, device)                             # [1,1,3200]
-                if chunk is None:
-                    raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
+                scaled = (speech_latent / scaling - bias).unsqueeze(-1)                         # [1,vae,1]
+                chunk = acoustic.step({acoustic.input_name: scaled.to(
+                    device=device, dtype=self.ctx.compute_dtype(self.ACOUSTIC_TOK))})           # [1,1,samples]
                 audio_chunks.append(chunk)
-                acoustic_embed = self._connector(self.ACOUSTIC_CONN, speech_latent, device)  # [1,H]
-                semantic_features = self._semantic_encode(chunk, device)                  # [1,Td,128]
-                if semantic_features.dim() == 3:
-                    semantic_features = semantic_features.mean(dim=1)                            # [1,128]
-                semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features, device)  # [1,H]
-                next_embed = (acoustic_embed + semantic_embed).to(dtype=dtype).unsqueeze(1)      # [1,1,H]
+                acoustic_embed = self._connector(self.ACOUSTIC_CONN, speech_latent.unsqueeze(1), device)  # [1,1,H]
+                # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
+                features = semantic.step({semantic.input_name: chunk.to(
+                    device=device, dtype=self.ctx.compute_dtype(self.SEMANTIC_TOK), copy=True)})  # [1,1,sem]
+                semantic_embed = self._connector(self.SEMANTIC_CONN, features, device)           # [1,1,H]
+                next_embed = (acoustic_embed + semantic_embed).to(dtype=dtype)                   # [1,1,H]
+            if next_token == speech_end_id:                       # the segment is closed: the next one opens its own
+                acoustic.restart()
+                semantic.restart()
             with torch.no_grad():
                 last_hidden = last(session.decode_step(dummy, inputs_embeds=next_embed))
             fed_token, fed_embed, neg_reopens = next_token, next_embed, neg_reopens or next_token == speech_start_id
@@ -324,14 +328,16 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         timesteps = scheduler.timesteps
         if timesteps is None:
             raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
-        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
+        from neurobrix.core.runtime.resolution.denoiser_step import (
+            declared_timestep_dtype, model_timestep, signed_prediction, timestep_in)
         conv = self._step_convention()
+        t_dtype = declared_timestep_dtype(self.ctx.pkg.cache_path, self.HEAD)
         for t in timesteps:
             half = speech[: speech.shape[0] // 2]
             combined = torch.cat([half, half], dim=0)                        # [2, 64]
-            # Float timesteps: the diffusion head graph built a float timestep
-            # (vendor head's sinusoid embedding follows t's dtype).
-            t_batch = model_timestep(t.repeat(combined.shape[0]).to(device=device).float(), conv)  # [2]
+            # the creator casts the step to its own dtype before the head embeds it: rounded there, fed in float32
+            t_batch = torch.full((combined.shape[0],), model_timestep(timestep_in(t_dtype, float(t)), conv),
+                                 dtype=torch.float32, device=device)         # [2]
             eps = self._head_forward(combined, t_batch, cond)                # [2, 64]
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
             # CFG guidance via the unified CFGEngine (single formula authority), signed as the head declares.
@@ -358,22 +364,11 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         )
         return self._require_tensor(out, self.HEAD)
 
-    def _acoustic_decode(self, latents_3d, device) -> Optional[torch.Tensor]:
-        out = self.ctx.executors[self.ACOUSTIC_TOK].run(
-            {"latents": latents_3d.to(device=device, dtype=self.ctx.compute_dtype(self.ACOUSTIC_TOK))}
-        )
-        return self._primary(out)
-
-    def _semantic_encode(self, waveform_chunk, device) -> torch.Tensor:
-        out = self.ctx.executors[self.SEMANTIC_TOK].run(
-            {"input_values": waveform_chunk.to(device=device, dtype=self.ctx.compute_dtype(self.SEMANTIC_TOK))}
-        )
-        return self._require_tensor(out, self.SEMANTIC_TOK)
-
-    def _connector(self, comp_name, x_2d, device) -> torch.Tensor:
-        out = self.ctx.executors[comp_name].run(
-            {"x": x_2d.to(device=device, dtype=self.ctx.compute_dtype(comp_name))}
-        )
+    def _connector(self, comp_name, x, device) -> torch.Tensor:
+        """[B,T,D] -> [B,T,H], the creator's connectors' own form."""
+        executor = self.ctx.executors[comp_name]
+        out = executor.run({sole_input_name(executor, comp_name): x.to(
+            device=device, dtype=self.ctx.compute_dtype(comp_name))})
         return self._require_tensor(out, comp_name)
 
     def _require_tensor(self, out, comp_name: str) -> torch.Tensor:
