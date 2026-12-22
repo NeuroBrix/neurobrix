@@ -88,8 +88,8 @@ def test_a_repeated_binding_runs_frozen_resolvers_with_the_generic_resolvers_byt
 
 def test_a_mask_s_causal_proof_is_read_once_only_when_its_content_is_held_fixed(monkeypatch):
     reads = []
-    real = am._slice_is_causal
-    monkeypatch.setattr(am, "_slice_is_causal", lambda *a: (reads.append(1), real(*a))[1])
+    real = am._slice_reads
+    monkeypatch.setattr(am, "_slice_reads", lambda *a: (reads.append(1), real(*a))[1])
     held = torch.ones(4, 4, dtype=torch.bool).tril()[None, None]
     loose = held.clone()
     am.hold_fixed_content(held)

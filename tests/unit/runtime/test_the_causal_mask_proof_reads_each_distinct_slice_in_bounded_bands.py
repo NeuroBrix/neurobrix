@@ -28,13 +28,13 @@ def test_the_causal_patterns_pass():
 def test_a_broadcast_axis_is_read_once_and_the_bands_hold_no_more_than_the_mask(monkeypatch):
     n = 8
     seen = []
-    real = am._slice_is_causal
+    real = am._slice_reads
 
-    def spy(m, r0, band):
+    def spy(m, r0, band, *pattern):
         seen.append((r0, band, band * m.shape[-1] * am._PROOF_BYTES_PER_ELEMENT))
-        return real(m, r0, band)
+        return real(m, r0, band, *pattern)
 
-    monkeypatch.setattr(am, "_slice_is_causal", spy)
+    monkeypatch.setattr(am, "_slice_reads", spy)
     mask = _additive(n)[None, None].expand(1, 4, n, n)
     assert am._is_causal_content(mask)
     assert [r0 for r0, _, _ in seen] == list(range(0, n, seen[0][1]))      # one slice, every band once

@@ -15,10 +15,26 @@ import logging
 _log = logging.getLogger(__name__)
 
 
-def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
+def _interceptor_of_each_op(interceptor, plan: dict, dag: dict) -> dict:
+    """{op uid: the interceptor's method that serves it}: the decoder's self-attentions by the attention op the graph
+    names, and its positional ops by how each one places a token."""
+    variant = {
+        "aten::_scaled_dot_product_efficient_attention": interceptor.intercept_efficient,
+        "aten::_scaled_dot_product_cudnn_attention": interceptor.intercept_efficient,
+        "aten::_scaled_dot_product_flash_attention": interceptor.intercept_flash,
+    }
+    per_uid = {uid: variant.get(dag["ops"][uid]["op_type"], interceptor.intercept) for uid in plan["self_attn_uids"]}
+    per_uid.update(dict.fromkeys(plan["arange_uids"], interceptor.intercept_arange))
+    per_uid.update(dict.fromkeys(plan["position_slice_uids"], interceptor.intercept_position_slice))
+    per_uid.update(dict.fromkeys(plan["position_cumsum_uids"], interceptor.intercept_position_cumsum))
+    return per_uid
+
+
+def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     """Build (once per executor) and reset the decoder's Tensor KV cache, interceptors registered
     on its self-attentions and positional ops; None when the recompute oracle is requested, when the
-    graph has no self-attention, or when nothing could place a decoded token at its position."""
+    graph has no self-attention, or when nothing could place a decoded token at its position. `image_spans`: the
+    request's images as position ranges (first, past_last), for a decoder whose layers read an image both ways."""
     if os.environ.get("NBX_KV_RECOMPUTE") == "1":
         return None
     executor = ctx.executors.get(dec_name)
@@ -39,7 +55,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     interceptor = getattr(executor, "_decoder_kv_interceptor", None)
     if interceptor is None:
         dtype = parse_dtype(str(getattr(executor, "dtype", None) or "float16"))
-        from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan
+        from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_masks
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)
         from neurobrix.triton.flow.autoregressive import paged_kv_cache
@@ -49,21 +65,9 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
                                     max_cache_len=int(kv.max_cache_len), dtype=dtype,
                                     kv_quant=getattr(ctx, "kv_quant", "none") or "none"),
                                getattr(ctx.plan, "kv_cache_plan", None), hardware=hw)
-        interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"])
-        variant = {
-            "aten::_scaled_dot_product_efficient_attention": interceptor.intercept_efficient,
-            "aten::_scaled_dot_product_cudnn_attention": interceptor.intercept_efficient,
-            "aten::_scaled_dot_product_flash_attention": interceptor.intercept_flash,
-        }
-        per_uid = {uid: variant.get(dag["ops"][uid]["op_type"], interceptor.intercept)
-                   for uid in plan["self_attn_uids"]}
-        for uid in plan["arange_uids"]:
-            per_uid[uid] = interceptor.intercept_arange
-        for uid in plan["position_slice_uids"]:
-            per_uid[uid] = interceptor.intercept_position_slice
-        for uid in plan["position_cumsum_uids"]:
-            per_uid[uid] = interceptor.intercept_position_cumsum
-        executor.register_op_uid_interceptors(per_uid)
+        interceptor = TritonAttentionInterceptor(cache=cache, num_heads=plan["num_heads"],
+                                                 masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
+        executor.register_op_uid_interceptors(_interceptor_of_each_op(interceptor, plan, dag))
         executor._decoder_kv_interceptor = interceptor
         how = ("positions from the caller" if plan["positions_input"] else
                f"{len(plan['arange_uids'])} arange, {len(plan['position_slice_uids'])} table slice, "
@@ -79,6 +83,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     if rec is not None:
         rec.reset()
     interceptor.reset()
+    interceptor.image_spans = tuple(image_spans)
     return interceptor
 
 

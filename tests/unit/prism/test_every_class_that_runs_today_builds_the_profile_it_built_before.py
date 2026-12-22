@@ -40,7 +40,11 @@ A hardware profile states no preferred dtype any more (a component computes in i
 entries, which hashed that word beside the device, are re-derived on main 5d3ebce55 over the device alone; the entries
 main held were first recomputed there and found equal, so no detected device moved.
 `precision.supports_tf32` of nvidia volta went from true to false (Volta has no TF32): its vendor entry is re-derived,
-and with that one key put back it is equal to the figure main held, so no other value moved."""
+and with that one key put back it is equal to the figure main held, so no other value moved.
+2026-12-22 (pin nbxtensor 68fc9c1): the OPEN row of every dimension ladder of a library device file (`up_to: null`) is
+a quarter-octave (`per_octave: 4`) instead of a fixed step for ever (library PR 192). The 45 entries it touched (41
+vendor, 4 active) are re-derived: the profiles of the former pin aa797ad, with those open rows alone rewritten, give
+exactly these figures, and unrewritten the figures stored before."""
 import hashlib
 import json
 import subprocess

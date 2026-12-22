@@ -2076,7 +2076,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
-        _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
+                                                image_spans=((span_lo, span_hi),) if has_image else ()))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):

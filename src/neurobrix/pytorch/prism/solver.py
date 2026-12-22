@@ -6012,7 +6012,7 @@ class PrismSolver:
         self._container_for_cuts = container
         from neurobrix.pytorch.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
-                         self._mode, self._overhead_bytes)
+                         self._mode, self._overhead_bytes, lambda: self._read_lm_config(container))
         for name, mem in component_memory.items():
             self.__dict__.setdefault("_cut_basis", {})[name] = mem
             vt = self._vendor_tiling_declaration(name)
