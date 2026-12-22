@@ -59,7 +59,7 @@ def test_a_shipped_key_covers_only_for_this_class_epoch_and_generator(tmp_path, 
                   "(4, 8)": _entry(memory_mb=32768)})        # the other class: served on both, as the draft is asked
     entries = A._shipped_entries({}, "fp32", path)
     assert set(entries) == {"(1, 8)", "(2, 8)", "(4, 8)"}
-    covered = {k: A._covered_by_shipped(entries, "sum.forward", (int(k[1]), 8), k, 16, False, False)
+    covered = {k: A._covered_by_shipped(entries, "sum.forward", (int(k[1]), 8), k, 16, False, False, True)
                for k in ("(1, 8)", "(2, 8)", "(3, 8)", "(4, 8)", "(5, 8)")}
     assert covered == {"(1, 8)": True, "(2, 8)": False, "(3, 8)": False, "(4, 8)": True, "(5, 8)": False}
 
@@ -75,7 +75,7 @@ def test_a_shipped_key_still_owed_its_matrix_unit_measurement_is_not_covered(tmp
     # `unit_owed`'s own rule has its own tests; here: it is asked, about the SHIPPED certificate
     monkeypatch.setattr(A, "unit_owed", lambda qual, key, stored: "unit_measured" not in stored["proof"])
     entries = {"(1, 8)": _entry(), "(2, 8)": measured}
-    assert [A._covered_by_shipped(entries, "matmul", (n, 8), f"({n}, 8)", 16, False, False) for n in (1, 2)] \
+    assert [A._covered_by_shipped(entries, "matmul", (n, 8), f"({n}, 8)", 16, False, False, True) for n in (1, 2)] \
         == [False, True]
 
 

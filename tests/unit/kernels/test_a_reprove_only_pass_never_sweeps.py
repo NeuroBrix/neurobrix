@@ -95,7 +95,7 @@ def test_a_stored_configuration_that_fails_and_a_key_that_has_none_are_listed_ne
                                          C.key_repr(OTHER_CLASS): "failed", C.key_repr(ABSENT): "failed"}
     why = {r[1]: r[5] for r in rows}
     assert "tolerance" in why[C.key_repr(FAILS)]
-    assert "stores no configuration of class 16 GB" in why[C.key_repr(OTHER_CLASS)]
+    assert "no configuration is stored of class 16 GB" in why[C.key_repr(OTHER_CLASS)]
     entries = json.loads(command.path.read_text())["entries"]
     good = entries[C.key_repr(GOOD)]
     assert good["config"] == _config(1)                                    # both generators serve the one configuration
@@ -104,9 +104,11 @@ def test_a_stored_configuration_that_fails_and_a_key_that_has_none_are_listed_ne
     assert entries[C.key_repr(FAILS)] == _entry(2)                         # its earlier proof stands, untouched
 
 
-def test_without_the_option_the_same_pass_sweeps_them(command):
+def test_without_the_option_the_same_pass_sweeps_them_and_says_how_many(command, capsys):
     _, asked = command("--reprove-generator", "--out", str(command.draft))
     assert [key for key, config in asked if config is None] == [FAILS, OTHER_CLASS, ABSENT]
+    said = capsys.readouterr().out
+    assert '"swept": 3' in said and '"no entry for this class": 2' in said
 
 
 @pytest.mark.parametrize("flags", [["--reprove-only", "--reprove-generator"], ["--reprove-only", "--out", "draft"]],
