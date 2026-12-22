@@ -96,19 +96,12 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 if not self.ctx.persistent_mode and _wi == len(_windows) - 1:
                     self._unload_component_weights(comp_name)
                     release_flow_memory(self.ctx.primary_device)
-            if len(_windows) > 1:
-                _out = self._get_last_forward_output(forward_stages)
-                if _out is None:
-                    raise RuntimeError(
-                        "ZERO FALLBACK: long-form audio_llm window produced no "
-                        "projector output.")
-                _window_outputs.append(_out)
-        if _window_outputs:
-            _cat = nbxtensor.cat(_window_outputs, dim=1)
-            _last = forward_stages[-1]["component"]
-            self.ctx.variable_resolver.resolved[f"{_last}.output_0"] = _cat
+            _window_outputs.append(self._audio_vectors(forward_stages))
+        audio_embeds = _window_outputs[0]
+        if len(_window_outputs) > 1:
+            audio_embeds = nbxtensor.cat(_window_outputs, dim=1)
             _log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings "
-                       f"{tuple(_cat.shape)}")
+                       f"{tuple(audio_embeds.shape)}")
 
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         lm_name = ar_stage["component"]
@@ -150,12 +143,6 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                                 and f"param::{tied}" in tensors):
                             executor._weights[tied] = embed_weight
 
-        audio_embeds = self._get_last_forward_output(forward_stages)
-        if audio_embeds is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires "
-                f"projected audio embeddings from forward stages, but "
-                f"none found.")
         if embed_weight is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires "

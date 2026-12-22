@@ -62,8 +62,8 @@ def declared_profile(monkeypatch):
     a test that runs with no profile must say why."""
     from nbxtensor.backend import capabilities as K
     from nbxtensor.backend import device_facts as F
-    from neurobrix.pytorch.prism.autodetect import load_default_profile
     from neurobrix import branch_door
+    from neurobrix.triton.prism.autodetect import load_default_profile
     from neurobrix.triton.dtype import declare_hardware_profile
     from tests.unit._compute_kept import keep_compute
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])      # the side whose half of the vendor file it declares

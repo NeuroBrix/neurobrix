@@ -162,7 +162,7 @@ def _sequence(w1, w2, backend=None):
 
 
 def _step(seq, resolver, x, decode):
-    resolver.bind_from_inputs({"x": x}, seq.dag["tensors"])
+    resolver.bind_from_inputs({"x": x})
     seq.bind_symbols(resolver)
     seq.bind_inputs({"input::x": x})
     seq.run(decode_step=decode)

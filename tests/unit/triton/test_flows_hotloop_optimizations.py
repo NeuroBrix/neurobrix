@@ -118,13 +118,14 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     eng.ctx = SimpleNamespace(
         pkg=SimpleNamespace(
             manifest={}, cache_path=None,
-            topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {}}]},
+            topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {"text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}]},
                                "speech": {"components": {}}}},
-            defaults={"max_tokens": 4, "temperature": 0.0, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "speech_stop_token_id": 99, "speech_start_token_id": 0},
+            defaults={"max_tokens": 4, "temperature": 0.0, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "speech_stop_token_id": 99, "speech_start_token_id": 0, "speech_start_positions": [0]},
         ),
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d), resolve_all=lambda: resolved),
         modules={"tokenizer": SimpleNamespace(encode=lambda t, **kw: [1, 2])},
-        executors={"lm": SimpleNamespace()},
+        executors={"lm": SimpleNamespace(_weights={"te": np.ones((8, 4), dtype=np.float32),
+                                                   "se": np.ones((8, 4), dtype=np.float32), "sh": _MockTensor(head_np)})},
         persistent_mode=True,
         primary_device="cuda:0",
     )
@@ -141,15 +142,6 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
         resolved["lm.output"] = _MockTensor(np.ones((1, inp.shape[1], 4), dtype=np.float32))
 
     eng._execute_component = _exec_comp
-    monkeypatch.setattr(
-        tts_llm_mod,
-        "_load_auxiliary_weights",
-        lambda *a: {
-            "text_emb": np.ones((8, 4), dtype=np.float32),
-            "speech_emb": np.ones((8, 4), dtype=np.float32),
-            "speech_head": _MockTensor(head_np),
-        },
-    )
     monkeypatch.setattr(tts_llm_mod, "_get_component_output", lambda ctx, name: resolved.get("lm.output"))
 
     try:

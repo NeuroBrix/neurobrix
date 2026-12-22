@@ -43,7 +43,7 @@ def _extract_audio_features(ctx: FlowContext, audio_path, front: dict, input_sha
 
     ctx._stt_seek = None
     ctx._audio_windows = None
-    features = None
+    features = valid = None
     flow_type = ctx.pkg.topology.get("flow", {}).get("type")
     chunking_on = preprocessing == "whisper_mel" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"
     # Only the encoder_decoder flow consumes the seek context (the
@@ -68,8 +68,10 @@ def _extract_audio_features(ctx: FlowContext, audio_path, front: dict, input_sha
     if features is None:
         if not Path(audio_path).exists():
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
-        features = _to_device(mel_dsp.extract_features_np(front, str(audio_path), input_shape))
-    return fit_features_to_build(features, input_shape, preprocessing)
+        feats_np, valid = mel_dsp.extract_features_np(front, str(audio_path), input_shape)
+        features = _to_device(feats_np)
+    features = fit_features_to_build(features, input_shape, preprocessing)
+    return features, mel_dsp.time_extent(features.shape, preprocessing) if valid is None else valid
 
 
 def preprocess_audio_input(
@@ -106,7 +108,7 @@ def preprocess_audio_input(
     # from this context. One window == the exact pre-change path
     # (byte-identical short clips). NBX_DISABLE_STT_CHUNKING=1 restores
     # the truncating path for diagnosis.
-    features = _extract_audio_features(ctx, audio_path, front, input_shape, device, dtype)
+    features, valid_extent = _extract_audio_features(ctx, audio_path, front, input_shape, device, dtype)
 
     log.debug("%s", f"   [Audio] Features: {features.shape} ({preprocessing})"
                      + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
@@ -118,8 +120,7 @@ def preprocess_audio_input(
     ctx.variable_resolver.resolved[short_key] = features
 
     # Bind audio length for models that need it
-    actual_frames = mel_dsp.time_extent(features.shape, preprocessing)
-    length_tensor = torch.tensor([actual_frames], dtype=torch.long, device=features.device)
+    length_tensor = torch.tensor([valid_extent], dtype=torch.long, device=features.device)
     for key in ["global.audio_signal_length", "audio_signal_length", "global.length", "length"]:
         ctx.variable_resolver.resolved[key] = length_tensor
 
@@ -192,29 +193,11 @@ def postprocess_text_output(ctx: FlowContext) -> None:
 
 
 def postprocess_audio_output(ctx: FlowContext) -> None:
-    """Process TTS output: decode audio tokens or store raw waveform."""
-    defaults = ctx.pkg.defaults
-    audio_output_type = defaults.get("audio_output_type")
-    generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
-
+    """Process TTS output: store the raw waveform the flow's decoder gave."""
     # Read-and-clear the per-request content fraction so a stale ratio cannot
     # crop a later warm-mode request routed through a different model (R30:
     # the kokoro stage sets this in both modes; both must consume it).
     content_ratio = ctx.variable_resolver.resolved.pop("global.audio_content_ratio", None)
-
-    if audio_output_type == "snac_tokens" and generated_ids and isinstance(generated_ids, list):
-        # Zero Outsider (ZO-0): if the SNAC codec is BUILT into the .nbx as a
-        # `codec.decoder` component, the flow handler runs it as a proper stage
-        # (via _execute_component - needed for symbolic-shape + in-graph randn
-        # setup); the flow binds global.output_audio.
-        if "codec.decoder" in ctx.executors:
-            return
-
-        # SNAC is a neural network: only the container's built-in codec runs it, never a vendor package.
-        raise RuntimeError(
-            "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; the "
-            "PyTorch branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "
-            "container with its codec built in.")
 
     # Raw waveform output: the decoder's torch tensor, kept as it is (the output
     # boundary reads it). Shape is read first, so only the matching waveform is
@@ -250,7 +233,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
     if waveform is not None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # CLI handles the actual save - see comment in SNAC branch above.
+        # the command line saves the file; a flow leaves its waveform in the resolver
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
 

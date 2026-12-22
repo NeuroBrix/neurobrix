@@ -48,7 +48,7 @@ def test_every_card_of_a_mixed_machine_gets_its_own_model_s_chunk(hw):
     A.ensure_measured_facts("default-mix")
     devices = yaml.safe_load((root / "default-mix.yml").read_text())["devices"]
     assert [d["measured"].get("vmm_chunk_bytes") for d in devices] == [32 << 20, 32 << 20, 64 << 20]
-    assert probed == [0, 2], "each model measured once, on its own first card"
+    assert sorted(probed) == [0, 2], "each model measured once, on its own first card"
     # each model keeps its own vendor facts beside the chunk (volta.yml states the device speeds)
     assert all("matmul_tflops" in d["measured"] for d in devices)
 

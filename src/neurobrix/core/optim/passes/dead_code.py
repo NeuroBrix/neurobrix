@@ -48,6 +48,8 @@ deliberately stricter.
 
 from __future__ import annotations
 
+from neurobrix.core.runtime.symbols import output_symbols, source_tensor
+
 PLAN_KEY = "_optim_dead_code"
 PASS_NAME = "dead_code"
 
@@ -111,7 +113,8 @@ def plan_dead_code(dag: dict) -> dict | None:
                             tids.append(t2)
         return tids
 
-    roots: list = list(outputs)
+    # a length born in the graph is read off the output that gives it, whatever tensor carries it afterwards
+    roots: list = list(outputs) + [source_tensor(dag, src) for src in output_symbols(dag).values()]
     _tensor_refs(dag.get("computable_buffers"), universe, roots)
 
     live: set = set()

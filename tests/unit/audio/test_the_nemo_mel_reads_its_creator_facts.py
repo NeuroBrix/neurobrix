@@ -136,7 +136,7 @@ def test_a_clip_with_one_valid_frame_is_refused(tmp_path):
 # ---------------------------------------------------------------------------------------------
 
 _TDT = {"blank_id": 1024, "num_tdt_durations": 5, "tdt_durations": [0, 1, 2, 3, 4],
-        "max_symbols_per_step": 10, "subsampling_factor": 8}
+        "max_symbols_per_step": 10}
 
 
 def _steps(defaults):
@@ -160,7 +160,7 @@ def test_a_tdt_fact_absent_is_refused_by_name(key):
 
 
 @pytest.mark.parametrize("change", [{"tdt_durations": [0, 1, 2]}, {"tdt_durations": [0, 1, 2, 3, "4"]},
-                                    {"max_symbols_per_step": 0}, {"subsampling_factor": 0}])
+                                    {"max_symbols_per_step": 0}])
 def test_a_tdt_fact_that_disagrees_is_refused(change):
     with pytest.raises(ContractRefusal):
         _steps({**_TDT, **change})._rnnt_facts()

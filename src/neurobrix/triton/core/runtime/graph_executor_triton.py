@@ -681,9 +681,7 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
     sym_resolver = SymbolResolver(sym_ctx) if sym_ctx else None
     parked, self._parked_inputs = self._parked_inputs, {}
     if sym_resolver:
-        sym_resolver.bind_from_inputs({**input_map, **parked},     # a parked input's shape binds as any other's
-                                      self._dag.get("input_tensor_ids", []),
-                                      tensors)
+        sym_resolver.bind_from_inputs({**input_map, **parked})     # a parked input's shape binds as any other's
     parked_at = self._parked_first_readers(parked, exec_order, ops_meta) if parked else {}
     # The dispatcher resolves keyword attributes itself: a symbolic one evaluates through
     # this resolver (a scalar slot), never dropped as an unknown attribute.
@@ -948,6 +946,8 @@ def _run_triton_sequential_ops(self, dispatcher, input_map: dict, device_idx: in
                 + impossible_extent_context(_e_seq, resolved_args, sym_resolver)) from _e_seq
 
         # Store outputs
+        if sym_resolver:
+            sym_resolver.bind_from_output(op_uid, result)       # a length this op makes is known now, for the ops after it
         if isinstance(result, tuple):
             for i, tid in enumerate(output_tids):
                 store[tid] = result[i] if i < len(result) else None

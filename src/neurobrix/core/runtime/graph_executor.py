@@ -979,7 +979,8 @@ class GraphExecutor:
             )
         # tensor_dag format uses symbolic shapes
         self._symbolic_shapes_enabled = True
-        from .symbols import SymbolResolver
+        from .symbols import SymbolResolver, refuse_unknown_sources
+        refuse_unknown_sources(self._dag)
         symbolic_context = self._dag.get("symbolic_context", {})
         self._shape_resolver = SymbolResolver(symbolic_context)
 
@@ -2323,10 +2324,7 @@ class GraphExecutor:
         refuse_other_extents(self._dag, tensor_inputs)
         # Bind symbolic shapes from actual inputs
         if self._symbolic_shapes_enabled and self._shape_resolver:
-            self._shape_resolver.bind_from_inputs(
-                tensor_inputs,
-                self._dag.get("tensors", {})
-            )
+            self._shape_resolver.bind_from_inputs(tensor_inputs)
             bound = self._shape_resolver.get_bound_symbols()
 
             if bound:
@@ -2757,6 +2755,9 @@ class GraphExecutor:
             current_outputs = list(result)
         else:
             current_outputs = [result]
+
+        # a length this op makes is known now (`core/runtime/symbols`), for every op after it
+        self._shape_resolver.bind_from_output(op_uid, current_outputs)
 
         if len(current_outputs) < len(output_tensor_ids):
             op_type = op_data.get("op_type", "unknown")

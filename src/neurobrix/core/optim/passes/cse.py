@@ -88,6 +88,8 @@ from __future__ import annotations
 import copy
 import json
 
+from neurobrix.core.runtime.symbols import output_symbols
+
 PLAN_KEY = "_optim_cse"
 PASS_NAME = "cse"
 
@@ -260,6 +262,9 @@ def plan_cse(dag: dict) -> dict | None:
     opaque: set[str] = {t for op in ops.values() if not str(op.get("op_type", "")).startswith("aten::")
                         for t in (op.get("input_tensor_ids") or []) + (op.get("output_tensor_ids") or [])}
 
+    # an op whose output gives a length is the only one that binds it: it always runs
+    makers = {src.op_uid for src in output_symbols(dag).values()}
+
     available: dict[str, str] = {}     # equivalence key -> keeping uid
     alias: dict[str, str] = {}         # a dropped op's output -> its kept twin
     # the names an op is KEYED by: the aliases, plus constants of the same bytes and views of one value (never dropped)
@@ -280,7 +285,7 @@ def plan_cse(dag: dict) -> dict | None:
             n_barriers += 1
             continue
 
-        if op_type in _NONDETERMINISTIC or not op_type.startswith("aten::"):
+        if op_type in _NONDETERMINISTIC or not op_type.startswith("aten::") or uid in makers:
             continue
         outs = list(op.get("output_tensor_ids") or [])
         key = _key(op, op_type, outs, same, tensors, graph_outputs, opaque)
