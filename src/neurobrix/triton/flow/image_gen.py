@@ -76,7 +76,6 @@ class ImageGenLeg(FlowLeg):
         facts = image_gen_facts(self.ctx, self.resolved)
         t0 = time.perf_counter()
         gen_hidden: Tensor = state["gen_hidden"]          # [1, s², H]
-        dtype = state["dtype"]
         self._dev = int(gen_hidden.device.index)
         steps = facts["steps"]
         _log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={steps} "
@@ -122,11 +121,10 @@ class ImageGenLeg(FlowLeg):
                 if (i + 1) % 5 == 0:
                     _log.debug(f"   [image_gen] step {i + 1}/{steps}")
                 continue
-            lat_h = latents.to(dtype)
-            lat_in = nbxtensor.cat([lat_h, lat_h], dim=0)
+            lat_in = nbxtensor.cat([latents, latents], dim=0)
             t_in = Tensor.from_numpy(
                 np.full((2,), model_timestep(t_f, facts["convention"]), dtype=np.float32),
-                device=self._dev).to(dtype)
+                device=self._dev)
             noise_pred = self._run(
                 facts["denoiser"], hidden_states=lat_in,
                 timestep=t_in, encoder_hidden_states=cond,
@@ -149,7 +147,7 @@ class ImageGenLeg(FlowLeg):
 
         # ── 3. VAE decode ─────────────────────────────────────────────
         z = decoded_latents(latents.to("float32"), facts)
-        image = self._run(facts["vae"], sample=z.to(dtype))
+        image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image
         dt = time.perf_counter() - t0
         _log.debug(f"   [image_gen] image {list(image.shape)} in {dt:.1f}s")

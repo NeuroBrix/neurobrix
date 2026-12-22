@@ -2,7 +2,7 @@
 
 One responsibility: from a graph's tensors, ops and execution order, return every chain
 `norm_out * (scale + 1) + shift` (the modulation of a diffusion transformer block) as
-`AdaLnChain` records. It rewrites nothing and imports nothing but the standard library: the
+`AdaLnChain` records. It rewrites nothing and imports the standard library and the argument reader alone: the
 Triton and the PyTorch fusion stores each lower a chain to their own fused op.
 
 Contract. Inputs: `tensors` (id -> metadata with `shape`, `dtype`), `ops_metadata` (uid -> op),
@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 
 @dataclass(frozen=True)
@@ -37,9 +39,9 @@ def _scalar_one_add(op: Dict[str, Any]) -> Optional[str]:
     if op.get("op_type") != "aten::add":
         return None
     ins, outs = op.get("input_tensor_ids") or [], op.get("output_tensor_ids") or []
-    args = (op.get("attributes") or {}).get("args") or []
-    kwargs = (op.get("attributes") or {}).get("kwargs") or {}
-    if len(ins) != 1 or len(outs) != 1 or len(args) != 2 or kwargs:
+    attrs = op.get("attributes") or {}
+    args = attrs.get("args") or []
+    if len(ins) != 1 or len(outs) != 1 or len(args) < 2 or graph_argument(attrs, "alpha", 2, 1) != 1:
         return None
     one = args[1]
     if not (isinstance(one, dict) and one.get("type") == "scalar" and not isinstance(one.get("value"), bool)
@@ -106,8 +108,8 @@ def find_adaln_chains(tensors: Dict[str, Any], ops_metadata: Dict[str, Any], exe
         if {prod_tid} & protected or len(consumers.get(prod_tid, [])) != 1 or add2.get("op_type") != "aten::add" or add2_uid in blocked:
             continue
         ains = add2.get("input_tensor_ids") or []
-        akw = (add2.get("attributes") or {}).get("kwargs") or {}
-        if len(ains) != 2 or len(add2.get("output_tensor_ids") or []) != 1 or ains.count(prod_tid) != 1 or akw:
+        if len(ains) != 2 or len(add2.get("output_tensor_ids") or []) != 1 or ains.count(prod_tid) != 1 \
+                or graph_argument(add2.get("attributes") or {}, "alpha", 2, 1) != 1:
             continue
         shift_tid = ains[0] if ains[1] == prod_tid else ains[1]
         if not (pos[add1_uid] < pos[mul_uid] < pos[add2_uid]) or {add1_uid, mul_uid, add2_uid} & taken:

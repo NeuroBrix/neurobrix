@@ -90,36 +90,27 @@ class FlowContext:
     chunked_prefill_tokens: int = 0
     speculative: str = "none"
 
-    def compute_dtype(self) -> 'Any':
-        """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a torch.dtype - the
-        compiled side's reading of `resolve_compute_dtype` (the one resolution, below)."""
-        return branch_door.module("core", "dtype.config", mode="compiled").get_torch_dtype(resolve_compute_dtype(self))
+    def compute_dtype(self, component: str) -> 'Any':
+        """The dtype `component` computes in under this request's plan, as this branch's own dtype: a torch.dtype, or
+        the library's DType. A tensor a flow makes is made at the dtype of the component that reads it: two components
+        of one model compute in different dtypes whenever their creator runs them so, and a tensor rounded to the
+        narrower one before the wider reads it has lost what the wider was asked for."""
+        name = planned_dtype(self.plan, component)
+        if self.mode in branch_door.TRITON_MODES:
+            return branch_door.module("dtype", mode=self.mode).DType[name]
+        return branch_door.module("core", "dtype.config", mode=self.mode).get_torch_dtype(name)
 
 
-def resolve_compute_dtype(ctx) -> str:
-    """Prism-RESOLVED compute dtype for flow-level tensor synthesis, as a STRING ("float16" / "bfloat16" /
-    "float32") - both branches read it: the Triton flows as is (no torch.dtype crosses into triton/, R33), the
-    compiled ones through `FlowContext.compute_dtype`. The Prism plan is the authority for the dtype that actually
-    executes; the manifest carries the pre-Prism vendor declaration and is only a last-resort fallback when no plan
-    is attached (degraded/isolation contexts) - flow handlers that read `manifest["dtype"]` directly could diverge
-    from the allocation the DtypeEngine runs under (a bf16 manifest resolved to fp32 on non-bf16 hardware).
-
-    Resolution order:
-      1. the first allocation carrying a dtype - the model-wide answer (single-dtype plans agree);
-      2. `plan.target_dtype` - the plan-wide resolved dtype;
-      3. `manifest["dtype"]` - no plan attached.
-    """
-    plan = getattr(ctx, "plan", None)
-    if plan is not None:
-        comps = getattr(plan, "components", None)
-        if comps:
-            alloc = next((a for a in comps.values() if getattr(a, "dtype", None)), None)
-            if alloc is not None:
-                return alloc.dtype
-        target = getattr(plan, "target_dtype", None)
-        if target:
-            return target
-    return ctx.pkg.manifest.get("dtype", "float16")
+def planned_dtype(plan, component: str) -> str:
+    """The dtype name the plan gives `component` - the only place a flow's dtype comes from. The container's build
+    dtype is not an answer (a bfloat16 container computes in float16 on a card with no bfloat16), nor is another
+    component's: a component the plan does not place is refused by name."""
+    allocation = (getattr(plan, "components", None) or {}).get(component)
+    dtype = getattr(allocation, "dtype", None)
+    if not dtype:
+        raise RuntimeError(f"ZERO FALLBACK: the plan states no compute dtype for component {component!r}; "
+                           "a flow cannot make its tensors.")
+    return str(dtype)
 
 
 class FlowHandler(ABC):
@@ -188,12 +179,19 @@ class FlowLeg:
         self.ctx = engine.ctx
         self.resolved = engine.ctx.variable_resolver.resolved
 
+    def _at_component_dtype(self, comp: str, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """`inputs` with every floating tensor at the dtype `comp` computes in (the one place a leg casts what it
+        feeds); ids, masks and plain values as they are."""
+        served = self.ctx.compute_dtype(comp)
+        return {name: val.to(served) if hasattr(val, "is_floating_point") and val.is_floating_point() else val
+                for name, val in inputs.items()}
+
     def _run(self, comp: str, **inputs):
         """Run one component on `inputs` (dual-written to `<comp>.<name>` and `global.<name>`), its primary output
         moved to the leg's device: multi-GPU placements put components on different devices and a leg concatenates
         across calls."""
         self.engine._ensure_weights_loaded(comp)
-        for name, val in inputs.items():
+        for name, val in self._at_component_dtype(comp, inputs).items():
             self.resolved[f"{comp}.{name}"] = val
             self.resolved[f"global.{name}"] = val
         self.engine._execute_component(comp, "forward", None)

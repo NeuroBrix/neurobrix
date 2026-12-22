@@ -34,7 +34,6 @@ We invite hardware manufacturers to join our **Hardware Integration Program** to
 ```yaml
 id: your-gpu-24g
 vendor: your-vendor
-preferred_dtype: bfloat16
 summary:
   total_gpus: 1
   total_vram_gb: 24

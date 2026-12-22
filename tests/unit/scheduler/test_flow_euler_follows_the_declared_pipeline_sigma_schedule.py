@@ -74,13 +74,3 @@ def test_a_step_count_the_vendor_schedule_cannot_divide_is_refused():
     s = _torch(LQ)
     with pytest.raises(SchedulerConfigError, match="linear_steps"):
         s.set_timesteps(1)                                 # the vendor divides by zero here
-
-
-def test_the_container_flag_reaches_the_scheduler_config():
-    from neurobrix.nbx import component_flags
-    from neurobrix.core.runtime.registry_flags import get_component_flag
-    component_flags.register("a-model", {"scheduler": {"shift": 1.0, "sigma_schedule": LQ}})
-    try:
-        assert get_component_flag("a-model", "scheduler", "sigma_schedule") == LQ
-    finally:
-        component_flags.clear()

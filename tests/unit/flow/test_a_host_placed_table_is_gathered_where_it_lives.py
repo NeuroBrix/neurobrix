@@ -155,7 +155,7 @@ def _decode(monkeypatch, table, context_device, script):
         modules={"tokenizer": runner(eos_token_id=0)},
         primary_device=context_device,
         persistent_mode=True, plan=None,
-        compute_dtype=lambda: torch.float32)
+        compute_dtype={"language_model": torch.float32}.__getitem__)
     monkeypatch.delenv("NBX_DECODE_BOUND", raising=False)
     monkeypatch.delenv("NBX_DECODE_PROGRESS", raising=False)
     monkeypatch.setattr(audio_utils, "preprocess_audio_input", lambda *a, **k: None)

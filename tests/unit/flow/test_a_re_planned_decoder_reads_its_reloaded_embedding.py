@@ -57,12 +57,13 @@ class Run:
         self.ctx.variable_resolver.resolved[f"{self.name}.output_0"] = self.output
 
 
-def _ctx(stages, defaults):
-    """A flow ctx with the stages and defaults given, persistent so the flow keeps its components."""
+def _ctx(stages, defaults, dtype=None):
+    """A flow ctx with the stages and defaults given, its decoder `lm` planned in `dtype`, persistent so the flow keeps its components."""
     return SimpleNamespace(
         pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": stages}}}, defaults=defaults),
         plan=SimpleNamespace(strategy="first"), executors={}, modules={"tokenizer": runner(eos_token_id=0)}, persistent_mode=True,
-        primary_device="cpu", variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}))
+        primary_device="cpu", variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
+        compute_dtype={"lm": dtype}.__getitem__)
 
 
 def _sampling(monkeypatch, samplers, tokens):
@@ -99,7 +100,6 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     old, new = SimpleNamespace(name="old", ndim=2), SimpleNamespace(name="new", ndim=2)
     run = Run(ctx, "lm", "model.embed_tokens.weight", old, new, T())
     engine = flow.TritonAudioLLMEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
-    engine._compute_dtype = lambda: None
     engine._get_component_output = lambda name: ctx.variable_resolver.resolved.get(f"{name}.output_0")
     engine._compute_logits = lambda out, w, src: (run.read.append(w.name), "logits")[1]
     engine._embed_ids = lambda ids, w, dtype: (run.read.append(w.name), T())[1]
@@ -116,12 +116,11 @@ def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch
     import neurobrix.pytorch.core.flow.decode_topk as topk
     monkeypatch.setattr(utils, "preprocess_audio_input", lambda *a: None)
     monkeypatch.setattr(utils, "postprocess_text_output", lambda *a: None)
-    monkeypatch.setattr(utils, "get_compute_dtype", lambda ctx: torch.float32)
     monkeypatch.setattr(cache, "open_decoder_cache", lambda *a: None)
     monkeypatch.setattr(topk, "log_topk", lambda *a: None)
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
     _sampling(monkeypatch, samplers, [1, 0])
-    ctx = _ctx(AUDIO_STAGES, AUDIO_DEFAULTS)
+    ctx = _ctx(AUDIO_STAGES, AUDIO_DEFAULTS, torch.float32)
     ctx.variable_resolver.resolved["proj.output_0"] = torch.zeros(1, 2, 4)
     old, new = torch.zeros(8, 4), torch.ones(8, 4)
     names = {id(old): "old", id(new): "new"}

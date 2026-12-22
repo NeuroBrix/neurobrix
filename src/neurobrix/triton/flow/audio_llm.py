@@ -32,23 +32,10 @@ import logging
 _log = logging.getLogger(__name__)
 
 
-_DTYPE_STR_TO_NBX = {
-    "float16": DType.float16, "fp16": DType.float16,
-    "bfloat16": DType.bfloat16, "bf16": DType.bfloat16,
-    "float32": DType.float32, "fp32": DType.float32,
-}
-
-
 class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     """Audio-conditioned LLM (R33): encode audio → project → LLM
     autoregressive decode with audio embeddings. Mirror of
     core/flow/audio_llm.py AudioLLMEngine."""
-
-    def _compute_dtype(self) -> DType:
-        """Prism-plan resolved dtype (triton-side resolver), string → DType."""
-        from neurobrix.triton.dtype import resolve_compute_dtype
-        s = resolve_compute_dtype(self.ctx)
-        return _DTYPE_STR_TO_NBX.get(s, DType.float16)
 
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -119,7 +106,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         lm_name = ar_stage["component"]
         logits_source = ar_stage.get("logits_source", "lm_head")
-        dtype = self._compute_dtype()
+        dtype = self.ctx.compute_dtype(lm_name)
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >

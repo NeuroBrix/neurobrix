@@ -45,12 +45,12 @@ FLOOR_MB = TOP_K * EXPERT // MB                       # 72: one layer's top_k ex
 
 
 class _Container:
-    """The dtype door's declared components; no cache path (fgp finds no block structure)."""
+    """The declared component; no cache path (fgp finds no block structure)."""
     from pathlib import Path as _P
     cache_path = _P("/nonexistent-prism-fixture")
 
     def get_neural_components(self):
-        return [SimpleNamespace(name="model", get_dominant_dtype=lambda: "bfloat16")]
+        return [SimpleNamespace(name="model")]
 
 
 def _expert_names(layer):
@@ -77,7 +77,7 @@ def _indexed(tmp_path, dtype="bfloat16"):
     # It declares its component, as every container does (`get_neural_components`): the plan reads
     # the graph's constants from it (`_graph_constants_mb`); this one carries no graph, so none.
     return SimpleNamespace(cache_path=tmp_path, get_neural_components=lambda: [
-        SimpleNamespace(name="model", graph=None, get_dominant_dtype=lambda: "bfloat16")])
+        SimpleNamespace(name="model", graph=None)])
 
 
 def _model_mem():
@@ -91,6 +91,7 @@ def _solver(stacked=False):
     s.oom_reserve_mb = PRISM_DEFAULTS["oom_reserve_mb"]
     s._mode = "compiled"
     s._expert_topology = _topology(stacked)
+    s._component_dtypes = {"model": "bfloat16"}      # what the solve resolves before it places
     return s
 
 
@@ -151,9 +152,8 @@ def test_the_rest_of_the_room_is_granted_as_the_expert_cache(tmp_path):
     s = _solver()
     profile, dev = _device("mps:0", unified=True)
     s._lm_component_name = "model"
-    s._target_dtype_str = "bfloat16"
     kv_mb = 600
-    s._estimate_kv_cache_bytes = lambda c, d: kv_mb * MB      # priced inside the activations
+    s._estimate_kv_cache_bytes = lambda c: kv_mb * MB      # priced inside the activations
     s._get_component_dtype = lambda c, n: "bfloat16"
     s._loads_on_demand = lambda strat: False                  # the SUM: no phases
     s._place_component(_Container(), "model", _model_mem(), [dev], {}, profile)
@@ -167,7 +167,12 @@ def test_the_rest_of_the_room_is_granted_as_the_expert_cache(tmp_path):
     a = plan.components["model"]
     room = s._usable_mb(dev) - ACT_MB                         # the KV as planned = as priced; no window
     assert a.resident_weight_mb == DENSE_MB
-    assert a.expert_cache_mb == pytest.approx(room - DENSE_MB)
+    # the share the Metal policy leaves the store (config/vendors/policies.yml): the KV's growth and the attention's
+    # command buffers live in the same memory
+    from neurobrix.triton.prism import hardware_facts
+    share = hardware_facts.policies()["memory.unified_expert_store_room_fraction"]["per_backend"]["metal"]
+    assert 0 < share < 1
+    assert a.expert_cache_mb == pytest.approx((room - DENSE_MB) * share)
     assert FLOOR_MB <= a.expert_cache_mb < EXPERTS * EXPERT / MB * LAYERS
     assert a.memory_mb == ACT_MB + DENSE_MB + a.expert_cache_mb
     assert plan.total_memory_mb == a.memory_mb
@@ -180,8 +185,7 @@ def test_a_room_below_the_floor_after_the_kv_cache_is_refused_by_name(tmp_path):
     s = _solver()
     profile, dev = _device("mps:0", unified=True)
     s._lm_component_name = "model"
-    s._target_dtype_str = "bfloat16"
-    s._estimate_kv_cache_bytes = lambda c, d: 0
+    s._estimate_kv_cache_bytes = lambda c: 0
     s._get_component_dtype = lambda c, n: "bfloat16"
     s._loads_on_demand = lambda strat: False
     s._place_component(_Container(), "model", _model_mem(), [dev], {}, profile)

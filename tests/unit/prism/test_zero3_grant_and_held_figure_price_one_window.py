@@ -37,7 +37,6 @@ def _solver(branch, parsed, run_dtype="float16", usable_mb=1000.0):
     s = mod.PrismSolver()
     s._mode = "triton" if branch == "triton" else "compiled"
     s._lm_component_name = None
-    s._target_dtype_str = run_dtype
     s._component_dtypes = {"enc": run_dtype}
     s._parse_blocks = lambda c, n: parsed
     s._usable_mb = lambda dev: usable_mb

@@ -199,6 +199,7 @@ def test_pytorch_fixed_square_vision_and_vlm_direct_logits():
         executors={"aligner": SimpleNamespace(_dag={"tensors": {"input::x_or_tuple": {}}})},
         persistent_mode=False,
         primary_device=torch.device("cpu"),
+        compute_dtype={"vision_model": torch.float32, "aligner": torch.float16}.__getitem__,
     )
     ops = (
         lambda name: None,
@@ -212,7 +213,8 @@ def test_pytorch_fixed_square_vision_and_vlm_direct_logits():
     )
     assert ran == ["vision_model", "aligner"]
     assert unloaded == ["vision_model", "aligner"]
-    assert "vision_model.images" in resolved and "aligner.x_or_tuple" in resolved
+    # each component is fed at its own dtype, not at the decoder's
+    assert resolved["vision_model.images"].dtype == torch.float32 and resolved["aligner.x_or_tuple"].dtype == torch.float16
     assert modal.shape == (1, 4, 8) and n_modal == 4 and grid == (1, 1, 4)
 
     # Direct-logits [B, S, V] and tied-embedding [B, S, H]

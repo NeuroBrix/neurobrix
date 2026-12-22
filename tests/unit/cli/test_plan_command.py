@@ -75,6 +75,27 @@ def test_plan_local_nbx_both_branches_and_matches_explain_plan(tmp_path, monkeyp
         assert isinstance(rec["components"], list) and len(rec["components"]) == 2
 
 
+@pytest.mark.parametrize("flag", ["--compiled", "--triton"])
+def test_a_plan_read_without_the_weights_says_their_float16_range_is_not_checked(flag, tmp_path, monkeypatch):
+    """The V100 carries a bfloat16 component in float16 where its weights fit; this plan has not seen them."""
+    pytest.importorskip("torch")
+    from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
+    pin_no_calibration(monkeypatch)
+    pin_host(monkeypatch, 257530, 200000, "test")
+    pin_dedicated_card(monkeypatch, 16151, 306, "test")
+    monkeypatch.setattr("neurobrix.cli.commands.run._resolve_plan_hw_profile", lambda *a: profile(V100_16GB))
+    monkeypatch.setattr("neurobrix.cli.engine_choice.triton_backend_refusal", lambda: None)
+    nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
+    _write_synthetic_llm_nbx(nbx_path, weight_bytes=2_000_000_000, match_shard_bytes=False)
+    branch_door._CHOSEN[0] = None
+    rec, _ = _plan_json(["plan", str(nbx_path), flag, "--json"])
+    assert {c["dtype"] for c in rec["components"]} == {"float16"}
+    assert all("NOT checked" in c["dtype_reason"] for c in rec["components"]), rec["components"]
+    out, err, rc = _run_cli(["plan", str(nbx_path), flag])
+    assert rc == 0, err
+    assert out.count("their float16 range is NOT checked") == len(rec["components"]), out
+
+
 def test_plan_never_refuses_huge_model_and_marks_slow_consent(tmp_path, monkeypatch):
     pytest.importorskip("torch")
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
@@ -190,14 +211,14 @@ def test_b6_plan_reuses_run_gates_no_invented_defaults(tmp_path, monkeypatch):
     pi_up = extract_plan_inputs(nbx_mm)
     pi_up["family"] = "upscaler"
     pi_up["manifest"]["family"] = "upscaler"
-    pi_up["runtime_defaults"] = {"dtype": "float32"}
+    pi_up["runtime_defaults"] = {}
     pi_up["topology"]["flow"] = {"type": "forward_pass", "order": ["model"]}
     up_file = tmp_path / "up.json"
     up_file.write_text(json.dumps(pi_up))
     branch_door._CHOSEN[0] = None
     out_up, err_up, rc_up = _run_cli(["plan", "--plan-inputs", str(up_file), "--triton", "--json"])
     # contract 2.8 (amendment 6): the batch is an engine setting, one item when the request states none; a container
-    # without batch_size plans (one item), it is not refused; the dtype stays the container's to state
+    # without batch_size plans (one item), it is not refused; each component states the dtype its creator runs it in
     assert rc_up == 0, err_up
     assert json.loads(out_up)["strategy"], out_up
 

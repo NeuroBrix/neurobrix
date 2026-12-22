@@ -47,8 +47,8 @@ def test_pytorch_run_codec_backbone_step_buckets_pads_caches_pos_and_slices_last
     ctx1 = torch.arange(1 * 10 * 4, dtype=torch.float32).reshape(1, 10, 4)
     ctx2 = torch.arange(1 * 11 * 4, dtype=torch.float32).reshape(1, 11, 4)
 
-    out1 = leg._run_codec_backbone_step("tts.model", ctx1, True, pos_cache, torch.device("cpu"), torch.float32)
-    out2 = leg._run_codec_backbone_step("tts.model", ctx2, True, pos_cache, torch.device("cpu"), torch.float32)
+    out1 = leg._run_codec_backbone_step("tts.model", ctx1, True, pos_cache, torch.device("cpu"))
+    out2 = leg._run_codec_backbone_step("tts.model", ctx2, True, pos_cache, torch.device("cpu"))
 
     assert seen[0][1] == (1, 32, 4)
     assert seen[1][1] == (1, 32, 4)
@@ -69,12 +69,12 @@ def test_pytorch_run_codec_backbone_step_respects_use_buckets_false_and_max_pos(
     ctx = torch.ones((1, 20, 4), dtype=torch.float32)
 
     pos_cache = {}
-    out_nc = leg._run_codec_backbone_step("tts.model", ctx, False, pos_cache, torch.device("cpu"), torch.float32)
+    out_nc = leg._run_codec_backbone_step("tts.model", ctx, False, pos_cache, torch.device("cpu"))
     assert seen[-1] == (1, 20, 4)
     assert pos_cache == {}
     assert tuple(out_nc.shape) == (1, 1, 4)
 
-    out_cap = leg._run_codec_backbone_step("tts.model", ctx, True, pos_cache, torch.device("cpu"), torch.float32, max_pos=24)
+    out_cap = leg._run_codec_backbone_step("tts.model", ctx, True, pos_cache, torch.device("cpu"), max_pos=24)
     assert seen[-1] == (1, 20, 4)
     assert tuple(out_cap.shape) == (1, 1, 4)
 
@@ -83,7 +83,8 @@ def test_pytorch_generate_codec_codes_dispatches_causal_vs_non_causal_from_dag()
     for dag, expected_len in ((_causal_sdpa_dag(), 32), (_non_causal_dag(), 10)):
         seen_shapes = []
         leg = object.__new__(SpeechCFMLeg)
-        leg.ctx = SimpleNamespace(executors={"tts.model": SimpleNamespace(_dag=dag)})
+        leg.ctx = SimpleNamespace(executors={"tts.model": SimpleNamespace(_dag=dag)},
+                                  compute_dtype={"tts.model": torch.float32}.__getitem__)
 
         def _fake_run(comp, **kw):
             if comp == "tts.model":
@@ -108,7 +109,6 @@ def test_pytorch_generate_codec_codes_dispatches_causal_vs_non_causal_from_dag()
             prefix=prefix,
             seed=42,
             device=torch.device("cpu"),
-            dtype=torch.float32,
         )
         assert codes == [3]
         assert seen_shapes[0] == (1, expected_len, 4)

@@ -34,8 +34,7 @@ def _solver(usable_mb=13_000.0, kv_estimate_mb=600.0, block_mb=400.0, unified=Fa
     s = PrismSolver()
     s._mode = "compiled"
     s._lm_component_name = "lm"
-    s._target_dtype_str = "float16"
-    s._estimate_kv_cache_bytes = lambda c, d: int(kv_estimate_mb * MB)
+    s._estimate_kv_cache_bytes = lambda c: int(kv_estimate_mb * MB)
     s._parse_blocks = lambda c, n: {"block_sizes": {0: block_mb, 1: block_mb, 2: block_mb - 100}}
     s._usable_mb = lambda dev: usable_mb
     s._get_component_dtype = lambda c, n: "float16"

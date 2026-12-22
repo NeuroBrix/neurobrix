@@ -2,7 +2,6 @@
 
 id: test-volta
 vendor: test_vendor
-preferred_dtype: float16
 summary:
   total_gpus: 1
   total_vram_gb: 16

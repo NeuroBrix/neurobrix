@@ -1221,7 +1221,7 @@ class GraphExecutor:
         from neurobrix.core.runtime.precision_contract import registry_model_name
         return registry_model_name(getattr(self, "_cache_path", None))
 
-    def precision_contract(self, compute_dtype, supports_op_pins: bool = True, at_compile: bool = False, measure: bool = False) -> tuple:
+    def precision_contract(self, compute_dtype, at_compile: bool = False, measure: bool = False) -> tuple:
         """(activations_fp16_safe, fp32_op_uids, narrow_op_uids): a streamed piece's is its
         component's, resolved through its base on the whole graph at the caller's compute dtype
         (`_contract_from`); anything else resolves its own (`precision_contract.resolve`). The
@@ -1236,17 +1236,17 @@ class GraphExecutor:
         between two compiles, are merged after. `measure`: a component with no usable record is measured by this
         run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
-            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, supports_op_pins, measure=measure)
+            safe, pins, narrow = self._contract_from.precision_contract(compute_dtype, measure=measure)
         else:
             from neurobrix.core.runtime.precision_contract import resolve
             kept = self.__dict__.setdefault("_contract_at_first_compile", {}) if at_compile else None
-            key = (str(compute_dtype), bool(supports_op_pins))
+            key = str(compute_dtype)
             if kept is not None and key in kept:
                 safe, pins, narrow = kept[key]
             else:
                 safe, pins, narrow = resolve(getattr(self, "_cache_path", None), self._component_name,
                                              getattr(self, "_dag", None), compute_dtype=compute_dtype,
-                                             supports_op_pins=supports_op_pins, measure=measure)
+                                             measure=measure)
                 if kept is not None:
                     kept[key] = (safe, pins, narrow)
         plan = self._plan_fp32_pins

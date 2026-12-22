@@ -11,12 +11,12 @@ TWINS = ["neurobrix.pytorch.prism.request_config", "neurobrix.triton.prism.reque
 def _plan(mod, request=None, container=None, single=None):
     import importlib
     m = importlib.import_module(mod)
-    return m.request_batch_and_dtype(request, {"dtype": "float16", **(container or {})}, {}, single, {}, None)
+    return m.request_batch(request, container or {}, single, {}, None)
 
 
 @pytest.mark.parametrize("mod", TWINS)
 def test_a_request_s_explicit_batch_comes_first(mod):
-    assert _plan(mod, SimpleNamespace(batch_size=3, guidance_scale=None, dtype=None), single=1)[0] == 3
+    assert _plan(mod, SimpleNamespace(batch_size=3, guidance_scale=None), single=1)[0] == 3
 
 
 @pytest.mark.parametrize("mod", TWINS)
@@ -46,11 +46,10 @@ def _guided_head(root, mode, formula="uncond_plus_scale_diff"):
 def test_guidance_in_force_doubles_the_engine_s_batch(mod, tmp_path):
     import importlib
     m = importlib.import_module(mod)
-    plan = lambda scale, root: m.request_batch_and_dtype(None, {"dtype": "float16", "guidance_scale": scale}, {},
-                                                          None, IMAGE_AR, root)[:2]
+    plan = lambda scale, root: m.request_batch(None, {"guidance_scale": scale}, None, IMAGE_AR, root)
     assert plan(4.5, _guided_head(tmp_path, "cfg")) == (2, 2)
     assert plan(1.0, tmp_path) == (1, None)                                   # the formula's neutral scale
     assert plan(0.5, _guided_head(tmp_path, "cfg", "pos_plus_scale_diff")) == (2, 2)   # above its neutral 0.0
     assert plan(4.5, _guided_head(tmp_path, "none")) == (1, None)
     # a flow that guides no decode, whatever scale its container states (a speech LM guides by sequential passes)
-    assert _plan(mod, container={"guidance_scale": 4.5})[:2] == (1, None)
+    assert _plan(mod, container={"guidance_scale": 4.5}) == (1, None)

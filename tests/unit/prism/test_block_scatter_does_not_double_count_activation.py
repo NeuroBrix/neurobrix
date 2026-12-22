@@ -38,6 +38,7 @@ def _make_solver(branch: str, blocks_dict: dict):
     solver = mod.PrismSolver()
     solver._parse_blocks = lambda container, comp_name: blocks_dict
     solver._get_component_dtype = lambda container, comp_name: "float16"
+    solver._weight_dtype_mult = {"model": 1.0, "lm_head": 1.0}      # stored in float16, held in float16
     return mod, solver
 
 

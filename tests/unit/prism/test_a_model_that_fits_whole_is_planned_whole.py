@@ -200,12 +200,12 @@ def test_a_weight_transpose_read_in_place_is_no_buffer():
 def test_the_estimate_drops_it_only_for_an_engine_that_reads_in_place():
     """The caller says which engine it prices: the compiled estimate keeps the transposed bytes."""
     profiler = ActivationProfiler(_linear("aten::mm"))
-    kept = profiler.estimate_peak_memory().peak_bytes
-    free = profiler.estimate_peak_memory(in_place_weight_reads=True).peak_bytes
+    kept = profiler.estimate_peak_memory(dtype_bytes=4).peak_bytes
+    free = profiler.estimate_peak_memory(dtype_bytes=4, in_place_weight_reads=True).peak_bytes
     assert kept - free == 400_000, (kept, free)
     copied = ActivationProfiler(_linear("aten::expand"))
-    assert (copied.estimate_peak_memory(in_place_weight_reads=True).peak_bytes
-            == copied.estimate_peak_memory().peak_bytes)
+    assert (copied.estimate_peak_memory(dtype_bytes=4, in_place_weight_reads=True).peak_bytes
+            == copied.estimate_peak_memory(dtype_bytes=4).peak_bytes)
 
 
 def test_the_partitioner_still_prices_a_cut_between_a_transpose_and_its_contraction():
@@ -401,7 +401,6 @@ def test_segments_cut_in_another_phase_still_reserve_the_cache(tmp_path, minimum
     the model is released and the cache's buffers are still allocated: the whole need is reserved."""
     def reserve(mode, streamed):
         s, c = _built(tmp_path, mode)
-        s._target_dtype_str = "bfloat16"
         s._estimate_kv_cache_bytes = lambda *_: KV
         s._kv_min_bytes = lambda *_: minimum * KV
         comps = sorted(COMPS.items(), key=lambda kv: -kv[1].total_bytes)

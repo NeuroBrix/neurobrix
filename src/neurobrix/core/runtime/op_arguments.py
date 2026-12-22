@@ -3,7 +3,8 @@
 A built op records its call three ways: the positional `args`, the `kwargs` dict, and each argument again as a named
 attribute of the op. An argument is read at its schema position first, then in `kwargs`, then as the named attribute;
 absent everywhere, or recorded as None, it takes its schema default. A value the graph wraps
-(`{"type": "scalar", "value": v}`) is read as `v`.
+(`{"type": "scalar", "value": v}`, `{"type": "list", "value": [...]}`,
+`{"type": "dtype", "value": "torch.float32"}`) is read as `v`.
 
 The flags of an op whose kernel takes them as Python values are read here once per op, at compile time, so both
 branches hand their kernel the same values whatever form the graph recorded them in (a keyword-only flag recorded
@@ -13,24 +14,32 @@ Torch-free and library-free: plain graph data.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 # aten::bucketize.Tensor(Tensor self, Tensor boundaries, *, bool out_int32=False, bool right=False):
 # (name, schema position, default) of each flag.
 BUCKETIZE_FLAGS: Tuple[Tuple[str, int, bool], ...] = (("out_int32", 2, False), ("right", 3, False))
 
 
-def graph_argument(attrs: Dict[str, Any], name: str, position: int, default: Any) -> Any:
-    """The argument `name` (schema position `position`) of the op whose graph attributes are `attrs`: its positional
-    arg, else its kwarg, else its named attribute, else `default`; a scalar wrapper unwrapped, None read as absent."""
+def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], default: Any) -> Any:
+    """The argument `name` (schema position `position`, None when it is keyword-only) of the op whose graph attributes
+    are `attrs`: its positional arg, else its kwarg, else its named attribute, else `default`; a scalar,
+    list or dtype wrapper unwrapped, None read as absent."""
     args = attrs.get("args") or []
     kwargs = attrs.get("kwargs") or {}
-    for raw in (args[position] if position < len(args) else None, kwargs.get(name), attrs.get(name)):
-        if isinstance(raw, dict) and raw.get("type") == "scalar":
+    for raw in (args[position] if position is not None and position < len(args) else None, kwargs.get(name), attrs.get(name)):
+        if isinstance(raw, dict) and raw.get("type") in ("scalar", "list", "dtype"):
             raw = raw.get("value")
         if raw is not None:
             return raw
     return default
+
+
+def asks_only_a_dtype(attrs: Dict[str, Any]) -> bool:
+    """An `aten::_to_copy` whose every argument beside `dtype` asks nothing: null, or a flag that is false. A device, a
+    layout or a memory format it names makes it a transfer."""
+    kwargs = attrs.get("kwargs") or {}
+    return all(graph_argument({"kwargs": kwargs}, name, None, False) is False for name in kwargs if name != "dtype")
 
 
 def bucketize_flags(attrs: Dict[str, Any]) -> Tuple[bool, bool]:

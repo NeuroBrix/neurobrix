@@ -216,7 +216,7 @@ def _judge_store(p, s, spec, model):
     lm = s._lm_component_name
     m = p.component_memory[lm]
     c = NBXContainer.load(str(container_root(model)))
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     held = (m.activation_bytes - kv_est + m.overhead_bytes
             + (a.resident_weight_mb + a.expert_cache_mb) * MB
             + sum(q.total_bytes for n, q in p.component_memory.items() if n != lm)

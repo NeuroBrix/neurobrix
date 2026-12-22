@@ -153,8 +153,6 @@ def decoded_constants_mb(
 def discrete_entry_host_mb(
     allocations, comp_mem, devices, profile, container, strategy: str, name: str, alloc, *,
     ops: Mapping[str, Callable], topologies: Mapping, mode: str,
-    component_dtypes: Optional[Mapping[str, str]] = None,
-    target_dtype: Optional[str] = None,
 ) -> float:
     """MB of host RAM held by component `name` for entry checks or settled plan ledger."""
     mem = comp_mem[name]
@@ -190,8 +188,7 @@ def discrete_entry_host_mb(
     dtype_str = ops["comp_dtype"](container, name)
     mult = dev.get_cost_multiplier(dtype_str)
     store = ops["store_budget"](name, mem.weight_mb * mult, ops["usable_mb"](dev) - held_mb, mult)
-    compute_dtype = (component_dtypes or {}).get(name) or target_dtype or dtype_str
-    can_read = ops["can_read_files"](topologies.get(name), container, compute_dtype, ops["engine_of"](mode))
+    can_read = ops["can_read_files"](topologies.get(name), container, dtype_str, ops["engine_of"](mode))
     if store is not None and can_read:
         return floor[0]
     return ops["host_held"](floor, mem.weight_mb, None)
@@ -200,8 +197,6 @@ def discrete_entry_host_mb(
 def solver_host_ram_ledger(
     allocations, comp_mem, devices, profile, container, *,
     strategy: str, ops: Mapping[str, Callable], topologies: Mapping, mode: str,
-    component_dtypes: Optional[Mapping[str, str]] = None,
-    target_dtype: Optional[str] = None,
     exclude: Optional[str] = None, holding: Optional[str] = None,
     single_component_only: bool = False,
     layer_stream_host_held: Optional[Mapping[str, Any]] = None,
@@ -218,7 +213,6 @@ def solver_host_ram_ledger(
         name: _subtract_saved_mb(discrete_entry_host_mb(
             allocations, comp_mem, devices, profile, container, strategy, name, alloc,
             ops=ops, topologies=topologies, mode=mode,
-            component_dtypes=component_dtypes, target_dtype=target_dtype,
         ), _disk_stream_saved_mb(container, name, disk_stream_tensors) if strategy == "layer_streaming" else 0.0, name)
         for name, alloc in allocations.items()
         if name in comp_mem
@@ -657,20 +651,18 @@ def zero3_room_with_peers(
 
 
 def discrete_store_can_read_files(
-    container, topologies: Mapping, component_dtypes: Optional[Mapping[str, str]], target_dtype: Optional[str],
+    container, topologies: Mapping,
     mode: str, comp_name: str, comp_alloc, can_read_fn: Callable, engine_of_fn: Callable,
 ) -> bool:
     """True when `comp_name` can read file-backed experts without conversion."""
     topo = (topologies or {}).get(comp_name)
-    comp_dtype = (component_dtypes or {}).get(comp_name) or target_dtype or comp_alloc.dtype
-    return bool(can_read_fn(topo, container, comp_dtype, engine_of_fn(mode)))
+    return bool(can_read_fn(topo, container, comp_alloc.dtype, engine_of_fn(mode)))
 
 
 def place_discrete_stores(
     discrete_stores, profile, place_fn: Callable,
     container=None, topologies: Optional[Mapping] = None,
-    component_dtypes: Optional[Mapping[str, str]] = None,
-    target_dtype: Optional[str] = None, mode: str = "compiled",
+    mode: str = "compiled",
     can_read_fn: Optional[Callable] = None, engine_of_fn: Optional[Callable] = None,
 ) -> None:
     """Reserve dense host weights only for file-compatible stores before assigning host pinning;
@@ -679,7 +671,7 @@ def place_discrete_stores(
     if cpu and cpu.ram_mb > 0:
         for name, alloc, _mult in discrete_stores:
             if can_read_fn is None or discrete_store_can_read_files(
-                container, topologies or {}, component_dtypes, target_dtype, mode, name, alloc,
+                container, topologies or {}, mode, name, alloc,
                 can_read_fn, engine_of_fn,
             ):
                 alloc.expert_host_pinned_mb = 0.0

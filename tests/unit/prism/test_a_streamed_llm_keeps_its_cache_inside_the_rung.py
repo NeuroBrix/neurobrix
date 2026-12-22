@@ -12,7 +12,7 @@ Three defects, one plan. On main (fa6e13d2), the Mac's profile, host idle at 18 
   against a 16 384 MB rung, 15 073.3 usable, 17 276.7 capacity - past the device itself;
 * the segment reserve was the RUN-mode KV estimate while a serve plan demands two turns
   (`_kv_min_tokens`), so closing the first defect alone REFUSED Qwen3 in serve mode;
-* the reserve's dtype was `getattr(self, "_target_dtype_str", "float16")` - invented when
+* the reserve's dtype was read as `getattr(self, ..., "float16")` - invented when
   absent - and after the fp32 fallback `solve` updated a local, not the attribute, so the
   re-evaluated strategies reserved an fp32 cache at 2 bytes.
 
@@ -72,7 +72,7 @@ def _judge_expert_store(p, s, seen, c, model, dev):
     lm = s._lm_component_name
     a = p.components[lm]
     m = seen[lm]
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     store = (m.activation_bytes - kv_est + m.overhead_bytes
              + (a.resident_weight_mb + a.expert_cache_mb) * MB)
     beside = sum(q.total_bytes for n, q in seen.items() if n != lm)
@@ -156,7 +156,7 @@ def test_a_served_llm_on_a_shared_card_sizes_its_cache_on_the_rung_not_the_capac
     # plan does not fit what is free now. The bound below is the same: cache + activations inside the rung.
     # (the door itself - the plan's bytes on the card against what is free now - is pinned in
     # test_a_unified_plan_fits_its_host_side_in_the_free_memory.py and test_a_whole_plan_is_budgeted_against_the_pools_fact.py)
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     floor = sum(m.activation_bytes - (kv_est if n == s._lm_component_name else 0)
                 for n, m in p.component_memory.items())
     held = (floor + p.kv_cache_plan.memory_bytes) / MB
@@ -168,51 +168,9 @@ def test_the_reserve_refuses_to_invent_a_dtype(monkeypatch):
     """With no dtype decided, the reserve is REFUSED - it was sized at an invented float16."""
     _, s, _, c, evals = _solve(monkeypatch, LLMS[0], False)
     sorted_comps, comp_mem, devices, shard_sizes, prof, container = evals[0][1:7]
-    del s._target_dtype_str
+    del s._component_dtypes, s._container_for_cuts
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         s._try_layer_streaming(sorted_comps, comp_mem, devices, shard_sizes, prof, container)
-
-
-def test_after_the_fp32_fallback_the_reserve_and_the_plan_read_fp32(monkeypatch):
-    """Force the fallback path: the first evaluation yields nothing, the fallback applies. Every
-    KV figure taken after it must be taken at float32.
-
-    "After" is read from the fallback itself, not from an evaluation count: the rungs between the
-    first evaluation and the fallback (the token-axis slices, `_split_token_axis`) re-evaluate at
-    the dtype that just failed, as they must."""
-    no_door(monkeypatch)
-    pin_host(monkeypatch, 24576, 18186, "the Mac, idle")
-    # the planning process's own resident memory, pinned: it enters the plan's host side, and after the file's earlier
-    # cells loaded their containers the rack's test process held enough to fire the execution door - a busy re-plan
-    # this stub of the fallback (it sets no dtype) was never meant to reach; red in file order on the rack only
-    import neurobrix.pytorch.prism.host_footprint as _HF
-    monkeypatch.setattr(_HF, "process_footprint_now", lambda: 200 << 20)
-    s = PrismSolver()
-    calls = {"n": 0}
-    real_eval = s._evaluate_all_strategies
-
-    def first_empty(*a, **k):
-        calls["n"] += 1
-        return [] if calls["n"] == 1 else real_eval(*a, **k)
-
-    dtypes = []
-    fell = {"back": False}
-    real_est, real_min, real_plan = s._estimate_kv_cache_bytes, s._kv_min_bytes, s._compute_kv_cache_plan
-    s._evaluate_all_strategies = first_empty
-
-    def fall_back(*a, **k):
-        fell["back"] = True
-        return True
-    s._try_fp32_fallback = fall_back
-    s._estimate_kv_cache_bytes = lambda c, d: (dtypes.append(("estimate", fell["back"], d)), real_est(c, d))[1]
-    s._kv_min_bytes = lambda c, d: (dtypes.append(("minimum", fell["back"], d)), real_min(c, d))[1]
-    s._compute_kv_cache_plan = lambda c, d, r, **k: (dtypes.append(("plan", fell["back"], d)), real_plan(c, d, r, **k))[1]
-    s.solve_smart(NBXContainer.load(str(container_root(LLMS[0]))), profile(APPLE_M4_PRO),
-                  InputConfig(batch_size=1), mode="triton")
-    assert fell["back"], "the fallback was never reached"
-    after = [(what, d) for what, back, d in dtypes if back]
-    assert any(w == "minimum" for w, _ in after) and any(w == "plan" for w, _ in after), dtypes
-    assert all(d == "float32" for _, d in after), after
 
 
 def test_every_rung_starts_unsliced(monkeypatch):

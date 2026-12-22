@@ -89,10 +89,10 @@ def preprocess_audio_input(
 
     variable = input_config.get("variable", "global.input_features")
     device = torch.device(ctx.primary_device)
-    dtype = get_compute_dtype(ctx)
 
     # Read expected input shape from first stage's graph (DATA-DRIVEN)
     first_comp = stages[0]["component"] if stages else None
+    dtype = ctx.compute_dtype(first_comp)   # the features are the first stage's input
     input_shape = get_component_input_shape(ctx, first_comp)
     front = mel_dsp.audio_front_end(find_model_config_path(ctx))
     preprocessing = front["type"]
@@ -243,11 +243,6 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
         # CLI handles the actual save - see comment in SNAC branch above.
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
-
-
-def get_compute_dtype(ctx: FlowContext) -> torch.dtype:
-    """Get compute dtype from the Prism-resolved plan (FlowContext.compute_dtype)."""
-    return ctx.compute_dtype()
 
 
 def find_model_config_path(ctx: FlowContext) -> Path:

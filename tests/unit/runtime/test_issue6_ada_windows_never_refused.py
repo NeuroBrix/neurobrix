@@ -287,7 +287,6 @@ def _ada_12gb_profile_spec():
     return {
         "id": "scenario-rtx4070-ada-12gb",
         "vendor": "generic",
-        "preferred_dtype": "bfloat16",
         "cpu": {
             "model": "Synthetic x86_64",
             "cores": 8,
@@ -363,6 +362,7 @@ def _build_synthetic_llm_container(root):
         "outputs": ["logits"],
     }
     (comp / "graph.json").write_text(json.dumps(graph))
+    (comp / "profile.json").write_text(json.dumps({"config": {"creator_dtype": "bfloat16"}}))
     manifest = {
         "nbx_container_version": "0.2",
         "model_name": "synth_ada_llm",
@@ -428,6 +428,7 @@ def _build_synthetic_conv3d_video_container(root):
         "outputs": ["t_out"],
     }
     (comp / "graph.json").write_text(json.dumps(graph))
+    (comp / "profile.json").write_text(json.dumps({"config": {"creator_dtype": "bfloat16"}}))
     manifest = {
         "nbx_container_version": "0.2",
         "model_name": "synth_ada_video",

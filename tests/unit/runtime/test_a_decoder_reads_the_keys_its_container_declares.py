@@ -221,6 +221,19 @@ def test_a_mask_is_known_by_the_object_it_is_never_by_a_reused_address():
             w._require_declared(bad, 8, 0, "prefill chunk", None, (), 0)
 
 
+def test_a_mask_proven_for_one_read_pattern_is_read_again_for_another():
+    """Two layers of two patterns handed ONE mask: that it is the first layer's says nothing of the second's."""
+    cfg = KVCacheConfig(num_layers=2, num_kv_heads=KV, k_head_dim=D, v_head_dim=D, max_cache_len=64, dtype="float32",
+                        page_tokens=PT, async_release=False)
+    w = KVCacheAttentionWrapper(cfg, num_heads=H, masks=(CAUSAL, LayerMask(W)))
+    q, k, v = _qkv(12)
+    shared = _additive(_read(12, None))
+    _call(w, q, k, v, shared)
+    with pytest.raises(RuntimeError, match="not the pattern"):
+        w.intercept_attention(q, k, v, attn_mask=shared, is_causal=False, layer_idx=1, k_pre_transposed=False,
+                              v_pre_transposed=False, enable_gqa=True)
+
+
 def test_a_chunk_holds_one_dense_mask_per_read_pattern():
     """What the plan prices (`kv_mask_facts.mask_patterns`): four layers of two patterns hold two masks."""
     from neurobrix.core.runtime.kv_mask_facts import mask_patterns

@@ -5,9 +5,10 @@ of "activations" for a head whose weight is 593 MB - more than one resident expe
    owed" for the dtype engine's fp32 copy - but the flow runs the TEXT generation head with AMP off, where nothing is
    copied: the view is free there as on the Triton engines (`FlowBindings.head_runs_without_amp`);
 2. the daemon planned every served family at `batch_size=2`, `dtype="float16"`, literals from its first commit, so a
-   served LLM's head was scaled x2 for a batch nobody sends. It plans by `run`'s rule (`request_batch_and_dtype`).
+   served LLM's head was scaled x2 for a batch nobody sends. It plans by `run`'s rule (`request_batch`), and no dtype is
+   a request's to state (`core/dtype/creator`).
 What this would do if the code were wrong: card memory reserved for nothing, fewer resident expert blocks, or a served
-upscaler planned for two images of a dtype its container does not declare."""
+upscaler planned for two images."""
 import ast
 from pathlib import Path
 
@@ -43,34 +44,23 @@ def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
     assert "lm_head_executor._dtype_engine.amp_enabled = False" in src[at:nxt]
 
 
-@pytest.mark.parametrize("defaults, manifest, want", [
-    ({}, {"dtype": "bfloat16"}, (1, None, "bfloat16")),                       # a served LLM: one prompt, no guidance
-    ({"guidance_scale": 4.5, "dtype": "float16"}, {}, (1, None, "float16")),   # a flow that guides no decode
-    ({"dtype": "float16"}, {"dtype": "float32"}, (1, None, "float16")),       # the container's dtype before the manifest's
-])
-def test_the_batch_and_the_dtype_of_a_plan_follow_the_container_not_a_literal(defaults, manifest, want):
-    from neurobrix.pytorch.prism.request_config import request_batch_and_dtype
-    assert request_batch_and_dtype(None, defaults, manifest, 1, {}, None) == want
+@pytest.mark.parametrize("defaults", [{}, {"guidance_scale": 4.5}])   # a served LLM; a flow that guides no decode
+def test_the_batch_of_a_plan_follows_the_request_not_a_literal(defaults):
+    from neurobrix.pytorch.prism.request_config import request_batch
+    assert request_batch(None, defaults, 1, {}, None) == (1, None)
 
 
-def test_a_container_that_declares_no_dtype_is_refused_not_given_one():
-    from neurobrix.pytorch.prism.request_config import request_batch_and_dtype
-    from neurobrix.core.runtime_values import MissingRuntimeValue
-    with pytest.raises(MissingRuntimeValue):
-        request_batch_and_dtype(None, {}, {}, 1, {}, None)
-
-
-def test_a_serving_session_gets_the_same_three_as_plan_fields():
+def test_a_serving_session_gets_the_same_two_as_plan_fields():
+    """The batch and the guidance passes, and no dtype: each component computes in its creator's."""
     from neurobrix.pytorch.prism.request_config import served_plan_fields
-    assert served_plan_fields({}, {"dtype": "bfloat16"}, {}, None) == {"batch_size": 1, "guidance_passes": None,
-                                                                       "dtype": "bfloat16"}
+    assert served_plan_fields({}, {}, None) == {"batch_size": 1, "guidance_passes": None}
 
 
 def test_the_compiled_engine_reads_the_text_head_s_transpose_in_place_and_no_other(tmp_path):
     from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
     fb = _bindings(tmp_path, {"type": "autoregressive_text", "lm_component": "language_model",
                               "head_component": "lm_head"})
-    cfg = InputConfig(batch_size=1, dtype="float16", flow=fb)
+    cfg = InputConfig(batch_size=1, flow=fb)
     free = ActivationProfiler.weight_transposes_free
     assert free(cfg, "lm_head") and not free(cfg, "language_model")
     assert not free(InputConfig(batch_size=1), "lm_head")

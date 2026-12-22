@@ -10,8 +10,8 @@ the same pass for `compiled` and none for `sequential` (the op-by-op oracle).
 The graphs are invented (random q / k / v), never a vendor's output.
 
 What these tests do if the code is wrong: a sequence that keeps the chain, or a normalizer that does not mirror it, is
-red on the structural cells; a rewrite that fires on a shared mask, another fill, a shifted diagonal, a trailing
-positional argument, an extra additive term or a ones that is not square is red on the guard cells; a flag read
+red on the structural cells; a rewrite that fires on a shared mask, another fill, a shifted diagonal, an
+attention already causal, an extra additive term or a ones that is not square is red on the guard cells; a flag read
 top-left where the queries follow cached keys is red on the numeric cells.
 """
 from __future__ import annotations
@@ -110,7 +110,7 @@ def test_the_compiled_sequence_drops_the_mask_chain_and_runs_attention_causal():
     sdpa = dag["ops"][SDPA]
     assert sdpa["input_tensor_ids"] == ["input::q", "input::k", "input::v"]
     assert sdpa["attributes"]["kwargs"]["is_causal"] is True
-    assert [a["tensor_id"] for a in sdpa["attributes"]["args"]] == ["input::q", "input::k", "input::v"]
+    assert [a.get("tensor_id") for a in sdpa["attributes"]["args"]] == ["input::q", "input::k", "input::v", None]
     q, k, v = _qkv(0)
     seq.bind_weights({})
     seq.bind_inputs({"input::q": q, "input::k": k, "input::v": v})
@@ -126,13 +126,13 @@ def test_the_compiled_sequence_drops_the_mask_chain_and_runs_attention_causal():
     dict(true_fill=-1e9),                                            # a large negative bias is not -inf
     dict(false_fill=0.5),                                            # an additive bias on the kept keys
     dict(tril_args=[{"type": "scalar", "value": 1}]),                # tril shifted off the main diagonal
-    dict(sdpa_extra_args=[{"type": "scalar", "value": 0.0}]),        # a positional argument after the mask
+    dict(sdpa_extra_args=[{"type": "scalar", "value": 0.0}, {"type": "scalar", "value": True}]),   # already causal
     dict(extra_term=True),                                           # an additive term on the mask after the where
     dict(ones_size=(S, S + 1)),                                      # the ones is not square
     dict(ones_size=({"type": "symbol", "id": "s0"}, {"type": "symbol", "id": "s1"})),   # two symbols
     dict(ones_size=({"type": "symbol", "id": "s0"}, {"type": "symbol", "id": "s0", "offset": 1})),
     dict(ones_size=({"type": "symbol", "id": "s0"}, S)),             # a symbol and an integer
-], ids=["second_consumer", "fill_not_neg_inf", "fill_not_zero", "tril_diagonal_1", "positional_after_mask",
+], ids=["second_consumer", "fill_not_neg_inf", "fill_not_zero", "tril_diagonal_1", "already_causal",
         "extra_term", "ones_not_square", "ones_two_symbols", "ones_symbol_offset", "ones_symbol_and_int"])
 def test_a_chain_that_is_not_exactly_the_causal_mask_is_left_as_built(variant):
     from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops

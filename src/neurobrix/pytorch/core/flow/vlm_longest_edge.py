@@ -45,7 +45,7 @@ def run_longest_edge_vision(
     resolved = ctx.variable_resolver.resolved
     start = time.perf_counter()
     ensure_loaded(vision_name)
-    pv_dev = pixel_values.to(device=device, dtype=dtype)
+    pv_dev = pixel_values.to(device=device, dtype=ctx.compute_dtype(vision_name))
     sz_dev = image_sizes.to(device=device, dtype=torch.long)
     resolved[f"{vision_name}.pixel_values"] = resolved["global.pixel_values"] = pv_dev
     if "input::image_sizes" in vis_tensors:
@@ -59,7 +59,7 @@ def run_longest_edge_vision(
         unload_comp(vision_name)
         release_flow_memory(ctx.primary_device)
     proj_name = vlm.get("vision_projection_component")
-    modal = _run_projector(ctx, ops, proj_name, vis_out, sz_dev, device, dtype) if proj_name else vis_out
+    modal = _run_projector(ctx, ops, proj_name, vis_out, sz_dev, device) if proj_name else vis_out
     if modal.dim() == 2:
         modal = modal.unsqueeze(0)
     modal = modal.to(dtype=dtype)
@@ -86,13 +86,13 @@ def with_row_tokens(modal, rows: int, row_embeds):
     return torch.cat(pieces, dim=1)
 
 
-def _run_projector(ctx, ops, proj_name: str, vis_out: torch.Tensor, sz_dev: torch.Tensor, device, dtype) -> torch.Tensor:
+def _run_projector(ctx, ops, proj_name: str, vis_out: torch.Tensor, sz_dev: torch.Tensor, device) -> torch.Tensor:
     ensure_loaded, exec_comp, get_out, unload_comp = ops
     resolved = ctx.variable_resolver.resolved
     ensure_loaded(proj_name)
     proj_tensors = (getattr(ctx.executors.get(proj_name), "_dag", None) or {}).get("tensors", {})
     feat_shape = (proj_tensors.get("input::image_features") or {}).get("shape") or []
-    proj_in = vis_out.to(device=device, dtype=dtype)
+    proj_in = vis_out.to(device=device, dtype=ctx.compute_dtype(proj_name))
     if proj_in.dim() == 3 and len(feat_shape) == 2:
         proj_in = proj_in.reshape(proj_in.shape[1], proj_in.shape[2])
     resolved[f"{proj_name}.image_features"] = resolved["global.image_features"] = proj_in

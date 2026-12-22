@@ -50,6 +50,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from neurobrix.core.flow.shared_steps import require_contract
+from neurobrix.core.runtime.op_arguments import graph_argument
 import logging
 log = logging.getLogger(__name__)
 
@@ -397,15 +398,13 @@ def _op_mixes_sequence_axis(uid: str, op: Dict[str, Any], tainted: set, tensors:
         return False
     ot = op.get("op_type")
     attrs = op.get("attributes") or {}
-    args = attrs.get("args") or []
-    kw = attrs.get("kwargs") or {}
     if ot == "aten::cat":
-        dim = _attr_scalar(attrs.get("dim") if "dim" in attrs else (args[1] if len(args) > 1 else kw.get("dim", 0)))
+        dim = graph_argument(attrs, "dim", 1, 0)
         if dim != -1:
             return True
     elif ot == "aten::slice":
-        dim = _attr_scalar(attrs.get("dim") if "dim" in attrs else (args[1] if len(args) > 1 else kw.get("dim", 0)))
-        start = _attr_scalar(attrs.get("start") if "start" in attrs else (args[2] if len(args) > 2 else kw.get("start", 0)))
+        dim = graph_argument(attrs, "dim", 1, 0)
+        start = graph_argument(attrs, "start", 2, 0)
         ins = op.get("input_tensor_ids") or []
         shape = _tensor_shape(ins[0], tensors, op, 0) if ins else None
         ndim = len(shape) if shape is not None else None
@@ -419,11 +418,7 @@ def _op_is_causal_sdpa(op: Dict[str, Any], producer: Dict[str, str], tainted: se
     attrs = op.get("attributes") or {}
     if attrs.get("nbx_causal_from_mask"):
         return True
-    kw = attrs.get("kwargs") or {}
-    if kw.get("is_causal") is True:
-        return True
-    args = attrs.get("args") or []
-    if len(args) > 5 and _attr_scalar(args[5]) is True:
+    if graph_argument(attrs, "is_causal", 5, False) is True:
         return True
     ins = op.get("input_tensor_ids") or []
     return len(ins) > 3 and producer.get(ins[3]) in tainted
@@ -536,18 +531,16 @@ def _op_is_safe_axis_move(
     if ot == "aten::t":
         return (ins[0] not in producer) and (not ins[0].startswith("input::"))
     attrs = op.get("attributes") or {}
-    args = attrs.get("args") or []
-    kw = attrs.get("kwargs") or {}
     shape = _tensor_shape(ins[0], tensors, op, 0)
     ndim = len(shape) if shape is not None else None
     if ot == "aten::transpose":
-        d0 = _attr_scalar(attrs.get("dim0") if "dim0" in attrs else (args[1] if len(args) > 1 else kw.get("dim0")))
-        d1 = _attr_scalar(attrs.get("dim1") if "dim1" in attrs else (args[2] if len(args) > 2 else kw.get("dim1")))
+        d0 = graph_argument(attrs, "dim0", 1, None)
+        d1 = graph_argument(attrs, "dim1", 2, None)
         if ndim is not None and isinstance(d0, int) and isinstance(d1, int):
             if (d0 % ndim) != ndim - 1 and (d1 % ndim) != ndim - 1:
                 return True
     elif ot == "aten::permute":
-        dims = _attr_scalar(attrs.get("dims") if "dims" in attrs else (args[1] if len(args) > 1 else kw.get("dims")))
+        dims = graph_argument(attrs, "dims", 1, None)
         if ndim is not None and isinstance(dims, list) and dims and isinstance(dims[-1], int):
             if (dims[-1] % ndim) == ndim - 1:
                 return True

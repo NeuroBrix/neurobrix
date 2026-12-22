@@ -75,9 +75,10 @@ def _dag(names, embed_rows=None):
     return {"tensors": tensors}
 
 
-def _engine(tmp_path, sp, to_np, from_np, enc_inputs=ENCODER_INPUTS, enc_outputs=3, resolved=None, decoder=None):
+def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_outputs=3, resolved=None, decoder=None):
     """A flow handler whose three speech components are numpy fakes recording what they receive (`decoder`: the
-    flow decoder's output from its inputs, when given)."""
+    flow decoder's output from its inputs, when given). The plan computes those three components in `dtype`, and no
+    other: a dtype asked for a component the container does not name is a KeyError."""
     _write_constants(tmp_path)
     comps = sp["components"]
     calls = {"enc": [], "dec": [], "voc": []}
@@ -113,7 +114,8 @@ def _engine(tmp_path, sp, to_np, from_np, enc_inputs=ENCODER_INPUTS, enc_outputs
     engine = types.SimpleNamespace(
         ctx=types.SimpleNamespace(pkg=types.SimpleNamespace(topology={"flow": {"speech": sp}}, defaults={},
                                                             cache_path=str(tmp_path)),
-                                  variable_resolver=types.SimpleNamespace(resolved=res), executors=executors),
+                                  variable_resolver=types.SimpleNamespace(resolved=res), executors=executors,
+                                  compute_dtype={c: dtype for c in comps.values()}.__getitem__),
         _ensure_weights_loaded=lambda c: None, _execute_component=execute,
         _get_component_output=lambda c: res.get(f"{c}.output_0"))
     return engine, calls
@@ -231,8 +233,8 @@ def _torch_leg(monkeypatch):
     torch = pytest.importorskip("torch")
     import neurobrix.pytorch.core.flow.speech_cfm as leg_mod
     return (leg_mod.SpeechCFMLeg, lambda t: t.detach().float().numpy() if t.dtype.is_floating_point else t.numpy(),
-            lambda a: torch.from_numpy(np.ascontiguousarray(a)),
-            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, "cpu", torch.float32, [1, 2]))
+            lambda a: torch.from_numpy(np.ascontiguousarray(a)), torch.float32,
+            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, "cpu", [1, 2]))
 
 
 def _triton_leg(monkeypatch):
@@ -242,16 +244,16 @@ def _triton_leg(monkeypatch):
     monkeypatch.setattr(leg_mod, "needs_move", lambda t, d: False)
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: _T(np.concatenate([t.data for t in ts], axis=dim)))
     monkeypatch.setattr(nbxtensor, "zeros", lambda shape, dtype=None, device=None: _T(np.zeros(shape, np.float32)))
-    return (leg_mod.SpeechCFMLeg, lambda t: t.data, _T,
-            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, 0, "float32", [1, 2]))
+    return (leg_mod.SpeechCFMLeg, lambda t: t.data, _T, nbxtensor.DType.float32,
+            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, 0, [1, 2]))
 
 
 BRANCHES = pytest.mark.parametrize("branch", [_torch_leg, _triton_leg], ids=["pytorch", "triton"])
 
 
 def _speak(branch, monkeypatch, tmp_path, sp, seed=SEED, **kw):
-    leg_cls, to_np, from_np, call = branch(monkeypatch)
-    engine, calls = _engine(tmp_path, sp, to_np, from_np, **kw)
+    leg_cls, to_np, from_np, dtype, call = branch(monkeypatch)
+    engine, calls = _engine(tmp_path, sp, to_np, from_np, dtype, **kw)
     call(leg_cls(engine), list(CODES), seed)
     return engine.ctx.variable_resolver.resolved, calls
 
@@ -390,10 +392,10 @@ def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
 def _tts_flow(which):
     """(flow class, its branch's leg module, a call of its speak step) of the PyTorch (0) or Triton (1) branch."""
     if which == 0:
-        torch = pytest.importorskip("torch")
+        pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.speech_cfm as p_leg
         import neurobrix.pytorch.core.flow.tts_llm as p_tts
-        return p_tts.TTSLLMEngine, p_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, "cpu", torch.float32)
+        return p_tts.TTSLLMEngine, p_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, "cpu")
     import neurobrix.triton.flow.speech_cfm as t_leg
     import neurobrix.triton.flow.tts_llm as t_tts
     return t_tts.TritonTTSLLMEngine, t_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, 4)
@@ -408,14 +410,12 @@ def test_the_tts_flow_hands_its_filtered_codes_to_the_leg_s_token2wav(which, tmp
         def __init__(self, engine):
             self.engine = engine
 
-        def token2wav(self, codes, seed, device, dtype, span_ids):
+        def token2wav(self, codes, seed, device, span_ids):
             heard.append((codes, seed, span_ids))
 
     monkeypatch.setattr(leg_mod, "SpeechCFMLeg", _Leg)
     flow = object.__new__(cls)
     flow.ctx = _tts_ctx(tmp_path, {"global.seed": 3})
-    if which == 1:
-        flow._compute_dtype = lambda: "float32"
     speak(flow, [5, 6561, 6, 6562], [255, 9, 0])
     assert heard == [([5, 6], 3, [255, 9, 0])]
     assert flow.ctx.variable_resolver.resolved["global.generated_token_ids"] == [5, 6]
@@ -426,8 +426,6 @@ def test_a_tts_flow_with_no_speech_leg_is_refused_by_name(which, tmp_path):
     cls, _leg_mod, speak = _tts_flow(which)
     flow = object.__new__(cls)
     flow.ctx = _tts_ctx(tmp_path, {"global.seed": 3}, speech=False)
-    if which == 1:
-        flow._compute_dtype = lambda: "float32"
     with pytest.raises(RuntimeError, match="topology.flow.speech and this build carries none"):
         speak(flow, [5], [255, 0])
 
@@ -437,7 +435,7 @@ def _leg_recorder(rec):
         def __init__(self, engine):
             self.engine = engine
 
-        def token2wav(self, codes, seed, device, dtype, span_ids):
+        def token2wav(self, codes, seed, device, span_ids):
             rec["log"].append("token2wav")
             rec["leg"].append((codes, seed))
     return _Leg
@@ -464,7 +462,7 @@ def _pytorch_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persist
     rec = _record()
     flow = object.__new__(p_tts.TTSLLMEngine)
     flow.ctx = _tts_ctx(tmp_path, resolved, speech, defaults, persistent)
-    flow.ctx.compute_dtype = lambda: torch.float32
+    flow.ctx.compute_dtype = {"t3_cfg": torch.float32}.__getitem__
     flow.ctx.primary_device = "cpu"
     flow._tokenize_tts_prompt = lambda d, dev: rec["tok"].append(1) or torch.tensor([[255, 9, 0]])
     flow._run_voice_encoder = lambda st: None
@@ -494,7 +492,6 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     flow = object.__new__(t_tts.TritonTTSLLMEngine)
     flow.ctx = _tts_ctx(tmp_path, {"global.prompt": "hi", "global.max_tokens": 4, **resolved}, speech, defaults,
                         persistent)
-    flow._compute_dtype = lambda: "float32"
     flow._ensure_weights_loaded = lambda c: None
     flow._build_conditioning_via_graph = lambda *a: np.zeros((1, 2, 4), np.float32)
     flow._execute_component = lambda c, *a: rec["lm"].append(c)

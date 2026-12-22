@@ -162,6 +162,7 @@ def test_pytorch_speech_cfm_and_tts_llm_multi_dsp_cache_and_cold_unload(tmp_path
         executors=execs,
         persistent_mode=False,
         primary_device="cpu",
+        compute_dtype={c: torch.float32 for c in execs}.__getitem__,
     )
     eng._ensure_weights_loaded = lambda name: None
     eng._unload_component_weights = lambda name: unloaded_eng.append(name)
@@ -188,8 +189,9 @@ def test_pytorch_speech_cfm_and_tts_llm_multi_dsp_cache_and_cold_unload(tmp_path
         unload_component_weights=lambda name: unloaded_leg.append(name),
         _execute_component=_forbid_execute_component,
     )
-    leg.ctx = SimpleNamespace(executors=execs, persistent_mode=False)
-    xvec, ptoks, pmel, req_spk = leg._encode_reference_audio(sp, sp["components"], sp["vocoder"], wav, "cpu", torch.float32)
+    leg.ctx = SimpleNamespace(executors=execs, persistent_mode=False,
+                              compute_dtype={c: torch.float32 for c in execs}.__getitem__)
+    xvec, ptoks, pmel, req_spk = leg._encode_reference_audio(sp, sp["components"], sp["vocoder"], wav, "cpu")
     assert req_spk == "reference_audio"
     assert seen_calls["s3gen_speaker_encoder"]["x"].shape[-1] == 80
     assert "s3gen_tokenizer" not in seen_calls
@@ -200,7 +202,7 @@ def test_pytorch_speech_cfm_and_tts_llm_multi_dsp_cache_and_cold_unload(tmp_path
     leg.resolved = {}
     unloaded_leg.clear()
     seen_calls.clear()
-    leg._encode_reference_audio(sp, sp["components"], sp["vocoder"], wav, "cpu", torch.float32)
+    leg._encode_reference_audio(sp, sp["components"], sp["vocoder"], wav, "cpu")
     assert set(seen_calls["s3gen_speaker_encoder"].keys()) == {"x"}
     assert set(seen_calls["s3gen_tokenizer"].keys()) == {"mel", "mel_len"}
     assert unloaded_leg == ["s3gen_speaker_encoder", "s3gen_tokenizer"]

@@ -41,8 +41,9 @@ DRIVER = textwrap.dedent("""
 """)
 
 
-def test_a_model_whose_components_fit_alone_but_not_together_is_streamed(tmp_path, real_home):    # an installed model
-    installed_container(MODEL)
+def test_a_model_whose_components_fit_alone_but_not_together_is_streamed(tmp_path, monkeypatch):
+    # the child, and the one name it takes, read the container this test is served
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(installed_container(MODEL).parent))
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1", "NBX_PRISM_BUDGET_MB": "8192",
            "PYTHONPATH": pythonpath(REPO / "src", REPO), "PYTHONNOUSERSITE": "1"}
     import yaml

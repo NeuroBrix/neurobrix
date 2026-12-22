@@ -23,6 +23,7 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 
 def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int) -> int:
@@ -99,7 +100,6 @@ class InputConfig:
     # The request's denoising steps (`--steps`, else the container's `num_inference_steps`): how many times a flow's
     # loop runs its components, read by Prism's time estimate (pytorch/prism/time_estimate.py). None: not stated.
     steps: Optional[int] = None
-    dtype: Optional[str] = None
     vae_scale: Optional[int] = None
     # Video (5D) runtime dims - None for image/LLM models. latent_T is
     # derived as (num_frames - 1) // temporal_compression + 1 (causal video
@@ -1044,7 +1044,8 @@ class ActivationProfiler:
         width = (widths[out_tid] if widths is not None and out_tid in widths
                  else self._compute_size([1], self.tensors.get(out_tid, {})))
         attrs = op.get("attributes") or {}
-        return int(tiled_conv2d_band_bytes(x_shape, w_shape, attrs["stride"], attrs["padding"], attrs["dilation"],
+        return int(tiled_conv2d_band_bytes(x_shape, w_shape, graph_argument(attrs, "stride", 3, 1),
+                                           graph_argument(attrs, "padding", 4, 0), graph_argument(attrs, "dilation", 5, 1),
                                            int(factor), int(width), int(width)))
 
     def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
@@ -1069,7 +1070,8 @@ class ActivationProfiler:
     def estimate_peak_memory(
         self,
         input_config: Optional[InputConfig] = None,
-        dtype_bytes: Optional[int] = None,
+        *,
+        dtype_bytes: int,
         vram_per_gpu_bytes: Optional[int] = None,
         resident_bytes: int = 0,
         mode: str = "compiled",
@@ -1124,7 +1126,7 @@ class ActivationProfiler:
 
         Args:
             input_config: Runtime input configuration (batch, height, width)
-            dtype_bytes: Bytes per element override (default: from input_config.dtype)
+            dtype_bytes: Bytes per element of the dtype the component computes in (the plan's); never defaulted
             safety: the fraction of the card an op's footprint is measured against; None
                 is the TilingEngine's op budget (`tiling_sizes.op_budget_fraction()`), the
                 figure the op-level tiling detector uses.
@@ -1169,12 +1171,8 @@ class ActivationProfiler:
         # reports -- and the profile says which of the two it is.
         binding = "request"
         if input_config is None:
-            input_config = InputConfig()          # for dtype only
+            input_config = InputConfig()
             binding = "build"
-
-        if dtype_bytes is None:
-            # a request that names no dtype plans at the widest, float32: over-estimating is the safe direction
-            dtype_bytes = _dtypes().itemsize(input_config.dtype or "float32")
 
         if binding == "build":
             symbol_map = self.sample_symbol_map()
@@ -1832,23 +1830,3 @@ class ActivationProfiler:
         for dim in shape:
             numel *= dim
         return numel * _dtypes().itemsize(dtype)
-
-
-def profile_component(
-    graph_path: Union[str, Path],
-    input_config: Optional[InputConfig] = None,
-) -> ActivationProfile:
-    """
-    Profile a component's activation memory.
-
-    Convenience function for quick profiling.
-
-    Args:
-        graph_path: Path to graph.json
-        input_config: Runtime configuration
-
-    Returns:
-        ActivationProfile with peak memory
-    """
-    profiler = ActivationProfiler.from_path(graph_path)
-    return profiler.estimate_peak_memory(input_config)

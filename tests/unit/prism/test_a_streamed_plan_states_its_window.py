@@ -28,8 +28,9 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 
 
 @pytest.mark.usefixtures("branch_side")     # the plan is a Triton one: its vendor file is read on the Triton side
-def test_a_streamed_plan_states_a_window_inside_its_rung(real_home, tmp_path):    # the installed model, read by the child
-    installed_container(MODEL)
+def test_a_streamed_plan_states_a_window_inside_its_rung(tmp_path, monkeypatch):
+    # the child, and the one name it takes, read the container this test is served
+    monkeypatch.setenv("NEUROBRIX_CACHE", str(installed_container(MODEL).parent))
     # `v100-16g` is the committed profile of the card the scenario was measured on; the rack's
     # generated `default-ff6008b7` is gitignored, absent from a worktree and from every other
     # machine (register 102), where this cell failed on an empty stdout (2026-10-12).
@@ -43,6 +44,7 @@ def test_a_streamed_plan_states_a_window_inside_its_rung(real_home, tmp_path):  
                             "--explain-plan", "--json"], env=env, capture_output=True, text=True,
                            timeout=600, cwd=str(REPO))
     t = r.stdout
+    assert "{" in t, (r.stderr or t)[-1500:]
     plan = json.loads(t[t.index("{"):])
     plan = plan.get("plan", plan)
     assert plan["strategy"] == "layer_streaming", plan["strategy"]

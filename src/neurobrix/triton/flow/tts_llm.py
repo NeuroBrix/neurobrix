@@ -72,11 +72,6 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech: {components: {flow_encoder, flow_decoder, vocoder}, speaker_constants, default_speaker, vocoder: {...}}
     """
 
-    def _compute_dtype(self) -> DType:
-        """The Prism-resolved compute dtype (the Triton branch's resolver), as the library's DType."""
-        from neurobrix.triton.dtype import resolve_compute_dtype
-        return DType[resolve_compute_dtype(self.ctx)]
-
     def _get_component_output(self, comp_name: str):
         """A component's primary output (the speech leg's component plumbing reads it through its engine)."""
         return _get_component_output(self.ctx, comp_name)
@@ -433,10 +428,10 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             _log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
         leg = SpeechCFMLeg(self)
-        dev, dtype = parse_device_idx(self.ctx.primary_device), self._compute_dtype()
+        dev = parse_device_idx(self.ctx.primary_device)
 
         def _token2wav(codes):
-            return leg.token2wav(codes, seed, dev, dtype, text_ids)
+            return leg.token2wav(codes, seed, dev, text_ids)
         if _census.walks_extents():
             _triton_census.walk_extent(1, max_tokens, lambda n: _token2wav(_census.extent_ids(speech_ids, n)),
                                        name="speech leg codes")

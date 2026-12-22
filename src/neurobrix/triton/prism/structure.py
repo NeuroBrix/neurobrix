@@ -9,7 +9,7 @@ VENDORLESS: nvidia/amd/intel → cuda/hip/xpu device strings
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, List, Dict, Optional, Set, TYPE_CHECKING
+from typing import Any, List, Dict, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from neurobrix.triton.prism.cpu_config import CPUConfig
@@ -463,7 +463,6 @@ class PrismProfile:
     cpu: Optional["CPUConfig"] = None  # CPU config from hardware profile
     # The host's MEASURED facts (`tools/profile_facts.py`: host_matmul_gflops, storage_read_gbps), with their `source`.
     host_measured: Optional[Dict[str, Any]] = None
-    preferred_dtype: Optional[str] = None  # Override dtype for memory efficiency
     # Step 6: the machines and the links between them. Empty = ONE node with every device and `cpu` (__post_init__).
     nodes: List[ClusterNode] = field(default_factory=list)
     node_links: List[NodeLink] = field(default_factory=list)

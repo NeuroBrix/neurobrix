@@ -47,9 +47,7 @@ from .profiler import (
     ActivationProfiler,
     ActivationProfile,
     InputConfig,
-    profile_component,
 )
-from .memory_estimator import compute_dtype_factor
 
 __all__ = [
     # Enums
@@ -92,7 +90,5 @@ __all__ = [
     "ActivationProfiler",
     "ActivationProfile",
     "InputConfig",
-    "profile_component",
     # Memory Estimator
-    "compute_dtype_factor",
 ]

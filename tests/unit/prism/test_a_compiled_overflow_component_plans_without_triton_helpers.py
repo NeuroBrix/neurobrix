@@ -72,7 +72,7 @@ def _make_overflow_vae_container(root: Path) -> Path:
         "output_tensor_ids": ["y"],
     })
     (comp / "graph.json").write_text(json.dumps(dag))
-    (comp / "profile.json").write_text(json.dumps({"config": {}}))
+    (comp / "profile.json").write_text(json.dumps({"config": {"creator_dtype": "float32"}}))
     (comp / "runtime.json").write_text("{}")
     (comp / "neurotax_map.json").write_text("{}")
     (comp / "weights_index.json").write_text(json.dumps({"tensors": {}}))

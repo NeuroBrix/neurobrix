@@ -191,7 +191,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # Runs the built cond_enc component (spkr_enc + Perceiver resampler +
         # emotion_adv_fc → cat → [1, 34, 1024]) on the embedded default-voice
         # conditioning. No hand-rolled perceiver - the graph owns the compute.
-        cond_embeds = self._build_conditioning(speaker_emb, speech_emb_w, speech_pos_emb_w, device, dtype).to(dtype=dtype)
+        cond_embeds = self._build_conditioning(speaker_emb, speech_emb_w, speech_pos_emb_w, device).to(dtype=dtype)
         log.debug(f"   [{lm_name}] Conditioning: {cond_embeds.shape}")
         with torch.no_grad():
             # ── Build text embeddings ──
@@ -245,7 +245,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         last = out[:, -1:, :]
         return torch.matmul(last, speech_head_w_typed.T.to(last.dtype))  # [1,1,vocab]
 
-    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, device, dtype) -> None:
+    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, device) -> None:
         """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
         `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
         `seed`, which binds `global.output_audio` for the output dispatch."""
@@ -261,7 +261,7 @@ class TTSLLMEngine(ComponentFlowHandler):
                 _jd_si.dump([int(t) for t in speech_ids], f_si)
             log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
-        SpeechCFMLeg(self).token2wav(speech_ids, seed, device, dtype, text_ids)
+        SpeechCFMLeg(self).token2wav(speech_ids, seed, device, text_ids)
         if not self.ctx.persistent_mode:
             for comp in speech_contract(self.ctx)["components"].values():
                 self._unload_component_weights(comp)
@@ -400,7 +400,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # tts_llm flow may store config directly under flow
         audio_config = flow.get("audio", {}) or flow
         stages = audio_config.get("stages", [])
-        defaults, device, dtype = self.ctx.pkg.defaults, self.ctx.primary_device, self.ctx.compute_dtype()
+        defaults, device = self.ctx.pkg.defaults, self.ctx.primary_device
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
         # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
         from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
@@ -411,6 +411,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         seed = int(seed)
         # Separate stages by role
         ve_stage, lm_stage = self._resolve_tts_stages(stages)
+        dtype = self.ctx.compute_dtype(lm_stage["component"])   # the speech LM's context
         # ── Step 1: Tokenize text input ──
         input_ids = self._tokenize_tts_prompt(defaults, device)
         # ── Step 2: Voice encoder (speaker embedding) ──
@@ -418,7 +419,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # ── Step 3: Autoregressive speech token generation ──
         generated_ids = self._run_t3_decode_loop(lm_stage["component"], lm_stage, defaults, speaker_emb, input_ids, seed, device, dtype)
         # ── Step 4: the speech leg's token2wav (speech tokens → audio) ──
-        self._speak(generated_ids, input_ids[0].tolist(), seed, device, dtype)
+        self._speak(generated_ids, input_ids[0].tolist(), seed, device)
         return self.ctx.variable_resolver.resolve_all()
 
     # ─── Helpers ──────────────────────────────────────────────────────────────
@@ -485,7 +486,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         speaker_emb: Optional[torch.Tensor],
         speech_emb_w: Optional[torch.Tensor],
         speech_pos_emb_w: Optional[torch.Tensor],
-        device: str, dtype: torch.dtype,
+        device: str,
     ) -> torch.Tensor:
         """Build conditioning by running the built cond_enc component.
 
@@ -514,6 +515,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             )
 
         cond_tokens = self._resolve_cond_prompt_tokens(conds, device)
+        dtype = self.ctx.compute_dtype(cond_name)
         with torch.no_grad():
             cond_prompt_speech_emb = gather_rows(speech_emb_w, cond_tokens, device=device, dtype=dtype)
             # Vendor prepare_conditioning (t3.py:97-100, is_gpt=False) adds learned

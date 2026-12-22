@@ -189,17 +189,14 @@ tests/release_gate/**/*.pyc
 !tests/unit/dtype/
 !tests/unit/dtype/__init__.py
 !tests/unit/dtype/test_engine_doctrine.py
-!tests/unit/dtype/test_auto_fp32_family_aware.py
 !tests/unit/runtime/
 !tests/unit/runtime/__init__.py
 !tests/unit/runtime/test_seq_promotion_sum_offset.py
-!tests/unit/runtime/test_registry_flags_zero_fallback.py
 !tests/unit/runtime/test_next_token_diffusion_require_default.py
 !tests/unit/runtime/test_loop_state_finite_gate.py
 !tests/unit/runtime/test_check_nan_inf_guard.py
 !tests/unit/runtime/test_cfg_optional_port.py
 !tests/unit/runtime/test_flow_memory_and_dtype_resolver.py
-!tests/unit/dtype/test_force_fp32_zero_fallback.py
 !tests/unit/tiling/
 !tests/unit/tiling/__init__.py
 !tests/unit/tiling/test_chain_merge_failure_raises.py
@@ -248,8 +245,6 @@ test_upscale_input.*
 [C]LAUDE.md
 /DETTE.md
 
-# dev registry pointer (see registry_flags._find_registry_yaml)
-.nbx_registry
 # S2 long-clip fixture: derived locally (recipe in S2_STT_PREREG.md), too large for the repo
 benchmarks/assets/librivox_aow0506_600s.wav
 benchmarks/micro/_noassert/
