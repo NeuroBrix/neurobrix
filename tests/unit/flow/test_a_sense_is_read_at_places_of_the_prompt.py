@@ -57,6 +57,12 @@ def test_the_parts_are_written_in_the_declared_order(order, parts, ids, tmp_path
         r for r in ([2, 6], [9, 9], ids[4:ids.index(8)], [8, 8, 8], ids[ids.index(12):]) if r]
 
 
+@pytest.mark.parametrize("sense,ids", [("image", [2, 6, 9, 9, 7, 5, 3]), ("audio", [2, 5, 11, 8, 8, 12, 3])])
+def test_a_request_without_a_sense_keeps_the_order_of_the_others(sense, ids, tmp_path):
+    turn = brick.placed_prompt(_ctx(tmp_path), {"prompt_order": ["image", "text", "audio"]}, "say", {sense: 2})
+    assert turn.ids == ids
+
+
 def test_a_text_alone_asks_for_no_fact_of_a_sense(tmp_path):
     tokenizer = _Tokenizer()
     turn = brick.placed_prompt(_ctx(tmp_path, tokenizer, ids={}, boi_token=None), {}, "say", {})
@@ -65,7 +71,7 @@ def test_a_text_alone_asks_for_no_fact_of_a_sense(tmp_path):
 
 
 @pytest.mark.parametrize("order", [["audio", "text"], ["image", "audio"], ["image", "image", "text"],
-                                   ["image", "text", "smell"]], ids="-".join)
+                                   ["image", "text", "video"]], ids="-".join)
 def test_an_order_that_does_not_place_the_request_is_refused(order, tmp_path):
     with pytest.raises(ContractRefusal, match="prompt_order"):
         brick.placed_prompt(_ctx(tmp_path), {"prompt_order": order}, "say", {"image": 2})

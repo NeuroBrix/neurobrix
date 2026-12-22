@@ -18,7 +18,7 @@ from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_text
 
 LM_CONFIG = "runtime/defaults.json lm_config"
 ORDER_WHERE = "topology.json flow.vlm"
-SENSES = ("image", "video", "audio")
+SENSES = ("image", "audio")
 
 
 class PlacedPrompt(NamedTuple):
