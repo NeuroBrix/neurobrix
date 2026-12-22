@@ -203,6 +203,17 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
     assert const_tensor["constant_data"] == "1"
 
 
+def test_weight_files_without_their_index_are_refused_by_the_component_s_name(tmp_path):
+    whole, bare = tmp_path / "whole.nbx", tmp_path / "bare.nbx"
+    _write_synthetic_llm_nbx(whole, weight_bytes=200_000)
+    with zipfile.ZipFile(whole) as src, zipfile.ZipFile(bare, "w") as dst:
+        for name in src.namelist():
+            if name != "components/lm_head/weights_index.json":
+                dst.writestr(name, src.read(name))
+    with pytest.raises(ValueError, match="components/lm_head holds weight files and no weights_index.json"):
+        extract_plan_inputs(bare)
+
+
 def test_b7_preserves_config_subfiles_no_stub_graph_no_invented_defaults(tmp_path):
     nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
     _write_synthetic_llm_nbx(nbx_path, weight_bytes=200_000, extra_config_name="model_config.json")
