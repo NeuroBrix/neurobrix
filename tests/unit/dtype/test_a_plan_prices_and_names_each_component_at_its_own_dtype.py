@@ -219,6 +219,61 @@ def test_a_slice_is_priced_at_its_component_s_dtype(branch, monkeypatch):
     assert seconds > 0
 
 
+# ───────────────────────────── the seconds ─────────────────────────────
+
+@BRANCHES
+def test_each_component_s_work_is_counted_at_its_own_width(branch, monkeypatch):
+    """The prompt pass and the token of a decoder, and the single pass of the component beside it."""
+    work, profiler = _twin(branch, "work"), _twin(branch, "profiler")
+    asked = []
+    monkeypatch.setattr(work, "component_work", lambda *a, weight_dtype, **k: asked.append(weight_dtype) or work.Work(1, 1, 1))
+    dtypes = {"vae": "float32", "lm": "float16"}
+    solver = _solver(branch, **dtypes)
+    graph = {"execution_order": [], "ops": {}, "tensors": {}, "input_tensor_ids": [], "output_tensor_ids": []}
+    solver._neural_components = [SimpleNamespace(name=n, graph=graph) for n in dtypes]
+    work.build_estimate_works(solver, None, profiler.InputConfig(batch_size=1, seq_len=2),
+                              {"vae": ("once", 1), "lm": ("token", 4)}, {}, {}, [], set(),
+                              profiler.ActivationProfiler, dtypes)
+    assert asked == ["float32", "float16", "float16"]
+
+
+@BRANCHES
+def test_each_component_s_seconds_are_read_at_its_own_dtype(branch, monkeypatch):
+    TE, work = _twin(branch, "time_estimate"), _twin(branch, "work")
+    asked = []
+    monkeypatch.setattr(TE, "compute_seconds", lambda w, facts, dtype: asked.append(("compute", dtype)) or 1.0)
+    monkeypatch.setattr(TE, "decode_seconds", lambda w, facts, dtype, *a: asked.append(("decode", dtype)) or 1.0)
+    rates = {"BF16": {side: {"cold": 12.0, "warm": 12.0} for side in ("device", "host")}}
+    facts = TE.DeviceFacts(matmul_flops={}, memory_bps=9e11, h2d_bps=12e9, load_rates={STORED[branch]: rates}, gemv_rates={})
+    one = work.Work(1, 1, 1)
+    TE.plan_seconds("single_gpu", {"vae": "cuda:0", "lm": "cuda:0"}, {"vae": one, "lm": one}, {"vae": 1, "lm": 4},
+                    {"cuda:0": facts}, None, {"vae": "float32", "lm": "float16"}, prompt={"lm": one},
+                    engine=STORED[branch], stored={"vae": "bfloat16", "lm": "bfloat16"})
+    assert asked == [("compute", "float32"), ("decode", "float16"), ("compute", "float16")]
+
+
+@BRANCHES
+def test_a_store_s_files_are_judged_at_the_dtype_its_allocation_carries(branch):
+    """A float32 allocation cannot read float16 files as they are: the question names the allocation's dtype."""
+    asked = []
+    mode = ("triton",) if branch == "triton" else ()
+    engine = (_twin(branch).engine_of,) if branch == "triton" else ()
+    for dtype in ("float32", "float16"):
+        _twin(branch, "host_ram_ledger").discrete_store_can_read_files(
+            None, {"lm": "blocks"}, *mode, "lm", SimpleNamespace(dtype=dtype),
+            lambda topo, container, wanted, *a: asked.append((topo, wanted)) or True, *engine)
+    assert asked == [("blocks", "float32"), ("blocks", "float16")]
+
+
+@BRANCHES
+def test_a_component_s_cost_is_read_at_its_run_dtype_and_an_undeclared_one_is_refused(branch):
+    solver = _solver(branch, vae="float32", lm="float16")
+    container = SimpleNamespace(get_neural_components=lambda: [SimpleNamespace(name=n) for n in ("vae", "lm")])
+    assert [solver._get_component_dtype(container, n) for n in ("vae", "lm")] == ["float32", "float16"]
+    with pytest.raises(RuntimeError, match="no neural component named 'other'"):
+        solver._get_component_dtype(container, "other")
+
+
 # ───────────────────────────── the float16 range ─────────────────────────────
 
 @BRANCHES
