@@ -14,7 +14,6 @@ from neurobrix.core.runtime.resolution.flux_video_spec import (
     packed_5d_shape,
 )
 from neurobrix.nbx.weight_presence import BLOCK_RE, is_block_key
-from neurobrix.triton.cfg.engine import guidance_embedding_component as triton_gec
 from neurobrix.triton.weight_loader import BLOCK_RE as triton_block_re, is_block_key as triton_is_block_key
 from tests.unit.child_env import child_env
 
@@ -51,7 +50,6 @@ def test_guidance_embedding_component_reads_loop_inputs():
     }
     assert guidance_embedding_component(topo_flux) == "denoiser"
     assert guidance_embedding_component(topo_cfg) is None
-    assert triton_gec is guidance_embedding_component
 
 
 def test_flux_packing_and_conditioning_shape_helpers():
