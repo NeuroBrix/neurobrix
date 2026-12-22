@@ -166,9 +166,9 @@ def acquire_file_lock(
             _msvcrt.locking(fh.fileno(), _msvcrt.LK_NBLCK if nonblocking else _msvcrt.LK_LOCK, 1)
             return
         except OSError as exc:
-            if nonblocking and exc.errno in (errno.EACCES, errno.EDEADLOCK):
+            if nonblocking and exc.errno in (errno.EACCES, errno.EDEADLK):
                 raise BlockingIOError(errno.EAGAIN, f"{fh.name} is locked by another process") from exc
-            if nonblocking or exc.errno != errno.EDEADLOCK:
+            if nonblocking or exc.errno != errno.EDEADLK:
                 raise
 
 

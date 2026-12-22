@@ -162,17 +162,9 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     if ids and isinstance(ids[0], list):
         ids = ids[0]
 
-    # The engine's container, on the primary device: torch on the ATen
-    # branch, NBXTensor on the Triton branch (R33: shared by both flows).
+    # The engine's container, on the primary device: torch's, this branch's one
     def _place(arr):
-        t = to_engine_container(np.ascontiguousarray(arr), ctx.mode)
-        if is_torch_tensor(t):
-            return t.to(device)
-        if isinstance(device, str) and ":" in device:
-            idx = int(device.split(":")[1])
-            if idx != t._device_idx:
-                t = t.to_cuda(idx)
-        return t
+        return to_engine_container(np.ascontiguousarray(arr), ctx.mode).to(device)
     ids_arr = np.asarray([ids], dtype=np.int64)
     input_ids = _place(ids_arr)
     attention_mask = _place(np.ones_like(ids_arr))

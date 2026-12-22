@@ -16,7 +16,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import yaml
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
 from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the cpu/ files hold only the CPU path's keys
 
@@ -44,8 +43,15 @@ def test_the_layout_is_read_from_the_profile_and_a_profile_without_one_is_refuse
     with tuning.bind_hardware_file({"conv": {"weight_layout": "KSRC"}}):
         with pytest.raises(ValueError, match="weight_layout"):
             LK.conv_weight_layout()
+
+
+def test_with_no_profile_in_force_the_weight_stays_in_the_container_s_order():
+    from nbxtensor.ops import launch_keys as LK
+    from nbxtensor import tuning
     with tuning.bind_hardware_file({}, exact=False):
-        assert LK.conv_weight_layout() == "KCRS"          # no profile: the container's own order
+        if tuning.hardware_file():
+            pytest.skip("this machine's device has a profile, in force when none is bound")
+        assert LK.conv_weight_layout() == "KCRS"
 
 
 @pytest.mark.parametrize("w_shape, groups, transposed, expected", [

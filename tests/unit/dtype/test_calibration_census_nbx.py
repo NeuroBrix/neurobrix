@@ -34,10 +34,11 @@ def _bind_executing_profile(monkeypatch):
     runs on main a182a3f6 while the key was absent; a sweep found the key bounded once the profile was there)."""
     from neurobrix.pytorch.prism import load_profile
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
-    from nbxtensor.ops import wrappers as W
+    from nbxtensor.dtype import set_compute
     from tests.unit._compute_kept import keep_compute
     keep_compute(monkeypatch)   # restored after the test
-    W.set_hardware_profile(load_profile(get_or_create_default_profile()))
+    profile = load_profile(get_or_create_default_profile())
+    set_compute(hardware_profile=profile, native_bf16=bool(profile.has_native_bf16))
 
 
 @pytest.mark.skipif(not _gpu(), reason="needs a GPU")

@@ -62,9 +62,11 @@ def declared_profile(monkeypatch):
     a test that runs with no profile must say why."""
     from nbxtensor.backend import capabilities as K
     from nbxtensor.backend import device_facts as F
+    from neurobrix import branch_door
     from neurobrix.triton.prism.autodetect import load_default_profile
     from neurobrix.triton.dtype import declare_hardware_profile
     from tests.unit._compute_kept import keep_compute
+    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])      # the side whose half of the vendor file it declares
     keep_compute(monkeypatch)
     monkeypatch.setattr(K, "_BACKEND_HAS_FP64", K._BACKEND_HAS_FP64)
     monkeypatch.setattr(F, "_DECLARED_MEMORY", dict(F._DECLARED_MEMORY))
@@ -145,3 +147,15 @@ def _hardware_facts_of_no_machine(request, monkeypatch):
     yield
     torch_side.forget()
     triton_side.forget()
+
+
+@pytest.fixture
+def short_tmp_path():
+    """A directory whose path leaves room for a socket's name in an AF_UNIX address (104 bytes on macOS, 108 on Linux):
+    pytest's own directory is under the user's temporary folder, already past it on macOS."""
+    import os
+    import shutil
+    import tempfile
+    path = Path(tempfile.mkdtemp(prefix="nbx-", dir=None if os.name == "nt" else "/tmp"))
+    yield path
+    shutil.rmtree(path)

@@ -36,6 +36,8 @@ def test_cat_on_triton_dispatches_to_nbxtensor_cat_without_torch(monkeypatch) ->
     for mod_name in list(sys.modules):
         if mod_name == "torch" or mod_name.startswith("torch.") or mod_name == "neurobrix.pytorch" or mod_name.startswith("neurobrix.pytorch."):
             monkeypatch.delitem(sys.modules, mod_name, raising=False)
+    # the branch's handler took its `cat` at import: read again under the stand-in, whichever test imported it first
+    monkeypatch.delitem(sys.modules, "neurobrix.triton.core.components.handlers.text_encoder_handler", raising=False)
 
     monkeypatch.setitem(sys.modules, "nbxtensor", fake_nt)
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])

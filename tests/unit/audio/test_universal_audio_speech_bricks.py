@@ -324,9 +324,10 @@ def test_preprocess_text_input_no_voicepack_dir_pytorch(tmp_path, monkeypatch):
         pytest.skip("torch not installed")
 
     import neurobrix.core.runtime.resolution.variable_resolver as vr_mod
+    import torch
     from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input as pt_prep
 
-    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: arr)
+    monkeypatch.setattr(vr_mod, "to_engine_container", lambda arr, mode: torch.from_numpy(arr))
     tok_pt, ctx_pt = _make_no_voicepack_ctx(tmp_path, is_triton=False)
     pt_prep(ctx_pt)
     assert tok_pt.seen == ["<|speaker:0|>Hello world"]

@@ -3,9 +3,10 @@
 This rack carries two V100 SKUs under ONE vendor profile (`nvidia/volta`):
 16 GB cards 0 and 1, 32 GB cards 2 and 3. The certified directory was keyed
 by (vendor, profile, kernel, dtype, shape) and served any entry to any card.
-The rule: a proof says which card's memory it was made on, and an entry
-serves only the memory class it covered. A class it does not cover sweeps at
-runtime, announced - never silently served from a proof made elsewhere.
+The rule: a proof says which card's memory it was made on. The two classes of
+one profile are one die at one clock, so each serves the other's proof when it
+has none of its own (owner, 2026-12-05), except for a key its size-refusal
+register names. Any other class, and an unknown card, are served nothing.
 
 Shapes: memory classes 16 and 32 are the rack's; a third class (24) stands
 for a card no proof was ever made on. Each test names why its class differs
@@ -13,7 +14,6 @@ from the proof's - a test at the proof's own class is green for the reason
 that blinds it.
 """
 import json
-from pathlib import Path
 
 import pytest
 
@@ -121,10 +121,11 @@ def test_validate_refuses_a_variant_filed_under_another_class(tmp_path):
 
 # --- the certifier's only-missing: missing FOR the certifying class ----------
 
-def test_only_missing_is_asked_per_memory_class():
+def test_only_missing_is_asked_per_profile_not_per_memory_class():
     entries = {"k": _entry({"BLOCK_M": 64}, memory_mb=16384)}
     assert C.entry_covers(entries, "k", 16) is True
-    assert C.entry_covers(entries, "k", 32) is False
+    assert C.entry_covers(entries, "k", 32) is True, "a proof of either class covers both (owner, 2026-12-05)"
+    assert C.entry_covers(entries, "k", None) is False, "an unknown card is never covered"
     assert C.entry_covers(entries, "absent", 16) is False
 
 
@@ -190,8 +191,6 @@ def two_class_rig(tmp_path, monkeypatch):
     import dataclasses
     from nbxtensor import tuning
     from nbxtensor.dtype import policy as P
-    from nbxtensor import tensor as T
-    import nbxtensor.backend.capabilities as _nbx_capabilities
     monkeypatch.setattr(_nbx_capabilities, "_BACKEND_HAS_FP64", _nbx_capabilities._BACKEND_HAS_FP64)   # restored after the cell
     previous = P.compute()
     d16 = type("Dev", (), {"index": 0, "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
@@ -244,8 +243,8 @@ def test_an_evicted_seed_is_served_certified_on_the_proven_card(two_class_rig):
 
 @pytest.mark.needs_gpu_runtime
 def test_an_evicted_seed_is_put_back_on_the_card_the_proof_does_not_cover(two_class_rig):
-    """Launch on the 32 GB card: the 16 GB proof does not cover it, the machine's
-    own earlier sweep (the seed) is put back - not a sweep again, not served
+    """Launch on the 32 GB card, whose size-refusal register names this key: the 16 GB proof does not cover it, the
+    machine's own earlier sweep (the seed) is put back - not a sweep again, not served
     certified. Seen RED with `reseed_evicted` made a no-op: the key stayed
     absent and the tuner would have re-swept a shape it had already swept."""
     import triton
@@ -255,7 +254,8 @@ def test_an_evicted_seed_is_put_back_on_the_card_the_proof_does_not_cover(two_cl
     C.note_local(1)
     C.override_seeded([(KERNEL, t)])
     mcls = C.executing_memory_gb([_tensor_on(1)])
-    assert C.apply(KERNEL, t, KEY, memory_gb=mcls) is False, "proven on 16 GB, this card is 32 GB"
+    C.refused_path("nvidia", "volta", mcls).write_text(json.dumps({"kernel": KERNEL, "key": C.key_repr(KEY)}) + "\n")
+    assert C.apply(KERNEL, t, KEY, memory_gb=mcls) is False, "refused by size on this class: no other class's proof"
     assert C.reseed_evicted(KERNEL, t, KEY) is True
     assert t.cache[KEY] is local, "the machine's own config, not a new sweep"
     assert C.served() == {"certified": 0, "swept": 0, "local": 1}

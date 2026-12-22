@@ -224,6 +224,7 @@ def test_a_session_without_a_kv_cache_grows_its_context_where_the_context_lives(
     ran = []
     session = types.SimpleNamespace(
         kv_wrapper=None,
+        recurrent_state=None,
         _accumulated_embeds=table[[1, 2]].unsqueeze(0).clone(),     # as prefill leaves it
         graph_inputs=set(),
         hidden_dim=table.shape[1],
@@ -233,6 +234,7 @@ def test_a_session_without_a_kv_cache_grows_its_context_where_the_context_lives(
             run=lambda run_inputs: ran.append(run_inputs["inputs_embeds"]),
             get_hidden_states=lambda **kw: torch.zeros(1, 3, table.shape[1])))
     session._embed_from_ids = lambda ids: GraphLMSession._embed_from_ids(session, ids)
+    session._run_unstateful_decode_step = lambda *a: GraphLMSession._run_unstateful_decode_step(session, *a)
     GraphLMSession.decode_step(session, torch.tensor([[6]], dtype=torch.long, device=CARD))
     assert len(ran) == 1 and _on(ran[0], HOST)
     assert torch.equal(ran[0], table[[1, 2, 6]].unsqueeze(0))

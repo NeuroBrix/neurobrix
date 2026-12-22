@@ -17,6 +17,7 @@ import pytest
 
 from neurobrix.pytorch.prism import runtime_widths as pytorch_widths
 from neurobrix.triton.prism import runtime_widths as triton_widths
+from tests._no_device import triton_device
 
 torch = pytest.importorskip("torch")
 
@@ -37,23 +38,35 @@ CASES = [
     ("aten::cat", ["float16", "float16"], False),                  # promote, nothing wider than 2 bytes
     ("aten::mul", ["float16", "float16"], True),                   # the fp16 squaring guard
     ("aten::mul", ["float16", "float32"], False),
+    ("aten::mul", ["float16", 33.941125], False),                  # the fp16 large-scalar guard, either side
+    ("aten::mul", [33.941125, "float16"], False),
+    ("aten::mul", ["float16", 0.125], False),                      # a scalar that amplifies nothing: no copy
     ("aten::gelu", ["float32"], False),                            # no class: no copy
 ]
 
 
 def _prism(op_type, dtypes, same, engine):
-    ins = ["input::a", "input::a"] if same else [f"input::x{i}" for i in range(len(dtypes))]
-    T = {t: {"shape": [4, 4], "dtype": d, "is_input": True, "seam_alias_of": "test"} for t, d in zip(ins, dtypes)}
+    """The operand copies Prism prices for one op: [(argument, dtype)]."""
+    return _priced(op_type, dtypes, same, engine)[0]
+
+
+def _priced(op_type, dtypes, same, engine, rw=None):
+    """(the operand copies, the output's dtype) Prism prices for one op, `rw` the pricing module (`_widths`)."""
+    args = [d if isinstance(d, float) else "input::a" if same else f"input::x{i}" for i, d in enumerate(dtypes)]
+    ins = [a for a in args if isinstance(a, str)]                  # a scalar is an argument, never an input tensor
+    T = {t: {"shape": [4, 4], "dtype": d, "is_input": True, "seam_alias_of": "test"} for t, d in zip(args, dtypes)
+         if isinstance(t, str)}
     T["out"] = {"shape": [4, 4], "dtype": "float16"}
     op = {"op_uid": "op::0", "op_type": op_type, "input_tensor_ids": ins, "output_tensor_ids": ["out"],
-          "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins]}}
+          "attributes": {"args": [{"type": "tensor", "tensor_id": a} if isinstance(a, str) else
+                                  {"type": "scalar", "value": a} for a in args]}}
     dag = {"tensors": T, "ops": {"op::0": op}, "execution_order": ["op::0"], "input_tensor_ids": sorted(set(ins)),
            "output_tensor_ids": ["out"], "torch_dtype": "float16"}
     casts = {}
-    rw = _widths(engine)
-    rw.runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest",
+    rw = rw or _widths(engine)
+    widths = rw.runtime_dtypes(dag, "float16", engine, has_native_bf16=False, attention_operands="narrowest",
                       contract=rw.conservative_contract("test: no contract"), stores_fp64=False, casts=casts)
-    return sorted((ins.index(t) if not same else 0, d) for t, d in casts.get("op::0", []))
+    return sorted((args.index(t) if not same else 0, d) for t, d in casts.get("op::0", [])), widths["out"]
 
 
 def _spied(wrap, args):
@@ -73,7 +86,7 @@ def _dtype(x):
     return {"fp16": "float16", "fp32": "float32", "bf16": "bfloat16"}.get(name, name)     # DType's short names
 
 
-@pytest.mark.parametrize("op_type,dtypes,same", CASES, ids=[f"{c[0]}:{'/'.join(c[1])}{':same' if c[2] else ''}"
+@pytest.mark.parametrize("op_type,dtypes,same", CASES, ids=[f"{c[0]}:{'/'.join(map(str, c[1]))}{':same' if c[2] else ''}"
                                                           for c in CASES])
 def test_the_compiled_engine_s_copies_are_priced(op_type, dtypes, same):
     from neurobrix.pytorch.core.dtype.engine import DtypeEngine
@@ -82,7 +95,7 @@ def test_the_compiled_engine_s_copies_are_priced(op_type, dtypes, same):
         t = torch.zeros(4, 4, dtype=getattr(torch, dtypes[0]))
         args = (t, t)
     else:
-        args = tuple(torch.zeros(4, 4, dtype=getattr(torch, d)) for d in dtypes)
+        args = tuple(d if isinstance(d, float) else torch.zeros(4, 4, dtype=getattr(torch, d)) for d in dtypes)
     got = _spied(lambda f: eng.compile_op(op_type, f, {}, "op::0"), args)
     assert _prism(op_type, dtypes, same, "compiled") == got, f"{op_type} {dtypes}: Prism vs the engine's {got}"
 
@@ -96,17 +109,29 @@ def test_a_triton_engine_s_copies_are_priced_by_triton_prism(engine):
     assert _prism("aten::mm", ["float16", "float16"], False, "compiled") == [(0, "float32"), (1, "float32")]
 
 
-def _cuda() -> bool:
-    try:
-        return bool(torch.cuda.is_available())
-    except Exception:
-        return False
+@pytest.mark.parametrize("engine", ["triton", "triton_sequential", "compiled"])
+@pytest.mark.parametrize("dtypes,same,copies,stored", [
+    (["float16", "float16"], True, [(0, "float32"), (0, "float32")], "float32"),      # x * x: one copy per argument
+    (["float16", 33.941125], False, [(0, "float32")], "float32"),
+    ([33.941125, "float16"], False, [(1, "float32")], "float32"),
+    (["float16", -2.0], False, [(0, "float32")], "float32"),                          # the magnitude, not the sign
+    (["float16", 1.0], False, [], "float16"),
+    (["float16", 0.125], False, [], "float16"),
+    (["float16", "float16"], False, [], "float16"),                                   # two tensors: no guard
+    (["float32", 33.941125], False, [], "float32"),
+], ids=["square", "scalar", "scalar-first", "negative", "one", "fraction", "two-tensors", "fp32"])
+def test_the_triton_price_of_a_guarded_product(engine, dtypes, same, copies, stored):
+    """The copies and the stored dtype of a product under fp16 compute, stated as `TritonDtypeEngine._wrap_mul_safe`
+    makes them, and by the Triton Prism's own rules of the compiled engine. Arithmetic: no device, so it judges the
+    price on a seat without a card too."""
+    got, out = _priced("aten::mul", dtypes, same, engine, rw=triton_widths)
+    assert (got, out) == (copies, stored)
 
 
-@pytest.mark.skipif(not _cuda(), reason="the Triton wrappers' copies are Tensors on a device")
+@pytest.mark.skipif(not triton_device(), reason="the Triton wrappers' copies are Tensors on a device")
 @pytest.mark.parametrize("engine", ["triton", "triton_sequential"])
 @pytest.mark.parametrize("op_type,dtypes,same", [c for c in CASES if c[0] not in ("aten::mm", "aten::bmm")],
-                         ids=[f"{c[0]}:{'/'.join(c[1])}{':same' if c[2] else ''}" for c in CASES
+                         ids=[f"{c[0]}:{'/'.join(map(str, c[1]))}{':same' if c[2] else ''}" for c in CASES
                               if c[0] not in ("aten::mm", "aten::bmm")])
 def test_the_triton_engine_s_copies_are_priced(op_type, dtypes, same, engine):
     import numpy as np
@@ -116,12 +141,12 @@ def test_the_triton_engine_s_copies_are_priced(op_type, dtypes, same, engine):
     eng = TritonDtypeEngine(DType.float16, has_native_bf16=False, graph_dtype="float16", stores_fp64=False)
 
     def nbx(d):
-        return Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda().to(DType[d])
+        return Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to(DType[d])
     if same:
         t = nbx(dtypes[0])
         args = (t, t)
     else:
-        args = tuple(nbx(d) for d in dtypes)
+        args = tuple(d if isinstance(d, float) else nbx(d) for d in dtypes)
     name = op_type.split("::")[-1]
     got = _spied(lambda f: eng.wrap_op(name, f, "op::0", {}), args)
     assert _prism(op_type, dtypes, same, engine) == got, f"{op_type} {dtypes}: Prism vs the engine's {got}"

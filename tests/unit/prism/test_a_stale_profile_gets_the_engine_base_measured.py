@@ -34,15 +34,18 @@ def test_a_profile_without_the_base_waits_for_its_engine_s_first_launch_and_keep
 
 def test_a_profile_that_has_the_base_is_not_measured_again(tmp_path, monkeypatch):
     path, calls = _stale(tmp_path, monkeypatch, {"model": "xeon", "runtime_base_mb": {"triton": 1}, "io_workers": 2})
-    before = path.read_text()
     autodetect.get_or_create_default_profile()
-    assert calls == [] and path.read_text() == before
+    cpu = yaml.safe_load(path.read_text())["cpu"]      # what else this machine states (its core classes) may be added
+    assert calls == [] and cpu["runtime_base_mb"] == {"triton": 1} and cpu["io_workers"] == 2
+    settled = path.read_text()
+    autodetect.get_or_create_default_profile()
+    assert calls == [] and path.read_text() == settled, "a complete profile was written again"
 
 
 def test_a_profile_without_a_read_count_is_not_measured_for_one(tmp_path, monkeypatch):
     """No parallel-read count is measured ahead or kept (the weight reader measures itself on each load, 2026-11-19):
     a profile without one is complete."""
     path, calls = _stale(tmp_path, monkeypatch, {"model": "xeon", "runtime_base_mb": {"triton": 1}})
-    before = path.read_text()
     autodetect.get_or_create_default_profile()
-    assert calls == [] and path.read_text() == before
+    cpu = yaml.safe_load(path.read_text())["cpu"]
+    assert calls == [] and cpu["runtime_base_mb"] == {"triton": 1} and "io_workers" not in cpu

@@ -121,10 +121,10 @@ import pytest
 def test_something():
     try:
         import neurobrix  # the application: nbxtensor's host services
-        from nbxtensor.ops.wrappers import flash_attention_wrapper
+        from nbxtensor.nn.functional import scaled_dot_product_attention
     except Exception:
         pytest.skip("no machine")
-    assert flash_attention_wrapper is not None
+    assert scaled_dot_product_attention is not None
 '''
 
 _NESTED_IN_A_CLASS = '''

@@ -9,7 +9,6 @@ and with it every T5-family text encoder of the catalogue at the 6-8 GB rungs (c
 """
 from __future__ import annotations
 
-import copy
 
 import pytest
 
@@ -55,7 +54,7 @@ def test_the_recorded_shape_is_swapped_once(which):
     assert tensors["param::w"]["pretransposed"] is True
 
 
-def test_the_shadow_shapes_a_stamped_weight_as_its_file():
+def test_the_shadow_shapes_a_stamped_weight_as_its_file(monkeypatch):
     from neurobrix.triton import census
     tensors, _, _ = _dag()
     tensors["param::w"].update({"shape": [4096, 10240], "pretransposed": True})   # after a compile
@@ -71,15 +70,8 @@ def test_the_shadow_shapes_a_stamped_weight_as_its_file():
         dtype = "float32"
         device = "mps:0"
 
-    import nbxtensor.tensor as nt
-    real = nt.Tensor
-    nt.Tensor = _FakeNBX
-    try:
-        census._shadow_params_for(_Exec(), "/nowhere", "c")
-    finally:
-        nt.Tensor = real
-        import nbxtensor.functional.creation as _cr
-        _cr._FAST_INIT = False
-        _cr._TENSOR_CLS = None
+    import nbxtensor
+    monkeypatch.setattr(nbxtensor, "empty", _FakeNBX.empty)
+    census._shadow_params_for(_Exec(), "/nowhere", "c")
     assert captured["shape"] == (10240, 4096), (
         f"the shadow shaped the weight {captured['shape']}: the bind's .t() will transpose it twice")

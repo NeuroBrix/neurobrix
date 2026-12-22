@@ -559,6 +559,18 @@ class _Rules:
                 r.append((t, d, len(self.built_shape(t)) == 0))
         return r
 
+    def guarded_mul(self, op, name, fl) -> bool:
+        """Whether the engine's fp16 overflow guard computes this product in fp32 and stores it there: the square of
+        one fp16 tensor, or an fp16 tensor times a scalar above 1 in magnitude (`TritonDtypeEngine._wrap_mul_safe`, `DtypeEngine._make_mul_safe`)."""
+        if name != "mul" or self.c != "float16" or not fl or fl[0][1] != "float16":
+            return False
+        ins = (op.get("input_tensor_ids") or [])[:2]
+        if len(ins) == 2:
+            return ins[0] == ins[1]
+        scalars = [a.get("value") for a in ((op.get("attributes") or {}).get("args") or [])[:2]
+                   if isinstance(a, dict) and a.get("type") == "scalar"]
+        return any(isinstance(s, (int, float)) and not isinstance(s, bool) and abs(s) > 1.0 for s in scalars)
+
     def experts_dtype(self, op, w) -> Optional[str]:
         """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.
         Every executor casts the hidden states to the experts' dtype and writes the output at it (the compiled closure
@@ -852,6 +864,8 @@ class _TritonRules(_Rules):
         if name in _tdt.AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
             return self._copies(fl, widest) if widest and _cached_itemsize(widest) > 2 else []
+        if self.guarded_mul(op, name, fl):
+            return [(t, "float32") for t in ins[:2]]                    # `_wrap_mul_safe`: each argument its own copy
         return []
 
     def _aligned(self, name, fl, ins) -> List[Tuple[str, str]]:
@@ -914,6 +928,8 @@ class _TritonRules(_Rules):
             return self._lower_precision(uid, op, name, fl, ins)
         if name in _tdt.AMP_PROMOTE_OPS:                                    # :575-576, 761-781
             return self.widest(fl) or self.default(op, fl)
+        if self.guarded_mul(op, name, fl):
+            return "float32"                                                # `_wrap_mul_safe`: fp32 compute and store
         return self._unwrapped(uid, op, name, fl, ins)
 
     def _conv_out(self, uid, op, fl) -> str:
@@ -1077,10 +1093,8 @@ class _AtenRules(_Rules):
         if name in ATEN_AMP_PROMOTE_OPS:
             widest = self.widest([(t, d, False) for t, d in fl])
             return to(widest) if widest is not None and _cached_itemsize(widest) > 2 else []
-        if name == "mul" and c == "float16":
-            a = op.get("input_tensor_ids") or [None, None]
-            if len(a) >= 2 and a[0] == a[1] and fl[0][1] == "float16":
-                return [(a[0], "float32"), (a[0], "float32")]
+        if self.guarded_mul(op, name, fl):
+            return [(t, "float32") for t in ins[:2]]
         return []
 
     def op_dtype(self, uid, op, ins, w) -> str:
@@ -1152,10 +1166,8 @@ class _AtenRules(_Rules):
                 return c
             if name in ATEN_AMP_PROMOTE_OPS:                                # :792-793
                 return self.widest(fl) or self.default(op, fl)
-            if name == "mul" and c == "float16":                            # :799-810, 919-972
-                a = (op.get("input_tensor_ids") or [None, None])
-                if len(a) >= 2 and a[0] == a[1] and fl and fl[0][1] == "float16":
-                    return "float32"
+            if self.guarded_mul(op, name, fl):                              # :799-810, 919-972
+                return "float32"
         if name in _SDPA:
             # compiled_ops `_make_attention` aligns q, k, v first (`DtypeEngine.
             # align_attention_operands`, the same decision as the Triton wrapper's) and hands them

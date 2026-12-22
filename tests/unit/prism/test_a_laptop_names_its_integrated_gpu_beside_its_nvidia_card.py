@@ -74,5 +74,6 @@ def test_the_profile_writer_asks_beside_the_driven_cards_and_every_launch_does_n
     import inspect
     laptop([TIGER_LAKE, RTX_PCI])
     assert "_beside(brand)" in inspect.getsource(A.detect_hardware)
+    monkeypatch.setattr(A.platform, "system", lambda: "Linux")      # the laptop's, whichever machine runs this
     monkeypatch.setattr(A, "_listed_gpus", lambda: (_ for _ in ()).throw(AssertionError("bus read on every launch")))
     assert A.detect_devices() == ([RTX], "nvidia")

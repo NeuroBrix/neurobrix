@@ -500,7 +500,11 @@ def test_the_device_int4_pack_round_trip_equals_the_dequantized_weight(device):
     dtype = BF16 if device == "cuda" else F32
     eye = torch.eye(128, dtype=dtype, device=device)
     got = torch.ops.aten._weight_int4pack_mm(eye, packed.data, 64, packed.scale.to(dtype))
-    assert torch.equal(got.t().float().cpu(), dequantize_tensor(qw, out_dtype=F32).to(dtype).float())
+    want = dequantize_tensor(qw, out_dtype=F32).to(dtype).float()
+    # torch's Metal kernel subtracts the zero point after scaling: two fp32 roundings, never a wrong nibble (one step
+    # of the 4-bit grid is a million times this bound)
+    rtol = 0.0 if device == "cuda" else 8 * torch.finfo(F32).eps
+    assert torch.allclose(got.t().float().cpu(), want, rtol=rtol, atol=0.0)
 
 
 @pytest.mark.parametrize("mode", ["int4", "int4_hadamard"])

@@ -416,11 +416,15 @@ def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
     code = (
         "import sys; sys.modules['fcntl'] = None; "
         "from neurobrix.pytorch import mapped_pages; "
-        "assert mapped_pages.evict_file_pages(0) in (True, False); "
-        "import neurobrix.pytorch.prism.solver as s; assert hasattr(s, 'PrismSolver')"
+        "import neurobrix.pytorch.prism.solver as s; assert hasattr(s, 'PrismSolver'); "
+        "sys.platform = 'win32'; "       # the system that has no fcntl
+        "assert mapped_pages.evict_file_pages(0) in (True, False)"
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
+
+
+VOCAB = 4 * mmap.PAGESIZE // (32 * 4)   # a table and a head of four pages: a chunk is whole pages, 4 KiB on x86, 16 KiB on Apple
 
 
 def _component(nbx_dir, name, tensors):
@@ -460,16 +464,16 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes, plan_disk_stream_for_components
 
     nbx_dir = tmp_path / "model.nbx"
-    emb = torch.randn(128, 32, dtype=torch.float32)
-    head_w = torch.randn(128, 32, dtype=torch.float32)
-    head_b = torch.randn(128, dtype=torch.float32)
+    emb = torch.randn(VOCAB, 32, dtype=torch.float32)
+    head_w = torch.randn(VOCAB, 32, dtype=torch.float32)
+    head_b = torch.randn(VOCAB, dtype=torch.float32)
     model_sizes, model_shard = _component(nbx_dir, "model", {TABLE: emb, "norm.weight": torch.randn(32)})
     head_sizes, head_shard = _component(nbx_dir, "lm_head", {"weight": head_w, "bias": head_b})
     topology = decoding("autoregressive_generation", "model", head="lm_head")
 
     sizes_by_comp = {"model": model_sizes, "lm_head": head_sizes}
     disk_plan, eff_bytes = plan_disk_stream_for_components(
-        ["model", "lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+        ["model", "lm_head"], sizes_by_comp, is_block_key, available_bytes=2 * mmap.PAGESIZE, budget_fraction=0.5, budget_mb=1
     )
     priced = effective_key_sizes(sizes_by_comp, disk_plan)
     assert priced["model"][TABLE] == disk_plan["model"][TABLE]
@@ -505,14 +509,14 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     assert model.disk_stream_specs == {
         TABLE: {
             "kind": "embed", "weight_key": TABLE, "chunk_bytes": disk_plan["model"][TABLE],
-            "shard_path": str(model_shard), "base_offset": model_at[TABLE], "shape": [128, 32], "sf_dtype": "F32"},
+            "shard_path": str(model_shard), "base_offset": model_at[TABLE], "shape": [VOCAB, 32], "sf_dtype": "F32"},
     }
     assert head.disk_stream_specs == {
         "weight": {
             "kind": "lm_head", "weight_key": "weight", "chunk_bytes": disk_plan["lm_head"]["weight"],
-            "shard_path": str(head_shard), "base_offset": head_at["weight"], "shape": [128, 32], "sf_dtype": "F32",
+            "shard_path": str(head_shard), "base_offset": head_at["weight"], "shape": [VOCAB, 32], "sf_dtype": "F32",
             "bias": {"kind": "bias", "weight_key": "bias", "chunk_bytes": 0, "shard_path": str(head_shard),
-                     "base_offset": head_at["bias"], "shape": [128], "sf_dtype": "F32"}},
+                     "base_offset": head_at["bias"], "shape": [VOCAB], "sf_dtype": "F32"}},
     }
 
     ctx = _flow_context({"model": model, "lm_head": head})
@@ -562,12 +566,14 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     from neurobrix.pytorch.core.flow.vlm import VLMEngine
     from neurobrix.pytorch.prism.disk_stream_plan import is_fully_disk_streamed, plan_disk_stream_for_components
 
+    page = mmap.PAGESIZE
+    vocab = 4 * page // (32 * 4)          # a table and a head of four pages each
     nbx_dir = tmp_path / "vlm.nbx"
-    emb_ref, head_ref = torch.randn(128, 32, dtype=torch.float32), torch.randn(128, 32, dtype=torch.float32)
+    emb_ref, head_ref = torch.randn(VOCAB, 32, dtype=torch.float32), torch.randn(VOCAB, 32, dtype=torch.float32)
     sizes_by_comp = {"llm.model": _component(nbx_dir, "llm.model", {TABLE: emb_ref})[0],
                      "llm.lm_head": _component(nbx_dir, "llm.lm_head", {"weight": head_ref})[0]}
     disk_plan, _ = plan_disk_stream_for_components(
-        ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+        ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=2 * page, budget_fraction=0.5, budget_mb=1
     )
     assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
     assert not is_fully_disk_streamed("missing", sizes_by_comp, disk_plan, is_block_key)

@@ -18,8 +18,6 @@ table pins nothing, so nothing changes there.
 """
 from __future__ import annotations
 
-import ctypes
-
 import numpy as np
 import pytest
 
@@ -27,6 +25,7 @@ pytest.importorskip("triton")
 
 from nbxtensor.memory.allocator import DeviceAllocator  # noqa: E402
 from nbxtensor import DType
+import nbxtensor
 from nbxtensor import Tensor
 
 E, K_, H, F, T = 8, 2, 64, 32, 5
@@ -44,20 +43,14 @@ def _metal_or_skip():
 
 
 def _host(arr):
-    t = Tensor.empty_cpu(arr.shape, DType.float16)
-    ctypes.memmove(t.data_ptr(), np.ascontiguousarray(arr).ctypes.data, arr.nbytes)
-    return t
+    return nbxtensor.from_numpy(np.ascontiguousarray(arr), device="cpu", dtype=DType.float16)
 
 
 @pytest.fixture
-def unload(monkeypatch):
-    """`MemoryManager.unload_weights`, with its device sync bound to the NBX allocator. `device_sync` asks which
-    engine the PROCESS loaded and takes torch's when torch is there: a --triton run never loads torch, but a test
-    session does as soon as one other test imports it, and "cuda:0" then reaches `torch.cuda` on a Mac. What is
-    under test is the pin release at the unload boundary, not that dispatch."""
-    from neurobrix.core.memory import MemoryManager, manager
-    monkeypatch.setattr(manager, "device_sync", lambda dev: DeviceAllocator.sync_device())
-    monkeypatch.setattr(manager, "device_empty_cache", lambda dev: None)
+def unload(branch_side):
+    """`MemoryManager.unload_weights` in a process that chose the Triton branch, as a --triton run does: unchosen, the
+    door answers PyTorch as soon as another test of the session imported torch."""
+    from neurobrix.core.memory import MemoryManager
     return MemoryManager.unload_weights
 
 
@@ -118,7 +111,6 @@ def test_a_per_call_table_releases_its_pins_when_the_call_returns():
 
 def test_unloading_the_weights_releases_the_cached_tables_that_pin_them(unload):
     drv = _metal_or_skip()
-    from neurobrix.triton import moe as M
     import nbxtensor.memory.pointer_tables as PT  # the MoE pointer tables (M2)
     weights, _ = _fused_call("resident", seed=43)
     spans = [(t.data_ptr(), DeviceAllocator._cuda_ptr_size[t.data_ptr()]) for t in weights.values()]
