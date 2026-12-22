@@ -103,7 +103,7 @@ def _strategy():
                                     ["aten.mul::0", "aten.mul::0"]]},
         layer_graphs={COMPONENT: graph_fingerprint(
             normalize_for_branch(graph, base.mode, base.family, declared_moe=None))},
-        layer_moe={}, runtime_package=pkg)
+        layer_moe={}, runtime_package=pkg, topology={"components": {COMPONENT: {}}})
     return LayerStreamingStrategy(ctx, "layer_streaming"), base
 
 

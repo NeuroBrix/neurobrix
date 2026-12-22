@@ -168,9 +168,9 @@ def execute_gated_delta_rule_torch(
     beta: Any,
     state: Optional[Any] = None,
     *,
-    qk_l2norm: bool = True,
-    eps: float = 1e-6,
-    scale: Optional[float] = None,
+    qk_l2norm: bool,
+    eps: float,
+    scale: float,
     return_state: bool = False,
 ) -> Union[Any, Tuple[Any, Any]]:
     """Execute ``custom::gated_delta_rule`` in PyTorch for any ``L >= 1``."""
@@ -184,7 +184,6 @@ def execute_gated_delta_rule_torch(
     if L < 1:
         raise ValueError(f"gated_delta_rule: sequence length L={L} must be >= 1")
 
-    eff_scale = float(dk ** -0.5) if scale is None else float(scale)
     out_dtype = v.dtype
 
     qf = q.to(torch.float32)
@@ -197,7 +196,7 @@ def execute_gated_delta_rule_torch(
         qf = _l2_norm_f32(qf, float(eps))
         kf = _l2_norm_f32(kf, float(eps))
 
-    qf = qf * eff_scale
+    qf = qf * float(scale)
 
     if Hv != Hk:
         groups = Hv // Hk

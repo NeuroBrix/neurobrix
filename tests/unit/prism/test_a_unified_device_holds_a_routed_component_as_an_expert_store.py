@@ -167,10 +167,10 @@ def test_the_rest_of_the_room_is_granted_as_the_expert_cache(tmp_path):
     a = plan.components["model"]
     room = s._usable_mb(dev) - ACT_MB                         # the KV as planned = as priced; no window
     assert a.resident_weight_mb == DENSE_MB
-    # the share the Metal policy leaves the store (config/vendors/policies.yml): the KV's growth and the attention's
+    # the share the policy leaves the store (config/vendors/policies.yml): the KV's growth and the attention's
     # command buffers live in the same memory
     from neurobrix.triton.prism import hardware_facts
-    share = hardware_facts.policies()["memory.unified_expert_store_room_fraction"]["per_backend"]["metal"]
+    share = hardware_facts.policies()["memory.unified_expert_store_room_fraction"]["value"]
     assert 0 < share < 1
     assert a.expert_cache_mb == pytest.approx((room - DENSE_MB) * share)
     assert FLOOR_MB <= a.expert_cache_mb < EXPERTS * EXPERT / MB * LAYERS

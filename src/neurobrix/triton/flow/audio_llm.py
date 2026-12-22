@@ -19,14 +19,15 @@ import time
 import numpy as np
 from typing import Any, Dict, List, Optional
 
-from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both branches share
 import nbxtensor
-from nbxtensor import DType, Tensor
+from nbxtensor import Tensor
 from nbxtensor.memory import release_flow_memory
-from neurobrix.triton.dtype import out_of_graph_store_half
+from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
+from neurobrix.triton.flow.logits_head import LogitsHead
+from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 _log = logging.getLogger(__name__)
@@ -43,19 +44,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         stages = audio_config.get("stages", [])
         defaults = self.ctx.pkg.defaults
 
-        forward_stages: List[Dict] = []
-        ar_stage = None
-        for s in stages:
-            if s.get("execution", "forward") == "autoregressive":
-                ar_stage = s
-            else:
-                forward_stages.append(s)
-
-        if ar_stage is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: audio_llm flow requires at least one "
-                "'autoregressive' stage."
-            )
+        forward_stages: List[Dict] = [s for s in stages if s.get("execution", "forward") != "autoregressive"]
 
         # ── Step 1: Preprocess audio (zero-torch numpy front-end) ──
         from neurobrix.triton.audio_frontend import (
@@ -104,8 +93,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                        f"{tuple(audio_embeds.shape)}")
 
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
-        lm_name = ar_stage["component"]
-        logits_source = ar_stage.get("logits_source", "lm_head")
+        topology = self.ctx.pkg.topology
+        lm_name = lm_component(topology)
+        token_rows = TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name))
+        logits_of = LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(topology))
         dtype = self.ctx.compute_dtype(lm_name)
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
@@ -128,26 +119,6 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             "audio_llm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
         self._ensure_weights_loaded(lm_name)
-        embed_weight = self._get_embed_weight(lm_name)
-
-        # Inject embed weight for weight-tied models (a table streamed from disk is no weight the graph can bind).
-        if embed_weight is not None and not hasattr(embed_weight, "stream_logits"):
-            executor = self.ctx.executors.get(lm_name)
-            if executor is not None and hasattr(executor, "_weights"):
-                dag = getattr(executor, "_dag", None)
-                if dag:
-                    tensors = dag.get("tensors", {})
-                    for tied in ("head.weight",
-                                 "model.token_embed.weight"):
-                        if (tied not in executor._weights
-                                and f"param::{tied}" in tensors):
-                            executor._weights[tied] = embed_weight
-
-        if embed_weight is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Audio-LLM stage '{lm_name}' requires "
-                f"embed_tokens weight.")
-
         audio_embeds = audio_embeds.to(dtype)
         _log.debug(f"   [{lm_name}] Audio-LLM mode: audio_embeds "
                    f"{tuple(audio_embeds.shape)}")
@@ -157,10 +128,10 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         parts: List[Tensor] = []
         if prefix_ids:
-            parts.append(self._embed_ids(prefix_ids, embed_weight, dtype))
+            parts.append(token_rows([prefix_ids], dtype=dtype))
         parts.append(audio_embeds)
         if suffix_ids:
-            parts.append(self._embed_ids(suffix_ids, embed_weight, dtype))
+            parts.append(token_rows([suffix_ids], dtype=dtype))
         context_embeds = (nbxtensor.cat(parts, dim=1)
                           if len(parts) > 1 else audio_embeds)
         # The bound: the request's global.max_tokens, else the container's; a null (the creator fixes no number,
@@ -192,15 +163,14 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             res["position_ids"] = position_ids
 
             _steps.before_run()
-            embed_weight = decoder_call(self.ctx, self._execute_component, lm_name, embed_weight, lambda: self._get_embed_weight(lm_name))
+            self._execute_component(lm_name, "forward", None)
             _steps.after_run()
 
             output = self._get_component_output(lm_name)
             if output is None:
                 break
 
-            logits = self._compute_logits(
-                output, embed_weight, logits_source)
+            logits = logits_of(output[:, -1:, :])
             from neurobrix.triton.flow.decode_topk import log_topk
             log_topk(logits, _step)
             next_token = sample_next_id(sampler, logits, generated_ids)
@@ -213,8 +183,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if next_token == eos_token_id or _stop:
                 break
 
-            token_embed = self._embed_ids(
-                [next_token], embed_weight, dtype)
+            token_embed = token_rows([[next_token]], dtype=dtype)
             context_embeds = nbxtensor.cat(
                 [context_embeds, token_embed], dim=1)
 
@@ -235,16 +204,6 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
     # ─── Helpers (Tensor mirrors of the core helpers) ──────────────
 
-    def _embed_ids(self, ids: List[int], embed_weight: Tensor,
-                   dtype: DType) -> Tensor:
-        """F.embedding(ids, embed_weight) → Tensor [1, len(ids), H]."""
-        if hasattr(embed_weight, "stream_ids"):
-            return embed_weight.stream_ids(ids).to(dtype)
-        idx = Tensor.from_numpy(
-            np.array([ids], dtype=np.int64))
-        emb = nbxtensor.nn.functional.embedding(idx, embed_weight)
-        return emb.to(dtype)
-
     def _get_component_output(self, comp_name: str) -> Optional[Tensor]:
         resolved = self.ctx.variable_resolver.resolved
         for key in (f"{comp_name}.output_0",
@@ -254,34 +213,6 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if isinstance(v, Tensor):
                 return v
         return None
-
-    def _compute_logits(
-            self, hidden_states: Tensor,
-            embed_weight: Optional[Tensor],
-            logits_source: str) -> Tensor:
-        last_hidden = hidden_states[:, -1:, :]  # [1, 1, H]
-
-        def _proj(weight: Tensor) -> Tensor:
-            wt = weight.to(last_hidden.dtype)
-            B, S, H = last_hidden.shape
-            a2 = last_hidden.reshape(B * S, H)         # [1, H]
-            wtT = wt.transpose(0, 1)                   # [H, V]
-            out = nbxtensor.matmul(a2, wtT, contract_half=out_of_graph_store_half())            # [1, V]
-            return out.reshape(B, S, out.shape[-1])    # [1, 1, V]
-
-        if (logits_source == "lm_head"
-                and "lm_head" in self.ctx.executors):
-            self._ensure_weights_loaded("lm_head")
-            executor = self.ctx.executors["lm_head"]
-            for _key, tensor in executor._weights.items():
-                if tensor is not None and tensor.ndim == 2:
-                    return _proj(tensor)
-            return last_hidden
-
-        if logits_source == "embed_weight_tied" and embed_weight is not None:
-            return embed_weight.stream_logits(last_hidden) if hasattr(embed_weight, "stream_logits") else _proj(embed_weight)
-
-        return last_hidden
 
     def _store_output(self, comp_name: str) -> None:
         resolved = self.ctx.variable_resolver.resolved

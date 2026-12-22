@@ -12,6 +12,8 @@ from pathlib import Path
 import mmap
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
+from neurobrix.core.runtime.flow_reads import disk_role, index_of
+
 
 def choose_disk_stream_keys(
     non_block_sizes: Mapping[str, int],
@@ -128,37 +130,22 @@ def _streamable_non_block_sizes(
     sizes_by_comp: Mapping[str, Mapping[str, int]],
     is_block_key: Callable[[str], bool],
 ) -> Tuple[Dict[str, Dict[str, int]], int]:
-    """Split non-block sizes into `(streamable_by_comp, pinned_bytes)` using container semantic facts."""
+    """Split non-block sizes into `(streamable_by_comp, pinned_bytes)` by what the flow reads of each
+    (`flow_reads.disk_role`)."""
     base = getattr(container, "cache_path", None)
     if base is None:
         return {c: dict(sizes_by_comp.get(c) or {}) for c in read_components}, 0
     base_dir = Path(base)
-    head_comp: Optional[str] = None
-    topo_path = base_dir / "topology.json"
-    if topo_path.is_file():
-        topo = json.loads(topo_path.read_text(encoding="utf-8"))
-        flow = topo.get("flow") or {}
-        hc = (flow.get("vlm") or {}).get("head_component") or (flow.get("generation") or {}).get("head_component")
-        head_comp = str(hc) if hc else None
-
+    topology = json.loads((base_dir / "topology.json").read_text(encoding="utf-8"))
+    stored = index_of(base_dir)
     streamable: Dict[str, Dict[str, int]] = {}
     pinned_bytes = 0
     for comp in read_components:
-        wi_path = base_dir / "components" / comp / "weights_index.json"
-        tensors = json.loads(wi_path.read_text(encoding="utf-8")).get("tensors") or {} if wi_path.is_file() else {}
+        tensors = stored(comp)
         for key, size in (sizes_by_comp.get(comp) or {}).items():
             if is_block_key(key):
                 continue
-            entry = tensors.get(key) or {}
-            sem = entry.get("semantic") or {}
-            btype = str(sem.get("block_type") or "").strip().lower()
-            shape = entry.get("shape") or ()
-            is_role = (
-                btype == "emb"
-                or btype in ("head", "lm_head")
-                or (head_comp is not None and comp == head_comp and len(shape) == 2)
-            )
-            if is_role:
+            if disk_role(topology, stored, comp, key, (tensors.get(key) or {}).get("shape") or ()):
                 streamable.setdefault(comp, {})[key] = int(size)
             else:
                 pinned_bytes += int(size)

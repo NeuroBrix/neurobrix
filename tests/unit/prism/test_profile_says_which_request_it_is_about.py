@@ -2,8 +2,8 @@
 
 `estimate_peak_memory()` with no argument used to build `InputConfig()` - a
 1024x1024 batch-2 image request - and apply it to whatever graph it held,
-through the positional base that calls `s1` a latent height. For a video
-component that binds the TIME axis to a spatial extent, and nothing in the
+binding `s1` to a latent height. For a video component that binds the TIME
+axis to a spatial extent, and nothing in the
 returned profile said which request the number was about.
 
 Pinned here: the default now binds to the extents the container was built at
@@ -31,11 +31,7 @@ def _graph(build_time: int, coefficient: int):
     steep one step away, which is why the instrument has to be a RATIO between
     two bindings and not a look at either one.
     """
-    # Every node carries its own `build` annotation: the resolver has a TRUST
-    # GATE and uses an expression only when that annotation reproduces the
-    # concrete dim at the same index. A fixture without it is silently resolved
-    # from the concrete shape, so the profile does not move with the request and
-    # the test measures the fallback instead of the feature.
+    # every node carries the build value the shape is checked against
     time = {"type": "symbol", "id": "s1", "trace": build_time}
     if coefficient == 1:
         dim = time
@@ -98,11 +94,11 @@ def test_the_repr_carries_the_binding(tmp_path):
 
 
 def test_a_graph_with_no_build_value_is_refused_not_guessed(tmp_path):
-    """A partial symbol map is completed by a positional guess downstream."""
+    """A symbol without its build extent is refused by its name."""
     graph = _graph(build_time=9, coefficient=1)
     graph["symbolic_context"]["symbols"]["s1"].pop("trace_value")
     prof = _profiler(tmp_path, graph)
-    with pytest.raises(ValueError, match="no build-time value"):
+    with pytest.raises(ValueError, match="states no build extent"):
         prof.estimate_peak_memory(dtype_bytes=2)
 
 

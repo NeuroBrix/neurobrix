@@ -1,9 +1,19 @@
 {
+  "components": {
+    "vision": {},
+    "linear_proj": {},
+    "model.model": {},
+    "model.lm_head": {}
+  },
   "flow": {
+    "type": "vlm",
+    "generation": {
+      "lm_component": "model.model",
+      "head_component": "model.lm_head"
+    },
     "vlm": {
       "vision_component": "vision",
-      "vision_projection_component": "linear_proj",
-      "lm_component": "model.model"
+      "vision_projection_component": "linear_proj"
     }
   }
 }

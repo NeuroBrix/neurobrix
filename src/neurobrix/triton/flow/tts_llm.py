@@ -189,8 +189,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
 
         # Load auxiliary weights
-        aux_weights = auxiliary_weights(self.ctx.executors[lm_name]._weights, lm_stage["auxiliary_weights"],
-                                        f"tts_llm {lm_name}")
+        aux_weights = auxiliary_weights(self.ctx.executors[lm_name], lm_stage)
 
         text_emb_w = aux_weights.get("text_emb")
         speech_emb_w = aux_weights.get("speech_emb")
@@ -309,29 +308,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         generated_ids: list = []
 
-        # Diagnostic component-isolation hook (gated, default-off): force a fixed
-        # speech-token sequence (skip decode) so the token2wav leg can be diffed
-        # across engines on IDENTICAL tokens. Mirror of core (R30). Same class as
-        # NBX_DUMP_TIDS.
-        import os as _os_fsi
-        _force_ids = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS")
-        _t3dump = _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")  # teacher-forcing dump
-        _forced_seq = None
-        if _force_ids:
-            import json as _j_fsi
-            _forced_seq = [int(t) for t in _j_fsi.load(open(_force_ids, encoding="utf-8"))]
-            if _t3dump:
-                generated_ids = []  # filled by the teacher-forcing loop below
-                _log.debug(f"   [{lm_name}] TEACHER-FORCING {len(_forced_seq)} tokens; "
-                           f"dumping t3 logits -> {_t3dump}")
-            else:
-                generated_ids = list(_forced_seq)
-                _log.debug(f"   [{lm_name}] FORCED {len(generated_ids)} speech tokens "
-                           f"from {_force_ids} (decode skipped)")
-
-        _teacher = bool(_force_ids and _t3dump)
-        _nsteps = len(_forced_seq) if _teacher else (0 if _force_ids else max_tokens)
-        for step in range(_nsteps):
+        for step in range(max_tokens):
             # Conditional (and, under CFG, unconditional) forward(s) -> logits.
             cond_logits_np = _t3_logits(last_embed_np if _cond_steps.one_token else context_np, seq_len)
             if cond_logits_np is not None:
@@ -349,25 +326,18 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 logits_np = TritonCFGEngine.apply_guidance(cond_logits_np, uncond_logits_np, guidance_scale,
                                                            guidance_formula)
 
-            if _teacher:
-                # Teacher-forcing: dump logits, advance along the forced token path
-                # (NOT the sampled one) so all modes see the identical context.
-                _dump_t3_logits_np(_t3dump, step, cond_logits_np,
-                                   uncond_logits_np, logits_np)
-                next_token = _forced_seq[step]
-            else:
-                from neurobrix.kernels import census as _census
-                # a census shadow has no values: the draw is token 0 (a softmax over its logits drew NaN, 2026-09-22)
-                next_token = 0 if _census.active() else draw_from_masked_logits(
-                    logits_np[0, 0, :].astype(np.float64), temperature, top_p=top_p, min_p=min_p,
-                    seen_ids=generated_ids, repetition_penalty=repetition_penalty, rng=rng)
+            from neurobrix.kernels import census as _census
+            # a census shadow has no values: the draw is token 0 (a softmax over its logits drew NaN, 2026-09-22)
+            next_token = 0 if _census.active() else draw_from_masked_logits(
+                logits_np[0, 0, :].astype(np.float64), temperature, top_p=top_p, min_p=min_p,
+                seen_ids=generated_ids, repetition_penalty=repetition_penalty, rng=rng)
             generated_ids.append(next_token)
 
-            if next_token == eos_token_id and not _teacher:
+            if next_token == eos_token_id:
                 break
             # The stop seam (Studio request 3, decode_stop): ends the decode
             # here as if its length were reached. stdlib-only (R33).
-            if not _teacher and decode_stop.requested(len(generated_ids)):
+            if decode_stop.requested(len(generated_ids)):
                 break
 
             # Embed new speech token for next step
@@ -380,7 +350,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             # A census shadow walks the context by bucket classes, not by tokens: the
             # positions up to the current bucket's top produce the keys this step produced,
             # so they are appended at once (triton/census.py::pace; 0 outside the shadow).
-            _skip = min(_triton_census.pace(seq_len), max(0, _nsteps - len(generated_ids)))
+            _skip = min(_triton_census.pace(seq_len), max(0, max_tokens - len(generated_ids)))
             if _skip:
                 token_embed = np.repeat(token_embed, 1 + _skip, axis=1)
                 generated_ids.extend([next_token] * _skip)
@@ -390,7 +360,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 context_np = np.concatenate([context_np, token_embed], axis=1)
                 if do_cfg:
                     uncond_context_np = np.concatenate([uncond_context_np, token_embed], axis=1)
-            if _skip and len(generated_ids) >= _nsteps:
+            if _skip and len(generated_ids) >= max_tokens:
                 break
 
         elapsed = (time.perf_counter() - start) * 1000
@@ -410,18 +380,12 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
         `seed`, which binds `global.output_audio` for the output dispatch. A census shadow meets every key class of the
         codes' extent (a value it does not have) up to the request's token bound."""
-        import os as _os_fsi
         from neurobrix.kernels import census as _census
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
         resolved, defaults = self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults
         speech_ids = speech_codes(generated_ids, defaults, self.ctx, _TOKEN_EMBED)
         if len(speech_ids) < len(generated_ids):
             _log.debug(f"   [tts_llm] Filtered {len(generated_ids) - len(speech_ids)} special tokens")
-        if _os_fsi.environ.get("NBX_DUMP_SPEECH_IDS"):
-            import json as _jd_si
-            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w", encoding="utf-8") as _f_si:
-                _jd_si.dump([int(t) for t in speech_ids], _f_si)
-            _log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
         leg = SpeechCFMLeg(self)
         dev = parse_device_idx(self.ctx.primary_device)
@@ -613,22 +577,3 @@ def _get_component_output(ctx, comp_name):
         if key in resolved and _is_tensor(resolved[key]):
             return resolved[key]
     return None
-
-
-def _dump_t3_logits_np(path, step, cond, uncond, comb) -> None:
-    """Teacher-forcing diagnostic (numpy mirror of core _dump_t3_logits): per-step
-    cond/uncond/CFG-combined logit stats so the free-running backbone can be
-    op-diffed across engines on an identical forced token path."""
-    import json as _j
-
-    def _st(a):
-        if a is None:
-            return None
-        f = np.asarray(a).reshape(-1).astype(np.float64)
-        return {"l2": float((f * f).sum() ** 0.5),
-                "head": [round(float(x), 5) for x in f[:8]],
-                "argmax": int(f.argmax())}
-    with open(path, "a", encoding="utf-8") as _fh:
-        _j.dump({"step": step, "cond": _st(cond),
-                 "uncond": _st(uncond), "comb": _st(comb)}, _fh)
-        _fh.write("\n")

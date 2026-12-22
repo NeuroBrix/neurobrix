@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -339,28 +338,6 @@ def test_twin_symmetry_pytorch_vs_triton():
         )
         assert py_rp == tr_rp
         assert py_rp.to_dict() == tr_rp.to_dict()
-
-
-@pytest.mark.parametrize("branch,plan_cls", [("pytorch", PyExecutionPlan), ("triton", TrExecutionPlan)])
-def test_execution_plan_serialization_roundtrip_and_backward_compat(tmp_path: Path, branch: str, plan_cls):
-    profile = _make_profile(branch, gpu_mbs=[16384, 16384], ram_mb=65536, interconnect="nvlink", bw_gbps=300.0)
-    plan = _make_plan(branch, weight_mb=22000.0, total_mb=24000.0, strategy="layer_streaming", loading_mode="lazy")
-    plan.residency_plan = compute_residency_plan(plan, profile)
-
-    plan_path = tmp_path / f"plan_{branch}.json"
-    plan.save(plan_path, hardware_profile=profile.id)
-
-    loaded = plan_cls.load(plan_path)
-    assert loaded.residency_plan is not None
-    assert loaded.residency_plan == plan.residency_plan
-
-    # Backward compatibility: older cached plan JSON without residency_plan key
-    raw = json.loads(plan_path.read_text())
-    raw.pop("residency_plan", None)
-    legacy_path = tmp_path / f"legacy_{branch}.json"
-    legacy_path.write_text(json.dumps(raw))
-    legacy_loaded = plan_cls.load(legacy_path)
-    assert legacy_loaded.residency_plan is None
 
 
 def test_inference_engine_status_and_release_cold_request():

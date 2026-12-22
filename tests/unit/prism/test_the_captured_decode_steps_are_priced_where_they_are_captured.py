@@ -38,7 +38,6 @@ No card. Run: python -m pytest tests/unit/prism/test_the_captured_decode_steps_a
 from __future__ import annotations
 
 import itertools
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -48,7 +47,7 @@ from neurobrix.pytorch.prism import sequence_graph_reserve as cgr
 from neurobrix.pytorch.prism.caching_pool_replay import CachingPool, expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.pytorch.prism.runtime_widths import ExecutedWidths
-from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, ExecutionPlan, PrismSolver
+from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, PrismSolver
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, V100_16GB, profile
 
 pytestmark = [pytest.mark.usefixtures("branch_side"), pytest.mark.branch_side("pytorch")]   # tests/conftest.py
@@ -64,19 +63,12 @@ def _switch_unset(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-# --- 1. the record: total_bytes and a saved plan ---
+# --- 1. the record: total_bytes ---
 
-def test_the_reserve_is_in_total_bytes_and_a_saved_plan_keeps_it_and_its_sentence(tmp_path):
+def test_the_reserve_is_in_total_bytes():
     m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
                         sequence_graph_bytes=204 * _MB, sequence_graph_note="captured decode step: ...")
     assert m.total_bytes == (2000 + 80 + 204) * _MB
-    plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
-                         component_memory={"model": m})
-    path = tmp_path / "plan.json"
-    plan.save(path)
-    back = ExecutionPlan.load(path).component_memory["model"]
-    assert back.sequence_graph_bytes == 204 * _MB and back.total_bytes == m.total_bytes
-    assert back.sequence_graph_note == "captured decode step: ..."
 
 
 # --- 2. the two rungs read it where the step is captured ---
@@ -680,49 +672,16 @@ def test_a_card_model_whose_driver_share_is_unmeasured_is_named_beside_the_large
     assert price.unmeasured_on == ("nvidia/ampere",)
 
 
-def test_a_fit_holding_a_reserve_short_of_its_driver_share_is_stated_as_no_bound_in_the_plan(tmp_path):
+def test_a_fit_holding_a_reserve_short_of_its_driver_share_is_stated_as_no_bound_in_the_plan():
     """The gates keep the reserve's fit (the share is measured at the first --compiled launch, before its plan); the
     plan carries the card models where it lacks the driver share and states every fit holding it is no bound there."""
     m = ComponentMemory("model", weight_bytes=2000 * _MB, activation_bytes=80 * _MB, overhead_bytes=0,
                         sequence_graph_bytes=86 * _MB, sequence_graph_note="captured decode step: ...",
                         sequence_graph_unmeasured_on=("nvidia/ampere",))
     assert "driver's graph memory on nvidia/ampere, unmeasured there: no bound" in cgr.plan_fields(m)["sequence_graph_fit"]
-    plan = ExecutionPlan(components={}, target_dtype="float16", total_memory_mb=m.total_mb, strategy="single_gpu",
-                         component_memory={"model": m})
-    plan.save(tmp_path / "plan.json")
-    assert ExecutionPlan.load(tmp_path / "plan.json").component_memory["model"].sequence_graph_unmeasured_on == (
-        "nvidia/ampere",)
     measured = ComponentMemory("model", weight_bytes=0, activation_bytes=0, overhead_bytes=0,
                                sequence_graph_bytes=86 * _MB, sequence_graph_note="captured decode step: ...")
     assert "sequence_graph_fit" not in cgr.plan_fields(measured)
-
-
-def test_a_dimension_that_does_not_evaluate_at_the_request_is_refused_not_read_at_its_build_value():
-    """x's batch is an expression of a symbol the request does not bind: the activation walk reads its build value
-    (1), the captured step's allocations refuse it by name."""
-    graph = _step_graph()
-    graph["tensors"]["input::x"]["symbolic_shape"] = {"dims": [{"type": "symbol", "id": "s_unbound", "trace": 1}, H]}
-    prof = ActivationProfiler(graph)
-    symbols = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1))
-    assert prof._resolve_shape(graph["tensors"]["input::x"], symbols) == [1, H]
-    with pytest.raises(ValueError, match=r"ZERO FALLBACK: a dimension of input::x is an expression that does not "
-                                         r"evaluate to a size at this request \(unbound symbol s_unbound\)"):
-        prof.tensor_shape("input::x", symbols)
-
-
-@pytest.mark.parametrize("dim, said", [("hidden_dim", "'hidden_dim' is bound by no symbol of the request"),
-                                        (2.5, "2.5 is neither a size nor a symbol")])
-def test_a_legacy_dimension_no_symbol_binds_is_refused_not_read_as_1(dim, said):
-    """A shape without symbolic dims, its dimension a name the request does not bind (or neither an int nor a name):
-    the activation walk reads 1 for it, the captured step's allocations refuse it by name."""
-    graph = _step_graph()
-    graph["tensors"]["input::x"].pop("symbolic_shape", None)
-    graph["tensors"]["input::x"]["shape"] = [dim, H]
-    prof = ActivationProfiler(graph)
-    symbols = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1))
-    assert prof._resolve_shape(graph["tensors"]["input::x"], symbols) == [1, H]
-    with pytest.raises(ValueError, match=f"ZERO FALLBACK: a dimension of input::x .*{re.escape(said)}"):
-        prof.tensor_shape("input::x", symbols)
 
 
 @pytest.mark.parametrize("case", ["not the decoder", "host only", "apple silicon", "sequential", "switch"])
@@ -866,7 +825,9 @@ def _step_graph_over_rows():
     -> mm under the fp32 wrapper -> y [rows, F] fp32 -> silu -> o [rows, F]."""
     g = _step_graph()
     for tid in ("input::x", "y", "o"):
-        g["tensors"][tid]["shape"] = ["seq_len"] + g["tensors"][tid]["shape"][1:]
+        built = g["tensors"][tid]["shape"]
+        g["tensors"][tid]["symbolic_shape"] = {"dims": [{"type": "symbol", "id": "s1", "trace": built[0]}, *built[1:]]}
+    g["symbolic_context"] = {"symbols": {"s1": {"name": "seq_len", "trace_value": g["tensors"]["y"]["shape"][0]}}}
     return g
 
 

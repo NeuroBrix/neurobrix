@@ -10,6 +10,7 @@ import numpy as np
 
 from neurobrix.triton.flow import encoder_decoder as enc_dec_mod
 from neurobrix.triton.flow import tts_llm as tts_llm_mod
+from tests.unit.decoder_facts import Executor
 
 
 class _MockTensor:
@@ -124,7 +125,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
         ),
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d), resolve_all=lambda: resolved),
         modules={"tokenizer": SimpleNamespace(encode=lambda t, **kw: [1, 2])},
-        executors={"lm": SimpleNamespace(_weights={"te": np.ones((8, 4), dtype=np.float32),
+        executors={"lm": Executor(_weights={"te": np.ones((8, 4), dtype=np.float32),
                                                    "se": np.ones((8, 4), dtype=np.float32), "sh": _MockTensor(head_np)})},
         persistent_mode=True,
         primary_device="cuda:0",

@@ -21,9 +21,9 @@ def execute_gated_delta_rule(
     beta: Any,
     state: Optional[Any] = None,
     *,
-    qk_l2norm: bool = True,
-    eps: float = 1e-6,
-    scale: Optional[float] = None,
+    qk_l2norm: bool,
+    eps: float,
+    scale: float,
     return_state: bool = False,
 ) -> Union[Any, Tuple[Any, Any]]:
     """Execute ``custom::gated_delta_rule`` on GPU via ``nbxtensor.nn.functional.gated_delta_rule``."""
@@ -55,8 +55,6 @@ def execute_gated_delta_rule(
                 "(DtypeEngine precision contract violated)"
             )
 
-    dk = int(q.shape[-1])
-    eff_scale = float(dk ** -0.5) if scale is None else float(scale)
 
     out, state_out = _F.gated_delta_rule(
         q,
@@ -67,7 +65,7 @@ def execute_gated_delta_rule(
         state,
         qk_l2norm=bool(qk_l2norm),
         eps=float(eps),
-        scale=eff_scale,
+        scale=float(scale),
         compute_dtype=DType.float32,
     )
     return (out, state_out) if return_state else out

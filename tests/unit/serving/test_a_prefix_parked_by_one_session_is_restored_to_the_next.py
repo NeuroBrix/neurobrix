@@ -22,7 +22,11 @@ from neurobrix.core.state.kv_tier import KVTier
 from nbxtensor.memory.kv_session import KVSession
 
 from neurobrix.triton import kv_host_tier as backend      # an import failure is a collection failure, never a skip
+from tests.unit.decoder_facts import decoding
 
+#: the package of a text model whose decoder is `model`
+PACKAGE = SimpleNamespace(defaults={}, topology=decoding("autoregressive_generation", "model",
+                                                         generation={"type": "autoregressive_text"}))
 TPP, LAYERS, KB, VB = 4, 2, 16, 16          # positions a page, layers, K bytes and V bytes a page of one layer
 
 
@@ -449,7 +453,7 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
 
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
-            topology={"flow": {"generation": {"type": "autoregressive_text"}}},
+            topology=PACKAGE.topology,
             defaults={},
         ),
         kv_session=None,
@@ -462,7 +466,7 @@ def test_triton_execute_steps_restore_branch_uses_real_triton_lm_session(monkeyp
     )
     handler = TritonAutoregressiveHandler(ctx, None, None, None)
 
-    def _fake_create_session(gen_info):
+    def _fake_create_session():
         handler._private_kv = priv_cache
         handler._primary_kv_cache = None
         return real_session
@@ -552,7 +556,7 @@ def test_triton_batch2_skips_restore_and_park_and_resets_primary_kv_cache():
 
     h._primary_kv_cache = SimpleNamespace(k_pools=[])
     h.ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}),
+        pkg=SimpleNamespace(topology=PACKAGE.topology, defaults={}),
         kv_session=None,
         kv_tier=None,
         plan=SimpleNamespace(kv_cache_plan=None),
@@ -565,7 +569,7 @@ def test_triton_batch2_skips_restore_and_park_and_resets_primary_kv_cache():
     class _StopAfterReset(Exception):
         pass
 
-    h._create_session = lambda _g: (_ for _ in ()).throw(_StopAfterReset())
+    h._create_session = lambda: (_ for _ in ()).throw(_StopAfterReset())
     with pytest.raises(_StopAfterReset):
         next(h.execute_steps())
     assert h._primary_kv_cache is None
@@ -588,7 +592,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
     sess = SimpleNamespace(kv_wrapper=SimpleNamespace(cache=kv_cache), recurrent_state=None)
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
-            topology={"flow": {"generation": {"type": "autoregressive_text"}}},
+            topology=PACKAGE.topology,
             defaults={},
         ),
         kv_session=None,
@@ -614,7 +618,7 @@ def test_pytorch_execute_steps_passes_restore_into_start_to_request_steps(monkey
         def set_generation_params(self, **kw): pass
         def set_prompt_ids(self, ids): pass
 
-    monkeypatch.setattr(h, "_create_session", lambda _g: sess)
+    monkeypatch.setattr(h, "_create_session", lambda: sess)
     monkeypatch.setattr(h, "_create_strategy", lambda _g, _s: SimpleNamespace(create_generator=lambda d, v, t: _FakeGen()))
     monkeypatch.setattr(h, "_tokenize", lambda _g, _d: torch.tensor([[10, 20, 30, 40, 50, 60, 70, 80, 90]], dtype=torch.long))
     monkeypatch.setattr(h, "_request_steps", _fake_req_steps)
@@ -706,7 +710,8 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
         SimpleNamespace(
             kv_tier=SimpleNamespace(restore_into=lambda *a: called.append("triton") or 8),
             kv_session=None,
-            primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])}),
+            primary_device="cuda:0", pkg=PACKAGE,
+            plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])}),
         ),
         None, None, None,
     )
@@ -722,7 +727,10 @@ def test_split_cache_without_primary_layer_map_skips_restore_with_log_on_both_br
     cfg = KVCacheConfig(num_layers=2, num_kv_heads=2, k_head_dim=4, v_head_dim=4, max_cache_len=16, dtype="float32")
     pt_cache = PagedKVCache(cfg, page_tokens=4, async_release=False)
     pt_cache.place(torch.device("cpu"), None)
-    ph = AutoregressiveHandler(SimpleNamespace(primary_device="cuda:0", plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])})), None, None, None)
+    ph = AutoregressiveHandler(SimpleNamespace(
+        primary_device="cuda:0", pkg=PACKAGE,
+        plan=SimpleNamespace(components={"model": SimpleNamespace(device="cuda:0", devices=["cuda:0", "cuda:1"])}),
+    ), None, None, None)
     with caplog.at_level(logging.INFO):
         assert ph._can_restore_prefix(pt_cache) is False
     assert "prefix reuse off: no layer map on a split cache" in caplog.text
@@ -762,20 +770,20 @@ def test_split_plan_allocation_skips_prefix_reuse_on_both_twins(caplog):
     cache_empty = PagedKVCache(cfg, page_tokens=4, async_release=False)
     cache_empty.place(torch.device("cpu"), None)
     pt_h = object.__new__(AutoregressiveHandler)
-    pt_h.ctx = SimpleNamespace(plan=split_plan, executors={"model": SimpleNamespace()})
+    pt_h.ctx = SimpleNamespace(plan=split_plan, pkg=PACKAGE, executors={"model": SimpleNamespace()})
     with caplog.at_level(logging.INFO):
-        assert pt_h._can_restore_prefix(cache_empty, {"component": "model"}) is False
+        assert pt_h._can_restore_prefix(cache_empty) is False
     assert any("prefix reuse off: no layer map on a split cache" in r.message for r in caplog.records)
 
     # Triton: _place_private_cache_for_restore with real split plan and no/partial primary pools -> returns False + named log line
     caplog.clear()
     tr_h = object.__new__(TritonAutoregressiveHandler)
-    tr_h.ctx = SimpleNamespace(plan=split_plan, executors={"model": SimpleNamespace()})
+    tr_h.ctx = SimpleNamespace(plan=split_plan, pkg=PACKAGE, executors={"model": SimpleNamespace()})
     tr_cache = SimpleNamespace(k_pools=[None, None, None, None], num_layers=4)
     tr_h._private_kv = tr_cache
     tr_h._primary_kv_cache = SimpleNamespace(k_pools=[SimpleNamespace(device="cuda:0"), None])  # partial map
     with caplog.at_level(logging.INFO):
-        assert tr_h._place_private_cache_for_restore(tr_cache, SimpleNamespace(device="cuda:0"), {"component": "model"}) is False
+        assert tr_h._place_private_cache_for_restore(tr_cache, SimpleNamespace(device="cuda:0")) is False
     assert any("prefix reuse off: no layer map on a split cache" in r.message for r in caplog.records)
 
 
@@ -814,7 +822,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
     tr_h._unload_non_lm_weights = lambda *a, **kw: None
     tr_h._decode_audio_tokens = lambda *a, **kw: None
     tr_h._resolved_with_the_prefilled_ids = lambda ids: {}
-    assert tr_h._restore_prefix(None, fake_session, [1, 2, 3], 1, "autoregressive_image", {"type": "autoregressive_image"}) == 0
+    assert tr_h._restore_prefix(None, fake_session, [1, 2, 3], 1, "autoregressive_image") == 0
     tr_h._park_prefix_after_prefill(None, fake_session, [1, 2, 3], 1, "autoregressive_image")
     tr_h._finalize_execute(
         {"type": "autoregressive_image"},
@@ -844,7 +852,7 @@ def test_autoregressive_image_skips_restore_and_park_on_both_twins():
         def set_generation_params(self, **kw): pass
         def set_prompt_ids(self, ids): pass
         def get_generated_tokens(self): return torch.tensor([[4, 5]])
-    pt_h._create_session = lambda _g: fake_session
+    pt_h._create_session = lambda: fake_session
     pt_h._create_strategy = lambda _g, _s: SimpleNamespace(create_generator=lambda d, v, t: _FG(), process_output=lambda *a, **kw: None)
     pt_h._tokenize = lambda _g, _d: torch.tensor([[1, 2, 3]], dtype=torch.long)
     seen_starts = []

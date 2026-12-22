@@ -80,7 +80,7 @@ def test_flow_context_propagates_chunked_prefill_tokens_to_graph_lm_session():
     sess = h._finalize_session(
         SimpleNamespace(_dag={}), {}, None,
         SimpleNamespace(cache=SimpleNamespace(page_tokens=4, host_spill=None, card_pages=0)),
-        8, ["input_ids"], False, False, 2, {}, lambda *_a: None, None,
+        8, ["input_ids"], False, False, 2, {}, lambda *_a: None, None, None,
     )
     called = []
     sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)

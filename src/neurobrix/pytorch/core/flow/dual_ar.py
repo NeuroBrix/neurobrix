@@ -135,7 +135,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                           num_codebooks: int, semantic_begin_id: int, stop_ids: tuple, max_tokens: int,
                           temperature: float, top_p: float, defaults: Dict[str, Any], device):
         """Run the slow+fast DualAR generation loop and pack acoustic codes into `[1, N, T]`."""
-        import os as _os_diag
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
         log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens}, N={num_codebooks})...")
@@ -183,13 +182,8 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
             slow_logits = logits[:, pos, :].clone()
             log_topk(slow_logits, len(slow_history))
-            _dsl = _os_diag.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
-            if _dsl and len(slow_history) == 0:
-                np.save(_dsl, slow_logits.detach().float().cpu().numpy())
             slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p, sampling,
                                                slow_history, sampler_rng)
-            if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
-                log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
             if ends_turn(slow_token, stop_ids):
                 break
             slow_history.append(slow_token)
@@ -209,26 +203,10 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _dequantize_and_decode(self, stages: List[Dict[str, Any]], num_codebooks: int, acoustic_codes: List[List[int]], device) -> None:
         """Run codec.quantizer.decode and codec.decoder over generated acoustic codes."""
-        import os as _os_diag
         codes = torch.zeros(1, num_codebooks, len(acoustic_codes), dtype=torch.long, device=device)
         for t_idx, ac in enumerate(acoustic_codes):
             for r, v in enumerate(ac):
                 codes[0, r, t_idx] = v
-        # ── Diagnostic harness (default-off, §8 retained-diag class) - fixed-codes
-        # injection for op-level cross-engine (compiled vs sequential) codec diffs.
-        # The backbone emits different codes per engine even at fixed seed, so a
-        # plain fingerprint diff of the codec is confounded; dump once, then replay
-        # IDENTICAL codes into both engines to isolate the codec compute divergence.
-        _dump_codes = _os_diag.environ.get("NBX_DUALAR_DUMP_CODES", "")
-        _fixed_codes = _os_diag.environ.get("NBX_DUALAR_FIXED_CODES", "")
-        if _dump_codes:
-            np.save(_dump_codes, codes.detach().cpu().numpy())
-            log.debug(f"   [diag] dumped codes {list(codes.shape)} -> {_dump_codes}")
-        if _fixed_codes:
-            _arr = np.load(_fixed_codes)
-            codes = torch.as_tensor(_arr, dtype=torch.long, device=device)
-            acoustic_codes = [[int(codes[0, r, t_i]) for r in range(codes.shape[1])] for t_i in range(codes.shape[2])]
-            log.debug(f"   [diag] FIXED codes injected {list(codes.shape)} <- {_fixed_codes}")
         self._ensure_weights_loaded("codec.quantizer")
         q_exec = self.ctx.executors["codec.quantizer"]
         # codec.quantizer.decode is fully symbolic in the .nbx (born-at-source seq:
@@ -239,11 +217,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         z = q_exec.run({"indices": codes})
         z = z.get("output") if isinstance(z, dict) else z
         log.debug(f"   [codec.quantizer] decode codes {list(codes.shape)} -> features {list(z.shape)}")
-        _dump_z = _os_diag.environ.get("NBX_DUALAR_DUMP_Z", "")
-        if _dump_z:
-            _zc = z.detach().float().cpu().numpy()
-            np.save(_dump_z, _zc)
-            log.debug(f"   [diag] z stats mean={_zc.mean():.5f} std={_zc.std():.5f} absmax={abs(_zc).max():.5f} -> {_dump_z}")
         # Bind features as the decoder input. The topology reconcile wires the
         # decoder input via the connection `model.output_0 -> codec.decoder.x`
         # (the quantizer is inserted by this handler, so the decoder's InputResolver

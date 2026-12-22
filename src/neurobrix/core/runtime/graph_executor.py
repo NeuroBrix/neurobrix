@@ -1661,9 +1661,8 @@ class GraphExecutor:
         """Load the component's NON-BLOCK weights onto this executor, and nothing else.
 
         For a `layer_streaming` base executor: its pieces hold the weights their ops read, and
-        the flow reads the token embedding (and, per flow, a head or a norm) BY NAME from this
-        executor, outside the graph (`_get_embed_weight`, the audio-LLM stage, the triton
-        session). The loader's rule for a whole component already keeps every non-block key for
+        the flow reads the token table it declares, or a weight tied to it, from this
+        executor, outside the graph (`core/runtime/flow_reads.py`). The loader's rule for a whole component already keeps every non-block key for
         exactly that reader (`consumed_in_loader_space`); a weightless base broke it - the
         Mac's 30 "requires embed_tokens weight" refusals. `_load_args` is left unset on purpose,
         so a later rewrite (`set_moe_config`) does not load the whole component onto the base.
@@ -3107,25 +3106,10 @@ class GraphExecutor:
         """Get raw DAG dict (read-only access)."""
         return self._dag
 
-
-    def get_embed_tokens(self) -> "Optional[Any]":
-        """Get embedding weight tensor for token embedding (LLMs).
-
-        NeuroTax standard names: token_embed.weight, embed.weight
-        Some models prefix with 'model.': model.token_embed.weight
-        """
-        # Try exact NeuroTax names first
-        for pattern in ("token_embed.weight", "model.token_embed.weight",
-                        "embed.weight", "weight"):
-            if pattern in self._weights:
-                return self._weights[pattern]
-        # Fallback: find any 2D weight with 'embed' in key (NeuroTax standard)
-        for key, weight in self._weights.items():
-            if "embed" in key and weight.dim() == 2:
-                return weight
-        return None
-
-    get_embed_weight = get_embed_tokens
+    def held_weight(self, name: str) -> Any:
+        """The weight stored under `name` as this executor holds it, for a flow that reads it outside the graph; None
+        when it holds no such weight."""
+        return (self._weights or {}).get(name)
 
     def release_run_tensors(self) -> None:
         """Drop what the last run left in the arena - its inputs and its intermediates, outputs included - keeping

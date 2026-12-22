@@ -19,13 +19,12 @@
   of the build's own processor (`input_processor.prepare_image_inputs`, `image_dsp.clip_view_shape`),
   whatever the request's height and width: Wan2.1-I2V's image encoder runs at 224x224. Its height and
   width symbols bound by name took the request's latent grid (60x104 at 480x832).
-* **A vision-language model's vision tower** - the request's image reaches it as the build's processor
-  makes it (`input_processor.prepare_image_inputs`, the function the CLI runs): `hidden_states` the patch rows,
-  `grid_thw` the grid whose VALUES bind its grid symbols (the flow's contract, pytorch/core/flow/vlm.py and
-  triton/flow/vlm.py). Unbound, every one of them took its build extent under the placement floor:
-  Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020 fp32 attention, 9.9 GB
-  of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on Apple silicon and on a
-  16 GB card (2026-10-14).
+* **A vision-language model's vision tower** - the request's image or video reaches it as the container's preparation
+  makes it (`visual.read_visual`, the function the run calls), under the names its graph gives its inputs: the shape of
+  its pixels, and the grid or the sizes whose VALUES bind its symbols. Unbound, every one of them took its build extent
+  under the placement floor: Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020
+  fp32 attention, 9.9 GB of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on
+  Apple silicon and on a 16 GB card (2026-10-14).
 * **A VACE control encoder's pair** - under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
   its batch (`image_dsp.VACE_CONTROL_CLIPS`, the CLI's `vace_control_pair_np`).
@@ -38,6 +37,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
 
 
 class _Shape:
@@ -76,10 +77,12 @@ class FlowBindings:
     topology (`run.request_input_config`), asked per component graph by `build_symbol_map`."""
 
     def __init__(self, topology: Dict[str, Any], cache_path, container_name: Optional[str] = None,
-                 cfg_split_components=(), image_path: Optional[str] = None):
+                 cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
+                 fps: Optional[float] = None):
         self.topology = topology or {}
-        # the request's image (`--input-image`): what a vision tower is fed, through the build's processor
-        self.image_path = image_path
+        # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
+        self.image_path, self.video_path, self.fps = image_path, video_path, fps
+        self._visual = None
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -108,14 +111,7 @@ class FlowBindings:
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
         Janus-Pro-7B, built at 704 positions (576 image tokens + 128), priced its text logits over 5 x 704 rows,
         687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the reference GPU host's split on a V100, 2026-10-28)."""
-        gen = self.flow.get("generation") or {}
-        lm = gen.get("lm_component")
-        if not lm or self.cache_path is None:
-            return None
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        if resolve_flow_name(lm, names) != comp:
+        if self.cache_path is None or decode_lm_component(self.topology) != comp:
             return None
         asked = getattr(input_config, "seq_len", None) if input_config is not None else None
         if asked:
@@ -133,29 +129,23 @@ class FlowBindings:
         a 1 024-row prefill chunk, for logits no engine computes (2026-11-10). None for any other component, and for
         a scoring request (`InputConfig.scoring`, `--set global.score_mode=1`), whose head does run every position
         (`get_logits_all`): its rows are the request's."""
-        head = (self.flow.get("generation") or {}).get("head_component")
-        if not head or self.cache_path is None or getattr(input_config, "scoring", False):
+        if getattr(input_config, "scoring", False) or not self._decodes():
             return None
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        return 1 if resolve_flow_name(head, names) == comp else None
+        generation = self.flow["generation"]
+        return 1 if comp in (generation.get("head_component"), decoder_names(self.flow)[1]) else None
 
     def head_runs_without_amp(self, comp: str) -> bool:
-        """True when `comp` is the TEXT generation head, which the compiled flow runs with AMP off
-        (`core/flow/autoregressive.py` `_create_strategy`: "logits are scores, not activations" - the fp32 upcast would
-        copy vocabulary x hidden). With AMP off no dtype wrapper copies an operand (`DtypeEngine.compile_op`), so the
-        head's transposed weight is read as the view it is: its bytes are no activation on the compiled engine either
-        (`profiler.weight_transposes_read_in_place`, the Triton engines' rule). Not the image-token head nor a VLM's
-        head: the flow leaves their AMP on, and their price is unchanged."""
-        gen = self.flow.get("generation") or {}
-        head = gen.get("head_component")
-        if gen.get("type") != "autoregressive_text" or not head or self.cache_path is None:
-            return False
-        from neurobrix.triton.prism.time_estimate import resolve_flow_name
-        names = [p.name for p in (self.cache_path / "components").iterdir() if p.is_dir()] \
-            if (self.cache_path / "components").exists() else []
-        return resolve_flow_name(head, names) == comp
+        """True when `comp` is the text head (`lm_facts.decoder_names`), which every compiled flow runs with AMP off
+        (`LogitsHead`: "logits are scores, not activations" - the fp32 upcast would copy vocabulary x hidden). With AMP
+        off no dtype wrapper copies an operand (`DtypeEngine.compile_op`), so the head's transposed weight is read as
+        the view it is: its bytes are no activation on the compiled engine either
+        (`profiler.weight_transposes_read_in_place`, the Triton engines' rule). Not the image-token head: the flow
+        leaves its AMP on."""
+        return self._decodes() and decoder_names(self.flow)[1] == comp
+
+    def _decodes(self) -> bool:
+        """Whether the container's flow decodes tokens (`lm_facts.DECODING_FLOWS`)."""
+        return self.flow.get("type") in DECODING_FLOWS
 
     def prompt_facts(self, enc: str):
         """The diffusion prompt facts of text encoder `enc` (its tokenizer's `modules/<tok>/tokenizer_config.json`,
@@ -187,52 +177,26 @@ class FlowBindings:
                 out[enc] = diffusion_max_length(prompt)
         return out
 
-    @staticmethod
-    def _declared_preprocessor_shape(pc: Any) -> Optional[tuple]:
-        """Explicit (1, 3, H, W) declared by `preprocessor_config.json`, or None (never defaults to 224)."""
-        if not isinstance(pc, dict):
-            return None
-        crop = pc.get("crop_size")
-        if isinstance(crop, dict):
-            h, w = crop.get("height"), crop.get("width")
-            if isinstance(h, int) and not isinstance(h, bool) and h > 0 and isinstance(w, int) and not isinstance(w, bool) and w > 0:
-                return (1, 3, h, w)
-        elif isinstance(crop, int) and not isinstance(crop, bool) and crop > 0:
-            return (1, 3, crop, crop)
-        size = pc.get("size")
-        if isinstance(size, dict):
-            h, w = size.get("height"), size.get("width")
-            if isinstance(h, int) and not isinstance(h, bool) and h > 0 and isinstance(w, int) and not isinstance(w, bool) and w > 0:
-                return (1, 3, h, w)
-            for key in ("shortest_edge", "longest_edge"):
-                s = size.get(key)
-                if isinstance(s, int) and not isinstance(s, bool) and s > 0:
-                    return (1, 3, s, s)
-        elif isinstance(size, int) and not isinstance(size, bool) and size > 0:
-            return (1, 3, size, size)
-        return None
-
     def _vlm_declared_pixel_view(self, comp: str) -> Optional[Dict[str, tuple]]:
-        """{input name: shape} for a served VLM vision tower with no request image yet, read strictly from
-        the container's own declared vision size (`modules/processor/preprocessor_config.json`, contract 2.5, the one
-        preprocessing - amendment 17; a missing file is refused by name). None when it declares no extent: the
-        profiler then refuses the unbound height by name (ZERO FALLBACK)."""
+        """{input name: shape} for a served VLM vision tower with no request image yet: the largest picture its
+        container's preparation makes (`modules/processor/preprocessor_config.json`, contract 2.5; a missing file or
+        fact is refused by name). None for a preparation whose size is the image's own: the profiler then refuses the
+        unbound height by name (ZERO FALLBACK)."""
         vlm = self.flow.get("vlm") or {}
-        if comp != vlm.get("vision_component") or self.image_path:
+        if comp != vlm.get("vision_component") or self.image_path or self.video_path or self.cache_path is None:
             return None
-        names = [c.get("to", "").rpartition(".")[2] for c in self.topology.get("connections") or []
-                 if c.get("from") == "global.pixel_values" and c.get("to", "").rpartition(".")[0] == comp]
-        if not names and self.cache_path is not None and (self.cache_path / "components" / comp / "graph.json").exists():
-            if "input::pixel_values" in (self.graph(comp).get("tensors") or {}):
-                names = ["pixel_values"]
-        if not names:
+        from neurobrix.core.module.vision.visual import input_kinds
+        from neurobrix.core.module.vision.visual_facts import front_end, visual_facts
+        kind = front_end(self.cache_path)
+        if kind not in ("fixed_square_vlm", "longest_edge_patch_grid"):
             return None
-        if self.cache_path is None:
-            return None
-        from neurobrix.core.config.container_contract import read_member
-        shape = self._declared_preprocessor_shape(
-            read_member(self.cache_path / "modules" / "processor" / "preprocessor_config.json"))
-        return None if shape is None else {n: shape for n in names}
+        facts = visual_facts(self.cache_path, "image")
+        if kind == "fixed_square_vlm":
+            side = facts["image_size"]
+        else:
+            unit = facts["patch_size"] * facts["merge_size"]
+            side = -(-facts["longest_edge"] // unit) * unit
+        return {input_kinds(self.graph(comp), comp)["vectors"]: (1, 3, side, side)}
 
     def pixel_view(self, comp: str) -> Optional[Dict[str, tuple]]:
         """{input name: shape} of the image view the run feeds `comp` through `global.pixel_values`:
@@ -255,65 +219,32 @@ class FlowBindings:
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:
-        """{input name: shape or values} the VLM flow feeds its vision tower `comp` for the request's image -
-        `hidden_states` (the patch rows) and `grid_thw` (the grid, whose values bind symbols), the build's own
-        preprocessing (`input_processor.prepare_image_inputs`); None for any other component, or a request
-        with no image."""
-        v = self.flow.get("vlm") or {}
-        if comp != v.get("vision_component") or not self.image_path or self.cache_path is None:
+        """{input name: shape or values} the VLM flow feeds its vision tower `comp` for the request's image or video,
+        by the names its graph gives its inputs: the pixels' shape, and the arrays whose values bind symbols (a grid, the
+        sizes, the mask); the largest of the runs the tower makes. None for any other component, or a request with
+        neither."""
+        if comp != (self.flow.get("vlm") or {}).get("vision_component"):
             return None
-        from neurobrix.core.module.vision.input_processor import prepare_image_inputs
-        import numpy as np
-        in_cfg = v.get("input") or {}
-        ins = prepare_image_inputs(self.topology, self.container_name, str(self.image_path), self.cache_path)
-        if "input::pixel_position_ids" in (self.graph(comp).get("tensors") or {}):
-            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
-            pos = ins.get("global.pixel_position_ids")
-            if pix is None or pos is None:
-                raise ValueError(
-                    f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's "
-                    f"image - missing pixel_values/pixel_position_ids for '{comp}'"
-                )
-            return {
-                "pixel_values": tuple(int(d) for d in pix.shape),
-                "pixel_position_ids": tuple(int(d) for d in pos.shape),
-            }
-        if "input::all_pixel_values" in (self.graph(comp).get("tensors") or {}):
-            # the STAGED contract (the flow's own detection, TritonVLMEngine._execute_staged_splice): the tower
-            # takes the processor's three outputs, `tgt_sizes` binding by its values (MiniCPM-o-4_5)
-            names = ("all_pixel_values", "patch_attention_mask", "tgt_sizes")
-            missing = [n for n in names if f"global.{n}" not in ins]
-            if missing:
-                raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's "
-                                 f"image - no {missing} for the staged vision tower '{comp}'")
-            return {n: np.asarray(ins[f"global.{n}"].cpu().numpy() if hasattr(ins[f"global.{n}"], "cpu")
-                                  else ins[f"global.{n}"]) for n in names}
-        prep = v.get("preprocessing") or {}
-        ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else in_cfg.get("preprocessing")
-        if ptype == "longest_edge_patch_grid":
-            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
-            sizes = ins.get("global.image_sizes")
-            patch = prep.get("patch_size") if isinstance(prep, dict) else None
-            if pix is None or sizes is None or not isinstance(patch, int) or patch <= 0:
-                raise ValueError(f"ZERO FALLBACK: longest_edge_patch_grid requires pixel_values, image_sizes and "
-                                 f"positive patch_size for vision tower '{comp}' (got {sorted(ins)}, patch_size={patch!r})")
-            sz = np.asarray(sizes.cpu().numpy() if hasattr(sizes, "cpu") else sizes).reshape(-1, 2)
-            grid = np.array([[1, int(r[0]) // patch, int(r[1]) // patch] for r in sz], dtype=np.int64)
-            return {"pixel_values": tuple(int(d) for d in pix.shape), "grid_thw": grid}
-        if ptype == "pad_square_resize":
-            pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
-            if pix is None:
-                raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image - "
-                                 f"missing {in_cfg.get('image_variable', 'global.pixel_values')} for '{comp}'")
-            key = next((str(k)[7:] for k in (self.graph(comp).get("tensors") or {}) if str(k).startswith("input::")), "images")
-            return {key: tuple(int(d) for d in pix.shape)}
-        pix = ins.get(in_cfg.get("image_variable", "global.pixel_values"))
-        grid = ins.get(in_cfg.get("grid_variable", "global.image_grid_thw"))
-        if pix is None or grid is None:
-            raise ValueError(f"ZERO FALLBACK: the build's processor gave {sorted(ins)} for the request's image - "
-                             f"no patch rows or grid for the vision tower '{comp}'")
-        grid = np.asarray(grid.cpu().numpy() if hasattr(grid, "cpu") else grid)
-        return {"hidden_states": tuple(int(d) for d in pix.shape), "grid_thw": grid}
+        visual = self.request_visual()
+        if visual is None:
+            return None
+        from neurobrix.core.module.vision.visual import named_inputs
+        largest = max(visual.passes, key=lambda one: one.pixels.size)
+        return {name: value.shape if value is largest.pixels else value
+                for name, value in named_inputs(self.graph(comp), comp, *largest).items()}
+
+    def request_visual(self):
+        """The request's image or video as the container's preparation makes it (`visual.Visual`), read once, its pixels
+        kept as their shape alone; None for a request with neither, or a model that answers about no image."""
+        path = self.image_path or self.video_path
+        if self._visual is None and path and self.flow.get("vlm") and self.cache_path is not None:
+            import numpy as np
+            from neurobrix.core.module.vision.visual import read_visual
+            read = read_visual(self.cache_path, "image" if self.image_path else "video", str(path),
+                               None if self.image_path else self.fps)
+            self._visual = read._replace(passes=tuple(
+                one._replace(pixels=np.broadcast_to(np.float32(0), one.pixels.shape)) for one in read.passes))
+        return self._visual
 
     def text_axes(self, input_config) -> Dict[tuple, int]:
         """{(loop component, input name): finalized length} - each pre-loop encoder's HIDDEN STATE

@@ -38,7 +38,6 @@ from .solver import (
     KVCachePlan,
     ExecutionPlan,
     # Backward compat
-    PipelineExecutionPlan,
     # Import planning
     PrismImportPlanner,
     ImportPlan,
@@ -82,7 +81,6 @@ __all__ = [
     "ComponentMemory",
     "DeviceState",
     "KVCachePlan",
-    "PipelineExecutionPlan",
     "PrismImportPlanner",
     "ImportPlan",
     # Backward compatibility aliases

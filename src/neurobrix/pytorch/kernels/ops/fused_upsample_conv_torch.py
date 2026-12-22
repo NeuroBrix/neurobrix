@@ -410,12 +410,10 @@ def _tiled_conv2d_spatial_torch(
 
 def tiled_rms_norm_spatial(
     input_tensor,
-    weight=None,
-    eps: float = 1e-6,
-    tile_factor: int = 4,
-    *args,
+    weight,
+    eps: float,
+    tile_factor: int,
     weight_dtype=None,   # accepted for the interceptor's one signature; the torch norm keeps the weight's own dtype
-    **kwargs,
 ):
     """Tile RMS norm along H bands.
 

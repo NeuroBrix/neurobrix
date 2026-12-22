@@ -70,7 +70,8 @@ def _solver(solver_mod, topo_mod, mode, usable_mb=13_000.0, host_mb=HOST_MB):
                               cpu=SimpleNamespace(ram_mb=host_mb * 2))
     dev = SimpleNamespace(device_string="cuda:0", capacity_mb=16_000.0, budget_mb=16_000.0,
                           free_mb=16_000.0, recommended_mb=16_000.0, tile_rung_mb=0.0,
-                          get_cost_multiplier=lambda d: 1.0, spec=SimpleNamespace(has_unified_memory=False))
+                          get_cost_multiplier=lambda d: 1.0,
+                          spec=SimpleNamespace(has_unified_memory=False, brand="apple", architecture="apple_m4_pro"))
     return s, profile, [dev]
 
 
@@ -156,15 +157,12 @@ def test_the_card_cache_follows_the_free_figure(solver_mod, topo_mod, mode, monk
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)
-def test_the_host_side_travels_with_the_plan_and_is_stated(solver_mod, topo_mod, mode, tmp_path):
+def test_the_host_side_travels_with_the_plan_and_is_stated(solver_mod, topo_mod, mode):
     alloc = solver_mod.ComponentAllocation(name="lm", devices=["cuda:0"], dtype="float16", memory_mb=1.0,
                                            architecture="volta", vendor="nvidia", strategy="expert_store",
                                            expert_cache_mb=4_000.0, expert_host_pinned_mb=6_000.0)
     plan = solver_mod.ExecutionPlan(components={"lm": alloc}, target_dtype="float16", total_memory_mb=1.0,
                                     component_memory={}, strategy="zero3")
-    plan.save(tmp_path / "plan.json")
-    back = solver_mod.ExecutionPlan.load(tmp_path / "plan.json")
-    assert back.components["lm"].expert_host_pinned_mb == 6_000.0
     assert solver_mod.plan_record(plan)["components"][0]["expert_store"]["expert_host_pinned_mb"] == 6_000.0
     text = solver_mod.explain_plan(plan)
     assert "6000 MB of experts pinned" in text and "layer order" in text, text
@@ -319,13 +317,6 @@ def test_m2_prism_reads_routing_record_once_and_hands_decision_to_plan(solver_mo
     lm = plan.components["lm"]
     assert lm.expert_frequency == freq
     assert lm.expert_host_homes is not None
-    # Round-trips through ExecutionPlan.save / load
-    full_plan = solver_mod.ExecutionPlan(components={"lm": lm}, target_dtype="float16", total_memory_mb=1.0,
-                                         component_memory={}, strategy="zero3")
-    full_plan.save(tmp_path / "plan.json")
-    back = solver_mod.ExecutionPlan.load(tmp_path / "plan.json")
-    assert back.components["lm"].expert_host_homes == lm.expert_host_homes
-    assert back.components["lm"].expert_frequency == freq
 
 
 @pytest.mark.parametrize("solver_mod,topo_mod,mode", TWINS)

@@ -21,21 +21,18 @@ import textwrap
 import pytest
 
 from neurobrix.core.runtime import lm_facts as F
+from tests.unit.decoder_facts import decoding
 
-VIBEVOICE_TOPO = {
-    "components": {"model.language_model": {}, "model.prediction_head": {}},
-    "flow": {"type": "next_token_diffusion",
-             "stages": [{"component": "model.language_model", "execution": "forward"},
-                        {"component": "model.prediction_head", "execution": "diffusion",
-                         "diffusion": {"condition_from": "model.language_model"}}]},
-}
+VIBEVOICE_TOPO = decoding(
+    "next_token_diffusion", "model.language_model", head="lm_head", components=["model.prediction_head"],
+    stages=[{"component": "model.language_model", "execution": "forward"},
+            {"component": "model.prediction_head", "execution": "diffusion",
+             "diffusion": {"condition_from": "model.language_model"}}])
 # the state the build declares for each decoder (core/state/price.py): what Prism prices the cache from
 VIBEVOICE_KV = {"kind": "kv", "layers": 28, "kv_heads": 12, "k_dim": 128, "v_dim": 128, "dtype": "bfloat16"}
 JANUS_KV = {"kind": "kv", "layers": 30, "kv_heads": 32, "k_dim": 128, "v_dim": 128, "dtype": "bfloat16", "window": 16384}
-JANUS_TOPO = {"components": {"language_model": {}, "gen_head": {}},
-              "flow": {"type": "autoregressive_generation",
-                       "generation": {"type": "autoregressive_image",
-                                      "lm_component": "language_model", "head_component": "gen_head"}}}
+JANUS_TOPO = decoding("autoregressive_generation", "language_model", head="gen_head",
+                      generation={"type": "autoregressive_image"})
 
 
 def _guidance_facts(root):
@@ -64,9 +61,9 @@ def test_a_decoder_without_lm_config_is_refused_by_name_whatever_else_the_packag
 
 
 def test_the_decoder_is_named_by_the_flow():
-    assert F.decode_lm_component(VIBEVOICE_TOPO, VIBEVOICE_TOPO["components"]) == "model.language_model"
-    assert F.decode_lm_component(JANUS_TOPO, JANUS_TOPO["components"]) == "language_model"
-    assert F.decode_lm_component({"flow": {"type": "iterative_process"}}, []) is None
+    assert F.decode_lm_component(VIBEVOICE_TOPO) == "model.language_model"
+    assert F.decode_lm_component(JANUS_TOPO) == "language_model"
+    assert F.decode_lm_component({"flow": {"type": "iterative_process"}}) is None
 
 
 def test_the_cache_holds_every_sequence_the_decoder_runs(tmp_path):

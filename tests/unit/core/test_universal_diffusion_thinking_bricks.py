@@ -355,7 +355,7 @@ def test_plan_gates_m6_m20_upfront_thinking_and_vace_strength_refusal(tmp_path, 
 
 def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
     from neurobrix.cli.commands.run import _attach_run_conditioning_inputs
-    from neurobrix.core.module.vision import image_dsp
+    from neurobrix.core.module.vision import image_dsp, video_frames
     from neurobrix.serving.engine import InferenceEngine
     from neurobrix.serving.openai_api import errors as api_errors
     from neurobrix.serving.openai_api.routes import _prepare_non_agent_chat
@@ -377,7 +377,7 @@ def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
         count_frames_and_secs=lambda _p: (len(frames), 1.0),
         read_frames=_fake_read_frames,
     )
-    monkeypatch.setattr(image_dsp, "ensure_python_dep", lambda *a, **kw: fake_ff)
+    monkeypatch.setattr(video_frames, "ensure_python_dep", lambda *a, **kw: fake_ff)
     fit = {"crop": "none", "resample": "bicubic"}
     clip = image_dsp.v2v_vae_condition_np("fake.mp4", height=16, width=16, num_frames=3, fit=fit)
     assert clip.shape == (1, 3, 3, 16, 16)

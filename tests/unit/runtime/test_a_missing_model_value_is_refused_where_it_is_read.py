@@ -18,6 +18,7 @@ import pytest
 
 import neurobrix.core.runtime  # noqa: F401  (pre-resolve the cfg<->runtime import cycle)
 from neurobrix.core.config.container_contract import ContractRefusal
+from tests.unit.decoder_facts import decoding
 
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 
@@ -55,7 +56,6 @@ def test_a_missing_speech_latent_fact_is_refused_by_name(tmp_path, key):
         speech_latent_facts(tmp_path, "acoustic", "m")
 
 
-_AR = {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "language_model"}}}
 
 
 # the latent extents of a request
@@ -105,6 +105,9 @@ def test_a_component_whose_container_declares_no_vae_scale_is_refused_by_name(tm
 
 
 # the next-token-diffusion flow
+NTD = decoding("next_token_diffusion", "lm", head="lm_head")
+
+
 @BRANCHES
 @pytest.mark.parametrize("defaults, missing", [
     ({"num_inference_steps": 10}, "guidance_scale"),
@@ -121,7 +124,7 @@ def test_a_next_token_diffusion_refuses_the_request_value_its_container_leaves_o
     engine = object.__new__(flow.TritonNextTokenDiffusionEngine if branch == "triton"
                             else flow.NextTokenDiffusionEngine)
     ids = {"speech_start_id": 1, "speech_end_id": 2, "speech_diffusion_id": 3}
-    engine.ctx = NS(pkg=NS(defaults=dict(ids, **defaults), cache_path=tmp_path, topology={},
+    engine.ctx = NS(pkg=NS(defaults=dict(ids, **defaults), cache_path=tmp_path, topology=NTD,
                            manifest={"model_name": "m"}),
                     primary_device="cuda:0", compute_dtype=lambda component: None, executors={}, modules={"tokenizer": object()},
                     variable_resolver=NS(resolved={"global.prompt": "a line"}))
@@ -133,7 +136,7 @@ def test_a_next_token_diffusion_refuses_the_request_value_its_container_leaves_o
 @BRANCHES
 def test_the_plan_names_the_decoder_of_the_flow_and_refuses_it_without_its_facts(branch, tmp_path):
     solver = _of(branch, "neurobrix.pytorch.prism.solver", "neurobrix.triton.prism.solver").PrismSolver
-    _write(tmp_path, "topology.json", dict(_AR, components={"vision": {}, "language_model": {}}))
+    _write(tmp_path, "topology.json", decoding("autoregressive_generation", "language_model", components=["vision"]))
     _write(tmp_path, "runtime/defaults.json", {"max_tokens": 8})
     container, plan = NS(cache_path=tmp_path), object.__new__(solver)
     assert plan._decoder_component(container) == "language_model"

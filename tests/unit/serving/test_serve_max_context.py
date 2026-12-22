@@ -28,6 +28,7 @@ from neurobrix.core.state.price import (
     validate_max_context,
 )
 from neurobrix.serving.server import ServingDaemon
+from tests.unit.decoder_facts import decoding
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
@@ -138,11 +139,7 @@ def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side
     ExecutionPlan = solver_mod.ExecutionPlan
     InputConfig = profiler_mod.InputConfig
 
-    topo = {
-        "components": {"model": {}},
-        "flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model"}},
-        "state": {"model": [KV_200K]},
-    }
+    topo = {**decoding("autoregressive_generation", "model"), "state": {"model": [KV_200K]}}
     defaults = {"max_tokens": 202752, "prompt_margin": 128}
 
     s = PrismSolver()
@@ -310,11 +307,7 @@ def test_prism_solver_admits_uncapped_64k_mha_without_max_tokens_at_dynamic_floo
         "kind": "kv", "layers": 30, "kv_heads": 32,
         "k_dim": 128, "v_dim": 128, "window": 65536,
     }
-    topo = {
-        "components": {"model": {}},
-        "flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model"}},
-        "state": {"model": [kv_64k_mha]},
-    }
+    topo = {**decoding("autoregressive_generation", "model"), "state": {"model": [kv_64k_mha]}}
     s = PrismSolver()
     s._serve_mode = True
     s._serve_requested = True

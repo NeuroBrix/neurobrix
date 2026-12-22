@@ -29,6 +29,13 @@ from neurobrix.triton.strategies.disk_tensor_stream import (
     stream_linear_chunks,
 )
 from neurobrix.triton.strategies.layer_streaming import LayerStreamingStrategy
+from tests.unit.decoder_facts import TABLE, decoding
+
+
+def _declares(container: Path, component: str, *, head=None, kind="autoregressive_generation") -> None:
+    """Write the topology of a container whose decoder is `component` (its table: `decoder_facts.TABLE`)."""
+    container.mkdir(parents=True, exist_ok=True)
+    (container / "topology.json").write_text(json.dumps(decoding(kind, component, head=head)), encoding="utf-8")
 
 
 def _write_safetensors(path: Path, tensors: dict[str, tuple[str, tuple[int, ...], bytes]]) -> dict[str, int]:
@@ -202,27 +209,28 @@ def test_disk_stream_plan_uses_pagesize_and_builds_specs(tmp_path: Path):
     comp_dir = tmp_path / "components" / "model"
     shard = comp_dir / "weights" / "model.safetensors"
     bf16_u16 = np.full((8, 4), 0x3F80, dtype=np.uint16)
-    _write_safetensors(shard, {"token_embed.weight": ("BF16", (8, 4), bf16_u16.tobytes())})
+    _write_safetensors(shard, {TABLE: ("BF16", (8, 4), bf16_u16.tobytes())})
     (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "size_bytes": 64, "semantic": {"module": "token", "block_type": "emb"}}}}),
+        json.dumps({"tensors": {TABLE: {"shard": "model.safetensors", "size_bytes": 64, "shape": [8, 4]}}}),
         encoding="utf-8",
     )
+    _declares(tmp_path, "model")
     container = SimpleNamespace(cache_path=str(tmp_path))
     flow_bytes, specs, seg_budget = resolve_flow_read_budget(
         ["model"],
-        {"model": {"token_embed.weight": 10 * 1024 * 1024, "norm.weight": 4096}},
+        {"model": {TABLE: 10 * 1024 * 1024, "norm.weight": 4096}},
         lambda k: k.startswith("layers."),
         2 * 1024 * 1024,
         ssd_stream_budget_mb=1,
         container=container,
     )
-    assert "token_embed.weight" in specs["model"]
-    assert specs["model"]["token_embed.weight"]["sf_dtype"] == "BF16"
-    assert specs["model"]["token_embed.weight"]["shape"] == [8, 4]
+    assert set(specs["model"]) == {TABLE}
+    assert specs["model"][TABLE]["sf_dtype"] == "BF16"
+    assert specs["model"][TABLE]["shape"] == [8, 4]
     assert seg_budget > 0 and flow_bytes < 2 * 1024 * 1024
 
-    eff_sizes = effective_key_sizes({"model": {"token_embed.weight": 10 * 1024 * 1024}}, specs)
-    assert eff_sizes["model"]["token_embed.weight"] == specs["model"]["token_embed.weight"]["chunk_bytes"]
+    eff_sizes = effective_key_sizes({"model": {TABLE: 10 * 1024 * 1024}}, specs)
+    assert eff_sizes["model"][TABLE] == specs["model"][TABLE]["chunk_bytes"]
 
 
 def test_host_ram_ledger_prices_streamed_key_at_chunk_without_blind_bypass(tmp_path: Path):
@@ -267,13 +275,23 @@ def test_host_ram_ledger_prices_streamed_key_at_chunk_without_blind_bypass(tmp_p
     assert with_stream.total_mb == pytest.approx(64.0, rel=1e-3)
 
 
+def _session_over(executor) -> TritonLMSession:
+    """A session whose token rows come from the table its decoder, held by `executor`, declares."""
+    from neurobrix.core.runtime.lm_facts import token_table
+    from neurobrix.triton.flow.table_gather import TokenRows
+    session = object.__new__(TritonLMSession)
+    session.token_rows = TokenRows(SimpleNamespace(executors={"model": executor}), lambda _name: None,
+                                   token_table(decoding("autoregressive_generation", "model"), "model"))
+    return session
+
+
 def test_end_to_end_plan_context_layer_streaming_and_session_embed(tmp_path: Path, monkeypatch):
     comp_dir = tmp_path / "components" / "model"
     shard = comp_dir / "weights" / "model.safetensors"
     emb = np.arange(16, dtype=np.float32).reshape(4, 4)
-    offsets = _write_safetensors(shard, {"token_embed.weight": ("F32", (4, 4), emb.tobytes())})
+    offsets = _write_safetensors(shard, {TABLE: ("F32", (4, 4), emb.tobytes())})
     (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "size_bytes": emb.nbytes}}}),
+        json.dumps({"tensors": {TABLE: {"shard": "model.safetensors", "size_bytes": emb.nbytes}}}),
         encoding="utf-8",
     )
 
@@ -285,12 +303,12 @@ def test_end_to_end_plan_context_layer_streaming_and_session_embed(tmp_path: Pat
         strategy="layer_streaming",
         disk_stream_tensors={
             "model": {
-                "token_embed.weight": {
+                TABLE: {
                     "kind": "embed",
-                    "weight_key": "token_embed.weight",
+                    "weight_key": TABLE,
                     "chunk_bytes": mmap.PAGESIZE,
                     "shard_path": str(shard),
-                    "base_offset": offsets["token_embed.weight"],
+                    "base_offset": offsets[TABLE],
                     "shape": [4, 4],
                     "sf_dtype": "F32",
                 }
@@ -303,28 +321,24 @@ def test_end_to_end_plan_context_layer_streaming_and_session_embed(tmp_path: Pat
     loaded_keys = []
 
     class FakeBaseExecutor:
-        device = "cpu"
+        device, dtype = "cpu", "float32"
         _dag = {}
         _weights = {}
 
         def non_block_keys(self, nbx_path, component):
-            return {"token_embed.weight", "norm.weight"}
+            return {TABLE, "norm.weight"}
 
         def load_flow_read_weights(self, nbx_path, component, keys=None):
             loaded_keys.extend(sorted(keys or ()))
             return len(keys or ())
 
-        def get_embed_tokens(self):
-            return None
-
-    monkeypatch.setattr("neurobrix.triton.prism.layer_partition.flow_reads_by_name", lambda *a, **kw: True)
     base = FakeBaseExecutor()
     ctx = StrategyContext(
         strategy_name="layer_streaming",
         allocations={"model": "cpu"},
         component_executors={"model": base},
         variable_resolver=None,
-        topology=None,
+        topology=decoding("autoregressive_generation", "model"),
         runtime_package=SimpleNamespace(cache_path=str(tmp_path)),
         disk_stream_tensors=plan.disk_stream_tensors,
     )
@@ -332,8 +346,7 @@ def test_end_to_end_plan_context_layer_streaming_and_session_embed(tmp_path: Pat
     strat._ensure_flow_reads("model", base)
     assert loaded_keys == ["norm.weight"]
 
-    sess = object.__new__(TritonLMSession)
-    sess.executor = base
+    sess = _session_over(base)
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([x.numpy() for x in ts], axis=dim), device="cpu"))
     ids = nbxtensor.from_numpy(np.array([[2, 0]], dtype=np.int64), device="cpu")
     out = sess._embed_from_ids(ids)
@@ -348,65 +361,48 @@ def test_cli_ssd_stream_budget_flag_defaults_zero():
         assert parser.parse_args(sub).ssd_stream_budget_mb == 0
         assert parser.parse_args([*sub, "--ssd-stream-budget-mb", "128"]).ssd_stream_budget_mb == 128
 
-def test_vlm_shared_steps_disk_stream_embed_ref_and_logits(tmp_path: Path, monkeypatch):
-    from neurobrix.core.flow.shared_steps import VLMSteps
+
+def test_a_vlm_reads_its_streamed_table_and_its_streamed_head(tmp_path: Path, monkeypatch):
     from neurobrix.triton.flow.vlm import TritonVLMEngine
 
-    comp_dir = tmp_path / "components" / "llm.model"
-    shard = comp_dir / "weights" / "model.safetensors"
-    emb = np.arange(16, dtype=np.float32).reshape(4, 4)
-    offsets = _write_safetensors(shard, {"token_embed.weight": ("F32", (4, 4), emb.tobytes())})
-
-    class FakeExec:
-        device = "cpu"
-        _weights = {}
-
-    base = FakeExec()
-    ctx = StrategyContext(
-        strategy_name="layer_streaming",
-        allocations={"llm.model": "cpu"},
-        component_executors={"llm.model": base},
-        variable_resolver=None,
-        topology=None,
-        runtime_package=SimpleNamespace(cache_path=str(tmp_path), defaults={}),
-        disk_stream_tensors={
-            "llm.model": {
-                "token_embed.weight": {
-                    "kind": "embed",
-                    "weight_key": "token_embed.weight",
-                    "chunk_bytes": mmap.PAGESIZE,
-                    "shard_path": str(shard),
-                    "base_offset": offsets["token_embed.weight"],
-                    "shape": [4, 4],
-                    "sf_dtype": "F32",
-                }
-            }
-        },
-    )
-    strat = LayerStreamingStrategy(ctx, "layer_streaming")
-    base.disk_stream_specs = ctx.disk_stream_tensors["llm.model"]
-    base.disk_stream_strategy = strat
-
-    steps = object.__new__(VLMSteps)
-    steps.ctx = SimpleNamespace(executors={"llm.model": base}, pkg=SimpleNamespace(defaults={}))
-    ref = steps._get_embed_weight("llm.model")
-    assert hasattr(ref, "stream_ids") and hasattr(ref, "stream_logits")
+    emb, head = np.arange(16, dtype=np.float32).reshape(4, 4), np.arange(16, dtype=np.float32)[::-1].reshape(4, 4).copy()
+    specs = {}
+    for component, weight, kind, values in (("llm.model", TABLE, "embed", emb), ("llm.lm_head", "weight", "lm_head", head)):
+        shard = tmp_path / "components" / component / "weights" / "model.safetensors"
+        offsets = _write_safetensors(shard, {weight: ("F32", (4, 4), values.tobytes())})
+        specs[component] = {weight: {"kind": kind, "weight_key": weight, "chunk_bytes": mmap.PAGESIZE,
+                                     "shard_path": str(shard), "base_offset": offsets[weight], "shape": [4, 4],
+                                     "sf_dtype": "F32"}}
+    executors = {c: SimpleNamespace(device="cpu", dtype="float32", _weights={}, disk_stream_specs=specs[c]) for c in specs}
+    topology = decoding("vlm", "llm.model", head="llm.lm_head")
+    strat = LayerStreamingStrategy(StrategyContext(
+        strategy_name="layer_streaming", allocations={c: "cpu" for c in specs}, component_executors=executors,
+        variable_resolver=None, topology=topology,
+        runtime_package=SimpleNamespace(cache_path=str(tmp_path), defaults={}), disk_stream_tensors=specs), "layer_streaming")
+    for executor in executors.values():
+        executor.disk_stream_strategy = strat
 
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([x.numpy() for x in ts], axis=dim), device="cpu"))
     monkeypatch.setattr(nbxtensor, "transpose", lambda t, d0, d1: nbxtensor.from_numpy(np.swapaxes(t.numpy(), d0, d1).copy(), device="cpu"))
     monkeypatch.setattr(nbxtensor, "matmul", lambda a, b, contract_half=None: nbxtensor.from_numpy(np.matmul(a.numpy(), b.numpy()), device="cpu"))
     monkeypatch.setattr(nbxtensor, "empty", lambda shape, dtype=None, device=None: _CpuPreallocBuf(shape, dtype))
+    monkeypatch.setattr("neurobrix.triton.flow.logits_head.parse_device_idx", lambda _device: 0)
+    monkeypatch.setattr("neurobrix.triton.flow.logits_head.transfer_tensor", lambda tensor, _place: tensor)
 
     vlm = object.__new__(TritonVLMEngine)
-    vlm.ctx = steps.ctx
-    out_emb = vlm._embed_ids([1, 3], ref, nbxtensor.DType.float32)
-    assert out_emb.shape == (1, 2, 4)
-    np.testing.assert_allclose(out_emb.numpy()[0], emb[[1, 3]])
+    vlm.ctx = SimpleNamespace(executors=executors, pkg=SimpleNamespace(topology=topology, defaults={}),
+                              compute_dtype=lambda _component: nbxtensor.DType.float32)
+    vlm._ensure_weights_loaded = lambda _name: None
+    lm_name, token_rows, logits_of = vlm._decoder()
+    assert lm_name == "llm.model"
+    rows = token_rows([[1, 3]], dtype=nbxtensor.DType.float32)
+    assert rows.shape == (1, 2, 4)
+    np.testing.assert_allclose(rows.numpy()[0], emb[[1, 3]])
 
-    hidden = nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu")
-    logits = vlm._compute_logits(hidden, ref, "embed_weight_tied", None)
-    assert logits.shape == (1, 1, 4)
-    np.testing.assert_allclose(logits.numpy()[0], np.ones((1, 4), dtype=np.float32) @ emb.T)
+    logits = logits_of(nbxtensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu"))
+    assert tuple(logits.shape) == (1, 2, 4)
+    np.testing.assert_allclose(logits.numpy()[0], np.ones((2, 4), dtype=np.float32) @ head.T)
+
 
 def test_read_mapped_tensor_transfers_to_named_device_not_dtype_noop(tmp_path: Path, monkeypatch):
 
@@ -446,34 +442,37 @@ def test_coderabbit_guards_unaligned_row_budget_negative_cli_and_weight_free_pla
     comp_dir = tmp_path / "hub_plan" / "components" / "model"
     comp_dir.mkdir(parents=True)
     (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "missing.safetensors", "shape": [100, 64], "dtype": "bfloat16", "size_bytes": 12800, "semantic": {"module": "token", "block_type": "emb"}}, "unknown.weight": {"shard": "missing.safetensors", "shape": [10, 10], "dtype": "bfloat16", "size_bytes": 200}}}),
+        json.dumps({"tensors": {TABLE: {"shard": "missing.safetensors", "shape": [100, 64], "dtype": "bfloat16", "size_bytes": 12800}, "unknown.weight": {"shard": "missing.safetensors", "shape": [10, 10], "dtype": "bfloat16", "size_bytes": 200}}}),
         encoding="utf-8",
     )
+    _declares(tmp_path / "hub_plan", "model")
     specs, skipped = build_disk_stream_specs(
         SimpleNamespace(cache_path=str(tmp_path / "hub_plan")),
-        {"model": {"token_embed.weight": 4096, "unknown.weight": 4096}},
-        sizes_by_comp={"model": {"token_embed.weight": 12800, "unknown.weight": 200}},
+        {"model": {TABLE: 4096, "unknown.weight": 4096}},
+        sizes_by_comp={"model": {TABLE: 12800, "unknown.weight": 200}},
     )
     # 2903-r3-2: missing shard files must return None (priced whole via skipped_bytes), never invent offset 0.
     assert specs == {} and skipped == 13000
-def test_head_component_from_topology_supports_vlm_and_generation(tmp_path: Path):
-    from neurobrix.triton.disk_stream_specs import _head_component_from_topology
 
-    vlm_dir = tmp_path / "vlm"
-    vlm_dir.mkdir()
-    (vlm_dir / "topology.json").write_text(
-        json.dumps({"flow": {"vlm": {"head_component": "llm.model"}}}),
-        encoding="utf-8",
-    )
-    assert _head_component_from_topology(vlm_dir) == "llm.model"
 
-    text_dir = tmp_path / "text"
-    text_dir.mkdir()
-    (text_dir / "topology.json").write_text(
-        json.dumps({"flow": {"generation": {"head_component": "model"}}}),
-        encoding="utf-8",
-    )
-    assert _head_component_from_topology(text_dir) == "model"
+def test_a_head_with_a_bias_is_held_whole(tmp_path: Path):
+    """The sliced product adds no bias; what the plan may stream of a head is its matrix alone."""
+    from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
+
+    for name, extra in (("bare", {}), ("biased", {"bias": ("F32", (2,), np.ones(2, dtype=np.float32).tobytes())})):
+        container = tmp_path / name
+        _declares(container, "model", head="lm_head")
+        tensors = {"weight": ("F32", (2, 4), np.ones((2, 4), dtype=np.float32).tobytes()), **extra}
+        _write_safetensors(container / "components" / "lm_head" / "weights" / "s.safetensors", tensors)
+        (container / "components" / "lm_head" / "weights_index.json").write_text(
+            json.dumps({"tensors": {k: {"shard": "s.safetensors", "shape": list(v[1])} for k, v in tensors.items()}}),
+            encoding="utf-8")
+        specs, skipped = build_disk_stream_specs(SimpleNamespace(cache_path=str(container)),
+                                                 {"lm_head": {"weight": 4096}}, sizes_by_comp={"lm_head": {"weight": 32}})
+        assert (specs.get("lm_head") or {}).keys() == (set() if extra else {"weight"}), name
+        assert skipped == (32 if extra else 0), name
+
+
 def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path: Path, monkeypatch):
     import struct
     from neurobrix.triton.disk_stream_specs import build_disk_stream_specs
@@ -481,22 +480,23 @@ def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path: Path, monkeyp
     # Store BF16 bytes (1.5 in bf16 = 0x3FC0, 2.0 in bf16 = 0x4000) in a real safetensors shard
     raw_u16 = np.array([[0x3FC0, 0x4000], [0x4040, 0x4080]], dtype=np.uint16)
     header_bytes = json.dumps({
-        "token_embed.weight": {"dtype": "BF16", "shape": [2, 2], "data_offsets": [0, 8]}
+        TABLE: {"dtype": "BF16", "shape": [2, 2], "data_offsets": [0, 8]}
     }).encode("utf-8")
     shard = tmp_path / "comp" / "components" / "llm.model" / "weights" / "model.safetensors"
     shard.parent.mkdir(parents=True)
     shard.write_bytes(struct.pack("<Q", len(header_bytes)) + header_bytes + raw_u16.tobytes())
     (tmp_path / "comp" / "components" / "llm.model" / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "model.safetensors", "semantic": {"block_type": "emb", "module": "token"}}}}),
+        json.dumps({"tensors": {TABLE: {"shard": "model.safetensors", "shape": [2, 2]}}}),
         encoding="utf-8",
     )
+    _declares(tmp_path / "comp", "llm.model", kind="vlm")
     specs, skipped = build_disk_stream_specs(
         SimpleNamespace(cache_path=str(tmp_path / "comp")),
-        {"llm.model": {"token_embed.weight": 4096}},
-        sizes_by_comp={"llm.model": {"token_embed.weight": 8}},
+        {"llm.model": {TABLE: 4096}},
+        sizes_by_comp={"llm.model": {TABLE: 8}},
     )
     assert skipped == 0
-    spec = specs["llm.model"]["token_embed.weight"]
+    spec = specs["llm.model"][TABLE]
     maps = ShardMaps(access=mmap.ACCESS_READ, no_cache=True)
 
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: nbxtensor.from_numpy(np.concatenate([t.numpy() for t in ts], axis=dim).view(np.uint16), dtype=ts[0].dtype, device="cpu"))
@@ -520,36 +520,36 @@ def test_disk_stream_applies_resident_compute_dtype_rule(tmp_path: Path, monkeyp
     np.testing.assert_allclose(proj.numpy(), np.array([[3.5, 7.0]], dtype=np.float16))
 
 
-def test_session_embed_from_ids_prefers_disk_stream_over_resident_positional_and_guards(tmp_path: Path):
+def test_session_embed_from_ids_reads_the_declared_table_from_disk_and_guards(tmp_path: Path):
     import struct
     from neurobrix.triton.disk_stream_specs import build_disk_stream_specs, subtract_disk_stream_saved_mb
-    from neurobrix.triton.session import TritonLMSession
+    from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
 
     called = []
-    sess = object.__new__(TritonLMSession)
-    sess.executor = SimpleNamespace(
-        device="cpu",
-        dtype="float16",
-        disk_stream_specs={"token_embed.weight": {"kind": "embed"}},
-        disk_stream_strategy=SimpleNamespace(
-            run_disk_stream_embed=lambda specs, ids, *, device, compute_dtype=None: called.append((device, compute_dtype)) or "STREAMED"
-        ),
-        get_embed_tokens=lambda: (_ for _ in ()).throw(AssertionError("positional table must not shadow disk stream")),
-    )
-    assert sess._embed_from_ids([1, 2]) == "STREAMED"
-    assert called == [("cpu", "float16")]
+    streamed = nbxtensor.from_numpy(np.ones((2, 4), dtype=np.float32), device="cpu")
+    strategy = SimpleNamespace(run_disk_stream_embed=lambda specs, ids, *, device, compute_dtype=None:
+                               called.append((sorted(specs), list(ids), device, compute_dtype)) or streamed)
+    strategy.make_disk_stream_embed_ref = lambda specs, *, device, compute_dtype: DiskStreamEmbedRef(
+        strategy, specs, device, compute_dtype=compute_dtype)
+    # another table of the component is held: the declared one is read from disk all the same
+    sess = _session_over(SimpleNamespace(
+        device="cpu", dtype="float16", _weights={"positions.weight": "held"}, disk_stream_strategy=strategy,
+        disk_stream_specs={TABLE: {"kind": "embed"}}))
+    assert sess._embed_from_ids([1, 2]).shape == (2, 4)
+    assert called == [([TABLE], [1, 2], "cpu", "float16")]
 
     # Corrupt byte span in safetensors must raise ValueError
     shard = tmp_path / "bad" / "components" / "m" / "weights" / "bad.safetensors"
     shard.parent.mkdir(parents=True)
-    bad_hdr = json.dumps({"token_embed.weight": {"dtype": "F16", "shape": [2, 2], "data_offsets": [0, 4]}}).encode("utf-8")
+    bad_hdr = json.dumps({TABLE: {"dtype": "F16", "shape": [2, 2], "data_offsets": [0, 4]}}).encode("utf-8")
     shard.write_bytes(struct.pack("<Q", len(bad_hdr)) + bad_hdr + b"\x00" * 8)
     (tmp_path / "bad" / "components" / "m" / "weights_index.json").write_text(
-        json.dumps({"tensors": {"token_embed.weight": {"shard": "bad.safetensors", "semantic": {"block_type": "emb", "module": "token"}}}}),
+        json.dumps({"tensors": {TABLE: {"shard": "bad.safetensors", "shape": [2, 2]}}}),
         encoding="utf-8",
     )
+    _declares(tmp_path / "bad", "m")
     with pytest.raises(ValueError, match="invalid safetensors byte span"):
-        build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "bad")), {"m": {"token_embed.weight": 4096}})
+        build_disk_stream_specs(SimpleNamespace(cache_path=str(tmp_path / "bad")), {"m": {TABLE: 4096}})
 
     # Streamed GPU component with entry_mb == 0.0 was not charged to per_comp and must return 0.0
     assert subtract_disk_stream_saved_mb(0.0, 1121.53, "llm.model") == 0.0
@@ -698,199 +698,3 @@ def test_triton_stream_linear_chunks_rank3_uses_explicit_last_dim_index_and_prod
     assert tuple(out_single.shape) == tuple(out.shape) == (2, 1, 6)
     assert "32" in str(out_single.dtype)
     np.testing.assert_allclose(out_single.numpy(), expected)
-
-def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_logits(monkeypatch):
-    from tests.unit.tokenizer_facts import runner as tokenizer_runner
-    import numpy as np
-    from neurobrix.triton.flow import audio_llm as triton_audio_llm
-    from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
-    from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef
-
-    class _FakeTensor:
-        def __init__(self, arr, dtype=None):
-            self._arr = np.asarray(arr, dtype=np.float32) if dtype is None else np.asarray(arr)
-            self.dtype = dtype or np.float32
-
-        @property
-        def shape(self):
-            return self._arr.shape
-
-        def to(self, dtype):
-            return _FakeTensor(self._arr, dtype=dtype)
-
-        def narrow(self, dim, start, length):
-            sl = [slice(None)] * self._arr.ndim
-            sl[dim] = slice(start, start + length)
-            return _FakeTensor(self._arr[tuple(sl)], dtype=self.dtype)
-
-        def __getitem__(self, item):
-            return _FakeTensor(self._arr[item], dtype=self.dtype)
-
-        def reshape(self, *shape):
-            if len(shape) == 1 and isinstance(shape[0], tuple):
-                shape = shape[0]
-            return _FakeTensor(self._arr.reshape(shape), dtype=self.dtype)
-
-        def transpose(self, d0, d1):
-            axes = list(range(self._arr.ndim))
-            axes[d0], axes[d1] = axes[d1], axes[d0]
-            return _FakeTensor(self._arr.transpose(axes), dtype=self.dtype)
-
-        def contiguous(self):
-            return _FakeTensor(np.ascontiguousarray(self._arr), dtype=self.dtype)
-
-        def numpy(self):
-            return self._arr
-
-    monkeypatch.setattr(triton_audio_llm.Tensor, "from_numpy", staticmethod(lambda arr, device=None: _FakeTensor(arr)))
-    monkeypatch.setattr(
-        triton_audio_llm.nbxtensor,
-        "cat",
-        lambda tensors, dim=0: _FakeTensor(
-            np.concatenate([t._arr for t in tensors], axis=dim), dtype=tensors[0].dtype
-        ),
-    )
-    monkeypatch.setattr(
-        triton_audio_llm.nbxtensor,
-        "matmul",
-        lambda a, b, contract_half=None: _FakeTensor(np.matmul(a._arr, b._arr), dtype=a.dtype),
-    )
-    monkeypatch.setattr("neurobrix.triton.flow.decode_topk.log_topk", lambda *a, **kw: None)
-    monkeypatch.setattr("neurobrix.triton.samplers.sample_next_id", lambda sampler, logits, gen: int(np.argmax(logits.numpy().reshape(-1))))
-    monkeypatch.setattr("neurobrix.triton.audio_frontend.preprocess_audio_input_np", lambda *a, **kw: None)
-    monkeypatch.setattr("neurobrix.triton.audio_frontend.postprocess_text_output_np", lambda *a, **kw: None)
-    monkeypatch.setattr("neurobrix.triton.flow.decoder_cache.open_decoder_cache", lambda *a, **kw: None)
-
-    # 1) Streamed table + tied model: DiskStreamEmbedRef must NOT be injected into executor._weights,
-    #    and tied logits must go through ref.stream_logits.
-    stream_ids_calls = []
-    stream_logits_calls = []
-
-    ref = object.__new__(DiskStreamEmbedRef)
-
-    def _fake_stream_ids(ids):
-        stream_ids_calls.append(list(ids))
-        return _FakeTensor(np.ones((1, len(ids), 4), dtype=np.float32))
-
-    def _fake_stream_logits(last_hidden):
-        stream_logits_calls.append(tuple(last_hidden.shape))
-        return _FakeTensor(np.array([[[0.1, 0.2, 5.0, 0.3]]], dtype=np.float32))
-
-    ref.stream_ids = _fake_stream_ids
-    ref.stream_logits = _fake_stream_logits
-
-    executor = SimpleNamespace(
-        _weights={},
-        _dag={
-            "tensors": {
-                "param::head.weight": {},
-                "param::model.token_embed.weight": {},
-            }
-        },
-        kv_cache=None,
-    )
-    resolved = {
-        "encoder.output_0": _FakeTensor(np.ones((1, 2, 4), dtype=np.float32)),
-    }
-    defaults = {
-        "max_tokens": 2,
-        "stt_prefix_ids": [1],
-        "stt_suffix_ids": [],
-        "temperature": 0.0,
-        "top_k": 0,
-        "top_p": 1.0,
-        "repetition_penalty": 1.0,
-    }
-    topology = {
-        "flow": {
-            "audio": {
-                "stages": [
-                    {"component": "encoder", "execution": "forward", "length_output": None},
-                    {"component": "lm", "execution": "autoregressive", "logits_source": "embed_weight_tied"},
-                ]
-            }
-        }
-    }
-    ctx = SimpleNamespace(
-        executors={"lm": executor},
-        variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: dict(resolved)),
-        pkg=SimpleNamespace(topology=topology, defaults=defaults),
-        modules={"tokenizer": tokenizer_runner(eos_token="</s>", eos_token_id=2)},
-        persistent_mode=True,
-        plan=None,
-        primary_device="cpu",
-        compute_dtype=lambda component: np.float32,
-    )
-
-    flow = object.__new__(TritonAudioLLMEngine)
-    flow.ctx = ctx
-    flow._ensure_weights_loaded = lambda comp: None
-    flow._get_embed_weight = lambda comp: ref
-    flow._get_component_output = lambda comp: resolved.get(f"{comp}.output_0")
-
-    def _fake_execute_component(comp, *args, **kwargs):
-        assert "head.weight" not in executor._weights, "DiskStreamEmbedRef must not be injected into head.weight"
-        assert "model.token_embed.weight" not in executor._weights, (
-            "DiskStreamEmbedRef must not be injected into model.token_embed.weight"
-        )
-        resolved[f"{comp}.output_0"] = _FakeTensor(np.ones((1, 3, 4), dtype=np.float32))
-
-    flow._execute_component = _fake_execute_component
-
-    out = flow.execute()
-    assert "head.weight" not in executor._weights
-    assert "model.token_embed.weight" not in executor._weights
-    assert stream_ids_calls == [[1]]
-    assert stream_logits_calls == [(1, 1, 4)]
-    assert out["global.generated_token_ids"] == [2]
-
-    # 2) Resident Tensor embed weight IS still injected for weight-tied models.
-    resident_executor = SimpleNamespace(
-        _weights={},
-        _dag={
-            "tensors": {
-                "param::head.weight": {},
-                "param::model.token_embed.weight": {},
-            }
-        },
-        kv_cache=None,
-    )
-    resident_weight = _FakeTensor(
-        np.array(
-            [
-                [0.0, 0.0, 0.0, 0.0],
-                [0.1, 0.1, 0.1, 0.1],
-                [2.0, 2.0, 2.0, 2.0],
-                [0.0, 0.0, 0.0, 0.0],
-            ],
-            dtype=np.float32,
-        )
-    )
-    resolved2 = {
-        "encoder.output_0": _FakeTensor(np.ones((1, 2, 4), dtype=np.float32)),
-    }
-    ctx2 = SimpleNamespace(
-        executors={"lm": resident_executor},
-        variable_resolver=SimpleNamespace(resolved=resolved2, get=resolved2.get, resolve_all=lambda: dict(resolved2)),
-        pkg=SimpleNamespace(topology=topology, defaults=dict(defaults)),
-        modules={"tokenizer": tokenizer_runner(eos_token="</s>", eos_token_id=2)},
-        persistent_mode=True,
-        plan=None,
-        primary_device="cpu",
-        compute_dtype=lambda component: np.float32,
-    )
-    flow2 = object.__new__(TritonAudioLLMEngine)
-    flow2.ctx = ctx2
-    flow2._ensure_weights_loaded = lambda comp: None
-    flow2._get_embed_weight = lambda comp: resident_weight
-    flow2._get_component_output = lambda comp: resolved2.get(f"{comp}.output_0")
-    flow2._embed_ids = lambda ids, w, dt: _FakeTensor(np.ones((1, len(ids), 4), dtype=np.float32))
-
-    def _fake_exec2(comp, *args, **kwargs):
-        resolved2[f"{comp}.output_0"] = _FakeTensor(np.ones((1, 3, 4), dtype=np.float32))
-
-    flow2._execute_component = _fake_exec2
-    out2 = flow2.execute()
-    assert resident_executor._weights["head.weight"] is resident_weight
-    assert resident_executor._weights["model.token_embed.weight"] is resident_weight
-    assert out2["global.generated_token_ids"] == [2]

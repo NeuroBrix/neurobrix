@@ -102,6 +102,7 @@ AMP_FP16_OPS: FrozenSet[str] = frozenset({
     "linear", "prelu", "div",
 })
 
+from neurobrix.core.runtime.op_arguments import stated_argument
 from neurobrix.core.dtype.op_classes import fp16_need_fp32_always_ops as _fp16_need_fp32_always_ops
 
 # Must stay aligned with pytorch/core/dtype/engine.py via core/dtype/op_classes.
@@ -590,6 +591,8 @@ class TritonDtypeEngine:
         """
         # rms_norm is told its weight's declared dtype (the container's `input_dtypes[1]`), whatever wrap follows
         if op_name == "rms_norm":
+            if op_record is not None:
+                stated_argument(op_record.get("attributes") or {}, "epsilon", "custom::rms_norm")
             func = with_declared_weight_dtype(func, op_record)
         # A complex-producing op never receives a half input - mirror of the
         # ATen branch's first rule, ahead of the islands for the same reason:

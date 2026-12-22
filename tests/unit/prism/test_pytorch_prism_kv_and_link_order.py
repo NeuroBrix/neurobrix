@@ -83,11 +83,10 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
     solver._component_dtypes = {"comp_a": "float16", "comp_b": "float32"}
     solver._neural_components = [SimpleNamespace(name="comp_a", graph={"ops": {}, "tensors": {}}), SimpleNamespace(name="comp_b", graph={"ops": {}, "tensors": {}})]
     solver._flow_topology = lambda _c: {"flow": {"order": ["comp_a", "comp_b"]}}
+    solver._read_defaults = lambda _c: {}
     solver._unloaded_by_request = lambda _c: set()
     solver._stored_dtype_major = lambda _c: {"comp_a": "float16", "comp_b": "float16"}
     solver._residency_priced = lambda *a, **kw: None
-
-    monkeypatch.setattr(TE, "uses_per_request", lambda *a, **kw: {"comp_a": ("once", 1), "comp_b": ("once", 1)})
 
     class _FakeProf:
         def __init__(self, _g):
@@ -125,7 +124,7 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
     profile = SimpleNamespace(devices=[dev], host=None, pcie_fallback_gbps=10.0)
     ranked = [(1000.0, "single_gpu", {"comp_a": "cuda:0", "comp_b": "cuda:0"}, [dev])]
 
-    out = solver._estimate_times(ranked, SimpleNamespace(cache_path=None), SimpleNamespace(steps=1, positional_symbol_map=lambda: {}), profile)
+    out = solver._estimate_times(ranked, SimpleNamespace(cache_path=None), SimpleNamespace(steps=1), profile)
     assert out == {"single_gpu": 1.25}
     assert seen["flow"] == {"order": ["comp_a", "comp_b"]}
     assert seen["dtype"] == {"comp_a": "float16", "comp_b": "float32"}
@@ -160,7 +159,7 @@ def test_build_estimate_works_prices_float_weights_at_component_dtype_and_keeps_
     works, runs, prompt, err = build_estimate_works(
         solver,
         SimpleNamespace(cache_path=None),
-        SimpleNamespace(steps=1, positional_symbol_map=lambda: {}),
+        SimpleNamespace(steps=1),
         uses={"comp": ("once", 1)},
         held_blocks=None,
         store_cache_mb=None,

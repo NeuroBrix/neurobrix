@@ -12,11 +12,10 @@ import pytest
 from neurobrix.pytorch.torch_dtypes import itemsize
 from neurobrix.core.state.price import (StateUndeclared, kv_cache_size, kv_declaration, kv_min_tokens,
                                         kv_token_bytes)
+from tests.unit.decoder_facts import decoding
 
 KV = {"kind": "kv", "layers": 22, "kv_heads": 4, "k_dim": 64, "v_dim": 64, "dtype": "bfloat16", "window": 2048}
-TOPO = {"components": {"model": {}}, "flow": {"type": "autoregressive_generation",
-                                               "generation": {"lm_component": "model"}},
-        "state": {"model": [KV]}}
+TOPO = {**decoding("autoregressive_generation", "model"), "state": {"model": [KV]}}
 
 
 def test_the_bytes_are_the_declared_geometry():
@@ -25,11 +24,10 @@ def test_the_bytes_are_the_declared_geometry():
 
 
 def test_a_decoding_flow_without_a_declaration_is_refused_and_a_non_decoding_one_is_none():
-    assert kv_declaration(TOPO, ["model"])[0] == "model"
+    assert kv_declaration(TOPO)[0] == "model"
     with pytest.raises(StateUndeclared, match="declares no KV state"):
-        kv_declaration({**TOPO, "state": {}}, ["model"])
-    assert kv_declaration({"components": {"transformer": {}}, "flow": {"type": "iterative_process"}},
-                          ["transformer"]) is None
+        kv_declaration({**TOPO, "state": {}})
+    assert kv_declaration({"components": {"transformer": {}}, "flow": {"type": "iterative_process"}}) is None
 
 
 def test_the_cache_never_exceeds_the_declared_window():

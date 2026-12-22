@@ -27,8 +27,8 @@ def _decoder_engine(branch, defaults, monkeypatch):
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(longform, "whisper_forced_map", lambda *a, **k: {})
     monkeypatch.setattr(longform, "whisper_begin_index", lambda m: 1)
-    stage = {"component": "dec", "execution": "autoregressive", "logits_source": "embed_weight_tied"}
-    ctx = _ctx([stage], defaults)
+    stage = {"component": "dec", "execution": "autoregressive"}
+    ctx = _ctx("encoder_decoder", "dec", [stage], defaults)
     if branch == "triton":
         import neurobrix.triton.flow.encoder_decoder as flow
         # the refusal comes before any device work: a decode that reached the card would end as a skip, not a failure
@@ -42,23 +42,23 @@ def _decoder_engine(branch, defaults, monkeypatch):
         import neurobrix.pytorch.core.flow.encoder_decoder as flow
         engine = flow.EncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
     monkeypatch.setattr(flow, "_effective_sampling", lambda c, d: ({}, set()))
-    return engine, stage
+    return engine
 
 
 @pytest.mark.parametrize("branch", ["triton", "compiled"])
 def test_a_decoder_without_its_start_id_is_refused_by_name(branch, monkeypatch):
     """The EOS id (0 here) never stands in for the decoder's first id."""
-    engine, stage = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0}, monkeypatch)
+    engine = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0}, monkeypatch)
     with pytest.raises(ContractRefusal, match="decoder_start_token_id"):
-        engine._decode_one_window(stage, "dec", engine.ctx.pkg.defaults, [], [])
+        engine._decode_one_window("dec", engine.ctx.pkg.defaults, [], [])
 
 
 @pytest.mark.parametrize("branch", ["triton", "compiled"])
 def test_a_decoder_start_id_of_the_wrong_kind_is_refused(branch, monkeypatch):
-    engine, stage = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0, "decoder_start_token_id": "50258"},
+    engine = _decoder_engine(branch, {"max_tokens": 4, "temperature": 0.0, "decoder_start_token_id": "50258"},
                                     monkeypatch)
     with pytest.raises(ContractRefusal, match="decoder_start_token_id"):
-        engine._decode_one_window(stage, "dec", engine.ctx.pkg.defaults, [], [])
+        engine._decode_one_window("dec", engine.ctx.pkg.defaults, [], [])
 
 
 # ---- tts_llm: speech_start_token_id / speech_stop_token_id -----------------------------------------------------

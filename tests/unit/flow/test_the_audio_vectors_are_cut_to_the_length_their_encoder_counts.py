@@ -92,6 +92,7 @@ def test_each_rnnt_twin_asks_the_encoder_and_computes_no_length(rel):
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 @pytest.mark.parametrize("windows", [1, 3])
 def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
+    from tests.unit.decoder_facts import decoding
     from tests.unit.tokenizer_facts import runner
     resolved, runs, heard = {}, [], []
     if branch == "pytorch":
@@ -100,7 +101,7 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
         import neurobrix.pytorch.core.flow.audio_utils as front
         cls, wrap, unwrap, names = flow.AudioLLMEngine, torch.from_numpy, lambda t: t.numpy(), (
             "preprocess_audio_input", "postprocess_text_output")
-        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, ar, vectors, d: (heard.append(vectors), ("lm", []))[1])
+        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, vectors, d: (heard.append(vectors), ("lm", []))[1])
     else:
         import neurobrix.triton.audio_frontend as front
         import neurobrix.triton.flow.audio_llm as flow
@@ -115,8 +116,8 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
             raise Heard
         monkeypatch.setattr(flow, "resolve_audio_llm_prompt_ids", prompt)
     ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": [
-            _stage(length_output=1), {"component": "lm", "execution": "autoregressive"}]}}},
+        pkg=SimpleNamespace(topology=decoding("audio_llm", "lm", audio={"stages": [
+            _stage(length_output=1), {"component": "lm", "execution": "autoregressive"}]}),
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0, "max_tokens": 1}),
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: resolved),
         executors={"perception": object(), "lm": SimpleNamespace(_weights={}, _dag=None)},
@@ -140,7 +141,6 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
     engine = cls(ctx, execute, None, lambda n: None, lambda n: None)
     engine._get_component_output = lambda c: resolved.get(f"{c}.output_0")
     if branch == "triton":
-        engine._get_embed_weight = lambda c: SimpleNamespace(stream_logits=None)
         monkeypatch.setattr(flow, "nbxtensor", SimpleNamespace(
             cat=lambda parts, dim: np.concatenate(parts, axis=dim).view(Vectors)))
         with pytest.raises(Heard):

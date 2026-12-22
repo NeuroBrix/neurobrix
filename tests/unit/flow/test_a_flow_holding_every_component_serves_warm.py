@@ -6,10 +6,12 @@ not held together - RED; an image decode, which releases its language model befo
 together - RED (it would keep both and overrun the plan)."""
 from neurobrix.core.flow.base import holds_every_component
 
-TEXT = {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive"}}}
+TEXT = {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_text", "lm_component": "model",
+                                                                         "head_component": "lm_head"}}}
 IMAGE = {"flow": {"type": "autoregressive_generation",
                   "generation": {"type": "autoregressive_image", "lm_component": "language_model",
-                                 "decoder_component": "gen_vision_model"}}}
+                                 "head_component": "gen_head", "embed_component": "gen_embed",
+                                 "aligner_component": "gen_aligner", "decoder_component": "gen_vision_model"}}}
 
 
 def test_a_text_decode_holds_its_model_and_head_together():

@@ -165,7 +165,7 @@ def execute_disk_stream_tensors(
 
 
 class DiskStreamEmbedRef:
-    """Handle returned by `_get_embed_weight` when `token_embed` is streamed from SSD."""
+    """The handle of a declared token table whose rows are read from disk (`TokenRows`)."""
 
     def __init__(self, strategy: Any, specs: Mapping[str, Any], device: str, compute_dtype: Any = None):
         self.strategy = strategy
@@ -188,21 +188,3 @@ class DiskStreamEmbedRef:
             self.specs, ids, device=self.device, compute_dtype=self.compute_dtype
         )
         return out.reshape(1, len(ids), int(out.shape[-1]))
-
-    def stream_logits(self, last_hidden: torch.Tensor) -> torch.Tensor:
-        spec = next(s for s in self.specs.values() if s.get("kind") == "embed")
-        B, S, H = last_hidden.shape
-        a2 = last_hidden.reshape(B * S, H)
-        rows, cols = spec["shape"]
-        out = stream_linear_chunks(
-            self.strategy.get_disk_shard_maps(),
-            spec["shard_path"],
-            spec["base_offset"],
-            a2,
-            rows,
-            cols,
-            spec["sf_dtype"],
-            chunk_bytes=spec["chunk_bytes"],
-            compute_dtype=self.compute_dtype,
-        )
-        return out.to(last_hidden.dtype).reshape(B, S, int(out.shape[-1]))

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, graph_argument, stated_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 
@@ -627,7 +627,7 @@ class CompiledOpResolver:
         Epsilon is captured in closure at compile time.
         """
         from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
-        epsilon = attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6))
+        epsilon = float(stated_argument(attrs, "epsilon", "custom::rms_norm"))
 
         def _rms_norm_fn(x, weight, **kwargs):
             # fp32-variance RMSNorm; the dtype-upcast policy lives in the engine.
@@ -641,12 +641,7 @@ class CompiledOpResolver:
             execute_gated_delta_rule_torch,
         )
 
-        kw_attr = attrs.get("kwargs", {}) or {}
-        qk_l2norm = bool(attrs.get("qk_l2norm", kw_attr.get("qk_l2norm", True)))
-        eps = float(attrs.get("eps", kw_attr.get("eps", 1e-6)))
-        scale = attrs.get("scale", kw_attr.get("scale", None))
-        if scale is not None:
-            scale = float(scale)
+        qk_l2norm, eps, scale = gated_delta_facts(attrs)
 
         def _gdr_fn(q, k, v, g, beta, state=None, **kwargs):
             return execute_gated_delta_rule_torch(

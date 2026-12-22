@@ -40,6 +40,10 @@ LABELS_ONLY = {
     "next_token_diffusion": {"diffusion", "native_acoustic_decoder", "forward"},
 }
 
+# A flow that runs its forward stages by their `execution` and its decoder by its declared name
+# (`flow.generation.lm_component`): the decoder's stage carries its execution as a label.
+DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}}
+
 
 def _declared_flow_types():
     return {v["type"] for v in CATALOGUE.values() if v["type"]} | _family_flow_types()
@@ -150,7 +154,9 @@ def test_a_flow_that_reads_executions_names_every_declared_one_and_the_others_ar
         if all('"execution"' not in s for s in srcs):
             assert declared == LABELS_ONLY.get(t, set()), (t, declared)
             continue
-        for e in sorted(declared):
+        if t in DECODER_BY_NAME:
+            assert all("lm_component(self.ctx.pkg.topology)" in s for s in srcs), t
+        for e in sorted(declared - DECODER_BY_NAME.get(t, set())):
             for s, p in zip(srcs, (core, triton)):
                 assert f'"{e}"' in s, f"{p.name} reads executions and never names '{e}' ({t})"
 

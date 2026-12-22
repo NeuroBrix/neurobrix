@@ -537,7 +537,8 @@ def test_ast_pure_stdlib_discovery_and_zero_torch_in_triton(rel):
             for alias in node.names:
                 assert alias.name.split(".")[0] in stdlib, f"Non-stdlib import {alias.name!r} in recurrent_spec.py"
         elif isinstance(node, ast.ImportFrom):
-            assert (node.module or "").split(".")[0] in stdlib, f"Non-stdlib from-import {node.module!r} in recurrent_spec.py"
+            assert node.module == "neurobrix.core.runtime.op_arguments" or (node.module or "").split(".")[0] in stdlib, \
+                f"Non-stdlib from-import {node.module!r} in recurrent_spec.py"
 
     disc_path = _SRC_ROOT / "core/runtime/graph/recurrent_state.py"
     pure_spec = "neurobrix.core.state.recurrent_spec"

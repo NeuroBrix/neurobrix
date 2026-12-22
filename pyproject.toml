@@ -83,6 +83,8 @@ dependencies = [
     "beautifulsoup4>=4.9.3",
     # Media file I/O at the CLI boundary (read input / write output - not compute)
     "Pillow>=10.0.0",
+    # the resize of a creator who calls cv2.resize (container contract 2.5 resample "opencv_cubic"): the same tool
+    "opencv-python-headless>=4.5.0",
     "soundfile>=0.12.0",
     "imageio-ffmpeg>=0.4.0",
     # Registry + CLI

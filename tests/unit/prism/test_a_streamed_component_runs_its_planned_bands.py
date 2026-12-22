@@ -48,7 +48,7 @@ def _streamed_base(mode, before=None):
     order = cut["execution_order"]
     split = order.index("aten.view::0")
     ctx = SimpleNamespace(
-        component_executors={W.COMPONENT: base},
+        component_executors={W.COMPONENT: base}, topology={"components": {W.COMPONENT: {}}},
         layer_segments={W.COMPONENT: [[order[0], order[split - 1]], [order[split], order[-1]]]},
         layer_graphs={W.COMPONENT: graph_fingerprint(cut)}, layer_moe={})
     assert W._Strategy(ctx, "layer_streaming").install_for_executor(W.COMPONENT, base) is True
@@ -151,7 +151,7 @@ def test_an_op_type_interceptor_registered_before_the_install_runs_in_the_pieces
     order = cut["execution_order"]
     split = order.index("aten.view::0")
     ctx = SimpleNamespace(
-        component_executors={W.COMPONENT: base},
+        component_executors={W.COMPONENT: base}, topology={"components": {W.COMPONENT: {}}},
         layer_segments={W.COMPONENT: [[order[0], order[split - 1]], [order[split], order[-1]]]},
         layer_graphs={W.COMPONENT: graph_fingerprint(cut)}, layer_moe={})
     assert W._Strategy(ctx, "layer_streaming").install_for_executor(W.COMPONENT, base) is True

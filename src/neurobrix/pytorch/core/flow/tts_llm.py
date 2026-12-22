@@ -43,26 +43,6 @@ from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, spee
 _TOKEN_EMBED = SynonymRegistry.resolve("embed_tokens")
 
 
-def _dump_t3_logits(path: str, step: int, cond, uncond, comb) -> None:
-    """Teacher-forcing diagnostic: dump per-step t3 logit stats (l2, head, argmax)
-    for cond / uncond / CFG-combined, so the free-running backbone can be
-    op-diffed across engines on an IDENTICAL forced token path. cond/uncond
-    separated to localise CFG-path drift. torch tensors here (core engine)."""
-    import json as _j
-
-    def _st(t):
-        if t is None:
-            return None
-        f = t.detach().float().reshape(-1)
-        return {"l2": float(torch.linalg.vector_norm(f).item()),
-                "head": [round(float(x), 5) for x in f[:8].cpu().tolist()],
-                "argmax": int(f.argmax().item())}
-    with open(path, "a", encoding="utf-8") as _fh:
-        _j.dump({"step": step, "cond": _st(cond),
-                 "uncond": _st(uncond), "comb": _st(comb)}, _fh)
-        _fh.write("\n")
-
-
 @register_flow("tts_llm")
 class TTSLLMEngine(ComponentFlowHandler):
     """
@@ -250,17 +230,11 @@ class TTSLLMEngine(ComponentFlowHandler):
         """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
         `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
         `seed`, which binds `global.output_audio` for the output dispatch."""
-        import os as _os_fsi
         from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
         resolved, defaults = self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults
         speech_ids = speech_codes(generated_ids, defaults, self.ctx, _TOKEN_EMBED)
         if len(speech_ids) < len(generated_ids):
             log.debug(f"   [tts_llm] Filtered {len(generated_ids) - len(speech_ids)} special tokens")
-        if _os_fsi.environ.get("NBX_DUMP_SPEECH_IDS"):
-            import json as _jd_si
-            with open(_os_fsi.environ["NBX_DUMP_SPEECH_IDS"], "w", encoding="utf-8") as f_si:
-                _jd_si.dump([int(t) for t in speech_ids], f_si)
-            log.debug(f"   [tts_llm] Dumped {len(speech_ids)} speech ids -> {_os_fsi.environ['NBX_DUMP_SPEECH_IDS']}")
         resolved["global.generated_token_ids"] = speech_ids
         SpeechCFMLeg(self).token2wav(speech_ids, seed, device, text_ids)
         if not self.ctx.persistent_mode:
@@ -311,7 +285,6 @@ class TTSLLMEngine(ComponentFlowHandler):
     def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, seed: int, device, dtype) -> List[int]:
         """Configure CFG, load T3 weights, and run the autoregressive speech token loop under the request's `seed`: the
         ids it drew."""
-        import os as _os_fsi
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
 
@@ -319,26 +292,12 @@ class TTSLLMEngine(ComponentFlowHandler):
         log.debug(f"   [{lm_name}] Loading weights...")
         self._ensure_weights_loaded(lm_name)
         # Load auxiliary weights from the same component's weight shard
-        aux = auxiliary_weights(self.ctx.executors[lm_name]._weights, lm_stage["auxiliary_weights"], f"tts_llm {lm_name}")
+        aux = auxiliary_weights(self.ctx.executors[lm_name], lm_stage)
         ctx_e, uctx_e, sp_emb_w, sp_pos_w, sp_head_w = self._build_t3_contexts(
             lm_name, bos_id, speech_start_positions(defaults, "tts_llm runtime/defaults.json"), aux, speaker_emb, input_ids, do_cfg, device, dtype)
         log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
-        # Diagnostic component-isolation hook (gated, default-off): force a fixed
-        # speech-token sequence (skip decode) so the token2wav leg can be diffed across
-        # engines on IDENTICAL tokens. Same class as NBX_DUMP_TIDS.
-        force_ids = _os_fsi.environ.get("NBX_FORCE_SPEECH_IDS")
-        t3dump = _os_fsi.environ.get("NBX_DUMP_T3_LOGITS")  # teacher-forcing dump
-        forced_seq = [int(t) for t in __import__("json").load(open(force_ids, encoding="utf-8"))] if force_ids else None
-        teacher = bool(force_ids and t3dump)
-        if teacher:
-            generated_ids = []  # filled by the teacher-forcing loop below
-            log.debug(f"   [{lm_name}] TEACHER-FORCING {len(forced_seq)} tokens; dumping t3 logits → {t3dump}")
-        elif forced_seq is not None:
-            generated_ids = list(forced_seq)
-            log.debug(f"   [{lm_name}] FORCED {len(generated_ids)} speech tokens from {force_ids} (decode skipped)")
-        else:
-            generated_ids = []
+        generated_ids: List[int] = []
         # The speech LM decodes on its KV cache (core/flow/decoder_cache): one sequence per context,
         # the CFG uncond context a second BRANCH of the same cache (Prism prices both,
         # lm_facts.decode_sequences). NBX_KV_RECOMPUTE=1 keeps the whole-context oracle.
@@ -350,8 +309,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # differ at the fp16 level, so `choice` flips boundary tokens and the paths
         # diverge). A seed sweep is a --seed sweep.
         rng = np.random.RandomState(seed)
-        nsteps = len(forced_seq) if teacher else (0 if force_ids else max_tokens)
-        for step in range(nsteps):
+        for step in range(max_tokens):
             # Conditional (and, under CFG, unconditional) forward(s) → guided logits.
             c_log = self._t3_step_logits(lm_name, ctx_e, c_steps, sp_head_w, device)
             if c_log is None:
@@ -362,23 +320,17 @@ class TTSLLMEngine(ComponentFlowHandler):
                 break
             # Centralized CFG formula (cond=context, uncond=text-zeroed context).
             logits = CFGEngine.apply_guidance(c_log, u_log, g_scale, g_formula) if do_cfg else c_log
-            if teacher:
-                # Teacher-forcing: dump logits, advance along the forced token path
-                # (NOT the sampled one) so all modes see the identical context.
-                _dump_t3_logits(t3dump, step, c_log, u_log, logits)
-                next_tok = forced_seq[step]
-            else:
-                # Sample via the shared seeded numpy sampler (identical algorithm to
-                # the triton handler → reconciles top_p across modes).
-                logits_row = logits[:, -1, :].float().detach().cpu().numpy()[0].astype(np.float64)
-                next_tok = draw_from_masked_logits(
-                    logits_row, temp, top_p=top_p, min_p=min_p,
-                    seen_ids=generated_ids, repetition_penalty=rep, rng=rng,
-                )
+            # Sample via the shared seeded numpy sampler (identical algorithm to
+            # the triton handler → reconciles top_p across modes).
+            logits_row = logits[:, -1, :].float().detach().cpu().numpy()[0].astype(np.float64)
+            next_tok = draw_from_masked_logits(
+                logits_row, temp, top_p=top_p, min_p=min_p,
+                seen_ids=generated_ids, repetition_penalty=rep, rng=rng,
+            )
             generated_ids.append(next_tok)
             # The stop seam (Studio request 3, decode_stop): ends the decode
             # here as if its length were reached. stdlib-only (R33).
-            if not teacher and (next_tok == eos_id or decode_stop.requested(len(generated_ids))):
+            if next_tok == eos_id or decode_stop.requested(len(generated_ids)):
                 break
             # Embed new speech token for next step
             with torch.no_grad():

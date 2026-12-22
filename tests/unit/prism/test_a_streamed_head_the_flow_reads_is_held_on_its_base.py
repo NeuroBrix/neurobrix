@@ -1,15 +1,14 @@
-"""A streamed HEAD component the flow reads by name is held on its base and reserved by Prism; a
-head that holds no weight is refused, never replaced by the token embedding.
+"""A streamed HEAD component the flow runs is held on its base and reserved by Prism.
 
 Measured 2026-10-08 on the M4 Pro, GLM-4.1V-9B-Thinking native (a7858de7, the Mac's own plan:
 layer_streaming at the 4 096 MB rung, 'model.language_model' 7 segments, 'lm_head' 1 segment):
 the output was " avoidance//-----", byte-identical before and after the KV and piece-binding
-fixes; MiniCPM-o the same. Both VLM handlers compute the logits OUTSIDE the graph, from the
-2-D weight their `head_component`'s executor holds (`_compute_logits`). Streamed, that base held
-nothing: the one rule saying which components a flow reads by name (`flow_embeds_into`: the graph
-takes `inputs_embeds`) does not see a head, whose graph takes hidden states. `_compute_logits`
-found no 2-D weight and fell through to the token EMBEDDING - GLM's head is not tied - and decoded
-151 552-wide garbage (`stream_defect_2026_10_08/glm.probe.log`: "head weights {}").
+fixes; MiniCPM-o the same. Both VLM handlers then computed the logits OUTSIDE the graph, from the
+2-D weight their head's executor held. Streamed, that base held nothing: the one rule that said which
+components a flow reads (the graph takes `inputs_embeds`) did not see a head,
+whose graph takes hidden states. The handlers fell through to the token EMBEDDING - GLM's head is not
+tied - and decoded 151 552-wide garbage (`stream_defect_2026_10_08/glm.probe.log`: "head weights {}").
+Every flow runs the head's own graph since (`logits_head.py`), on the weight its base executor holds.
 
 The oracle reads the head's name from the container's topology and its bytes from its index here.
 
@@ -20,8 +19,9 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-import pytest
 
+from neurobrix.core.runtime.lm_facts import head_component
+from tests.unit.decoder_facts import decoding
 from tests.unit.prism._pinned_machine import (APPLE_M4_PRO, container_root, impose_rung,
                                               pin_host, profile)
 
@@ -29,7 +29,7 @@ MODEL = "GLM-4.1V-9B-Thinking"
 
 
 def _head_of(root):
-    return json.loads((root / "topology.json").read_text())["flow"]["vlm"]["head_component"]
+    return head_component(json.loads((root / "topology.json").read_text()))
 
 
 def test_the_plan_reserves_the_weights_of_a_streamed_head(monkeypatch):
@@ -60,7 +60,7 @@ def test_the_plan_reserves_the_weights_of_a_streamed_head(monkeypatch):
                                                     for g in graphs.values())
     assert reserved == expected, (
         f"{reserved / 2**20:.1f} MB reserved beside the pieces, {expected / 2**20:.1f} MB the flow "
-        f"reads by name from {read}")
+        f"reads from {read}")
 
 
 def _strategy(topology, root="/nowhere"):
@@ -87,35 +87,11 @@ class _Base:
 
 def test_the_strategy_holds_the_flow_s_head_on_its_base():
     base = _Base()
-    _strategy({"flow": {"vlm": {"lm_component": "lm", "head_component": "lm_head"}}}
-              )._ensure_flow_reads("lm_head", base)
+    _strategy(decoding("vlm", "lm", head="lm_head", components=["vae"]))._ensure_flow_reads("lm_head", base)
     assert base.loaded == {"weight"}, base.loaded
 
 
 def test_a_component_no_flow_names_still_holds_nothing():
     base = _Base()
-    _strategy({"flow": {"vlm": {"lm_component": "lm", "head_component": "lm_head"}}}
-              )._ensure_flow_reads("vae", base)
+    _strategy(decoding("vlm", "lm", head="lm_head", components=["vae"]))._ensure_flow_reads("vae", base)
     assert base.loaded is None, base.loaded
-
-
-class _Hidden:
-    ndim = 3
-
-    def __getitem__(self, _):
-        return self
-
-
-def _engine(weights):
-    head = SimpleNamespace(_weights=weights)
-    return SimpleNamespace(ctx=SimpleNamespace(executors={"lm_head": head}),
-                           _ensure_weights_loaded=lambda name: None)
-
-
-@pytest.mark.parametrize("module,cls", [("neurobrix.pytorch.core.flow.vlm", "VLMEngine"),
-                                        ("neurobrix.triton.flow.vlm", "TritonVLMEngine")])
-def test_a_head_that_holds_no_weight_is_refused_not_replaced_by_the_embedding(module, cls):
-    import importlib
-    engine_cls = getattr(importlib.import_module(module), cls)
-    with pytest.raises(RuntimeError, match="lm_head"):
-        engine_cls._compute_logits(_engine({}), _Hidden(), object(), "lm_head", "lm_head")

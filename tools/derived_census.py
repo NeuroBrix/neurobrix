@@ -714,20 +714,17 @@ def sequence_graph(model: str, comp: str, cdtype: str, mode: str) -> dict:
 
 def declared_moe_lm(model: str):
     """The component a flow declares a MoE LM (`set_moe_config`, when the package's lm_config
-    names num_experts > 1): the vlm flow's `lm_component`, the decode session's LM."""
+    names num_experts > 1): the decoder its flow declares (`lm_facts.lm_component`)."""
     root = CACHE / model
     dp = root / "runtime" / "defaults.json"
     lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
     if not (lmc.get("num_experts") or 0) > 1:
         return None
     topo = json.loads((root / "topology.json").read_text())
-    flow = topo.get("flow") or {}
-    if flow.get("type") == "vlm":
-        return (flow.get("vlm") or {}).get("lm_component")
-    if flow.get("type") == "autoregressive_generation":
-        from neurobrix.triton.flow.autoregressive import session_lm_name
-        return session_lm_name(flow.get("generation") or {}, list(topo.get("components") or {}))
-    return None
+    if (topo.get("flow") or {}).get("type") not in ("vlm", "autoregressive_generation"):
+        return None
+    from neurobrix.core.runtime.lm_facts import lm_component
+    return lm_component(topo)
 
 
 class AnnotationContradiction(ValueError):
@@ -1788,7 +1785,7 @@ class _Shape:
 
 def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, has_native_bf16: bool,
                   sdpa: tuple, unhandled: collections.Counter, tiling=None, tiled_tf=None,
-                  decode_kv=None, out_dtypes=None):
+                  decode_kv=None):
     """(launches, {output tensor id: shape}) of one component fed `inputs` {input name: shape}:
     its symbols bound by the RUNTIME's binder from those shapes (`bind_from_inputs`), its keys
     derived, its outputs' shapes resolved at that binding - what the next stage of a flow reads."""
@@ -1799,7 +1796,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     res.bind_from_inputs(feed)
     syms = dict(res.bindings)
     launches = derive_component(model, comp, cdtype, mode, syms, has_native_bf16, *sdpa, unhandled,
-                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, out_dtypes=out_dtypes)
+                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv)
     outs = {}
     for ax in [a for grp in value_axes(model, comp, cdtype, mode) for a in grp] + \
             _INERT_AXES[(model, comp, str(cdtype), mode)]:
@@ -1882,9 +1879,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # and the aligner on one token; the VQ decoder on the whole code sequence at the end.
     if flow.get("type") == "autoregressive_generation" and plan.get("kv_cache") and prompt:
         from neurobrix.core.runtime.decode_bound import decode_bound as _db
+        from neurobrix.core.runtime.lm_facts import lm_component
         from neurobrix.triton.flow import autoregressive as AR
         gen = flow.get("generation") or {}
-        lm = AR.session_lm_name(gen, [c for c in (topo.get("components") or {}) if c in comps])
+        lm = lm_component(topo)
         P = prompt_tokens(model, prompt)
         image_ar = gen.get("type") == "autoregressive_image"
         B = 2 if image_ar and AR.guidance_cascade(topo, defaults, {}, CACHE / model)[1] else 1
@@ -1926,9 +1924,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
+        from neurobrix.core.runtime.lm_facts import lm_component
         from neurobrix.triton.flow import next_token_diffusion as NTD
         from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
-        lm = NTD.TritonNextTokenDiffusionEngine.LM
+        lm = lm_component(topo)
         root = CACHE / model
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
@@ -1954,17 +1953,13 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         def decode(n, lm=lm, kvp=kvp):
             return [(lm, {"__decode__": {"len": n, "dtype": kvp["dtype"].name,
                                          "heads": kvp["num_kv_heads"]}})]
-        # every step projects the last hidden, in fp32, on the embedding rows of the valid next tokens
-        # (`_generate_kv`: [1, H] @ [H, n_valid], the flow's own `control_token_ids`)
-        n_valid = len(NTD.control_token_ids(tok, defaults)[4])
-        prefill.flow_launches = decode.flow_launches = _flow_logits(model, lm, (n_valid, dim, "float32"),
-                                                                     has_native_bf16)
         sites.append((f"{lm} prompt prefill", P, P, prefill))
         lo = P + 1
         if cfg != 1.0:
             sites.append((f"{lm} negative prefill", 1, 1, prefill))
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))
+        sites.extend(_text_head_sites(model, topo))
     # tts_llm (triton/flow/tts_llm.py): the speech LM on its KV cache - the prefill over the whole
     # context [cond, text, speech starts] (L0 = cond + text + starts: the conditioning encoder's output length, the
     # flow's own `tts_llm_text_ids`, one start token per declared position), then one position per speech token;
@@ -1972,29 +1967,19 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # the speech leg's token2wav (topology.flow.speech), which no site here derives.
     if flow.get("type") == "tts_llm" and prompt:
         sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req))
-    # vlm (triton/flow/vlm.py, the splice path): the image through the request's own preprocessing,
+    # vlm (triton/flow/vlm.py): the image through the container's own preparation,
     # the vision tower on its patch grid (value-bound symbols from the grid itself), then the LM
-    # over the WHOLE context every step - the chat-templated prompt around the modality span
-    # (`tokenize_around_span`) with the vision tokens spliced in: L0 .. L0 + max_tokens - 1.
+    # over the WHOLE context every step - the prompt with its places for the image's vectors
+    # (`placed_prompt`, the flow's own): L0 .. L0 + max_tokens - 1.
     if flow.get("type") == "vlm" and image_path and prompt:
-        _new = _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa)
-        # the flow's own logits after every LM step (`vlm._compute_logits`: the head's weight, cast to the hidden's
-        # dtype, over the last position) - the head component the topology names; a VLM without one ties the
-        # embedding, which no container here does: refused by name rather than guessed
-        _v = topo["flow"]["vlm"]
-        if not _v.get("head_component"):
-            raise SystemExit(f"{model}: a VLM with no head component - the tied-embedding logits are not derived")
-        _rows = _head_rows(model, None, _v["head_component"])
-        _fl = _flow_logits(model, _v["lm_component"], (_rows[0], _rows[1], None), has_native_bf16)
-        for _site in _new:
-            _site[3].flow_launches = _fl
-        sites.extend(_new)
+        sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
+        sites.extend(_text_head_sites(model, topo))
     # encoder_decoder (triton/flow/encoder_decoder.py `_decode_one_window`): the decoder runs ONE
     # token per step on the encoder's frames - its self-attentions through the KV cache (step 1 a
     # prefill of one token, then the cache's 2 .. max_tokens - 1), its cross-attentions native
     # (`decoder_self_attention_plan`, the flow's own split).
     if flow.get("type") == "encoder_decoder":
-        sites.extend(_encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16))
+        sites.extend(_encoder_decoder_sites(model, topo, defaults, plan))
     # audio_llm (triton/flow/audio_llm.py): the recording's features through the forward stages
     # (the frontend's own preprocessing choice and fit), their embeddings between the declared
     # prefix and suffix ids, then the language model over the WHOLE context every step - its
@@ -2002,6 +1987,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "audio_llm" and audio_path:
         sites.extend(_audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req,
                                       has_native_bf16, sdpa))
+        sites.extend(_text_head_sites(model, topo))
     return sites
 
 
@@ -2043,43 +2029,26 @@ class _Stub:
         self.__dict__.update(kw)
 
 
-def _flow_logits(model, lm, rows, has_native_bf16):
-    """What a flow launches itself after its LM, every step: its logits - the LM's last position [1, H] times the
-    `rows` [V, H] weight transposed, through `matmul_wrapper` (M = 1: the GEMV), the weight cast to the hidden's dtype
-    first (`vlm._compute_logits` / `audio_llm._compute_logits` `_proj`, `next_token_diffusion._generate_kv` in fp32) -
-    keyed at the dtypes the LM's step gives its output. `rows`: (V, H, the dtype both operands take, or None for the
-    LM output's own). A chain carries it as `flow_launches`; the extent loop asks it after the LM's derivation."""
-    from nbxtensor.ops import launch_keys as _LK
-    from nbxtensor import DType
-    out_tid = raw_graph(model, lm)["output_tensor_ids"][0]
-    V, H, fixed = rows
-
-    def launches(comp, dts):
-        if comp != lm:
-            return []
-        dt = DType[fixed] if fixed else DType[dts[out_tid]]
-        return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), dt, dt, has_native_bf16)]
-    return launches
+def _text_head_sites(model, topo):
+    """The site of the head a decoding flow runs after every step of its decoder (`triton/flow/logits_head.py`): the
+    component the container names, on the last position's row alone. None when the decoder's graph gives the logits."""
+    from neurobrix.core.runtime.lm_facts import head_component
+    head = head_component(topo)
+    if head is None:
+        return []
+    (spec,) = [t for t in raw_graph(model, head)["tensors"].values() if t.get("input_name")]
+    step = [(head, {spec["input_name"]: [1, 1, int(spec["shape"][-1])]})]
+    return [(f"{head} last position", 1, 1, lambda _n: step)]
 
 
-def _head_rows(model, _unused, head):
-    """(V, H) of the weight a flow's logits read from a head component: its first 2-D parameter, the flow's own rule
-    (it projects on the head executor's first 2-D weight)."""
-    g = raw_graph(model, head)
-    for t, m in g["tensors"].items():
-        shp = m.get("shape") or []
-        if t.startswith("param::") and len(shp) == 2:
-            return int(shp[0]), int(shp[1])
-    raise SystemExit(f"{model}: {head} holds no 2-D weight - the flow's logits have nothing to read")
-
-
-def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
+def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
     from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.runtime.lm_facts import lm_component
     stages = (topo.get("flow") or {}).get("stages") or []
     enc = next((st["component"] for st in stages if st.get("execution") == "forward"), None)
-    dec = next((st["component"] for st in stages if st.get("execution") == "autoregressive"), None)
-    if not enc or not dec:
+    dec = lm_component(topo)
+    if not enc:
         return []
     kvp = decoder_self_attention_plan(runtime_graph(model, dec))
     if kvp is None or not (kvp["arange_uids"] or kvp.get("position_slice_uids")):
@@ -2097,56 +2066,32 @@ def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
         kv = ({"prefill": True, "uids": self_uids} if n == 1 else
               {"len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids})
         return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": kv})]
-    dec_stage = next(st for st in stages if st.get("component") == dec)
-    if dec_stage.get("logits_source", "embed_weight_tied") == "embed_weight_tied":
-        # the flow's weight-tied logits (triton/flow/encoder_decoder.py `_compute_logits`): the last position's hidden
-        # state [1, H] @ the token embedding transposed, through `mm` - at M = 1, the GEMV; the embedding by the flow's
-        # own rule (`tied_embedding_name`), both operands at the dtypes the decoder's step gives them
-        from nbxtensor.ops import launch_keys as _LK
-        from nbxtensor import DType
-        from neurobrix.triton.flow.encoder_decoder import tied_embedding_name
-        gdec = raw_graph(model, dec)
-        params = {t[len("param::"):]: m.get("shape") for t, m in gdec["tensors"].items() if t.startswith("param::")}
-        emb = tied_embedding_name(params)
-        out_tid = gdec["output_tensor_ids"][0]
-
-        def logits(comp, dts):
-            if comp != dec or emb is None:
-                return []
-            V, H = params[emb]
-            return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), DType[dts[out_tid]],
-                                                                    DType[dts[f"param::{emb}"]], has_native_bf16)]
-        step.flow_launches = logits
-    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step)]
+    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step), *_text_head_sites(model, topo)]
 
 
 def vlm_contract(model: str, topo: dict):
     """The vlm flow's contract, by the flow's own detection (`TritonVLMEngine.execute`, in its
     order) on the graphs' declared inputs: "staged" when the vision graph declares
     `input::all_pixel_values` (`_execute_staged_splice`), "masked" when the LM graph declares
-    `input::image_pos_masks` (`_execute_mrope_masked_splice`), else "splice" (the legacy splice
-    path); None when the topology names no vision or LM component."""
+    `input::image_pos_masks` (`_execute_mrope_masked_splice`), else "splice" (the context handed
+    whole); None when the topology names no vision component."""
+    from neurobrix.core.runtime.lm_facts import lm_component
     v = (topo.get("flow") or {}).get("vlm") or {}
-    vis, lm = v.get("vision_component"), v.get("lm_component")
+    vis, lm = v.get("vision_component"), lm_component(topo)
     g = lambda c: raw_graph(model, c)
     if vis and "input::all_pixel_values" in g(vis)["tensors"]:
         return "staged"
-    if lm and "input::image_pos_masks" in g(lm)["tensors"]:
+    if "input::image_pos_masks" in g(lm)["tensors"]:
         return "masked"
-    return "splice" if vis and lm else None
+    return "splice" if vis else None
 
 
 def vlm_runs(model: str, topo: dict) -> set:
-    """The components a vlm image+text request runs, per contract: the vision tower, its
-    projection when the contract has one, the LM. The logits are the flow's own projection of
-    the last position (`_compute_logits`: one row through `matmul_wrapper`), never the head
-    component's graph; the audio and generative legs run only on their own requests."""
+    """The components a vlm image+text request runs: the vision tower, its projection when the container has one, the LM and the head of its text answers; the audio and
+    generative legs run only on their own requests."""
+    from neurobrix.core.runtime.lm_facts import head_component, lm_component
     v = topo["flow"]["vlm"]
-    c = vlm_contract(model, topo)
-    runs = {v["vision_component"], v["lm_component"]}
-    if c in ("staged", "masked"):
-        runs.add(v["vision_projection_component"])
-    return runs
+    return {v["vision_component"], v.get("vision_projection_component"), lm_component(topo), head_component(topo)} - {None}
 
 
 def vlm_legs_not_derived(request: list, args) -> list:
@@ -2163,62 +2108,92 @@ def vlm_legs_not_derived(request: list, args) -> list:
     return legs
 
 
-def _vlm_flow_stub(model: str):
-    """The attributes the vlm flow's id builders read (`ctx.modules["tokenizer"]`, the request's
-    resolved variables): the container's tokenizer, no request override of the template."""
-    return _Stub(ctx=_Stub(modules={"tokenizer": container_tokenizer(model)},
-                           variable_resolver=_Stub(resolved={})))
+def _vlm_context_stub(model: str, defaults: dict):
+    """The context `placed_prompt` reads: the container's files, defaults and tokenizer, no request override."""
+    return _Stub(pkg=_Stub(cache_path=CACHE / model, defaults=defaults), modules={"tokenizer": container_tokenizer(model)},
+                 variable_resolver=_Stub(resolved={}, get=lambda name, default=None: default))
+
+
+def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """(the runs of the vision tower and of its projection for `visual`, as the flow feeds them - `visual.named_inputs`
+    by the names each graph gives - , the shapes of the vectors the language model reads, the tower's output shapes in
+    its last run). A chain that gives another number of vectors than the image's places is refused by name."""
+    import numpy as np
+    from neurobrix.core.module.vision.visual import graph_inputs, input_kinds, named_inputs
+    v = topo["flow"]["vlm"]
+    vis, proj = v["vision_component"], v.get("vision_projection_component")
+    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
+
+    def run(comp, shape, one):
+        """The output shapes of `comp` on vectors of `shape` and the places and mask of the pass `one`."""
+        ins = named_inputs(raw_graph(model, comp), comp, np.broadcast_to(np.float32(0), shape), one.places, one.mask)
+        fed = input_kinds(raw_graph(model, comp), comp)["vectors"]
+        steps.append((comp, {n: list(a.shape) if n == fed else a for n, a in ins.items()}))
+        return run_at_inputs(model, comp, dtypes[comp], "triton", steps[-1][1], has_native_bf16, sdpa,
+                             collections.Counter())[1]
+
+    rows = lambda shape: int(np.prod([int(d) for d in shape[:-1]]))
+    steps, made, outs = [], [], {}
+    for one in visual.passes:
+        outs = run(vis, one.pixels.shape, one)
+        out = [int(d) for d in outs["output_0"]]
+        if proj:
+            fed = input_kinds(raw_graph(model, proj), proj)["vectors"]
+            flat = len(graph_inputs(raw_graph(model, proj))[fed]["shape"]) == 2
+            out = [int(d) for d in run(proj, (rows(out), out[-1]) if flat else (1, rows(out), out[-1]), one)["output_0"]]
+        elif rows(out) != visual.count and "output_1" in outs and rows(outs["output_1"]) == visual.count:
+            out = [int(d) for d in outs["output_1"]]           # a tower that gives its patches, then the merged ones
+        made.append((rows(out), out[-1]))
+    if sum(n for n, _ in made) != visual.count:
+        raise SystemExit(f"{model}: the visual chain gives {sum(n for n, _ in made)} vectors for the {visual.count} "
+                         f"places the image takes in the prompt")
+    return steps, (visual.count, made[0][1]), outs
 
 
 def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
                sdpa=(0, 1, 1)):
+    """The sites of an image+text request on each of the flow's contracts: the tower and its projection on the image as
+    the container's preparation makes it (`visual.read_visual`), then the LM over the prompt with its places for the
+    vectors (`placed_prompt`), fed as the contract's graph declares: the spliced graphs take the two [1, S, H] masks,
+    the image's rows and the audio's one-row zero stub; the others the context itself, with the levels of the tower
+    (deepstack) and the rows every layer reads (`per_layer_inputs`) where the graph asks for them."""
     contract = vlm_contract(model, topo)
-    if contract == "staged":
-        return _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req,
-                                 has_native_bf16, sdpa)
-    if contract == "masked":
-        return _vlm_masked_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req,
-                                 has_native_bf16, sdpa)
-    if contract != "splice":
+    if contract is None:
         return []
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
+    from neurobrix.core.flow.placed_prompt import placed_prompt
+    from neurobrix.core.module.vision.visual import read_visual
     from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import tokenize_around_span
-    v = topo["flow"]["vlm"]
-    vis, lm = v["vision_component"], v["lm_component"]
-    in_cfg = v.get("input") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    pix = ins[in_cfg.get("image_variable", "global.pixel_values")]
-    grid = np.asarray(ins[in_cfg.get("grid_variable", "global.image_grid_thw")])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    step = (vis, {"hidden_states": list(pix.shape), "grid_thw": grid})
-    _l, outs = run_at_inputs(model, vis, dtypes[vis], "triton", step[1], has_native_bf16, sdpa,
-                             collections.Counter())
-    emb = outs["output_0"]
-    n_modal = int(emb[-2]) if len(emb) >= 2 else int(emb[0])
-    t, h, w_ = (int(x) for x in grid.reshape(-1)[:3])
-    merge = int(v["spatial_merge_size"])
-    if n_modal != t * (h // merge) * (w_ // merge):
-        raise SystemExit(f"{model}: the vision tower gives {n_modal} tokens, the grid "
-                         f"{t}x{h}x{w_} / {merge} names {t * (h // merge) * (w_ // merge)}")
-    pre, suf = tokenize_around_span(container_tokenizer(model), prompt, v["image_token_id"], "image")
-    L0 = len(pre) + n_modal + len(suf)
+    from neurobrix.core.runtime.lm_facts import lm_component
+    v, lm = topo["flow"]["vlm"], lm_component(topo)
+    visual = read_visual(CACHE / model, "image", str(image_path))
+    steps, image, outs = _visual_steps(model, topo, plan, visual, has_native_bf16, sdpa)
+    L0 = len(placed_prompt(_vlm_context_stub(model, defaults), v, str(prompt), [visual]).ids)
     gl = raw_graph(model, lm)["tensors"]
     H = gl["input::inputs_embeds"]["shape"][-1]
-    ds = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
-                key=lambda n: int(n.rsplit(".", 1)[1]))
-    mask_rank = len((gl.get("input::visual_pos_masks") or {}).get("shape") or [])
+    planes = len(gl["input::position_ids"]["shape"]) == 3
+    mask = gl.get("input::visual_pos_masks")
+    levels = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
+                    key=lambda n: int(n.rsplit(".", 1)[1]))
+    ple = gl.get("input::per_layer_inputs")
     mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
 
     def feed(n):
-        inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n]}
-        if mask_rank:
-            inputs["visual_pos_masks"] = [1, n] if mask_rank == 2 else [1, n, H]
-        for i, name in enumerate(ds):
-            inputs[name] = outs[f"output_{i + 1}"]
+        inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n] if planes else [1, n]}
+        if contract == "masked":
+            inputs.update(image_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], image_embeds=list(image),
+                          audio_embeds=[1, H])
+        elif contract == "staged":
+            inputs.update(visual_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], vision_hidden_states=list(image),
+                          audio_hidden_states=[1, H])
+        else:
+            if mask:
+                inputs["visual_pos_masks"] = [1, n] if len(mask["shape"]) == 2 else [1, n, H]
+            inputs.update({name: outs[f"output_{i + 1}"] for i, name in enumerate(levels)})
+            if ple:
+                inputs["per_layer_inputs"] = [1, n, *(int(d) for d in ple["shape"][2:])]
         return inputs
-    return [("vision tower", 1, 1, lambda _n, st=[step]: st),
+    return [("vision tower and projection" if v.get("vision_projection_component") else "vision tower", 1, 1,
+             lambda _n, st=steps: st),
             *_decoder_sites(model, lm, plan, L0, mt, feed)]
 
 
@@ -2286,129 +2261,19 @@ def _lm_prompt_feed(model, lm):
     return feed
 
 
-def _vlm_context_site(model, lm, plan, L0, mt, feed):
-    """The LM's sites of a vlm decode on its KV cache: the prefill over the templated prompt (`L0`
-    positions) and one decode position per generated token (`_decoder_sites`)."""
-    return _decoder_sites(model, lm, plan, L0, mt, feed)
-
-
-def _vlm_masked_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
-                      sdpa=(0, 1, 1)):
-    """The M-RoPE masked-splice contract (`TritonVLMEngine._execute_mrope_masked_splice`), image
-    request: the vision tower on the processor's patch grid, the projection on the tower's rows
-    (`vis_out.reshape(-1, D)`), the ids by the flow's own `_build_masked_splice_ids`, then the LM
-    over the whole context every step with the six splice inputs as the flow builds them -
-    rank-3 M-RoPE positions (`_build_mrope_positions_np`), the two [1, S, H] masks, the projected
-    image rows and the audio's one-row zero stub."""
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
-    from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import TritonVLMEngine as E
-    v = topo["flow"]["vlm"]
-    vis, vproj, lm = v["vision_component"], v["vision_projection_component"], v["lm_component"]
-    merge = int(v["spatial_merge_size"])
-    in_cfg = v.get("input") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    pix = ins[in_cfg.get("image_variable", "global.pixel_values")]
-    grid = np.asarray(ins[in_cfg.get("grid_variable", "global.image_grid_thw")])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    vstep = (vis, {"hidden_states": list(pix.shape), "grid_thw": grid})
-    _l, vouts = run_at_inputs(model, vis, dtypes[vis], "triton", vstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    vo = vouts["output_0"]
-    rows = 1
-    for d in vo[:-1]:
-        rows *= int(d)
-    pstep = (vproj, {"image_embeds": [rows, int(vo[-1])]})
-    _l, pouts = run_at_inputs(model, vproj, dtypes[vproj], "triton", pstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    po = pouts["output_0"]
-    n_img = 1
-    for d in po[:-1]:
-        n_img *= int(d)
-    t, h, w_ = (int(x) for x in grid.reshape(-1)[:3])
-    if n_img != t * (h // merge) * (w_ // merge):
-        raise SystemExit(f"{model}: the visual chain gives {n_img} tokens, the grid "
-                         f"{t}x{h}x{w_} / {merge} names {t * (h // merge) * (w_ // merge)}")
-    ids, img_span, aud_span = E._build_masked_splice_ids(
-        _vlm_flow_stub(model), str(prompt), v, v.get("preprocessing") or {},
-        v.get("audio_preprocessing") or {}, n_img, 0, False)
-    L0 = len(ids)
-    base, _next = E._build_mrope_positions_np(
-        E._mrope_segments(L0, img_span, aud_span, (t, h // merge, w_ // merge)))
-    gl = raw_graph(model, lm)["tensors"]
-    H = gl["input::inputs_embeds"]["shape"][-1]
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
-
-    def feed(n):
-        return {"inputs_embeds": [1, n, H], "position_ids": [*base.shape[:-1], n],
-                "image_pos_masks": [1, n, H], "audio_pos_masks": [1, n, H],
-                "image_embeds": [n_img, int(po[-1])], "audio_embeds": [1, H]}
-    return [("vision tower and projection", 1, 1, lambda _n, st=[vstep, pstep]: st),
-            *_vlm_context_site(model, lm, plan, L0, mt, feed)]
-
-
-def _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
-                      sdpa=(0, 1, 1)):
-    """The staged-splice contract (`TritonVLMEngine._execute_staged_splice`), image request: the
-    vision tower on the processor's three outputs, the projection on the tower's hidden states
-    with the same `tgt_sizes`, the ids by the flow's own `_tokenize_with_placeholder_run`, then
-    the LM over the whole context every step - plain [1, S] positions, the two [1, S, H] masks,
-    the projected rows and the audio's one-row zero stub."""
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
-    from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import TritonVLMEngine as E
-    v = topo["flow"]["vlm"]
-    vis, proj, lm = v["vision_component"], v["vision_projection_component"], v["lm_component"]
-    pre = v.get("preprocessing") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    names = ("all_pixel_values", "patch_attention_mask", "tgt_sizes")     # the flow's own feeds
-    missing = [n for n in names if f"global.{n}" not in ins]
-    if missing:
-        raise SystemExit(f"{model}: the image processor produced no {missing} - the staged "
-                         f"flow refuses the request")
-    tgt = np.asarray(ins["global.tgt_sizes"])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    vstep = (vis, {n: np.asarray(ins[f"global.{n}"]) for n in names})
-    _l, vouts = run_at_inputs(model, vis, dtypes[vis], "triton", vstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    pstep = (proj, {"x": vouts["output_0"], "tgt_sizes": tgt})
-    _l, pouts = run_at_inputs(model, proj, dtypes[proj], "triton", pstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    po = pouts["output_0"]
-    n_modal = 1
-    for d in po[:-1]:
-        n_modal *= int(d)
-    ids, _lo, _hi = E._tokenize_with_placeholder_run(
-        _vlm_flow_stub(model), str(prompt), "image",
-        (pre.get("image_start_token_id"), pre.get("image_end_token_id")), pre.get("unk_token_id"),
-        n_modal)
-    L0 = len(ids)
-    gl = raw_graph(model, lm)["tensors"]
-    H = gl["input::inputs_embeds"]["shape"][-1]
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
-
-    def feed(n):
-        return {"inputs_embeds": [1, n, H], "position_ids": [1, n],
-                "visual_pos_masks": [1, n, H], "audio_pos_masks": [1, n, H],
-                "vision_hidden_states": [n_modal, int(po[-1])], "audio_hidden_states": [1, H]}
-    return [("vision tower and projection", 1, 1, lambda _n, st=[vstep, pstep]: st),
-            *_vlm_context_site(model, lm, plan, L0, mt, feed)]
-
-
 def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
     from neurobrix.core.flow.audio_utils import get_component_input_shape
     from neurobrix.core.module.audio.mel_dsp import extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.runtime.lm_facts import lm_component
     from neurobrix.triton import audio_frontend as AF
     root = CACHE / model
     flow = topo.get("flow") or {}
     audio = flow.get("audio") or {}
     stages = audio.get("stages") or []
     fwd = [st["component"] for st in stages if st.get("execution", "forward") != "autoregressive"]
-    lm = next(st["component"] for st in stages if st.get("execution") == "autoregressive")
+    lm = lm_component(topo)
     graph = lambda c: json.loads((root / "components" / c / "graph.json").read_text())
     ctx = _Stub(executors={fwd[0]: _Stub(_dag=graph(fwd[0]))}, nbx_path_str=str(root))
     input_shape = get_component_input_shape(ctx, fwd[0])   # the one reader both branches import
@@ -2496,14 +2361,10 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                                 for sid, i in ((g.get("symbolic_context") or {})
                                                .get("symbols") or {}).items()}
                         d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
-                        _dts = {}
                         launches = derive_component(model, comp, dtypes[comp], mode, syms,
                                                     has_native_bf16, *sdpa, unhandled, tiling=view,
-                                                    tiled_tf=tiled_tf, decode_kv=d, out_dtypes=_dts)
+                                                    tiled_tf=tiled_tf, decode_kv=d)
                         keys |= set(launches)
-                        _fl = getattr(chain, "flow_launches", None)
-                        if _fl is not None:
-                            keys |= set(_fl(comp, _dts))
                         continue
                     inputs = dict(feed(outs) if callable(feed) else feed)
                     kv = inputs.pop("__kv__", None)
@@ -2514,16 +2375,10 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     if kv is not None and "dtype" in kv:
                         from nbxtensor import DType
                         kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
-                    _dts = {}
                     launches, outs = run_at_inputs(model, comp, dtypes[comp], mode, inputs,
                                                    has_native_bf16, sdpa, unhandled, tiling=view,
-                                                   tiled_tf=tiled_tf, decode_kv=kv, out_dtypes=_dts)
+                                                   tiled_tf=tiled_tf, decode_kv=kv)
                     keys |= set(launches)
-                    # what the FLOW launches itself after this component, at this step (`flow_launches`: the
-                    # weight-tied logits of an encoder-decoder), read from the component's runtime dtypes
-                    _fl = getattr(chain, "flow_launches", None)
-                    if _fl is not None:
-                        keys |= set(_fl(comp, _dts))
                 found.update(keys)
                 seen[n] = frozenset((q_, k) for _u, q_, k in keys)
             return seen[n]
@@ -2557,8 +2412,7 @@ def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled
     (`kv_cache._prefill_over_pages`): its Q, K and V are not aligned to the cache's dtype as a one-pass prefill's are,
     and the attention answers in Q's dtype, so the ops downstream read what the graph wrote - derived with no cache
     dtype named (`_cache_reads`), never the one-pass prefill's keys at the same rows."""
-    # no op-level tiling and no flow launches, as the one-pass site passes them: a session's language model has no
-    # tiled op (convolutions) and no launch of its flow after it (an encoder-decoder's tied logits)
+    # no op-level tiling, as the one-pass site passes it: a session's language model has no tiled op (convolutions)
     launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
                                 decode_kv={"prefill": True})
     return frozenset(launches)
@@ -2684,6 +2538,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from nbxtensor.ops import autotune_certified as C
     from neurobrix.triton import census as _triton_census
     from types import SimpleNamespace
+    from neurobrix.core.runtime.lm_facts import head_component
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
     prof = load_profile(a.hardware)
@@ -2702,10 +2557,10 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     gen = flow.get("generation") or {}
     # The autoregressive text flow (triton/flow/autoregressive.py): the LM component runs the
     # prefill over the prompt's tokens; the HEAD component runs on the last position only -
-    # `TritonTextStrategy.get_logits` selects hidden[:, T-1] before `_head.run` - so its sequence
-    # symbol is 1. Both names are the topology's own (`lm_component`, `head_component`).
+    # `TritonTextStrategy.get_logits` hands `LogitsHead` hidden[:, -1:] - so its sequence
+    # symbol is 1. Both names are the topology's own (`lm_facts.decoder_names`).
     autoregressive_text = flow.get("type") == "autoregressive_generation"
-    head = gen.get("head_component", "lm_head") if autoregressive_text else None
+    head = head_component(topo) if autoregressive_text else None
     lm_batch, runs = 1, None
     if autoregressive_text:
         P = prompt_tokens(a.model, request[request.index("--prompt") + 1])

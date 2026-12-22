@@ -51,6 +51,8 @@ def test_nothing_is_estimated_on_a_profile_without_measured_facts(tmp_path):
 
 def test_a_plan_that_streams_its_weights_every_step_is_slower_than_the_resident_one(tmp_path):
     s, container = _solver(tmp_path, {"loop": {"components": ["transformer"]}})
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"boundary_ratio": None}))
     t = s._estimate_times(RANKED, container, InputConfig(steps=4), _profile(MEASURED))
     assert set(t) == {"single_gpu", "zero3"} and all(isinstance(v, float) for v in t.values())
     load = 32 * 32 * 2 / 12e9                                   # the weight over the host link, once
@@ -58,7 +60,8 @@ def test_a_plan_that_streams_its_weights_every_step_is_slower_than_the_resident_
 
 
 def test_a_generating_flow_counts_the_package_s_declared_tokens_when_the_request_states_none(tmp_path):
-    gen = {"order": ["transformer"], "generation": {"lm_component": "transformer"}}
+    gen = {"type": "autoregressive_generation", "order": ["transformer"],
+           "generation": {"lm_component": "transformer", "head_component": None}}
     s, container = _solver(tmp_path, gen)
     t = s._estimate_times(RANKED, container, InputConfig(), _profile(MEASURED))
     assert all(isinstance(v, str) and "token count" in v for v in t.values())           # nothing declared: named
@@ -81,6 +84,8 @@ def test_the_plan_carries_its_estimates(tmp_path):
 
 def test_a_loop_without_a_step_count_is_named_not_timed(tmp_path):
     s, container = _solver(tmp_path, {"loop": {"components": ["transformer"]}})
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"boundary_ratio": None}))
     t = s._estimate_times(RANKED, container, InputConfig(), _profile(MEASURED))
     assert set(t) == {"single_gpu", "zero3"}
     assert all(v.startswith("not estimated:") and "step count" in v for v in t.values())

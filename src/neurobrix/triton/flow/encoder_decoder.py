@@ -10,26 +10,22 @@ No torch imports in this file (except at audio preprocessing boundary).
 from neurobrix.core.module.sampling_contract import sampling_value as _sampling_value
 import time
 
-from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call, once per branch
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.config.container_contract import read_fact   # contract facts, read by name
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import maybe_log_topk   # both branches
-from neurobrix.core.flow.shared_steps import (
-    inject_tied_embed_weight, prepare_logits_head, require_logits_head,
-    run_head_executor, unload_encoder_decoder_components,
-)
+from neurobrix.core.runtime.lm_facts import head_component, lm_component
+from neurobrix.triton.flow.logits_head import LogitsHead
 import numpy as np
 from typing import Any, Dict, Optional
 
 import nbxtensor
 from nbxtensor import DType, Tensor
-from nbxtensor.memory import parse_device_idx, release_flow_memory, transfer_tensor
+from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import apply_repetition_penalty, draw_from_probabilities
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 from nbxtensor import device as _nbx_device
-from neurobrix.triton.dtype import out_of_graph_store_half
 _log = logging.getLogger(__name__)
 
 
@@ -45,7 +41,8 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
           - component: model.decoder
             execution: autoregressive
             cross_attention_from: model.encoder
-            logits_source: embed_weight_tied | tied | self | lm_head | head
+    topology.flow.generation:
+        lm_component, head_component (null: the decoder's graph gives the logits)
     """
 
     def execute(self) -> Dict[str, Any]:
@@ -60,23 +57,12 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         preprocess_audio_input_np(self.ctx, audio_config, stages)
 
         # -- Step 2: Forward encoder --
-        encoder_stage = None
-        decoder_stage = None
-        for s in stages:
-            exec_type = s.get("execution", "forward")
-            if exec_type == "forward":
-                encoder_stage = s
-            elif exec_type == "autoregressive":
-                decoder_stage = s
-
-        if encoder_stage is None or decoder_stage is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage "
-                "(encoder) and one 'autoregressive' stage (decoder)."
-            )
-
-        enc_name = encoder_stage["component"]
-        dec_name = decoder_stage["component"]
+        encoders = [s["component"] for s in stages if s.get("execution", "forward") == "forward"]
+        if len(encoders) != 1:
+            raise RuntimeError(f"ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage, its encoder; it "
+                               f"declares {encoders}.")
+        enc_name = encoders[0]
+        dec_name = lm_component(self.ctx.pkg.topology)
 
         # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the compiled
         # flow): audio longer than one window runs the vendor's
@@ -143,7 +129,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
                     pass
 
             _adv = self._decode_one_window(
-                decoder_stage, dec_name, defaults, _all_ids, _all_texts,
+                dec_name, defaults, _all_ids, _all_texts,
                 seek_ctx=_seek_ctx, ts_ids=_ts_ids, mel_frames=_mel_frames,
                 encoder_frames=(int(encoder_output.shape[1])
                                 if encoder_output is not None else None))
@@ -156,9 +142,9 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
                 break
 
         if not self.ctx.persistent_mode:
-            unload_encoder_decoder_components(
-                self.ctx, self._unload_component_weights, release_flow_memory,
-                flow, decoder_stage, enc_name, dec_name)
+            for component in filter(None, (enc_name, dec_name, head_component(self.ctx.pkg.topology))):
+                self._unload_component_weights(component)
+            release_flow_memory(self.ctx.primary_device)
 
         self.ctx.variable_resolver.resolved["global.generated_token_ids"] = _all_ids
         if _n_win > 1:
@@ -188,7 +174,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
             tokenizer=self.ctx.modules.get("tokenizer"),
         )
 
-    def _decode_one_window(self, decoder_stage, dec_name, defaults,
+    def _decode_one_window(self, dec_name, defaults,
                            _all_ids, _all_texts, seek_ctx=None, ts_ids=None,
                            mel_frames=None, encoder_frames=None):
         """Decode one window; in long-form returns the seek advance in
@@ -207,7 +193,6 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         # contract 2.7.5 (amendment 4): the decoder's first id is the creator's generation fact, never the EOS id
         decoder_start_token_id = read_fact(defaults, "decoder_start_token_id",
                                            where="encoder_decoder runtime/defaults.json", kind=int)
-        logits_source = decoder_stage.get("logits_source", "embed_weight_tied")
         repetition_penalty = _sampling_value(self.ctx.variable_resolver.resolved, defaults, "repetition_penalty", "encoder_decoder")
 
         # Sampling-parameter contract: this path implements temperature
@@ -232,12 +217,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         _log.debug(f"   [{dec_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
         self._ensure_weights_loaded(dec_name)
-        head_name = prepare_logits_head(self.ctx, self._ensure_weights_loaded, decoder_stage)
-
-        # Get embed weight for weight-tied logits
-        embed_weight = _get_embed_weight(self.ctx, dec_name)
-
-        inject_tied_embed_weight(self.ctx, dec_name, embed_weight)
+        logits_of = LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
 
         device_idx = parse_device_idx(self.ctx.primary_device)
         _nbx_device.select(device_idx)
@@ -258,7 +238,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
             self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
             self.ctx.variable_resolver.resolved["input_ids"] = input_ids
 
-            embed_weight = decoder_call(self.ctx, self._execute_component, dec_name, embed_weight, lambda: _get_embed_weight(self.ctx, dec_name))
+            self._execute_component(dec_name, "forward", None)
             if kv is not None and step == 1:
                 kv.set_decode_mode()
 
@@ -266,8 +246,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
             if decoder_output is None:
                 break
 
-            logits = (_compute_logits(self.ctx, decoder_output, embed_weight, logits_source, head_name=head_name, ensure_weights_fn=self._ensure_weights_loaded)
-                      if head_name else _compute_logits(self.ctx, decoder_output, embed_weight, logits_source))
+            logits = logits_of(decoder_output[:, -1:, :])
 
             current_pos = len(generated_ids)
             if current_pos in forced_map and forced_map[current_pos] is not None:
@@ -353,81 +332,6 @@ def _get_component_output(ctx, comp_name) -> Optional[Tensor]:
             if isinstance(val, Tensor) or _is_tensor(val):
                 return val
     return None
-
-
-def tied_embedding_name(shapes):
-    """The weight the weight-tied logits read, from {weight name: shape} in the component's order: the first name holding
-    `token_embed` (NeuroTax), else the 2-D `embed` weight with the most rows; None when there is none. One rule for the
-    flow (`_get_embed_weight`) and the derived census (`tools/derived_census._encoder_decoder_sites`)."""
-    for key in shapes:
-        if "token_embed" in key:
-            return key
-    best = None
-    for key, shp in shapes.items():
-        if "embed" in key and len(shp) == 2 and (best is None or shp[0] > shapes[best][0]):
-            best = key
-    return best
-
-
-def _get_embed_weight(ctx, comp_name):
-    """Get TOKEN embedding weight for weight-tied logits (`tied_embedding_name`)."""
-    executor = ctx.executors.get(comp_name)
-    if executor is not None and hasattr(executor, '_weights'):
-        # every weight by name, a shape where it has one (an entry without one is no embedding: its name is seen,
-        # its rows never compared - the whisper decoder holds such entries, 2026-10-22 gate)
-        name = tied_embedding_name({k: tuple(getattr(w, "shape", ()) or ()) for k, w in executor._weights.items()})
-        return None if name is None else executor._weights[name]
-    return None
-
-
-def _compute_logits(
-    ctx, hidden_states, embed_weight, logits_source,
-    head_name: Optional[str] = None, ensure_weights_fn=None,
-):
-    """Compute logits from hidden states.
-
-    For triton mode, head components run through executor.run() and
-    weight-tied logits use a manual matmul via the kernel dispatcher.
-    """
-    # Extract last hidden state
-    if hasattr(hidden_states, 'shape') and len(hidden_states.shape) >= 3:
-        # hidden_states[:, -1:, :]
-        last_dim = hidden_states.shape[1]
-        # Use select to get last position
-        last_hidden = hidden_states.select(1, last_dim - 1).unsqueeze(1)
-    else:
-        last_hidden = hidden_states
-
-    if logits_source in ("head", "lm_head"):
-        resolved_head = require_logits_head(ctx, logits_source, head_name)
-        if ensure_weights_fn is not None:
-            ensure_weights_fn(resolved_head)
-        executor = ctx.executors[resolved_head]
-        head_dev_str = getattr(executor, "device", None)
-        if head_dev_str and hasattr(last_hidden, "device") and hasattr(last_hidden.device, "index"):
-            head_dev = parse_device_idx(head_dev_str)
-            if last_hidden.device.kind == "cpu" or last_hidden.device.index != head_dev:
-                last_hidden = transfer_tensor(last_hidden, head_dev)
-        if hasattr(last_hidden, "is_contiguous") and not last_hidden.is_contiguous():
-            last_hidden = last_hidden.contiguous()
-        return run_head_executor(executor, last_hidden)
-
-    if logits_source in ("embed_weight_tied", "tied") and embed_weight is not None:
-        # matmul: last_hidden @ embed_weight.T
-        # Use the graph executor's run for the matmul if available,
-        # otherwise fall back to kernel dispatch
-        w_t = embed_weight.transpose(0, 1) if embed_weight.ndim == 2 else embed_weight
-        if last_hidden.ndim > 2:
-            # lm_head over [..., H]: the 2-D `mm` kernel needs flat [M, H].
-            lead, hdim = last_hidden.shape[:-1], last_hidden.shape[-1]
-            m = 1
-            for d in lead:
-                m *= d
-            out = nbxtensor.mm(last_hidden.reshape(m, hdim), w_t, contract_half=out_of_graph_store_half())
-            return out.reshape(*lead, out.shape[-1])
-        return nbxtensor.mm(last_hidden, w_t, contract_half=out_of_graph_store_half())
-
-    return last_hidden
 
 
 def _sample_token_nbx(logits, temperature, generated_ids=None, repetition_penalty=1.0,

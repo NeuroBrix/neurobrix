@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.unit.decoder_facts import decoding
+
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 TWINS = ["neurobrix.pytorch.prism.solver", "neurobrix.triton.prism.solver"]
 KV = {"kind": "kv", "layers": 2, "kv_heads": 2, "k_dim": 8, "v_dim": 8, "dtype": "float16", "window": 64}
@@ -33,8 +35,7 @@ def _solver(mod, monkeypatch, lm_config=None):
     return s
 
 
-LLM = {"components": {"model": {}}, "flow": {"type": "autoregressive_generation",
-                                            "generation": {"type": "autoregressive_text", "lm_component": "model"}},
+LLM = {**decoding("autoregressive_generation", "model", generation={"type": "autoregressive_text"}),
        "state": {"model": [KV]}}
 DIFFUSION = {"components": {"transformer": {}}, "flow": {"type": "iterative_process",
                                                        "loop": {"components": ["transformer"]}}}
@@ -52,8 +53,8 @@ def test_no_declared_state_no_cache_whatever_the_family(mod, monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("mod", TWINS)
 def test_an_image_vq_generation_is_its_own_category(mod, monkeypatch, tmp_path):
-    topo = {**LLM, "flow": {"type": "autoregressive_generation",
-                            "generation": {"type": "autoregressive_image", "lm_component": "model"}}}
+    topo = {**LLM, **decoding("autoregressive_generation", "model", head="gen_head",
+                              generation={"type": "autoregressive_image"})}
     got = _solver(mod, monkeypatch, lm_config={"num_layers": 2})._decode_category(_Container(tmp_path, topo))
     assert got == ("image_vq", True)
 

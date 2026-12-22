@@ -7,7 +7,9 @@ package's `lm_config` (contract 2.7.2).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Mapping, Optional
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Tuple
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
 
 def lm_config_of(defaults: Optional[Mapping[str, Any]], lm_name: Optional[str]) -> Dict[str, Any]:
@@ -15,72 +17,115 @@ def lm_config_of(defaults: Optional[Mapping[str, Any]], lm_name: Optional[str]) 
     the decoder's geometry lives. A decoder whose package carries none is refused by name: the component's extracted
     values and the topology state's `layers` / `kv_heads` / `k_dim` aliases stood here as fallbacks, and the contract
     removes both."""
-    from neurobrix.core.config.container_contract import read_fact
     return dict(read_fact(defaults or {}, "lm_config", kind=dict,
                           where=f"runtime/defaults.json (the decode cache of '{lm_name}')"))
 
 
-def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]],
-                     component_names: Iterable[str]) -> Optional[int]:
+def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]]) -> Optional[int]:
     """The context window the model declares: its config's `max_position_embeddings`, read by `lm_config_of` for the
     decoder its flow opens a decode session with (`decode_lm_component`). None when the flow decodes nothing or its
     decoder declares no window."""
-    lm = decode_lm_component(topology or {}, component_names)
+    lm = decode_lm_component(topology)
     if lm is None:
         return None
     window = lm_config_of(defaults, lm).get("max_position_embeddings")
     return int(window) if window else None
 
 
-def session_lm_name(gen_info: Mapping[str, Any], component_names: Iterable[str]) -> str:
-    """The component a decode session runs as the LM: the generation's `lm_component` when it is
-    a component, else the first component that is neither the text head nor a codec."""
-    names = list(component_names)
-    lm_name = gen_info.get("lm_component", "language_model")
-    if lm_name not in names:
-        for name in names:
-            if name not in ("lm_head", "codec.decoder"):
-                return name
-    return lm_name
+#: the flows that decode token by token, whose `flow.generation` names the decoder and its head (contract 2.6)
+DECODING_FLOWS = ("autoregressive_generation", "vlm", "audio_llm", "encoder_decoder", "dual_ar", "tts_llm",
+                  "next_token_diffusion")
+GENERATION = "topology.json flow.generation"
 
 
-def decode_lm_component(topology: Mapping[str, Any], component_names: Iterable[str]) -> Optional[str]:
-    """The component a flow runs as a KV-cached decoder, or None when its flow opens no decode
-    session: the autoregressive flow's session LM; the next-token-diffusion LM - the component
-    its diffusion stage is conditioned from; the encoder-decoder flow's autoregressive stage (the
-    decoder conditioned on the encoder's states, `cross_attention_from`)."""
-    flow = topology.get("flow") or {}
-    kind = flow.get("type")
-    names = set(component_names)
-    stages = flow.get("stages") or (flow.get("audio") or {}).get("stages") or []
-    if kind == "autoregressive_generation":
-        return session_lm_name(flow.get("generation") or {}, component_names)
-    if kind == "encoder_decoder":
-        for st in stages:
-            if st.get("execution") == "autoregressive" and st.get("cross_attention_from"):
-                return st.get("component")
+class TokenTable(NamedTuple):
+    """The table a flow looks token ids up in: the component that holds it, its weight, and what the creator multiplies
+    its rows by (1.0: nothing)."""
+    component: str
+    weight: str
+    scale: float
+
+
+def decoder_names(flow: Mapping[str, Any]) -> Tuple[str, Optional[str]]:
+    """(decoder, text head) as a decoding flow names them (contract 2.6): `flow.generation.lm_component`, and the
+    component that turns its last hidden row into text logits, None when the decoder's graph gives the logits itself
+    (`flow.generation.head_component`). A model whose generation writes the codes of an image names the head of its
+    text answers apart (`flow.vlm.head_component`)."""
+    generation = read_fact(flow, "generation", where="topology.json flow", kind=dict)
+    lm = read_fact(generation, "lm_component", where=GENERATION, kind=str)
+    if generation.get("type") == "autoregressive_image" and "vlm" in flow:
+        return lm, read_fact(flow["vlm"], "head_component", where="topology.json flow.vlm", kind=str, nullable=True)
+    return lm, read_fact(generation, "head_component", where=GENERATION, kind=str, nullable=True)
+
+
+def _component(topology: Mapping[str, Any], name: Optional[str], where: str) -> Optional[str]:
+    if name is not None and name not in read_fact(topology, "components", where="topology.json", kind=dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} = {name!r} is no component of this container "
+                              f"({sorted(topology['components'])}).")
+    return name
+
+
+def lm_component(topology: Mapping[str, Any]) -> str:
+    """The component the flow runs as its decoder, a component of the container (`decoder_names`)."""
+    flow = read_fact(topology, "flow", where="topology.json", kind=dict)
+    return _component(topology, decoder_names(flow)[0], f"{GENERATION} 'lm_component'")
+
+
+def head_component(topology: Mapping[str, Any]) -> Optional[str]:
+    """The component that gives the decoder's text logits, a component of the container (`decoder_names`); None when
+    the decoder's graph gives them, or when the flow decodes nothing."""
+    flow = read_fact(topology, "flow", where="topology.json", kind=dict)
+    if flow.get("type") not in DECODING_FLOWS:
         return None
-    if kind == "next_token_diffusion":
-        for st in stages:
-            src = (st.get("diffusion") or {}).get("condition_from")
-            if src:
-                return src
-    # A flow that stages its decoder (audio_llm, tts_llm, dual_ar): the stage it runs token by token
-    # is the KV-cached decoder - one rule for every staged flow, read from the stage's `execution`
-    # (state engine step 3, 2026-10-18: these flows re-forwarded their whole context every token and
-    # the plan priced no cache for them).
-    for st in stages:
-        if st.get("execution") in ("autoregressive", "dual_ar") and st.get("component") in names:
-            return st["component"]
-    # A flow that names its decoder outright (the VLM flow's `lm_component`: the thinker of an omni
-    # model, the language model of a VLM) - the KV-cached decoder is that component. Without it the
-    # plan charged Qwen3-Omni-30B's KV cache to no component and the expert store's grant took its
-    # room (32g triton, 2026-10-13).
-    for section in ("vlm", "multimodal", "audio_llm"):
-        named = (flow.get(section) or {}).get("lm_component")
-        if named and named in set(component_names):
-            return named
-    return None
+    return _component(topology, decoder_names(flow)[1], "topology.json flow 'head_component'")
+
+
+def _table(topology: Mapping[str, Any], component: str, key: str, nullable: bool = False) -> Optional[TokenTable]:
+    where = f"topology.json components.{component}"
+    entry = read_fact(read_fact(topology, "components", where="topology.json", kind=dict), component,
+                      where="topology.json components", kind=dict)
+    declared = read_fact(entry, key, where=where, kind=dict, nullable=nullable)
+    if declared is None:
+        return None
+    where = f"{where} {key}"
+    held_by = read_fact(declared, "component", where=where, kind=str)
+    return TokenTable(_component(topology, held_by, f"{where} 'component'"),
+                      read_fact(declared, "weight", where=where, kind=str),
+                      float(read_fact(declared, "scale", where=where, kind=float)))
+
+
+def token_table(topology: Mapping[str, Any], component: str) -> TokenTable:
+    """The table whose rows feed `component` (contract 2.6 `components.<c>.token_embedding`)."""
+    return _table(topology, component, "token_embedding")
+
+
+def per_layer_token_table(topology: Mapping[str, Any], component: str) -> Optional[TokenTable]:
+    """The table whose rows feed every layer of `component` beside its context, None when its creator has none (contract
+    2.6 `components.<c>.per_layer_token_embedding`)."""
+    return _table(topology, component, "per_layer_token_embedding", nullable=True)
+
+
+def reads_rows_at_every_layer(topology: Mapping[str, Any], component: str) -> bool:
+    """Whether the flow feeds every layer of `component` rows of a table beside its context. A component that looks
+    up its own rows declares no table, and is fed none."""
+    declares = topology["components"][component].get("token_embedding") is not None
+    return declares and per_layer_token_table(topology, component) is not None
+
+
+def declared_tables(topology: Mapping[str, Any]) -> Tuple[TokenTable, ...]:
+    """Every table the container's components declare a flow reads rows of."""
+    out = []
+    for component, entry in (topology.get("components") or {}).items():
+        out += [_table(topology, component, key) for key in ("token_embedding", "per_layer_token_embedding")
+                if isinstance(entry, Mapping) and entry.get(key) is not None]
+    return tuple(out)
+
+
+def decode_lm_component(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The component a flow runs as a KV-cached decoder, or None when its flow decodes nothing."""
+    if ((topology or {}).get("flow") or {}).get("type") not in DECODING_FLOWS:
+        return None
+    return lm_component(topology)
 
 
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
@@ -107,7 +152,6 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         return 2 if guided else 1
     if kind == "next_token_diffusion":
         from neurobrix.core.cfg_steps import neutral_scale_of
-        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
         cli = (resolved or {}).get("global.guidance_scale")
         # the request's, else the container's `guidance_scale` (contract 2.7.4; its `cfg_scale` copy is gone)
         scale = float(cli) if cli is not None else read_fact(defaults or {}, "guidance_scale", kind=float,
@@ -144,7 +188,7 @@ def decoder_masks(pkg, dec_name: str, num_layers: int):
     package's `lm_config`. Those facts are the decode LM's (`decode_lm_component`): another decoder the flow opens has
     causal layers, and its graph's own mask is checked against that at the prefill."""
     from neurobrix.core.runtime.kv_mask_facts import CAUSAL, layer_masks
-    if decode_lm_component(pkg.topology, pkg.topology.get("components") or {}) != dec_name:
+    if decode_lm_component(pkg.topology) != dec_name:
         return (CAUSAL,) * int(num_layers)
     return layer_masks(lm_config_of(pkg.defaults, dec_name), num_layers, "runtime/defaults.json 'lm_config'")
 

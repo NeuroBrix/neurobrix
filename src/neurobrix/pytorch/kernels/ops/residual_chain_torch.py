@@ -21,6 +21,7 @@ import torch
 import torch.nn.functional as F
 
 from neurobrix.core.optim.passes.algebraic import scalar
+from neurobrix.core.runtime.op_arguments import stated_argument
 
 
 class ChainSentinel:
@@ -97,12 +98,7 @@ def _norm_entry(op: Dict[str, Any], weights: Dict[str, Any], out: Dict[str, Any]
             if w is None:
                 return False
             out["norm_weight"] = w
-    for arg in op.get("attributes", {}).get("args", []):
-        if isinstance(arg, dict) and arg.get("type") == "scalar":
-            v = arg.get("value")
-            if isinstance(v, float):
-                out["norm_eps"] = v
-                break
+    out["norm_eps"] = float(stated_argument(op.get("attributes") or {}, "epsilon", "custom::rms_norm"))
     return True
 
 
@@ -129,7 +125,7 @@ def resolve_chain_weights(chain_spec: Dict[str, Any], dag: Dict[str, Any], weigh
         "conv2_weight": None, "conv2_bias": None,
         "conv2_padding": [1, 1], "conv2_stride": [1, 1],
         "conv2_dilation": [1, 1], "conv2_groups": 1,
-        "norm_weight": None, "norm_eps": 1e-6,
+        "norm_weight": None,
         "post_norm_bias": None,
         "permute_forward": [0, 2, 3, 1],
         "permute_backward": [0, 3, 1, 2],
@@ -277,7 +273,7 @@ def band_streamed_chain_torch(
         # produces coherent images). Avoiding the fp32 cast saves a
         # full intermediate per band.
         norm_w = chain_weights["norm_weight"]
-        eps = float(chain_weights.get("norm_eps", 1e-6))
+        eps = chain_weights["norm_eps"]
         if norm_w.dtype != band.dtype:
             norm_w = norm_w.to(band.dtype)
         rms = band.pow(2).mean(dim=-1, keepdim=True).add(eps).rsqrt()

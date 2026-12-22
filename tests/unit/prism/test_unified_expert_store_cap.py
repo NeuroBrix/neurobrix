@@ -3,12 +3,14 @@
 import inspect
 from types import SimpleNamespace
 
+import pytest
+
 from neurobrix.pytorch.prism import host_ram_ledger as pt_ledger, solver as pt_solver
 from neurobrix.triton.prism import host_ram_ledger as tr_ledger, solver as tr_solver
 
 
 def _fake_dev(brand="apple", arch="apple_m4_pro"):
-    return SimpleNamespace(device_string="mps", brand=brand, architecture=arch)
+    return SimpleNamespace(device_string="mps", spec=SimpleNamespace(brand=brand, architecture=arch))
 
 
 def _fake_ops(*, unified: bool, dense_mb: float, cache_mb: float, floor_mb: float):
@@ -65,3 +67,31 @@ def test_store_budget_with_peers_enforces_vendor_policy_on_both_twins(monkeypatc
             {}, None, 0, 0, 10179.0, 0.0, 14000.0, 1.0, granted_windows={},
         )
         assert res_disc == (3182.0, 6997.0)
+
+
+@pytest.mark.parametrize("branch", ("pytorch", "triton"))
+def test_the_share_is_the_device_s_own_or_refused_by_name(monkeypatch, branch):
+    import importlib
+    ledger = importlib.import_module(f"neurobrix.{branch}.prism.host_ram_ledger")
+    scratch = importlib.import_module(f"neurobrix.{branch}.prism.attention_scratch")
+    stated = {"unified_expert_store_room_fraction": 0.25}
+    monkeypatch.setattr(scratch, "vendor_memory", lambda spec: stated if spec.architecture == "apple_m4_pro" else {})
+    assert ledger._unified_expert_store_room_fraction(_fake_dev()) == 0.25
+    with pytest.raises(ValueError, match="room_fraction of intel/mtl is None"):
+        ledger._unified_expert_store_room_fraction(_fake_dev("intel", "mtl"))
+    for wrong in (0.0, 1.5):
+        stated["unified_expert_store_room_fraction"] = wrong
+        with pytest.raises(ValueError, match=f"is {wrong}; a share in"):
+            ledger._unified_expert_store_room_fraction(_fake_dev())
+
+
+@pytest.mark.parametrize("branch", ("pytorch", "triton"))
+@pytest.mark.parametrize("brand, architecture", [("apple", "apple_m3"), ("intel", "mtl")])
+def test_a_device_whose_vendor_file_states_no_share_takes_the_engine_s_policy(monkeypatch, branch, brand, architecture):
+    import importlib
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door, "_CHOSEN", [branch])
+    ledger = importlib.import_module(f"neurobrix.{branch}.prism.host_ram_ledger")
+    policies = importlib.import_module(f"neurobrix.{branch}.prism.hardware_facts").policies()
+    share = policies["memory.unified_expert_store_room_fraction"]["value"]
+    assert ledger._unified_expert_store_room_fraction(_fake_dev(brand, architecture)) == share

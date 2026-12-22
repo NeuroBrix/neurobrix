@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 from neurobrix import branch_door
 from neurobrix.core.flow.audio_utils import audio_code_stages
+from neurobrix.core.flow.autoregressive import image_ar_component
+from neurobrix.core.runtime.lm_facts import decoder_names
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.loader import RuntimePackage
@@ -296,10 +298,8 @@ def _autoregressive_phases(flow: Dict[str, Any], engine: Optional[str] = None,
     gen = flow.get("generation") or {}
     if gen.get("type") != "autoregressive_image":
         return None
-    lm, decoder = gen.get("lm_component"), gen.get("decoder_component")
-    if not lm or not decoder:
-        return None   # the handlers then fall on their own names; nothing is declared to read
-    beside = {c for c in (gen.get(k) for k in ("head_component", "embed_component", "aligner_component")) if c}
+    lm, decoder = decoder_names(flow)[0], image_ar_component(gen, "decoder_component")
+    beside = {image_ar_component(gen, role) for role in ("head_component", "embed_component", "aligner_component")}
     if engine == "triton" and not served:
         return [{lm} | beside, beside | {decoder}]
     return [{lm, decoder} | beside]
@@ -319,16 +319,14 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
     # deepstack leg): one phase holds the model, its head and every speech component - the bound for
     # both legs. A request that runs no leg never loads a speech component (`_vlm_unloaded`), and
     # Prism prices none of them for it. NEITHER ENGINE EVER UNLOADS THE HEAD OR A SPEECH
-    # COMPONENT: `_compute_logits` loads the head and nothing releases it, and the speech legs
+    # COMPONENT: `LogitsHead` loads the head and nothing releases it, and the speech legs
     # (speech.py, speech_cfm.py, both engines) unload only the model. A single run ends there; a
     # SERVED session that loads on demand is not persistent, so from its second request every tower
     # and projection loads beside the head and the speech components left loaded by the request
     # before - a served plan's tower phases hold them too. A component no key names is in no phase:
     # Prism holds it concurrent with every other.
     vlm = flow.get("vlm") or {}
-    lm = vlm.get("lm_component")
-    if not lm:
-        return None   # the handler refuses such a flow; nothing is declared to read
+    lm, head = decoder_names(flow)
     towers = [vlm.get(k) for k in ("vision_component", "vision_projection_component",
                                    "audio_component", "audio_projection_component")]
     for st in (vlm.get("stages") or []):
@@ -337,7 +335,6 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
             if isinstance(comp, str) and comp and comp not in towers:
                 towers.append(comp)
     speech = {c for c in ((flow.get("speech") or {}).get("components") or {}).values() if isinstance(c, str)}
-    head = vlm.get("head_component")
     decode = {lm} | ({head} if head else set()) | speech
     left = (decode - {lm}) if served else set()   # what a request leaves loaded for the next
     phases = [{t} | left for t in towers if t and t not in decode] + [decode]
@@ -351,33 +348,15 @@ def _vlm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool
 
 
 def _audio_llm_phases(flow: Dict[str, Any], engine: Optional[str] = None, served: bool = False) -> Optional[List[set]]:
-    # Both engines' audio_llm handlers (core/flow/audio_llm.py, triton/flow/audio_llm.py) run each
-    # forward encoder/projection stage sequentially and unload it right after unless persistent.
-    audio_llm = flow.get("audio_llm") or {}
-    stages = list(audio_llm.get("stages") or [])
-    lm = audio_llm.get("lm_component")
-    if not lm:
-        for st in stages:
-            if isinstance(st, dict) and st.get("execution") == "autoregressive":
-                lm = st.get("component")
-                break
-    if not lm:
-        return None
-    head = audio_llm.get("head_component")
-    embed = audio_llm.get("embed_component")
-    decode = {lm} | ({head} if head else set()) | ({embed} if embed else set())
-    fwd = []
-    for st in stages:
-        if isinstance(st, dict) and st.get("execution") == "forward":
-            comp = st.get("component")
-            if isinstance(comp, str) and comp and comp not in decode and comp not in fwd:
-                fwd.append(comp)
-    for k in ("audio_component", "audio_projection_component", "encoder_component", "projection_component"):
-        comp = audio_llm.get(k)
-        if isinstance(comp, str) and comp and comp not in decode and comp not in fwd:
-            fwd.append(comp)
-    left = (decode - {lm}) if served else set()
-    return [{c} | left for c in fwd] + [decode]
+    # Both engines' audio_llm handlers (core/flow/audio_llm.py, triton/flow/audio_llm.py) run the forward stages
+    # (encoder, projection) of every window of the recording, unload each at the last window unless persistent, then load
+    # the language model: a recording of several windows holds the forward stages together, the decode holds none of
+    # them. The head stays loaded after a request (`LogitsHead`), so a served session holds it beside the forward stages
+    # of the next. A component no phase names (a token table of its own) is held beside every other.
+    lm, head = decoder_names(flow)
+    forward = {stage["component"] for stage in flow["audio"]["stages"] if stage["execution"] == "forward"}
+    left = {head} if served and head else set()
+    return [forward | left, {lm} | ({head} if head else set())]
 
 
 #: The request mode whose output is speech (the multimodal family's `modes.supported`): the only mode
@@ -410,8 +389,8 @@ def tts_template(speech: Dict[str, Any], mode: Optional[str], span_kind: Optiona
 
 #: The request input each modality tower of a VLM flow reads (the `flow.vlm` keys `resident_together` names): a
 #: request that carries none of a tower's inputs never runs it, in either engine's VLM handler (core/flow/vlm.py and
-#: triton/flow/vlm.py load a tower on demand, under `has_visual` / `audio_path`; a request with neither is the
-#: text-only form, `shared_steps.VLMSteps._text_only_request`).
+#: triton/flow/vlm.py run a tower on the request's images, video or sound alone, `placed_prompt.read_request`; a
+#: request with none is the text alone).
 TOWER_INPUTS = {
     "vision_component": ("image", "video"),
     "vision_projection_component": ("image", "video"),
@@ -437,7 +416,7 @@ def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
     # not known, every tower is priced. A component the decode also reads (the language model, the head) stays.
     if inputs is not None:
         vlm = flow.get("vlm") or {}
-        decode = {vlm.get("lm_component"), vlm.get("head_component")}
+        decode = set(decoder_names(flow))
         out |= {vlm[k] for k, needs in TOWER_INPUTS.items()
                 if isinstance(vlm.get(k), str) and vlm[k] not in decode and not set(needs) & set(inputs)}
     if mode is None:
@@ -482,7 +461,7 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
     # container that speaks) - in core/flow/autoregressive.py and triton/flow/autoregressive.py alike, whatever the mode and on
     # every request of a session. Any other component in `flow.order` (e.g. a VLM vision tower / projector carried by
     # an autoregressive_text container such as Devstral-Small-2-24B or Qwen3.8-27B, or an understanding tower in
-    # Janus-Pro-7B) is never loaded. A block that leaves any required component unnamed declares nothing.
+    # Janus-Pro-7B) is never loaded.
     gen = flow.get("generation") or {}
     gtype = gen.get("type")
     if gtype == "autoregressive_image":
@@ -494,17 +473,12 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
                 vlm_blk = flow.get("vlm") or {}
                 vlm_names = {v for v in vlm_blk.values() if isinstance(v, str)}
                 img_only_keys = ("decoder_component", "head_component", "embed_component", "aligner_component")
-                img_only = {gen[k] for k in img_only_keys if isinstance(gen.get(k), str)} - vlm_names
+                img_only = {image_ar_component(gen, role) for role in img_only_keys} - vlm_names
                 return vlm_out | img_only
         keys = ("lm_component", "decoder_component", "head_component", "embed_component", "aligner_component")
-        if not all(gen.get(k) for k in keys):
-            return set()
-        named = {gen[k] for k in keys}
+        named = {image_ar_component(gen, role) for role in keys}
     elif gtype == "autoregressive_text":
-        keys = ("lm_component", "head_component")
-        if not all(gen.get(k) for k in keys):
-            return set()
-        named = {gen[k] for k in keys} | {s["component"] for s in audio_code_stages(flow)}
+        named = set(decoder_names(flow)) | {s["component"] for s in audio_code_stages(flow)}
     else:
         return set()
     return {c for c in (flow.get("order") or []) if isinstance(c, str) and c not in named}

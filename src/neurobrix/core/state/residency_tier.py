@@ -82,21 +82,6 @@ class ResidencyPlan:
             "reason": str(self.reason),
         }
 
-    @classmethod
-    def from_dict(cls, data: Optional[Dict[str, Any]]) -> Optional["ResidencyPlan"]:
-        if data is None:
-            return None
-        return cls(
-            residency_tier=str(data["residency_tier"]),
-            vram_budget_mb=float(data.get("vram_budget_mb", 0.0)),
-            host_pinned_budget_mb=float(data.get("host_pinned_budget_mb", 0.0)),
-            peer_spill_allowed=bool(data.get("peer_spill_allowed", False)),
-            interconnect_bandwidth_gbps=float(data.get("interconnect_bandwidth_gbps", 0.0)),
-            prefetch_depth=int(data.get("prefetch_depth", 0)),
-            reason=str(data.get("reason", "")),
-        )
-
-
 def _parse_device_index(device_str: str) -> Optional[int]:
     """Extract integer GPU index from a device string like 'cuda:0', or None for CPU."""
     text = str(device_str or "").strip().lower()

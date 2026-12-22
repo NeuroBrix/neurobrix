@@ -35,6 +35,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools"))
 
 import derived_census as D  # noqa: E402
+from neurobrix.core.runtime.lm_facts import head_component  # noqa: E402
 from tests.unit.workshop_configuration import the_workshop_configuration  # noqa: E402
 
 
@@ -95,7 +96,7 @@ def test_the_vlm_request_is_bound_by_its_contract(census_hardware, model, contra
     by_name = {s[0]: s for s in sites}
     # the decoder on its KV cache (3d3daa99): its prefill over the prompt lengths up to the cache's reach, then decode
     assert set(by_name) == {"vision tower and projection", f"{lm} prefill (prompt lengths)",
-                            f"{lm} decode KV length"}, list(by_name)
+                            f"{lm} decode KV length", f"{head_component(topo)} last position"}, list(by_name)
     _n, lo, hi, chain = by_name[f"{lm} prefill (prompt lengths)"]
     # every prompt length a session can ask, from 1 up to the planned cache's reach (census range 1/n, 2026-11-08)
     assert (lo, hi) == (1, L0 + 32 - 1)
@@ -112,10 +113,10 @@ def test_the_vlm_request_is_bound_by_its_contract(census_hardware, model, contra
         assert steps[0][1]["hidden_states"] == vis_rows    # the processor's grid, not the build's
 
 
-#: The fields the contract detection and the component set read, committed: each container's `flow.vlm` component
-#: names and its vision and LM graphs' declared inputs (`tensors`, the names only), copied from the containers'
-#: topology.json and graph.json (MiniCPM-o-4_5) and from the masked-splice contract's six LM inputs and the vision
-#: tower's two (Ming-Lite-Omni-1.5, `TritonVLMEngine._execute_mrope_masked_splice`).
+#: The fields the contract detection and the component set read, committed: each container's `flow.vlm` and
+#: `flow.generation` component names and its vision and LM graphs' declared inputs (`tensors`, the names only),
+#: copied from the containers' topology.json and graph.json (MiniCPM-o-4_5) and from the masked-splice contract's six
+#: LM inputs and the vision tower's two (Ming-Lite-Omni-1.5, `TritonVLMEngine._execute_mrope_masked_splice`).
 VLM_CATALOGUE = Path(__file__).resolve().parent / "data" / "vlm_catalogue"
 
 
@@ -123,8 +124,8 @@ def test_a_vlm_request_runs_its_contracts_components_only(monkeypatch):
     import json
     monkeypatch.setattr(D, "CACHE", VLM_CATALOGUE)
     monkeypatch.setattr(D, "_RAW_GRAPHS", {})       # no graph parsed from another catalogue, none left behind
-    for model, want in (("Ming-Lite-Omni-1.5", {"vision", "linear_proj", "model.model"}),
-                        ("MiniCPM-o-4_5", {"vpm", "resampler", "llm.model"})):
+    for model, want in (("Ming-Lite-Omni-1.5", {"vision", "linear_proj", "model.model", "model.lm_head"}),
+                        ("MiniCPM-o-4_5", {"vpm", "resampler", "llm.model", "llm.lm_head"})):
         topo = json.loads((D.CACHE / model / "topology.json").read_text())
         assert D.vlm_runs(model, topo) == want
 

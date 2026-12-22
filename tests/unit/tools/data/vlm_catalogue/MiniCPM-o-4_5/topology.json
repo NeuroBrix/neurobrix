@@ -1,9 +1,19 @@
 {
+  "components": {
+    "vpm": {},
+    "resampler": {},
+    "llm.model": {},
+    "llm.lm_head": {}
+  },
   "flow": {
+    "type": "vlm",
+    "generation": {
+      "lm_component": "llm.model",
+      "head_component": "llm.lm_head"
+    },
     "vlm": {
       "vision_component": "vpm",
-      "vision_projection_component": "resampler",
-      "lm_component": "llm.model"
+      "vision_projection_component": "resampler"
     }
   }
 }

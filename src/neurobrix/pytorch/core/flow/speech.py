@@ -35,7 +35,8 @@ import time
 from typing import Any, Dict, List
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream
-from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import TokenRows
+from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech import log, require  # this file's pure names: one object, shared state
@@ -97,18 +98,17 @@ class SpeechLeg(FlowLeg):
     def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device):
         """Extract thinker tts special embeddings, unload thinker LM if non-persistent, and project specials."""
         # ── 1. thinker-side sequences ─────────────────────────────────
-        thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
-        if thinker_embed_w is None:
-            raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
         # tts specials: thinker word embeds -> text_projection (vendor).
-        tts_embeds = gather_rows(thinker_embed_w, tts_ids, device=device, dtype=self.ctx.compute_dtype(c_tproj)).unsqueeze(0)  # [1, 3, 2048]
+        topology = self.ctx.pkg.topology
+        token_rows = TokenRows(self.ctx, self.engine._ensure_weights_loaded, token_table(topology, lm_component(topology)))
+        tts_embeds = token_rows([tts_ids], device=device, dtype=self.ctx.compute_dtype(c_tproj))  # [1, 3, 2048]
         # The thinker LM (the placement giant) is finished once its embed
         # rows are extracted - the tap/context activations are plain
         # tensors, independent of the weights. Release it BEFORE loading
         # the talker branch so the two never coexist in VRAM.
         if not self.ctx.persistent_mode:
             from neurobrix.core.memory.manager import release_flow_memory
-            self.engine._unload_component_weights(state["lm_name"])
+            self.engine._unload_component_weights(lm_component(topology))
             release_flow_memory(self.ctx.primary_device)
         tts_proj = self._run(c_tproj, hidden_state=tts_embeds)  # [1, 3, 1024]
         return tts_proj[:, 0:1], tts_proj[:, 1:2], tts_proj[:, 2:3]

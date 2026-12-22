@@ -4,7 +4,7 @@ Caught on whisper-large-v3-turbo --triton (stat_runs 1363): ATen graphs emit
 aten::arange with ATen-only kwargs such as pin_memory=False and layout=None.
 Calling nbxtensor.arange directly raised TypeError because the public arange
 wrapper only accepts (start, end, step, dtype, device), whereas the ATen kernel
-resolved via kernel_for("aten::arange") accepts pin_memory, layout, and **kwargs.
+resolved via kernel_for("aten::arange") accepts pin_memory and layout.
 """
 from __future__ import annotations
 
@@ -51,9 +51,9 @@ def capture_arange_calls(monkeypatch):
 
 def test_intercept_arange_prefill_accepts_aten_kwargs(capture_arange_calls):
     it = _make_interceptor(is_prefill=True, chunk_start=0, position_offset=0)
-    out = it.intercept_arange(4, pin_memory=False, layout=None, requires_grad=False)
+    out = it.intercept_arange(4, pin_memory=False, layout=None)
     assert out == [0, 1, 2, 3]
-    assert capture_arange_calls == [((4,), {"pin_memory": False, "layout": None, "requires_grad": False})]
+    assert capture_arange_calls == [((4,), {"pin_memory": False, "layout": None})]
 
 
 def test_intercept_arange_prefill_chunk_shifts_with_aten_kwargs(capture_arange_calls):

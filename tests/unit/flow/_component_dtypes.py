@@ -17,8 +17,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import Executor
 from tests.unit.tokenizer_facts import runner
-from tests.unit.vlm_container import front_end
+from tests.unit.vlm_container import front_end, graph_of
 
 NARROW, WIDE = "float16", "float32"
 SIDES = pytest.mark.parametrize("side", ["pytorch", "triton"])
@@ -64,20 +65,22 @@ class Side:
             return None
         return str(value.dtype).replace("torch.", "") if self.name == "pytorch" else value.nbx_dtype.name
 
-    def context(self, tmp_path, plan, topology, graphs, resolved, defaults):
+    def context(self, tmp_path, plan, topology, graphs, resolved, defaults, weights=None):
         """The context of a request over a container whose component graphs declare `graphs` ({component: {input:
-        shape}}), each branch reading them where it does (the executor's graph, the container's file)."""
+        its shape, or (its dtype, its shape)}}), each branch reading them where it does (the executor's graph, the container's file), and whose
+        components hold `weights` ({component: {weight: tensor}})."""
         from neurobrix.core.flow.base import FlowContext
         executors = {}
         if not (tmp_path / "modules" / "processor" / "preprocessor_config.json").exists():
             front_end(tmp_path)
         for component, inputs in graphs.items():
-            graph = {"tensors": {f"input::{n}": {"input_name": n, "shape": s, "consumer_op_uids": [], "is_input": True}
-                                 for n, s in inputs.items()}}
+            graph = graph_of({n: s if isinstance(s, tuple) else ("float32", s) for n, s in inputs.items()})
             path = tmp_path / "components" / component / "graph.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(graph))
-            executors[component] = SimpleNamespace(_dag=graph)
+            executors[component] = Executor(_dag=graph)
+        for component, held in (weights or {}).items():
+            executors.setdefault(component, Executor(_dag=None))._weights = held
         ctx = SimpleNamespace(
             plan=SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in plan.items()}), mode=self.mode,
             pkg=SimpleNamespace(topology=topology, defaults=defaults, cache_path=str(tmp_path), manifest={}),
