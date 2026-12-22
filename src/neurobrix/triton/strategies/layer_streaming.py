@@ -132,12 +132,6 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
         return
     _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med, f"{where}, median of 3 steady runs")
 
-def _triton_measured(base: Any, component_name: str, dag: Dict[str, Any]) -> bool:
-    from neurobrix.core.runtime.precision_contract import measured_by_this_run
-    return measured_by_this_run(
-        getattr(base, "_cache_path", None), component_name, dag, str(getattr(base, "dtype", "float32")))
-
-
 def _resolve_layer_fp32_op_uids(base: Any, component_name: str, dag: Dict[str, Any]):
     fp32_uids = getattr(getattr(base, "_dtype_engine", None), "fp32_op_uids", None)
     if fp32_uids is not None:
@@ -220,6 +214,7 @@ class LayerStreamingStrategy(TritonStrategy):
         flow that fuses what the plan did not is refused rather than run on unfused pieces.
         """
         from neurobrix.core.optim.passes.normalize import graph_fingerprint
+        from neurobrix.core.runtime.precision_contract import measured_by_this_run
         from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch, skip_fusion_store_for_component
         dag = getattr(base, "_dag", None)
         if not isinstance(dag, dict):
@@ -230,7 +225,8 @@ class LayerStreamingStrategy(TritonStrategy):
                                    .get(component_name),
                                    fp32_op_uids=_resolve_layer_fp32_op_uids(base, component_name, dag),
                                    skip_fusion_store=skip_fusion_store_for_component(component_name)
-                                   or _triton_measured(base, component_name, dag))
+                                   or measured_by_this_run(getattr(base, "_cache_path", None), component_name,
+                                                           dag, str(getattr(base, "dtype", "float32"))))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:
