@@ -2007,21 +2007,13 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         )
 
         def _embed_text(tok_ids: List[int]) -> torch.Tensor:
-            if hasattr(embed_weight, "stream_ids"):
-                e = embed_weight.stream_ids(tok_ids).to(device=device, dtype=dtype)
-            else:
-                idx = torch.tensor([tok_ids], dtype=torch.long, device=embed_weight.device)
-                e = torch.nn.functional.embedding(idx, embed_weight).to(device=device, dtype=dtype)
+            e = gather_rows(embed_weight, [tok_ids], device=device, dtype=dtype)
             if embed_scale != 1.0:
                 e = e * embed_scale
             return e.to(dtype)
 
         def _embed_ple(tok_ids: List[int]) -> torch.Tensor:
-            if hasattr(ple_weight, "stream_ids"):
-                pe = ple_weight.stream_ids(tok_ids).to(device=device, dtype=dtype)
-            else:
-                idx = torch.tensor([tok_ids], dtype=torch.long, device=ple_weight.device)
-                pe = torch.nn.functional.embedding(idx, ple_weight).to(device=device, dtype=dtype)
+            pe = gather_rows(ple_weight, [tok_ids], device=device, dtype=dtype)
             if ple_scale != 1.0:
                 pe = pe * ple_scale
             return pe.reshape(1, len(tok_ids), ple_layers, ple_dim).to(dtype)

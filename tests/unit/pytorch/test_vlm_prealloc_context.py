@@ -60,7 +60,7 @@ def _decode_loops(tree: ast.AST):
 def test_no_decode_loop_of_the_flow_cats_the_whole_context_per_token() -> None:
     tree = ast.parse(inspect.getsource(vlm_mod))
     loops = list(_decode_loops(tree))
-    assert len(loops) == 3, "the three decode loops (vlm, staged splice, mrope masked splice)"
+    assert len(loops) == 4, "the four decode loops (vlm, staged splice, mrope masked splice, patch positions)"
     for loop in loops:
         rebuilt = [n for n in ast.walk(loop)
                    if isinstance(n, ast.Name) and n.id == "context_embeds" and isinstance(n.ctx, ast.Store)]
