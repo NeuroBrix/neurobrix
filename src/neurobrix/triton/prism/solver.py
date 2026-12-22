@@ -2510,8 +2510,11 @@ class PrismSolver:
             return self._empty_plan(profile)
 
         if input_config is None:
-            batch = PRISM_DEFAULTS.get("default_batch_size", 2)
-            input_config = InputConfig(batch_size=batch, height=1024, width=1024)
+            # A plan prices a request: its size, its batch, its tokens. A 1024x1024 batch of 2 was a request nobody
+            # made (red line 23) - the caller passes the one it serves (cli/commands/run.py, serving/engine.py).
+            raise PlanNotComputable(
+                "ZERO FALLBACK (red line 23): Prism was asked for a plan with no request (input_config None); a plan "
+                "prices the request it serves, and none is assumed.")
 
         neural_components = sorted(neural_components, key=lambda c: c.name)
         self._neural_components = neural_components
