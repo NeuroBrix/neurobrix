@@ -100,3 +100,26 @@ def test_the_triton_start_asks_the_pin_first(monkeypatch):
     from neurobrix.cli import engine_choice
     monkeypatch.setattr(L, "pin_refusal", lambda *_a, **_k: "PIN REFUSED")
     assert engine_choice.triton_backend_refusal() == "PIN REFUSED"
+
+
+def test_a_pip_git_install_is_read_from_its_record(tmp_path, monkeypatch):
+    import json
+    site = tmp_path / "site"
+    pkg = site / "nbxtensor"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text('__version__ = "0.2.0"\n', encoding="utf-8")
+    info = site / "nbxtensor-0.2.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: nbxtensor\nVersion: 0.2.0\n", encoding="utf-8")
+    sha = "a" * 40
+    (info / "direct_url.json").write_text(json.dumps({"url": "https://example.invalid/nbxtensor.git",
+                                                      "vcs_info": {"vcs": "git", "commit_id": sha}}), encoding="utf-8")
+    (info / "RECORD").write_text("nbxtensor/__init__.py,,\nnbxtensor-0.2.0.dist-info/direct_url.json,,\n"
+                                 "nbxtensor-0.2.0.dist-info/METADATA,,\nnbxtensor-0.2.0.dist-info/RECORD,,\n",
+                                 encoding="utf-8")
+    monkeypatch.syspath_prepend(str(site))
+    lib = L.library_identity(pkg.resolve())
+    assert (lib["commit"], lib["how"]) == (sha, "pip direct_url.json")
+    eng = _engine(tmp_path, f"nbxtensor @ git+https://example.invalid/nbxtensor.git@{'b' * 40}")
+    why = L.pin_refusal(eng, pkg.resolve())
+    assert why is not None and sha in why and "b" * 40 in why

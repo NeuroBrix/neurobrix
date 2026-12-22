@@ -124,7 +124,8 @@ def library_identity(library_dir: Optional[Path] = None) -> Dict[str, str]:
     version = m.group(1)
     dist = _owning_distribution(LIBRARY, library_dir)
     if dist is not None:
-        raw = dist.read_text("direct_url.json")
+        record = next((Path(str(f.locate())) for f in (dist.files or ()) if f.name == "direct_url.json"), None)
+        raw = record.read_text(encoding="utf-8") if record is not None and record.is_file() else ""
         commit = ((json.loads(raw) if raw else {}).get("vcs_info") or {}).get("commit_id")
         if commit:
             return {"version": version, "commit": commit, "how": "pip direct_url.json", "path": str(library_dir)}
