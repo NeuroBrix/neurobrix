@@ -66,7 +66,7 @@ def test_the_contract_s_ids_are_the_ones_the_flow_prefilled(flow, branch):
     handler_cls = getattr(importlib.import_module(module), name)
     tokenizer = _NoPaddedTokenizer()
     _NoPaddedTokenizer.calls = 0
-    resolver = VariableResolver(_CONTRACT, {"prompt": ""}, {}, {"tokenizer": tokenizer}, {}, device="cpu",
+    resolver = VariableResolver(_CONTRACT, {"prompt": ""}, None, {"tokenizer": tokenizer}, {}, device="cpu",
                                 mode=branch)
     handler = object.__new__(handler_cls)
     handler.ctx = SimpleNamespace(variable_resolver=resolver)

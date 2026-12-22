@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional
 
 
 @dataclass
 class ComponentConfig:
     """
-    Normalized config loaded from profile.json + runtime.json.
+    Normalized config loaded from profile.json `config` (contract 2.2).
 
     All fields are optional except class_name and component_type.
     This dataclass serves as the single source of truth for component metadata.
@@ -31,8 +31,6 @@ class ComponentConfig:
     scaling_factor: Optional[float] = None      # From profile.json (e.g., 0.41407)
     shift_factor: Optional[float] = None        # From profile.json (e.g., 0.1159)
     latent_channels: Optional[int] = None       # From profile.json (e.g., 32 for DC-AE, 4 for KL)
-    vae_scale_factor: Optional[int] = None      # Derived: 2^(len(blocks)-1)
-    block_out_channels: Optional[List[int]] = None  # From profile.json
 
     # === Transformer-specific fields ===
     patch_size: Optional[int] = None            # From profile.json (e.g., 2 for PixArt, 1 for Sana)
@@ -47,21 +45,13 @@ class ComponentConfig:
     max_position_embeddings: Optional[int] = None
     vocab_size: Optional[int] = None
 
-    # === Runtime attributes (from runtime.json) ===
-    state_channels: Optional[int] = None        # From runtime.json attributes
-    state_extent_0: Optional[int] = None        # Build-time latent height
-    state_extent_1: Optional[int] = None        # Build-time latent width
-
     # === Raw config for extension ===
     raw_profile: Dict[str, Any] = field(default_factory=dict)
-    raw_runtime: Dict[str, Any] = field(default_factory=dict)
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Get a value from raw_profile or raw_runtime."""
+        """Get a value from the profile's config."""
         if key in self.raw_profile.get("config", {}):
             return self.raw_profile["config"][key]
-        if key in self.raw_runtime.get("attributes", {}):
-            return self.raw_runtime["attributes"][key]
         return default
 
 
@@ -150,25 +140,13 @@ class ComponentHandler(ABC):
     # =========================================================================
 
     def get_latent_scale(self) -> int:
-        """
-        Get VAE spatial compression factor.
-
-        Returns the factor by which the VAE compresses spatial dimensions.
-        Derived from block_out_channels: 2^(len(blocks)-1)
-
-        Returns:
-            Scale factor (e.g., 8 for AutoencoderKL, 32 for DC-AE)
-        """
-        if self.config.vae_scale_factor is not None:
-            return self.config.vae_scale_factor
-
-        # Derive from block_out_channels
-        blocks = self.config.block_out_channels
-        if blocks:
-            return 2 ** (len(blocks) - 1)
-
-        # ZERO FALLBACK: Should not reach here if config is complete
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine latent scale for {self.config.class_name}. "
-            f"Missing block_out_channels in profile.json"
-        )
+        """The VAE's spatial compression: the VAE components' declared `config.vae_scale_factor` (contract 2.2,
+        `resolution.container_size`, the reader the executor and the plan use), refused by name when the container
+        states none. Never derived from a block count."""
+        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
+        scale = vae_scale_factor(self.cache_path)
+        if scale is None:
+            from neurobrix.core.config.container_contract import ContractRefusal
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): component {self.config.class_name} needs the VAE "
+                                  f"scale and no VAE component of {self.cache_path} declares config.vae_scale_factor.")
+        return scale

@@ -104,7 +104,7 @@ def test_the_contract_s_ids_are_the_prefilled_ones_on_both_branches(branch):
         from nbxtensor import Tensor
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler as Handler
         ids = Tensor.from_numpy(np.arange(N, dtype=np.int64)[None, :])
-    resolver = VariableResolver(_CONTRACT, {"prompt": ""}, {}, {"tokenizer": _NoPaddedTokenizer()}, {}, device="cpu",
+    resolver = VariableResolver(_CONTRACT, {"prompt": ""}, None, {"tokenizer": _NoPaddedTokenizer()}, {}, device="cpu",
                                 mode=branch)
     handler = object.__new__(Handler)
     handler.ctx = SimpleNamespace(variable_resolver=resolver)

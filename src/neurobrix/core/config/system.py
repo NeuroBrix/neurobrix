@@ -53,9 +53,6 @@ PRISM_DEFAULTS = {
     # FGP (Fine-Grained Pipeline) settings
     "fgp_utilization_target": 0.85,  # Use 85% of GPU memory for FGP
     "fgp_max_blocks_per_stage": 7,   # Max transformer blocks per GPU (7 for 32GB, ~4 for 16GB)
-    # Default values for model analysis (used when not specified in profile)
-    "default_batch_size": 2,  # CFG batching (positive + negative prompts)
-    "default_patch_size": 2,  # Standard DiT/Sana patch size
 }
 
 # Numerical Stability - precision control

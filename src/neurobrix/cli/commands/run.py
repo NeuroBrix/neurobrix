@@ -630,25 +630,14 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # - the same over-reach as demanding a VAE scale from a model with no VAE.
     # Where a spatial request exists the image supplies them, so they are never
     # silently absent for the models that need them.
-    # The container's own output size - the SAME authority the executor renders at when
-    # the request names none (`resolution.container_size`, 2026-09-21): a plan budgeted
-    # at the VAE's build extent while the flow decoded 81 frames at 480x832 asked 24.8 GB
-    # at one conv against a 19.7 GB plan. A request-side fact still outranks it.
-    from neurobrix.core.runtime.resolution.container_size import container_output_size
     # The topology as the executor reads it: the cache path's own file (the container
     # object answers an empty topology for an extracted directory).
     _topo_path = cache_path / "topology.json"
     _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
-    _topo_components = _topology.get("components") or {}
-    _cos = container_output_size(manifest, cached_defaults, _topo_components)
     height = _rt("height", args, cached_defaults,
-                 extra=[("the input image's height", _img_hw[0] if _img_hw else None),
-                        ("the container's own output height", _cos[0] if _cos else None)],
-                 default=None)
+                 extra=[("the input image's height", _img_hw[0] if _img_hw else None)], default=None)
     width = _rt("width", args, cached_defaults,
-                extra=[("the input image's width", _img_hw[1] if _img_hw else None),
-                       ("the container's own output width", _cos[1] if _cos else None)],
-                default=None)
+                extra=[("the input image's width", _img_hw[1] if _img_hw else None)], default=None)
     # Resolution binning (the vendor's `use_resolution_binning`, recorded under
     # `flow.resolution_binning`): the executor classifies the request to its trained bin before
     # anything is sized (`executor._build_merged_defaults` -> `bin_request`), so the whole pipeline
@@ -657,21 +646,17 @@ def request_input_config(args, manifest: dict, family, cache_path):
     if height is not None and width is not None and _topo_path.exists():
         height, width = binned_size(args, _topo_path, height, width)
 
-    # OPTIONAL by nature: a model without a VAE has no scale factor, a model
-    # without a temporal axis has no compression. Absent is a legitimate answer
-    # for these two, and only for these two.
-    # The VAE scale in the container's own spellings (manifest, defaults, build), the
-    # same brick the executor reads: without it the plan's spatial symbols bind to nothing.
-    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor as _vsf
-    vae_scale = _rt("vae_scale_factor", args, cached_defaults,
-                    extra=[("the container's own VAE scale", _vsf(manifest, cached_defaults, _topo_components))],
-                    default=None)
+    # OPTIONAL by nature: a model without a VAE has no scale factor, a model without a temporal axis has no
+    # compression. Both are the VAE components' declared `config.*` (contract 2.2, `resolution.container_size`, the
+    # brick the executor sizes its latents with): absent is a legitimate answer for these two, and only for these two.
+    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor, vae_temporal_ratio
+    vae_scale = vae_scale_factor(cache_path)
     # A MODEL value is the request's or the container's, never the family file. Every key a family lists under
     # `required_container_values` (video: the frame count, the steps, the guidance scale, the frame rate) is resolved
     # here: the run refuses by name, the container named, when neither the request nor the container declares it.
     # Any other family has no temporal axis, and absent is its answer for the frame count.
     num_frames = _require_container_values(args, manifest, family, cache_path, cached_defaults)
-    temporal_compression = _rt("temporal_compression_ratio", args, cached_defaults, default=None)
+    temporal_compression = vae_temporal_ratio(cache_path)
 
     _single = 1 if (getattr(args, 'input_image', None)
                     or getattr(args, 'audio', None)

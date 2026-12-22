@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Dict, Any, Union
+from pathlib import Path
+from typing import Any, Dict, Optional, Union
 import logging
 from neurobrix import branch_door
 _log = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class VariableResolver:
         self,
         variables_contract: Dict[str, Any],
         runtime_defaults: Dict[str, Any],
-        component_configs: Dict[str, Dict[str, Any]],
+        cache_path: Optional[Union[str, Path]],
         modules: Dict[str, Any],
         loop_state: Dict[str, Any],
         device: str = "cuda",
@@ -80,7 +81,8 @@ class VariableResolver:
         # NBXTensor on the Triton branch (R33).
         self.mode = mode
         self.defaults = runtime_defaults
-        self.component_configs = component_configs
+        # the extracted container: a `component.<c>.config.<key>` pointer reads its components/<c>/profile.json
+        self.cache_path = cache_path
         self.modules = modules
         self.loop_state = loop_state
         self.device = device
@@ -170,9 +172,10 @@ class VariableResolver:
         Resolves a NBX v0.1 pointer (without $ prefix).
 
         Formats supported:
-        - "runtime.batch_size" → self.defaults["batch_size"]
-        - "component.transformer.attributes.state_channels" → nested lookup
-        - Literal int/float → returned as-is
+        - "runtime.batch_size" -> self.defaults["batch_size"]
+        - "component.vae.config.latent_channels" -> components/vae/profile.json `config.latent_channels` (contract
+          2.2; amendment 17: the runtime.json `attributes` copies are gone)
+        - Literal int/float -> returned as-is
         """
         # Literal numeric
         if not isinstance(pointer, str):
@@ -203,26 +206,24 @@ class VariableResolver:
             return self.defaults[key]
 
         if root == "component":
-            # "component.transformer.attributes.state_channels"
-            # parts = [component, transformer, attributes, state_channels]
-            if len(parts) < 4:
-                raise RuntimeError(f"Malformed component pointer (need 4 parts): {pointer}")
-            comp_name = parts[1]
-            section = parts[2]  # "attributes"
-            key = parts[3]      # "state_channels"
-
-            if comp_name not in self.component_configs:
-                raise RuntimeError(f"Component '{comp_name}' not found in configs")
-            comp_cfg = self.component_configs[comp_name]
-
-            if section not in comp_cfg:
-                raise RuntimeError(f"Section '{section}' not found in component '{comp_name}'")
-            if key not in comp_cfg[section]:
-                raise RuntimeError(f"Key '{key}' not found in '{comp_name}.{section}'")
-
-            return comp_cfg[section][key]
+            return self._component_fact(pointer, parts)
 
         raise RuntimeError(f"Unknown pointer root '{root}' in: {pointer}")
+
+    def _component_fact(self, pointer: str, parts: list) -> Any:
+        """`component.<c>.config.<key>`: the key of component `<c>`'s profile config (contract 2.2), at its JSON
+        type, or a refusal naming the file and the key. The profile's `config` is the one section a pointer reads."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+        if len(parts) != 4 or parts[2] != "config":
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): runtime/variables.json pointer '{pointer}' is not "
+                                  f"'component.<component>.config.<key>', the one place a component fact lives.")
+        if self.cache_path is None:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): pointer '{pointer}' is resolved with no container "
+                                  f"to read components/{parts[1]}/profile.json from.")
+        where = f"components/{parts[1]}/profile.json"
+        member = read_member(Path(str(self.cache_path)) / "components" / parts[1] / "profile.json")
+        config = read_fact(member, "config", kind=dict, where=where)
+        return read_fact(config, parts[3], kind=(int, float, str, list, bool), where=f"{where} config")
 
     def _resolve_value(self, val_spec: Any) -> Any:
         """Resolves a value reference ($global.*, $loop_state.*) or returns literal."""

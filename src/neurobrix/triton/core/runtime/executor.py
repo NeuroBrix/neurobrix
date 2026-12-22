@@ -582,16 +582,11 @@ class RuntimeExecutor:
         # A run with a conditioning image generates at the size its container's size policy gives
         # (`size_policy.resolve_size`): the image processor fitted the image through that reader and hands its
         # result as global.height/global.width (applied below); an image that arrives without them is sized by
-        # the same reader here. The image's own size is never the run's. Otherwise, unchanged: the container's
-        # declared size, else its built output extent - the backbone's latent times the VAE scale (Allegro built
-        # at [.., 90, 160] × 8 = 720×1280).
+        # the same reader here. The image's own size is never the run's. Otherwise the container's declared
+        # size (runtime/defaults.json `height`, `width`, contract 2.7.4) under the request's: the engine never
+        # derives one from a built latent extent (red line 23).
         if "global.image" in inputs and ("global.height" not in inputs or "global.width" not in inputs):
             merged_defaults["height"], merged_defaults["width"] = self._conditioning_run_size(inputs)
-        elif "height" not in self.pkg.defaults or "width" not in self.pkg.defaults:
-            derived = self._container_output_size(
-                {name: data for name, data in self.pkg.components.items()})
-            if derived is not None:
-                merged_defaults["height"], merged_defaults["width"] = derived
 
         for key, value in inputs.items():
             default_key = key.replace("global.", "") if key.startswith("global.") else key
@@ -607,19 +602,16 @@ class RuntimeExecutor:
             self.pkg.topology, merged_defaults, inputs.get(REQUEST_FLAG))
 
         # Compute dynamic latent dimensions
-        comp_configs = {name: data for name, data in self.pkg.components.items()}
-        merged_defaults = self._inject_dynamic_latent_dimensions(merged_defaults, comp_configs)
+        merged_defaults = self._inject_dynamic_latent_dimensions(merged_defaults)
 
         return merged_defaults
 
     def _init_variable_resolver(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
         """Initialize VariableResolver with all context."""
-        comp_configs = {name: data for name, data in self.pkg.components.items()}
-
         self.variable_resolver = VariableResolver(
             variables_contract=self.pkg.variables,
             runtime_defaults=merged_defaults,
-            component_configs=comp_configs,
+            cache_path=self.pkg.cache_path,
             modules=self.modules,
             loop_state={},
             device=self._get_primary_device(),
@@ -1812,28 +1804,20 @@ class RuntimeExecutor:
             if hasattr(executor, 'set_runtime_resolution'):
                 executor.set_runtime_resolution(height, width)
 
-    def _inject_dynamic_latent_dimensions(
-        self,
-        merged_defaults: Dict[str, Any],
-        comp_configs: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Compute and inject dynamic latent dimensions from runtime resolution."""
+    def _inject_dynamic_latent_dimensions(self, merged_defaults: Dict[str, Any]) -> Dict[str, Any]:
+        """The latent extents of the request: its frames over the VAE's temporal compression, its height and width
+        over the VAE's spatial one - both the VAE components' declared `config.*` (contract 2.2,
+        `resolution.container_size`)."""
+        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor, vae_temporal_ratio
         # Autoregressive models don't use VAE latent space - skip entirely
         flow_type = self.pkg.topology.get("flow", {}).get("type", "")
         if flow_type == "autoregressive_generation":
             return merged_defaults
 
-        # The TEMPORAL latent extent first: it needs neither height, nor width,
-        # nor a VAE scale factor, so it must not sit behind their guards. It did,
-        # and Open-Sora-v2 paid for it - the container declares num_frames 51 and
-        # temporal_compression_ratio 4 (everything this needs) but no height, no
-        # width and no vae_scale_factor (it carries spatial_compression_ratio
-        # instead). The method returned at the height check, latent_frames was
-        # never derived, and the Triton denoise loop died resolving
-        # global.latents on "Key 'latent_frames' not found in
-        # runtime/defaults.json" - while the container held the answer, 13.
+        # The TEMPORAL latent extent first: it needs neither height, nor width, nor the spatial scale, so it does
+        # not sit behind their guards (Open-Sora-v2 states frames and a temporal ratio, its size comes later).
         num_frames = merged_defaults.get("num_frames")
-        temporal_cr = merged_defaults.get("temporal_compression_ratio")
+        temporal_cr = vae_temporal_ratio(self.pkg.cache_path) if num_frames is not None else None
         if num_frames is not None and temporal_cr is not None:
             num_frames = int(num_frames)
             temporal_cr = int(temporal_cr)
@@ -1844,42 +1828,26 @@ class RuntimeExecutor:
         height = merged_defaults.get("height")
         width = merged_defaults.get("width")
 
-        # Reaching here with no height/width is NOT a missing fallback: the
-        # resolution cascade above has already asked `_container_output_size`
-        # and been told None. `latent_height` is then underived and any flow
-        # that resolves it dies on "Key 'latent_height' not found in
-        # runtime/defaults.json" - Open-Sora-v2 and Allegro-TI2V, 2026-09-11.
-        #
-        # Neither container can answer: their topology carries no transformer
-        # latent extent, so there is nothing to multiply by the VAE scale. That
-        # is a BUILD-side gap, and it is not repaired here - a family constant
-        # was the last resort and was removed for cause (video 512², colour
-        # bands on every arm, 2026-09-05), and inventing a resolution at runtime
-        # would compensate a build limit, which this engine does not do.
+        # No height/width: the container declares none (contract 2.7.4 places them in runtime/defaults.json) and
+        # the request names none. `latent_height` stays underived and a flow that resolves it is refused by name;
+        # the engine never invents a size (a family constant was removed for cause, 2026-09-05).
         if height is None or width is None:
             return merged_defaults
 
         height, width = int(height), int(width)
-        vae_scale_factor = self._get_vae_scale_factor(comp_configs)
-
-        if vae_scale_factor is None:
-            logger.warning("Cannot determine VAE scale factor, using build-time latent dims")
+        scale = vae_scale_factor(self.pkg.cache_path)
+        if scale is None:
+            # No VAE component states a scale: no latent extent is derived, and a flow that resolves one is
+            # refused by name where it reads it (`runtime.latent_height`).
             return merged_defaults
 
-        latent_height = height // vae_scale_factor
-        latent_width = width // vae_scale_factor
-
-        # NOTE: Resolution binning removed. Models with symbolic shapes (like Sana with
-        # Linear Attention) support dynamic resolution. The transformer computes pos_embed
-        # dynamically based on runtime latent dims, not build-time sample_size.
-        #
-        # If a model truly requires fixed resolution, it should be enforced at build time
-        # and validated here, not silently upscaled.
+        latent_height = height // scale
+        latent_width = width // scale
 
         merged_defaults["latent_height"] = latent_height
         merged_defaults["latent_width"] = latent_width
 
-        logger.debug(f"Dynamic latent dims: {height}x{width} / {vae_scale_factor} = {latent_height}x{latent_width}")
+        logger.debug(f"Dynamic latent dims: {height}x{width} / {scale} = {latent_height}x{latent_width}")
         return merged_defaults
 
     def _conditioning_run_size(self, inputs: Dict[str, Any]) -> tuple:
@@ -1893,21 +1861,6 @@ class RuntimeExecutor:
         image_hw = (int(shape[-2]), int(shape[-1])) if len(shape) >= 2 else None
         return resolve_size(self.pkg.defaults, image_hw, inputs.get("global.height"),
                             inputs.get("global.width"), where="the container's runtime/defaults.json")
-
-    def _container_output_size(self, comp_configs: Dict[str, Any]) -> Optional[tuple]:
-        """(height, width) in pixels from the container - `resolution.container_size`,
-        the one authority the plan reads too (2026-09-21: the flow rendered Wan T2V at
-        480x832 from the backbone's built latent while the plan was budgeted at the
-        VAE's build extent; both now read the same module). Never guesses."""
-        from neurobrix.core.runtime.resolution.container_size import container_output_size
-        return container_output_size(self.pkg.manifest, self.pkg.defaults,
-                                     self.pkg.topology.get("components", {}) or {}, comp_configs)
-
-    def _get_vae_scale_factor(self, comp_configs: Dict[str, Any]) -> Optional[int]:
-        """The VAE's spatial compression - `resolution.container_size.vae_scale_factor`,
-        the container's declaration in both its spellings, then the build."""
-        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
-        return vae_scale_factor(self.pkg.manifest, self.pkg.defaults, comp_configs)
 
     def _replace_with_state_variable(self, comp_name: str, comp_inputs: Dict[str, Any]) -> Dict[str, Any]:
         """

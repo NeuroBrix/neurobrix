@@ -9,9 +9,9 @@ Pattern follows the existing SchedulerFactory and FlowHandler registry.
 ZERO FALLBACK: Unknown components get DefaultComponentHandler.
 """
 
-from typing import Dict, Type, Optional
+from typing import Dict, Type
 
-from .base import ComponentHandler, ComponentConfig
+from .base import ComponentHandler
 from .config_loader import load_component_config
 
 

@@ -57,7 +57,6 @@ class ComponentData:
     graph: Optional[Dict[str, Any]] = None  # graph.json (TensorDAG) for neural components
     weight_paths: List[str] = field(default_factory=list)
     profile: Optional[Dict[str, Any]] = None  # profile.json with build-time values
-    attributes: Optional[Dict[str, Any]] = None  # runtime.json attributes (state_channels, etc.)
     # weights_index.json: each stored tensor's dtype and bytes, what the loaders read and land. Prism prices a
     # component's weights from it (`solver._consumed_weight_bytes`); without it the price fell back to the graph's
     # built dtypes - mochi-1-preview's text encoder, stored F32 and built in fp16, priced at 5 502 MB for the
@@ -487,14 +486,6 @@ class NBXContainer:
         else:
             profile = None
 
-        # Load runtime.json attributes (ZERO HARDCODE - used by PrismSolver)
-        runtime_path = comp_dir / "runtime.json"
-        attributes = None
-        if runtime_path.exists():
-            with open(runtime_path, encoding="utf-8") as f:
-                runtime_data = json.load(f)
-                attributes = runtime_data.get("attributes", {})
-
         # Find weight paths (relative to cache_path for consistency)
         weights_dir = comp_dir / "weights"
         weight_paths = []
@@ -518,7 +509,6 @@ class NBXContainer:
             graph=graph,
             weight_paths=weight_paths,
             profile=profile,
-            attributes=attributes,
             weights_index=weights_index,
         )
 

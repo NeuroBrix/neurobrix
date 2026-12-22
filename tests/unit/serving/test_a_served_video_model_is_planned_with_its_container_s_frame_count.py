@@ -23,8 +23,10 @@ class _Stop(Exception):
     pass
 
 
-def _load(tmp_path, monkeypatch, defaults):
-    (tmp_path / "components").mkdir()
+def _load(tmp_path, monkeypatch, defaults, vae=None):
+    (tmp_path / "components" / "vae").mkdir(parents=True)
+    # the VAE's compressions, where the contract places them (components/vae/profile.json config, 2.2)
+    (tmp_path / "components" / "vae" / "profile.json").write_text(json.dumps({"config": vae or {}}))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(defaults))
     import neurobrix.cli.utils as U
@@ -51,8 +53,8 @@ def _load(tmp_path, monkeypatch, defaults):
 
 
 def test_a_served_video_model_is_planned_with_its_container_s_frame_count(tmp_path, monkeypatch):
-    ic = _load(tmp_path, monkeypatch, {"height": 480, "width": 832, "vae_scale_factor": 8, "dtype": "float16",
-                                       "num_frames": 81, "temporal_compression_ratio": 4})
+    ic = _load(tmp_path, monkeypatch, {"height": 480, "width": 832, "dtype": "float16", "num_frames": 81},
+               {"vae_scale_factor": 8, "temporal_compression_ratio": 4})
     assert (ic.height, ic.width) == (480, 832)
     assert ic.num_frames == 81, f"the served plan names no frame count (got {ic.num_frames!r})"
     assert ic.temporal_compression == 4
@@ -61,7 +63,7 @@ def test_a_served_video_model_is_planned_with_its_container_s_frame_count(tmp_pa
 def test_a_container_without_a_frame_count_is_refused_by_name_not_given_one(tmp_path, monkeypatch):
     from neurobrix.pytorch.prism.profiler import ActivationProfiler
     from neurobrix.core.runtime_values import MissingRuntimeValue
-    ic = _load(tmp_path, monkeypatch, {"height": 480, "width": 832, "vae_scale_factor": 8, "dtype": "float16"})
+    ic = _load(tmp_path, monkeypatch, {"height": 480, "width": 832, "dtype": "float16"}, {"vae_scale_factor": 8})
     assert ic.num_frames is None
     profiler = object.__new__(ActivationProfiler)
     profiler.dag = {"symbolic_context": {"symbols": {"s1": {"name": "time", "trace_value": 10}}}}

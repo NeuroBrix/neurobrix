@@ -189,15 +189,13 @@ def off_build_size(model: str, family: str) -> Optional[Tuple[int, int]]:
         raise ValueError(f"family {family!r} has a lattice but its YAML names no confirmation.size_fraction")
     from neurobrix.core.paths import cache_dir
     from neurobrix.core.runtime.loader import NBXRuntimeLoader
-    from neurobrix.core.runtime.resolution.container_size import container_output_size
     pkg = NBXRuntimeLoader().load(str(cache_dir() / model))
     frac = model_confirmation(family, pkg.manifest, model)["size_fraction"]
-    size = container_output_size(pkg.manifest, pkg.defaults,
-                                 pkg.topology.get("components", {}) or {}, pkg.components)
-    if size is None:
-        # The container states no size: no request is derived from it (no family file holds one, red line 23).
+    # The container's declared size (runtime/defaults.json `height`, `width`, contract 2.7.4): a container that
+    # declares none (a "from_image" policy) derives no request from it (no family file holds one, red line 23).
+    if pkg.defaults.get("height") is None or pkg.defaults.get("width") is None:
         return None
-    h, w = (int(v) for v in size)
+    h, w = int(pkg.defaults["height"]), int(pkg.defaults["width"])
     step = LATTICE[family]
     h2 = max(step, (int(h * float(frac)) * 3 // 4) // step * step)
     w2 = max(step, int(w * float(frac)) // step * step)
