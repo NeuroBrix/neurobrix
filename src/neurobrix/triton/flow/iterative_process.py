@@ -582,8 +582,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # Get iterator
         iterator = driver.timesteps if hasattr(driver, "timesteps") else range(num_steps)
 
-        encoder_dtype = self._get_encoder_dtype()
-
         # I2V latent channel-concat conditioning (triton brick, Tensor): build
         # the per-step-invariant 20ch condition once (VAE-encoded first frame +
         # frame mask) and store it; applied each step below on the non-CFG path
@@ -709,7 +707,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 scaled_timestep, _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
-                    encoder_dtype, _list_spec, _flow_conv, i2v_conditioning.apply, Tensor)
+                    _list_spec, _flow_conv, i2v_conditioning.apply, Tensor)
 
                 # Update state via driver step
                 if output is not None:

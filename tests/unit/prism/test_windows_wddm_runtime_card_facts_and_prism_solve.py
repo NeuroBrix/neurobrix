@@ -101,7 +101,6 @@ def test_ada_12gb_wddm_profile_avoids_profile_fact_missing_in_prism_solver(monke
     profile = PrismProfile(
         id="default-rtx4070-wddm",
         vendor="nvidia",
-        preferred_dtype="bfloat16",
         devices=[dev],
         cpu=None,
     )

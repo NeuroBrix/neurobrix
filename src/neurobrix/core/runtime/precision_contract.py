@@ -27,10 +27,8 @@ retired by the 2026-09-05 census (validation_outputs/precision_census_2026_09_05
 Consumers:
   * compiled / sequential (``pytorch/core/dtype/engine.DtypeEngine``): the flag AND
     the per-op islands (``fp32_op_uids``) AND the structural narrowing set.
-  * triton / triton_sequential (``TritonDtypeEngine``): the flag only - that
-    engine has no per-op island yet (D-PRECISION-CONTRACT-TRITON-PARITY), so
-    it takes the contract only when the record shows NO island; a component
-    whose record needs islands stays on the conservative path there.
+  * triton / triton_sequential (``TritonDtypeEngine``): the same flag, islands and
+    narrowing set, applied to an op whether the compute dtype is fp16 or bf16.
 """
 from __future__ import annotations
 
@@ -221,13 +219,12 @@ def load_calibration(cache_path: Optional[str], component_name: str,
 
 def resolve(cache_path: Optional[str], component_name: str,
             dag: Optional[Dict[str, Any]], *, compute_dtype,
-            supports_op_pins: bool = True, measure: bool = False) -> Tuple[bool, FrozenSet[str], FrozenSet[str]]:
+            measure: bool = False) -> Tuple[bool, FrozenSet[str], FrozenSet[str]]:
     """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) for one component.
 
     Only meaningful when the component computes in fp16: on bf16 or fp32
     compute no engine upcasts matmuls, so nothing is read and the default
-    is returned. ``supports_op_pins=False`` (an engine without per-op
-    islands) takes the contract only when the record needs none.
+    is returned, with the islands the op contracts themselves state under bf16.
 
     ``measure`` (the PyTorch branch's resolve site): a component left on the
     conservative path for want of a usable record - none in the store, or a
@@ -243,7 +240,7 @@ def resolve(cache_path: Optional[str], component_name: str,
     if census is not None and dag is not None:
         census.bind(dag)
     compute_dtype = str(compute_dtype).replace("torch.", "")
-    contract_pins = _cal.fp32_contract_op_uids(dag) if supports_op_pins else frozenset()
+    contract_pins = _cal.fp32_contract_op_uids(dag)
     if compute_dtype != "float16":
         if compute_dtype == "bfloat16" and contract_pins:
             return False, contract_pins, frozenset()
@@ -285,11 +282,6 @@ def resolve(cache_path: Optional[str], component_name: str,
     headroom = os.environ.get(HEADROOM_ENV)
     bound = _cal.island_bound(compute_dtype, int(headroom) if headroom else policy["headroom_bits"])
     pinned = _cal.islands_from_calibration(dag or {}, record.max_abs, bound)
-    if pinned and not supports_op_pins:
-        _log.debug(f"[DtypeEngine] {component_name}: calibration needs {len(pinned)} fp32 "
-                   f"island(s) this engine cannot pin per op - conservative path "
-                   f"(D-PRECISION-CONTRACT-TRITON-PARITY)")
-        return False, frozenset(), frozenset()
     pinned_set = frozenset(pinned)
     narrow = narrowable_op_uids(dag) - pinned_set
     tensors = (dag or {}).get("tensors") or {}

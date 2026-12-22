@@ -20,7 +20,6 @@ import pytest
 from neurobrix.core.config.loader import CONFIG_ROOT, UnsupportedArchitectureError, get_vendor_config
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism import autodetect
-from neurobrix.pytorch.prism.solver import PlanNotComputable
 from neurobrix.nbx import NBXContainer
 from tests.unit.prism._pinned_machine import (V100_16GB, container_root, pin_dedicated_card, pin_host,
                                               pin_no_calibration, profile)
@@ -87,7 +86,7 @@ def _plan(monkeypatch, arch, mode, serve):
     name, memory_mb, cc = CARDS[arch]
     device = _detected(monkeypatch, name, memory_mb, cc)
     assert device["architecture"] == arch, device
-    spec = dict(V100_16GB, id=f"scenario-{arch}", preferred_dtype="float16", cpu=dict(V100_16GB["cpu"]))
+    spec = dict(V100_16GB, id=f"scenario-{arch}", cpu=dict(V100_16GB["cpu"]))
     usable = memory_mb - 300
     # the runtime context is a fact each engine measures for itself, kept per engine (core/config/engine_facts.py):
     # a bare figure names no engine and is refused
@@ -100,7 +99,7 @@ def _plan(monkeypatch, arch, mode, serve):
     if mode == "triton":
         from neurobrix.triton.prism.solver import PrismSolver as TritonPrismSolver
         solver_cls = TritonPrismSolver
-    return solver_cls().solve_smart(c, profile(spec), InputConfig(batch_size=1, dtype="float16"),
+    return solver_cls().solve_smart(c, profile(spec), InputConfig(batch_size=1),
                                     serve_mode=serve, mode=mode)
 
 

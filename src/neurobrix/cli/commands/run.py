@@ -661,9 +661,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     _single = 1 if (getattr(args, 'input_image', None)
                     or getattr(args, 'audio', None)
                     or getattr(args, 'prompt', None)) else None
-    request_batch_and_dtype = _branch_door.names("prism", "request_config", "request_batch_and_dtype")[0]
-    batch_size, guidance_passes, dtype = request_batch_and_dtype(args, cached_defaults, manifest, _single, _topology,
-                                                                 cache_path)
+    request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
+    batch_size, guidance_passes = request_batch(args, cached_defaults, _single, _topology, cache_path)
 
     # The text's length where the flow's own preprocessing makes it without a tokenizer:
     # a phonemizer container (the audio flow's condition - `phoneme_vocab` declared, no
@@ -714,7 +713,6 @@ def request_input_config(args, manifest: dict, family, cache_path):
         # the input modalities the request carries (the CLI's --input-image, --input-video, --audio)
         inputs=frozenset(m for m, flag in (("image", "input_image"), ("video", "input_video"), ("audio", "audio"))
                          if getattr(args, flag, None)),
-        dtype=dtype,
         vae_scale=vae_scale,
         num_frames=num_frames,
         temporal_compression=temporal_compression,
@@ -1240,7 +1238,6 @@ def cmd_run(args):
             cpu=hw_profile.cpu,
             strategy=execution_plan.strategy,
             device_count=hw_profile.device_count,
-            preferred_dtype=hw_profile.preferred_dtype,
             mode=execution_mode,
         )
 

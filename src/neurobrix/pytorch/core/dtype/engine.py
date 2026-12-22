@@ -181,11 +181,9 @@ configure_fp16_matmul_precision()
 #     property of the model's activations that its vendor has already
 #     answered (a torch_dtype=float16 recipe, a keep-in-fp32 module list).
 #     `activations_fp16_safe` (resolved per component by
-#     core/runtime/precision_contract.py from the registry flag and the
-#     backbone contract; the triton engine consumes the registry flag only
-#     until it carries per-op pins - D-PRECISION-CONTRACT-TRITON-PARITY)
-#     means "the vendor runs this component's forward in plain fp16 and
-#     its activations fit". Under it: mm/bmm/addmm take PyTorch AMP's own
+#     core/runtime/precision_contract.py from the component's calibration
+#     record, the one resolver of both branches) means "this component's
+#     activations were measured and fit fp16, its islands aside". Under it: mm/bmm/addmm take PyTorch AMP's own
 #     fp16 path (the tensor-core path, 8x the fp32 rate on sm_70); the
 #     FP32-class ops whose fp16 kernels already accumulate in fp32
 #     (layer_norm, group_norm, softmax) take fp16 IO - the kernels the

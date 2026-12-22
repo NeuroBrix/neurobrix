@@ -111,10 +111,9 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
         from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS, sampler_config
-        from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
         lm_name = ar_stage["component"]
         logits_source = ar_stage.get("logits_source", "lm_head")
-        dtype, device = get_compute_dtype(self.ctx), self.ctx.primary_device
+        dtype, device = self.ctx.compute_dtype(lm_name), self.ctx.primary_device
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.

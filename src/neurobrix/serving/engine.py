@@ -312,11 +312,11 @@ class InferenceEngine:
         # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
         # head's one row, the generating model's prompt rows
         FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-        # the batch (one item a request; doubled where the container's guidance is in force) and the dtype, by the
-        # rule a run plans with - `batch_size=2` and "float16" stood here for every served family
+        # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
+        # plans with
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
         input_config = self._input_config = InputConfig(
-            **served_plan_fields(cached_defaults, manifest, _topology, cache_path),
+            **served_plan_fields(cached_defaults, _topology, cache_path),
             height=height,
             width=width,
             vae_scale=vae_scale,
@@ -339,7 +339,7 @@ class InferenceEngine:
         if hw_profile.cpu:
             apply_cpu_config = _branch_door.names("prism", "cpu_config", "apply_cpu_config")[0]
             apply_cpu_config(cpu=hw_profile.cpu, strategy=self._plan.strategy, device_count=hw_profile.device_count,
-                             preferred_dtype=hw_profile.preferred_dtype, mode=self.mode)
+                             mode=self.mode)
 
         # 4. Determine warm serving compatibility
         # loading_mode is set by Prism solver based on strategy type:

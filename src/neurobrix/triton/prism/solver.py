@@ -55,7 +55,6 @@ from neurobrix.triton.prism.memory_budget import (DeviceReading, budget_mb as _b
 from neurobrix.triton.prism.profiler import ActivationProfiler, InputConfig
 from neurobrix.triton.prism.plan_cache import (
     cached_device_sharing, clear_solve_caches,
-    force_fp32_cached_get, force_fp32_cached_set,
     init_solve_caches, lookup_memory_cache, resolve_lm_component, store_memory_cache,
 )
 from neurobrix.core.runtime_values import MissingRuntimeValue
@@ -74,7 +73,7 @@ class PlanNotComputable(RuntimeError):
     """
 
 
-from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
+from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weight_factor, plan_dtype
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
@@ -273,6 +272,9 @@ class ComponentAllocation:
     # ops its chip lists, `fusion_store_torch.inductor_fusions`): set where this Prism builds a compiled executor
     # itself, the compiled reload probe (`arena_probe.reloads`). Empty: a Triton plan, which reads none.
     vendor_profile: str = ""
+    # Why `dtype` is not the one the component's creator runs it in (`core/dtype/creator.served_dtype`), a float16
+    # range nobody checked included; None when it is.
+    dtype_reason: Optional[str] = None
     # zero3 only: the MB of this component's weights its card keeps resident across passes, the room
     # the plan leaves beside everything it holds with the component (`_zero3_resident_budgets`). The
     # ratchet streams only the blocks beyond it. 0 streams every block on every pass.
@@ -675,6 +677,7 @@ class ExecutionPlan:
                     "devices": alloc.devices,
                     "primary_device": alloc.device,
                     "dtype": alloc.dtype,
+                    "dtype_reason": alloc.dtype_reason,
                     "memory_mb": alloc.memory_mb,
                     "architecture": alloc.architecture,
                     "vendor": alloc.vendor,
@@ -725,6 +728,7 @@ class ExecutionPlan:
                 # required, like `devices` and `memory_mb` beside it: a plan
                 # serialised without a dtype is a defect, not a float32 request
                 dtype=comp["dtype"],
+                dtype_reason=comp.get("dtype_reason"),
                 memory_mb=comp["memory_mb"],
                 architecture=comp.get("architecture", ""),
                 vendor=comp.get("vendor", ""),
@@ -1366,7 +1370,7 @@ class PrismSolver:
         by_name = {d.device_string: d for d in (devices or [])}
         lm = self._lm_component_name
         kv_planned = int(getattr(plan.kv_cache_plan, "memory_bytes", 0) or 0)
-        kv_priced = (self._estimate_kv_cache_bytes(container, self._target_dtype_str)
+        kv_priced = (self._estimate_kv_cache_bytes(container)
                      if (plan.kv_cache_plan is not None and lm is not None) else 0)
         granted: Dict[str, int] = {}
         granted_windows: Dict[str, int] = {}
@@ -1417,8 +1421,7 @@ class PrismSolver:
         place_discrete_stores(
             discrete_stores, profile,
             lambda n, a, m: self._place_discrete_experts(container, plan, n, a, devices, m, profile),
-            container, getattr(self, "_expert_topology", None), getattr(self, "_component_dtypes", None),
-            self._target_dtype_str, getattr(self, "_mode", "compiled"), can_read_discrete_expert_files, engine_of,
+            container, getattr(self, "_expert_topology", None), getattr(self, "_mode", "compiled"), can_read_discrete_expert_files, engine_of,
         )
 
     def _spread_experts(self, plan, name: str, alloc, devices, mult: float, container=None) -> None:
@@ -1545,7 +1548,6 @@ class PrismSolver:
         return solver_host_ram_ledger(
             allocations, comp_mem, devices, profile, container, strategy=strategy, ops=ops,
             topologies=getattr(self, "_expert_topology", None) or {}, mode=getattr(self, "_mode", "compiled"),
-            component_dtypes=getattr(self, "_component_dtypes", None), target_dtype=getattr(self, "_target_dtype_str", None),
             exclude=exclude, holding=holding, single_component_only=single_component_only, layer_stream_host_held=layer_stream_host_held,
             stream_partitions=getattr(self, "_layer_stream_partitions", None), stream_graphs=getattr(self, "_layer_stream_cut_graphs", None),
             disk_stream_tensors=ds)
@@ -1556,8 +1558,8 @@ class PrismSolver:
             p.components, p.component_memory, devices, profile, container, strategy=p.strategy, exclude=comp,
             holding=comp, layer_stream_host_held=getattr(p, "layer_stream_host_held", None)).total_mb
         can_read = discrete_store_can_read_files(
-            container, getattr(self, "_expert_topology", None) or {}, getattr(self, "_component_dtypes", None),
-            self._target_dtype_str, getattr(self, "_mode", "compiled"), name, alloc,
+            container, getattr(self, "_expert_topology", None) or {},
+            getattr(self, "_mode", "compiled"), name, alloc,
             can_read_discrete_expert_files, engine_of,
         )
         pin_experts_to_host_budget(self._expert_store_floor, self._host_budget_mb, _device_is_unified,
@@ -2539,29 +2541,9 @@ class PrismSolver:
                     f"and its request facts cannot be read - {_defaults if _defaults else 'no cache path'} is absent: "
                     f"the cache cannot be sized, so the plan cannot be computed. The package is incomplete.")
 
-        # Step 1: Resolve target dtype (model-level - used for KV-cache sizing
-        # and the genuine all-fp32 fallback below).
-        target_dtype = self._resolve_dtype(container, profile)
-        target_dtype_str = str(target_dtype).split('.')[-1]
-        # A busy re-plan of a plan that fell back to float32 (`solve_smart`) starts where that solve settled: the dtype
-        # that just failed is never re-tried, and every figure it takes (the KV reserve, the cuts) is a float32 one.
-        _settled = bool(getattr(self, "_settled_fp32", False)) and self._try_fp32_fallback(container, profile)
-        self._fell_back_fp32 = _settled
-        if _settled:
-            target_dtype_str = "float32"
-        self._target_dtype_str = target_dtype_str
-
-        # Step 1.5: Resolve PER-COMPONENT dtype for the memory estimate.
-        # `_resolve_dtype` collapses the WHOLE model to float32 as soon as a
-        # single component is fp32-forced (e.g. a VAE-class component on
-        # V100). Estimating every component at that model-wide float32
-        # over-counts each fp16 component 2x (CogVideoX-5b transformer:
-        # 21 GB estimated vs 11 GB real fp16) and can wrongly offload a
-        # component that fits. Estimate each component at the dtype it
-        # ACTUALLY runs - the same per-component map the executor uses
-        # downstream (`_resolve_component_dtypes`, Step 5).
-        component_dtypes = self._resolve_component_dtypes(
-            neural_components, profile, container)
+        # Step 1: the dtype each component computes in - what every figure of this solve is priced at, and the map
+        # the executor receives.
+        component_dtypes = self._resolve_component_dtypes(neural_components, profile, container)
         self._component_dtypes = component_dtypes
         # what the Triton loader holds in flight of a UNIFIED pool beside the device plan (`_rung_part_mb`), and the
         # keys it reads channels-innermost on the planned devices, placed whole (`host_footprint.unified_load`)
@@ -2596,8 +2578,8 @@ class PrismSolver:
         # Step 2: Compute memory requirements (tiling-aware via profile)
         # floored at what a component was seen to need under THIS request (`observed_demand`); a split's request is not
         component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
-            container, neural_components, input_config, target_dtype_str,
-            profile=profile, component_dtypes=None if _settled else component_dtypes,
+            container, neural_components, input_config,
+            profile=profile, component_dtypes=component_dtypes,
         ))
         # A component whose vendor's own reference runs in temporal chunks runs so at every request: its
         # activations are one chunk's (`_declared_streams`).
@@ -2731,13 +2713,13 @@ class PrismSolver:
         self._cfg_split = []
         self._cfg_split_reason = ""
         _split = self._split_guidance_batch(
-            candidates, container, neural_components, input_config, target_dtype_str, profile,
+            candidates, container, neural_components, input_config, profile,
             component_dtypes, strategies, devices, shard_sizes)
         if _split is not None:
             candidates, component_memory, input_config, devices = _split
             sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
         _sliced = self._split_token_axis(
-            candidates, container, neural_components, input_config, target_dtype_str, profile,
+            candidates, container, neural_components, input_config, profile,
             component_dtypes, strategies, devices, shard_sizes)
         if _sliced is not None:
             candidates, component_memory, input_config, devices = _sliced
@@ -2755,8 +2737,8 @@ class PrismSolver:
                 candidates = _parked
 
         # When NBX_FORCE_STRATEGY is set and the strategy cannot fit, the
-        # rest of solve() would fall through to fp32 fallback or the final
-        # _fail_error path. Neither is desirable when the operator has
+        # rest of solve() would fall through to the final _fail_error path.
+        # That is not desirable when the operator has
         # explicitly requested one strategy - they need to see the plain
         # "this strategy does not fit" signal without Prism retrying
         # alternatives.
@@ -2788,25 +2770,6 @@ class PrismSolver:
                 strategies, sorted_components, component_memory, devices, shard_sizes, profile, container
             )
             self._serve_mode = serve_mode  # Restore for KV cache sizing
-
-        # FP32 fallback for BF16 models
-        if not candidates:
-            if self._try_fp32_fallback(container, profile):
-                target_dtype_str = "float32"
-                self._fell_back_fp32 = True
-                # And the SOLVER's record of it: the strategies re-evaluated below (layer
-                # streaming's KV reserve) read `self._target_dtype_str`, which stayed at the
-                # dtype that had just failed - the cache reserved at half its fp32 bytes.
-                self._target_dtype_str = target_dtype_str
-                component_memory = priced_at_observed(getattr(self, "_oom_observed", None), self._compute_memory(
-                    container, neural_components, input_config, target_dtype_str,
-                    profile=profile,
-                ))
-                sorted_components = sorted(component_memory.items(), key=lambda x: -x[1].total_bytes)
-                devices = self._prepare_devices(profile)
-                candidates = self._evaluate_all_strategies(
-                    strategies, sorted_components, component_memory, devices, shard_sizes, profile, container
-                )
 
         if not candidates:
             self._fail_error(sorted_components, devices, host_mb=host_budget_known(profile, self._host_budget_mb))
@@ -2856,7 +2819,7 @@ class PrismSolver:
             down before it is weighed (`_declined_why`) is neither measured nor timed."""
             group = OF.eligible(group, self._declined_why)
             OF.measure_owed(getattr(self, "_mode", "compiled"), group, container, profile, getattr(self, "_busy_caps", None))
-            return self._estimate_times(group, container, input_config, profile, target_dtype_str,
+            return self._estimate_times(group, container, input_config, profile,
                                         component_memory=component_memory, devices=devices)
         self._time_estimates = _priced(order_candidates(candidates, {}))
         ranked = order_candidates(candidates, self._time_estimates)
@@ -2864,9 +2827,6 @@ class PrismSolver:
         self._rejected, self._state_policy = [], None
 
         # Strategies ranked by score
-
-        component_dtypes = self._resolve_component_dtypes(neural_components, profile, container)
-        self._component_dtypes = component_dtypes
 
         # Pick best strategy, validating KV cache and settled host budget fit
         allocations = chosen_strategy = kv_cache_plan = chosen_devices = plan = None
@@ -2893,7 +2853,7 @@ class PrismSolver:
 
             if self._needs_kv_cache:
                 # KV cache is already included in LM activation_bytes - subtract to avoid double-counting
-                kv_already_counted = self._estimate_kv_cache_bytes(container, target_dtype_str)
+                kv_already_counted = self._estimate_kv_cache_bytes(container)
 
                 # Strategy-aware capacity and allocation calculation
                 if strat_name in ("cpu_execution", "cpu_streaming"):
@@ -3074,15 +3034,13 @@ class PrismSolver:
                 # usable part. Sized first, the window (244 500 tokens, 23 GB) left Qwen3-Coder-30B-A3B's blocks 0-20
                 # on the host: 0.9 s a token served against 0.33 s run on the same two V100-32GB.
                 if getattr(self, "_serve_mode", False):
-                    total_allocated += self._served_residency_bytes(container, target_dtype_str, strat_allocs,
+                    total_allocated += self._served_residency_bytes(container, strat_allocs,
                                                                     component_memory, strat_devices, profile,
                                                                     total_allocated)
                 remaining = max(total_capacity - total_allocated, 0)
                 _per_card_kv, remaining = finalize_rung_kv_room(self._per_card_kv_accounting, self._kv_capacity_bytes, self._kv_growth_reserve_bytes, strat_name, strat_allocs, component_memory, _kv_only, profile, kv_already_counted, container, remaining, kv_growth_reserve, _bounded)
                 try:
-                    # `target_dtype_str`, the dtype after the fp32 fallback if it fired - the
-                    # pre-fallback `target_dtype` sized an fp32 plan's cache at 2 bytes.
-                    kv_plan = self._compute_kv_cache_plan(container, target_dtype_str, remaining, profile=profile,
+                    kv_plan = self._compute_kv_cache_plan(container, remaining, profile=profile,
                         kv_devices=self._kv_devices(strat_allocs, profile), growth_reserve_bytes=kv_growth_reserve)
                 except RuntimeError as exc:
                     # The whole-precision cache does not fit this rung: the state engine's policies are scored
@@ -3090,7 +3048,7 @@ class PrismSolver:
                     # none is declared yet, so the decision is a refusal that names what was considered.
                     try:
                         decision = self._state_policy_for(
-                            container, target_dtype_str, remaining,
+                            container, remaining,
                             discrete=not any(d.has_unified_memory for d in profile.devices),
                             host_bytes=(profile.cpu.ram_mb << 20) if profile.cpu else 0)
                     except RuntimeError as pexc:
@@ -3124,7 +3082,7 @@ class PrismSolver:
             # Point B (docs/design/prism-time-score.md), step 3: every ranked candidate's estimated time beside
             # today's score - said, never deciding yet; nothing when the profile carries no measured facts
             if not getattr(self, "_time_estimates", None):
-                self._time_estimates = self._estimate_times(ranked, container, input_config, profile, target_dtype_str)
+                self._time_estimates = self._estimate_times(ranked, container, input_config, profile)
             if self._time_estimates:
                 _t = self._time_estimates
                 _best = min((v, k) for k, v in _t.items() if isinstance(v, float)) if any(
@@ -3164,7 +3122,7 @@ class PrismSolver:
         if (_held or _stores) and isinstance(plan.estimated_s, float):
             # the chosen plan re-timed with the blocks its other cards hold whole (`_spread_experts`)
             _again = self._estimate_times([(0.0, plan.strategy, allocations, chosen_devices)], container,
-                                          input_config, profile, target_dtype_str, held_blocks=_held,
+                                          input_config, profile, held_blocks=_held,
                                           store_cache_mb=_stores).get(plan.strategy)
             if not isinstance(_again, float):
                 # the chosen plan cannot be timed without a fact it now needs (the routing's reuse curve): said, never
@@ -3180,6 +3138,9 @@ class PrismSolver:
         # The guidance split the cascade was re-run under (`_split_guidance_batch`): the CFG engines
         # run these components' branches one pass each, the batch every figure above was priced at.
         plan.cfg_split_components = list(self._cfg_split)
+        # what each component's dtype is answered by, where it is not its creator's
+        for _name, _alloc in plan.components.items():
+            _alloc.dtype_reason = self._dtype_choices[_name].reason
         # The components whose fed items the vendor's reference runs in separate passes: priced per pass above, run
         # per pass by the executor (the declaration is the container's, read through the request's flow bindings).
         _flow = getattr(input_config, "flow", None)
@@ -3281,7 +3242,6 @@ class PrismSolver:
         # the runtime executor to wire as op_uid interceptors.
         plan.runtime_op_tiling = self._detect_op_level_tiling_pairs(
             container, neural_components, allocations, profile, input_config,
-            target_dtype_str,
         )
         # If the op_level_tiling RUNG won, its plans are the reason the component
         # is on the accelerator at all, and they must survive this second look:
@@ -3497,7 +3457,6 @@ class PrismSolver:
 
     def _detect_op_level_tiling_pairs(
         self, container, components, allocations, profile, input_config,
-        target_dtype_str: str,
     ):
         """For each component, scan the DAG for upsample→conv pairs whose
         intermediate tensor exceeds the assigned GPU's safe VRAM budget.
@@ -3517,7 +3476,6 @@ class PrismSolver:
         # can't hold the op).
         device_caps = {dev.get_device_string(): int(dev.memory_mb * 1024 * 1024) for dev in profile.devices}
 
-        dtype_bytes = _itemsize.itemsize(target_dtype_str)
 
         # a component the request never loads (`_unloaded_by_request`, empty with no container) runs no op to tile
         unloaded = self._unloaded_by_request(container)
@@ -3527,6 +3485,7 @@ class PrismSolver:
             alloc = allocations.get(comp.name)
             if alloc is None:
                 continue
+            dtype_bytes = _itemsize.itemsize(self._run_dtype(comp.name))
             assigned_dev_str = alloc[0] if isinstance(alloc, tuple) else alloc.device
             comp_vram = device_caps.get(assigned_dev_str, 0)
             if comp_vram == 0:
@@ -3854,7 +3813,6 @@ class PrismSolver:
             resident_mb = int((plan.host_footprint or {}).get("resident_bytes", 0)) / (1 << 20)
             self._busy_caps = caps
             self._busy_host_pool_mb = None if host_free is None else host_free + resident_mb
-            self._settled_fp32 = bool(getattr(self, "_fell_back_fp32", False))
             free_now = host_free if host_free is not None else min(caps.values())
             # The maintainer's decision 2026-10-27 20:45 (Janus-Pro-7B triton, 300 MB short): no refusal, a CLEAR warning -
             # what the fast plan needs against what is free, both plans' honest times where they are estimated, and what
@@ -3875,7 +3833,7 @@ class PrismSolver:
                 raise SP.busy_refusal(door, held, first[0], (_need, _free, _where), refusal,
                                       engine_of(mode) == "triton") from refusal
             finally:
-                self._busy_caps, self._busy_host_pool_mb, self._settled_fp32 = None, None, False
+                self._busy_caps, self._busy_host_pool_mb = None, None
             if getattr(busy, "execution_door", None):
                 raise RuntimeError(f"{door}\nRe-planned on the memory free now (machine busy: {held:.0f} MB taken by "
                                    f"other applications) - the smaller plan does not fit either: {busy.execution_door}")
@@ -4185,7 +4143,7 @@ class PrismSolver:
 
     def _compute_memory(
         self, container: "NBXContainer", components: List["ComponentData"],
-        input_config: InputConfig, target_dtype_str: str,
+        input_config: InputConfig,
         profile: Optional["PrismProfile"] = None,
         component_dtypes: Optional[Dict[str, str]] = None,
     ) -> Dict[str, ComponentMemory]:
@@ -4216,7 +4174,7 @@ class PrismSolver:
         more fusion than strictly needed. For POINT 9 scope (v100-16g and
         v100-16g-x2-01 - both uniform 16 GiB), this caveat does not apply.
         """
-        cached, _mem_key = lookup_memory_cache(self, container, target_dtype_str, input_config, profile, component_dtypes)
+        cached, _mem_key = lookup_memory_cache(self, container, input_config, profile, component_dtypes)
         if cached is not None:
             return cached
 
@@ -4245,25 +4203,11 @@ class PrismSolver:
         # the request does not state (a VLM's vision tower on a text request: no height) and price nothing that runs.
         unloaded = self._unloaded_by_request(container)
         for comp in components:
-            source_dtype = comp.get_dominant_dtype()
-            # Per-component runtime dtype (the dtype this component ACTUALLY
-            # runs at), not the model-wide worst-case. Falls back to the
-            # model-level dtype for legacy callers / the fp32 fallback path.
-            comp_dtype_str = (component_dtypes or {}).get(
-                comp.name, target_dtype_str)
-            dtype_mult = compute_dtype_factor(source_dtype, comp_dtype_str)
+            # the dtype this component computes in, and what its stored weights weigh at it
+            comp_dtype_str = component_dtypes[comp.name]
+            dtype_mult = held_weight_factor(comp.weights_index, comp_dtype_str, comp.name)
             # the same stored -> executed factor sizes this component's streamed pieces (`_try_layer_streaming_against`)
             self.__dict__.setdefault("_weight_dtype_mult", {})[comp.name] = dtype_mult
-            if os.environ.get("NBX_DTYPE_RESOLVE_DIAG"):
-                # Default-off diagnostic (rules/debugging-and-known-issues.md): the two
-                # strings that decide the weight multiplier, printed where they are USED.
-                # `compute_dtype_factor` once defaulted a miss to source=2/target=4 (2.0 for ANY
-                # pair); a name nbxtensor/dtype/dtypes.yml does not carry is now refused by name.
-                _log.debug(f"[DTYPE_RESOLVE] {comp.name}: source_dtype={source_dtype!r} "
-                           f"comp_dtype_str={comp_dtype_str!r} -> dtype_mult={dtype_mult} "
-                           f"| target_dtype_str={target_dtype_str!r} "
-                           f"| component_dtypes={component_dtypes!r}")
-
             # Weight memory. Sized by what the ENGINE LOADS, which is the
             # weights this graph consumes - not by the bytes on disk.
             #
@@ -4567,7 +4511,7 @@ class PrismSolver:
             # Add KV cache to activation budget for the LM component
             kv_estimate = 0
             if needs_kv_cache and lm_component_name and comp.name == lm_component_name:
-                kv_estimate = self._estimate_kv_cache_bytes(container, target_dtype_str)
+                kv_estimate = self._estimate_kv_cache_bytes(container)
                 activation_bytes += kv_estimate
 
             overhead_bytes = self._overhead_bytes(weight_bytes, activation_bytes, activation_profiled)
@@ -5061,13 +5005,11 @@ class PrismSolver:
                     prompt_margin += _soft
         return prompt_margin
 
-    def _kv_effective_dtype(self, container, dtype_str: str) -> str:
-        declared = self._kv_declared(container)
-        if declared is None:
-            return dtype_str
-        return self._component_dtypes.get(declared[0]) or dtype_str
+    def _kv_dtype(self, declared) -> str:
+        """The dtype of the decode cache: the one its decoder computes in (`declared`: `_kv_declared`'s entry)."""
+        return self._run_dtype(declared[0])
 
-    def _estimate_kv_cache_bytes(self, container, target_dtype_str: str) -> int:
+    def _estimate_kv_cache_bytes(self, container) -> int:
         """The KV bytes a strategy is priced for before the cache is sized (core/state/price.py): max_tokens + margin
         positions, else the declared window, at the compute dtype, across every sequence. 0 when the flow decodes
         nothing. The cache itself is sized later by `_compute_kv_cache_plan`, within the remaining budget."""
@@ -5078,7 +5020,7 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         prompt_margin = self._effective_prompt_margin(container, defaults)
         tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context())
-        return tokens * self._kv_token_bytes(container, self._kv_effective_dtype(container, target_dtype_str))
+        return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
     def _kv_min_tokens(self, container) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
@@ -5106,18 +5048,19 @@ class PrismSolver:
             return int(asked)
         return int(defaults.get("max_tokens") or 0)
 
-    def _kv_min_bytes(self, container, dtype_str: str) -> int:
+    def _kv_min_bytes(self, container) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
-        return self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_effective_dtype(container, dtype_str))
+        declared = self._kv_declared(container)
+        return 0 if declared is None else self._kv_min_tokens(container) * self._kv_token_bytes(container, self._kv_dtype(declared))
 
-    def _state_policy_for(self, container, target_dtype: str, room_bytes: int, discrete: bool = False,
+    def _state_policy_for(self, container, room_bytes: int, discrete: bool = False,
                           host_bytes: int = 0):
         """The state engine's policy when the whole cache does not fit (core/state/policy.py): candidates priced from
         the container's declared KV at the minimum the request needs. `pages` at full precision; `offload` only on a
         DISCRETE device (on unified memory the host is the same pool); output-changing ones carry the quality cost the
         vendor file measures for them (memory.state_policy_costs), None when unmeasured, so they are never taken."""
         from neurobrix.core.state.policy import PolicyCandidate, choose_policy
-        need = self._kv_min_bytes(container, target_dtype)
+        need = self._kv_min_bytes(container)
         costs = getattr(self, "_state_policy_costs", None) or {}
         cands = [PolicyCandidate("pages", need, exact=True),
                  PolicyCandidate("quantize_kv", need // 2, exact=False,
@@ -5130,7 +5073,7 @@ class PrismSolver:
             cands.append(PolicyCandidate("offload", 2 * -(-need // layers), exact=True))
         return choose_policy(cands, int(room_bytes))
 
-    def _served_residency_bytes(self, container, target_dtype: str, strat_allocs: Dict, component_memory: Dict,
+    def _served_residency_bytes(self, container, strat_allocs: Dict, component_memory: Dict,
                                 strat_devices, profile, allocated_bytes: int) -> int:
         """What the zero3 components on the cards a SERVED cache lives on keep resident before the window is sized: on
         each such card, the usable part less what the plan already holds there and the session's floor cache, capped
@@ -5139,7 +5082,7 @@ class PrismSolver:
         declared = self._kv_declared(container)
         if declared is None:
             return 0
-        floor_bytes = compute_kv_floor_bytes(self._read_defaults(container) or {}, self._max_context(), self._kv_token_bytes(container, target_dtype))
+        floor_bytes = compute_kv_floor_bytes(self._read_defaults(container) or {}, self._max_context(), self._kv_token_bytes(container, self._kv_dtype(declared)))
         kv_cards = self._kv_devices(strat_allocs, profile)
         mib = 1024 * 1024
         reserved = 0
@@ -5159,7 +5102,7 @@ class PrismSolver:
         return reserved
 
     def _compute_kv_cache_plan(
-        self, container, target_dtype: str, remaining_vram_bytes: int, profile=None, kv_devices=None, growth_reserve_bytes: int = 0,
+        self, container, remaining_vram_bytes: int, profile=None, kv_devices=None, growth_reserve_bytes: int = 0,
     ) -> Optional[KVCachePlan]:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
@@ -5170,7 +5113,7 @@ class PrismSolver:
             return None
         decoder, entry = declared
         defaults = self._read_defaults(container) or {}
-        kv_dtype = self._component_dtypes.get(decoder) or target_dtype
+        kv_dtype = self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
         prompt_margin = self._effective_prompt_margin(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
@@ -5877,10 +5820,9 @@ class PrismSolver:
         if not needs_fgp:
             return self._decline("block_scatter", "every component fits a card whole: nothing to scatter")
 
-        fgp_target = PRISM_DEFAULTS["fgp_utilization_target"]
         # Use full device capacity (already has 0.95 safety margin from _prepare_devices).
-        # fgp_target is applied as per-block inflation, not capacity reduction.
-        packing_overhead = 1.0 / fgp_target  # ~1.087x per-block inflation
+        # The utilization target is applied as per-block inflation, not capacity reduction.
+        packing_overhead = 1.0 / PRISM_DEFAULTS["fgp_utilization_target"]  # ~1.087x per-block inflation
         fresh = [
             DeviceState(
                 device_string=d.device_string,
@@ -5917,13 +5859,15 @@ class PrismSolver:
             # 2026-10-25, registres/journaux/prism_choices_2026_10_25.tsv).
             act_reserve_mb = mem.activation_mb
 
+            # the blocks are read at their stored bytes and held at the component's dtype
+            _dtype_scale = self._weight_dtype_mult[comp_name]
             shard_map = {}
 
             # Allocate non-block weights
             if blocks['non_block_mb'] > 0:
                 while current_dev_idx < len(fresh):
                     dev = fresh[current_dev_idx]
-                    real_size = dev.get_real_block_size(blocks['non_block_mb'], model_dtype) * packing_overhead
+                    real_size = dev.get_real_block_size(blocks['non_block_mb'] * _dtype_scale, model_dtype) * packing_overhead
                     eff_res = max(reserve_by_dev.get(dev.device_string, 0.0), act_reserve_mb)
                     if dev.can_fit(real_size + eff_res):
                         dev.used_mb += real_size
@@ -5940,7 +5884,7 @@ class PrismSolver:
             last_dev = None
             for block_num in sorted(blocks['blocks'].keys()):
                 block_keys = blocks['blocks'][block_num]
-                base_block = blocks['block_sizes'][block_num]
+                base_block = blocks['block_sizes'][block_num] * _dtype_scale
 
                 # Heterogeneity fix: the dtype-conversion cost of a block
                 # is a property of the CANDIDATE device (bf16 on a
@@ -6216,7 +6160,8 @@ class PrismSolver:
             # raw budget with a 0.1 hedge and booked an even split: Qwen3-Coder-30B-A3B on two V100-32GB planned
             # 28 854 MB a card and its head on the first, and ran out of memory on that card in its first prefill
             # (2026-11-10 03:23, 31.7 GB in use).
-            cost_mult = available[0].get_cost_multiplier(model_dtype)
+            # a file's bytes are stored ones: what they weigh held, at the component's dtype
+            cost_mult = available[0].get_cost_multiplier(model_dtype) * self._weight_dtype_mult[comp_name]
             act_per_gpu = mem.activation_mb
             comp_shards = sorted(shard_sizes.get(comp_name, {}).items(), key=lambda x: x[1], reverse=True)
             chosen = None
@@ -7530,19 +7475,16 @@ class PrismSolver:
         )
 
     def _get_component_dtype(self, container: "NBXContainer", comp_name: str) -> str:
-        """The dominant dtype of a component the container declares.
+        """The dtype a declared component computes in (`_run_dtype`) - the width its `ComponentMemory` is priced at.
 
-        A name the container does not declare is REFUSED. It returned "bfloat16" here - a dtype
-        invented for a component nobody described, which then set the device's cost multiplier
-        for every whole-component decision (`_whole_component_mb`) on a guess."""
-        names = []
-        for comp in container.get_neural_components():
-            if comp.name == comp_name:
-                return comp.get_dominant_dtype()
-            names.append(comp.name)
-        raise RuntimeError(
-            f"ZERO FALLBACK: no neural component named {comp_name!r} in this container "
-            f"(it declares {names}); its dtype cannot be read and will not be invented")
+        A name the container does not declare is REFUSED: it once returned "bfloat16", a dtype invented for a
+        component nobody described, which then set the device's cost multiplier for every whole-component decision."""
+        names = [comp.name for comp in container.get_neural_components()]
+        if comp_name not in names:
+            raise RuntimeError(
+                f"ZERO FALLBACK: no neural component named {comp_name!r} in this container "
+                f"(it declares {names}); its dtype cannot be read and will not be invented")
+        return self._run_dtype(comp_name)
 
     # =========================================================================
     # SCORE-BASED STRATEGY EVALUATION
@@ -7614,7 +7556,7 @@ class PrismSolver:
     )
 
     def _split_guidance_batch(self, candidates, container, neural_components, input_config,
-                              target_dtype_str, profile, component_dtypes, strategies, devices,
+                              profile, component_dtypes, strategies, devices,
                               shard_sizes):
         """Re-plan the request with the guidance branches run one pass each, when that holds its
         weights closer to the card than the guidance batch can. Returns (candidates, component memory,
@@ -7657,7 +7599,7 @@ class PrismSolver:
         split_ic = dataclasses.replace(input_config, flow=flow.split_guidance(loop))
         self._input_config = split_ic
         memory = self._compute_memory(
-            container, neural_components, split_ic, target_dtype_str,
+            container, neural_components, split_ic,
             profile=profile, component_dtypes=component_dtypes)
         # the vendor's declared cuts hold at every request, the split pass's included (`_solve_at_rung` applies them
         # to its own memory): without them CogVideoX-5b-I2V's VAE was priced whole, 69 705 MB, the moment a busy
@@ -7684,7 +7626,7 @@ class PrismSolver:
         return None
 
     def _split_token_axis(self, candidates, container, neural_components, input_config,
-                          target_dtype_str, profile, component_dtypes, strategies, devices,
+                          profile, component_dtypes, strategies, devices,
                           shard_sizes):
         """Re-plan with a streamed component's over-budget stretches run in slices of a token axis
         (`LayerPartitioner._chunk_regions`), when no candidate holds the request on the accelerator
@@ -7718,7 +7660,7 @@ class PrismSolver:
         self._input_config = request
         self._token_split = True
         memory = self._compute_memory(
-            container, neural_components, request, target_dtype_str,
+            container, neural_components, request,
             profile=profile, component_dtypes=component_dtypes)
         ranked = sorted(memory.items(), key=lambda x: -x[1].total_bytes)
         sliced_devices = self._prepare_devices(profile)
@@ -7813,7 +7755,7 @@ class PrismSolver:
                 candidates.append((score, strategy_name, allocations, used_devices))
         return candidates
 
-    def _estimate_times(self, ranked, container, input_config, profile, dtype: str,
+    def _estimate_times(self, ranked, container, input_config, profile,
                         held_blocks: Optional[Dict[str, set]] = None,
                         store_cache_mb: Optional[Dict[str, float]] = None,
                         component_memory: Optional[Dict[str, Any]] = None, devices=None) -> Dict[str, Any]:
@@ -7849,7 +7791,7 @@ class PrismSolver:
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
         works, runs, prompt, err = build_estimate_works(
-            self, container, input_config, str(dtype), uses, held_blocks, store_cache_mb,
+            self, container, input_config, uses, held_blocks, store_cache_mb,
             ranked, self._unloaded_by_request(container), ActivationProfiler, self._component_dtypes,
         )
         if err is not None:
@@ -7883,16 +7825,15 @@ class PrismSolver:
         for _s, name, allocs, _d in ranked:
             try:
                 resident = self._residency_priced(container, name, allocs, component_memory, plan_devices, profile)
-                out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, str(dtype), prompt=prompt,
+                out[name] = float(TE.plan_seconds(name, allocs, works, runs, devices, host, self._component_dtypes, prompt=prompt,
                                                   resident=resident,
                                                   phases=loads_per_run,
                                                   links=links, engine=engine_of(getattr(self, "_mode", "compiled")),
                                                   stored=self._stored_dtype_major(container),
                                                   held=held if name == "layer_streaming" else None,
-                                                  component_dtypes=self._component_dtypes,
                                                   flow=flow))
                 if name == "layer_streaming":
-                    out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host, str(dtype))
+                    out[name] += self._sliced_stretch_seconds(allocs, runs, devices, host)
             except (TE.MissingFact, RuntimeError) as exc:
                 out[name] = f"not estimated: {exc}"
         return out
@@ -7919,7 +7860,7 @@ class PrismSolver:
         return {n: float(plan.components[n].resident_weight_mb) for n in zero3
                 if plan.components[n].strategy == "zero3"}
 
-    def _sliced_stretch_seconds(self, allocs, runs, devices, host, dtype: str) -> float:
+    def _sliced_stretch_seconds(self, allocs, runs, devices, host) -> float:
         """What running stretches in slices adds to a layer-streaming plan (`Partition.chunks`), per use of each component
         that runs them: (1) each slice recomputes its halo - the stretch's own work (`component_work` over its ops)
         times the share its slices read beyond their rows (`slice_reads`), at the device's roofline; (2) a stretch whose
@@ -7955,7 +7896,7 @@ class PrismSolver:
                     continue
                 reads = slice_reads(total, int(c["count"]), int(c.get("margin", 0)), bool(c.get("cyclic")))
                 widen = sum(r[3] for r in reads) / total - 1.0
-                comp_dtype = self._component_dtypes.get(comp_name, dtype)
+                comp_dtype = self._run_dtype(comp_name)
                 w = component_work(prof, smap, widths=sizing[2] or None, ops=ops, weight_dtype=comp_dtype)
                 per_use += widen * TE.compute_seconds(w, devices[dev], comp_dtype)
                 moved = int(c.get("host_moved_bytes", 0) or 0)
@@ -8486,11 +8427,8 @@ class PrismSolver:
 
         components = getattr(self, "_neural_components", None)
         input_config = getattr(self, "_input_config", None)
-        dtype_str = getattr(self, "_target_dtype_str", None)
-        if not components or dtype_str is None:
-            self._op_tiling_declined = (
-                "the solver did not stash the components or the target dtype, so the "
-                "detector could not be asked")
+        if not components:
+            self._op_tiling_declined = "the solver did not stash the components, so the detector could not be asked"
             return self._decline("op_level_tiling", str(self._op_tiling_declined))
 
         # The hypothetical placement: every component on the accelerator. This is
@@ -8499,7 +8437,7 @@ class PrismSolver:
         hypothetical = {n: (largest.device_string, {}) for n, _ in sorted_comps}
         try:
             plans = self._detect_op_level_tiling_pairs(
-                container, components, hypothetical, profile, input_config, dtype_str)
+                container, components, hypothetical, profile, input_config)
         except Exception as e:
             # A bare `except: return None` here is the silent-failure class this
             # repository catalogues: the rung would decline for a reason nobody
@@ -8557,7 +8495,7 @@ class PrismSolver:
         from neurobrix.triton.prism.runtime_widths import TilingView
         comp = self._graph_as_executed(       # the graph as the engines run it, as `_compute_memory` prices it
             next(c for c in (getattr(self, "_neural_components", None) or []) if c.name == comp_name), container)
-        comp_dtype = (getattr(self, "_component_dtypes", None) or {}).get(comp_name) or self._target_dtype_str
+        comp_dtype = self._run_dtype(comp_name)
         dtype_bytes = _itemsize.itemsize(comp_dtype)
         profiler = ActivationProfiler(comp.graph)
         engine = engine_of(getattr(self, "_mode", "compiled"))
@@ -8895,14 +8833,6 @@ class PrismSolver:
             # segments are cut. A model with no cache estimates zero and nothing changes.
             kv_bytes = kv_in_window = 0
             if getattr(self, "_needs_kv_cache", False):
-                # The dtype `solve` decided (`_target_dtype_str`), the one the post-scoring KV check
-                # sizes the cache with. It read `getattr(..., "float16")`: a dtype invented when the
-                # decision was absent, sizing the reserve at 2 bytes whatever the plan ran at.
-                if not hasattr(self, "_target_dtype_str"):
-                    raise RuntimeError(
-                        "ZERO FALLBACK: layer_streaming must reserve the KV cache at the dtype the "
-                        "solver decided, and no dtype was decided (_target_dtype_str unset); refusing "
-                        "rather than sizing it at an invented one")
                 kv_bytes, kv_in_window = self._kv_reserve_beside(container, sorted_comps, streamed,
                                                                  resident_beside, cost)
             _avail_flow = budget_bytes - resident_beside - constant_bytes - kv_bytes
@@ -8975,8 +8905,8 @@ class PrismSolver:
                     # a declared MoE is cut from the graph the weight sizing fused (`_fused_as_declared`, the same
                     # declared fusion normalize_for_branch would apply): only the branch's rewrites are left
                     _normalized[comp_name] = (
-                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))) if _moe is None
-                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name, compute_dtype=((getattr(self, "_component_dtypes", None) or {}).get(comp_name) or getattr(self, "_target_dtype_str", "float32"))))
+                        normalize_for_container(graph, getattr(self, "_mode", "compiled"), _family, container, comp_name, compute_dtype=self._run_dtype(comp_name)) if _moe is None
+                        else normalize_for_container(self._fused_as_declared(graph, _moe), getattr(self, "_mode", "compiled"), "", container, comp_name, compute_dtype=self._run_dtype(comp_name)))
                 graph = _normalized[comp_name]
                 # A piece borrows the non-block weights the base holds (reserved above), so it is
                 # sized over its block weights: a non-block weight counts 0 here, not its bytes a
@@ -9225,8 +9155,8 @@ class PrismSolver:
         one, no named one (the estimate is then in no component), or a whole one that is NOT beside
         these segments - another phase of the flow: the cache's buffers outlive it - reserves the
         whole need."""
-        _kv_est = self._estimate_kv_cache_bytes(container, self._target_dtype_str)
-        _kv_need = max(_kv_est, self._kv_min_bytes(container, self._target_dtype_str))
+        _kv_est = self._estimate_kv_cache_bytes(container)
+        _kv_need = max(_kv_est, self._kv_min_bytes(container))
         _lm = self._lm_component_name
         _carried = 0
         if _lm is not None and _lm not in streamed:
@@ -9385,316 +9315,66 @@ class PrismSolver:
             return parse_blocks_from_index(container, comp_name, _itemsize)
         return parse_blocks(container, comp_name, _itemsize)
 
-    def _container_fits_float16(self, container: "NBXContainer") -> bool:
-        """
-        Scan bf16 weight files to verify all values fit in fp16 range.
-        Returns True if bf16→fp16 is safe, False if fp32 fallback needed.
+    def _component_beyond_float16(self, container: "NBXContainer", name: str) -> Optional[str]:
+        """The first weight of component `name` past the float16 range, named with its magnitude; None when every one
+        is inside it; `creator.NOT_CHECKED` when its weight files are not on this machine.
 
-        Results are cached in two layers:
-        1. Instance cache (in-memory, per solver invocation)
-        2. Disk cache (bf16_safety.json in this branch's part of the engine store,
-           `calibration.store_dir`, never in the extracted container) - persists across runs.
-           Invalidated if any weight file's mtime is newer than the cache file, and read only for the
-           container it scanned (its resolved directory).
-        """
-        if hasattr(self, '_bf16_fp16_safe_cache'):
-            return self._bf16_fp16_safe_cache
-
-        cache_path = container.cache_path
-        if not cache_path:
-            return False
-
-        components_dir = cache_path / "components"
-        if not components_dir.exists():
-            return False
-
-        # Check disk cache
-        from neurobrix.core.dtype.calibration import store_dir
+        Asked for a component its creator runs in bfloat16, on a card that computes float16 and not bfloat16. The
+        answer is kept in `float16_range.json`, in this branch's part of the engine store and never in the container,
+        by component, with the container it scanned: read again only for that container, and only while no weight file
+        of the component is newer."""
+        from neurobrix.core.dtype.calibration import store_dir, write_whole
+        from neurobrix.core.dtype.creator import NOT_CHECKED
         from neurobrix.core.runtime.precision_contract import registry_model_name
-        safety_cache_file = store_dir(registry_model_name(str(cache_path)), "triton") / "bf16_safety.json"
-
-        # The record is filed by model name, and two accepted containers can declare one name: it holds the
-        # container it scanned, and a record of another container is scanned again, never applied.
-        container_id = str(cache_path.resolve())
-
-        def _keep(record: dict) -> None:
-            record = {**record, "container": container_id}
-            try:
-                safety_cache_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(safety_cache_file, 'w', encoding="utf-8") as cf:
-                    json.dump(record, cf)
-            except OSError as exc:              # a store that cannot be written: the next solve scans again
-                _log.debug(f"[Prism] the float16 range scan could not be kept at {safety_cache_file}: {exc}")
-
-        if safety_cache_file.exists():
-            # Validate: cache must be newer than all weight files
-            cache_mtime = safety_cache_file.stat().st_mtime
-            cache_valid = True
-            for comp_dir in components_dir.iterdir():
-                weights_path = comp_dir / "weights"
-                if not weights_path.exists():
-                    continue
-                for shard in weights_path.glob("*.safetensors"):
-                    if shard.stat().st_mtime > cache_mtime:
-                        cache_valid = False
-                        break
-                if not cache_valid:
-                    break
-
-            if cache_valid:
-                with open(safety_cache_file, encoding="utf-8") as f:
-                    cached = json.load(f)
-                if cached.get("container") == container_id:
-                    result = cached.get("bf16_fp16_safe", False)
-                    self._bf16_fp16_safe_cache = result
-                    return result
-
-        # The question is the library's: do all the floating weights fit float16's range? Prism decides placement with the answer.
         from nbxtensor.io import fp16_range_scan
-
-        shards = [shard for comp_dir in sorted(components_dir.iterdir())
-                  for shard in sorted((comp_dir / "weights").glob("*.safetensors"))]
-        scan = fp16_range_scan(shards)
-        if not scan.fits:
-            _keep({"bf16_fp16_safe": False, "reason": f"{scan.key}: abs_max={scan.abs_max}"})
-            self._bf16_fp16_safe_cache = False
-            return False
-
-        result = scan.scanned > 0
-        _keep({"bf16_fp16_safe": result, "bf16_params": scan.scanned})
-        self._bf16_fp16_safe_cache = result
-        return result
+        root = container.cache_path
+        if not root:
+            raise RuntimeError(f"ZERO FALLBACK: the container of {name!r} is not open on disk: its weights cannot be "
+                               f"checked against the float16 range, and float16 is not taken unchecked")
+        shards = sorted((Path(root) / "components" / name / "weights").glob("*.safetensors"))
+        if not shards:
+            # weights the container names and this machine does not hold: a plan drawn from the container's facts alone
+            # (`plan` from the hub). A run reads them, and asks this again before it computes
+            return NOT_CHECKED
+        kept_file = store_dir(registry_model_name(str(root)), "triton") / "float16_range.json"
+        container_id = str(Path(root).resolve())
+        kept = json.loads(kept_file.read_text(encoding="utf-8")) if kept_file.is_file() else {}
+        if kept.get("container") != container_id:
+            kept = {"container": container_id, "components": {}}
+        newest = max(shard.stat().st_mtime_ns for shard in shards)
+        entry = kept["components"].get(name)
+        if entry is None or entry["weights_mtime_ns"] != newest:
+            scan = fp16_range_scan(shards)
+            entry = {"weights_mtime_ns": newest,
+                     "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
+            kept["components"][name] = entry
+            try:
+                write_whole(kept_file, json.dumps(kept))
+            except OSError as exc:              # a store that cannot be written: the next solve scans again
+                _log.debug(f"[Prism] the float16 range scan could not be kept at {kept_file}: {exc}")
+        return entry["beyond"]
 
     # =========================================================================
     # DTYPE RESOLUTION
     # =========================================================================
 
-    def _components_force_fp32(self, container: "NBXContainer",
-                               profile: Optional["PrismProfile"] = None) -> set:
-        """Per-component fp32 pin set. Composes two sources by additive union:
-
-        (1) MANUAL (Ch6-era): the `requires_fp32_compute` registry flag.
-            For architectures whose activation range structurally exceeds
-            the fp16 representable range (e.g. deep transformer-SR stacks
-            with no inter-block normalisation - SwinIR's RSTB cascade hits
-            NaN by conv_after_body in pure fp16). Read via
-            `registry_flags.get_component_flag`, env-overridable by
-            `NBX_FORCE_FP32_COMPUTE`. No .nbx field added (R18 preserved).
-
-        (2) AUTO (Ch8 P-LAYER7-AUTO-FP32-FAMILY-AWARE): family-aware
-            structural detection of fp16-conv-overflow risk. Reads
-            `config/families/<family>.yml dtype_policy.auto_fp32_on_overflow_risk`
-            (R10 data-driven). Discriminator (R34 strict, no model-name
-            branching): family ∈ {image, video} AND component graph
-            torch_dtype matches require_graph_dtype AND hardware is
-            fp16-preferring AND the component is conv-cascade-dominant
-            (`conv2d_count >= min_conv2d_count` and `conv2d_count >=
-            conv2d_to_sdpa_ratio_min × sdpa_count`). Selects VAE-class
-            encoders/decoders, excludes patch-embed transformers and
-            hybrid linear-attention DiTs. Bypassable for diagnosis via
-            `NBX_DISABLE_AUTO_FP32=1` (manual still honored).
-
-        Manual ⊕ auto by set union: manual entries always end up in the
-        result (manual > auto by construction; no conflict surface). Both
-        sources default-absent ⇒ empty set ⇒ ZERO behaviour change for
-        any model not matching the criteria (anti-regression guarantee).
-
-        ZERO FALLBACK (engine audit #2 2026-07-05): read failures
-        PROPAGATE. The former blanket try/excepts silently returned an
-        empty pin set on a broken container / registry / family config,
-        disabling the fp32-overflow protection engine-wide. Legitimate
-        ABSENCE (no manifest family, no flag annotation, policy disabled
-        in the family YAML) still resolves to the empty set.
-        """
-        cached = force_fp32_cached_get(self, container, profile)
-        if cached is not None:
-            return cached
-
-        from neurobrix.core.runtime.registry_flags import get_component_flag
-        manifest = container.get_manifest() or {}
-        model_name = manifest.get("model_name")
-        family = manifest.get("family")
-
-        forced = set()
-
-        # (1) Manual flag (Ch6-era).
-        for comp in container.get_neural_components():
-            if get_component_flag(model_name, comp.name,
-                                  "requires_fp32_compute", default=False,
-                                  env_override="NBX_FORCE_FP32_COMPUTE"):
-                forced.add(comp.name)
-
-        # (2) Auto-detect (Ch8). Bypassable for diagnosis.
-        if os.environ.get("NBX_DISABLE_AUTO_FP32", "0") == "1":
-            return force_fp32_cached_set(self, container, profile, forced)
-        auto = self._auto_fp32_components(container, profile, family)
-        # (3) A conv-cascade component the registry DECLARES fp16-safe
-        # (`fp16_conv_cascade_safe`) is exempt from the auto pin: the pin
-        # is a structural GUESS at overflow risk, the flag is a measured
-        # fact - manual wins in this direction too. Its OWN flag, not
-        # `activations_fp16_safe`: that one carries the triton cast-back
-        # meaning and is set on the Sana DC-AE, whose fp16 decode renders
-        # BLACK in compiled mode (2026-09-04, sana_G3) - the two facts are
-        # not the same fact. Gate that motivated the exemption: PixArt-Sigma
-        # VAE fp16 vs fp32 at 1024², PSNR 59.5 dB, no non-finite
-        # (validation_outputs/image_fp16_2026_09_04). Manual fp32 pins (1)
-        # are never removed by it.
-        declared_safe = {
-            comp.name for comp in container.get_neural_components()
-            if comp.name not in forced and get_component_flag(
-                model_name, comp.name, "fp16_conv_cascade_safe", default=False,
-                env_override="NBX_FP16_CONV_CASCADE_SAFE")
-        }
-        return force_fp32_cached_set(self, container, profile, forced | (auto - declared_safe))
-
-    def _auto_fp32_components(self, container: "NBXContainer",
-                              profile: "Optional[PrismProfile]",
-                              family: "Optional[str]") -> set:
-        """Family-aware structural auto-fp32 detection (Ch8).
-
-        Policy and thresholds live in `config/families/<family>.yml`
-        under `dtype_policy.auto_fp32_on_overflow_risk`. Default-absent
-        ⇒ disabled ⇒ empty set. See _components_force_fp32 docstring
-        for the full rule. ZERO FALLBACK: an unknown family (no YAML)
-        or a broken profile RAISES via the loader / profile - the
-        former swallow silently disabled the auto-detect.
-        """
-        if family is None:
-            return set()
-        from neurobrix.core.config.loader import get_family_config
-        fcfg = get_family_config(family) or {}
-
-        policy = ((fcfg.get("dtype_policy") or {})
-                  .get("auto_fp32_on_overflow_risk") or {})
-        if not policy.get("enabled"):
-            return set()
-
-        # Hardware gate: skip on bf16-capable hardware (bf16 exponent
-        # range = fp32, no conv-storage saturation).
-        if policy.get("skip_when_hw_supports_bf16", True) and profile is not None:
-            if profile.devices_support_dtype("bfloat16"):
-                return set()
-
-        require_dtype = policy.get("require_graph_dtype", "float32")
-        min_conv = int(policy.get("min_conv2d_count", 20))
-        ratio = float(policy.get("conv2d_to_sdpa_ratio_min", 10))
-
-        # Op-type markers (NeuroBrix canonical aten::op format,
-        # src/neurobrix/project guidelines §6).
-        _CONV_OPS = {"aten::conv2d", "aten::convolution",
-                     "aten::_convolution"}
-        _SDPA_OPS = {"aten::scaled_dot_product_attention",
-                     "aten::_scaled_dot_product_efficient_attention",
-                     "aten::_scaled_dot_product_flash_attention",
-                     "aten::_scaled_dot_product_attention_math"}
-
-        auto = set()
-        comps = container.get_neural_components()
-        for comp in comps:
-            graph = getattr(comp, "graph", None) or {}
-            if graph.get("torch_dtype") != require_dtype:
-                continue
-            ops = graph.get("ops") or {}
-            if not ops:
-                continue
-            conv = 0
-            sdpa = 0
-            for op_data in ops.values():
-                ot = op_data.get("op_type", "")
-                if ot in _CONV_OPS:
-                    conv += 1
-                elif ot in _SDPA_OPS:
-                    sdpa += 1
-            if conv >= min_conv and conv >= ratio * sdpa:
-                auto.add(comp.name)
-        return auto
-
-    def _resolve_dtype(self, container: "NBXContainer", profile: PrismProfile) -> str:
-        """Resolve target dtype. bf16 → fp16 if weights fit in range, else fp32."""
-        # Model-side opt-in (manual `requires_fp32_compute`) + Ch8
-        # auto-detect (family-aware fp16-conv-overflow). Checked FIRST
-        # so the fp16 preference below cannot win for fp16-unsafe
-        # architectures or for VAE-class components on V100.
-        if self._components_force_fp32(container, profile):
-            return "float32"
-
-        # Find model's dominant dtype
-        dtypes = {}
-        for comp in container.get_neural_components():
-            d = comp.get_dominant_dtype()
-            dtypes[d] = dtypes.get(d, 0) + 1
-        requested = max(dtypes.keys(), key=lambda d: dtypes[d]) if dtypes else "float16"
-
-        # Priority: hardware preferred > model native > fallback
-        if profile.preferred_dtype and profile.devices_support_dtype(profile.preferred_dtype):
-            return profile.preferred_dtype
-
-        if profile.devices_support_dtype(requested):
-            return requested
-
-        if requested == "bfloat16":
-            if profile.devices_support_dtype("float16") and self._container_fits_float16(container):
-                return "float16"
-            return "float32"
-        elif requested == "float16":
-            return "float32"
-
-        return "float32"
-
-    def _resolve_component_dtypes(self, components, profile: PrismProfile, container: "Optional[NBXContainer]" = None) -> Dict[str, str]:
-        """Resolve dtype per component. Returns dtype strings."""
-        result = {}
-
-        forced_fp32 = self._components_force_fp32(container, profile) if container is not None else set()
-
+    def _resolve_component_dtypes(self, components, profile: PrismProfile, container: "NBXContainer") -> Dict[str, str]:
+        """The dtype each component computes in: its creator's, as this hardware carries it out
+        (`core/dtype/creator.served_dtype`, the one rule of both branches). A component whose container states no
+        creator dtype is refused by name."""
+        from neurobrix.core.dtype.creator import creator_dtype, served_dtype
+        # a plan with no accelerator computes on the host, in float32 (`compute_dtype_for_placement`)
+        supports = profile.devices_support_dtype if profile.devices else (lambda name: name == "float32")
+        served = {}
         for comp in components:
-            if comp.name in forced_fp32:
-                result[comp.name] = "float32"
-                continue
-            native = comp.get_dominant_dtype()
-            if profile.preferred_dtype and profile.devices_support_dtype(profile.preferred_dtype):
-                resolved = profile.preferred_dtype
-            elif profile.devices_support_dtype(native):
-                resolved = native
-            elif native == "bfloat16":
-                if container is not None and profile.devices_support_dtype("float16") and self._container_fits_float16(container):
-                    resolved = "float16"
-                else:
-                    resolved = "float32"
-            elif native == "float16":
-                resolved = "float32"
-            else:
-                resolved = "float32"
-            result[comp.name] = resolved
-
-        return result
-
-
-    def _try_fp32_fallback(self, container: "NBXContainer", profile: PrismProfile) -> bool:
-        """Whether an fp32 pass is worth trying for a bf16 model.
-
-        It is worth trying only where the hardware CANNOT do bf16 - which is what this
-        fallback was written for. The caller reaches it when the bf16 plan produced no
-        candidates, and on bf16-capable hardware fp32 needs strictly MORE memory than the plan
-        that just failed: it cannot succeed, and its figures then replace the diagnostic ones
-        at exactly 2x the truth.
-
-        Measured 2026-09-22, Flex.1-alpha on an M4 Pro (bf16-capable, 17 277 MB budget). The
-        call site of `compute_dtype_factor` ran twice per component - `comp_dtype_str`
-        'bfloat16' at mult 1.0, then 'float32' at mult 2.0 with `component_dtypes=None` - and
-        the refusal reported the SECOND: "the streaming path needs 33954MB for that one
-        component", where the bf16 figure is ~16 977 MB and fits. Two machines spent hours
-        chasing that 2.000x as an estimator defect.
-
-        `profile` was accepted and ignored until then. A caller that passes none keeps the old
-        behaviour, since refusing to answer would change plans this has never been asked about.
-        """
-        if profile is not None and profile.devices_support_dtype("bfloat16"):
-            return False
-        for comp in container.get_neural_components():
-            if comp.get_dominant_dtype() == "bfloat16":
-                return True
-        return False
+            choice = served_dtype(creator_dtype(comp.profile, comp.name), comp.name, supports=supports,
+                                  weights_beyond_float16=lambda name=comp.name: self._component_beyond_float16(container, name))
+            chosen = self.__dict__.setdefault("_dtype_choices", {})
+            if choice.reason and chosen.get(comp.name) != choice:
+                _log.info(f"[Prism] {comp.name}: created in {choice.creator}, computed in {choice.dtype} ({choice.reason})")
+            chosen[comp.name] = choice
+            served[comp.name] = choice.dtype
+        return served
 
     # =========================================================================
     # PLAN BUILDING
@@ -9754,7 +9434,7 @@ class PrismSolver:
             components[comp_name] = ComponentAllocation(
                 name=comp_name,
                 devices=device_list,
-                dtype=comp_dtypes.get(comp_name, "float32"),
+                dtype=comp_dtypes[comp_name],
                 memory_mb=memory_mb,
                 architecture=arch,
                 vendor=vendor,
@@ -9794,16 +9474,9 @@ class PrismSolver:
             # the door imposed a rung far enough below it.
             loading_mode = "lazy"
 
-        # Determine primary dtype
-        primary_dtype = "float16"
-        for dt in comp_dtypes.values():
-            if dt == "float32":
-                primary_dtype = "float32"
-                break
-
         return ExecutionPlan(
             components=components,
-            target_dtype=primary_dtype,
+            target_dtype=plan_dtype(comp_dtypes),
             total_memory_mb=total_mb,
             strategy=strategy,
             component_memory=comp_mem,
@@ -10029,7 +9702,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     for name, alloc in plan.components.items():
         mem = plan.component_memory.get(name)
         entry = {"name": name, "devices": list(getattr(alloc, "devices", None) or [str(getattr(alloc, "device", ""))]),
-                 "dtype": getattr(alloc, "dtype", None), "sharded": bool(getattr(alloc, "sharded", False))}
+                 **dtype_record(alloc), "sharded": bool(getattr(alloc, "sharded", False))}
         if getattr(alloc, "strategy", None) == "zero3":
             entry["zero3_resident_weight_mb"] = float(alloc.resident_weight_mb)
         if getattr(alloc, "strategy", None) == "expert_store":
@@ -10144,7 +9817,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                       + (f"  (peak at {mem.peak_op_uid})" if mem.peak_op_uid else "")
                       + ("" if mem.activation_profiled else "  [activations estimated, not profiled]"))
         shard = "  sharded" if getattr(alloc, "sharded", False) else ""
-        lines.append(f"  {name:<20} -> {where}{shard}{detail}")
+        lines += [f"  {name:<20} -> {where}{shard}{detail}", *explain_dtype(alloc)]
         if getattr(alloc, "strategy", None) == "zero3":
             lines.append(f"  {'':<20}    zero3: weights on the host, {alloc.resident_weight_mb:.0f} MB of them "
                          f"kept resident on {alloc.device} across passes, the rest streamed per pass")

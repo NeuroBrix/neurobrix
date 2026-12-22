@@ -152,21 +152,22 @@ def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side
     s._flow_topology = lambda _c: topo
     s._read_defaults = lambda _c: defaults
     s._kv_sequences = lambda _c: 1
+    s._component_dtypes = {"model": "float16"}
 
     # Uncapped: _kv_min_tokens & _estimate_kv_cache_bytes demand huge budget
     s._input_config = InputConfig(max_context=None)
     assert s._kv_min_tokens(object()) > 200000
-    est_uncapped = s._estimate_kv_cache_bytes(object(), "float16")
+    est_uncapped = s._estimate_kv_cache_bytes(object())
     assert est_uncapped == 202752 * kv_token_bytes(KV_200K, "float16", 1, itemsize)
 
     # Capped to 4096: floor, estimate, and KVCachePlan all cap to 4096
     s._input_config = InputConfig(max_context=4096)
     assert s._kv_min_tokens(object()) == 4096
-    est_capped = s._estimate_kv_cache_bytes(object(), "float16")
+    est_capped = s._estimate_kv_cache_bytes(object())
     assert est_capped == 4096 * kv_token_bytes(KV_200K, "float16", 1, itemsize)
 
     remaining_40gb = 40 * (1024 ** 3)
-    kv_plan = s._compute_kv_cache_plan(object(), "float16", remaining_40gb)
+    kv_plan = s._compute_kv_cache_plan(object(), remaining_40gb)
     assert kv_plan is not None
     assert kv_plan.max_cache_len == 4096
     assert kv_plan.session_reach == 4096
@@ -321,15 +322,16 @@ def test_prism_solver_admits_uncapped_64k_mha_without_max_tokens_at_dynamic_floo
     s._flow_topology = lambda _c: topo
     s._read_defaults = lambda _c: {}
     s._kv_sequences = lambda _c: 1
+    s._component_dtypes = {"model": "float16"}
     s._input_config = InputConfig(max_context=None)
 
     tb = kv_token_bytes(kv_64k_mha, "float16", 1, itemsize)
     assert s._kv_min_tokens(object()) == 64
-    assert s._estimate_kv_cache_bytes(object(), "float16") == 64 * tb
+    assert s._estimate_kv_cache_bytes(object()) == 64 * tb
 
     # Dynamic sizing against 2 GiB remaining VRAM succeeds (instead of refusing 30.7 GB up front)
     remaining_2gb = 2 * (1024 ** 3)
-    kv_plan = s._compute_kv_cache_plan(object(), "float16", remaining_2gb)
+    kv_plan = s._compute_kv_cache_plan(object(), remaining_2gb)
     assert kv_plan is not None
     assert kv_plan.max_cache_len == remaining_2gb // tb
     assert kv_plan.max_cache_len >= 4000
@@ -337,4 +339,4 @@ def test_prism_solver_admits_uncapped_64k_mha_without_max_tokens_at_dynamic_floo
 
     # Genuine OOM below the 64-position floor is still refused honestly
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: KV cache budget too small"):
-        s._compute_kv_cache_plan(object(), "float16", 32 * tb)
+        s._compute_kv_cache_plan(object(), 32 * tb)

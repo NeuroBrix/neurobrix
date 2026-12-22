@@ -16,7 +16,6 @@ from typing import Any, Callable, Dict, Optional, TYPE_CHECKING
 
 import nbxtensor as nt
 from nbxtensor import DType, Tensor
-from nbxtensor.dtype import parse_dtype
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps
 from neurobrix.core.guidance_cascade import guidance_cascade   # shared CFG rules
@@ -119,7 +118,6 @@ class TritonCFGEngine(CFGSteps):
         current_state,
         timestep,
         guidance_scale: float,
-        encoder_dtype: Any,
     ) -> Dict[str, Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
@@ -129,7 +127,7 @@ class TritonCFGEngine(CFGSteps):
         timestep = _torch_interop.torch_to_nbx(timestep)
 
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale, encoder_dtype
+            comp_name, current_state, timestep, guidance_scale
         )
 
     # =========================================================================
@@ -176,7 +174,6 @@ class TritonCFGEngine(CFGSteps):
         current_state: Tensor,
         timestep: Tensor,
         guidance_scale: float,
-        encoder_dtype: Any,
     ) -> Dict[str, Tensor]:
         """Batched CFG: [uncond, cond] in single batch=2 forward pass."""
         encoder_key = self._get_encoder_hidden_states_key()
@@ -239,16 +236,11 @@ class TritonCFGEngine(CFGSteps):
                 neg_mask = neg_mask.to(pos_mask.dtype)
             batched_mask = nt.cat([neg_mask, pos_mask], dim=0)
 
-        # Cast to encoder dtype
-        if isinstance(encoder_dtype, DType):
-            if batched_state.nbx_dtype != encoder_dtype:
-                batched_state = batched_state.to(encoder_dtype)
-        else:
-            # encoder_dtype may be a torch dtype or string - convert via parse
-            encoder_dtype_str = str(encoder_dtype).replace("torch.", "")
-            target_dt = parse_dtype(encoder_dtype_str)
-            if batched_state.nbx_dtype != target_dt:
-                batched_state = batched_state.to(target_dt)
+        # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
+        # (`FlowContext.compute_dtype`). R30 mirror of pytorch/core/cfg/engine.py.
+        denoiser_dtype = self._ctx.compute_dtype(comp_name)
+        if batched_state.nbx_dtype != denoiser_dtype:
+            batched_state = batched_state.to(denoiser_dtype)
 
         # I2V channel-concat conditioning on the batched (uncond+cond) state: the
         # triton brick repeats the shared per-step-invariant condition to batch=2

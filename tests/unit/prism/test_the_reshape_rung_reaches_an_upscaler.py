@@ -38,7 +38,6 @@ Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_the_reshape_rung_reac
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -65,8 +64,7 @@ class _Container:
 
 def _solver(h=1024, w=1024, vae_scale=None):
     s = PrismSolver.__new__(PrismSolver)
-    s._input_config = InputConfig(batch_size=1, height=h, width=w,
-                                  dtype="float16", vae_scale=vae_scale)
+    s._input_config = InputConfig(batch_size=1, height=h, width=w, vae_scale=vae_scale)
     s._component_tiling = {}
     return s
 

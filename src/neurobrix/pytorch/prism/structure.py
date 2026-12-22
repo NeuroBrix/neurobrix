@@ -463,7 +463,6 @@ class PrismProfile:
     cpu: Optional["CPUConfig"] = None  # CPU config from hardware profile
     # The host's MEASURED facts (`tools/profile_facts.py`: host_matmul_gflops, storage_read_gbps), with their `source`.
     host_measured: Optional[Dict[str, Any]] = None
-    preferred_dtype: Optional[str] = None  # Override dtype for memory efficiency
     # Step 6: the machines and the links between them. Empty = ONE node with every device and `cpu` (__post_init__).
     nodes: List[ClusterNode] = field(default_factory=list)
     node_links: List[NodeLink] = field(default_factory=list)

@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 from typing import Any, Optional
 
-from nbxtensor.dtype import parse_dtype
 import logging
 _log = logging.getLogger(__name__)
 
@@ -54,7 +53,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     from neurobrix.triton.kv_cache import TritonAttentionInterceptor
     interceptor = getattr(executor, "_decoder_kv_interceptor", None)
     if interceptor is None:
-        dtype = parse_dtype(str(getattr(executor, "dtype", None) or "float16"))
+        dtype = ctx.compute_dtype(dec_name)
         from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_masks
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)

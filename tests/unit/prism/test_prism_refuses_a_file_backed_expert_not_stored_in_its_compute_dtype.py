@@ -36,8 +36,7 @@ def _plan_store(tmp_path, *, stored, plan_dtype, mode, device="mps:0", unified=T
     s._mode = mode
     profile, dev = _device(device, unified=unified)
     s._lm_component_name = "model"
-    s._target_dtype_str = plan_dtype
-    s._estimate_kv_cache_bytes = lambda c, d: 0
+    s._estimate_kv_cache_bytes = lambda c: 0
     s._get_component_dtype = lambda c, n: plan_dtype
     s._loads_on_demand = lambda strat: False
     placed = s._place_component(_Container(), "model", _model_mem(), [dev], {}, profile)

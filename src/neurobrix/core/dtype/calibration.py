@@ -727,23 +727,27 @@ class CalibrationRecord:
                    timing=dict(d.get("timing") or {}), prefer=dict(d.get("prefer") or {}))
 
     def save(self, path: Path) -> None:
-        """Written whole or not at all: a temporary file of its own beside `path` (two processes measuring the same
-        model never share one), moved over `path` in one step."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps(self.to_dict(), indent=1))
-            os.replace(tmp, path)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(tmp)
-            raise
+        """Written whole or not at all (`write_whole`)."""
+        write_whole(Path(path), json.dumps(self.to_dict(), indent=1))
 
     @classmethod
     def load(cls, path: Path) -> "CalibrationRecord":
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def write_whole(path: Path, text: str) -> None:
+    """`text` written to `path` whole or not at all: a temporary file of its own beside `path` (two processes measuring
+    the same model never share one), moved over `path` in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
 
 
 def store_dir(model_name: str, branch: Optional[str] = None) -> Path:

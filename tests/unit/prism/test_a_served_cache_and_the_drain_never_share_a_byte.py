@@ -52,7 +52,7 @@ def test_the_cache_the_components_and_the_drain_fit_the_cards_rung(monkeypatch, 
     p = s.solve_smart(c, profile(V100_32GB), InputConfig(batch_size=1), serve_mode=True, mode="triton")
     dev = s._prepare_devices(profile(V100_32GB))[0]
     lm = s._lm_component_name
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     held = 0
     for name, a in p.components.items():
         if str(a.device) != dev.device_string:

@@ -151,7 +151,8 @@ def test_serving_a_decoder_without_a_declared_window_is_refused_by_that_name(tmp
     solver = PrismSolver()
     solver._serve_mode = True
     solver._serve_requested = True
+    solver._component_dtypes = {"model.language_model": "float16"}
     c = _Container(tmp_path, {**VIBEVOICE_TOPO, "state": {"model.language_model": [VIBEVOICE_KV]}},
                    {"guidance_scale": 1.3, "max_tokens": 2048})
     with pytest.raises(RuntimeError, match="whole window, and its KV state declares none"):
-        solver._compute_kv_cache_plan(c, "float16", 16 * 2 ** 30)
+        solver._compute_kv_cache_plan(c, 16 * 2 ** 30)

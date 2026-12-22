@@ -72,7 +72,7 @@ def _make_vae_with_a_large_add(root: Path) -> Path:
         "output_tensor_ids": ["out"],
     })
     (comp / "graph.json").write_text(json.dumps(dag))
-    (comp / "profile.json").write_text(json.dumps({"config": {}}))
+    (comp / "profile.json").write_text(json.dumps({"config": {"creator_dtype": "float16"}}))
     (comp / "runtime.json").write_text("{}")
     (comp / "neurotax_map.json").write_text("{}")
     (comp / "weights_index.json").write_text(json.dumps({"tensors": {}}))

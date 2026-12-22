@@ -101,14 +101,14 @@ class SpeechLeg(FlowLeg):
         )
         return req_speaker, int(speaker_map[req_speaker]), int(seed_v), max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg
 
-    def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device, dtype):
+    def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device):
         """Extract thinker tts special embeddings, unload thinker LM if non-persistent, and project specials."""
         # ── 1. thinker-side sequences ─────────────────────────────────
         thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
         if thinker_embed_w is None:
             raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
         # tts specials: thinker word embeds -> text_projection (vendor).
-        tts_embeds = gather_rows(thinker_embed_w, tts_ids, device=device, dtype=dtype).unsqueeze(0)  # [1, 3, 2048]
+        tts_embeds = gather_rows(thinker_embed_w, tts_ids, device=device, dtype=self.ctx.compute_dtype(c_tproj)).unsqueeze(0)  # [1, 3, 2048]
         # The thinker LM (the placement giant) is finished once its embed
         # rows are extracted - the tap/context activations are plain
         # tensors, independent of the weights. Release it BEFORE loading
@@ -245,17 +245,18 @@ class SpeechLeg(FlowLeg):
         if not sp:
             raise RuntimeError("ZERO FALLBACK: speech leg invoked without topology.flow.speech.")
         t0 = time.perf_counter()
-        device, dtype = state["hidden_tap"].device, state["hidden_tap"].dtype
+        device = state["hidden_tap"].device
         self._device = device
         comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
         req_speaker, speaker_id, seed, max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg = (
             self._resolve_speech_cfg(sp, comps, voc)
         )
         chunk, left_ctx, ratios, sr = voc_cfg
+        dtype = self.ctx.compute_dtype(slots["backbone"])   # the talker's context is the talker's
         stream = SeededDrawStream(seed)
         log.debug(f"   [speech] leg start: speaker={req_speaker}({speaker_id}) seed={seed} max_frames={max_frames}")
         # ── 2. projections + special embeds ──────────────────────────
-        tts_bos_e, tts_eos_e, tts_pad_e = self._prepare_tts_special_embeds(slots["text_projection"], tts_ids, state, device, dtype)
+        tts_bos_e, tts_eos_e, tts_pad_e = self._prepare_tts_special_embeds(slots["text_projection"], tts_ids, state, device)
         # ── 3. chatml segmentation (vendor lines 3975-4035) ──────────
         talker_context, talker_ids, trailing_text_hidden = self._build_talker_context(sp, slots, chatml_ids, state, speaker_id, tts_ids, tts_bos_e, tts_eos_e, tts_pad_e, device, dtype)
         # ── 4. talker outer AR + predictor MTP inner AR ──────────────

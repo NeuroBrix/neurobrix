@@ -3,7 +3,6 @@
 
 id: c4140-4xv100-16GB-nvlink
 vendor: dell
-preferred_dtype: float16
 summary:
   total_gpus: 4
   total_vram_gb: 64

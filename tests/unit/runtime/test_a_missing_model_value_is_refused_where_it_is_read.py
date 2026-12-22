@@ -144,7 +144,7 @@ def test_a_next_token_diffusion_refuses_the_request_value_its_container_leaves_o
     ids = {"speech_start_id": 1, "speech_end_id": 2, "speech_diffusion_id": 3}
     engine.ctx = NS(pkg=NS(defaults=dict(ids, **defaults), cache_path=tmp_path, topology={},
                            manifest={"model_name": "m"}),
-                    primary_device="cuda:0", compute_dtype=lambda: None, executors={}, modules={"tokenizer": object()},
+                    primary_device="cuda:0", compute_dtype=lambda component: None, executors={}, modules={"tokenizer": object()},
                     variable_resolver=NS(resolved={"global.prompt": "a line"}))
     with pytest.raises(RuntimeError, match=f"'{missing}' missing"):
         engine.execute()

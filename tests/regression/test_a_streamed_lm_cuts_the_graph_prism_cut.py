@@ -93,7 +93,7 @@ def _plan(model, mode, rung):
     try:
         pin_host(mp, 24576, 18186, "the Mac, idle")
         impose_rung(mp, rung)
-        root = container_root(model)
+        root = container_root(model, weights_read=True)
         # The container's own default request: an LM stage beside an image generator (Janus)
         # cannot be planned without the image size its other components declare.
         dj_path = root / "runtime" / "defaults.json"

@@ -177,8 +177,7 @@ def test_kv_cache_wrapper_prefill_and_arange_skip_match_and_cast_mismatch(monkey
     assert calls == [(pos_i64, DType.int32)]
 
 
-@pytest.mark.parametrize("encoder_dtype", [DType.float16, "float16"])
-def test_cfg_engine_batched_state_skips_match_and_casts_mismatch(monkeypatch, encoder_dtype):
+def test_cfg_engine_batched_state_skips_match_and_casts_mismatch(monkeypatch):
     from neurobrix.triton.cfg import engine as cfg_mod
 
     state_f16 = Tensor.from_numpy(np.ones((1, 4), dtype=np.float16), device="cpu")
@@ -220,12 +219,13 @@ def test_cfg_engine_batched_state_skips_match_and_casts_mismatch(monkeypatch, en
         variable_resolver=_Resolver(),
         loop_id="step",
         pkg=SimpleNamespace(topology={"flow": {"loop": {"state_variable": "latents"}}}),
+        compute_dtype={"transformer": DType.float16}.__getitem__,
     )
 
     with pytest.raises(_StopAfterCast):
-        eng._execute_batched_cfg("transformer", state_f16, timestep, 7.5, encoder_dtype)
+        eng._execute_batched_cfg("transformer", state_f16, timestep, 7.5)
     assert calls == []
 
     with pytest.raises(_StopAfterCast):
-        eng._execute_batched_cfg("transformer", state_f32, timestep, 7.5, encoder_dtype)
+        eng._execute_batched_cfg("transformer", state_f32, timestep, 7.5)
     assert calls == [(state_f32, DType.float16)]

@@ -21,7 +21,6 @@ from __future__ import annotations
 import ast
 import inspect
 
-import pytest
 
 from neurobrix.pytorch.prism.solver import PrismSolver
 
@@ -147,14 +146,13 @@ def test_weights_that_fit_reach_the_detector_whatever_their_share():
     s = _solver()
     seen = {}
 
-    def _detector(container, components, allocations, profile, input_config, dtype):
+    def _detector(container, components, allocations, profile, input_config):
         seen["called"] = True
         return {}
 
     s._detect_op_level_tiling_pairs = _detector
     s._neural_components = [object()]
     s._input_config = None
-    s._target_dtype_str = "float16"
     s._try_op_level_tiling([("m", _Mem(8000, 9000))], {}, [_Dev(16384)], {}, None, None)
     assert seen.get("called"), "a component whose weights fit was refused before the detector"
 
@@ -170,7 +168,6 @@ def test_it_declines_when_the_detector_can_tile_nothing():
     s = _solver()
     s._neural_components = []          # nothing for the detector to work on
     s._input_config = None
-    s._target_dtype_str = "float16"
     out = s._try_op_level_tiling([("m", _Mem(32, 16000))], {}, [_Dev(16384)], {}, None, None)
     assert out is None
 
@@ -185,14 +182,13 @@ def test_the_apple_shape_reaches_the_detector_rather_than_being_screened_out():
     s = _solver()
     seen = {}
 
-    def _detector(container, components, allocations, profile, input_config, dtype):
+    def _detector(container, components, allocations, profile, input_config):
         seen["allocations"] = allocations
         return {}
 
     s._detect_op_level_tiling_pairs = _detector
     s._neural_components = [object()]
     s._input_config = None
-    s._target_dtype_str = "float16"
     s._try_op_level_tiling([("m", _Mem(32, 16400))], {}, [_Dev(16384)], {}, None, None)
 
     assert "allocations" in seen, "the rung screened the Apple shape out before asking"

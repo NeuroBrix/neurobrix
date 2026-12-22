@@ -2,16 +2,11 @@
 """
 Dtype Configuration - Single Source of Truth
 
-Consolidates dtype constants previously duplicated across:
-- pytorch/prism/common/dtype_resolver.py
-- pytorch/prism/common/allocation.py
-- core/runtime/weight_loader.py
-
-ZERO HARDCODE: All dtype-related constants defined here.
+The dtype rules both branches read, on dtype names; what a component computes in is `creator.py`'s.
 """
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Optional
 
 # The torch views of the dtype names (`DTYPE_MAP`, `get_torch_dtype`, `parse_dtype`) are the PyTorch branch's
 # (`pytorch/core/dtype/config.py`); this module holds the names-only rules both branches read.
@@ -72,46 +67,9 @@ def strip_aten_prefix(op_type: str) -> str:
     return op_name.split(".")[0]
 
 
-# ============================================================================
-# Hardware Support Mapping
-# ============================================================================
-
-# Which architectures support which dtypes
-HARDWARE_DTYPE_SUPPORT: Dict[str, list] = {
-    # NVIDIA
-    "volta": ["float32", "float16"],  # V100
-    "turing": ["float32", "float16"],  # RTX 20xx
-    "ampere": ["float32", "float16", "bfloat16"],  # A100, RTX 30xx
-    "hopper": ["float32", "float16", "bfloat16", "fp8"],  # H100
-
-    # AMD
-    "cdna": ["float32", "float16"],  # MI100
-    "cdna2": ["float32", "float16", "bfloat16"],  # MI200
-    "cdna3": ["float32", "float16", "bfloat16", "fp8"],  # MI300
-
-    # CPU fallback
-    "cpu": ["float32", "float64"],
-}
-
-
-def architecture_supports_dtype(arch: str, dtype_str: str) -> bool:
-    """
-    Check if a hardware architecture supports a dtype.
-
-    Args:
-        arch: Architecture string (e.g., "volta", "ampere")
-        dtype_str: Dtype string (e.g., "bfloat16")
-
-    Returns:
-        True if supported, False otherwise
-    """
-    supported = HARDWARE_DTYPE_SUPPORT.get(arch.lower(), ["float32"])
-    return dtype_str in supported
-
-
 def device_supports_fp64(device: str, vendor: str, architecture: str) -> bool:
     """Whether the compiled branch computes and stores float64 / complex128 on `device` - the host's
-    from this module's own table (`HARDWARE_DTYPE_SUPPORT["cpu"]`), an accelerator's from its vendor
+    own (every CPU the engine runs on computes float64), an accelerator's from its vendor
     profile: the device's (`precision.supports_fp64`) AND ATen's kernels' there
     (`precision.kernels_carry_fp64.compiled`, a capability) AND the compiled branch's storage policy
     (`precision.stores_fp64.compiled`), all required, a missing key refused. False on Apple GPUs:
@@ -119,7 +77,7 @@ def device_supports_fp64(device: str, vendor: str, architecture: str) -> bool:
     (diffusers' RoPE, 2026-10-08). The Triton branch reads its own keys the same way
     (`triton.dtype.triton_stores_fp64`)."""
     if str(device).split(":")[0] == "cpu":
-        return architecture_supports_dtype("cpu", "float64")
+        return True
     from neurobrix.core.config import loader
     precision = loader.get_vendor_config(vendor, architecture).get("precision") or {}
     carry = (precision.get("kernels_carry_fp64") or {}).get("compiled")

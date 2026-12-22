@@ -73,6 +73,19 @@ def test_pinned_vs_pageable_and_asymmetric_d2h_h2d():
     assert pays_asym is False
 
 
+def test_the_break_even_is_the_generating_model_s_dtype_not_the_plan_s_widest():
+    """A plan is named by its widest component (a float32 VAE): the recompute is still the decoder's, in float16."""
+    measured = {"matmul_tflops": {"compiled": {"float16": 40.0, "float32": 40.0}},
+                "h2d_gbps": {"compiled": 16.0}, "d2h_gbps": {"compiled": 16.0}}
+    profile = SimpleNamespace(devices=[SimpleNamespace(has_unified_memory=False, measured=measured)])
+    plan = _make_plan(kv_bpp=65536, weight_bytes=400 * 10**6)
+    plan.target_dtype = "float32"          # read as the decoder's: half the elements, a recompute that would win
+    assert host_tier_pays_off(plan, profile, pinned=True, engine="compiled", itemsize=pt_itemsize)[0] is True
+    plan.kv_cache_plan.dtype = None
+    with pytest.raises(RuntimeError, match="kv_cache_plan.dtype"):
+        host_tier_pays_off(plan, profile, pinned=True, engine="compiled", itemsize=pt_itemsize)
+
+
 def test_bfloat16_rate_note_and_unknown_dtype_refused():
     measured = {
         "matmul_tflops": {"compiled": {"float16": 40.0}},

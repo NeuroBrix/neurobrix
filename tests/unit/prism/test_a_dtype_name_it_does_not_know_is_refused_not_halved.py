@@ -1,23 +1,8 @@
-"""A dtype name the byte map does not carry used to return a factor of 2.0 for ANY pair.
+"""A dtype name the byte table does not carry is refused, never given a width.
 
-`compute_dtype_factor` defaulted a miss to source=2 / target=4, and
-`get_dtype_bytes_per_element` defaulted to 4. So a short name - `bf16`, `fp16` - produced:
-
-    compute_dtype_factor("bf16", "bf16")      -> 2.0     (identity!)
-    itemsize("fp16")       -> 4       (it is 2)
-
-A plan that touches one then reports exactly TWICE the memory it needs. That number reads
-like a real figure and cannot be told from one, which is the whole problem: the Mac and
-this rack spent hours on Flex.1-alpha's "2.000x" before the call site was instrumented
-(metal-first-light 697e80b1) and `b945e040` found the fp32 fallback behind it. The Mac
-flagged this default as latent in that same commit message and handed it over.
-
-The refusal is safe to every measurement that exists: a census of all 59 containers in
-this cache found every dtype string already a full name - float32 (29), bfloat16 (27),
-float16 (3), and nothing else. So no plan that works today reaches it.
-
-ZERO FALLBACK, in the red-line table's own words: `config.get(k, 77)`.
-"""
+A miss used to weigh 4 bytes, so a short name (`bf16`, `fp16`) doubled the memory of whatever it named, and a complex
+tensor weighed half of what it holds. The one table (`nbxtensor.dtype.itemsize`) refuses the name, and every dtype the
+containers state, component by component and tensor by tensor, is in it."""
 from __future__ import annotations
 
 import pytest
@@ -26,8 +11,6 @@ from nbxtensor.dtype.itemsize import itemsize_table
 from neurobrix.core.paths import cache_dir
 
 BYTES_MAP = itemsize_table()   # the one table (dtypes.yml), read through the PyTorch reader
-from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
-# a dtype's width is read by the one reader of the table (`get_dtype_bytes_per_element` deleted for it, M3)
 from nbxtensor.dtype.itemsize import itemsize
 
 
@@ -35,20 +18,8 @@ from nbxtensor.dtype.itemsize import itemsize
 
 @pytest.mark.parametrize("name", ["bf16", "fp16", "fp32", "half", "", "float4"])
 def test_a_name_the_map_does_not_carry_is_REFUSED(name):
-    with pytest.raises(ValueError) as e:
-        compute_dtype_factor(name, name)
-    assert name.__repr__() in str(e.value) or "unknown" in str(e.value)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown"):
         itemsize(name)
-
-
-def test_the_refusal_says_what_would_satisfy_it():
-    """A refusal that does not name the fix is a wall, not a door."""
-    with pytest.raises(ValueError) as e:
-        compute_dtype_factor("bf16", "bf16")
-    msg = str(e.value)
-    assert "bfloat16" in msg, "the refusal does not list the known names"
-    assert "2x" in msg or "2.0" in msg, "it does not say what the silent default cost"
 
 
 # ─────────────────────────── what must keep working ───────────────────────────
@@ -56,25 +27,12 @@ def test_the_refusal_says_what_would_satisfy_it():
 @pytest.mark.parametrize("name", sorted(BYTES_MAP))
 def test_every_name_the_map_carries_still_resolves(name):
     assert itemsize(name) == BYTES_MAP[name]
-    assert compute_dtype_factor(name, name) == 1.0, "identity must be 1.0, it was 2.0"
 
 
 def test_a_torch_spelling_resolves_to_its_name():
     """The one table reads a dtype as the code passes it: "torch.float16" IS float16 (the
     old private map refused it; the readers strip the torch spelling, never guess a width)."""
     assert itemsize("torch.float16") == 2
-    assert compute_dtype_factor("torch.float16", "float32") == 2.0
-
-
-@pytest.mark.parametrize("src,dst,want", [
-    ("float16", "float32", 2.0),
-    ("float32", "float16", 0.5),
-    ("bfloat16", "float32", 2.0),
-    ("int8", "float32", 4.0),
-    ("float32", "float32", 1.0),
-])
-def test_the_real_conversions_are_unchanged(src, dst, want):
-    assert compute_dtype_factor(src, dst) == want
 
 
 def test_every_dtype_in_this_cache_resolves():
@@ -102,39 +60,18 @@ def test_every_dtype_in_this_cache_resolves():
     assert not unknown, f"these would now refuse instead of halving: {unknown}"
 
 
-# ─────────── ABSENCE is not an unrecognised name ───────────
-# The first cut of this refusal conflated the two and turned all five cells of
-# test_profile_says_which_request_it_is_about.py red: `InputConfig()` names no dtype, and
-# `profiler.py:686` passes that None straight in. A request that names no dtype has always
-# been planned at the WIDEST width, which over-estimates - the safe direction, and the
-# opposite of what let mochi's VAE accept a plan 40x too small.
-
-def test_an_absent_dtype_is_stated_by_its_caller_not_given_a_width():
-    """The width reader refuses an absent dtype like any name it does not carry; the one caller that may meet one (a
-    request naming no dtype, `InputConfig()`) states its float32 itself (`profiler.estimate_peak_memory`)."""
+def test_an_absent_dtype_is_refused_like_a_name_the_table_does_not_carry():
     with pytest.raises((ValueError, TypeError, KeyError)):
         itemsize(None)
 
 
-def test_the_historical_widths_for_an_absent_operand_are_unchanged():
-    """Pinned so the narrowing cannot drift: source absent = 2, target absent = 4.
-    Changing either would move every plan that reaches them."""
-    assert compute_dtype_factor(None, None) == 2.0
-    assert compute_dtype_factor(None, "float32") == 2.0
-    assert compute_dtype_factor("float32", None) == 1.0
-
-
-def test_a_request_that_names_no_dtype_still_plans():
-    """The call that went red, as its own cell: a profile asked with no request (`InputConfig()`, no dtype) plans at
-    float32's 4 bytes."""
-    from neurobrix.pytorch.prism import InputConfig
-    from neurobrix.pytorch.prism.profiler import ActivationProfiler
+def test_a_component_is_never_profiled_without_the_width_it_computes_in():
+    from neurobrix.pytorch.prism.profiler import ActivationProfiler as P
+    from neurobrix.triton.prism.profiler import ActivationProfiler as T
     from tests.unit.prism.test_profile_says_which_request_it_is_about import _graph
-    assert InputConfig().dtype is None
-    g = _graph(3, 1)
-    at_none = ActivationProfiler(g).estimate_peak_memory()
-    at_fp32 = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=4)
-    assert at_none.peak_bytes == at_fp32.peak_bytes > 0
+    for profiler in (P, T):
+        with pytest.raises(TypeError, match="dtype_bytes"):
+            profiler(_graph(3, 1)).estimate_peak_memory()
 
 
 # ─────────── the granularity that let complex64 through ───────────

@@ -54,6 +54,7 @@ def _twin(branch, module):
     ({"args": [_t("x")], "kwargs": {"dim": 6}}, 6),
     ({"args": [_t("x"), _s(None)], "kwargs": {"dim": _s(7)}}, 7),
     ({"args": [_t("x"), _s(2)], "dim": 9}, 2),
+    ({"args": [_t("x")], "kwargs": {"dim": _s(5)}, "dim": 9}, 5),
     ({"args": [_t("x")]}, "schema"),
 ])
 def test_an_argument_is_read_at_its_place(attrs, read):
@@ -211,7 +212,7 @@ def _masked_attention(*after_mask, kwargs=None):
 
 
 WRITINGS = {"omitted": ((), {}), "written": ((_s(0.0), _s(False)), {"scale": _s(None), "enable_gqa": _s(False)}),
-            "by name": ((), {"dropout_p": _s(0.0), "is_causal": _s(False)})}
+            "written to the dropout": ((_s(0.0),), {}), "by name": ((), {"dropout_p": _s(0.0), "is_causal": _s(False)})}
 
 
 @pytest.mark.parametrize("writing", WRITINGS)
@@ -379,11 +380,12 @@ def _one_op_axis(branch, op, x_dims, y_dims, more=None):
     ("aten::flip", lambda d: [_l(d)], 1, 2),
     ("aten::unbind", lambda d: [_s(d)], 1, 0),
     ("aten::slice", lambda d: [_s(d), _s(0), _s(4), _s(1)], 1, 2),
+    ("aten::chunk", lambda d: [_s(4), _s(d)], 1, 2),        # its count, read as a dimension, would name the axis
 ])
 def test_an_axis_is_followed_through_the_dimension_the_graph_writes(branch, kind, args, along, across):
     CR = _twin(branch, "chunked_region")
     x = [4, _sym("s1"), 16]
-    y = {0: [_sym("s1"), 16], 1: x, 2: x}[across] if kind == "aten::unbind" else [4, _sym("s1"), 4 if kind == "aten::slice" else 16]
+    y = {0: [_sym("s1"), 16], 1: x, 2: x}[across] if kind == "aten::unbind" else [4, _sym("s1"), 4 if kind in ("aten::slice", "aten::chunk") else 16]
     assert _one_op_axis(branch, _op(kind, ["x"], ["y"], [_t("x"), *args(across)]), x, y) == CR.SLICE
     assert _one_op_axis(branch, _op(kind, ["x"], ["y"], [_t("x"), *args(along)]), x, y) != CR.SLICE
 

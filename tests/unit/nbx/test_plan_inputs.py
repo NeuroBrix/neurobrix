@@ -28,6 +28,7 @@ from neurobrix.nbx.plan_inputs import (
     fetch_hub_plan_inputs,
     materialize_plan_inputs,
 )
+from tests.unit.nbx._payload_plans import assert_the_same_plan
 
 
 def _write_synthetic_llm_nbx(
@@ -75,9 +76,6 @@ def _write_synthetic_llm_nbx(
                 "window": 512,
             }],
         },
-        "extracted_values": {
-            "model": {"requires_fp32_compute": False},
-        },
     }
     defaults = {
         "batch_size": 1,
@@ -108,13 +106,13 @@ def _write_synthetic_llm_nbx(
             "layers.0.attn.q.weight": {
                 "shard": "shard_000.safetensors",
                 "dtype": "bfloat16",
-                "shape": [64, 64],
+                "shape": [shard0_bytes // 2],         # as many bfloat16 values as its bytes hold
                 "size_bytes": shard0_bytes,
             },
             "embed_tokens.weight": {
                 "shard": "shard_001.safetensors",
                 "dtype": "bfloat16",
-                "shape": [128, 64],
+                "shape": [shard1_bytes // 2],
                 "size_bytes": shard1_bytes,
             },
         },
@@ -168,7 +166,7 @@ def _write_synthetic_llm_nbx(
             "logits": {"shape": [1, 8, 128], "symbolic_shape": ["s0", "s1", 128], "dtype": "bfloat16"},
         },
     }
-    profile_json = {"version": "2.0", "component": {"name": "model", "backbone_type": "transformers"}, "config": {}, "hints": {"dtype": "bfloat16"}}
+    profile_json = {"version": "2.0", "component": {"name": "model", "backbone_type": "transformers"}, "config": {"creator_dtype": "bfloat16"}}
     with zipfile.ZipFile(nbx_path, "w") as zf:
         zf.writestr("manifest.json", json.dumps(manifest))
         zf.writestr("topology.json", json.dumps(topology))
@@ -200,9 +198,21 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
     assert pi["family"] == "llm"
     assert pi["total_weight_bytes"] >= 512_016_384
     assert pi["dtype_breakdown"] == {"bfloat16": 512_016_384}
+    assert {name: c["dtype"] for name, c in pi["components"].items()} == {"model": "bfloat16", "lm_head": "bfloat16"}
     assert pi["download_size_bytes"] == nbx_path.stat().st_size
     const_tensor = pi["components"]["model"]["graph"]["tensors"]["const_0"]
     assert const_tensor["constant_data"] == "1"
+
+
+def test_weight_files_without_their_index_are_refused_by_the_component_s_name(tmp_path):
+    whole, bare = tmp_path / "whole.nbx", tmp_path / "bare.nbx"
+    _write_synthetic_llm_nbx(whole, weight_bytes=200_000)
+    with zipfile.ZipFile(whole) as src, zipfile.ZipFile(bare, "w") as dst:
+        for name in src.namelist():
+            if name != "components/lm_head/weights_index.json":
+                dst.writestr(name, src.read(name))
+    with pytest.raises(ValueError, match="components/lm_head holds weight files and no weights_index.json"):
+        extract_plan_inputs(bare)
 
 
 def test_b7_preserves_config_subfiles_no_stub_graph_no_invented_defaults(tmp_path):
@@ -474,7 +484,7 @@ def test_plan_inputs_matches_full_container_in_both_twins(tmp_path, monkeypatch)
         p_mat = PrismSolver().solve_smart(mat_container, hw, ic_mat, mode=mode, replan=False)
         a_mat = stamp_plan(p_mat, hw)
 
-        assert plan_record(p_full) == plan_record(p_mat)
+        assert_the_same_plan(plan_record(p_full), plan_record(p_mat))
         assert a_full == a_mat
 
 
@@ -551,6 +561,9 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
             spath = full_dir / "components" / comp_name / "weights" / sname
             spath.write_bytes(struct.pack("<Q", len(hdr)) + hdr)
             os.truncate(spath, per_shard[sname])
+    # 20 GB of sparse zeros: their float16 range is known, and reading them back is not this test's subject
+    for reader in ("neurobrix.nbx.safetensors_scan", "nbxtensor.io"):
+        monkeypatch.setattr(f"{reader}.fp16_range_scan", lambda shards: SimpleNamespace(fits=True))
     full_container = NBXContainer.load(str(full_dir))
     pi = extract_plan_inputs(nbx_path)
     mat_container, mat_dir = materialize_plan_inputs(pi, tmp_path / "mat")
@@ -579,9 +592,11 @@ def test_b7_multi_shard_zero3_and_image_parity_in_both_twins(tmp_path, monkeypat
                 return ("refused", str(exc), exc.strategy)
 
         o_full = outcome(full_container, full_dir)
-        assert o_full == outcome(mat_container, mat_dir)
+        o_mat = outcome(mat_container, mat_dir)
         if mode == "compiled":
-            assert isinstance(o_full, dict), o_full
+            assert_the_same_plan(o_full, o_mat)
+        else:
+            assert o_full == o_mat
 
 
 def test_m1_run_missing_local_shards_keeps_main_behavior_while_predownload_plan_uses_index(tmp_path):

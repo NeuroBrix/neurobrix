@@ -1,0 +1,354 @@
+{
+ "read_from": "the model registry, 2026-12-22: the dtype each creator runs each component in",
+ "components": {
+  "TinyLlama-1.1B-Chat-v1.0": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "deepseek-moe-16b-chat": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "DeepSeek-Coder-V2-Lite-Instruct": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Qwen3-30B-A3B-Thinking-2507": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "granite-3.1-1b-a400m-instruct": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Qwen2.5-Coder-14B-Instruct": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Qwen2.5-Coder-7B-Instruct": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Qwen3-Coder-30B-A3B-Instruct": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "GLM-4.7-Flash": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "DeepSeek-Prover-V2-7B": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Phi-4-reasoning": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "GLM-4.1V-9B-Thinking": {
+   "model.visual": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "gemma-4-E4B-it": {
+   "model.vision_tower": "bfloat16",
+   "model.embed_vision": "bfloat16",
+   "model.audio_tower": "bfloat16",
+   "model.embed_audio": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "gemma-4-26B-A4B-it": {
+   "model.vision_tower": "bfloat16",
+   "model.embed_vision": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Devstral-Small-2-24B-Instruct-2512": {
+   "model.vision_tower": "bfloat16",
+   "model.multi_modal_projector": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Qwen3.8-27B": {
+   "model.visual": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "gemma-4-12B-it": {
+   "model.embed_vision": "bfloat16",
+   "model.embed_audio": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "gemma-4-31B-it": {
+   "model.vision_tower": "bfloat16",
+   "model.embed_vision": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "medgemma-2-E4B-it": {
+   "model.vision_tower": "bfloat16",
+   "model.embed_vision": "bfloat16",
+   "model.audio_tower": "bfloat16",
+   "model.embed_audio": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "medgemma-2-26B-A4B-it": {
+   "model.vision_tower": "bfloat16",
+   "model.embed_vision": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "Janus-Pro-7B": {
+   "language_model": "bfloat16",
+   "gen_head": "bfloat16",
+   "gen_embed": "bfloat16",
+   "gen_aligner": "bfloat16",
+   "gen_vision_model": "bfloat16",
+   "vision_model": "bfloat16",
+   "aligner": "bfloat16"
+  },
+  "Qwen3-Omni-30B-A3B-Instruct": {
+   "thinker.visual": "bfloat16",
+   "thinker.audio_tower": "bfloat16",
+   "thinker.model": "bfloat16",
+   "thinker.lm_head": "bfloat16",
+   "talker.model": "bfloat16",
+   "talker.codec_head": "bfloat16",
+   "talker.code_predictor": "bfloat16",
+   "talker.model.codec_embedding": "bfloat16",
+   "talker.code_predictor.model.codec_embedding": "bfloat16",
+   "talker.text_projection": "bfloat16",
+   "talker.hidden_projection": "bfloat16",
+   "code2wav": "bfloat16"
+  },
+  "Qwen3-VL-30B-A3B-Thinking": {
+   "model.visual": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16"
+  },
+  "MiniCPM-o-4_5": {
+   "vpm": "bfloat16",
+   "resampler": "bfloat16",
+   "apm": "bfloat16",
+   "audio_projection_layer": "bfloat16",
+   "llm.model": "bfloat16",
+   "llm.lm_head": "bfloat16",
+   "tts.model": "bfloat16",
+   "tts.emb_text": "bfloat16",
+   "tts.emb_code.0": "bfloat16",
+   "tts.head_code.0": "bfloat16",
+   "tts.projector_semantic": "bfloat16",
+   "flow_encoder": "float32",
+   "flow_dit": "float32",
+   "hift": "float32"
+  },
+  "Ming-Lite-Omni-1.5": {
+   "vision": "bfloat16",
+   "audio": "bfloat16",
+   "linear_proj": "bfloat16",
+   "linear_proj_audio": "bfloat16",
+   "model.model": "bfloat16",
+   "model.lm_head": "bfloat16",
+   "condition_connector": "bfloat16",
+   "image_denoiser": "bfloat16",
+   "image_vae": "bfloat16"
+  },
+  "orpheus-3b-0.1-ft": {
+   "model": "bfloat16",
+   "lm_head": "bfloat16",
+   "codec.decoder": "float32"
+  },
+  "VibeVoice-1.5B": {
+   "model.semantic_tokenizer": "bfloat16",
+   "model.semantic_connector": "bfloat16",
+   "model.acoustic_connector": "bfloat16",
+   "model.language_model": "bfloat16",
+   "lm_head": "bfloat16",
+   "model.prediction_head": "bfloat16",
+   "model.acoustic_tokenizer": "bfloat16"
+  },
+  "s1-mini": {
+   "model": "bfloat16",
+   "codec": "float32"
+  },
+  "Kokoro-82M": {
+   "bert": "float32",
+   "bert_encoder": "float32",
+   "text_encoder": "float32",
+   "predictor": "float32",
+   "decoder": "float32"
+  },
+  "chatterbox": {
+   "ve": "float32",
+   "t3_cfg": "float32",
+   "s3gen_speaker_encoder": "float32",
+   "s3gen_tokenizer": "float32",
+   "s3gen_flow_encoder": "float32",
+   "s3gen_flow_decoder": "float32",
+   "s3gen_vocoder": "float32"
+  },
+  "whisper-large": {
+   "model.encoder": "float16",
+   "model.decoder": "float16",
+   "proj_out": "float16"
+  },
+  "whisper-large-v3-turbo": {
+   "model.encoder": "float16",
+   "model.decoder": "float16",
+   "proj_out": "float16"
+  },
+  "parakeet-tdt-1.1b": {
+   "encoder": "float32",
+   "decoder": "float32",
+   "joint": "float32"
+  },
+  "Voxtral-Mini-3B-2507": {
+   "audio_tower": "bfloat16",
+   "multi_modal_projector": "bfloat16",
+   "language_model": "bfloat16"
+  },
+  "granite-speech-3.3-8b": {
+   "encoder": "bfloat16",
+   "projector": "bfloat16",
+   "language_model": "bfloat16"
+  },
+  "canary-qwen-2.5b": {
+   "perception": "bfloat16",
+   "llm": "bfloat16",
+   "embed_tokens": "bfloat16"
+  },
+  "PixArt-XL-2-1024-MS": {
+   "transformer": "float16",
+   "vae": "float16",
+   "text_encoder": "float16"
+  },
+  "PixArt-Sigma-XL-2-1024-MS": {
+   "transformer": "float16",
+   "vae": "float16",
+   "text_encoder": "float16"
+  },
+  "Sana_1600M_1024px_MultiLing": {
+   "transformer": "float16",
+   "vae": "bfloat16",
+   "text_encoder": "bfloat16"
+  },
+  "Sana_1600M_4Kpx_BF16": {
+   "transformer": "bfloat16",
+   "vae": "bfloat16",
+   "text_encoder": "bfloat16"
+  },
+  "Flex.1-alpha": {
+   "transformer": "bfloat16",
+   "vae": "bfloat16",
+   "text_encoder": "bfloat16",
+   "text_encoder_2": "bfloat16"
+  },
+  "Z-Image-Turbo": {
+   "transformer": "bfloat16",
+   "vae": "bfloat16",
+   "text_encoder": "bfloat16"
+  },
+  "swin2SR-classical-sr-x2-64": {
+   "model": "float32"
+  },
+  "swin2SR-classical-sr-x4-64": {
+   "model": "float32"
+  },
+  "swin2SR-realworld-sr-x4-64-bsrgan-psnr": {
+   "model": "float32"
+  },
+  "Real-ESRGAN-RealESRGAN_x2": {
+   "model": "float16"
+  },
+  "Real-ESRGAN-RealESRGAN_x4plus": {
+   "model": "float16"
+  },
+  "Real-ESRGAN-RealESRGAN_x8": {
+   "model": "float16"
+  },
+  "SwinIR-001_classicalSR_DF2K_s64w8_SwinIR-M_x2": {
+   "model": "float32"
+  },
+  "SwinIR-001_classicalSR_DIV2K_s48w8_SwinIR-M_x4": {
+   "model": "float32"
+  },
+  "HAT-HAT-S_SRx4": {
+   "model": "float32"
+  },
+  "HAT-HAT-L_SRx4_ImageNet-pretrain": {
+   "model": "float32"
+  },
+  "swinir-realworld-x4": {
+   "model": "float32"
+  },
+  "drct-x4": {
+   "model": "float32"
+  },
+  "CogVideoX-2b": {
+   "transformer": "float16",
+   "vae": "float16",
+   "text_encoder": "float16"
+  },
+  "CogVideoX-5b-I2V": {
+   "transformer": "bfloat16",
+   "vae": "bfloat16",
+   "vae_encoder": "bfloat16",
+   "text_encoder": "bfloat16"
+  },
+  "Wan2.1-T2V-1.3B": {
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "text_encoder": "bfloat16"
+  },
+  "Wan2.1-I2V-14B-480P": {
+   "image_encoder": "float16",
+   "text_encoder": "bfloat16",
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "vae_encoder": "float32"
+  },
+  "Wan2.1-VACE-1.3B": {
+   "text_encoder": "bfloat16",
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "vae_encoder": "float32"
+  },
+  "Wan2.2-I2V-A14B": {
+   "text_encoder": "bfloat16",
+   "transformer": "bfloat16",
+   "transformer_2": "bfloat16",
+   "vae": "float32",
+   "vae_encoder": "float32"
+  },
+  "Allegro": {
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "text_encoder": "bfloat16"
+  },
+  "Allegro-TI2V": {
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "vae_encoder": "float32",
+   "text_encoder": "bfloat16"
+  },
+  "Open-Sora-v2": {
+   "transformer": "bfloat16",
+   "vae": "bfloat16",
+   "text_encoder": "bfloat16",
+   "text_encoder_2": "bfloat16"
+  },
+  "SANA-Video_2B_720p": {
+   "text_encoder": "bfloat16",
+   "transformer": "bfloat16",
+   "vae": "bfloat16"
+  },
+  "mochi-1-preview": {
+   "transformer": "bfloat16",
+   "vae": "float32",
+   "text_encoder": "float32"
+  }
+ }
+}

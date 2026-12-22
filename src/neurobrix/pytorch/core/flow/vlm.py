@@ -202,7 +202,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 "ZERO FALLBACK: topology.flow.vlm must declare vision_component, "
                 "lm_component, image_token_id and spatial_merge_size.")
 
-        dtype = self._get_compute_dtype()
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
         device = self.ctx.primary_device
 
         # ── Step 1: request modality (image XOR audio, plus text) ──
@@ -290,7 +290,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _log.debug(f"   [{vision_name}] Running vision forward...")
             start = time.perf_counter()
             self._ensure_weights_loaded(vision_name)
-            resolved[f"{vision_name}.hidden_states"] = vis_pixels.to(device=device, dtype=dtype)
+            resolved[f"{vision_name}.hidden_states"] = vis_pixels.to(device=device, dtype=self.ctx.compute_dtype(vision_name))
             resolved["global.hidden_states"] = resolved[f"{vision_name}.hidden_states"]
             resolved[f"{vision_name}.grid_thw"] = vis_grid.to(device=device)
             resolved["global.grid_thw"] = resolved[f"{vision_name}.grid_thw"]
@@ -357,7 +357,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _ap = vlm.get("audio_preprocessing") or {}
             from neurobrix.core.module.audio import mel_dsp
             feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
-                str(audio_path), _ap, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
+                str(audio_path), _ap, "topology.json flow.vlm.audio_preprocessing")).to(
+                    device=device, dtype=self.ctx.compute_dtype(audio_name))
             L = int(feats.shape[1])
             # Windowed-stem length arithmetic (the vendor signature's
             # aftercnn contract): W = 2*n_window; each stride-2 conv
@@ -719,7 +720,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         """
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._get_compute_dtype()
         device = self.ctx.primary_device
 
         vision_name = vlm.get("vision_component")
@@ -733,6 +733,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if not lm_name:
             raise RuntimeError(
                 "ZERO FALLBACK: staged vlm contract requires lm_component.")
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # Positions discriminator (data-driven, the mandate's gate): the
         # staged builder emits plain [B, S] positions; an M-RoPE LM graph
@@ -784,7 +785,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             self._ensure_weights_loaded(vision_name)
             # Write BOTH the component-scoped and the global slots (the
             # topology connections route global.* - omni precedent).
-            _apv = all_pixel_values.to(device=device, dtype=dtype)
+            _apv = all_pixel_values.to(device=device, dtype=self.ctx.compute_dtype(vision_name))
             _pam = patch_mask.to(device=device)
             _tgt = tgt_sizes.to(device=device)
             resolved[f"{vision_name}.all_pixel_values"] = _apv
@@ -804,7 +805,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
 
             self._ensure_weights_loaded(proj_name)
-            resolved[f"{proj_name}.x"] = vis_hidden.to(dtype=dtype)
+            resolved[f"{proj_name}.x"] = vis_hidden.to(dtype=self.ctx.compute_dtype(proj_name))
             resolved["global.x"] = resolved[f"{proj_name}.x"]
             resolved[f"{proj_name}.tgt_sizes"] = \
                 resolved[f"{vision_name}.tgt_sizes"]
@@ -836,7 +837,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             start = time.perf_counter()
             from neurobrix.core.module.audio import mel_dsp
             feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
-                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
+                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(
+                    device=device, dtype=self.ctx.compute_dtype(audio_name))
             L = int(feats.shape[1])
             s_cnn = (L - 1) // 2 + 1        # stride-2 conv stem length
             # Chunked additive encoder mask - the vendor
@@ -862,7 +864,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             idx = torch.arange(s_cnn, device=device)
             allowed = (idx.view(1, -1)
                        < ((idx.view(-1, 1) // chunk) + 1) * chunk)
-            attn = torch.zeros(1, 1, s_cnn, s_cnn, dtype=dtype, device=device)
+            attn = torch.zeros(1, 1, s_cnn, s_cnn, dtype=feats.dtype, device=device)
             attn = attn.masked_fill(~allowed.view(1, 1, s_cnn, s_cnn),
                                     float("-inf"))
             self._ensure_weights_loaded(audio_name)
@@ -883,7 +885,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
             self._ensure_weights_loaded(aproj_name)
             resolved[f"{aproj_name}.audio_features"] = \
-                aud_hidden.to(dtype=dtype)
+                aud_hidden.to(dtype=self.ctx.compute_dtype(aproj_name))
             resolved["global.audio_features"] = \
                 resolved[f"{aproj_name}.audio_features"]
             self._execute_component(aproj_name, "forward", None)
@@ -1049,7 +1051,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # hidden rows kept from each forward (prefill + one per cached
         # step), concatenated to [1, S, H]: causal ⇒ row p equals
         # the vendor's per-step hidden for the token at p.
-        self._run_cfm_speech_leg(_kept_rows, ids, generated_ids, device=device, dtype=dtype)
+        self._run_cfm_speech_leg(_kept_rows, ids, generated_ids, device=device)
 
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)
@@ -1183,7 +1185,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         """
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._get_compute_dtype()
         device = self.ctx.primary_device
 
         vision_name = vlm.get("vision_component")
@@ -1199,6 +1200,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice contract requires "
                 "topology.flow.vlm.lm_component and spatial_merge_size.")
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         lm_exec = self.ctx.executors.get(lm_name)
         lm_tensors = (getattr(lm_exec, "_dag", None) or {}).get("tensors", {})
@@ -1260,7 +1262,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _log.debug(f"   [{vision_name}] Running vision forward...")
             start = time.perf_counter()
             self._ensure_weights_loaded(vision_name)
-            _px = vis_pixels.to(device=device, dtype=dtype)
+            _px = vis_pixels.to(device=device, dtype=self.ctx.compute_dtype(vision_name))
             _gr = vis_grid.to(device=device)
             resolved[f"{vision_name}.hidden_states"] = _px
             resolved["global.hidden_states"] = _px
@@ -1282,7 +1284,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             # the LM input (projected rows). The slot carries the tower
             # output here and is rewritten with the projected rows before
             # every LM forward below.
-            _vin = vis_out.reshape(-1, vis_out.shape[-1]).to(dtype=dtype)
+            _vin = vis_out.reshape(-1, vis_out.shape[-1]).to(dtype=self.ctx.compute_dtype(vproj_name))
             resolved[f"{vproj_name}.image_embeds"] = _vin
             resolved["global.image_embeds"] = _vin
             self._execute_component(vproj_name, "forward", None)
@@ -1317,7 +1319,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             start = time.perf_counter()
             from neurobrix.core.module.audio import mel_dsp
             feats = torch.from_numpy(mel_dsp.vlm_audio_mel(
-                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(device=device, dtype=dtype)
+                str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")).to(
+                    device=device, dtype=self.ctx.compute_dtype(audio_name))
             L = int(feats.shape[1])
             # Vendor encode_audio_segments length arithmetic, verbatim:
             # whisper stem conv (k3 s2 p1) then the projection ds conv
@@ -1347,7 +1350,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
 
             self._ensure_weights_loaded(aproj_name)
-            _ain = aud_hidden.to(dtype=dtype)
+            _ain = aud_hidden.to(dtype=self.ctx.compute_dtype(aproj_name))
             resolved[f"{aproj_name}.audio_feats"] = _ain
             resolved["global.audio_feats"] = _ain
             self._execute_component(aproj_name, "forward", None)
@@ -1512,7 +1515,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             _leg.run({
                 "gen_hidden": _gen_hidden,
                 "device": device,
-                "dtype": dtype,
             })
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
@@ -1851,10 +1853,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
     # ─── helpers (mirrors of audio_llm) ──────────────────────────────────
 
-    def _get_compute_dtype(self) -> torch.dtype:
-        from neurobrix.pytorch.core.flow.audio_utils import get_compute_dtype
-        return get_compute_dtype(self.ctx)
-
     @staticmethod
     def _embed_fn(lm_name: str, embed_weight, device: torch.device, dtype: torch.dtype):
         """The lookup of token ids in `embed_weight` (`gather_rows`: the held table, or the handle of the table the
@@ -1921,7 +1919,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._get_compute_dtype()
         device = self.ctx.primary_device
 
         vision_name = vlm.get("vision_component")
@@ -1931,6 +1928,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         image_token_id = vlm.get("image_token_id")
         if not lm_name:
             raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
+        dtype = self.ctx.compute_dtype(lm_name)
 
         in_cfg = vlm.get("input", {})
         prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))

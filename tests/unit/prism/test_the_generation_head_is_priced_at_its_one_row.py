@@ -59,13 +59,13 @@ def test_the_profiler_binds_the_heads_sequence_to_one_row():
     seq = [s for s, i in dag["symbolic_context"]["symbols"].items() if i["name"] == "seq_len"]
     assert seq, "the head's graph names no seq_len symbol: the test reads nothing"
     prof = ActivationProfiler(dag)
-    bound = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1024, dtype="float16", flow=fb))
+    bound = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1024, flow=fb))
     assert [bound[s] for s in seq] == [1] * len(seq), bound
-    scored = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1024, dtype="float16", flow=fb, scoring=True))
+    scored = prof.build_symbol_map(InputConfig(batch_size=1, seq_len=1024, flow=fb, scoring=True))
     assert [scored[s] for s in seq] == [1024] * len(seq), scored
     model = json.loads((root / "components" / "model" / "graph.json").read_text())
     mseq = [s for s, i in model["symbolic_context"]["symbols"].items() if i["name"] == "seq_len"]
-    mbound = ActivationProfiler(model).build_symbol_map(InputConfig(batch_size=1, seq_len=1024, dtype="float16", flow=fb))
+    mbound = ActivationProfiler(model).build_symbol_map(InputConfig(batch_size=1, seq_len=1024, flow=fb))
     assert mseq and all(mbound[s] == 1024 for s in mseq), mbound         # the generating model keeps the prompt's rows
 
 
@@ -78,7 +78,7 @@ def _served(monkeypatch, mode):
     pin_no_calibration(monkeypatch)
     fb, root = _flow()
     solver = PrismSolver()
-    cfg = InputConfig(batch_size=1, dtype="float16", flow=fb)
+    cfg = InputConfig(batch_size=1, flow=fb)
     return solver, NBXContainer.load(str(root)), cfg
 
 

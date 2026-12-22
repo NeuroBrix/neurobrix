@@ -184,6 +184,7 @@ def _cfg_ctx():
         "global.cond": torch.zeros(1, 6, 4),
     })
     return SimpleNamespace(variable_resolver=resolver, loop_id="loop", strategy=None, plan=None,
+                           compute_dtype={"transformer": torch.float32}.__getitem__,
                            pkg=SimpleNamespace(topology=OPEN_SORA, defaults={},
                                                    cache_path=profiled_cache(*OPEN_SORA["flow"]["loop"]["components"])))
 
@@ -202,7 +203,7 @@ def test_the_batched_pass_feeds_the_negative_pooled_vector_to_the_unconditional_
     from neurobrix.pytorch.core.cfg import engine as core_engine
     ctx, fed = _cfg_ctx(), []
     _engine(core_engine, ctx, fed)._execute_batched_cfg(
-        "transformer", torch.zeros(1, 6, 64), torch.tensor(0.5), 7.0, torch.float32)
+        "transformer", torch.zeros(1, 6, 64), torch.tensor(0.5), 7.0)
     (_, y_vec), = fed
     assert torch.equal(y_vec[0], NEG_POOLED[0]), "the unconditional row read the prompt's pooled vector"
     assert torch.equal(y_vec[1], POS_POOLED[0])
@@ -216,7 +217,7 @@ def test_the_plan_split_passes_feed_the_negative_then_the_prompt():
     ctx, fed = _cfg_ctx(), []
     ctx.plan = SimpleNamespace(cfg_split_components=("transformer",))
     _engine(core_engine, ctx, fed)._execute_batched_cfg(
-        "transformer", torch.zeros(1, 6, 64), torch.tensor(0.5), 7.0, torch.float32)
+        "transformer", torch.zeros(1, 6, 64), torch.tensor(0.5), 7.0)
     assert [p for p, _ in fed] == ["cfg_uncond", "cfg_cond"]
     assert torch.equal(fed[0][1][0], NEG_POOLED[0]), "the unconditional half read the prompt's pooled vector"
     assert torch.equal(fed[1][1][0], POS_POOLED[0]), "the conditional half read the negative"

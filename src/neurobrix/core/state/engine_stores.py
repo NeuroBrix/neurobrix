@@ -120,7 +120,7 @@ STORES: Tuple[Store, ...] = (
           "the activation floor one branch ran out of memory at, an entry per architecture: observed_demand.json",
           ("neurobrix.core.memory.observed_demand",), calibration=True),
     Store("float16 range scan", BRANCH_DIR,
-          "whether one branch's scan found every bfloat16 weight inside float16's range: bf16_safety.json",
+          "what one branch's scan found of each component's weights against float16's range: float16_range.json",
           ("neurobrix.pytorch.prism.solver", "neurobrix.triton.prism.solver"), calibration=True),
     Store("render checkpoints", BRANCH_DIR,
           "a render's resume point, kept by the branch that rendered it; one left at the old root place is moved once "

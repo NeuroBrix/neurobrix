@@ -177,7 +177,7 @@ def _synth(rng, shape, dtype):
     never converts), so a bf16 sweep builds fp32 values and rounds them to bf16 the way the
     hardware does - round-to-nearest-even on the top 16 bits. Before this, every bf16 sweep
     died on `.astype('bfloat16')` with "data type 'bfloat16' not understood", on a profile
-    whose `preferred_dtype` IS bfloat16 and whose certified directory holds 285 bf16 entries
+    that computes in bfloat16 and whose certified directory holds 285 bf16 entries
     of 1 205 (Apple M4 Pro, 2026-09-22).
     """
     import numpy as np

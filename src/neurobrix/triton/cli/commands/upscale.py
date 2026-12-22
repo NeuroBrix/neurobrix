@@ -65,7 +65,7 @@ def _solve_upscale_plan(args, execution_mode: str, cli_ops):
     _, _, in_h, in_w = pixel_values.shape
     log.debug(f"   Input tensor: {tuple(pixel_values.shape)} (original {origin.h}×{origin.w}, border {origin.border}, padded {in_h}×{in_w})")
 
-    execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w, dtype="float32"), mode=execution_mode)
+    execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w), mode=execution_mode)
     log.debug(f"   Strategy: {execution_plan.strategy}")
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest - invisible unless printed, and an engine that decides

@@ -3,7 +3,6 @@
 
 id: t4-16g
 vendor: nvidia
-preferred_dtype: float16
 summary:
   total_gpus: 1
   total_vram_gb: 16

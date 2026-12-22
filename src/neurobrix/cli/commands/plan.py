@@ -101,7 +101,6 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         prompt=overrides.get("prompt"),
         max_tokens=overrides.get("max_tokens"),
         max_context=overrides.get("max_context"),
-        dtype=overrides.get("dtype"),
         batch_size=overrides.get("batch_size"),
         speaker=overrides.get("speaker"),
         mode=overrides.get("mode"),
@@ -367,7 +366,7 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "dtype", "prompt", "input_image", "audio", "no_resolution_binning", "ssd_stream_budget_mb",
+        "batch_size", "mode", "prompt", "input_image", "audio", "no_resolution_binning", "ssd_stream_budget_mb",
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 
@@ -428,6 +427,9 @@ def cmd_plan(args: Any) -> int:
         free_txt = f" ({rec['card_free_mb']:.0f} MB free)" if rec["card_free_mb"] is not None else ""
         print(f"  Card:     {rec['card_memory_mb']:.0f} MB{free_txt}")
     print(f"  Strategy: {rec['strategy']} ({rec['strategy_tier']}: {rec['strategy_label']})")
+    for comp in rec["components"]:
+        if comp["dtype_reason"]:
+            print(f"  Dtype:    {comp['name']} in {comp['dtype']}: {comp['dtype_reason']}")
     if rec["needs_consent"]:
         est = f" ({rec['estimate_display']})" if rec["estimate_display"] else ""
         print(f"  Consent:  slow plan - requires user confirmation{est}")

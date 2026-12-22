@@ -32,7 +32,7 @@ def test_kv_cache_plan_uses_decoder_component_dtype(monkeypatch):
         return 1024 if dt == "fp16" else 2048
 
     monkeypatch.setattr(solver, "_kv_token_bytes", _fake_kv_bytes)
-    plan = solver._compute_kv_cache_plan(SimpleNamespace(), target_dtype="fp32", remaining_vram_bytes=10_000_000)
+    plan = solver._compute_kv_cache_plan(SimpleNamespace(), remaining_vram_bytes=10_000_000)
     assert plan is not None
     assert seen_dtypes == ["fp16"]
     assert plan.dtype == "fp16"
@@ -66,10 +66,9 @@ def test_plan_seconds_link_order_and_component_dtypes():
         uses,
         devices,
         host=None,
-        dtype="float16",
+        dtype={"comp_a": "float16", "comp_b": "float32", "comp_c": "float16"},
         links=links,
         stored=stored,
-        component_dtypes={"comp_b": "float32"},
         flow=flow,
     )
     assert sec == pytest.approx(3.002, abs=1e-3)
@@ -81,7 +80,7 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
 
     solver = PrismSolver.__new__(PrismSolver)
     solver._mode = "compiled"
-    solver._component_dtypes = {"comp_b": "float32"}
+    solver._component_dtypes = {"comp_a": "float16", "comp_b": "float32"}
     solver._neural_components = [SimpleNamespace(name="comp_a", graph={"ops": {}, "tensors": {}}), SimpleNamespace(name="comp_b", graph={"ops": {}, "tensors": {}})]
     solver._flow_topology = lambda _c: {"flow": {"order": ["comp_a", "comp_b"]}}
     solver._unloaded_by_request = lambda _c: set()
@@ -107,7 +106,7 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
 
     def _fake_plan_seconds(*args, **kwargs):
         seen["flow"] = kwargs.get("flow")
-        seen["component_dtypes"] = kwargs.get("component_dtypes")
+        seen["dtype"] = args[6]
         return 1.25
 
     monkeypatch.setattr(TE, "plan_seconds", _fake_plan_seconds)
@@ -126,10 +125,10 @@ def test_solver_estimate_times_threads_flow_and_component_dtypes(monkeypatch):
     profile = SimpleNamespace(devices=[dev], host=None, pcie_fallback_gbps=10.0)
     ranked = [(1000.0, "single_gpu", {"comp_a": "cuda:0", "comp_b": "cuda:0"}, [dev])]
 
-    out = solver._estimate_times(ranked, SimpleNamespace(cache_path=None), SimpleNamespace(steps=1, positional_symbol_map=lambda: {}), profile, "float16")
+    out = solver._estimate_times(ranked, SimpleNamespace(cache_path=None), SimpleNamespace(steps=1, positional_symbol_map=lambda: {}), profile)
     assert out == {"single_gpu": 1.25}
     assert seen["flow"] == {"order": ["comp_a", "comp_b"]}
-    assert seen["component_dtypes"] == {"comp_b": "float32"}
+    assert seen["dtype"] == {"comp_a": "float16", "comp_b": "float32"}
 
 
 def test_build_estimate_works_prices_float_weights_at_component_dtype_and_keeps_int_weights():
@@ -162,7 +161,6 @@ def test_build_estimate_works_prices_float_weights_at_component_dtype_and_keeps_
         solver,
         SimpleNamespace(cache_path=None),
         SimpleNamespace(steps=1, positional_symbol_map=lambda: {}),
-        dtype="float32",
         uses={"comp": ("once", 1)},
         held_blocks=None,
         store_cache_mb=None,

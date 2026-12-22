@@ -264,23 +264,17 @@ def test_a_record_from_another_build_is_ignored_and_the_env_switch_rules(tmp_pat
     assert ex._resolve_fp16_activation_policy(torch.float16) == (False, frozenset(), frozenset())
 
 
-def test_an_engine_without_per_op_islands_takes_the_contract_only_when_none_is_needed(tmp_path, monkeypatch):
+def test_a_record_that_needs_no_island_takes_the_contract_with_none(tmp_path, monkeypatch):
     from neurobrix.core.dtype import calibration as cal
     from neurobrix.core.runtime.precision_contract import resolve
     monkeypatch.setattr(cal, "STORE_ROOT", tmp_path / "store")
     monkeypatch.delenv("NBX_ACTIVATIONS_FP16_SAFE", raising=False)
     dag = _dag_with_over_range_down_projection()
     ex = _executor(tmp_path, "ModelX", "text_encoder", dag)
-    cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {"aten.mm::0": 1e6},
-                                stimulus={}, passes=1, reference="conservative"
-                                ).save(cal.store_path("ModelX", "text_encoder"))
-    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
-                   supports_op_pins=False)[0] is False
     cal.CalibrationRecord.build("ModelX", "text_encoder", dag, {u: 10.0 for u in dag["ops"]},
                                 stimulus={}, passes=1, reference="conservative"
                                 ).save(cal.store_path("ModelX", "text_encoder"))
-    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16,
-                   supports_op_pins=False)[0] is True
+    assert resolve(ex._cache_path, "text_encoder", dag, compute_dtype=torch.float16)[:2] == (True, frozenset())
 
 
 def test_an_unrecognised_env_switch_value_raises(monkeypatch):
@@ -457,3 +451,44 @@ def test_resolve_precision_contract_pins_unobserved_compute_ops(tmp_path, monkey
     assert "aten.exp::unobs" in fp32_uids
     assert "aten.exp::obs" not in fp32_uids
     assert "aten.exp::unobs" not in narrow_uids
+
+
+def test_a_second_compile_serves_the_first_contract_of_its_own_compute_dtype(monkeypatch):
+    """A compile rewrites the graph, so the contract its first compile resolved is served again; a compile at another
+    compute dtype resolves its own."""
+    from neurobrix.core.runtime import precision_contract as PC
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    asked = []
+
+    def resolve(cache_path, component, dag, compute_dtype, measure):
+        asked.append(compute_dtype)
+        return compute_dtype == "bfloat16", frozenset(), frozenset()
+    monkeypatch.setattr(PC, "resolve", resolve)
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex._contract_from, ex._component_name, ex._plan_fp32_pins = None, "decoder", None
+    contract = lambda dtype: ex.precision_contract(dtype, at_compile=True)[0]
+    assert [contract(d) for d in ("float16", "bfloat16", "float16", "bfloat16")] == [False, True, False, True]
+    assert asked == ["float16", "bfloat16"]
+
+
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
+@pytest.mark.parametrize("path", ["compiled", "sequential"])
+def test_the_triton_engines_ask_the_contract_of_the_dtype_the_component_computes_in(monkeypatch, path, dtype):
+    from types import SimpleNamespace
+
+    from neurobrix.triton import sequence
+    from neurobrix.triton.core.runtime import graph_executor_triton as GT
+
+    class Asked(Exception):
+        pass
+
+    def contract(compute_dtype, **_):
+        raise Asked(compute_dtype)
+    monkeypatch.setattr(GT, "_nbx_device", SimpleNamespace(select=lambda i: None, select_for_launch=lambda i: None))
+    monkeypatch.setattr(sequence, "TritonSequence", lambda *a, **k: SimpleNamespace())
+    ex = SimpleNamespace(dtype=dtype, precision_contract=contract, _dag={}, _persistent_tensor_ids=set(),
+                         _resolve_config_constants=dict, _triton_stores_fp64=lambda: True,
+                         _deferred_drain_cliff_bytes=None)
+    with pytest.raises(Asked) as asked:
+        GT._ensure_triton_compiled(ex, 0) if path == "compiled" else GT._run_triton_sequential(ex, {}, 0)
+    assert asked.value.args == (dtype,)

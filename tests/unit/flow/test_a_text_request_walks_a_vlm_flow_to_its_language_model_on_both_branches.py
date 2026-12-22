@@ -58,7 +58,7 @@ def _lm_tensors(rank):
             "input::position_ids": {"shape": ["B", "S"] if rank == 2 else [3, "B", "S"]}}
 
 
-def _ctx(tmp_path, rank, executors):
+def _ctx(tmp_path, rank, executors, dtype):
     lm_dir = tmp_path / "components" / "lm"
     lm_dir.mkdir(parents=True)
     (lm_dir / "graph.json").write_text(json.dumps({"tensors": _lm_tensors(rank)}))
@@ -68,7 +68,8 @@ def _ctx(tmp_path, rank, executors):
         pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 4},
                                   cache_path=str(tmp_path)),
         variable_resolver=types.SimpleNamespace(resolved={"global.prompt": PROMPT}),
-        modules={"tokenizer": _Tokenizer()}, executors=executors, persistent_mode=False, primary_device="cpu")
+        modules={"tokenizer": _Tokenizer()}, executors=executors, persistent_mode=False, primary_device="cpu",
+        compute_dtype={"lm": dtype}.__getitem__)
 
 
 def _walk(engine, calls):
@@ -124,8 +125,7 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
 
     engine = object.__new__(tvlm.TritonVLMEngine)
-    engine.ctx = _ctx(tmp_path, rank, executors={})
-    engine._compute_dtype = lambda: "float32"
+    engine.ctx = _ctx(tmp_path, rank, executors={}, dtype="float32")
     engine._embed_ids = lambda ids, weight, dtype: _Embeds(len(ids))
     calls = []
     positions = _walk(engine, calls)
@@ -150,8 +150,7 @@ def test_the_pytorch_branch_walks_a_text_request_to_its_language_model(rank, tmp
 
     lm = types.SimpleNamespace(_dag={"tensors": _lm_tensors(rank)})
     engine = object.__new__(cvlm.VLMEngine)
-    engine.ctx = _ctx(tmp_path, rank, executors={"lm": lm})
-    engine._get_compute_dtype = lambda: torch.float32
+    engine.ctx = _ctx(tmp_path, rank, executors={"lm": lm}, dtype=torch.float32)
     engine._get_tokenizer = lambda: engine.ctx.modules["tokenizer"]
     calls = []
     positions = _walk(engine, calls)

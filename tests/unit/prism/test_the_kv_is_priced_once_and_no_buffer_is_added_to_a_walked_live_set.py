@@ -60,7 +60,7 @@ def _price(monkeypatch):
 
 def test_the_arena_factor_never_multiplies_the_kv_cache(monkeypatch):
     s, c, lm = _price(monkeypatch)
-    kv = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv = s._estimate_kv_cache_bytes(c)
     assert kv > 0 and lm.kv_bytes == kv, (lm.kv_bytes, kv)
     factor = s._triton_arena_factor()
     want = ((lm.activation_bytes - kv) * factor + kv) / MB

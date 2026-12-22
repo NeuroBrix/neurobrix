@@ -42,7 +42,7 @@ class _Tokenizer:
     pass
 
 
-def _ctx(tmp_path, with_tap=True):
+def _ctx(tmp_path, dtype):
     topology = {"flow": {"type": "vlm",
                          "vlm": {"vision_component": "vision", "lm_component": "lm", "image_token_id": 9,
                                  "spatial_merge_size": 2},
@@ -56,7 +56,8 @@ def _ctx(tmp_path, with_tap=True):
                                   cache_path=str(tmp_path)),
         variable_resolver=types.SimpleNamespace(
             resolved={"global.prompt": "hi", "global.mode": _mode()}, resolve_all=lambda: {}),
-        modules={"tokenizer": runner(eos_token_id=0)}, executors={"lm": lm}, persistent_mode=True, primary_device="cpu")
+        modules={"tokenizer": runner(eos_token_id=0)}, executors={"lm": lm}, persistent_mode=True, primary_device="cpu",
+        compute_dtype={"lm": dtype}.__getitem__)       # the decoder's context is made at the decoder's dtype
 
 
 def _mode():
@@ -122,8 +123,7 @@ def test_the_pytorch_branch_hands_the_speech_leg_the_tap_rows_of_every_position(
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 
     engine = object.__new__(cvlm.VLMEngine)
-    engine.ctx = _ctx(tmp_path)
-    engine._get_compute_dtype = lambda: torch.float32
+    engine.ctx = _ctx(tmp_path, torch.float32)
     _lm_forward(engine, lambda t: t.numpy(), torch.from_numpy)
     engine.execute()
     _check(received)
@@ -178,8 +178,7 @@ def test_the_triton_branch_hands_the_speech_leg_the_tap_rows_of_every_position(c
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 
     engine = object.__new__(tvlm.TritonVLMEngine)
-    engine.ctx = _ctx(tmp_path)
-    engine._compute_dtype = lambda: "float32"
+    engine.ctx = _ctx(tmp_path, nbxtensor.DType.float32)
     engine._embed_ids = lambda ids, weight, dtype: _T(np.zeros((1, len(ids), HIDDEN), dtype=np.float32))
     _lm_forward(engine, lambda t: t.data, _T)
     engine.execute()
@@ -202,8 +201,7 @@ def test_a_graph_without_a_hidden_tap_is_refused_by_name(tmp_path, monkeypatch):
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache())
 
     engine = object.__new__(cvlm.VLMEngine)
-    engine.ctx = _ctx(tmp_path)
-    engine._get_compute_dtype = lambda: torch.float32
+    engine.ctx = _ctx(tmp_path, torch.float32)
     _lm_forward(engine, lambda t: t.numpy(), torch.from_numpy, with_tap=False)
     with pytest.raises(RuntimeError, match="hidden_tap"):
         engine.execute()

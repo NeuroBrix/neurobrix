@@ -96,9 +96,9 @@ def _diffusion(tmp_path, guidance_mode):
 def test_a_diffusion_plan_s_guidance_passes_are_its_denoiser_s_guidance_mode(mod, mode, scale, passes, tmp_path):
     import importlib
     topology, cache = _diffusion(tmp_path, mode)
-    plan = importlib.import_module(mod).request_batch_and_dtype(
-        None, {"dtype": "float16", "guidance_scale": scale}, {}, 1, topology, cache)
-    assert plan == ((2 if passes else 1), passes, "float16")
+    plan = importlib.import_module(mod).request_batch(
+        None, {"guidance_scale": scale}, 1, topology, cache)
+    assert plan == ((2 if passes else 1), passes)
 
 
 @pytest.mark.parametrize("mode, guided", [("cfg", True), ("embedded", False), ("none", False)])
@@ -116,7 +116,6 @@ def test_a_diffusion_denoiser_without_a_guidance_mode_is_refused_by_name(mod, tm
     from neurobrix.core.guidance_cascade import guidance_cascade
     topology, cache = _diffusion(tmp_path, None)
     with pytest.raises(ContractRefusal, match="components/transformer/profile.json config has no 'guidance_mode'"):
-        importlib.import_module(mod).request_batch_and_dtype(
-            None, {"dtype": "float16", "guidance_scale": 4.5}, {}, 1, topology, cache)
+        importlib.import_module(mod).request_batch(None, {"guidance_scale": 4.5}, 1, topology, cache)
     with pytest.raises(ContractRefusal, match="'guidance_mode'"):
         guidance_cascade(topology, {"guidance_scale": 4.5}, None, cache)

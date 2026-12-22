@@ -161,21 +161,21 @@ def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vl
                                           resolve_all=lambda: resolved),
         pkg=SimpleNamespace(
             cache_path="unused",
-            manifest={"dtype": "float32"},
+            manifest={},
             topology={"flow": flow},
             defaults={
                 "max_tokens": 4,
                 "lm_config": {},
-                "dtype": "float32", "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
+                "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
         executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors})},
         modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cpu",
+        compute_dtype={"lm": torch.float32}.__getitem__,
     )
 
-    eng._get_compute_dtype = lambda: torch.float32
     eng._tokenize_with_placeholder_run = lambda *_a, **_kw: (list(_PROMPT_IDS), 0, 0)
     eng._tokenize_text_only = lambda *_a, **_kw: list(_PROMPT_IDS)
     eng._build_masked_splice_ids = lambda *_a, **_kw: (list(_PROMPT_IDS), (0, 0), (0, 0))

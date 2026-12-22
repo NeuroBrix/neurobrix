@@ -93,9 +93,9 @@ def test_a_component_the_container_does_not_declare_has_no_dtype():
     """`_get_component_dtype` and the three placement paths that inlined it answered an
     undeclared name with an invented "bfloat16" - the cost multiplier of every whole-component
     decision then rested on a guess. It is refused."""
-    c = SimpleNamespace(get_neural_components=lambda: [
-        SimpleNamespace(name="a", get_dominant_dtype=lambda: "float16")])
+    c = SimpleNamespace(get_neural_components=lambda: [SimpleNamespace(name="a")])
     s = PrismSolver()
+    s._component_dtypes = {"a": "float16", "not_declared": "float16"}
     assert s._get_component_dtype(c, "a") == "float16"
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         s._get_component_dtype(c, "not_declared")
@@ -194,7 +194,7 @@ def test_cpu_streaming_sizes_its_cache_against_the_host_it_runs_on(monkeypatch):
     assert p.strategy == "cpu_streaming", p.strategy
     host = s._host_budget_mb(profile(V100_16GB))
     gpu = s._effective_capacity_mb(s._prepare_devices(profile(V100_16GB))[0])
-    lm, kv_est = s._lm_component_name, s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    lm, kv_est = s._lm_component_name, s._estimate_kv_cache_bytes(c)
     assert s._loads_on_demand(p.strategy) and s._flow_phases(c), "precondition: the check reads the phases"
     held = s._phase_peak(c, {n: m.total_bytes - (kv_est if n == lm else 0)
                              for n, m in p.component_memory.items()}) / MB
