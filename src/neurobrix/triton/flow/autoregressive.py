@@ -454,9 +454,10 @@ class TritonAutoregressiveHandler:
             return
         if "codec.decoder" not in self.ctx.executors:
             return
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes
+        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
         from neurobrix.kernels import census as _census
-        start, vocab = defaults["audio_token_start"], defaults["vocab_size"]
+        start, vocab = audio_token_span(defaults, self.ctx.pkg.topology, self.ctx.executors,
+                                       self.ctx.pkg.manifest.get("model_name") or "")
         rv = self.ctx.variable_resolver.resolved
 
         def _decode(gen_ids) -> bool:

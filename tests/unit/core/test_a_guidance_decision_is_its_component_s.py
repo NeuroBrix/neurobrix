@@ -198,13 +198,13 @@ NEXT_TOKEN = {"flow": {"type": "next_token_diffusion",
 def test_a_next_token_diffusion_keeps_its_negative_context_off_its_neutral_scale(formula, scale, sequences, tmp_path):
     from neurobrix.core.runtime.lm_facts import decode_sequences
     root = _profile(tmp_path, "head", cfg_formula=formula)
-    assert decode_sequences(NEXT_TOKEN, {"cfg_scale": scale}, None, root) == sequences
+    assert decode_sequences(NEXT_TOKEN, {"guidance_scale": scale}, None, root) == sequences
 
 
 def test_a_next_token_diffusion_names_one_head(tmp_path):
     from neurobrix.core.runtime.lm_facts import decode_sequences
     with pytest.raises(ContractRefusal, match="0 diffusion head"):
-        decode_sequences({"flow": {"type": "next_token_diffusion", "stages": []}}, {"cfg_scale": 1.3}, None, tmp_path)
+        decode_sequences({"flow": {"type": "next_token_diffusion", "stages": []}}, {"guidance_scale": 1.3}, None, tmp_path)
 
 
 # ── an image-AR generation's components are the container's names ───────────────────────────────────────────────

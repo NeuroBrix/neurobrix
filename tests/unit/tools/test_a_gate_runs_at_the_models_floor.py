@@ -53,11 +53,12 @@ def cache(tmp_path, monkeypatch):
     d = tmp_path / "cache" / MODEL
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
-    manifest = {"model_name": MODEL, "family": "video", "vae_scale_factor": 8,
+    manifest = {"model_name": MODEL, "family": "video",
                 "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
                 "neurotax_version": NEUROTAX_VERSION}
     (d / "runtime" / "variables.json").write_text("{}")
-    (d / "runtime" / "defaults.json").write_text("{}")
+    # the container's declared size (runtime/defaults.json, contract 2.7.4)
+    (d / "runtime" / "defaults.json").write_text(json.dumps({"height": 720, "width": 1280}))
     (d / "components" / "transformer" / "graph.json").write_text("{}")
     monkeypatch.setenv("NEUROBRIX_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(T.Z, "CACHE", tmp_path / "cache")

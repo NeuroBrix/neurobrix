@@ -432,7 +432,7 @@ class InferenceEngine:
             eff_cfg = kwargs.get("cfg")
             if eff_cfg is None and pkg is not None:
                 d = getattr(pkg, "defaults", None) or {}
-                eff_cfg = d.get("guidance_scale", d.get("cfg_scale"))
+                eff_cfg = d.get("guidance_scale")
             validate_negative_prompt(
                 neg,
                 family=getattr(self, "_family", None) or "",

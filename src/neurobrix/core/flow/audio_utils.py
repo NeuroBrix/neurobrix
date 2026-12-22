@@ -256,6 +256,19 @@ def speech_diffusion_prompt_ids(encode, defaults, prompt: str, where: str) -> Li
 _SNAC_CODEBOOK_SIZE = 4096   # each of the SNAC codec's three codebooks (Orpheus' 24 kHz SNAC)
 
 
+def audio_token_span(defaults, topology, component_names, where: str) -> Tuple[int, int]:
+    """(first audio token id, vocabulary size) of an SNAC-token model: `audio_token_start` from
+    runtime/defaults.json (contract 2.7.5) and the decoder's `lm_config.vocab_size` (2.7.2; the defaults'
+    own `vocab_size` copy is gone, amendment 17). Each refused by name when absent."""
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.runtime.lm_facts import decode_lm_component, lm_config_of
+    start = read_fact(defaults or {}, "audio_token_start", kind=int, where=f"{where} runtime/defaults.json")
+    lm = decode_lm_component(topology or {}, component_names)
+    vocab = read_fact(lm_config_of(defaults, lm), "vocab_size", kind=int,
+                      where=f"{where} runtime/defaults.json lm_config")
+    return start, vocab
+
+
 def redistribute_snac_codes(generated_ids, audio_token_start, vocab_size):
     """Zero Outsider (ZO-0): redistribute an orpheus SNAC token stream (7 tokens
     per frame) into the 3 SNAC codebooks. PURE python (no torch, no `snac`):

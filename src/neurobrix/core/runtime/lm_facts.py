@@ -107,12 +107,11 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         return 2 if guided else 1
     if kind == "next_token_diffusion":
         from neurobrix.core.cfg_steps import neutral_scale_of
-        from neurobrix.core.config.container_contract import ContractRefusal
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
         cli = (resolved or {}).get("global.guidance_scale")
-        scale = float(cli) if cli is not None else defaults.get("cfg_scale")
-        if scale is None:
-            raise RuntimeError("ZERO FALLBACK: 'cfg_scale' missing from defaults.json - "
-                               "next_token_diffusion refuses to invent a value.")
+        # the request's, else the container's `guidance_scale` (contract 2.7.4; its `cfg_scale` copy is gone)
+        scale = float(cli) if cli is not None else read_fact(defaults or {}, "guidance_scale", kind=float,
+                                                             where="runtime/defaults.json")
         heads = [st.get("component") for st in (flow.get("stages") or []) if st.get("diffusion")]
         if len(heads) != 1 or not heads[0]:
             raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.stages of the next_token_diffusion "

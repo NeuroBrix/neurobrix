@@ -32,13 +32,14 @@ import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
-from neurobrix.triton.scheduler.dpm_solver_pp import TritonDPMSolverPPScheduler
+from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
+from neurobrix.core.flow.shared_steps import (   # both branches
+    _require_default, declared_scheduler_config, encode_nopad, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -127,15 +128,14 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         # ── generation / diffusion params (data-driven) ──
         _ov = self.ctx.variable_resolver.resolved
-        ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
+        ddpm_steps = int(_require_default(defaults, "num_inference_steps"))
         _cfg_override = _ov.get("global.guidance_scale")
         cfg_scale = (float(_cfg_override) if _cfg_override is not None
-                     else float(_require_default(defaults, "cfg_scale")))
+                     else float(_require_default(defaults, "guidance_scale")))
         _seed = _ov.get("global.seed")
         self._rng = np.random.RandomState(int(_seed) if _seed is not None else 0)
-        scaling = float(_require_default(defaults, "speech_scaling_factor"))
-        bias = float(_require_default(defaults, "speech_bias_factor"))
-        vae_dim = int(_require_default(defaults, "acoustic_vae_dim"))
+        vae_dim, scaling, bias = speech_latent_facts(
+            self.ctx.pkg.cache_path, self.ACOUSTIC_TOK, self.ctx.pkg.manifest.get("model_name") or "")
 
         prompt = _ov.get("global.prompt")
         if prompt is None or prompt == "":
@@ -427,18 +427,9 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
     # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
     def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults) -> Tensor:
-        sched = TritonDPMSolverPPScheduler({
-            "num_train_timesteps": int(_require_default(defaults, "ddpm_num_steps")),
-            "beta_start": 0.0001,
-            "beta_end": 0.02,
-            "beta_schedule": _require_default(defaults, "ddpm_beta_schedule"),
-            "prediction_type": _require_default(defaults, "prediction_type"),
-            "solver_order": 2,
-            "algorithm_type": "dpmsolver++",
-            "solver_type": "midpoint",
-            "final_sigmas_type": "zero",
-            "lower_order_final": True,
-        })
+        # the class and configuration the container declares (`shared_steps.declared_scheduler_config`)
+        sched = TritonSchedulerFactory.create(declared_scheduler_config(
+            self.ctx.pkg.cache_path, self.ctx.pkg.manifest.get("model_name") or ""))
         sched.set_timesteps(ddpm_steps)
 
         if isinstance(pos_cond_np, Tensor):                               # the KV path: conditions on the device

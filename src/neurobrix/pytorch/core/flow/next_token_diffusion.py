@@ -47,7 +47,8 @@ from typing import Any, Dict, List, Optional
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
-from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
+from neurobrix.core.flow.shared_steps import (   # both branches
+    _require_default, declared_scheduler_config, encode_nopad, speech_latent_facts)
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
@@ -117,15 +118,15 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         # ── Generation / diffusion params (data-driven) ──
         _ov = self.ctx.variable_resolver.resolved
-        ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
+        ddpm_steps = int(_require_default(defaults, "num_inference_steps"))
         # CFG scale cascade: CLI `--cfg` (global.guidance_scale) >
-        # defaults.json cfg_scale (required - ZERO FALLBACK). Its prediction
+        # defaults.json guidance_scale (required - ZERO FALLBACK). Its prediction
         # head's neutral scale (cfg_steps.NEUTRAL_SCALE) leaves the negative context irrelevant.
         _cfg_override = _ov.get("global.guidance_scale")
         if _cfg_override is not None:
             cfg_scale = float(_cfg_override)
         else:
-            cfg_scale = float(_require_default(defaults, "cfg_scale"))
+            cfg_scale = float(_require_default(defaults, "guidance_scale"))
         # One diffusion-noise generator for the whole run: advances across steps
         # (fresh init noise per step) yet makes the run reproducible. SHARED with
         # the triton next_token_diffusion handler: both draw init noise from the
@@ -137,9 +138,8 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         import numpy as _np_vv
         _seed = _ov.get("global.seed")
         diffusion_gen = _np_vv.random.RandomState(int(_seed) if _seed is not None else 0)
-        scaling = float(_require_default(defaults, "speech_scaling_factor"))
-        bias = float(_require_default(defaults, "speech_bias_factor"))
-        vae_dim = int(_require_default(defaults, "acoustic_vae_dim"))
+        vae_dim, scaling, bias = speech_latent_facts(
+            self.ctx.pkg.cache_path, self.ACOUSTIC_TOK, self.ctx.pkg.manifest.get("model_name") or "")
 
         # ── Build the LM prompt exactly as the VibeVoice processor (text-only) ──
         prompt = self.ctx.variable_resolver.resolved.get("global.prompt")
@@ -509,24 +509,11 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         return speech[: speech.shape[0] // 2]                                # [1, 64]
 
     def _build_scheduler(self):
-        """Instantiate DPMSolverMultistepScheduler matching VibeVoice/diffusers defaults."""
+        """The diffusion head's scheduler, the class and configuration the container declares
+        (`shared_steps.declared_scheduler_config`)."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
-        defaults = self.ctx.pkg.defaults
-        config = {
-            "_class_name": "DPMSolverMultistepScheduler",
-            "num_train_timesteps": int(_require_default(defaults, "ddpm_num_steps")),
-            "beta_start": 0.0001,
-            "beta_end": 0.02,
-            "beta_schedule": _require_default(defaults, "ddpm_beta_schedule"),
-            "prediction_type": _require_default(defaults, "prediction_type"),
-            "solver_order": 2,
-            "algorithm_type": "dpmsolver++",
-            "solver_type": "midpoint",
-            "timestep_spacing": "linspace",
-            "final_sigmas_type": "zero",
-            "lower_order_final": True,
-        }
-        return SchedulerFactory.create(config)
+        return SchedulerFactory.create(declared_scheduler_config(
+            self.ctx.pkg.cache_path, self.ctx.pkg.manifest.get("model_name") or ""))
 
     # ─── Component invocations (direct executor.run for full input control) ────
 

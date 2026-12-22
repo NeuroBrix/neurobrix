@@ -13,7 +13,7 @@ SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 
 def _ctx(executors):
-    defaults = {"audio_output_type": "snac_tokens", "audio_token_start": 128266, "vocab_size": 156940}
+    defaults = {"audio_output_type": "snac_tokens", "audio_token_start": 128266}
     resolved = {"global.generated_token_ids": list(range(128266, 128266 + 14))}
     return SimpleNamespace(pkg=SimpleNamespace(defaults=defaults), variable_resolver=SimpleNamespace(resolved=resolved),
                            executors=executors, primary_device="cpu", mode="compiled")

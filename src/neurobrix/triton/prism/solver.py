@@ -4293,7 +4293,7 @@ class PrismSolver:
                     comp.name, _executed.graph,
                     getattr(_executed, "weights_index", None) or getattr(_executed, "weight_index", None),
                     dtype_mult, _lm,
-                    (_lm or {}).get("component_name") or (self._read_defaults(container) or {}).get("lm_component"))
+                    self._decoder_component(container))
                 if _topo is not None:
                     self._expert_topology[comp.name] = _topo
                     # the graph its fused MoE ops live in, for what a card running one of them holds (`_moe_op_reserve_mb`)
@@ -4733,23 +4733,27 @@ class PrismSolver:
                 "flows refuse it at execute, and a plan cannot cut a fusion it cannot describe.")
         return bool(lm["norm_topk_prob"])
 
+    def _decoder_component(self, container) -> Optional[str]:
+        """The component the container's flow runs as its KV-cached decoder (`topology.json` flow, contract 2.6),
+        or None when the flow decodes nothing: the one name `lm_config` describes."""
+        from neurobrix.core.runtime.lm_facts import decode_lm_component
+        topology = self._flow_topology(container)
+        return decode_lm_component(topology, list((topology.get("components") or {}).keys()))
+
     def _read_lm_config(self, container) -> Optional[Dict]:
         """The LM facts of the decoder this container's flow runs, or None when it runs none: the
         package's `lm_config` (contract 2.7.2). A flow that opens a decode session on a package
         carrying none is refused by name (`core.runtime.lm_facts.lm_config_of`, one reader for the
         plan and both engines): its KV-cached decoder once ran unplanned (VibeVoice, 2026-09-29:
         714 MiB)."""
-        from neurobrix.core.runtime.lm_facts import decode_lm_component, lm_config_of
+        from neurobrix.core.runtime.lm_facts import lm_config_of
         defaults = self._read_defaults(container)
         if not defaults:
             return None
         if defaults.get("lm_config"):
             return defaults.get("lm_config")
-        topology = self._flow_topology(container)
-        lm = decode_lm_component(topology, list((topology.get("components") or {}).keys()))
-        if lm is None:
-            return None
-        return {**lm_config_of(defaults, lm), "component_name": lm}
+        lm = self._decoder_component(container)
+        return None if lm is None else lm_config_of(defaults, lm)      # a decoder without its facts: refused by name
 
     def _kv_sequences(self, container) -> int:
         """How many sequences the decode cache holds at once (`lm_facts.decode_sequences`): the
