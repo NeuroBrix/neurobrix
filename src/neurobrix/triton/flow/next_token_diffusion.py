@@ -174,8 +174,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 f"(emitted {len(emitted_tokens)} tokens, {n_diffusion} diffusion).")
 
         waveform = audio_chunks[0] if len(audio_chunks) == 1 else nbxtensor.cat(audio_chunks, -1)  # [1,1,T]
-        sr = float(defaults.get("sample_rate", 24000))
-        _log.debug(f"   [Output] waveform {list(waveform.shape)} ({waveform.shape[-1] / sr:.2f}s)")
+        _log.debug(f"   [Output] waveform {list(waveform.shape)} samples")
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
         if not self.ctx.persistent_mode:

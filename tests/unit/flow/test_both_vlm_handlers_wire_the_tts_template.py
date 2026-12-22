@@ -91,10 +91,10 @@ def _assert_tail_and_stop(handler, vlm):
 def test_the_compiled_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypatch):
     torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.flow import vlm as handler_mod
-    from neurobrix.pytorch.core.module.audio import input_processor
+    from neurobrix.core.module.audio import mel_dsp
 
-    monkeypatch.setattr(input_processor.AudioInputProcessor, "process",
-                        staticmethod(lambda *a, **k: torch.zeros(80, MEL_FRAMES)))
+    monkeypatch.setattr(mel_dsp, "vlm_audio_mel",
+                        lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     lm_exec = SimpleNamespace(_dag={"tensors": {"input::position_ids": {"shape": [1, "S"]}}})
     stub = _stub_handler("unused", torch.device("cpu"),
                          _get_compute_dtype=lambda: torch.float32,
@@ -111,7 +111,7 @@ def test_the_triton_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypatc
     graph = tmp_path / "components" / "lm" / "graph.json"
     graph.parent.mkdir(parents=True)
     graph.write_text(json.dumps({"tensors": {"input::position_ids": {"shape": [1, "S"]}}}))
-    monkeypatch.setattr(mel_dsp, "extract_features_np",
+    monkeypatch.setattr(mel_dsp, "vlm_audio_mel",
                         lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     monkeypatch.setattr(handler_mod, "Tensor",
                         SimpleNamespace(from_numpy=lambda arr: _Rows(arr.shape)))

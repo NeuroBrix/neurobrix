@@ -25,8 +25,9 @@ Supported preprocessing types:
                       "tgt_sizes": [[gh, gw]] int32}
 """
 
+import json
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import NamedTuple, Optional, Tuple
 
 import numpy as np
 
@@ -163,74 +164,85 @@ def find_upscale_input_variable(topology: dict) -> str:
     return uniq[0]
 
 
-def load_upscale_image(image_path: str, cache_path: Path):
-    """PIL load → NCHW float32 array with container-declared preprocessing.
+class UpscaleOrigin(NamedTuple):
+    """Where the upscaler's input image sits in what the network received: its size and the border its creator
+    added on the four sides. The output is cut back to it, times the model's scale (`upscale_crop`)."""
+    h: int
+    w: int
+    border: int
 
-    Reads ``modules/processor/preprocessor_config.json`` for the
-    rescale factor and pad alignment. Falls back to the standard
-    1/255 rescale + multiple-of-8 reflect pad when the processor
-    config is absent (the conventional SR defaults). Returns
-    ``(array, (orig_h, orig_w))`` - the executor puts the array in the
-    engine's container (R33: no torch here). Shared by ``nbx upscale`` and the
-    serving warm path - one preprocessing, every entry point.
-    """
-    import json
 
+#: contract 2.5 `pad_mode` for `upscaler_image` (amendment 11)
+UPSCALE_PAD_MODES = ("symmetric", "reflect")
+
+
+def upscale_facts(cache_path: Path) -> dict:
+    """The upscaler's preprocessing facts, read from `modules/processor/preprocessor_config.json` by the container
+    contract (2.5, amendment 11), refused by name when absent: the rescale, the alignment pad (its size, its mode,
+    whether an aligned image still gets a window), the border the creator adds before anything else, and the patches
+    the creator always runs the network over (null: the whole image)."""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    cp = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
+    where = "modules/processor/preprocessor_config.json"
+    if not cp.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} is absent; an upscaler carries its "
+                              f"preprocessing facts there (contract 2.5). Rebuild the container.")
+    cfg = json.loads(cp.read_text(encoding="utf-8"))
+    read_fact(cfg, "type", where=where, kind=str, allowed=("upscaler_image",))
+    f = {"do_rescale": read_fact(cfg, "do_rescale", where=where, kind=bool),
+         "do_pad": read_fact(cfg, "do_pad", where=where, kind=bool),
+         "border_pad": read_fact(cfg, "border_pad", where=where, kind=int),
+         "patches": read_fact(cfg, "patches", where=where, kind=dict, nullable=True)}
+    if f["border_pad"] < 0:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'border_pad' = {f['border_pad']} is < 0.")
+    if f["do_rescale"]:
+        f["rescale_factor"] = read_fact(cfg, "rescale_factor", where=where, kind=float)
+    if f["do_pad"]:
+        f["pad_size"] = read_fact(cfg, "pad_size", where=where, kind=int)
+        f["pad_mode"] = read_fact(cfg, "pad_mode", where=where, kind=str, allowed=UPSCALE_PAD_MODES)
+        f["pad_when_aligned"] = read_fact(cfg, "pad_when_aligned", where=where, kind=bool)
+        if f["pad_size"] < 1:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'pad_size' = {f['pad_size']} is < 1.")
+    if f["patches"] is not None:
+        pw = f"{where} patches"
+        f["patches"] = {"size": read_fact(f["patches"], "size", where=pw, kind=int),
+                        "padding": read_fact(f["patches"], "padding", where=pw, kind=int),
+                        "pad_mode": read_fact(f["patches"], "pad_mode", where=pw, kind=str, allowed=("edge",))}
+    return f
+
+
+def _align_pad(n: int, size: int, when_aligned: bool) -> int:
+    """Rows (or columns) added after `n` to reach a multiple of `size`: SwinIR and Swin2SR add a whole window even
+    to an aligned image (`(n // size + 1) * size - n`), HAT and DRCT add nothing then."""
+    return (n // size + 1) * size - n if when_aligned else (size - n % size) % size
+
+
+def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrigin]:
+    """An RGB uint8 image [H, W, 3] to the network's NCHW float32 input by the creator's steps: rescale, the border
+    on the four sides (repeated mirror, `symmetric`), then the alignment pad at the bottom and the right."""
+    h, w = int(rgb.shape[0]), int(rgb.shape[1])
+    arr = rgb.astype(np.float32)
+    if facts["do_rescale"]:
+        arr = arr * np.float32(facts["rescale_factor"])
+    b = facts["border_pad"]
+    if b:
+        arr = np.pad(arr, ((b, b), (b, b), (0, 0)), mode="symmetric")
+    if facts["do_pad"]:
+        ph = _align_pad(arr.shape[0], facts["pad_size"], facts["pad_when_aligned"])
+        pw = _align_pad(arr.shape[1], facts["pad_size"], facts["pad_when_aligned"])
+        if ph or pw:
+            arr = np.pad(arr, ((0, ph), (0, pw), (0, 0)), mode=facts["pad_mode"])
+    return np.ascontiguousarray(arr.transpose(2, 0, 1)[None]), UpscaleOrigin(h, w, b)
+
+
+def load_upscale_image(image_path: str, cache_path: Path) -> Tuple[np.ndarray, UpscaleOrigin]:
+    """PIL load, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
+    forward_pass flow (`upscale_patches.py`). Returns the NCHW float32 array and
+    where the image sits in it; the executor puts the array in the engine's container (R33: no torch here). Shared by
+    `nbx upscale`, `run` and the serving warm path: one preprocessing, every entry point."""
     from PIL import Image
-
-    img = Image.open(image_path).convert("RGB")
-
-    proc_cfg = {}
-    proc_file = (cache_path / "modules" / "processor"
-                 / "preprocessor_config.json")
-    if proc_file.exists():
-        with open(proc_file, encoding="utf-8") as f:
-            proc_cfg = json.load(f)
-
-    rescale_factor = (
-        proc_cfg.get("rescale_factor", 1.0 / 255.0)
-        if proc_cfg.get("do_rescale", True)
-        else 1.0
-    )
-    # Pad alignment, in declaration order: the processor config (the
-    # transformers-route contract), then the topology's extracted
-    # window_size (the pth-route contract - HAT's window is 16, and the
-    # hardcoded 8 fed it a H=200 tensor that crashed the first window
-    # view at any size that is a multiple of 8 but not 16; found by the
-    # 2026-08-29 odd-size smoke). The literal 8 survives only as the
-    # last-resort default for containers that declare neither.
-    pad_size = None
-    if proc_cfg.get("do_pad", True):
-        pad_size = proc_cfg.get("pad_size")
-    else:
-        pad_size = 1
-    if pad_size is None:
-        topo_file = cache_path / "topology.json"
-        if topo_file.exists():
-            with open(topo_file, encoding="utf-8") as f:
-                _topo = json.load(f)
-            for _comp_vals in (_topo.get("extracted_values") or {}).values():
-                if isinstance(_comp_vals, dict) and "window_size" in _comp_vals:
-                    _ws = _comp_vals["window_size"]
-                    if isinstance(_ws, int) and _ws >= 1:
-                        pad_size = _ws
-                    break
-    if pad_size is None:
-        pad_size = 8
-
-    arr = np.asarray(img, dtype=np.float32) * float(rescale_factor)
-    # HWC → CHW → NCHW
-    tensor = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
-
-    # Pad H and W up to a multiple of `pad_size` (reflect padding - the
-    # mirror without its edge, the Swin2SR image processor convention).
-    _, _, h, w = tensor.shape
-    pad_h = (pad_size - h % pad_size) % pad_size
-    pad_w = (pad_size - w % pad_size) % pad_size
-    if pad_h or pad_w:
-        tensor = np.pad(tensor, ((0, 0), (0, 0), (0, pad_h), (0, pad_w)), mode="reflect")
-
-    return np.ascontiguousarray(tensor), (h, w)
+    facts = upscale_facts(cache_path)
+    return upscale_array(np.asarray(Image.open(image_path).convert("RGB")), facts)
 
 
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:

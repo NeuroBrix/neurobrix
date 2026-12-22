@@ -1,165 +1,87 @@
-"""
-Output Processor Module - Data-Driven Post-Processing
+"""The image and video output brick: the decoded array, from the model's range to the file's integers, by the
+container's facts (contract 2.7, `runtime/defaults.json`): `output_range` and `output_processing` (clamp before the
+normalisation and its range, the normalisation, the gamma, the rounding to integers). Every value is the model's,
+read by the container contract and refused by name when absent (red line 23); the engine holds none of its own.
 
-Handles VAE output normalization and corrections based on component configuration.
-Supports different VAE architectures (AutoencoderKL, AutoencoderDC, etc.) without
-hardcoding model-specific logic.
-
-Configuration is read from:
-1. Component profile.json (config._class_name)
-2. Runtime defaults (output_processing section)
-
-ZERO HARDCODE: All behavior driven by configuration, not model names.
-"""
+Pure numpy, one copy for both engines (owner rule 08/12: a brick on host arrays)."""
 from __future__ import annotations
 
-import json
-from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, List, TYPE_CHECKING
-
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Mapping, Tuple
+
+import numpy as np
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.loader import RuntimePackage
 
-
-@dataclass
-class ProcessorConfig:
-    """Configuration for output processing."""
-    vae_class: str = ""
-    clamp_before_normalize: bool = False
-    clamp_range: Tuple[float, float] = (-1.0, 1.0)
-    normalize: bool = True
-
-    # Future extensibility
-    gamma_correction: float = 1.0
-    color_space: str = "rgb"
+#: contract 2.7 `output_processing.rounding` (amendment 12): how the creator turns [0, 1] into integers
+ROUNDINGS = ("nearest_even", "half_up", "floor")
 
 
-# Registry of VAE classes that require pre-normalization clamping
-# Data-driven: can be extended via config without code changes
-VAE_CLAMP_REGISTRY: Dict[str, Dict[str, Any]] = {
-    "AutoencoderDC": {
-        "clamp_before_normalize": True,
-        "description": "DC-AE can produce values outside [-1, 1]"
-    },
-    # Add future VAE types here as needed
-}
+def _pair(member: Mapping[str, Any], key: str, where: str) -> Tuple[float, float]:
+    v = read_fact(member, key, where=where, kind=list)
+    if len(v) != 2 or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v) or v[0] >= v[1]:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {v!r} is not [min, max] with min < max.")
+    return float(v[0]), float(v[1])
 
 
+@dataclass(frozen=True)
 class OutputProcessor:
-    """
-    Data-driven output processor for VAE outputs.
+    """The container's output facts and the steps they name."""
+    output_range: Tuple[float, float]
+    clamp_before_normalize: bool
+    clamp_range: Tuple[float, float]
+    normalize: bool
+    gamma_correction: float
+    rounding: str
 
-    Determines processing steps based on VAE architecture and configuration,
-    not model names. This ensures universality and extensibility.
-    """
-
-    def __init__(self, config: ProcessorConfig):
-        self.config = config
+    @classmethod
+    def from_defaults(cls, defaults: Mapping[str, Any], where: str) -> "OutputProcessor":
+        """The facts of one container's `runtime/defaults.json` (`where` names it in a refusal)."""
+        proc = read_fact(defaults, "output_processing", where=where, kind=dict)
+        pwhere = f"{where} output_processing"
+        gamma = read_fact(proc, "gamma_correction", where=pwhere, kind=float)
+        if gamma <= 0:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {pwhere} 'gamma_correction' = {gamma!r} is not > 0.")
+        return cls(output_range=_pair(defaults, "output_range", where),
+                   clamp_before_normalize=read_fact(proc, "clamp_before_normalize", where=pwhere, kind=bool),
+                   clamp_range=_pair(proc, "clamp_range", pwhere),
+                   normalize=read_fact(proc, "normalize", where=pwhere, kind=bool),
+                   gamma_correction=float(gamma),
+                   rounding=read_fact(proc, "rounding", where=pwhere, kind=str, allowed=ROUNDINGS))
 
     @classmethod
     def from_package(cls, pkg: "RuntimePackage") -> "OutputProcessor":
-        """
-        Create processor from RuntimePackage.
+        name = (getattr(pkg, "manifest", None) or {}).get("model_name") or "?"
+        return cls.from_defaults(pkg.defaults or {}, f"{name} runtime/defaults.json")
 
-        Reads VAE configuration to determine required processing steps.
-        ZERO HARDCODE: Uses component config, not model name matching.
-        """
-        config = ProcessorConfig()
-
-        # Load the VAE profile to get _class_name. Absent profile is a
-        # legitimate "no VAE → defaults apply" (the .exists() guard skips
-        # without error). But an EXISTING profile that fails to parse must
-        # NOT silently fall back to clamp_before_normalize=False - that
-        # produces an out-of-range VAE image with zero diagnostic. ZERO
-        # FALLBACK: surface the real error (D3.1).
-        # Use cache_path (where files are extracted), not root_path (.nbx file)
-        vae_profile_path = pkg.cache_path / "components" / "vae" / "profile.json"
-        if vae_profile_path.exists():
-            try:
-                with open(vae_profile_path, encoding="utf-8") as f:
-                    vae_profile = json.load(f)
-            except (OSError, ValueError) as e:
-                raise RuntimeError(
-                    f"VAE profile present but unreadable at "
-                    f"{vae_profile_path}: {e}. Refusing to silently "
-                    f"continue with clamp defaults (would yield an "
-                    f"out-of-range VAE image)."
-                ) from e
-
-            vae_class = vae_profile.get("config", {}).get("_class_name", "")
-            config.vae_class = vae_class
-
-            # Check registry for this VAE class
-            if vae_class in VAE_CLAMP_REGISTRY:
-                registry_config = VAE_CLAMP_REGISTRY[vae_class]
-                config.clamp_before_normalize = registry_config.get(
-                    "clamp_before_normalize", False
-                )
-
-        # Check for custom output_processing in defaults
-        if hasattr(pkg, 'defaults') and pkg.defaults:
-            output_proc = pkg.defaults.get("output_processing", {})
-            if output_proc:
-                config.clamp_before_normalize = output_proc.get(
-                    "clamp_before_normalize",
-                    config.clamp_before_normalize
-                )
-                if "clamp_range" in output_proc:
-                    config.clamp_range = tuple(output_proc["clamp_range"])
-                config.gamma_correction = output_proc.get(
-                    "gamma_correction",
-                    config.gamma_correction
-                )
-
-        return cls(config)
-
-
-    def process(
-        self,
-        tensor: Any,
-        output_range: Tuple[float, float]
-    ) -> Any:
-        """
-        Apply all configured processing steps to the tensor.
-
-        Args:
-            tensor: Raw VAE output tensor
-            output_range: Expected output range [min, max]
-
-        Returns:
-            Processed tensor normalized to [0, 1]
-        """
-        min_val, max_val = output_range
-
-        # Step 1: Pre-normalization clamping (for VAEs that exceed expected range)
-        if self.config.clamp_before_normalize:
-            tensor = tensor.clamp(min_val, max_val)
-
-        # Step 2: Normalize to [0, 1]
-        if self.config.normalize:
-            tensor = (tensor - min_val) / (max_val - min_val)
-
-        # Step 3: Gamma correction (if configured)
-        if self.config.gamma_correction != 1.0:
-            tensor = tensor.pow(1.0 / self.config.gamma_correction)
-
-        return tensor
-
-    def process_array(self, arr, output_range: Tuple[float, float]):
-        """The same steps as ``process`` on a float32 array - the output
-        boundary's container for both engines (R33: no torch on the Triton
-        branch). Clamp → normalise to [0, 1] → gamma, in float32."""
-        import numpy as np
-        min_val, max_val = output_range
+    def process_array(self, arr) -> np.ndarray:
+        """The decoded array to [0, 1], in float32: the clamp the creator runs before the normalisation, the
+        normalisation from `output_range`, the gamma, then the [0, 1] bound every creator's conversion takes."""
         arr = np.asarray(arr, dtype=np.float32)
-        if self.config.clamp_before_normalize:
-            arr = np.clip(arr, min_val, max_val)
-        if self.config.normalize:
-            arr = (arr - np.float32(min_val)) / np.float32(max_val - min_val)
-        if self.config.gamma_correction != 1.0:
-            arr = np.power(arr, np.float32(1.0 / self.config.gamma_correction))
-        return arr
+        if self.clamp_before_normalize:
+            arr = np.clip(arr, np.float32(self.clamp_range[0]), np.float32(self.clamp_range[1]))
+        if self.normalize:
+            lo, hi = self.output_range
+            arr = (arr - np.float32(lo)) / np.float32(hi - lo)
+        if self.gamma_correction != 1.0:
+            arr = np.power(np.clip(arr, 0, None), np.float32(1.0 / self.gamma_correction))
+        return np.clip(arr, 0, 1)
 
-
+    def to_integers(self, arr01: np.ndarray, bits: int) -> np.ndarray:
+        """[0, 1] floats to unsigned integers of `bits` (8 or 16) by the creator's rounding: `nearest_even` is numpy's
+        and torch's round (halves to even), `half_up` adds 0.5 and truncates (torchvision `save_image`), `floor`
+        truncates."""
+        if bits not in (8, 16):
+            raise RuntimeError(f"ZERO FALLBACK: an image is written with 8 or 16 bits, not {bits}.")
+        top = np.float32(255 if bits == 8 else 65535)
+        scaled = np.asarray(arr01, dtype=np.float32) * top
+        if self.rounding == "nearest_even":
+            scaled = np.rint(scaled)
+        elif self.rounding == "half_up":
+            scaled = np.floor(scaled + np.float32(0.5))
+        else:
+            scaled = np.floor(scaled)
+        return np.clip(scaled, 0, top).astype(np.uint8 if bits == 8 else np.uint16)

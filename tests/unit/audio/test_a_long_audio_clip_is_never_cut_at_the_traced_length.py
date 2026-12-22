@@ -38,6 +38,8 @@ def _ctx(dims):
 SYMBOLIC_FRAMES = [_sym("s0", 1), _sym("s1", 700), 160]       # [batch, frames, feats]: frames traced at 700
 FROZEN_FRAMES = [_sym("s0", 1), 128, 3000]                    # [batch, mels, frames]: frames frozen at 3000
 WRAPPED_MELS = [_sym("s0", 1), {"type": "const", "value": 128}, 3000]   # the mel dim a literal wrapped in a dict
+# The front end each layout belongs to: the container's preprocessor_config `type`, never read off the graph.
+FRONT_END = {id(SYMBOLIC_FRAMES): "conformer_mel", id(FROZEN_FRAMES): "whisper_mel", id(WRAPPED_MELS): "whisper_mel"}
 
 
 def _reader(dims):
@@ -46,8 +48,7 @@ def _reader(dims):
 
 
 def _layout(dims):
-    from neurobrix.core.module.audio.mel_dsp import resolve_preprocessing
-    return resolve_preprocessing("raw_waveform", _reader(dims))
+    return FRONT_END[id(dims)]
 
 
 def _pytorch_fit(dims, feats):
@@ -110,7 +111,6 @@ def test_a_dim_outside_the_symbolic_vocabulary_is_refused_by_name():
 def test_a_literal_wrapped_in_a_dict_is_a_frozen_dim(literal):
     dims = [_sym("s0", 1), literal, 3000]
     assert _reader(dims) == (None, 128, 3000)
-    assert _layout(dims) == "mel_spectrogram", "the mel layout is seen through a wrapped literal"
 
 
 @pytest.mark.parametrize("branch", sorted(BRANCHES))
@@ -121,23 +121,13 @@ def test_a_feature_axis_of_another_width_is_refused_not_padded(branch):
     assert out.shape == (1, 128, 3000), "the time axis of the same layout is still zero-padded"
 
 
-@pytest.mark.parametrize("dims,want", [
-    (SYMBOLIC_FRAMES, "conformer"),                           # [B, frames, 160]
-    ([_sym("s0", 1), 128, _sym("s1", 3000)], "mel_spectrogram"),   # [B, mels, frames]
-    (FROZEN_FRAMES, "mel_spectrogram"),
-])
-def test_the_feature_layout_is_read_through_a_symbolic_dim(dims, want):
-    from neurobrix.core.module.audio.mel_dsp import resolve_preprocessing
-    assert _layout(dims) == want
-    assert resolve_preprocessing("conformer", (None, 128, None)) == "conformer", "a declared layout is kept"
-
-
 def test_a_raw_waveform_keeps_its_length_on_a_symbolic_dim_and_is_refused_past_a_frozen_one(tmp_path):
     sf = pytest.importorskip("soundfile")
     from neurobrix.core.module.audio.mel_dsp import _raw_waveform
     wav = tmp_path / "clip.wav"
     sf.write(str(wav), _clip((24000,)) * 0.1, 16000)
-    assert _raw_waveform(str(wav), tmp_path, (None, 1, None)).shape == (1, 1, 24000)
-    assert _raw_waveform(str(wav), tmp_path, (None, 1, 32000)).shape == (1, 1, 32000)
+    front = {"type": "raw_waveform", "sample_rate": 16000}
+    assert _raw_waveform(str(wav), front, (None, 1, None)).shape == (1, 1, 24000)
+    assert _raw_waveform(str(wav), front, (None, 1, 32000)).shape == (1, 1, 32000)
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*24000.*16000"):
-        _raw_waveform(str(wav), tmp_path, (None, 1, 16000))
+        _raw_waveform(str(wav), front, (None, 1, 16000))

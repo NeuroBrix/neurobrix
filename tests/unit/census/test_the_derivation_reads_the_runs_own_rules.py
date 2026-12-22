@@ -238,9 +238,9 @@ def test_a_diffusion_prompt_is_tokenized_to_the_encoders_declared_length():
 
 
 def test_a_guidance_embedding_denoiser_runs_no_cfg_batch():
-    """`guidance_embedding_component` (the CFG engine's rule): a loop denoiser that takes `guidance`
+    """`guidance_embedding_component` (the plan's flow-binding rule): a loop denoiser that takes `guidance`
     embeds the scale - no batch-2 pass (Flex's walk: 512 text rows, not 1024)."""
-    from neurobrix.triton.cfg.engine import guidance_embedding_component
+    from neurobrix.core.cfg_steps import guidance_embedding_component
     topo = {"flow": {"loop": {"components": ["transformer"]}},
             "components": {"transformer": {"interface": {"inputs": ["hidden_states", "guidance"]}}}}
     assert guidance_embedding_component(topo) == "transformer"

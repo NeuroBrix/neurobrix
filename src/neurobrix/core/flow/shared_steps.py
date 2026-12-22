@@ -11,6 +11,39 @@ from typing import Any, Dict, List, Optional, Tuple
 from neurobrix import branch_door as _branch_door
 
 
+class ForwardPassSteps:
+    """The step the compiled `ForwardPassHandler` and the Triton `TritonForwardPassHandler` ran alike
+    (pytorch/core/flow/forward_pass.py, triton/flow/forward_pass.py). Each handler gives its tensors' three
+    conversions: `_is_tensor(v)`, `_host(v)` (a float32 host array) and `_like(arr, ref)` (`arr` in the container,
+    device and dtype of `ref`)."""
+
+    def _run_over_patches(self, comp_name: str, patches: dict) -> None:
+        """The upscaler's creator runs its network over patches (`core/module/vision/upscale_patches.py`): each patch
+        is bound to the component's input and run, the outputs put back side by side and bound as the component's
+        output, the input restored. The component's output is the one tensor the call made under its name."""
+        from neurobrix.core.module.vision.input_processor import find_upscale_input_variable
+        from neurobrix.core.module.vision.upscale_patches import run_over_patches
+        from neurobrix.core.runtime.output_dispatch import container_upscale_factor
+        res = self.ctx.variable_resolver.resolved
+        key = find_upscale_input_variable(self.ctx.pkg.topology)
+        x, made = res[key], {}
+
+        def run(tile):
+            res[key] = self._like(tile, x)
+            before = {k: id(v) for k, v in res.items()}
+            self._execute_component(comp_name, "forward", None)
+            new = [k for k, v in res.items()
+                   if k.startswith(comp_name + ".") and self._is_tensor(v) and before.get(k) != id(v)]
+            if len(new) != 1:
+                raise RuntimeError(f"ZERO FALLBACK: a patch run of {comp_name!r} made {new}; one output is stitched.")
+            made["key"], made["ref"] = new[0], res[new[0]]
+            return self._host(res[new[0]])
+
+        out = run_over_patches(self._host(x), patches, container_upscale_factor(self.ctx.pkg), run)
+        res[key] = x
+        res[made["key"]] = self._like(out, made["ref"])
+
+
 class VLMSteps:
     """The steps the compiled `VLMEngine` and the Triton `TritonVLMEngine` ran alike (core/flow/vlm.py, triton/flow/vlm.py)."""
 
@@ -292,7 +325,7 @@ def effective_sampling(ctx, defaults):
         if val is None:
             continue
         config[name] = val
-        # EXPLICIT means the value DIFFERS from the registry default,
+        # EXPLICIT means the value DIFFERS from the container's default,
         # not merely that the resolver holds one. The configuration
         # pipeline populates `global.*` from defaults too, so presence
         # alone classifies every inherited field as a user request - the
@@ -300,35 +333,16 @@ def effective_sampling(ctx, defaults):
         # top_k=20 nobody had asked for. Re-requesting the default value
         # lands in the inherited branch, which is harmless: it is the
         # same value that was going to be ignored either way.
-        # The default cascade has two rungs: the model's defaults.json and
-        # the family's defaults (config/families/<family>.yml). A value
-        # equal to EITHER is inherited - the family rung populates
-        # `global.*` for a model whose defaults carry no such key
-        # (audio_llm top_k=50, 2026-09-05: every model of the family refused).
-        inherited = [defaults.get(name), family_default(ctx, name)]
+        ref = defaults.get(name)
         same = False
-        for ref in inherited:
-            if ref is None:
-                continue
+        if ref is not None:
             try:
-                same = same or float(val) == float(ref)
+                same = float(val) == float(ref)
             except (TypeError, ValueError):
-                same = same or val == ref
+                same = val == ref
         if not same:
             explicit.add(name)
     return config, explicit
-
-
-def family_default(ctx, name):
-    """The family-level default of a sampling parameter, or None."""
-    try:
-        family = (getattr(getattr(ctx, "pkg", None), "manifest", None) or {}).get("family")
-        if not family:
-            return None
-        from neurobrix.core.config.loader import get_family_config
-        return ((get_family_config(family) or {}).get("defaults") or {}).get(name)
-    except Exception:
-        return None
 
 
 def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):

@@ -21,7 +21,7 @@ LENGTHS = [1, 5, 23, 31, 200]          # 23 is the length the graphs were captur
 
 def _engine(device):
     resolved = {}
-    ctx = SimpleNamespace(primary_device=device, nbx_path_str="/nowhere", pkg=SimpleNamespace(defaults={}),
+    ctx = SimpleNamespace(primary_device=device, nbx_path_str="/nowhere", pkg=SimpleNamespace(defaults={"phoneme_lang": "a"}),
                           variable_resolver=SimpleNamespace(resolved=resolved))
     return SimpleNamespace(ctx=ctx), resolved
 

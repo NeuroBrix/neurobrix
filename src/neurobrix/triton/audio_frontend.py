@@ -9,8 +9,8 @@ triton compute path imports NO torch. R33: numpy is CPU glue, never torch.
 
 Validated bit-close to the original vendor extractors (whisper mel maxdiff
 ~1.7e-5, conformer ~1.3e-5; filterbank ~5e-6 - fp32-level), then proven by STT.
-Preprocessing types: mel_spectrogram (Whisper/Voxtral), nemo_mel (Canary),
-conformer (Granite), raw_waveform (Parakeet).
+Front ends: whisper_mel (Whisper/Voxtral), nemo_mel (Canary), conformer_mel
+(Granite), raw_waveform, as the container's preprocessor_config `type` names them.
 
 Two totally separate front-ends (R30/two-modes): the PyTorch flows call
 core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
@@ -18,26 +18,21 @@ flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share 
 same DSP core (mel_dsp.py).
 """
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple  # noqa: F401
+from typing import Dict, List
 
 import numpy as np
 
 from nbxtensor import Tensor
 
 # Shared vendor-free DSP - single source of truth (compiled + triton).
-from neurobrix.core.module.audio.mel_dsp import (  # noqa: F401
-    _load_audio,
-    _stft_power,
-    _hz_to_mel,
-    _mel_to_hz,
-    _mel_filters,
-    _whisper_mel,
-    _conformer_mel,
-    _nemo_mel,
-    _raw_waveform,
+from neurobrix.core.module.audio.mel_dsp import (
+    audio_front_end,
     extract_features_np,
+    fixed_window_mels,
     frozen_dim_padding,
-    resolve_preprocessing,
+    time_extent,
+    whisper_seek_context,
+    whisper_window_mel,
 )
 from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np
 from neurobrix.core.flow.audio_utils import get_component_input_shape, requested_voice, shipped_voices
@@ -161,8 +156,8 @@ def _load_voicepack_np(engine, phoneme_count: int) -> None:
 def preprocess_phonemizer_input_np(engine, prompt: str, phoneme_vocab: Dict) -> None:
     """Zero-torch g2p: text → IPA → phoneme IDs, bound as NBXTensor. Mirror of
     core/audio_frontend.preprocess_phonemizer_input (which uses torch)."""
-    klang = engine.ctx.pkg.defaults.get("phoneme_lang", "a")
-    from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
+    from neurobrix.core.module.audio.g2p import phoneme_ids, phoneme_lang_of, request_voice
+    klang = phoneme_lang_of(engine.ctx.pkg.defaults)
     # R30 mirror of the compiled path (core/audio_frontend.py): ONE text-to-ids function, whose
     # language gate refuses a voice the embedded lexicon does not speak - measured NOT to
     # fire here once when it lived only in the compiled path (vitrine 2026-09-16, 17:47).
@@ -207,14 +202,12 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     if audio_path is None:
         raise RuntimeError("ZERO FALLBACK: Audio model requires global.audio_path "
                            "(use --audio <path>).")
-    preprocessing = input_config.get("preprocessing")
-    if preprocessing is None:
-        raise RuntimeError("ZERO FALLBACK: topology.flow.audio.input.preprocessing required.")
     variable = input_config.get("variable", "global.input_features")
 
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-    preprocessing = resolve_preprocessing(preprocessing, input_shape)
+    front = audio_front_end(Path(find_model_config_path(ctx)))
+    preprocessing = front["type"]
 
     _log.debug(f"   [Audio·np] Loading: {audio_path}")
 
@@ -233,12 +226,9 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     # Only the encoder_decoder flow consumes the seek context (the
     # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     _flow_type = ctx.pkg.topology.get("flow", {}).get("type")
-    if (preprocessing == "mel_spectrogram" and _flow_type == "encoder_decoder"
+    if (preprocessing == "whisper_mel" and _flow_type == "encoder_decoder"
             and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
-        from neurobrix.core.module.audio.mel_dsp import (
-            whisper_seek_context, whisper_window_mel)
-        _seek = whisper_seek_context(
-            str(audio_path), Path(find_model_config_path(ctx)), input_shape)
+        _seek = whisper_seek_context(str(audio_path), front)
         if _seek is not None:
             def _build(mel_np):
                 _set_device_for(ctx)   # the encoder's device, explicitly, every window
@@ -250,18 +240,16 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     # `preprocess_audio_input`: the recording's fixed 30 s windows (numpy)
     # go on ctx._audio_windows as NBXTensors; window 0 is the classic input.
     ctx._audio_windows = None
-    if (feats is None and preprocessing == "mel_spectrogram"
+    if (feats is None and preprocessing == "whisper_mel"
             and _flow_type == "audio_llm"
             and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
-        from neurobrix.core.module.audio.mel_dsp import fixed_window_mels
-        _wins = fixed_window_mels(str(audio_path), Path(find_model_config_path(ctx)), input_shape)
+        _wins = fixed_window_mels(str(audio_path), front)
         if _wins is not None:
             _set_device_for(ctx)
             ctx._audio_windows = [Tensor.from_numpy(_fit(w[None])) for w in _wins]
             feats = _fit(_wins[0][None])
     if feats is None:
-        feats = _fit(extract_features_np(preprocessing, str(audio_path),
-                                         Path(find_model_config_path(ctx)), input_shape))
+        feats = _fit(extract_features_np(front, str(audio_path), input_shape))
     _log.debug("%s", f"   [Audio·np] Features: {tuple(feats.shape)} ({preprocessing})"
                      + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
@@ -275,7 +263,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     short = variable.split(".")[-1] if "." in variable else variable
     ctx.variable_resolver.resolved[short] = nbx
 
-    frames = feats.shape[-1] if preprocessing in ("mel_spectrogram", "nemo_mel") else feats.shape[1]
+    frames = time_extent(feats.shape, preprocessing)
     length = Tensor.from_numpy(np.array([frames], dtype=np.int64))
     for k in ["global.audio_signal_length", "audio_signal_length", "global.length", "length"]:
         ctx.variable_resolver.resolved[k] = length

@@ -128,7 +128,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); the request's --temperature and
+        # container > refusal - core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "audio_llm (compiled)"))
         from neurobrix.core.module.tokenizer.contract import facts_of

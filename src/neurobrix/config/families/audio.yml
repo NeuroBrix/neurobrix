@@ -1,15 +1,9 @@
 # Family-level constants for audio models (STT + TTS)
-# NeuroBrix ZERO HARDCODE: All audio family models share these defaults
+# Engine settings shared by the audio family. No model value lives here (red line 23): every one is the container's.
 
 output_processing:
   layout: "channels_last"    # Audio typically uses [batch, samples, channels]
   channel_axis: -1           # Channels at last dimension
   batch_axis: 0              # Batch at dimension 0
   bit_depth: 16              # 16-bit audio (CD quality)
-  sample_rate: 16000         # 16kHz standard for STT (TTS models override per-model)
-  output_range: [-1.0, 1.0]  # Normalized audio range
   output_format: "wav"       # Default output file format
-
-defaults:
-  temperature: 0.0           # Greedy decoding default for STT
-  max_tokens: 448            # Whisper default max generation length

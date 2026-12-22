@@ -73,7 +73,6 @@ ORCHESTRATOR_MODULES = [
     "neurobrix.core.module.tokenizer.sp_tokenizer",
     "neurobrix.core.module.tokenizer.contract",
     "neurobrix.core.module.vision.input_processor",
-    "neurobrix.pytorch.core.module.audio.input_processor",
     "neurobrix.cli.commands.run",
     "neurobrix.cli.commands.upscale",
     "neurobrix.core.module.text",

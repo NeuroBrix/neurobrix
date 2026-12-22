@@ -58,6 +58,7 @@ def _make_ctx(stage, extra_flow=None, persistent=True):
     defaults = {
         "max_tokens": 3,
         "temperature": 0.0,
+        "repetition_penalty": 1.0,
         "decoder_start_token_id": 50258,
         "suppress_tokens": [1350],
         "begin_suppress_tokens": [],

@@ -283,19 +283,28 @@ def save_text(
     return output_path
 
 
-def container_upscale_factor(pkg):
-    """The container's declared scale factor: topology extracted values
-    first (the pth route emits it), then the manifest. None when the
-    container declares neither - the caller then saves uncropped."""
-    for _vals in ((pkg.topology or {}).get("extracted_values")
-                  or {}).values():
-        if isinstance(_vals, dict) and isinstance(_vals.get("upscale"), int):
-            return _vals["upscale"]
-    for _k in ("upscale", "scale"):
-        _v = (pkg.manifest or {}).get(_k)
-        if isinstance(_v, int) and _v > 0:
-            return _v
-    return None
+def container_upscale_factor(pkg) -> int:
+    """The upscaler's scale, `config.upscale` of its one component's `profile.json` (contract, red line 23), refused
+    by name when absent."""
+    import json as _json
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    comps = list(((pkg.topology or {}).get("components") or {}))
+    if len(comps) != 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): an upscaler has one component; topology.json names {comps}.")
+    prof = pkg.cache_path / "components" / comps[0] / "profile.json"
+    where = f"components/{comps[0]}/profile.json config"
+    config = (_json.loads(prof.read_text(encoding="utf-8")) if prof.is_file() else {}).get("config")
+    return read_fact(config if config is not None else {}, "upscale", where=where, kind=int, allowed=(2, 4, 8))
+
+
+def upscale_crop(arr, origin, scale: int):
+    """The network's output [.., H', W'] cut to the input image times `scale`: the creator's border (times the scale)
+    off the four sides, the alignment pad off the bottom and the right. An output too small for it is refused."""
+    h, w, b = int(origin[0]) * scale, int(origin[1]) * scale, int(origin[2]) * scale
+    if arr.shape[-2] < b + h or arr.shape[-1] < b + w:
+        raise RuntimeError(f"ZERO FALLBACK: the upscaler returned {tuple(arr.shape[-2:])}, smaller than the "
+                           f"{h}x{w} image at border {b} it must hold (scale {scale}).")
+    return arr[..., b:b + h, b:b + w]
 
 
 def png_save_kwargs(family: str, output_path: str) -> Dict[str, Any]:

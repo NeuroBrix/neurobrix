@@ -3,15 +3,15 @@
 Pure numpy + stdlib log-mel / raw-waveform feature extraction. NO torch, NO
 torchaudio, NO librosa, NO transformers. This is the single source of truth for
 the audio front-end DSP: the compiled path
-(`core/module/audio/input_processor.py`) and the triton path
+(`pytorch/core/flow/audio_utils.py`) and the triton path
 (`triton/audio_frontend.py`) both import these functions and only differ in how
 they wrap the resulting numpy array (torch.Tensor vs NBXTensor) at the boundary.
 
 Validated bit-close to the original vendor extractors (whisper mel maxdiff
 ~1.7e-5, conformer ~1.3e-5; filterbank vs torchaudio ~5e-6 - fp32-level), then
 proven by STT of each model. Preprocessing types:
-mel_spectrogram (Whisper/Voxtral), nemo_mel (Canary/Parakeet), conformer
-(Granite), raw_waveform (VibeVoice/Parakeet).
+whisper_mel (Whisper/Voxtral), nemo_mel (Canary/Parakeet), conformer_mel
+(Granite), raw_waveform, as the container's preprocessor_config `type` names them.
 """
 import json
 import math  # noqa: F401  (kept available for downstream callers / parity tooling)
@@ -134,39 +134,78 @@ def _mel_filters(sr: int, n_fft: int, n_mels: int, *, htk: bool, norm,
 # ---------------------------------------------------------------------------
 # extractors (numpy) - bit-close mirrors of the original vendor extractors
 # ---------------------------------------------------------------------------
-def _whisper_mel(audio_path: str, model_path: Path, n_mels_override,
-                 params: "Optional[dict]" = None) -> np.ndarray:
-    """Whisper log-mel (mel_spectrogram). Mirrors WhisperFeatureExtractor.
+# The audio front ends a container names in its preprocessor_config `type` (contract 2.5) and the facts each one
+# reads there at their contract types (`nemo_mel` reads its own, `_NEMO_MEL_FACTS`). Every value is the container's.
+_FRONT_END_FACTS = {
+    "whisper_mel": {"sample_rate": int, "n_fft": int, "hop_length": int, "n_mels": int,
+                    "chunk_length": int, "n_samples": int},
+    "conformer_mel": {"sample_rate": int, "n_fft": int, "win_length": int, "hop_length": int,
+                      "n_mels": int, "frame_stack": int},
+    "raw_waveform": {"sample_rate": int},
+}
 
-    `params` (the topology's audio_preprocessing block, when the build
-    carries one) overrides the file/config defaults - the Qwen3-Omni
-    extractor is a 128-mel VARLEN WhisperFeatureExtractor with NO 30-s
-    chunk (n_samples caps at 300 s): a params block WITHOUT
-    chunk_length keeps the actual audio length instead of padding to
-    the classic Whisper 30-s window."""
-    cfg = {}
-    cp = model_path / "preprocessor_config.json"
-    if cp.exists():
-        cfg = json.load(open(cp, encoding="utf-8"))
-    if params:
-        cfg = {**cfg, **params}
-    n_fft = cfg.get("n_fft", 400)
-    hop = cfg.get("hop_length", 160)
-    sr = cfg.get("sampling_rate", cfg.get("sample_rate", 16000))
-    n_mels = (cfg.get("n_mels") or n_mels_override
-              or cfg.get("feature_size", 80))
-    audio = _load_audio(audio_path, sr)
-    if params and "chunk_length" not in params:
-        # Varlen contract: keep the true length (cap only at the
-        # extractor's own maximum when it declares one).
-        _max = cfg.get("n_samples")
-        if isinstance(_max, int) and _max > 0:
-            audio = audio[:_max]
-    else:
-        chunk = cfg.get("chunk_length", 30)
-        nsamp = chunk * sr
-        audio = audio[:nsamp] if len(audio) >= nsamp else np.pad(audio, (0, nsamp - len(audio)))
-    return _whisper_logmel(audio, sr, n_fft, hop, n_mels)[None]   # [1, n_mels, frames]
+
+def _preprocessor_config(model_path: Path, front_end: str) -> "Tuple[dict, str]":
+    """The container's `preprocessor_config.json` (`model_path` is its `modules/processor` directory) and the
+    name refusals give it; an absent file is refused by name (red line 23)."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    cp = Path(model_path) / "preprocessor_config.json"
+    if not cp.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {cp} is absent; {front_end} carries its "
+                              f"preprocessing facts there (contract 2.5). Rebuild the container.")
+    return json.loads(cp.read_text(encoding="utf-8")), f"{cp}"
+
+
+def _positive_facts(cfg: dict, keys: dict, where: str) -> dict:
+    """`keys` read from `cfg` at their contract types; each one is a count, a rate or a length, so above zero."""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    p = {k: read_fact(cfg, k, where=where, kind=t) for k, t in keys.items()}
+    for k, v in p.items():
+        if v <= 0:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{k}' = {v!r}; the contract "
+                                  f"requires it above zero.")
+    return p
+
+
+def audio_front_end(model_path: Path) -> dict:
+    """The audio front end the container declares: its `type` and the facts that type reads, from
+    `preprocessor_config.json` alone (contract 2.5). The type is never read off the graph's input shape and
+    no value has an engine default: a missing or mistyped fact is refused by name (red line 23)."""
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    cfg, where = _preprocessor_config(model_path, "an audio model")
+    kind = read_fact(cfg, "type", where=where, kind=str, allowed=tuple(_TIME_DIM))
+    if kind == "nemo_mel":
+        return {"type": kind, **nemo_mel_params(model_path)}
+    p = _positive_facts(cfg, _FRONT_END_FACTS[kind], where)
+    if kind == "whisper_mel" and p["n_samples"] != p["chunk_length"] * p["sample_rate"]:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'n_samples' = {p['n_samples']} is not "
+                              f"chunk_length x sample_rate ({p['chunk_length']} x {p['sample_rate']}), "
+                              f"the window the contract defines it as.")
+    return {"type": kind, **p}
+
+
+def _whisper_mel(audio_path: str, p: dict) -> np.ndarray:
+    """Whisper log-mel of one window (WhisperFeatureExtractor called with the creator's `max_length` padding):
+    the clip cut or zero-padded to the container's `n_samples`. [1, n_mels, frames]."""
+    audio = _load_audio(audio_path, p["sample_rate"])
+    nsamp = p["n_samples"]
+    audio = audio[:nsamp] if len(audio) >= nsamp else np.pad(audio, (0, nsamp - len(audio)))
+    return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])[None]
+
+
+# The keys a vlm's audio block (topology.flow.vlm.audio_preprocessing) gives its whisper mel.
+_VLM_MEL_FACTS = {"sample_rate": int, "n_fft": int, "hop_length": int, "n_mels": int}
+
+
+def vlm_audio_mel(audio_path: str, block: dict, where: str) -> np.ndarray:
+    """The whisper log-mel a vlm's audio tower reads, over the clip's own length (the creators' processors call
+    the extractor with `padding=True, truncation=False`), from the facts of the container's audio block `block`
+    (`where` names it); a missing or mistyped fact is refused by name (red line 23). [n_mels, frames]."""
+    from neurobrix.core.config.container_contract import read_fact
+    read_fact(block, "type", where=where, kind=str, allowed=("whisper_mel",))
+    p = _positive_facts(block, _VLM_MEL_FACTS, where)
+    audio = _load_audio(audio_path, p["sample_rate"])
+    return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])
 
 
 def _whisper_logmel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
@@ -184,15 +223,10 @@ def _whisper_logmel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
     return log.astype(np.float32)
 
 
-def _conformer_mel(audio_path: str, model_path: Path, n_mels_override) -> np.ndarray:
-    """Granite conformer: log10 mel + amax norm + frame-stacking."""
-    sr, n_fft, win, hop, n_mels, fs = 16000, 512, 400, 160, 80, 2
-    cp = model_path / "preprocessor_config.json"
-    if cp.exists():
-        c = json.load(open(cp, encoding="utf-8"))
-        sr = c.get("sampling_rate", sr); n_fft = c.get("n_fft", n_fft)
-        win = c.get("win_length", win); hop = c.get("hop_length", hop)
-        n_mels = c.get("n_mels", n_mels); fs = c.get("frame_stack", fs)
+def _conformer_mel(audio_path: str, p: dict) -> np.ndarray:
+    """Granite conformer: log10 mel + amax norm + frame-stacking, from the container's facts."""
+    sr, n_fft, win, hop = p["sample_rate"], p["n_fft"], p["win_length"], p["hop_length"]
+    n_mels, fs = p["n_mels"], p["frame_stack"]
     audio = _load_audio(audio_path, sr)
     power = _stft_power(audio, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
     mf = _mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
@@ -225,13 +259,8 @@ def nemo_mel_params(model_path: Path) -> dict:
     (`model_path` is that directory) at their contract types: the one source both engines read, for
     the mel itself and for any frame arithmetic built on it. A missing file or key is refused by name
     (red line 23): the engine holds no NeMo value of its own."""
-    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-    cp = Path(model_path) / "preprocessor_config.json"
-    where = f"{cp}"
-    if not cp.is_file():
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} is absent; a nemo_mel model carries its "
-                              f"mel facts there (contract 2.5). Rebuild the container.")
-    cfg = json.loads(cp.read_text(encoding="utf-8"))
+    from neurobrix.core.config.container_contract import read_fact
+    cfg, where = _preprocessor_config(model_path, "a nemo_mel model")
     read_fact(cfg, "type", where=where, kind=str, allowed=("nemo_mel",))
     p = {k: read_fact(cfg, k, where=where, kind=t, allowed=a) for k, (t, a) in _NEMO_MEL_FACTS.items()}
     p["win"] = int(p["window_size"] * p["sample_rate"])     # NeMo audio_preprocessing.py: int(size * rate)
@@ -274,28 +303,14 @@ def nemo_mel_np(audio: np.ndarray, p: dict) -> Tuple[np.ndarray, int]:
     return mel[None].astype(np.float32), valid
 
 
-def _nemo_mel(audio_path: str, model_path: Path) -> np.ndarray:
-    """NeMo mel (Parakeet, Canary) of an audio file, from the container's facts. [1, n_mels, frames]."""
-    p = nemo_mel_params(model_path)
+def _nemo_mel(audio_path: str, p: dict) -> np.ndarray:
+    """NeMo mel (Parakeet, Canary) of an audio file, from the container's facts (`nemo_mel_params`). [1, n_mels, frames]."""
     return nemo_mel_np(_load_audio(audio_path, p["sample_rate"]), p)[0]
-
-
-def resolve_preprocessing(preprocessing: str, input_shape) -> str:
-    """The feature extractor the first stage's graph input asks for: a raw-waveform declaration on a
-    graph that takes [B, mels, frames] is a mel spectrogram, one on [B, frames, feats] a conformer front
-    end. A dim the graph declares symbolic (None) is a variable extent, never the feature dim."""
-    if input_shape and len(input_shape) >= 3 and preprocessing == "raw_waveform":
-        d1, d2 = input_shape[1], input_shape[2]
-        if d1 in (40, 64, 80, 128) and (d2 is None or d2 > d1):
-            return "mel_spectrogram"
-        if d2 in (40, 64, 80, 128, 160, 256) and (d1 is None or d1 > d2):
-            return "conformer"
-    return preprocessing
 
 
 # The axis each feature extractor's clip extent runs along ([1, frames, feats] for the conformer front end,
 # [1, mels | channels, frames | samples] for every other); every other axis is a feature axis.
-_TIME_DIM = {"mel_spectrogram": 2, "nemo_mel": 2, "raw_waveform": 2, "conformer": 1}
+_TIME_DIM = {"whisper_mel": 2, "nemo_mel": 2, "raw_waveform": 2, "conformer_mel": 1}
 
 
 def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional[list]":
@@ -330,13 +345,9 @@ def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional
     return pads
 
 
-def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
-    """Raw waveform (Parakeet) reshaped to the graph input shape."""
-    sr = 16000
-    cp = model_path / "preprocessor_config.json"
-    if cp.exists():
-        sr = json.load(open(cp, encoding="utf-8")).get("sampling_rate", sr)
-    audio = _load_audio(audio_path, sr)[None]       # [1, samples]
+def _raw_waveform(audio_path: str, p: dict, input_shape) -> np.ndarray:
+    """Raw waveform at the container's sample rate, shaped to the graph input."""
+    audio = _load_audio(audio_path, p["sample_rate"])[None]       # [1, samples]
     if input_shape and len(input_shape) == 3:
         channels = input_shape[1]
         wf = audio[:, None, :]                              # [1, 1, samples]
@@ -347,55 +358,33 @@ def _raw_waveform(audio_path: str, model_path: Path, input_shape) -> np.ndarray:
     return audio.astype(np.float32)
 
 
-def extract_features_np(preprocessing_type: str, audio_path: str, model_path: Path,
-                        input_shape: Optional[Tuple[int, ...]] = None,
-                        params: Optional[dict] = None) -> np.ndarray:
-    n_mels_override = None
-    if input_shape and len(input_shape) >= 3 and input_shape[1] in (40, 64, 80, 128):
-        n_mels_override = input_shape[1]
-    elif input_shape and len(input_shape) == 2 and input_shape[0] in (40, 64, 80, 128):
-        # 2-D packed-varlen contract ([mel, frames] - Qwen3-Omni tower)
-        n_mels_override = input_shape[0]
-    if preprocessing_type == "mel_spectrogram":
-        return _whisper_mel(audio_path, model_path, n_mels_override, params)
-    if preprocessing_type == "conformer":
-        return _conformer_mel(audio_path, model_path, n_mels_override)
-    if preprocessing_type == "nemo_mel":
-        return _nemo_mel(audio_path, model_path)
-    if preprocessing_type == "raw_waveform":
-        return _raw_waveform(audio_path, model_path, input_shape)
-    raise RuntimeError(
-        f"ZERO FALLBACK: unknown numpy audio preprocessing '{preprocessing_type}'. "
-        f"Supported: mel_spectrogram, nemo_mel, conformer, raw_waveform.")
+def extract_features_np(front: dict, audio_path: str,
+                        input_shape: Optional[Tuple[int, ...]] = None) -> np.ndarray:
+    """The features of one clip by the front end `front` (`audio_front_end`) declares."""
+    kind = front["type"]
+    if kind == "whisper_mel":
+        return _whisper_mel(audio_path, front)
+    if kind == "conformer_mel":
+        return _conformer_mel(audio_path, front)
+    if kind == "nemo_mel":
+        return _nemo_mel(audio_path, front)
+    return _raw_waveform(audio_path, front, input_shape)
 
 
-def whisper_seek_context(audio_path: str, model_path: Path,
-                         input_shape: "Optional[Tuple[int, ...]]" = None) -> "Optional[dict]":
+def time_extent(feats_shape, front_end: str) -> int:
+    """The clip's extent along the time axis of `front_end`'s features: the length a graph's length input takes."""
+    return int(feats_shape[_TIME_DIM[front_end]])
+
+
+def whisper_seek_context(audio_path: str, p: dict) -> "Optional[dict]":
     """Long-form whisper by TIMESTAMP SEEK (the vendor's own algorithm,
     rules in `stt_longform`): the flow decodes a window with timestamps,
     seeks to the end of the last complete segment and decodes again from
-    there - no word is cut at a fixed window boundary. Returns the audio
-    and the window parameters; each window's mel goes through the
-    window mel code (`whisper_window_mel`)."""
-    cp = model_path / "preprocessor_config.json"
-    if not cp.exists():
-        raise RuntimeError(
-            "ZERO FALLBACK: long-form whisper needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
-    cfg = json.load(open(cp, encoding="utf-8"))
-    sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
-    hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
-    if None in (sr, hop, n_fft, chunk_s):
-        raise RuntimeError(
-            "ZERO FALLBACK: preprocessor_config.json must carry sampling_rate, "
-            f"hop_length, n_fft and chunk_length for long-form (got {cfg}).")
-    n_mels_override = None
-    if input_shape and len(input_shape) >= 3 and input_shape[1] in (40, 64, 80, 128):
-        n_mels_override = input_shape[1]
-    n_mels = cfg.get("n_mels") or n_mels_override or cfg.get("feature_size")
-    if not n_mels:
-        raise RuntimeError("ZERO FALLBACK: preprocessor_config.json carries no n_mels/feature_size.")
-    nsamp = int(chunk_s) * int(sr)
+    there - no word is cut at a fixed window boundary. `p` is the whisper
+    front end (`audio_front_end`). Returns the audio and the window
+    parameters; each window's mel goes through the window mel code
+    (`whisper_window_mel`)."""
+    sr, hop, nsamp = p["sample_rate"], p["hop_length"], p["n_samples"]
     audio = _load_audio(audio_path, sr)
     if len(audio) <= nsamp:
         return None   # one window: the classic path, nothing computed twice
@@ -405,57 +394,38 @@ def whisper_seek_context(audio_path: str, model_path: Path,
     # (openai `log_mel_spectrogram(audio, padding=N_SAMPLES)` then
     # `pad_or_trim`; transformers pads the feature slice the same way).
     padded = np.pad(audio, (0, nsamp))
-    mel_full = _whisper_logmel(padded, int(sr), int(n_fft), int(hop), int(n_mels))
-    content = len(audio) // int(hop)
-    return {"audio": audio, "sr": int(sr), "nsamp": nsamp, "hop": int(hop),
-            "chunk_s": float(chunk_s), "frames": nsamp // int(hop),
+    mel_full = _whisper_logmel(padded, sr, p["n_fft"], hop, p["n_mels"])
+    content = len(audio) // hop
+    return {"audio": audio, "sr": sr, "nsamp": nsamp, "hop": hop,
+            "chunk_s": float(p["chunk_length"]), "frames": nsamp // hop,
             "mel_full": np.ascontiguousarray(mel_full[:, :content])}
 
 
-def fixed_window_mels(audio_path: str, model_path: Path,
-                      input_shape: "Optional[Tuple[int, ...]]" = None) -> "Optional[np.ndarray]":
+def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
     """Long-form audio for the whisper-encoder audio LLMs (Voxtral class)
     by FIXED windows - the vendor's own contract (`VoxtralProcessor.
     _retrieve_input_features` / mistral_common `AudioEncoder`): the
     waveform is zero-padded to the next multiple of one window
-    (chunk_length × sampling_rate samples), the log-mel is computed over
-    the WHOLE padded audio (one dynamic-range floor for the recording),
-    and the frames are split into consecutive windows of `frames` each.
-    Every window then goes through the unchanged single-window encoder +
-    projector, and the embeddings are concatenated in order before the
-    prompt (one BEGIN_AUDIO for the whole recording - mistral_common
-    `_encode_audio_tokens`). Returns [n_windows, n_mels, frames], or None
-    when the audio fits one window (the classic path, nothing computed
-    twice). D-AUDIOLLM-LONGFORM, 2026-09-03."""
-    cp = model_path / "preprocessor_config.json"
-    if not cp.exists():
-        raise RuntimeError(
-            "ZERO FALLBACK: long-form audio_llm needs the embedded "
-            f"preprocessor_config.json (sampling rate, hop, window) - missing at {cp}.")
-    cfg = json.load(open(cp, encoding="utf-8"))
-    sr = cfg.get("sampling_rate", cfg.get("sample_rate"))
-    hop, n_fft, chunk_s = cfg.get("hop_length"), cfg.get("n_fft"), cfg.get("chunk_length")
-    if None in (sr, hop, n_fft, chunk_s):
-        raise RuntimeError(
-            "ZERO FALLBACK: preprocessor_config.json must carry sampling_rate, "
-            f"hop_length, n_fft and chunk_length for long-form (got {cfg}).")
-    n_mels_override = None
-    if input_shape and len(input_shape) >= 3 and input_shape[1] in (40, 64, 80, 128):
-        n_mels_override = input_shape[1]
-    n_mels = cfg.get("n_mels") or n_mels_override or cfg.get("feature_size")
-    if not n_mels:
-        raise RuntimeError("ZERO FALLBACK: preprocessor_config.json carries no n_mels/feature_size.")
-    nsamp = int(chunk_s) * int(sr)
+    (`n_samples` samples of the whisper front end `p`), the log-mel is
+    computed over the WHOLE padded audio (one dynamic-range floor for the
+    recording), and the frames are split into consecutive windows of
+    `frames` each. Every window then goes through the unchanged
+    single-window encoder + projector, and the embeddings are concatenated
+    in order before the prompt (one BEGIN_AUDIO for the whole recording -
+    mistral_common `_encode_audio_tokens`). Returns [n_windows, n_mels,
+    frames], or None when the audio fits one window (the classic path,
+    nothing computed twice)."""
+    sr, hop, nsamp, n_mels = p["sample_rate"], p["hop_length"], p["n_samples"], p["n_mels"]
     audio = _load_audio(audio_path, sr)
     if len(audio) <= nsamp:
         return None
     n_win = -(-len(audio) // nsamp)               # ceil: next multiple of one window
     padded = np.pad(audio, (0, n_win * nsamp - len(audio)))
-    mel_full = _whisper_logmel(padded, int(sr), int(n_fft), int(hop), int(n_mels))
-    frames = nsamp // int(hop)
+    mel_full = _whisper_logmel(padded, sr, p["n_fft"], hop, n_mels)
+    frames = nsamp // hop
     mel_full = mel_full[:, :n_win * frames]
     return np.ascontiguousarray(
-        mel_full.reshape(int(n_mels), n_win, frames).transpose(1, 0, 2))
+        mel_full.reshape(n_mels, n_win, frames).transpose(1, 0, 2))
 
 
 def whisper_window_mel(seek_ctx: dict, seek: int) -> np.ndarray:

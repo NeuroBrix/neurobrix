@@ -29,7 +29,7 @@ class TextProcessor:
     - SFT format (Janus-style image generation)
     - Basic tokenization (base models, diffusion)
     - Negative/unconditional tokenization (CFG)
-    - Max length cascade (tokenizer config > graph shape > family default)
+    - Max length cascade (tokenizer config > graph shape)
     """
 
     def __init__(

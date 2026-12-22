@@ -43,28 +43,28 @@ def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
     assert "lm_head_executor._dtype_engine.amp_enabled = False" in src[at:nxt]
 
 
-@pytest.mark.parametrize("defaults, family, manifest, want", [
-    ({}, {}, {"dtype": "bfloat16"}, (1, None, "bfloat16")),                       # a served LLM: one prompt, no guidance
-    ({"guidance_scale": 4.5, "dtype": "float16"}, {}, {}, (2, 2, "float16")),      # guidance in force doubles
-    ({"guidance_scale": 1.0}, {}, {"dtype": "float32"}, (1, None, "float32")),     # guidance stated, not in force
-    ({"batch_size": 1}, {"guidance_scale": 7.5}, {"dtype": "float16"}, (2, 2, "float16")),
+@pytest.mark.parametrize("defaults, manifest, want", [
+    ({}, {"dtype": "bfloat16"}, (1, None, "bfloat16")),                       # a served LLM: one prompt, no guidance
+    ({"guidance_scale": 4.5, "dtype": "float16"}, {}, (2, 2, "float16")),      # guidance in force doubles
+    ({"guidance_scale": 1.0}, {"dtype": "float32"}, (1, None, "float32")),     # guidance stated, not in force
+    ({"dtype": "float16"}, {"dtype": "float32"}, (1, None, "float16")),       # the container's dtype before the manifest's
 ])
-def test_the_batch_and_the_dtype_of_a_plan_follow_the_container_not_a_literal(defaults, family, manifest, want):
+def test_the_batch_and_the_dtype_of_a_plan_follow_the_container_not_a_literal(defaults, manifest, want):
     from neurobrix.pytorch.prism.request_config import request_batch_and_dtype
-    assert request_batch_and_dtype(None, defaults, family, manifest, 1) == want
+    assert request_batch_and_dtype(None, defaults, manifest, 1, {}, None) == want
 
 
 def test_a_container_that_declares_no_dtype_is_refused_not_given_one():
     from neurobrix.pytorch.prism.request_config import request_batch_and_dtype
     from neurobrix.core.runtime_values import MissingRuntimeValue
     with pytest.raises(MissingRuntimeValue):
-        request_batch_and_dtype(None, {}, {}, {}, 1)
+        request_batch_and_dtype(None, {}, {}, 1, {}, None)
 
 
 def test_a_serving_session_gets_the_same_three_as_plan_fields():
     from neurobrix.pytorch.prism.request_config import served_plan_fields
-    assert served_plan_fields(None, {}, {"dtype": "bfloat16"}) == {"batch_size": 1, "guidance_passes": None,
-                                                                   "dtype": "bfloat16"}
+    assert served_plan_fields({}, {"dtype": "bfloat16"}, {}, None) == {"batch_size": 1, "guidance_passes": None,
+                                                                       "dtype": "bfloat16"}
 
 
 def test_the_compiled_engine_reads_the_text_head_s_transpose_in_place_and_no_other(tmp_path):

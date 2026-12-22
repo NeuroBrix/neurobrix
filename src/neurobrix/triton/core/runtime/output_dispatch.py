@@ -16,7 +16,7 @@ wrong-modality file (e.g. .png from STT).
 from typing import Any, Dict, Optional
 from pathlib import Path
 from neurobrix.core.config import get_output_processing
-from neurobrix.core.runtime.output_dispatch import container_upscale_factor, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.output_dispatch import container_upscale_factor, upscale_crop, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
 
 
 def save_audio(
@@ -42,21 +42,20 @@ def save_audio(
 
     from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
 
-    audio_cfg = get_output_processing("tts")
     _flow = pkg.topology.get("flow", {})
-    flow_sr = (
+    sample_rate = (
         _flow.get("audio", {}).get("sample_rate")
         # Generative-speech contract (omni lineage): the vocoder's rate
         # is declared in topology.flow.speech.vocoder - same data-driven
         # source, different flow block.
         or _flow.get("speech", {}).get("vocoder", {}).get("sample_rate")
     )
-    sample_rate = (
-        flow_sr
-        or pkg.defaults.get("sample_rate")
-        or audio_cfg.get("sample_rate")
-        or 24000
-    )
+    if not sample_rate:
+        # contract 2.7.5: the rate is the container's `sample_rate`, refused by name when absent (no family rate, no
+        # literal)
+        from neurobrix.core.config.container_contract import read_fact
+        sample_rate = read_fact(pkg.defaults or {}, "sample_rate", kind=int,
+                                where=f"{pkg.manifest.get('model_name') or '?'} runtime/defaults.json")
     AudioOutputProcessor.save_waveform(waveform, output_path, sample_rate)
     return output_path
 
@@ -101,7 +100,6 @@ def save_image(
     CLI, and the warm path shipped padded output while cold cropped).
     Callers pass the orig size they already own; None saves untouched.
     """
-    import numpy as np
     from PIL import Image
 
     from neurobrix.core.module.output_processor import OutputProcessor
@@ -114,7 +112,6 @@ def save_image(
         )
 
     output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
     batch_axis = output_cfg.get("batch_axis", 0)
     channel_axis = output_cfg.get("channel_axis", 1)
     valid_channels = output_cfg.get("valid_channels", [1, 3, 4])
@@ -123,14 +120,9 @@ def save_image(
 
     processor = OutputProcessor.from_package(pkg)
     tensor = final_as_array(final, batch_axis)
-    if orig_hw is not None and tensor.ndim == 3:
-        _scale = container_upscale_factor(pkg)
-        if _scale:
-            _ch, _cw = int(orig_hw[0]) * _scale, int(orig_hw[1]) * _scale
-            if tensor.shape[-2] >= _ch and tensor.shape[-1] >= _cw:
-                tensor = tensor[..., :_ch, :_cw]
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
+    if orig_hw is not None:
+        tensor = upscale_crop(tensor, orig_hw, container_upscale_factor(pkg))
+    tensor = processor.process_array(tensor)
 
     # save_image only fires when we've already picked image as the output
     # modality, so a "mode_dependent" layout means CHW here.
@@ -139,10 +131,7 @@ def save_image(
         if tensor.shape[actual_channel_axis] in valid_channels:
             tensor = tensor.transpose(1, 2, 0)
 
-    if bit_depth == 16:
-        img_np = (tensor * np.float32(65535)).astype(np.uint16)
-    else:
-        img_np = (tensor * np.float32(255)).astype(np.uint8)
+    img_np = processor.to_integers(tensor, bit_depth)
 
     if img_np.shape[-1] == 1:
         img_np = img_np.squeeze(-1)
@@ -163,7 +152,6 @@ def save_video(
     pkg,
 ) -> str:
     """Save video tensor as H.264/mp4."""
-    import numpy as np
 
     from neurobrix.core.module.output_processor import OutputProcessor
 
@@ -175,7 +163,6 @@ def save_video(
         )
 
     output_cfg = get_output_processing(family)
-    output_range = pkg.defaults.get("output_range", output_cfg.get("output_range", [-1.0, 1.0]))
     batch_axis = output_cfg.get("batch_axis", 0)
     layout = output_cfg.get("layout", "CTHW")
     # The frame rate is the model's: the request's (`--fps`), else the container's; the family file holds none, and a
@@ -191,8 +178,7 @@ def save_video(
 
     processor = OutputProcessor.from_package(pkg)
     tensor = final_as_array(final, batch_axis)
-    tensor = processor.process_array(tensor, output_range)
-    tensor = np.clip(tensor, 0, 1)
+    tensor = processor.process_array(tensor)
 
     if layout == "CTHW":
         frames = tensor.transpose(1, 2, 3, 0)
@@ -201,7 +187,7 @@ def save_video(
     else:
         frames = tensor.transpose(1, 2, 3, 0)
 
-    frames_uint8 = (frames * np.float32(255)).astype(np.uint8)
+    frames_uint8 = processor.to_integers(frames, 8)
     say_frames_delivered(pkg, executor, int(frames_uint8.shape[0]))
     dump_decoded_frames(frames_uint8, output_path)
     write_video_h264(output_path, frames_uint8, fps)

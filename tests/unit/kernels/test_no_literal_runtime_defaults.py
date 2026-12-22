@@ -79,7 +79,7 @@ def test_no_literal_default_for_a_runtime_dimension():
         "a literal default for a runtime dimension or parameter is back:\n  "
         + "\n  ".join(offenders)
         + "\n\nUse core.runtime_values.resolve - request, then container, then "
-          "family config, then a refusal naming what was missing.")
+          "a refusal naming what was missing.")
 
 
 def test_input_config_declares_no_literal_defaults():
@@ -96,8 +96,8 @@ def test_input_config_declares_no_literal_defaults():
 def test_the_resolver_refuses_by_name_with_what_was_missing():
     from neurobrix.core.runtime_values import resolve, MissingRuntimeValue
     with pytest.raises(MissingRuntimeValue) as exc:
-        resolve("max_tokens", request=None, container={}, family={})
+        resolve("max_tokens", request=None, container={})
     msg = str(exc.value)
     assert "max_tokens" in msg
-    assert "runtime/defaults.json" in msg and "family config" in msg
+    assert "runtime/defaults.json" in msg and "family" not in msg
     assert "will not invent" in msg

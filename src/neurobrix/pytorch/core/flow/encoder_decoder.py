@@ -178,6 +178,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         # Forced decoder positions (language/task tokens) and the prompt
         # length - in long-form the vendor drops a forced
         # <|notimestamps|> (stt_longform.whisper_forced_map).
+        from neurobrix.core.module.sampling_contract import sampling_value
         _res = self.ctx.variable_resolver.resolved
         forced_map = whisper_forced_map(
             defaults, ts_ids, timestamps=seek_ctx is not None,
@@ -189,7 +190,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             max_tokens, temperature, eos_token_id,
             decoder_start_token_id,
             decoder_stage.get("logits_source", "embed_weight_tied"),
-            defaults.get("repetition_penalty", 1.0),
+            sampling_value(_res, defaults, "repetition_penalty", "encoder_decoder (compiled)"),
             forced_map, whisper_begin_index(forced_map),
         )
 

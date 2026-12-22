@@ -5,13 +5,7 @@
 output_processing:
   layout: "sequence"
   batch_axis: 0
-  sequence_axis: 1
-  vocab_axis: -1
   output_format: "txt"
-
-defaults:
-  temperature: 0.0  # Greedy decoding default for STT
-  max_tokens: 448   # Whisper standard max generation length
 
 long_form:
   # Audio longer than one built window. The whisper class runs the
@@ -26,8 +20,6 @@ execution:
   # flow_type varies per model (encoder_decoder Whisper, rnnt Parakeet).
   # Read from topology.json.
   has_kv_cache: false  # encoder-decoder uses cross-attention, not LLM KV cache
-  use_graph_executor: true
-  compiled_mode: true
 
 inputs:
   required: ["--audio"]

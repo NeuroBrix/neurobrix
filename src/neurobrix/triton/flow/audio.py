@@ -12,7 +12,6 @@ No torch imports in this file.
 import nbxtensor
 import time
 import numpy as np
-from pathlib import Path
 from typing import Any, Dict, List
 
 from nbxtensor import Tensor
@@ -424,19 +423,3 @@ def _is_tensor(val) -> bool:
     if isinstance(val, Tensor):
         return True
     return hasattr(val, 'shape') and hasattr(val, 'dtype') and hasattr(val, 'device')
-
-
-def _find_model_config_path(ctx) -> Path:
-    """Find model config path from NBX container."""
-    nbx_path = Path(ctx.nbx_path_str)
-    for subdir in ["modules/processor", "modules/tokenizer"]:
-        candidate = nbx_path / subdir
-        if candidate.exists():
-            return candidate
-    # Removed: legacy absolute-path fallback. The field held a
-    # build-host snapshot location and is no longer present in
-    # correctly-built containers.
-    raise RuntimeError(
-        "Cannot find model config path. Expected `modules/processor/` "
-        "or `modules/tokenizer/` inside the .nbx."
-    )

@@ -4,7 +4,7 @@
 
 Every command, flag, default and help text below is read from the command-line parser itself. How the commands are used, family by family, is in [CLI usage](../cli_usage.md); serving, chat and the HTTP API in [Serving and chat](../serving.md).
 
-A default of `-` means the value comes from elsewhere: the model's container, its family's defaults, the hardware profile, or the command's own behaviour described in the flag's text.
+A default of `-` means the value comes from elsewhere: the model's container, the hardware profile, or the command's own behaviour described in the flag's text.
 
 ## Commands
 

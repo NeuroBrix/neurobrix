@@ -47,7 +47,7 @@ ENGINE = REPO / "src" / "neurobrix"
 LIST = Path(__file__).with_name("scatter_list.tsv")
 
 # The engine roots the Triton branch runs through. The PyTorch branch
-# (core/runtime/graph, core/flow, kernels/metadata_ops.py ...) is a separate
+# (core/runtime/graph, core/flow ...) is a separate
 # product by design and is NOT a migration target: torch is its tensor
 # library. Its files are skipped. The PyTorch side of a doubled brick
 # (pytorch/<brick>) is read: it holds the ORIGINALS the twin rule folds the
@@ -57,7 +57,7 @@ ROOTS = ("triton", "kernels", "pytorch/prism", "pytorch/strategies", "pytorch/ne
          "core/runtime", "core/state")
 SKIP_PARTS = ("triton_kernels_ref", "__pycache__")
 PYTORCH_BRANCH_PREFIXES = ("core/runtime/graph/",)
-PYTORCH_BRANCH_FILES = {"pytorch/kernels/metadata_ops.py", "pytorch/core/runtime/torch_allocator.py",
+PYTORCH_BRANCH_FILES = {"pytorch/core/runtime/torch_allocator.py",
                         "core/runtime/graph_executor.py",
                         # the compiled halves split out of the kernel files: they stay with the engine (M1)
                         "pytorch/kernels/ops/residual_chain_torch.py", "pytorch/kernels/ops/fused_upsample_conv_torch.py",

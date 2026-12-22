@@ -16,15 +16,11 @@ ZERO HARDCODE: All parameters from NBX container.
 
 import time
 import torch
-from pathlib import Path
 from typing import Any, Dict, List
 
 from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
-from neurobrix.core.flow.audio_utils import get_component_input_shape
-from neurobrix.core.module.audio.mel_dsp import resolve_preprocessing
-from neurobrix.pytorch.core.flow.audio_utils import fit_features_to_build
 import logging
 _log = logging.getLogger(__name__)
 
@@ -111,64 +107,11 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
     # ─────────────────────────────────────────────────────────────
 
     def _preprocess_audio_input(self, input_config: Dict, stages: List) -> None:
-        """Load audio file and extract features. Input shape read from graph (DATA-DRIVEN)."""
-        audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
-        if audio_path is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: Audio model requires global.audio_path.\n"
-                "Use --audio <path> to provide an audio file."
-            )
-
-        preprocessing = input_config.get("preprocessing")
-        if preprocessing is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: topology.flow.audio.input.preprocessing is required.\n"
-                "Types: mel_spectrogram, nemo_mel, conformer, raw_waveform, dac_codec, text_only"
-            )
-        variable = input_config.get("variable", "global.input_features")
-        device = torch.device(self.ctx.primary_device)
-        dtype = self.ctx.compute_dtype()
-
-        # Read expected input shape from first stage's graph (DATA-DRIVEN)
-        first_comp = stages[0]["component"] if stages else None
-        input_shape = get_component_input_shape(self.ctx, first_comp)
-
-        # Auto-correct preprocessing type from graph input shape when topology is wrong
-        preprocessing = resolve_preprocessing(preprocessing, input_shape)
-
-        _log.debug(f"   [Audio] Loading: {audio_path}")
-        if input_shape:
-            _log.debug(f"   [Audio] Expected input shape: {input_shape}")
-
-        from neurobrix.pytorch.core.module.audio.input_processor import AudioInputProcessor
-        features = AudioInputProcessor.process(
-            preprocessing_type=preprocessing,
-            audio_path=str(audio_path),
-            model_path=self._find_model_config_path(),
-            device=device,
-            dtype=dtype,
-            input_shape=input_shape,
-        )
-
-        # Zero-pad the time axis where the encoder's graph freezes it; a longer input is refused, never cut
-        features = fit_features_to_build(features, input_shape, preprocessing)
-
-        _log.debug(f"   [Audio] Features: {features.shape} ({preprocessing})")
-
-        # Bind to variable resolver
-        self.ctx.variable_resolver.resolved[variable] = features
-        # Also bind without prefix for connection resolution
-        short_key = variable.split(".")[-1] if "." in variable else variable
-        self.ctx.variable_resolver.resolved[short_key] = features
-
-        # Bind audio length for models that need it (NeMo Conformer, etc.)
-        # The actual audio length (before padding) is the feature frame count
-        actual_frames = features.shape[-1] if preprocessing in ("mel_spectrogram", "nemo_mel") else features.shape[1]
-        length_tensor = torch.tensor([actual_frames], dtype=torch.long, device=features.device)
-        self.ctx.variable_resolver.resolved["global.audio_signal_length"] = length_tensor
-        self.ctx.variable_resolver.resolved["audio_signal_length"] = length_tensor
-        self.ctx.variable_resolver.resolved["global.length"] = length_tensor
-        self.ctx.variable_resolver.resolved["length"] = length_tensor
+        """Load the audio file and extract its features by the container's front end: the one torch-boundary
+        front end the other audio flows call (`audio_utils.preprocess_audio_input`), the mirror of the triton
+        flow's `preprocess_audio_input_np`."""
+        from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input
+        preprocess_audio_input(self.ctx, {"input": input_config}, stages)
 
     def _preprocess_text_input(self, input_config: Dict) -> None:
         """Tokenize text prompt for TTS/LLM-audio models."""
@@ -621,24 +564,3 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             if key in resolved:
                 return  # Already stored by executor
         # If not stored, the executor's connection system should have handled it
-
-    def _find_model_config_path(self) -> Path:
-        """Find model config path from NBX container."""
-        nbx_path = Path(self.ctx.nbx_path_str)
-        # NBX container modules/tokenizer or modules/processor
-        # (has preprocessor_config.json for audio models).
-        for subdir in ["modules/tokenizer", "modules/processor"]:
-            candidate = nbx_path / subdir
-            if candidate.exists():
-                return candidate
-        # Removed: legacy absolute-path fallback. See the comment in
-        # `core/flow/audio_utils.py:find_model_config_path` for the
-        # rationale - the field held a build-host snapshot location
-        # and is no longer present in correctly-built containers.
-        raise RuntimeError(
-            "Cannot find model config path. Expected `modules/tokenizer/` "
-            "or `modules/processor/` inside the .nbx. Re-import the model "
-            "with the current builder which embeds these directories."
-        )
-
-

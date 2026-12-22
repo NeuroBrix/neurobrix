@@ -189,8 +189,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         # ── Final audio = concatenation of per-step 3200-sample chunks (24 kHz) ──
         waveform = torch.cat(audio_chunks, dim=-1)                           # [1, 1, T_total]
-        _log.debug(f"   [Output] waveform {list(waveform.shape)} "
-                   f"({waveform.shape[-1] / float(defaults.get('sample_rate', 24000)):.2f}s)")
+        _log.debug(f"   [Output] waveform {list(waveform.shape)} samples")
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
         if not self.ctx.persistent_mode:

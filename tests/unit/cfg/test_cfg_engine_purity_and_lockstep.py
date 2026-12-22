@@ -1,5 +1,6 @@
 """Purity and lockstep tests for CFGEngine, TritonCFGEngine, and guidance_conditioning bricks (#3470)."""
 
+import json
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -23,7 +24,15 @@ class _VarResolver:
         self._values[key] = value
 
 
-def _flux_ctx(guidance_scale):
+def _denoiser_cache(tmp_path, guidance_mode):
+    """A container cache whose denoiser `transformer` declares contract 2.2 `config.guidance_mode`."""
+    comp = tmp_path / "components" / "transformer"
+    comp.mkdir(parents=True)
+    (comp / "profile.json").write_text(json.dumps({"config": {"guidance_mode": guidance_mode}}))
+    return tmp_path
+
+
+def _flux_ctx(guidance_scale, cache_path):
     topo = {
         "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}},
         "components": {
@@ -42,6 +51,7 @@ def _flux_ctx(guidance_scale):
         manifest={"family": "image", "model_name": "flux-synth"},
         topology=topo,
         defaults={},
+        cache_path=cache_path,
     )
     vr = _VarResolver(
         values={"global.guidance_scale": guidance_scale},
@@ -50,7 +60,7 @@ def _flux_ctx(guidance_scale):
     return SimpleNamespace(pkg=pkg, variable_resolver=vr)
 
 
-def _standard_cfg_ctx(guidance_scale=7.5, defaults=None, connections=None):
+def _standard_cfg_ctx(cache_path, guidance_scale=7.5, defaults=None, connections=None):
     topo = {
         "flow": {"type": "iterative_process", "pre_loop": ["text_encoder", "image_encoder"], "loop": {"components": ["transformer"]}},
         "components": {"transformer": {"interface": {"inputs": ["hidden_states", "encoder_hidden_states"]}, "shapes": {}}},
@@ -60,6 +70,7 @@ def _standard_cfg_ctx(guidance_scale=7.5, defaults=None, connections=None):
         manifest={"family": "image", "model_name": "sd-synth"},
         topology=topo,
         defaults=dict(defaults or {}),
+        cache_path=cache_path,
     )
     vals = {} if guidance_scale is None else {"global.guidance_scale": guidance_scale}
     vr = _VarResolver(values=vals)
@@ -68,7 +79,7 @@ def _standard_cfg_ctx(guidance_scale=7.5, defaults=None, connections=None):
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 @pytest.mark.parametrize("guidance_scale", [3.5, 1.0, 0.5])
-def test_guidance_conditioning_synthesizes_even_at_guidance_scale_le_1(branch, guidance_scale):
+def test_guidance_conditioning_synthesizes_even_at_guidance_scale_le_1(branch, guidance_scale, tmp_path):
     if branch == "pytorch":
         pytest.importorskip("torch")
         from neurobrix.pytorch.core.cfg.engine import CFGEngine as Cls
@@ -77,7 +88,7 @@ def test_guidance_conditioning_synthesizes_even_at_guidance_scale_le_1(branch, g
         from neurobrix.triton.cfg.engine import TritonCFGEngine as Cls
         from neurobrix.triton.guidance_conditioning import prepare_guidance_conditioning
 
-    ctx = _flux_ctx(guidance_scale)
+    ctx = _flux_ctx(guidance_scale, _denoiser_cache(tmp_path, "embedded"))
     eng = Cls.from_topology(ctx, lambda *a: None, lambda *a: None)
     assert eng.mode == CFGMode.DISABLED
     assert prepare_guidance_conditioning(ctx, eng.guidance_scale) is True
@@ -104,7 +115,7 @@ def test_cfg_engines_have_no_coordinate_grid_synthesis():
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_cfg_engine_lockstep_missing_guidance_and_sequential_env(branch, monkeypatch):
+def test_cfg_engine_lockstep_missing_guidance_and_sequential_env(branch, monkeypatch, tmp_path):
     if branch == "pytorch":
         pytest.importorskip("torch")
         from neurobrix.pytorch.core.cfg.engine import CFGEngine as Cls
@@ -112,19 +123,20 @@ def test_cfg_engine_lockstep_missing_guidance_and_sequential_env(branch, monkeyp
         from neurobrix.triton.cfg.engine import TritonCFGEngine as Cls
 
     # Missing guidance_scale everywhere raises MissingRuntimeValue (no KeyError)
-    ctx_missing = _standard_cfg_ctx(guidance_scale=None, defaults={})
+    cache = _denoiser_cache(tmp_path, "cfg")
+    ctx_missing = _standard_cfg_ctx(cache, guidance_scale=None, defaults={})
     with pytest.raises(MissingRuntimeValue):
         Cls.from_topology(ctx_missing, lambda *a: None, lambda *a: None)
 
     # NBX_CFG_SEQUENTIAL=1 switches both branches to CFGMode.SEQUENTIAL
     monkeypatch.setenv("NBX_CFG_SEQUENTIAL", "1")
-    ctx_seq = _standard_cfg_ctx(guidance_scale=5.0)
+    ctx_seq = _standard_cfg_ctx(cache, guidance_scale=5.0)
     eng = Cls.from_topology(ctx_seq, lambda *a: None, lambda *a: None)
     assert eng.mode == CFGMode.SEQUENTIAL
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_cfg_engine_lockstep_encoder_hidden_states_key_passes(branch):
+def test_cfg_engine_lockstep_encoder_hidden_states_key_passes(branch, tmp_path):
     if branch == "pytorch":
         pytest.importorskip("torch")
         from neurobrix.pytorch.core.cfg.engine import CFGEngine as Cls
@@ -132,7 +144,9 @@ def test_cfg_engine_lockstep_encoder_hidden_states_key_passes(branch):
         from neurobrix.triton.cfg.engine import TritonCFGEngine as Cls
 
     # Pass 1 skips image encoder_hidden_states_image and picks text encoder_hidden_states
+    cache = _denoiser_cache(tmp_path, "cfg")
     ctx1 = _standard_cfg_ctx(
+        cache,
         connections=[
             {"from": "image_encoder.last_hidden_state", "to": "transformer.encoder_hidden_states_image"},
             {"from": "text_encoder.last_hidden_state", "to": "transformer.encoder_hidden_states"},
@@ -143,6 +157,7 @@ def test_cfg_engine_lockstep_encoder_hidden_states_key_passes(branch):
 
     # Pass 2 resolves global.encoder_hidden_states -> transformer.encoder_hidden_states (I2V)
     ctx2 = _standard_cfg_ctx(
+        cache,
         connections=[
             {"from": "image_encoder.last_hidden_state", "to": "transformer.encoder_hidden_states_image"},
             {"from": "global.encoder_hidden_states", "to": "transformer.encoder_hidden_states"},

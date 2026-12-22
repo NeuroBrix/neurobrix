@@ -411,25 +411,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
             self._ensure_weights_loaded(audio_name)
-            _aud_graph_path = (Path(self.ctx.pkg.cache_path) / "components"
-                               / audio_name / "graph.json")
-            _in_shape = None
-            try:
-                with open(_aud_graph_path, "r", encoding="utf-8") as _f:
-                    _in_shape = (json.load(_f).get("tensors", {})
-                                 .get("input::input_features", {})
-                                 .get("shape"))
-            except Exception:
-                pass
             _ap = vlm.get("audio_preprocessing") or {}
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                _ap.get("type", "whisper_mel"), _ap.get("type"))
             from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.extract_features_np(
-                _ptype, str(audio_path), Path(self.ctx.pkg.cache_path),
-                tuple(_in_shape) if _in_shape else None, params=_ap)
-            while feats_np.ndim > 2:
-                feats_np = feats_np[0]
+            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), _ap, "topology.json flow.vlm.audio_preprocessing")
             L = int(feats_np.shape[1])
             lm_cfg_a = self.ctx.pkg.defaults.get("lm_config", {})
             _n_window = lm_cfg_a.get("audio_n_window")
@@ -503,7 +487,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
@@ -906,14 +890,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     "audio_projection_component in topology.flow.vlm.")
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                apre.get("type", "whisper_mel"), apre.get("type"))
             from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.extract_features_np(
-                _ptype, str(audio_path), Path(self.ctx.pkg.cache_path),
-                None, params=apre)
-            while feats_np.ndim > 2:
-                feats_np = feats_np[0]
+            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")
             L = int(feats_np.shape[1])
             s_cnn = (L - 1) // 2 + 1     # stride-2 conv stem length
             # Chunked additive encoder mask - R30 mirror of the compiled
@@ -1002,7 +980,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
@@ -1351,14 +1329,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                     "audio_projection_component in topology.flow.vlm.")
             _log.debug(f"   [{audio_name}] Running audio forward...")
             start = time.perf_counter()
-            _ptype = {"whisper_mel": "mel_spectrogram"}.get(
-                apre.get("type", "whisper_mel"), apre.get("type"))
             from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.extract_features_np(
-                _ptype, str(audio_path), Path(self.ctx.pkg.cache_path),
-                None, params=apre)
-            while feats_np.ndim > 2:
-                feats_np = feats_np[0]                        # [n_mels, L]
+            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")
             L = int(feats_np.shape[1])
             _lm_cfg_a = defaults.get("lm_config", {})
             _k = _lm_cfg_a.get("audio_ds_kernel_size")
@@ -1426,7 +1398,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
@@ -1947,7 +1919,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             self.ctx, prompt,
             has_image=has_image, image_token_id=image_token_id, n_soft=n_soft,
         )
-        tokenizer = self.ctx.modules["tokenizer"]
 
         max_tokens = int(resolved.get("global.max_tokens") or defaults.get("max_new_tokens") or 128)
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))

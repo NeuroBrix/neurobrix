@@ -36,9 +36,9 @@ class AudioOutputProcessor:
     def save_waveform(
         waveform: "torch.Tensor",
         output_path: str,
-        sample_rate: int = 16000,
+        sample_rate: int,
     ) -> str:
-        """Save waveform tensor as .wav file (TTS)."""
+        """Save waveform tensor as .wav file (TTS) at `sample_rate`, the container's output rate."""
         import numpy as np
         import soundfile as sf
         import torch

@@ -517,6 +517,14 @@ def g2p_phonemes(prompt: str, nbx_path_str: str,
 
 _ESPEAK_LANG = {"a": "en-us", "b": "en-gb"}
 
+
+def phoneme_lang_of(defaults) -> str:
+    """The container's `phoneme_lang` (contract 2.7.5, Kokoro-82M: "a" en-us, "b" en-gb), refused by name when absent
+    or outside the lexicon languages; never a default language."""
+    from neurobrix.core.config.container_contract import read_fact
+    return read_fact(defaults or {}, "phoneme_lang", where="runtime/defaults.json", kind=str,
+                     allowed=tuple(_ESPEAK_LANG))
+
 #: the espeak language families the text front end reads: `text_normalize` writes numbers, symbols and units out in
 #: English words, and the letter-to-sound fallback above follows English spelling. A lexicon of another
 #: language does not teach them that language, so a voice of one is refused until rules for it exist.
@@ -575,5 +583,5 @@ def phoneme_ids(prompt: str, nbx_path_str: str, phoneme_vocab: Dict,
         if refusal:
             raise RuntimeError(refusal)
     phonemes = g2p_phonemes(prompt, nbx_path_str,
-                            _ESPEAK_LANG.get(phoneme_lang, "en-us"), phoneme_lang, lexicon)
+                            _ESPEAK_LANG[phoneme_lang], phoneme_lang, lexicon)
     return phonemes, [0] + [phoneme_vocab[ch] for ch in phonemes if ch in phoneme_vocab] + [0]

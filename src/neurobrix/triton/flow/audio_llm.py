@@ -144,7 +144,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); the request's --temperature,
+        # container > refusal - core/module/sampling_contract.resolve_sampling); the request's --temperature,
         # --top-k, --top-p and --repetition-penalty are read, as every other decode reads them.
         from neurobrix.triton.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
