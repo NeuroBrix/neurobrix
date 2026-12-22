@@ -73,7 +73,7 @@ class PlanNotComputable(RuntimeError):
     """
 
 
-from neurobrix.core.dtype.creator import held_weight_factor, plan_dtype
+from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weight_factor, plan_dtype
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
@@ -9701,8 +9701,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     for name, alloc in plan.components.items():
         mem = plan.component_memory.get(name)
         entry = {"name": name, "devices": list(getattr(alloc, "devices", None) or [str(getattr(alloc, "device", ""))]),
-                 "dtype": getattr(alloc, "dtype", None), "dtype_reason": getattr(alloc, "dtype_reason", None),
-                 "sharded": bool(getattr(alloc, "sharded", False))}
+                 **dtype_record(alloc), "sharded": bool(getattr(alloc, "sharded", False))}
         if getattr(alloc, "strategy", None) == "zero3":
             entry["zero3_resident_weight_mb"] = float(alloc.resident_weight_mb)
         if getattr(alloc, "strategy", None) == "expert_store":
@@ -9817,9 +9816,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
                       + (f"  (peak at {mem.peak_op_uid})" if mem.peak_op_uid else "")
                       + ("" if mem.activation_profiled else "  [activations estimated, not profiled]"))
         shard = "  sharded" if getattr(alloc, "sharded", False) else ""
-        lines.append(f"  {name:<20} -> {where}{shard}  {alloc.dtype}{detail}")
-        if getattr(alloc, "dtype_reason", None):
-            lines.append(f"  {'':<20}    computed in {alloc.dtype}: {alloc.dtype_reason}")
+        lines += [f"  {name:<20} -> {where}{shard}{detail}", *explain_dtype(alloc)]
         if getattr(alloc, "strategy", None) == "zero3":
             lines.append(f"  {'':<20}    zero3: weights on the host, {alloc.resident_weight_mb:.0f} MB of them "
                          f"kept resident on {alloc.device} across passes, the rest streamed per pass")

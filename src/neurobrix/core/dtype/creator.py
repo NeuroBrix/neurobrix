@@ -103,3 +103,14 @@ def plan_dtype(component_dtypes: Mapping[str, str]) -> str:
     if not component_dtypes:
         raise RuntimeError("ZERO FALLBACK: no component dtype is decided; the plan has no dtype to name.")
     return max(component_dtypes.values(), key=lambda d: (_WIDTH[d], d))
+
+
+def dtype_record(alloc: Any) -> dict:
+    """What a plan's record says of the dtype `alloc`'s component computes in, and why it is not its creator's."""
+    return {"dtype": getattr(alloc, "dtype", None), "dtype_reason": getattr(alloc, "dtype_reason", None)}
+
+
+def explain_dtype(alloc: Any) -> list:
+    """The line a printed plan carries under a component that does not compute in its creator's dtype."""
+    said = dtype_record(alloc)
+    return [f"  {'':<20}    computed in {said['dtype']}: {said['dtype_reason']}"] if said["dtype_reason"] else []
