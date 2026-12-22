@@ -451,3 +451,21 @@ def test_resolve_precision_contract_pins_unobserved_compute_ops(tmp_path, monkey
     assert "aten.exp::unobs" in fp32_uids
     assert "aten.exp::obs" not in fp32_uids
     assert "aten.exp::unobs" not in narrow_uids
+
+
+def test_a_second_compile_serves_the_first_contract_of_its_own_compute_dtype(monkeypatch):
+    """A compile rewrites the graph, so the contract its first compile resolved is served again; a compile at another
+    compute dtype resolves its own."""
+    from neurobrix.core.runtime import precision_contract as PC
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    asked = []
+
+    def resolve(cache_path, component, dag, compute_dtype, measure):
+        asked.append(compute_dtype)
+        return compute_dtype == "bfloat16", frozenset(), frozenset()
+    monkeypatch.setattr(PC, "resolve", resolve)
+    ex = GraphExecutor.__new__(GraphExecutor)
+    ex._contract_from, ex._component_name, ex._plan_fp32_pins = None, "decoder", None
+    contract = lambda dtype: ex.precision_contract(dtype, at_compile=True)[0]
+    assert [contract(d) for d in ("float16", "bfloat16", "float16", "bfloat16")] == [False, True, False, True]
+    assert asked == ["float16", "bfloat16"]
