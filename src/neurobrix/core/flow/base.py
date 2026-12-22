@@ -175,6 +175,19 @@ class ComponentFlowHandler(FlowHandler):
     def unload_component_weights(self, comp_name: str) -> None:
         self._unload_component_weights(comp_name)
 
+    def run_component(self, comp_name: str, inputs: Dict[str, Any]) -> Any:
+        """`comp_name` loaded and run once on `inputs`, each bound as `global.<name>` and `<comp_name>.<name>`: its
+        primary output, refused by name when it makes none."""
+        self._ensure_weights_loaded(comp_name)
+        resolved = self.ctx.variable_resolver.resolved
+        for name, value in inputs.items():
+            resolved[f"global.{name}"] = resolved[f"{comp_name}.{name}"] = value
+        self._execute_component(comp_name, "forward", None)
+        output = self._get_component_output(comp_name)
+        if output is None:
+            raise RuntimeError(f"ZERO FALLBACK: '{comp_name}' produced no output.")
+        return output
+
 
 class FlowLeg:
     """A leg a handler runs inside its own flow (the VLM handler's image_gen, speech and CFM speech legs): its engine's
