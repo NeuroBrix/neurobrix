@@ -1,4 +1,4 @@
-"""List-batched denoiser I/O & flow-matching step convention (NextDiT / Lumina2 / Z-Image).
+"""List-batched denoiser I/O (NextDiT / Lumina2 / Z-Image).
 
 The PyTorch branch's copy, on torch tensors (the Triton branch has its own).
 
@@ -6,12 +6,7 @@ The PyTorch branch's copy, on torch tensors (the Triton branch has its own).
 1. `list_batched_spec(ctx, comp_name)` inspects the denoiser graph / topology inputs
    for dot-indexed list slots (`x.0`, `x.1`, ..., `cap_feats.0`, `cap_feats.1`, ...).
    Returns None for every standard batched denoiser (Flux, SD3, SDXL, Wan, Sana, ...).
-2. `flow_step_convention(ctx, comp_name, driver, list_spec)` resolves the denoiser
-   timestep transform (`invert_model_timestep`: t_model = 1.0 - sigma), velocity sign
-   (`velocity_sign`: -1.0 or +1.0), and CFG formula (`pos_plus_scale_diff` vs `standard`)
-   from explicit container declarations first, then from the structural NextDiT +
-   FlowEuler(invert_sigmas=False) contract.
-3. `trim_caption_embedding`, `build_list_batched_passes`, `unpack_list_batched_output`
+2. `trim_caption_embedding`, `build_list_batched_passes`, `unpack_list_batched_output`
    handle unbatched `[C, 1, H, W]` state slices, mask-trimmed `[L_i, D]` captions,
    1-slot or 2-slot graphs, with or without CFG, and output reassembly to `[B, C, H, W]`.
 """

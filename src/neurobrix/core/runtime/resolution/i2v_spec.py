@@ -41,10 +41,8 @@ def condition_channel_dim(ctx: Any, loop_comp: str) -> int:
 
 def _profile_config(ctx: Any, component: str) -> tuple:
     """(`component`'s profile config, its place for a refusal); a component without its profile is refused by name."""
-    from neurobrix.core.config.container_contract import read_fact, read_member
-    where = f"{ctx.pkg.manifest.get('model_name')} components/{component}/profile.json config"
-    member = read_member(ctx.pkg.cache_path / "components" / component / "profile.json")
-    return read_fact(member, "config", where=where, kind=dict), where
+    from neurobrix.core.config.container_contract import component_config
+    return component_config(ctx.pkg.cache_path, component, ctx.pkg.manifest.get("model_name") or "")
 
 
 def vae_temporal_ratio(ctx: Any, component: str) -> int:

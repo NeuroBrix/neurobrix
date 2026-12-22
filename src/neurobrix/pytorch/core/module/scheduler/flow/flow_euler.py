@@ -74,7 +74,9 @@ class FlowEulerScheduler(FlowSchedulerBase):
         """
         Set timesteps for inference.
 
-        Flow models use timesteps from 1 → 0.
+        The sigmas run 1 -> 0 (0 -> 1 inverted); the timesteps the loop reads are
+        the raw `sigma * num_train_timesteps` every scheduler emits (contract 2.2:
+        the denoiser's declared timestep_scale and convention apply to them).
         """
         self.num_inference_steps = num_inference_steps
 
@@ -87,17 +89,17 @@ class FlowEulerScheduler(FlowSchedulerBase):
         else:
             mu = self.shift
 
-        # Flow timesteps: 1 → 0 - the scheduler's own linspace, or the
+        # Flow sigmas: 1 → 0 - the scheduler's own linspace, or the
         # pipeline's declared schedule family (data-driven, never a model name).
         if self.sigma_schedule is None or self.sigma_schedule["family"] == "linspace":
-            timesteps = torch.linspace(1, 0, num_inference_steps + 1)[:-1]   # byte-stable as before
+            sigmas = torch.linspace(1, 0, num_inference_steps + 1)[:-1]   # byte-stable as before
         else:
-            timesteps = torch.tensor(
+            sigmas = torch.tensor(
                 flow_sigma_schedule(self.sigma_schedule, num_inference_steps), dtype=torch.float32)
 
         # Apply shift (time-shifting for better denoising)
         if mu != 1.0:
-            timesteps = self._apply_shift(timesteps, mu)
+            sigmas = self._apply_shift(sigmas, mu)
 
         # Inverted-sigma flow (Mochi: invert_sigmas=True). Diffusers'
         # FlowMatchEulerDiscreteScheduler flips the schedule with
@@ -106,13 +108,12 @@ class FlowEulerScheduler(FlowSchedulerBase):
         # Without this, the denoising direction is wrong and the latents never
         # leave the noise distribution (uniform-noise output). Gated on
         # invert_sigmas, so non-inverted flow models (Flux/SD3/Wan) are
-        # untouched. The model's own timestep scaling is inside the built graph
-        # (see _get_component_timestep_scale), so we invert the raw [0,1] value.
+        # untouched.
         if self.invert_sigmas:
-            timesteps = 1.0 - timesteps
+            sigmas = 1.0 - sigmas
 
-        self.timesteps = timesteps
-        self.sigmas = timesteps.clone()  # For flow, sigma = t
+        self.sigmas = sigmas
+        self.timesteps = sigmas * self.num_train_timesteps
 
         if device is not None:
             self.timesteps = self.timesteps.to(device)
@@ -148,28 +149,26 @@ class FlowEulerScheduler(FlowSchedulerBase):
         Flow Euler step.
 
         For flow matching: x_{t-1} = x_t + dt * v
-        where dt = t_{i+1} - t_i (negative since going 1→0)
+        where dt = sigma_{i+1} - sigma_i (negative since going 1→0). The step
+        reads the sigmas at its own step index (the raw `timestep` is the
+        denoiser's input, not the step's), as diffusers' FlowMatchEuler does.
         """
         if self.num_inference_steps is None:
             raise RuntimeError(
                 "ZERO FALLBACK: set_timesteps() must be called before step()"
             )
 
-        if isinstance(timestep, torch.Tensor):
-            t = timestep.item()
+        sigma = self.sigmas[self._step_index].item()
+        # Next sigma. The terminal sigma is 1.0 for inverted flow (Mochi) and
+        # 0.0 otherwise - mirrors the torch.cat([sigmas, ones/zeros]) terminal
+        # append in diffusers FlowMatchEulerDiscreteScheduler.
+        if self._step_index < len(self.sigmas) - 1:
+            sigma_next = self.sigmas[self._step_index + 1].item()
         else:
-            t = timestep
-
-        # Get next timestep. The terminal sigma is 1.0 for inverted flow
-        # (Mochi) and 0.0 otherwise - mirrors the torch.cat([sigmas, ones/zeros])
-        # terminal append in diffusers FlowMatchEulerDiscreteScheduler.
-        if self._step_index < len(self.timesteps) - 1:
-            t_next = self.timesteps[self._step_index + 1].item()
-        else:
-            t_next = 1.0 if self.invert_sigmas else 0.0
+            sigma_next = 1.0 if self.invert_sigmas else 0.0
 
         # dt is negative (going from 1 to 0)
-        dt = t_next - t
+        dt = sigma_next - sigma
 
         # Euler step: x_{t-1} = x_t + dt * v
         # Since dt is negative and v points from noise to data,
@@ -235,6 +234,7 @@ class RectifiedFlowScheduler(FlowSchedulerBase):
 
         self.num_inference_steps: Optional[int] = None
         self.timesteps: torch.Tensor = torch.empty(0)
+        self.sigmas = None
         self._step_index = 0
 
     def set_timesteps(
@@ -243,19 +243,21 @@ class RectifiedFlowScheduler(FlowSchedulerBase):
         device: Optional[torch.device] = None,
         **kwargs
     ) -> None:
-        """Set timesteps for inference."""
+        """Set timesteps for inference: sigmas 1 -> 0, timesteps the raw `sigma * num_train_timesteps`."""
         self.num_inference_steps = num_inference_steps
 
-        # Linear timesteps from 1 to 0
-        self.timesteps = torch.linspace(1, 0, num_inference_steps + 1)[:-1]
+        # Linear sigmas from 1 to 0
+        self.sigmas = torch.linspace(1, 0, num_inference_steps + 1)[:-1]
+        self.timesteps = self.sigmas * self.num_train_timesteps
 
         if device is not None:
+            self.sigmas = self.sigmas.to(device)
             self.timesteps = self.timesteps.to(device)
 
         self._step_index = 0
 
     def add_noise(self, original_samples: torch.Tensor, noise: torch.Tensor, timestep: Union[float, torch.Tensor]) -> torch.Tensor:
-        return flow_add_noise(self.timesteps, self.timesteps, original_samples, noise, timestep, False)
+        return flow_add_noise(self.sigmas, self.timesteps, original_samples, noise, timestep, False)
 
     def step(
         self,
@@ -271,18 +273,14 @@ class RectifiedFlowScheduler(FlowSchedulerBase):
                 "ZERO FALLBACK: set_timesteps() must be called before step()"
             )
 
-        if isinstance(timestep, torch.Tensor):
-            t = timestep.item()
+        # Get dt on the sigmas at this step's index
+        sigma = self.sigmas[self._step_index].item()
+        if self._step_index < len(self.sigmas) - 1:
+            sigma_next = self.sigmas[self._step_index + 1].item()
         else:
-            t = timestep
+            sigma_next = 0.0
 
-        # Get dt
-        if self._step_index < len(self.timesteps) - 1:
-            t_next = self.timesteps[self._step_index + 1].item()
-        else:
-            t_next = 0.0
-
-        dt = t_next - t
+        dt = sigma_next - sigma
 
         # Euler step
         prev_sample = sample + dt * model_output

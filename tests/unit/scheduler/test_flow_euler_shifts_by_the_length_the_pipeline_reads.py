@@ -38,7 +38,7 @@ def _triton(decl):
 
 
 def _ts(s):
-    return [float(t) for t in (s._ts_np if hasattr(s, "_ts_np") else s.timesteps)]
+    return [float(t) for t in s.sigmas]       # the schedule; the raw timesteps are sigma * num_train_timesteps
 
 
 @pytest.mark.parametrize("engine", [_torch, _triton])
@@ -74,7 +74,7 @@ def test_absent_the_core_schedule_is_byte_for_byte_the_previous_one():
     s, ref = _torch(None), _torch(None)
     s.set_timesteps(20, image_seq_len=TOKENS)
     mu = ref._calculate_mu(TOKENS)
-    assert torch.equal(s.timesteps, ref._apply_shift(torch.linspace(1, 0, 21)[:-1], mu))
+    assert torch.equal(s.sigmas, ref._apply_shift(torch.linspace(1, 0, 21)[:-1], mu))
 
 
 @pytest.mark.parametrize("engine", [_torch, _triton])
