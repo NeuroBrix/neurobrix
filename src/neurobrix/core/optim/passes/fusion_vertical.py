@@ -43,6 +43,8 @@ live post-fusion op state):
 
 from __future__ import annotations
 
+from neurobrix.core.runtime.op_arguments import graph_argument
+
 PLAN_KEY = "_optim_fusion_vertical"
 PASS_NAME = "fusion_vertical"
 
@@ -81,33 +83,10 @@ def graph_output(tid: str, graph_outputs, tensors) -> bool:
     return bool(t and t.get("is_output"))
 
 def _gelu_approximate(op: dict) -> str | None:
-    """Parse aten::gelu's `approximate` attribute across the observed
-    build encodings: plain attr key, kwargs scalar dict, args scan.
-
-    FAIL-CLOSED (gardien 2026-08-10): when an `approximate` attribute
-    is PRESENT but not parseable to "tanh"/"none", return None and the
-    planner SKIPS the group - a skipped fusion costs one launch, a
-    mis-parsed one ships wrong numerics under the EXACT gate. When no
-    approximate attribute exists anywhere, the ATen default "none"
-    applies (that is the op's semantic, not a parse failure).
-    """
-    attrs = op.get("attributes") or {}
-    v = attrs.get("approximate")
-    if isinstance(v, str):
-        return v if v in ("tanh", "none") else None
-    kw = (attrs.get("kwargs") or {}).get("approximate")
-    if isinstance(kw, dict):
-        kw = kw.get("value")
-    if kw is not None:
-        return kw if kw in ("tanh", "none") else None
-    for a in attrs.get("args") or []:
-        if isinstance(a, str) and a in ("tanh", "none"):
-            return a
-        if isinstance(a, dict) and a.get("value") in ("tanh", "none"):
-            return a.get("value")
-    if v is not None:
-        return None  # present in an unrecognized form
-    return "none"  # attribute absent everywhere: ATen default
+    """aten::gelu's `approximate`; None when it is neither "tanh" nor "none": the planner skips the group (a skipped
+    fusion costs one launch, a misread one ships other values under the exact gate)."""
+    approx = graph_argument(op.get("attributes") or {}, "approximate", None, "none")
+    return approx if approx in ("tanh", "none") else None
 
 
 def plan_fusion_vertical(dag: dict) -> dict | None:
