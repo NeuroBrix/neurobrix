@@ -9,6 +9,7 @@ import types
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
+from tests.unit.decoder_facts import decoding
 from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one_cache
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
@@ -38,7 +39,7 @@ def _opener(branch):
 def _ctx(decode_lm="dec", **facts):
     ctx = one_cache._ctx(one_cache._Executor(one_cache._decoder_dag("input")))
     ctx.pkg = types.SimpleNamespace(
-        topology={"components": {"dec": {}, "other": {}}, "flow": {"type": "vlm", "vlm": {"lm_component": decode_lm}}},
+        topology=decoding("vlm", decode_lm, components=("dec", "other"), vlm={}),
         defaults={"lm_config": {**LM, **facts}})
     return ctx
 

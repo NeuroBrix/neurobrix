@@ -14,7 +14,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from neurobrix.pytorch.core.flow import table_gather
 from neurobrix.pytorch.core.flow import vlm as vlm_mod
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.tokenizer_facts import runner
 from tests.unit.vlm_container import front_end
 
@@ -60,7 +62,7 @@ def _decode_loops(tree: ast.AST):
 def test_no_decode_loop_of_the_flow_cats_the_whole_context_per_token() -> None:
     tree = ast.parse(inspect.getsource(vlm_mod))
     loops = list(_decode_loops(tree))
-    assert len(loops) == 3, "the three decode loops (vlm, staged splice, mrope masked splice)"
+    assert len(loops) == 4, "the four decode loops (vlm, staged splice, mrope masked splice, placed senses)"
     for loop in loops:
         rebuilt = [n for n in ast.walk(loop)
                    if isinstance(n, ast.Name) and n.id == "context_embeds" and isinstance(n.ctx, ast.Store)]
@@ -155,23 +157,22 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_tensors
     }
     if mode is not None:
         resolved["global.mode"] = mode
-    flow = {"vlm": vlm_cfg}
-    if mode == "audio":
-        flow["speech"] = {"condition_type": "thinker_tap"}
+    monkeypatch.setattr(table_gather, "gather_rows", lambda _table, ids, **_kw: _embed_rows(ids[0]))
+    speech = {"speech": {"condition_type": "thinker_tap"}} if mode == "audio" else {}
     eng.ctx = SimpleNamespace(
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d),
                                           resolve_all=lambda: resolved),
         pkg=SimpleNamespace(
             cache_path=tmp_path,
             manifest={},
-            topology={"flow": flow},
+            topology=decoding("vlm", "lm", vlm=vlm_cfg, **speech),
             defaults={
                 "max_tokens": 4,
                 "lm_config": {},
                 "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
-        executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors})},
+        executors={"lm": SimpleNamespace(_dag={"tensors": lm_tensors}, _weights={TABLE: object()})},
         modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cpu",
@@ -182,11 +183,8 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_tensors
     eng._tokenize_text_only = lambda *_a, **_kw: list(_PROMPT_IDS)
     eng._build_masked_splice_ids = lambda *_a, **_kw: (list(_PROMPT_IDS), (0, 0), (0, 0))
     eng._ensure_weights_loaded = lambda *_a, **_kw: None
-    eng._get_embed_weight = lambda *_a, **_kw: None
-    eng._embed_fn = lambda *_a, **_kw: _embed_rows
     eng._execute_component = lambda *_a, **_kw: fed.append(resolved["inputs_embeds"].clone())
     eng._get_component_output = lambda *_a, **_kw: torch.zeros(1, 1, _HIDDEN)
-    eng._compute_logits = lambda *_a, **_kw: torch.zeros(1, 1, 32)
     return eng, resolved, cat_calls, fed
 
 
@@ -207,7 +205,7 @@ def _assert_the_loop_fed_the_cat_bytes_without_a_cat(resolved, cat_calls, fed, k
 @pytest.mark.parametrize("kv_cached", [False, True])
 def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving VLMEngine._execute_staged_splice over 4 decode steps makes 0 torch.cat calls on the embeds."""
-    vlm_cfg = {"lm_component": "lm", "preprocessing": {"text": {}}, "logits_source": "lm_head"}
+    vlm_cfg = {"preprocessing": {"text": {}}}
     eng, resolved, cat_calls, fed = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, {"input::position_ids": {"shape": [1, 1]}}, vlm_cfg)
     out = eng._execute_staged_splice(vlm_cfg)
@@ -224,10 +222,8 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
 
     vlm_cfg = {
         "vision_component": "vision",
-        "lm_component": "lm",
         "image_token_id": 99,
         "spatial_merge_size": 2,
-        "logits_source": "lm_head",
     }
     handed = []
 
@@ -255,9 +251,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
 def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving VLMEngine._execute_mrope_masked_splice over 4 decode steps makes 0 torch.cat calls on the embeds."""
     vlm_cfg = {
-        "lm_component": "lm",
         "spatial_merge_size": 2,
-        "logits_source": "lm_head",
     }
     lm_tensors = {
         "input::inputs_embeds": {"shape": [1, 1, 4]},

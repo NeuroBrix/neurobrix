@@ -54,6 +54,7 @@ from neurobrix.pytorch.prism.profiler import ActivationProfiler, weight_transpos
 from neurobrix.pytorch.prism.solver import unified_device_bytes
 from neurobrix.nbx import NBXContainer
 from tests.unit.prism._graph import as_graph
+from tests.unit.decoder_facts import decoding
 from tests.unit.prism._pinned_machine import (APPLE_M4_PRO, V100_16GB, container_root, impose_rung, no_door,
                                               pin_host, profile)
 
@@ -308,10 +309,10 @@ KV = 500 * MB
 
 
 def _built(tmp_path, mode, generation_type="autoregressive_image"):
-    (tmp_path / "topology.json").write_text(json.dumps({"flow": {
-        "type": "autoregressive_generation",
-        "generation": {"type": generation_type, "lm_component": "lm", "head_component": "head",
-                       "decoder_component": "dec"}}}))
+    (tmp_path / "topology.json").write_text(json.dumps(decoding(
+        "autoregressive_generation", "lm", head="head",
+        generation={"type": generation_type, "decoder_component": "dec", "embed_component": "embed",
+                    "aligner_component": "aligner"})))
     s = PrismSolver()
     s._lm_component_name = "lm"
     s._mode = mode

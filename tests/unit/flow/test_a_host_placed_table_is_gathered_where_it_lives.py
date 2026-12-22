@@ -33,7 +33,9 @@ from neurobrix.pytorch.core.flow import audio_llm as AL
 from neurobrix.pytorch.core.flow import audio_utils
 from neurobrix.pytorch.core.flow import table_gather
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
-from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from neurobrix.pytorch.core.flow.table_gather import TokenRows, gather_rows
+from neurobrix.core.runtime.lm_facts import TokenTable
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.tokenizer_facts import runner
 
 HOST = "cpu"
@@ -140,18 +142,17 @@ def _decode(monkeypatch, table, context_device, script):
         resolved[f"{name}.output_0"] = logits
 
     stages = [{"component": "projector", "execution": "forward", "length_output": None},
-              {"component": "language_model", "execution": "autoregressive",
-               "logits_source": "self"}]
+              {"component": "language_model", "execution": "autoregressive"}]
     ctx = types.SimpleNamespace(
         pkg=types.SimpleNamespace(
-            topology={"flow": {"audio": {"stages": stages}}},
+            topology=decoding("audio_llm", "language_model", audio={"stages": stages}),
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0,
                       "max_tokens": 8,
                       "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3]},
             manifest={}),
         variable_resolver=_Resolver(resolved),
         executors={"language_model": types.SimpleNamespace(
-            _weights={"model.token_embed.weight": table}, _dag=None)},
+            _weights={TABLE: table}, _dag=None)},
         modules={"tokenizer": runner(eos_token_id=0)},
         primary_device=context_device,
         persistent_mode=True, plan=None,
@@ -198,11 +199,16 @@ def test_the_decode_loop_with_the_context_on_the_card(monkeypatch, table_device)
 
 # ── the language-model session every other flow decodes through ──────────────
 
+def _rows_of(table):
+    """The rows a session reads: a table its component holds loaded, found by its declared name."""
+    ctx = types.SimpleNamespace(executors={"lm": types.SimpleNamespace(_weights={TABLE: table})})
+    return TokenRows(ctx, lambda name: None, TokenTable("lm", TABLE, 1.0))
+
+
 @needs_card
 def test_the_lm_session_embeds_a_card_token_from_a_host_table():
     table = _table(device=HOST)
-    session = types.SimpleNamespace(
-        executor=types.SimpleNamespace(get_embed_tokens=lambda: table))
+    session = types.SimpleNamespace(token_rows=_rows_of(table))
     ids = torch.tensor([[6]], dtype=torch.long, device=CARD)
     rows = GraphLMSession._embed_from_ids(session, ids)
     assert rows.device == ids.device
@@ -222,8 +228,8 @@ def test_a_session_without_a_kv_cache_grows_its_context_where_the_context_lives(
         graph_inputs=set(),
         hidden_dim=table.shape[1],
         _add_visual_stubs=lambda run_inputs: None,
+        token_rows=_rows_of(table),
         executor=types.SimpleNamespace(
-            get_embed_tokens=lambda: table,
             run=lambda run_inputs: ran.append(run_inputs["inputs_embeds"]),
             get_hidden_states=lambda **kw: torch.zeros(1, 3, table.shape[1])))
     session._embed_from_ids = lambda ids: GraphLMSession._embed_from_ids(session, ids)

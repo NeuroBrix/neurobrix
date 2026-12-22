@@ -19,6 +19,7 @@ import types
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.tokenizer_facts import facts
 from tests.unit.vlm_container import front_end
 
@@ -64,12 +65,13 @@ def _ctx(tmp_path, rank, executors, dtype):
     lm_dir.mkdir(parents=True)
     (lm_dir / "graph.json").write_text(json.dumps({"tensors": _lm_tensors(rank)}))
     front_end(tmp_path)
-    topology = {"flow": {"type": "vlm", "vlm": {
-        "vision_component": "vision", "lm_component": "lm", "image_token_id": 9, "spatial_merge_size": 2}}}
+    topology = decoding("vlm", "lm", components=("vision",), vlm={
+        "vision_component": "vision", "image_token_id": 9, "spatial_merge_size": 2})
+    resolved = {"global.prompt": PROMPT}
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 4},
                                   cache_path=str(tmp_path)),
-        variable_resolver=types.SimpleNamespace(resolved={"global.prompt": PROMPT}),
+        variable_resolver=types.SimpleNamespace(resolved=resolved, get=lambda name, default=None: resolved.get(name, default)),
         modules={"tokenizer": _Tokenizer()}, executors=executors, persistent_mode=False, primary_device="cpu",
         compute_dtype={"lm": dtype}.__getitem__)
 
@@ -82,7 +84,6 @@ def _walk(engine, calls):
     engine._ensure_weights_loaded = lambda name: calls.append(("load", name))
     engine._execute_component = _execute_component
     engine._tokenize_around_span = lambda *a, **k: calls.append(("span", a)) or ([], [])
-    engine._get_embed_weight = lambda name: object()
     with pytest.raises(_ReachedTheLanguageModel):
         engine.execute()
     return engine.ctx.variable_resolver.resolved["global.position_ids"]
@@ -103,6 +104,7 @@ def _assert_text_only(calls, tokenizer, positions, rank):
 @pytest.mark.parametrize("rank", [2, 3])
 def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_path, monkeypatch):
     import neurobrix.triton.flow.decoder_cache as decoder_cache
+    import neurobrix.triton.flow.table_gather as table_gather
     import neurobrix.triton.flow.vlm as tvlm
 
     class _Embeds:
@@ -127,8 +129,9 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
 
     engine = object.__new__(tvlm.TritonVLMEngine)
-    engine.ctx = _ctx(tmp_path, rank, executors={}, dtype="float32")
-    engine._embed_ids = lambda ids, weight, dtype: _Embeds(len(ids))
+    monkeypatch.setattr(table_gather, "gather_rows", lambda table, ids, dtype=None: _Embeds(len(ids[0])))
+    lm = types.SimpleNamespace(_weights={TABLE: object()})
+    engine.ctx = _ctx(tmp_path, rank, executors={"lm": lm}, dtype="float32")
     calls = []
     positions = _walk(engine, calls)
     _assert_text_only(calls, engine.ctx.modules["tokenizer"], np.asarray(positions), rank)
@@ -138,6 +141,7 @@ def test_the_triton_branch_walks_a_text_request_to_its_language_model(rank, tmp_
 def test_the_pytorch_branch_walks_a_text_request_to_its_language_model(rank, tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     import neurobrix.core.flow.decoder_cache as decoder_cache
+    import neurobrix.pytorch.core.flow.table_gather as table_gather
     import neurobrix.pytorch.core.flow.vlm as cvlm
     import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
     import neurobrix.core.module.sampling_contract as sampling_contract
@@ -146,11 +150,11 @@ def test_the_pytorch_branch_walks_a_text_request_to_its_language_model(rank, tmp
     monkeypatch.setattr(sampling_contract, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(cvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
-    monkeypatch.setattr(cvlm, "gather_rows", lambda w, ids, device, dtype: torch.zeros(1, len(ids[0]), 8))
+    monkeypatch.setattr(table_gather, "gather_rows", lambda table, ids, device, dtype: torch.zeros(1, len(ids[0]), 8))
     monkeypatch.setattr(decoder_cache, "DecodeSteps", _Steps)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
 
-    lm = types.SimpleNamespace(_dag={"tensors": _lm_tensors(rank)})
+    lm = types.SimpleNamespace(_dag={"tensors": _lm_tensors(rank)}, _weights={TABLE: object()})
     engine = object.__new__(cvlm.VLMEngine)
     engine.ctx = _ctx(tmp_path, rank, executors={"lm": lm}, dtype=torch.float32)
     engine._get_tokenizer = lambda: engine.ctx.modules["tokenizer"]

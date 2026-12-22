@@ -13,11 +13,11 @@ import inspect
 
 from neurobrix.core.flow.base import TOWER_INPUTS, unloaded_by_request
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
+from tests.unit.decoder_facts import decoding
 
-FLOW = {"flow": {"type": "vlm",
-                 "vlm": {"vision_component": "vision", "vision_projection_component": "projector",
-                         "audio_component": "audio", "audio_projection_component": "audio_proj",
-                         "lm_component": "lm", "head_component": "head"}}}
+FLOW = decoding("vlm", "lm", head="head",
+                vlm={"vision_component": "vision", "vision_projection_component": "projector",
+                     "audio_component": "audio", "audio_projection_component": "audio_proj"})
 VISION = {"vision", "projector"}
 AUDIO = {"audio", "audio_proj"}
 
@@ -39,7 +39,7 @@ def test_inputs_not_known_or_a_served_session_price_every_tower():
 
 
 def test_a_tower_the_decode_reads_stays():
-    flow = {"flow": {"type": "vlm", "vlm": {"vision_component": "lm", "lm_component": "lm"}}}
+    flow = decoding("vlm", "lm", vlm={"vision_component": "lm"})
     assert unloaded_by_request(flow, "text", inputs=frozenset()) == set()
 
 

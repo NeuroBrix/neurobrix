@@ -16,6 +16,7 @@ import pytest
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
 from neurobrix.core.runtime.prompt_length import image_row_tokens
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.flow._component_dtypes import SIDES, WIDE, Reached, Side
 from tests.unit.tokenizer_facts import runner
 
@@ -150,19 +151,18 @@ def _image_flow(side, tmp_path, monkeypatch, position_rank=2, lm_config=LM_CONFI
                 self.view = lambda: initial
                 self.last = lambda: initial[:, -1:]
         monkeypatch.setattr(module, "_ContextEmbedsBuffer", Whole)
-    vlm = {"vision_component": VISION, "lm_component": LM, "image_token_id": 9, "spatial_merge_size": 2,
+    vlm = {"vision_component": VISION, "image_token_id": 9, "spatial_merge_size": 2,
            "input": {"image_variable": "global.pixel_values", "prompt_variable": "global.prompt"},
            "preprocessing": {"type": "longest_edge_patch_grid", "patch_size": 2}}
     places = {2: ["B", "S"], 3: [3, "B", "S"]}[position_rank]
     flow.ctx = side.context(
-        tmp_path, {LM: WIDE, VISION: WIDE}, {"flow": {"type": "vlm", "vlm": vlm}},
+        tmp_path, {LM: WIDE, VISION: WIDE}, decoding("vlm", LM, vlm=vlm),
         {LM: {"inputs_embeds": ["B", "S", 2], "position_ids": places}, VISION: {"pixel_values": [1, 3, "h", "w"]}},
         {"global.prompt": "hi", "global.pixel_values": side.tensor(np.zeros((1, 3, 8, 12), F32)),
          "global.image_sizes": side.tensor(np.array([[8, 12]])), **(resolved or {})}, {**SAMPLED, "lm_config": lm_config})
     flow.ctx.modules["tokenizer"] = runner(eos_token_id=0, pad_token_id=0, bos_token_id=1)
-    flow.ctx.executors[LM]._weights = {"embed_tokens.weight": side.tensor(_table(16, 1))}
+    flow.ctx.executors[LM]._weights = {TABLE: side.tensor(_table(16, 1))}
     flow._tokenize_around_span = lambda *a: ([5, 6], [8])
-    flow._get_embed_weight = lambda name: side.tensor(_table(16, 1))
     flow._get_component_output = lambda name: side.tensor(_table(6, 1)[None] + 100)
     return flow
 

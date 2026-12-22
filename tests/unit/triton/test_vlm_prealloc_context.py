@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from neurobrix.triton.flow import decoder_cache as dc_mod
+from neurobrix.triton.flow import table_gather
 from neurobrix.triton.flow import vlm as vlm_mod
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.tokenizer_facts import runner
 from tests.unit.vlm_container import front_end
 
@@ -35,6 +37,9 @@ class _StubTensor:
         sl = [slice(None)] * self._arr.ndim
         sl[dim] = slice(start, start + length)
         return _StubTensor(self._arr[tuple(sl)], self.device)
+
+    def __getitem__(self, item) -> _StubTensor:
+        return _StubTensor(self._arr[item], self.device)
 
     def __setitem__(self, item, value) -> None:
         rhs = value._arr if isinstance(value, _StubTensor) else value
@@ -142,14 +147,14 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
         pkg=SimpleNamespace(
             cache_path=tmp_path,
             manifest={},
-            topology={"flow": {"vlm": vlm_cfg}},
+            topology=decoding("vlm", "lm", vlm=vlm_cfg),
             defaults={
                 "max_tokens": 4,
                 "lm_config": {},
                 "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
-        executors={}, modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
+        executors={"lm": SimpleNamespace(_weights={TABLE: object()})}, modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cuda:0",
         compute_dtype={"lm": np.float32}.__getitem__,
@@ -161,21 +166,20 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
     eng._tokenize_text_only = lambda *_a, **_kw: [1, 2, 3]
     eng._build_masked_splice_ids = lambda *_a, **_kw: ([1, 2, 3], (0, 0), (0, 0))
     eng._ensure_weights_loaded = lambda *_a, **_kw: None
-    eng._get_embed_weight = lambda *_a, **_kw: _StubTensor(np.zeros((32, 4), dtype=np.float32))
-    eng._embed_ids = lambda ids, _w, dt: _StubTensor(np.full((1, len(ids), 4), float(ids[0]), dtype=dt))
+    monkeypatch.setattr(table_gather, "gather_rows",
+                        lambda _table, ids, dtype: _StubTensor(np.full((1, len(ids[0]), 4), float(ids[0][0]), dtype=dtype)))
     eng._execute_component = lambda *_a, **_kw: (
         observed_feed_shapes.append(resolved["inputs_embeds"].shape),
         observed_first_values.append(float(resolved["inputs_embeds"]._arr[0, 0, 0])),
     )
     eng._get_component_output = lambda *_a, **_kw: _StubTensor(np.zeros((1, 1, 4), dtype=np.float32))
-    eng._compute_logits = lambda *_a, **_kw: _StubTensor(np.zeros((1, 1, 32), dtype=np.float32))
     return eng, resolved, cat_calls, observed_feed_shapes, observed_first_values
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
 def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving TritonVLMEngine._execute_staged_splice over 4 decode steps makes 0 nbxtensor.cat calls."""
-    vlm_cfg = {"lm_component": "lm", "preprocessing": {"text": {}}, "logits_source": "lm_head"}
+    vlm_cfg = {"preprocessing": {"text": {}}}
     eng, resolved, cat_calls, observed_feed_shapes, observed_first_values = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, json.dumps({"tensors": {"input::position_ids": {"shape": [1, 1]}}}), vlm_cfg
     )
@@ -193,10 +197,8 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
     """Driving TritonVLMEngine.execute over 4 decode steps makes 0 nbxtensor.cat calls."""
     vlm_cfg = {
         "vision_component": "vision",
-        "lm_component": "lm",
         "image_token_id": 99,
         "spatial_merge_size": 2,
-        "logits_source": "lm_head",
     }
     eng, resolved, cat_calls, observed_feed_shapes, observed_first_values = _setup_vlm_decode_harness(
         monkeypatch, tmp_path, kv_cached, json.dumps({"tensors": {"input::position_ids": {"shape": [1, 1]}}}), vlm_cfg
@@ -214,9 +216,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cach
 def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving TritonVLMEngine._execute_mrope_masked_splice over 4 decode steps makes 0 nbxtensor.cat calls."""
     vlm_cfg = {
-        "lm_component": "lm",
         "spatial_merge_size": 2,
-        "logits_source": "lm_head",
     }
     lm_tensors = {
         "input::inputs_embeds": {"shape": [1, 1, 4]},

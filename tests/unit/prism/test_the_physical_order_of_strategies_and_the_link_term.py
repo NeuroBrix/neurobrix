@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from neurobrix.pytorch.prism import solver as S
 from neurobrix.pytorch.prism import time_estimate as TE
 from neurobrix.pytorch.prism.work import Work
+from tests.unit.decoder_facts import decoding
 
 
 class _NoTopology:
@@ -139,17 +140,14 @@ def test_plan_seconds_adds_the_link_term_when_links_are_given():
     assert with_link == pytest.approx(base + 1.0)
 
 
-def test_the_uses_follow_the_flow_s_names_as_the_executor_resolves_them():
-    """GLM-4.1V-9B: the flow names `language_model`, the component is `model.language_model`; unresolved, the LM
-    counted once and every streaming plan estimated 2.5 s (prism_choices_2026_10_25_after.tsv, 16:30)."""
-    flow = {"order": ["model.visual", "model.language_model", "lm_head"],
-            "generation": {"lm_component": "language_model", "head_component": "lm_head"}}
-    uses = TE.uses_per_request(flow, None, 32, components=["model.visual", "model.language_model", "lm_head"])
+def test_the_uses_follow_the_flow_s_names():
+    """GLM-4.1V-9B: the decoder counted once estimated every streaming plan at 2.5 s
+    (prism_choices_2026_10_25_after.tsv, 16:30). The decoder and the head are the names the container writes."""
+    flow = decoding("vlm", "model.language_model", head="lm_head",
+                    order=["model.visual", "model.language_model", "lm_head"])["flow"]
+    uses = TE.uses_per_request(flow, None, 32)
     assert uses["model.language_model"] == ("token", 32) and uses["lm_head"] == ("token", 32)
-    assert uses["model.visual"] == ("once", 1) and "language_model" not in uses
-    # an exact name stays exact; an ambiguous suffix is left as named (nothing invented)
-    assert TE.resolve_flow_name("lm_head", ["a.lm_head", "lm_head"]) == "lm_head"
-    assert TE.resolve_flow_name("x", ["a.x", "b.x"]) == "x"
+    assert uses["model.visual"] == ("once", 1) and len(uses) == 3
 
 
 def test_the_tiling_rung_says_why_it_declines_sana_4k_on_16gb(monkeypatch):

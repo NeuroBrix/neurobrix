@@ -90,8 +90,10 @@ def build_disk_stream_specs(
             entry = tensors.get(key) or {}
             shard_name = entry.get("shard")
             shard_path = base_dir / "components" / comp / "weights" / shard_name if shard_name else None
-            spec = _spec_for_entry(comp, key, chunk_bytes, shard_path, header_cache,
-                                   disk_role(topology, stored, comp, key, entry.get("shape") or ()))
+            role = disk_role(topology, stored, comp, key, entry.get("shape") or ())
+            if role == "lm_head" and len(tensors) > 1:
+                role = None         # the sliced product adds no bias: a head that has one is held whole
+            spec = _spec_for_entry(comp, key, chunk_bytes, shard_path, header_cache, role)
             if spec is None:
                 skipped_bytes += int((sizes_by_comp or {}).get(comp, {}).get(key, 0))
             else:

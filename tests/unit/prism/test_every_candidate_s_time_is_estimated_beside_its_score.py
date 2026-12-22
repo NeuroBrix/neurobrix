@@ -58,7 +58,8 @@ def test_a_plan_that_streams_its_weights_every_step_is_slower_than_the_resident_
 
 
 def test_a_generating_flow_counts_the_package_s_declared_tokens_when_the_request_states_none(tmp_path):
-    gen = {"order": ["transformer"], "generation": {"lm_component": "transformer"}}
+    gen = {"type": "autoregressive_generation", "order": ["transformer"],
+           "generation": {"lm_component": "transformer", "head_component": None}}
     s, container = _solver(tmp_path, gen)
     t = s._estimate_times(RANKED, container, InputConfig(), _profile(MEASURED))
     assert all(isinstance(v, str) and "token count" in v for v in t.values())           # nothing declared: named

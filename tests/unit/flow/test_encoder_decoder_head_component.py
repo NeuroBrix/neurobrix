@@ -1,10 +1,11 @@
-"""Encoder-decoder logits computation when logits_source == 'head' with head_component (e.g. proj_out),
-plus regression coverage for 'tied', 'embed_weight_tied', 'lm_head', and 'self' across both branches."""
+"""An encoder-decoder's logits are its declared head's, run on the decoder's last row alone, where the head lives; the
+head is unloaded with the two other components. Both branches."""
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import decoding
 from tests.unit.tokenizer_facts import runner
 
 
@@ -28,8 +29,8 @@ class _HostNBXTensor:
     def select(self, dim: int, idx: int):
         return _HostNBXTensor(np.take(self._arr, idx, axis=dim), device_idx=self._device_idx)
 
-    def unsqueeze(self, dim: int):
-        return _HostNBXTensor(np.expand_dims(self._arr, axis=dim), device_idx=self._device_idx)
+    def __getitem__(self, cut):
+        return _HostNBXTensor(self._arr[cut], device_idx=self._device_idx)
 
     def is_contiguous(self) -> bool:
         return self._arr.flags["C_CONTIGUOUS"]
@@ -48,13 +49,10 @@ class _HostNBXTensor:
         return cls(arr)
 
 
-def _make_ctx(stage, extra_flow=None, persistent=True):
-    flow_cfg = {"audio": {"stages": [
+def _make_ctx(persistent=True, dtype=None):
+    topology = decoding("encoder_decoder", "model.decoder", head="proj_out", components=("model.encoder",), audio={"stages": [
         {"component": "model.encoder", "execution": "forward"},
-        stage,
-    ]}}
-    if extra_flow:
-        flow_cfg.update(extra_flow)
+        {"component": "model.decoder", "execution": "autoregressive", "cross_attention_from": "model.encoder"}]})
     defaults = {
         "max_tokens": 3,
         "temperature": 0.0,
@@ -64,12 +62,13 @@ def _make_ctx(stage, extra_flow=None, persistent=True):
         "begin_suppress_tokens": [],
     }
     return SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": flow_cfg}, defaults=defaults),
+        pkg=SimpleNamespace(topology=topology, defaults=defaults),
         plan=SimpleNamespace(strategy="first"),
         executors={},
         modules={"tokenizer": runner(eos_token_id=50257)},
         persistent_mode=persistent,
         primary_device="cpu",
+        compute_dtype={"proj_out": dtype}.__getitem__,
         variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
     )
 
@@ -84,18 +83,12 @@ def test_pytorch_encoder_decoder_runs_head_component_proj_out(monkeypatch):
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
 
     hidden_dim, vocab_size = 1280, 51866
-    stage = {
-        "component": "model.decoder",
-        "execution": "autoregressive",
-        "cross_attention_from": "model.encoder",
-        "logits_source": "head",
-        "head_component": "proj_out",
-    }
-    ctx = _make_ctx(stage)
+    ctx = _make_ctx(dtype=torch.float32)
     loaded, head_calls = [], []
 
     class _HeadExec:
-        _dag = {"input_tensor_ids": ["input::input"], "tensors": {"input::input": {}}}
+        _dtype_engine = SimpleNamespace(amp_enabled=True)
+        dag = {"input_tensor_ids": ["input::input"]}
 
         def run(self, inputs):
             x = inputs["input"]
@@ -119,7 +112,7 @@ def test_pytorch_encoder_decoder_runs_head_component_proj_out(monkeypatch):
     )
     monkeypatch.setattr(engine, "_decoder_kv_wrapper", lambda *a: None)
     all_ids, all_texts = [], []
-    engine._decode_one_window(stage, "model.decoder", ctx.pkg.defaults, all_ids, all_texts)
+    engine._decode_one_window("model.decoder", ctx.pkg.defaults, all_ids, all_texts)
 
     assert "proj_out" in loaded
     assert head_calls == [(1, 1, hidden_dim), (1, 1, hidden_dim)]
@@ -128,6 +121,7 @@ def test_pytorch_encoder_decoder_runs_head_component_proj_out(monkeypatch):
 
 def test_triton_encoder_decoder_runs_head_component_proj_out_and_transfers_device(monkeypatch):
     import neurobrix.triton.flow.encoder_decoder as flow
+    import neurobrix.triton.flow.logits_head as logits_head
     import neurobrix.core.module.sampling_contract as rules
 
     monkeypatch.setattr(rules, "sampler_config", lambda *a, **k: {})
@@ -137,25 +131,19 @@ def test_triton_encoder_decoder_runs_head_component_proj_out_and_transfers_devic
     monkeypatch.setattr(flow._nbx_device, "select", lambda idx: None)
     transfers = []
     monkeypatch.setattr(
-        flow, "transfer_tensor",
+        logits_head, "transfer_tensor",
         lambda t, dev: (transfers.append(dev), _HostNBXTensor(t.numpy(), device_idx=dev))[1],
     )
 
     hidden_dim, vocab_size = 1280, 51866
-    stage = {
-        "component": "model.decoder",
-        "execution": "autoregressive",
-        "cross_attention_from": "model.encoder",
-        "logits_source": "head",
-        "head_component": "proj_out",
-    }
-    ctx = _make_ctx(stage)
+    ctx = _make_ctx()
     ctx.primary_device = "cuda:0"
     loaded, head_calls = [], []
 
     class _HeadExec:
         device = "cuda:1"
-        _dag = {"input_tensor_ids": ["input::input"], "tensors": {"input::input": {}}}
+        _dtype_engine = SimpleNamespace(amp_enabled=True)
+        dag = {"input_tensor_ids": ["input::input"]}
 
         def run(self, inputs):
             x = inputs["input"]
@@ -180,7 +168,7 @@ def test_triton_encoder_decoder_runs_head_component_proj_out_and_transfers_devic
     )
     monkeypatch.setattr(engine, "_decoder_kv_interceptor", lambda *a: None)
     all_ids, all_texts = [], []
-    engine._decode_one_window(stage, "model.decoder", ctx.pkg.defaults, all_ids, all_texts)
+    engine._decode_one_window("model.decoder", ctx.pkg.defaults, all_ids, all_texts)
 
     assert "proj_out" in loaded
     assert transfers == [1, 1]
@@ -202,15 +190,8 @@ def test_execute_unloads_head_component_when_non_persistent(monkeypatch):
     monkeypatch.setattr(audio_frontend, "postprocess_text_output_np", lambda *a: None)
     monkeypatch.setattr(triton_flow, "release_flow_memory", lambda *a: None)
 
-    stage = {
-        "component": "model.decoder",
-        "execution": "autoregressive",
-        "logits_source": "head",
-        "head_component": "proj_out",
-    }
-
     for is_triton in (False, True):
-        ctx = _make_ctx(stage, persistent=False)
+        ctx = _make_ctx(persistent=False)
         ctx.variable_resolver.resolved["global.input_features"] = np.zeros((1, 128, 3000), dtype=np.float32)
         ctx.executors = {"model.encoder": SimpleNamespace(), "model.decoder": SimpleNamespace(), "proj_out": SimpleNamespace()}
         unloaded = []
@@ -227,70 +208,3 @@ def test_execute_unloads_head_component_when_non_persistent(monkeypatch):
         monkeypatch.setattr(eng, "_decode_one_window", lambda *a, **k: None)
         eng.execute()
         assert unloaded == ["model.encoder", "model.decoder", "proj_out"]
-
-
-def test_logits_source_head_refuses_missing_head_or_executor():
-    torch = pytest.importorskip("torch")
-    import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
-    import neurobrix.triton.flow.encoder_decoder as triton_flow
-
-    ctx = _make_ctx({"component": "model.decoder", "execution": "autoregressive", "logits_source": "head"})
-    core_eng = core_flow.EncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
-
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*head_component"):
-        core_eng._compute_logits(torch.zeros((1, 1, 8)), None, "head", head_name=None)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*head_component"):
-        triton_flow._compute_logits(_make_ctx({}), _HostNBXTensor(np.zeros((1, 1, 8))), None, "head", head_name=None)
-
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*missing from executors"):
-        core_eng._compute_logits(torch.zeros((1, 1, 8)), None, "head", head_name="proj_out")
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK.*missing from executors"):
-        triton_flow._compute_logits(ctx, _HostNBXTensor(np.zeros((1, 1, 8))), None, "head", head_name="proj_out")
-
-
-def test_head_input_name_and_stage_section_resolution():
-    from neurobrix.core.flow.shared_steps import head_input_name, resolve_logits_head
-
-    flow_stage = {"audio": {"head_component": "sec_head", "stages": []}}
-    assert resolve_logits_head(flow_stage, {"logits_source": "head"}) == "sec_head"
-    assert resolve_logits_head(flow_stage, {"logits_source": "head", "head_component": "proj_out"}) == "proj_out"
-    assert resolve_logits_head({}, {"logits_source": "lm_head"}) == "lm_head"
-    assert resolve_logits_head({}, {"logits_source": "tied"}) is None
-    assert resolve_logits_head({}, {"logits_source": "self"}) is None
-
-    exec_custom = SimpleNamespace(_dag={"input_tensor_ids": ["input::hidden_states"], "tensors": {}})
-    assert head_input_name(exec_custom) == "hidden_states"
-    assert head_input_name(SimpleNamespace()) == "input"
-
-
-def test_tied_and_self_logits_sources_preserved(monkeypatch):
-    torch = pytest.importorskip("torch")
-    import neurobrix.pytorch.core.flow.encoder_decoder as core_flow
-    import neurobrix.triton.flow.encoder_decoder as triton_flow
-    import nbxtensor
-
-    ctx = _make_ctx({"component": "model.decoder", "execution": "autoregressive"})
-    core_eng = core_flow.EncoderDecoderEngine(ctx, lambda *a: None, None, lambda n: None, lambda n: None)
-
-    hidden = torch.tensor([[[1.0, 2.0], [3.0, 4.0]]])
-    embed = torch.tensor([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]])
-    for src in ("tied", "embed_weight_tied"):
-        out = core_eng._compute_logits(hidden, embed, src)
-        assert torch.allclose(out, torch.tensor([[[3.0, 8.0, 7.0]]]))
-    assert torch.allclose(core_eng._compute_logits(hidden, embed, "self"), hidden[:, -1:, :])
-
-    mm_calls = []
-    monkeypatch.setattr(
-        nbxtensor, "mm",
-        lambda a, b: (mm_calls.append("mm"), _HostNBXTensor(np.matmul(a.numpy(), b.numpy())))[1],
-    )
-    h_nbx = _HostNBXTensor(np.array([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32))
-    e_nbx = _HostNBXTensor(np.array([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]], dtype=np.float32))
-    # Add reshape / transpose on _HostNBXTensor for the triton tied path
-    _HostNBXTensor.reshape = lambda self, *s: _HostNBXTensor(self._arr.reshape(*s), device_idx=self._device_idx)
-    _HostNBXTensor.transpose = lambda self, d0, d1: _HostNBXTensor(np.swapaxes(self._arr, d0, d1), device_idx=self._device_idx)
-    for src in ("tied", "embed_weight_tied"):
-        out_t = triton_flow._compute_logits(ctx, h_nbx, e_nbx, src)
-        assert np.allclose(out_t.numpy(), np.array([[[3.0, 8.0, 7.0]]]))
-    assert mm_calls == ["mm", "mm"]
-    assert np.allclose(triton_flow._compute_logits(ctx, h_nbx, e_nbx, "self").numpy(), np.array([[[3.0, 4.0]]]))

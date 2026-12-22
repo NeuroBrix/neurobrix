@@ -20,17 +20,15 @@ import pytest
 from neurobrix.core.flow.base import requests_speech, resident_together, unloaded_by_request
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.solver import ComponentMemory
+from tests.unit.decoder_facts import decoding
 from tests.unit.prism._pinned_machine import container_root
 
 MB = 1024 * 1024
 
 #: An omni VLM's flow with a generative-speech contract, shaped as Qwen3-Omni's topology declares it
 #: (keys only).
-FLOW = {"flow": {"type": "vlm",
-                 "vlm": {"vision_component": "vision", "audio_component": "audio",
-                         "lm_component": "lm", "head_component": "head"},
-                 "speech": {"components": {"backbone": "talker", "predictor": "predictor",
-                                           "vocoder": "vocoder"}}}}
+FLOW = decoding("vlm", "lm", head="head", vlm={"vision_component": "vision", "audio_component": "audio"},
+                speech={"components": {"backbone": "talker", "predictor": "predictor", "vocoder": "vocoder"}})
 #: The request's image: the repository's own asset (the Mac's request read apple_448.png).
 IMAGE = Path(__file__).resolve().parents[3] / "benchmarks" / "assets" / "apple_448.png"
 SPEECH = {"talker", "predictor", "vocoder"}
@@ -72,7 +70,7 @@ def test_an_unknown_mode_or_a_served_session_holds_every_leg(mode, served):
 
 
 def test_a_flow_without_a_speech_contract_unloads_nothing():
-    flow = {"flow": {"type": "vlm", "vlm": {"vision_component": "vision", "lm_component": "lm"}}}
+    flow = decoding("vlm", "lm", vlm={"vision_component": "vision"})
     assert unloaded_by_request(flow, "text") == set()
     assert unloaded_by_request({"flow": {"type": "iterative_process"}}, "text") == set()
 

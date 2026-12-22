@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from neurobrix.core.flow.base import resident_together
-from neurobrix.core.flow.shared_steps import VLMSteps
 from neurobrix.nbx.weight_presence import is_block_key
+from tests.unit.decoder_facts import decoding, table
 
 
 def _write_safetensors(path: Path, tensors: dict) -> None:
@@ -27,51 +27,32 @@ def _write_safetensors(path: Path, tensors: dict) -> None:
 
 
 def test_audio_llm_and_vlm_sequential_stage_phases():
-    audio_topo = {
-        "flow": {
-            "type": "audio_llm",
-            "audio_llm": {
-                "lm_component": "language_model",
-                "head_component": "lm_head",
-                "stages": [
-                    {"component": "audio_tower", "execution": "forward"},
-                    {"component": "audio_projector", "execution": "forward"},
-                    {"component": "language_model", "execution": "autoregressive"},
-                ],
-            },
-        }
-    }
+    audio_topo = decoding("audio_llm", "language_model", head="lm_head", audio={"stages": [
+        {"component": "audio_tower", "execution": "forward"},
+        {"component": "audio_projector", "execution": "forward"},
+        {"component": "language_model", "execution": "autoregressive"},
+    ]})
     cold = resident_together(audio_topo, "compiled", served=False)
     assert cold is not None
     assert sorted(map(sorted, cold)) == sorted([
-        ["audio_tower"],
-        ["audio_projector"],
+        ["audio_projector", "audio_tower"],          # every window of a recording runs both: they stay together
         ["language_model", "lm_head"],
     ])
     served = resident_together(audio_topo, "triton", served=True)
     assert served is not None
     assert sorted(map(sorted, served)) == sorted([
-        ["audio_tower", "lm_head"],
-        ["audio_projector", "lm_head"],
+        ["audio_projector", "audio_tower", "lm_head"],
         ["language_model", "lm_head"],
     ])
 
-    vlm_omni = {
-        "flow": {
-            "type": "vlm",
-            "vlm": {
-                "vision_component": "vision_tower",
-                "lm_component": "language_model",
-                "head_component": "lm_head",
-                "stages": [
-                    {"component": "vision_tower", "execution": "forward"},
-                    {"component": "extra_connector", "execution": "forward"},
-                    {"component": "language_model", "execution": "autoregressive"},
-                ],
-            },
-            "image_gen": {"components": {"dit": "image_dit", "vae": "image_vae"}},
-        }
-    }
+    vlm_omni = decoding("vlm", "language_model", head="lm_head", vlm={
+        "vision_component": "vision_tower",
+        "stages": [
+            {"component": "vision_tower", "execution": "forward"},
+            {"component": "extra_connector", "execution": "forward"},
+            {"component": "language_model", "execution": "autoregressive"},
+        ],
+    }, image_gen={"components": {"dit": "image_dit", "vae": "image_vae"}})
     vlm_cold = resident_together(vlm_omni, "compiled", served=False)
     assert vlm_cold is not None
     assert {"vision_tower"} in vlm_cold
@@ -125,6 +106,9 @@ def test_auto_disk_stream_promotes_oversized_ple_and_token_embed_twin_branches(t
         ),
         encoding="utf-8",
     )
+    lm = "model.language_model"
+    (tmp_path / "topology.json").write_text(json.dumps(decoding(
+        "vlm", lm, rows=table(lm, "token_embed.weight"), layer_rows=table(lm, "ple_token_embed.weight"))))
     container = SimpleNamespace(cache_path=str(tmp_path))
     sizes_by_comp = {
         "model.language_model": {
@@ -161,7 +145,7 @@ def test_auto_disk_stream_promotes_oversized_ple_and_token_embed_twin_branches(t
     assert tr_flow < 2000 * mib and tr_seg > 6000 * mib
 
 
-def test_disk_stream_embed_ref_shape_and_ple_disambiguation_twin_branches():
+def test_a_disk_stream_embed_ref_has_the_shape_of_its_table_twin_branches():
     from neurobrix.pytorch.strategies.disk_tensor_stream import DiskStreamEmbedRef as PTDiskStreamEmbedRef
     from neurobrix.triton.strategies.disk_tensor_stream import DiskStreamEmbedRef as TRDiskStreamEmbedRef
 
@@ -173,27 +157,6 @@ def test_disk_stream_embed_ref_shape_and_ple_disambiguation_twin_branches():
         ple_ref = ref_cls(None, {"ple_token_embed.weight": ple_spec}, device="cpu")
         assert tok_ref.shape == (262144, 2560)
         assert ple_ref.shape == (262144, 10752)
-
-    class _FakeStrat:
-        def make_disk_stream_embed_ref(self, specs, *, device, compute_dtype=None):
-            return PTDiskStreamEmbedRef(self, specs, device=device, compute_dtype=compute_dtype)
-
-    executor = SimpleNamespace(
-        _weights={},
-        device="cpu",
-        dtype=None,
-        disk_stream_strategy=_FakeStrat(),
-        disk_stream_specs={"token_embed.weight": tok_spec, "ple_token_embed.weight": ple_spec},
-    )
-    steps = VLMSteps()
-    steps.ctx = SimpleNamespace(
-        executors={"model.language_model": executor},
-        pkg=SimpleNamespace(defaults={"lm_config": {"vocab_size": 262144}}),
-    )
-    emb = steps._get_embed_weight("model.language_model")
-    ple = steps._get_ple_embed_weight("model.language_model")
-    assert emb is not None and emb.shape == (262144, 2560)
-    assert ple is not None and ple.shape == (262144, 10752)
 
 
 def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bounded(tmp_path: Path):
@@ -220,43 +183,35 @@ def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bou
         assert s._kv_min_tokens(ctr) == 1024
 
 
-def test_embed_lookups_ignore_0d_embed_scale_buffers_and_fall_through_to_disk_stream():
-    from neurobrix.core.flow.shared_steps import AudioLLMSteps
-    from neurobrix.pytorch.strategies.disk_tensor_stream import DiskStreamEmbedRef
-
-    tok_spec = {"kind": "embed", "weight_key": "token_embed.weight", "shape": [262144, 2560], "sf_dtype": "BF16"}
-    ple_spec = {"kind": "embed", "weight_key": "ple_token_embed.weight", "shape": [262144, 10752], "sf_dtype": "BF16"}
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_each_declared_table_is_found_among_the_streamed_ones_by_its_name(branch):
+    """Both tables of a Gemma 4 decoder streamed from disk, beside the 0-d scale buffers its base executor holds: each
+    is read by the weight the container names."""
+    import importlib
+    gather = importlib.import_module({"pytorch": "neurobrix.pytorch.core.flow.table_gather",
+                                      "triton": "neurobrix.triton.flow.table_gather"}[branch])
+    ref_cls = importlib.import_module(f"neurobrix.{branch}.strategies.disk_tensor_stream").DiskStreamEmbedRef
+    from neurobrix.core.runtime.lm_facts import per_layer_token_table, token_table
+    lm = "model.language_model"
+    shapes = {"token_embed.weight": [262144, 2560], "ple_token_embed.weight": [262144, 10752]}
+    topology = decoding("vlm", lm, rows=table(lm, "token_embed.weight"), layer_rows=table(lm, "ple_token_embed.weight"))
 
     class _FakeStrat:
         def make_disk_stream_embed_ref(self, specs, *, device, compute_dtype=None):
-            return DiskStreamEmbedRef(self, specs, device=device, compute_dtype=compute_dtype)
+            return ref_cls(self, specs, device=device, compute_dtype=compute_dtype)
 
     scalar_buf = SimpleNamespace(ndim=0, shape=())
     executor = SimpleNamespace(
-        _weights={
-            "token_embed.embed_scale": scalar_buf,
-            "ple_token_embed.embed_scale": scalar_buf,
-        },
-        device="cpu",
-        dtype=None,
-        disk_stream_strategy=_FakeStrat(),
-        disk_stream_specs={"token_embed.weight": tok_spec, "ple_token_embed.weight": ple_spec},
-    )
-    ctx = SimpleNamespace(
-        executors={"model.language_model": executor},
-        pkg=SimpleNamespace(defaults={"lm_config": {"vocab_size": 262144}}),
-    )
-    vlm = VLMSteps()
-    vlm.ctx = ctx
-    emb = vlm._get_embed_weight("model.language_model")
-    ple = vlm._get_ple_embed_weight("model.language_model")
-    assert emb is not None and emb.shape == (262144, 2560)
-    assert ple is not None and ple.shape == (262144, 10752)
+        _weights={"token_embed.embed_scale": scalar_buf, "ple_token_embed.embed_scale": scalar_buf},
+        device="cpu", dtype=None, disk_stream_strategy=_FakeStrat(),
+        disk_stream_specs={k: {"kind": "embed", "weight_key": k, "shape": s, "sf_dtype": "BF16"}
+                           for k, s in shapes.items()})
+    ctx = SimpleNamespace(executors={lm: executor})
 
-    aud = AudioLLMSteps()
-    aud.ctx = ctx
-    aud_emb = aud._get_embed_weight("model.language_model")
-    assert aud_emb is not None and aud_emb.shape == (262144, 2560)
+    def loads(component):
+        raise AssertionError(f"{component} is streamed: nothing to load")
+    for facts, weight in ((token_table, "token_embed.weight"), (per_layer_token_table, "ple_token_embed.weight")):
+        assert gather.TokenRows(ctx, loads, facts(topology, lm)).table().shape == tuple(shapes[weight])
 
 
 def test_detect_and_fuse_moe_fuses_indexed_bmm_for_multimodal_family():

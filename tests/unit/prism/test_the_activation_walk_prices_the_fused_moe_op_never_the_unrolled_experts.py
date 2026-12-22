@@ -26,6 +26,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit.decoder_facts import decoding
+
 H, F, E, K = 128, 256, 2, 2           # hidden, expert intermediate size, experts, top-k
 B0, S0 = 3, 4                          # the build's batch and sequence: 12 tokens, 24 routed rows
 SPLIT = 20                             # the build's routing: expert 0 took sorted rows 0..20, expert 1 20..24
@@ -159,6 +161,9 @@ def test_a_declared_moe_is_profiled_at_one_token_as_its_fused_op(branch, mode, m
     s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
     # the decoder the flow decodes with: its captured step is priced too (compiled), at one token
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
+    kv = {"kind": "kv", "layers": 1, "kv_heads": 1, "k_dim": H, "v_dim": H, "window": 64}
+    s._flow_topology = lambda container: {**decoding("vlm", "model"), "state": {"model": [kv]}}
+    s._component_dtypes = {"model": "float16"}      # what solve() resolves before it prices the memory
     one_token = P.InputConfig(batch_size=1, seq_len=1, max_tokens=8)
     mem = s._compute_memory(_Container(), [comp], one_token, profile=L.load_profile("v100-32g"),
                             component_dtypes={"model": "float16"})["model"]

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.flow._component_dtypes import NARROW, SIDES, WIDE, Side, only_wide, plans_apart, walk
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
 from tests.unit.scheduler.scheduler_configs import config
@@ -54,12 +55,13 @@ def _leg(side, tmp_path, monkeypatch, plan, embedding):
         import neurobrix.triton.flow.speech as module
         from neurobrix.triton.flow.speech import SpeechLeg
         monkeypatch.setattr(module, "needs_move", lambda tensor, device: False)          # one host, nothing to move
-    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, {"flow": {"speech": SPEECH}}, {}, {"global.seed": 0}, {}))
-    engine._get_embed_weight = lambda name: side.tensor(np.full((16, WIDTH), embedding, F32))
+    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, decoding("vlm", "lm", speech=SPEECH), {}, {"global.seed": 0}, {},
+                                              {"lm": {TABLE: side.tensor(np.full((16, WIDTH), embedding, F32))}}))
+    engine._ensure_weights_loaded = lambda component: None
     leg = SpeechLeg(engine)
     ids = [IM_START, ASSISTANT, 11, 12, 13]
     rows = side.tensor(np.zeros((1, len(ids), WIDTH), F32))
-    state = {"input_ids": ids, "generated_ids": [14], "context_embeds": rows, "hidden_tap": rows, "lm_name": "lm"}
+    state = {"input_ids": ids, "generated_ids": [14], "context_embeds": rows, "hidden_tap": rows}
     return engine, lambda: leg.run(state)
 
 
@@ -143,11 +145,8 @@ def _diffusion_model(torch, plan, flow):
             return frames
 
     class LanguageModel(Component):
-        _weights = {"token_embed.weight": torch.eye(EMBED)}
-        embed = _weights["token_embed.weight"]
-
-        def get_embed_tokens(self):
-            return self.embed
+        embed = torch.eye(EMBED)
+        _weights = {TABLE: embed}
 
         def hidden(self):
             return self.embed[DIFFUSED if flow.HEAD not in fed else EOS].reshape(1, 1, EMBED).to(self.dtype)
@@ -156,7 +155,7 @@ def _diffusion_model(torch, plan, flow):
     streams = {flow.ACOUSTIC_TOK: Stream(flow.ACOUSTIC_TOK, (1, 1, 6)),
                flow.SEMANTIC_TOK: Stream(flow.SEMANTIC_TOK, (1, 1, 5))}
     flow.ctx.open_stream = lambda name, _lengths: nullcontext(streams[name])
-    return fed, {flow.LM: LanguageModel(flow.LM, None), **{c: Component(c, s) for c, s in shapes.items()}}
+    return fed, {flow._lm: LanguageModel(flow._lm, None), **{c: Component(c, s) for c, s in shapes.items()}}
 
 
 DIFFUSION_PARTS = [f"model.{p}" for p in ("language_model", "prediction_head", "acoustic_tokenizer",
@@ -183,15 +182,15 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
     monkeypatch.setattr(module, "speech_diffusion_prompt_ids", lambda *a: [5, 6, START])
 
     flow = object.__new__(module.NextTokenDiffusionEngine)
-    flow.ctx = side.context(tmp_path, plan, {"flow": {}}, {}, {"global.prompt": "hi", "global.max_tokens": 4},
+    flow.ctx = side.context(tmp_path, plan, decoding("next_token_diffusion", DIFFUSION_PARTS[0]), {}, {"global.prompt": "hi", "global.max_tokens": 4},
                             {"num_inference_steps": 1, "guidance_scale": 2.0, "max_length_times": 1})
     flow.ctx.modules["tokenizer"] = runner(eos_token_id=EOS)
     fed, flow.ctx.executors = _diffusion_model(side.torch, plan, flow)
     monkeypatch.setattr(autoregressive, "AutoregressiveHandler", lambda *a: SimpleNamespace(
-        _create_session=lambda stage: _Session(flow.ctx.executors[stage["lm_component"]])))
+        _create_session=lambda: _Session(flow.ctx.executors[flow._lm])))
     flow._ensure_weights_loaded = flow._unload_component_weights = flow._execute_component = lambda *a: None
     flow.execute()
-    inputs = {flow.LM: ["inputs_embeds"], flow.HEAD: ["noisy_images", "condition"], flow.ACOUSTIC_TOK: ["chunk"],
+    inputs = {flow._lm: ["inputs_embeds"], flow.HEAD: ["noisy_images", "condition"], flow.ACOUSTIC_TOK: ["chunk"],
               flow.SEMANTIC_TOK: ["chunk"], flow.ACOUSTIC_CONN: ["features"], flow.SEMANTIC_CONN: ["features"]}
     assert fed == {c: {key: {plan[c]} for key in keys} for c, keys in inputs.items()}
 

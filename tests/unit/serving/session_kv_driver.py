@@ -48,7 +48,7 @@ def main() -> int:
     from neurobrix.serving.session import session_ceiling
     from nbxtensor.memory.kv_session import KVSession
     from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output
-    from neurobrix.core.runtime.lm_facts import session_lm_name
+    from neurobrix.core.runtime.lm_facts import lm_component
 
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
     engine = InferenceEngine(a.model, a.hardware or get_or_create_default_profile(), mode=a.mode)
@@ -65,8 +65,7 @@ def main() -> int:
     la = 0
     while la < min(len(first), len(full)) and first[la] == full[la]:
         la += 1
-    gen_info = engine._pkg.topology.get("flow", {}).get("generation", {})
-    lm = engine._executor.executors[session_lm_name(gen_info, engine._executor.executors)]
+    lm = engine._executor.executors[lm_component(engine._pkg.topology)]
     counted = {"rows": 0}
     orig_run = lm.run
 

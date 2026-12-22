@@ -25,7 +25,6 @@ PROMPT_IDS = [11, 12, 13]
 MEL_FRAMES = 9          # stride-2 stem: 5 frames; pool step 2: 2 audio tokens
 AUDIO_TOKENS = 2
 VLM = {
-    "lm_component": "lm",
     "audio_component": "audio",
     "audio_projection_component": "audio_proj",
     "audio_preprocessing": {"sample_rate": 16000, "hop_length": 160,
@@ -56,7 +55,11 @@ class _Rows:
 
 
 def _embed_stops_the_run(*args, **kwargs):
-    raise _Embedded(sys._getframe(1))
+    """The flow's token rows: the first caller up the stack that holds the stop set is the handler."""
+    frame = sys._getframe(1)
+    while "eos_ids" not in frame.f_locals or "ids" not in frame.f_locals:
+        frame = frame.f_back
+    raise _Embedded(frame)
 
 
 def _stub_handler(cache_path, primary_device, dtype, **methods):
@@ -78,6 +81,7 @@ def _stub_handler(cache_path, primary_device, dtype, **methods):
         _ensure_weights_loaded=lambda name: None,
         _execute_component=lambda name, phase, arg: None,
         _get_component_output=outputs.get,
+        _decoder=lambda: ("lm", _embed_stops_the_run, None),
         _tokenize_with_placeholder_run=lambda *a: (list(PROMPT_IDS), 0, 0),
         **methods)
 
@@ -97,9 +101,7 @@ def test_the_compiled_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypa
     monkeypatch.setattr(mel_dsp, "vlm_audio_mel",
                         lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     lm_exec = SimpleNamespace(_dag={"tensors": {"input::position_ids": {"shape": [1, "S"]}}})
-    stub = _stub_handler("unused", torch.device("cpu"), torch.float32,
-                         _get_embed_weight=lambda name: None,
-                         _embed_fn=lambda *a: _embed_stops_the_run)
+    stub = _stub_handler("unused", torch.device("cpu"), torch.float32)
     stub.ctx.executors["lm"] = lm_exec
     _assert_tail_and_stop(lambda vlm: handler_mod.VLMEngine._execute_staged_splice(stub, vlm), VLM)
 
@@ -115,7 +117,5 @@ def test_the_triton_handler_appends_the_tts_tail_and_stops_at_tts_eos(monkeypatc
                         lambda *a, **k: np.zeros((80, MEL_FRAMES), dtype=np.float32))
     monkeypatch.setattr(handler_mod, "Tensor",
                         SimpleNamespace(from_numpy=lambda arr: _Rows(arr.shape)))
-    stub = _stub_handler(tmp_path, None, "float32",
-                         _get_embed_weight=lambda name: _Rows((16, 4)),
-                         _embed_ids=_embed_stops_the_run)
+    stub = _stub_handler(tmp_path, None, "float32")
     _assert_tail_and_stop(lambda vlm: handler_mod.TritonVLMEngine._execute_staged_splice(stub, vlm), VLM)

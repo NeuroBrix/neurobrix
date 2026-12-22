@@ -74,7 +74,7 @@ def test_a_request_runs_a_loop_per_step_a_language_model_per_token_and_the_rest_
                  "post_loop": ["vae"]}
     assert T.uses_per_request(diffusion, 20, None) == {"text_encoder": ("once", 1), "vae": ("once", 1),
                                                        "transformer": ("loop", 20)}
-    llm = {"order": ["model.visual", "model.language_model", "lm_head"],
+    llm = {"type": "vlm", "order": ["model.visual", "model.language_model", "lm_head"],
            "generation": {"lm_component": "model.language_model", "head_component": "lm_head"}}
     assert T.uses_per_request(llm, None, 8) == {"model.visual": ("once", 1), "model.language_model": ("token", 8),
                                                 "lm_head": ("token", 8)}

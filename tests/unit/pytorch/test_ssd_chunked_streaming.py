@@ -1,6 +1,7 @@
 """CPU unit tests for PyTorch disk-backed chunked streaming, page-cache eviction, and slow_plan estimates."""
 from __future__ import annotations
 
+import json
 import mmap
 import sys
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from neurobrix.pytorch.strategies.disk_tensor_stream import (  # noqa: E402
     stream_embedding_rows,
     stream_linear_chunks,
 )
+from tests.unit.decoder_facts import TABLE, decoding
 
 
 def _payload_offsets(path) -> dict:
@@ -357,17 +359,13 @@ def test_choose_disk_stream_keys_aligns_to_mmap_pagesize(monkeypatch):
     assert effective <= 200_000
 
 
-def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_path, monkeypatch):
-    from neurobrix.pytorch.prism import layer_partition
+def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_path):
     from neurobrix.pytorch.strategies.base import StrategyContext
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
-    monkeypatch.setattr(layer_partition, "flow_reads_by_name", lambda *_a, **_kw: True)
-
     blob = tmp_path / "model.safetensors"
     emb = torch.randn(16, 8, dtype=torch.float32)
-    w = torch.randn(12, 8, dtype=torch.float32)
-    safetensors_torch.save_file({"embed_tokens.weight": emb, "lm_head.weight": w}, str(blob))
+    safetensors_torch.save_file({"embed_tokens.weight": emb}, str(blob))
 
     loaded_calls = []
 
@@ -384,8 +382,8 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
     ctx = StrategyContext(
         strategy_name="layer_streaming",
         allocations={"lm": ("cuda:0", None)},
-        topology={},
-        disk_stream_tensors={"lm": {"embed_tokens.weight": 32 * 4, "lm_head.weight": 32 * 4}},
+        topology=decoding("autoregressive_generation", "lm"),
+        disk_stream_tensors={"lm": {"embed_tokens.weight": 32 * 4}},
     )
     strat = LayerStreamingStrategy(ctx, "layer_streaming")
     strat._nbx_path = lambda _comp: str(blob)
@@ -407,12 +405,10 @@ def test_layer_streaming_excludes_disk_streamed_keys_and_executes_chunks(tmp_pat
         strat.run_disk_stream_embed(specs, torch.tensor([1.5]), device="cpu")
     assert strat.run_disk_stream_embed({}, idx, device="cpu") is None
 
-    # the streamed table's handle (the shared steps' `_get_embed_weight`): its rows, and the tied logits over it
+    # the streamed table's handle, as the flow's token rows read it
     ref = strat.make_disk_stream_embed_ref(specs, device="cpu", compute_dtype=torch.float32)
     assert ref.dtype == torch.float32
     assert torch.equal(ref.stream_ids([2, 7]), emb[[2, 7]].reshape(1, 2, 8))
-    hidden = torch.randn(1, 2, 8, dtype=torch.float32)
-    assert torch.allclose(ref.stream_logits(hidden), hidden @ emb.T, atol=1e-5, rtol=1e-5)
 
 
 def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
@@ -427,61 +423,64 @@ def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
     assert proc.returncode == 0, proc.stderr
 
 
-def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tmp_path, monkeypatch):
-    import json
+def _component(nbx_dir, name, tensors):
+    """A component of a container at `nbx_dir`: its one shard and its index; returns ({weight: bytes}, the shard)."""
     from safetensors.torch import save_file
-    import torch.nn.functional as F
-    from neurobrix.core.runtime.graph_executor import GraphExecutor
-    from neurobrix.nbx.weight_presence import is_block_key
-    from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession, TextStrategy
-    from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes, plan_disk_stream_for_components
+    shard = nbx_dir / "components" / name / "weights" / "shard_000.safetensors"
+    shard.parent.mkdir(parents=True)
+    save_file(tensors, str(shard))
+    index = {k: {"shard": shard.name, "dtype": str(t.dtype)[len("torch."):], "shape": list(t.shape),
+                 "size_bytes": t.numel() * t.element_size()} for k, t in tensors.items()}
+    (nbx_dir / "components" / name / "weights_index.json").write_text(
+        json.dumps({"version": "0.2.0", "tensors": index}), encoding="utf-8")
+    return {k: e["size_bytes"] for k, e in index.items()}, shard
+
+
+def _streaming(nbx_dir, topology, disk_stream_tensors):
     from neurobrix.pytorch.strategies.base import StrategyContext
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
-    import neurobrix.pytorch.prism.layer_partition as lp
+    strat = LayerStreamingStrategy(StrategyContext(
+        strategy_name="layer_streaming", allocations={c: ("cpu", None) for c in disk_stream_tensors},
+        topology=topology, disk_stream_tensors=disk_stream_tensors), "layer_streaming")
+    strat._nbx_path = lambda _comp: str(nbx_dir)
+    return strat
+
+
+def _flow_context(executors):
+    return SimpleNamespace(executors=executors, persistent_mode=False, compute_dtype=lambda _component: torch.float32)
+
+
+def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tmp_path):
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    from neurobrix.core.runtime.lm_facts import head_component, token_table
+    from neurobrix.nbx.weight_presence import is_block_key
+    from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession, TextStrategy
+    from neurobrix.pytorch.core.flow.logits_head import LogitsHead
+    from neurobrix.pytorch.core.flow.table_gather import TokenRows
+    from neurobrix.pytorch.prism.disk_stream_plan import effective_key_sizes, plan_disk_stream_for_components
 
     nbx_dir = tmp_path / "model.nbx"
-    weights_dir = nbx_dir / "components" / "model" / "weights"
-    weights_dir.mkdir(parents=True)
-    shard_path = weights_dir / "shard_000.safetensors"
-
     emb = torch.randn(128, 32, dtype=torch.float32)
     head_w = torch.randn(128, 32, dtype=torch.float32)
     head_b = torch.randn(128, dtype=torch.float32)
-    norm_w = torch.randn(32, dtype=torch.float32)
-    save_file(
-        {
-            "embed_tokens.weight": emb,
-            "lm_head.weight": head_w,
-            "lm_head.bias": head_b,
-            "norm.weight": norm_w,
-        },
-        str(shard_path),
-    )
+    model_sizes, model_shard = _component(nbx_dir, "model", {TABLE: emb, "norm.weight": torch.randn(32)})
+    head_sizes, head_shard = _component(nbx_dir, "lm_head", {"weight": head_w, "bias": head_b})
+    topology = decoding("autoregressive_generation", "model", head="lm_head")
 
-    tensors_meta = {
-        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"module": "token", "block_type": "emb"}},
-        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"block_type": "head"}},
-        "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128], "size_bytes": 128 * 4},
-        "norm.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [32], "size_bytes": 32 * 4},
-    }
-    (nbx_dir / "components" / "model" / "weights_index.json").write_text(
-        json.dumps({"version": "0.2.0", "tensors": tensors_meta}), encoding="utf-8"
-    )
-
-    sizes_by_comp = {"model": {k: v["size_bytes"] for k, v in tensors_meta.items()}}
+    sizes_by_comp = {"model": model_sizes, "lm_head": head_sizes}
     disk_plan, eff_bytes = plan_disk_stream_for_components(
-        ["model"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+        ["model", "lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
     )
-    assert "embed_tokens.weight" in disk_plan["model"]
-    assert "lm_head.weight" in disk_plan["model"]
     priced = effective_key_sizes(sizes_by_comp, disk_plan)
-    assert priced["model"]["embed_tokens.weight"] == disk_plan["model"]["embed_tokens.weight"]
-    assert priced["model"]["lm_head.weight"] == disk_plan["model"]["lm_head.weight"]
-    assert eff_bytes < sum(sizes_by_comp["model"].values())
+    assert priced["model"][TABLE] == disk_plan["model"][TABLE]
+    assert priced["lm_head"]["weight"] == disk_plan["lm_head"]["weight"]
+    assert eff_bytes < sum(model_sizes.values()) + sum(head_sizes.values())
 
     loaded_calls = []
 
     class _RealIndexBase:
+        dtype, device, _dag = torch.float32, "cpu", None
+
         def __init__(self):
             self._weights = {}
             self.weight_loader = None
@@ -490,50 +489,41 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
         def non_block_keys(nbx_path, component):
             return GraphExecutor.non_block_keys(nbx_path, component)
 
-        def load_flow_read_weights(self, _path, _comp, keys=None):
-            loaded_calls.append(sorted(keys or []))
+        def load_flow_read_weights(self, _path, comp, keys=None):
+            loaded_calls.append((comp, sorted(keys or [])))
             return len(keys or [])
 
-        def get_embed_tokens(self):
-            return None
+    strat = _streaming(nbx_dir, topology, disk_plan)
+    model, head = _RealIndexBase(), _RealIndexBase()
+    strat._ensure_flow_reads("model", model)
+    strat._ensure_flow_reads("lm_head", head)
 
-    monkeypatch.setattr(lp, "flow_reads_by_name", lambda *_a, **_kw: True)
-    base_exec = _RealIndexBase()
-    ctx = StrategyContext(
-        strategy_name="layer_streaming",
-        allocations={"model": ("cpu", None)},
-        topology={},
-        disk_stream_tensors=disk_plan,
-    )
-    strat = LayerStreamingStrategy(ctx, "layer_streaming")
-    strat._nbx_path = lambda _comp: str(nbx_dir)
-    strat._ensure_flow_reads("model", base_exec)
-
-    assert loaded_calls == [["lm_head.bias", "norm.weight"]]
-    assert base_exec.disk_stream_strategy is strat
-    assert base_exec.disk_stream_component == "model"
-    offsets = _payload_offsets(shard_path)
-    chunk = disk_plan["model"]
-    assert base_exec.disk_stream_specs == {
-        "embed_tokens.weight": {
-            "kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": chunk["embed_tokens.weight"],
-            "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [128, 32],
-            "sf_dtype": "F32"},
-        "lm_head.weight": {
-            "kind": "lm_head", "weight_key": "lm_head.weight", "chunk_bytes": chunk["lm_head.weight"],
-            "shard_path": str(shard_path), "base_offset": offsets["lm_head.weight"], "shape": [128, 32],
-            "sf_dtype": "F32",
-            "bias": {"kind": "bias", "weight_key": "lm_head.bias", "chunk_bytes": 0, "shard_path": str(shard_path),
-                     "base_offset": offsets["lm_head.bias"], "shape": [128], "sf_dtype": "F32"}},
+    assert loaded_calls == [("model", ["norm.weight"]), ("lm_head", ["bias"])]
+    assert model.disk_stream_strategy is head.disk_stream_strategy is strat
+    assert (model.disk_stream_component, head.disk_stream_component) == ("model", "lm_head")
+    model_at, head_at = _payload_offsets(model_shard), _payload_offsets(head_shard)
+    assert model.disk_stream_specs == {
+        TABLE: {
+            "kind": "embed", "weight_key": TABLE, "chunk_bytes": disk_plan["model"][TABLE],
+            "shard_path": str(model_shard), "base_offset": model_at[TABLE], "shape": [128, 32], "sf_dtype": "F32"},
+    }
+    assert head.disk_stream_specs == {
+        "weight": {
+            "kind": "lm_head", "weight_key": "weight", "chunk_bytes": disk_plan["lm_head"]["weight"],
+            "shard_path": str(head_shard), "base_offset": head_at["weight"], "shape": [128, 32], "sf_dtype": "F32",
+            "bias": {"kind": "bias", "weight_key": "bias", "chunk_bytes": 0, "shard_path": str(head_shard),
+                     "base_offset": head_at["bias"], "shape": [128], "sf_dtype": "F32"}},
     }
 
+    ctx = _flow_context({"model": model, "lm_head": head})
     session = GraphLMSession.__new__(GraphLMSession)
-    session.executor = base_exec
+    session.token_rows = TokenRows(ctx, lambda _name: None, token_table(topology, "model"))
     idx = torch.tensor([[1, 5, 31]], dtype=torch.long)
     embedded = session._embed_from_ids(idx)
     assert torch.allclose(embedded, F.embedding(idx, emb), atol=1e-5, rtol=1e-5)
 
-    logits = TextStrategy(base_exec, session).get_logits(embedded, step_idx=0)
+    logits_of = LogitsHead(ctx, lambda _name: None, head_component(topology))
+    logits = TextStrategy(logits_of).get_logits(embedded, step_idx=0)
     assert torch.allclose(logits, F.linear(embedded, head_w, head_b), atol=1e-5, rtol=1e-5)
 
 
@@ -567,99 +557,41 @@ def test_cli_ssd_stream_parsers_and_solve_unsupported_mode_guard(monkeypatch):
 
 
 def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
-    import json
-    from safetensors.torch import save_file
-    import torch.nn.functional as F
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.nbx.weight_presence import is_block_key
     from neurobrix.pytorch.core.flow.vlm import VLMEngine
     from neurobrix.pytorch.prism.disk_stream_plan import is_fully_disk_streamed, plan_disk_stream_for_components
-    from neurobrix.pytorch.strategies.base import StrategyContext
-    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
     nbx_dir = tmp_path / "vlm.nbx"
-    for comp, tensor_name, tensor in [
-        ("llm.model", "token_embed.weight", torch.randn(128, 32, dtype=torch.float32)),
-        ("llm.lm_head", "weight", torch.randn(128, 32, dtype=torch.float32)),
-    ]:
-        wdir = nbx_dir / "components" / comp / "weights"
-        wdir.mkdir(parents=True)
-        save_file({tensor_name: tensor}, str(wdir / "shard_000.safetensors"))
-        meta = {
-            tensor_name: {
-                "shard": "shard_000.safetensors",
-                "dtype": "float32",
-                "shape": [128, 32],
-                "size_bytes": 128 * 32 * 4,
-                "semantic": {"module": "token", "block_type": "emb"} if comp == "llm.model" else {},
-            }
-        }
-        (nbx_dir / "components" / comp / "weights_index.json").write_text(
-            json.dumps({"version": "0.2.0", "tensors": meta}), encoding="utf-8"
-        )
-        if comp == "llm.model":
-            emb_ref = tensor
-        else:
-            head_ref = tensor
-
-    sizes_by_comp = {
-        "llm.model": {"token_embed.weight": 128 * 32 * 4},
-        "llm.lm_head": {"weight": 128 * 32 * 4},
-    }
+    emb_ref, head_ref = torch.randn(128, 32, dtype=torch.float32), torch.randn(128, 32, dtype=torch.float32)
+    sizes_by_comp = {"llm.model": _component(nbx_dir, "llm.model", {TABLE: emb_ref})[0],
+                     "llm.lm_head": _component(nbx_dir, "llm.lm_head", {"weight": head_ref})[0]}
     disk_plan, _ = plan_disk_stream_for_components(
         ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
     )
     assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
     assert not is_fully_disk_streamed("missing", sizes_by_comp, disk_plan, is_block_key)
 
-    class _ExecStub:
-        def __init__(self, dag=None):
-            self._weights = {}
-            self.weight_loader = None
-            self._dag = dag or {}
+    def executor(dag=None):
+        return SimpleNamespace(_weights={}, weight_loader=None, _dag=dag or {}, dtype=torch.float32, device="cpu",
+                               non_block_keys=GraphExecutor.non_block_keys)
 
-        @staticmethod
-        def non_block_keys(nbx_path, component):
-            return GraphExecutor.non_block_keys(nbx_path, component)
-
-    ctx = StrategyContext(
-        strategy_name="layer_streaming",
-        allocations={"llm.model": ("cpu", None), "llm.lm_head": ("cpu", None)},
-        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
-        disk_stream_tensors=disk_plan,
-    )
-    strat = LayerStreamingStrategy(ctx, "layer_streaming")
-    strat._nbx_path = lambda _comp: str(nbx_dir)
-
-    lm_exec = _ExecStub()
-    head_exec = _ExecStub({"tensors": {"param::weight": {}}})
+    topology = decoding("vlm", "llm.model", head="llm.lm_head", vlm={})
+    strat = _streaming(nbx_dir, topology, disk_plan)
+    lm_exec, head_exec = executor(), executor({"tensors": {"param::weight": {}}})
     strat._wire_disk_stream_sources("llm.model", lm_exec)
     assert strat.install_for_executor("llm.lm_head", head_exec) is True
 
     flow = VLMEngine.__new__(VLMEngine)
-    flow.ctx = SimpleNamespace(executors={"llm.model": lm_exec, "llm.lm_head": head_exec},
-                               pkg=SimpleNamespace(defaults={}))
+    flow.ctx = _flow_context({"llm.model": lm_exec, "llm.lm_head": head_exec})
+    flow.ctx.pkg = SimpleNamespace(topology=topology)
     flow._ensure_weights_loaded = lambda _name: None
 
-    # the shared step hands the streamed table's handle, as on the Triton branch
-    embed_weight = flow._get_embed_weight("llm.model")
-    assert hasattr(embed_weight, "stream_ids") and hasattr(embed_weight, "stream_logits")
-    embed_fn = flow._embed_fn("llm.model", embed_weight, torch.device("cpu"), torch.float32)
-    embedded = embed_fn([0, 7, 127])
+    lm_name, token_rows, logits_of = flow._decoder()
+    assert lm_name == "llm.model"
+    embedded = token_rows([[0, 7, 127]], device=torch.device("cpu"), dtype=torch.float32)
     assert torch.allclose(embedded, F.embedding(torch.tensor([[0, 7, 127]]), emb_ref), atol=1e-5, rtol=1e-5)
-    with pytest.raises(RuntimeError, match="requires embed_tokens weight"):
-        flow._embed_fn("llm.model", None, torch.device("cpu"), torch.float32)
-
-    logits = flow._compute_logits(embedded, embed_weight, "lm_head", "llm.lm_head")
-    assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)
-    tied = flow._compute_logits(embedded, embed_weight, "embed_weight_tied", None)
-    assert tied.shape == (1, 1, 128)
-    assert torch.allclose(tied, F.linear(embedded[:, -1:, :], emb_ref), atol=1e-5, rtol=1e-5)
-
-    from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
-    audio = AudioLLMEngine.__new__(AudioLLMEngine)
-    audio.ctx = flow.ctx
-    assert torch.allclose(audio._compute_logits(embedded, embed_weight, "embed_weight_tied"), tied)
+    assert torch.allclose(logits_of(embedded), F.linear(embedded, head_ref), atol=1e-5, rtol=1e-5)
 
 
 def test_ssd_stream_budget_stays_empty_when_everything_fits():
@@ -677,21 +609,15 @@ def test_ssd_stream_budget_stays_empty_when_everything_fits():
 
 
 def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_path):
-    import json
-    from types import SimpleNamespace
-    from safetensors.torch import save_file
-    import torch.nn.functional as F
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.nbx.weight_presence import is_block_key
-    from neurobrix.pytorch.core.flow.vlm import VLMEngine
+    from neurobrix.pytorch.core.flow.logits_head import LogitsHead
     from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
     from neurobrix.pytorch.prism.disk_stream_plan import (
         has_promotable_beside,
         is_fully_disk_streamed,
         resolve_flow_read_budget,
     )
-    from neurobrix.pytorch.strategies.base import StrategyContext
-    from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
     gib = 1024 * 1024 * 1024
     mb64 = 64 * 1024 * 1024
@@ -737,27 +663,12 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     assert seg_budget_tight > 0 and flow_read_tight == mb64 + 8192
 
     nbx_dir = tmp_path / "vlm_head_stream.nbx"
-    wdir = nbx_dir / "components" / "llm.lm_head" / "weights"
-    wdir.mkdir(parents=True)
     head_w = torch.randn(64, 16, dtype=torch.float32)
-    save_file({"weight": head_w}, str(wdir / "shard_000.safetensors"))
-    (nbx_dir / "components" / "llm.lm_head" / "weights_index.json").write_text(
-        json.dumps({
-            "version": "0.2.0",
-            "tensors": {
-                "weight": {
-                    "shard": "shard_000.safetensors",
-                    "dtype": "float32",
-                    "shape": [64, 16],
-                    "size_bytes": 64 * 16 * 4,
-                    "semantic": {},
-                }
-            },
-        }),
-        encoding="utf-8",
-    )
+    _component(nbx_dir, "llm.lm_head", {"weight": head_w})
 
     class _HeadExec:
+        dtype, device = torch.float32, "cpu"
+
         def __init__(self):
             self._weights = {}
             self._weights_loaded = False
@@ -772,14 +683,7 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
         def load_weights(self, *_a, **_kw):
             raise AssertionError("disk-streamed head component must not load its weight whole onto the device")
 
-    ctx = StrategyContext(
-        strategy_name="layer_streaming",
-        allocations={"llm.lm_head": ("cpu", None)},
-        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
-        disk_stream_tensors={"llm.lm_head": {"weight": 4096}},
-    )
-    strat = LayerStreamingStrategy(ctx, "layer_streaming")
-    strat._nbx_path = lambda _comp: str(nbx_dir)
+    strat = _streaming(nbx_dir, decoding("vlm", "llm.model", head="llm.lm_head"), {"llm.lm_head": {"weight": 4096}})
 
     rt = RuntimeExecutor.__new__(RuntimeExecutor)
     rt.strategy = strat
@@ -790,12 +694,9 @@ def test_streamed_head_component_is_not_loaded_whole_under_layer_streaming(tmp_p
     assert head_exec._weights_loaded is True
     assert head_exec._weights == {}
 
-    flow = VLMEngine.__new__(VLMEngine)
-    flow.ctx = SimpleNamespace(executors={"llm.lm_head": head_exec})
-    flow._ensure_weights_loaded = lambda _name: None
     hidden = torch.randn(1, 2, 16, dtype=torch.float32)
-    logits = flow._compute_logits(hidden, None, "lm_head", "llm.lm_head")
-    assert torch.allclose(logits, F.linear(hidden[:, -1:, :], head_w), atol=1e-5, rtol=1e-5)
+    logits = LogitsHead(_flow_context({"llm.lm_head": head_exec}), lambda _name: None, "llm.lm_head")(hidden)
+    assert torch.allclose(logits, F.linear(hidden, head_w), atol=1e-5, rtol=1e-5)
 
 
 def test_disk_stream_validation_and_bare_bias_fixes(tmp_path):
@@ -834,7 +735,7 @@ def test_disk_stream_validation_and_bare_bias_fixes(tmp_path):
     ctx = StrategyContext(
         strategy_name="layer_streaming",
         allocations={"llm.lm_head": ("cpu", None)},
-        topology={"flow": {"vlm": {"head_component": "llm.lm_head"}}},
+        topology=decoding("vlm", "llm.model", head="llm.lm_head"),
         disk_stream_tensors={"llm.lm_head": {"weight": 256}},
     )
     strat = LayerStreamingStrategy(ctx, "layer_streaming")
@@ -1011,32 +912,20 @@ def test_stream_linear_chunks_prices_cast_copy_and_refuses_bad_bias_and_unsuppor
         dts.stream_linear_chunks(maps, str(shard), 0, h, 4, 4, "F16", chunk_bytes=16, compute_dtype=torch.float32)
 
     # Kills G3: _wire_disk_stream_sources refuses bias shape != [out_features]
-    import json
-    from safetensors.torch import save_file
     nbx_dir = tmp_path / "bad_bias.nbx"
-    wdir = nbx_dir / "components" / "lm" / "weights"
-    wdir.mkdir(parents=True)
-    sp_bad = wdir / "shard_000.safetensors"
-    save_file({"lm_head.weight": torch.ones(4, 4, dtype=torch.float32), "lm_head.bias": torch.ones(3, dtype=torch.float32)}, str(sp_bad))
-    (nbx_dir / "components" / "lm" / "weights_index.json").write_text(
-        json.dumps({"version": "0.2.0", "tensors": {
-            "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [4, 4], "semantic": {"block_type": "head"}},
-            "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [3]},
-        }}),
-        encoding="utf-8",
-    )
+    _component(nbx_dir, "lm_head", {"weight": torch.ones(4, 4, dtype=torch.float32), "bias": torch.ones(3, dtype=torch.float32)})
     strat = object.__new__(LayerStreamingStrategy)
     strat._wired_disk_specs = {}
     strat._disk_shard_maps = None
     strat._nbx_path = lambda _c: str(nbx_dir)
     strat.context = SimpleNamespace(
-        disk_stream_tensors={"lm": {"lm_head.weight": 1024}},
+        disk_stream_tensors={"lm_head": {"weight": 1024}},
         nbx_path=str(nbx_dir),
-        topology={},
+        topology=decoding("autoregressive_generation", "lm", head="lm_head"),
     )
     exec_stub = SimpleNamespace(_dag={"tensors": {}}, disk_stream_specs={})
     with pytest.raises(ValueError, match="bias"):
-        strat._wire_disk_stream_sources("lm", exec_stub)
+        strat._wire_disk_stream_sources("lm_head", exec_stub)
 
     # Unsupported platform refusal test
     monkeypatch.setattr(dts, "disk_stream_supported", lambda: False)
@@ -1071,7 +960,7 @@ def test_pytorch_wire_guards_extent_gate_and_embed_batching(tmp_path, monkeypatc
     strat.context = SimpleNamespace(
         disk_stream_tensors={"lm": {"embed_tokens.weight": 16}},
         nbx_path=str(nbx_dir),
-        topology={},
+        topology=decoding("autoregressive_generation", "lm"),
     )
     exec_stub = SimpleNamespace(_dag={"tensors": {}}, disk_stream_specs={})
 

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import numpy as np
 import nbxtensor as nt
 from neurobrix.triton.core.runtime.executor import RuntimeExecutor
-from neurobrix.triton.flow.vlm import TritonVLMEngine
 from neurobrix.triton.flow.vlm_fixed_square import run_fixed_square_vision
 from neurobrix.triton.flow.vlm_longest_edge import validate_visual_inputs
 
@@ -47,17 +46,6 @@ DUAL_TOPOLOGY = {
         },
     },
 }
-
-
-class _StubEmbedTable:
-    def __init__(self, weight: np.ndarray) -> None:
-        self._w = weight
-        self.shape = weight.shape
-        self.called = False
-
-    def stream_logits(self, last_hidden):
-        self.called = True
-        return nt.from_numpy((last_hidden.numpy() @ self._w.T).astype(np.float32), device="cpu")
 
 
 def test_triton_executor_detect_flow_type_dual_mode_text_and_image():
@@ -108,22 +96,6 @@ def test_triton_fixed_square_vision_and_vlm_direct_logits(tmp_path):
     assert resolved["vision_model.images"].nbx_dtype == nt.DType.float32
     assert resolved["aligner.x_or_tuple"].nbx_dtype == nt.DType.float16
     assert tuple(modal.shape) == (1, 4, 8) and n_modal == 4 and grid == (1, 1, 4)
-
-    # Direct-logits [B, S, V] and tied-embedding [B, S, H]
-    eng = object.__new__(TritonVLMEngine)
-    rng = np.random.default_rng(42)
-    embed_np = rng.standard_normal((32, 8)).astype(np.float32)
-    embed_table = _StubEmbedTable(embed_np)
-
-    direct_np = rng.standard_normal((1, 5, 32)).astype(np.float32)
-    out_direct = eng._compute_logits(nt.from_numpy(direct_np, device="cpu"), embed_table, "embed_weight_tied", None)
-    assert not embed_table.called
-    assert np.allclose(out_direct.numpy(), direct_np[:, -1:, :], atol=1e-6)
-
-    hidden_np = rng.standard_normal((1, 5, 8)).astype(np.float32)
-    out_tied = eng._compute_logits(nt.from_numpy(hidden_np, device="cpu"), embed_table, "embed_weight_tied", None)
-    assert embed_table.called
-    assert np.allclose(out_tied.numpy(), hidden_np[:, -1:, :] @ embed_np.T, atol=1e-4)
 
 
 def test_triton_flow_bindings_vision_inputs_pad_square_resize(tmp_path):

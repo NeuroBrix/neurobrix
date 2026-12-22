@@ -163,7 +163,7 @@ def _streamed_base(mode):
     order = cut["execution_order"]
     split = order.index("aten.view::0")              # the head's piece starts at the view
     ctx = SimpleNamespace(
-        component_executors={COMPONENT: base},
+        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
         layer_segments={COMPONENT: [[order[0], order[split - 1]],
                                     [order[split], order[-1]]]},
         layer_graphs={COMPONENT: graph_fingerprint(cut)},

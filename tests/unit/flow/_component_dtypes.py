@@ -64,9 +64,10 @@ class Side:
             return None
         return str(value.dtype).replace("torch.", "") if self.name == "pytorch" else value.nbx_dtype.name
 
-    def context(self, tmp_path, plan, topology, graphs, resolved, defaults):
+    def context(self, tmp_path, plan, topology, graphs, resolved, defaults, weights=None):
         """The context of a request over a container whose component graphs declare `graphs` ({component: {input:
-        shape}}), each branch reading them where it does (the executor's graph, the container's file)."""
+        shape}}), each branch reading them where it does (the executor's graph, the container's file), and whose
+        components hold `weights` ({component: {weight: tensor}})."""
         from neurobrix.core.flow.base import FlowContext
         executors = {}
         if not (tmp_path / "modules" / "processor" / "preprocessor_config.json").exists():
@@ -78,6 +79,8 @@ class Side:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(graph))
             executors[component] = SimpleNamespace(_dag=graph)
+        for component, held in (weights or {}).items():
+            executors.setdefault(component, SimpleNamespace(_dag=None))._weights = held
         ctx = SimpleNamespace(
             plan=SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in plan.items()}), mode=self.mode,
             pkg=SimpleNamespace(topology=topology, defaults=defaults, cache_path=str(tmp_path), manifest={}),

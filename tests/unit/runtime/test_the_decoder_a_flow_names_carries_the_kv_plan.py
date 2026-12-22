@@ -1,5 +1,5 @@
 """The KV-cached decoder of a flow is the component the flow NAMES - the VLM flow's
-`lm_component` as much as the autoregressive flow's session LM - so Prism charges the
+`generation.lm_component` as much as the autoregressive flow's - so Prism charges the
 KV cache it plans to that component and an expert store beside it is granted the room
 that remains, never the room the cache was promised.
 
@@ -11,29 +11,34 @@ plan was charged to nobody, and the expert store's grant took the whole usable c
 
 What this test does if the code is wrong: the VLM cell fails when the named decoder is
 not returned (red before this change); the unknown-name cell fails if a name the flow
-gives but the container does not hold is taken; the autoregressive and encoder-decoder
-cells fail if the earlier readings regress.
+gives but the container does not hold is taken; the other cells fail if a flow that
+decodes is read as one that does not, or the reverse.
 
 Run: python -m pytest tests/unit/runtime/test_the_decoder_a_flow_names_carries_the_kv_plan.py
 """
-from neurobrix.core.runtime.lm_facts import decode_lm_component
+import pytest
+
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component
+from tests.unit.decoder_facts import decoding
 
 
 def test_a_vlm_flow_names_its_decoder():
-    topo = {"flow": {"type": "vlm", "vlm": {"lm_component": "thinker.model", "vision_component": "thinker.visual"}}}
-    assert decode_lm_component(topo, ["thinker.visual", "thinker.model", "thinker.lm_head"]) == "thinker.model"
+    topo = decoding("vlm", "thinker.model", head="thinker.lm_head", components=["thinker.visual"])
+    assert decode_lm_component(topo) == "thinker.model"
 
 
-def test_a_name_the_container_does_not_hold_is_not_taken():
-    topo = {"flow": {"type": "vlm", "vlm": {"lm_component": "language_model"}}}
-    assert decode_lm_component(topo, ["model.visual", "model.language_model"]) is None
+def test_a_name_the_container_does_not_hold_is_refused():
+    topo = decoding("vlm", "language_model")
+    topo["components"] = {"model.visual": {}, "model.language_model": {}}
+    with pytest.raises(ContractRefusal, match="'language_model' is no component of this container"):
+        decode_lm_component(topo)
 
 
-def test_the_earlier_readings_stand():
-    ar = {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model"}}}
-    assert decode_lm_component(ar, ["model", "lm_head"]) == "model"
-    ed = {"flow": {"type": "encoder_decoder", "stages": [
-        {"component": "model.encoder", "execution": "once"},
-        {"component": "model.decoder", "execution": "autoregressive", "cross_attention_from": "model.encoder"}]}}
-    assert decode_lm_component(ed, ["model.encoder", "model.decoder"]) == "model.decoder"
-    assert decode_lm_component({"flow": {"type": "iterative_process"}}, ["transformer"]) is None
+@pytest.mark.parametrize("kind", DECODING_FLOWS)
+def test_every_decoding_flow_names_its_decoder(kind):
+    assert decode_lm_component(decoding(kind, "model.decoder", components=["model.encoder"])) == "model.decoder"
+
+
+def test_a_flow_that_decodes_nothing_has_no_decoder():
+    assert decode_lm_component({"flow": {"type": "iterative_process"}, "components": {"transformer": {}}}) is None

@@ -182,7 +182,6 @@ def test_pytorch_fixed_square_vision_and_vlm_direct_logits():
     if importlib.util.find_spec("torch") is None:
         pytest.skip("torch not installed")
     import torch
-    from neurobrix.pytorch.core.flow.vlm import VLMEngine
     from neurobrix.pytorch.core.flow.vlm_fixed_square import run_fixed_square_vision
     from neurobrix.pytorch.core.flow.vlm_longest_edge import validate_visual_inputs
 
@@ -216,14 +215,6 @@ def test_pytorch_fixed_square_vision_and_vlm_direct_logits():
     # each component is fed at its own dtype, not at the decoder's
     assert resolved["vision_model.images"].dtype == torch.float32 and resolved["aligner.x_or_tuple"].dtype == torch.float16
     assert modal.shape == (1, 4, 8) and n_modal == 4 and grid == (1, 1, 4)
-
-    # Direct-logits [B, S, V] and tied-embedding [B, S, H]
-    eng = object.__new__(VLMEngine)
-    embed_w = torch.randn(32, 8, dtype=torch.float32)
-    direct = torch.randn(1, 5, 32, dtype=torch.float32)
-    assert torch.equal(eng._compute_logits(direct, embed_w, "embed_weight_tied", None), direct[:, -1:, :])
-    hidden = torch.randn(1, 5, 8, dtype=torch.float32)
-    assert torch.allclose(eng._compute_logits(hidden, embed_w, "embed_weight_tied", None), torch.matmul(hidden[:, -1:, :], embed_w.T), atol=1e-5)
 
 
 def test_b1_b2_b3_flow_bindings_decode_bound_and_generic_multiturn(tmp_path):

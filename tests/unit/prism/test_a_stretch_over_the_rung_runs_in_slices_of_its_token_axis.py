@@ -161,7 +161,7 @@ def _streamed(mode, chunk):
     cut = normalize.normalize_for_branch(base._dag, base.mode, base.family, declared_moe=None)
     order = cut["execution_order"]
     ctx = SimpleNamespace(
-        component_executors={COMPONENT: base},
+        component_executors={COMPONENT: base}, topology={"components": {COMPONENT: {}}},
         layer_segments={COMPONENT: [[order[0], order[0]], [FIRST, LAST]]},
         layer_graphs={COMPONENT: graph_fingerprint(cut)},
         layer_moe={},

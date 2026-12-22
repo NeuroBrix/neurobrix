@@ -21,6 +21,7 @@ import types
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.tokenizer_facts import runner
 
 PROMPT_IDS = [5, 6, 7, 8]
@@ -45,14 +46,12 @@ class _Tokenizer:
 
 
 def _ctx(tmp_path, dtype):
-    topology = {"flow": {"type": "vlm",
-                         "vlm": {"lm_component": "lm"},
-                         "speech": {"condition_type": "hidden_text_merge", "tts_bos_token_id": TTS_BOS,
-                                    "tts_eos_token_id": TTS_EOS}}}
+    topology = decoding("vlm", "lm", vlm={}, speech={
+        "condition_type": "hidden_text_merge", "tts_bos_token_id": TTS_BOS, "tts_eos_token_id": TTS_EOS})
     tensors = {"input::position_ids": {"shape": ["B", "S"]}}
     (tmp_path / "components" / "lm").mkdir(parents=True)
     (tmp_path / "components" / "lm" / "graph.json").write_text(json.dumps({"tensors": tensors}))
-    lm = types.SimpleNamespace(_dag={"tensors": tensors})
+    lm = types.SimpleNamespace(_dag={"tensors": tensors}, _weights={TABLE: object()})
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 16},
                                   cache_path=str(tmp_path)),
@@ -78,9 +77,7 @@ def _lm_forward(engine, to_numpy, make):
         resolved["lm.output_0"] = make(rows)
     engine._execute_component = _execute_component
     engine._get_component_output = lambda name: resolved.get(f"{name}.output_0")
-    engine._compute_logits = lambda *a, **k: None
     engine._ensure_weights_loaded = lambda name: None
-    engine._get_embed_weight = lambda name: object()
     engine._tokenize_with_placeholder_run = lambda *a, **k: (list(PROMPT_IDS), 0, 0)
 
 
@@ -108,6 +105,7 @@ def test_the_pytorch_branch_hands_the_speech_leg_the_rows_of_every_position(cach
     torch = pytest.importorskip("torch")
     import neurobrix.core.flow.decoder_cache as decoder_cache
     import neurobrix.pytorch.core.flow.speech_cfm as speech_cfm
+    import neurobrix.pytorch.core.flow.table_gather as table_gather
     import neurobrix.pytorch.core.flow.vlm as cvlm
     import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
     import neurobrix.core.module.sampling_contract as sampling_contract
@@ -119,7 +117,7 @@ def test_the_pytorch_branch_hands_the_speech_leg_the_rows_of_every_position(cach
     monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: None)
     _sampled(monkeypatch, samplers)
     monkeypatch.setattr(cvlm, "_effective_sampling", lambda ctx, defaults: ({}, set()))
-    monkeypatch.setattr(cvlm, "gather_rows", lambda w, ids, device, dtype: torch.zeros(1, len(ids[0]), HIDDEN))
+    monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, device, dtype: torch.zeros(1, len(ids[0]), HIDDEN))
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 
     engine = object.__new__(cvlm.VLMEngine)
@@ -136,6 +134,9 @@ class _T:   # the slice of Tensor the staged decode loop touches, over numpy
     shape = property(lambda self: self.data.shape)
     dtype = property(lambda self: self.data.dtype)
     device = "cpu"
+
+    def __getitem__(self, idx):
+        return _T(self.data[idx])
 
     def __setitem__(self, idx, val):
         self.data[idx] = val.data if isinstance(val, _T) else val
@@ -162,6 +163,7 @@ class _T:   # the slice of Tensor the staged decode loop touches, over numpy
 def test_the_triton_branch_hands_the_speech_leg_the_rows_of_every_position(cached, tmp_path, monkeypatch):
     import neurobrix.triton.flow.decoder_cache as decoder_cache
     import neurobrix.triton.flow.speech_cfm as speech_cfm
+    import neurobrix.triton.flow.table_gather as table_gather
     import neurobrix.triton.flow.vlm as tvlm
 
     received = []
@@ -173,13 +175,13 @@ def test_the_triton_branch_hands_the_speech_leg_the_rows_of_every_position(cache
     import nbxtensor
     monkeypatch.setattr(tvlm, "Tensor", _T)
     monkeypatch.setattr(nbxtensor, "cat", _T.cat)
+    monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, dtype: _T(np.zeros((1, len(ids[0]), HIDDEN), np.float32)))
     monkeypatch.setattr(nbxtensor, "zeros", lambda shape, dtype=None, device=None: _T(np.zeros(shape, dtype=dtype or np.float32)))
     _sampled(monkeypatch, tvlm)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: _Cache() if cached else None)
 
     engine = object.__new__(tvlm.TritonVLMEngine)
     engine.ctx = _ctx(tmp_path, nbxtensor.DType.float32)
-    engine._embed_ids = lambda ids, weight, dtype: _T(np.zeros((1, len(ids), HIDDEN), dtype=np.float32))
     _lm_forward(engine, lambda t: t.data, _T)
     engine._execute_staged_splice(engine.ctx.pkg.topology["flow"]["vlm"])
     _check(received)

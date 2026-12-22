@@ -644,10 +644,7 @@ class TritonAutoregressiveHandler:
         graph_path = cache_path / "components" / lm_name / "graph.json"
         dag = session_dag(executor, graph_path, lm_name)
 
-        graph_inputs = []
-        for tid in dag.get("input_tensor_ids", []):
-            name = tid.replace("input::", "")
-            graph_inputs.append(name)
+        graph_inputs = [tid.replace("input::", "") for tid in dag.get("input_tensor_ids", [])]
 
         uses_embeds = "inputs_embeds" in graph_inputs
 

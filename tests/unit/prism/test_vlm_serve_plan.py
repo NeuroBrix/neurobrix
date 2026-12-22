@@ -26,6 +26,7 @@ import pytest
 
 from neurobrix.core.flow.base import unloaded_by_request
 from neurobrix.core.runtime_values import MissingRuntimeValue
+from tests.unit.decoder_facts import decoding
 
 
 def _vision_dag(comp: str = "model.vision_tower") -> dict:
@@ -54,21 +55,11 @@ def _vision_dag(comp: str = "model.vision_tower") -> dict:
 
 
 def _vlm_topology() -> dict:
-    return {
-        "flow": {
-            "type": "vlm",
-            "order": ["model.vision_tower", "model.multi_modal_projector", "model.language_model", "lm_head"],
-            "vlm": {
-                "vision_component": "model.vision_tower",
-                "vision_projection_component": "model.multi_modal_projector",
-                "lm_component": "model.language_model",
-                "head_component": "lm_head",
-            },
-        },
-        "connections": [
-            {"from": "global.pixel_values", "to": "model.vision_tower.pixel_values"},
-        ],
-    }
+    order = ["model.vision_tower", "model.multi_modal_projector", "model.language_model", "lm_head"]
+    topology = decoding("vlm", "model.language_model", head="lm_head", components=order[:2], order=order,
+                        vlm={"vision_component": order[0], "vision_projection_component": order[1]})
+    topology["connections"] = [{"from": "global.pixel_values", "to": "model.vision_tower.pixel_values"}]
+    return topology
 
 
 def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():

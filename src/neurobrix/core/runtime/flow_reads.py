@@ -49,10 +49,11 @@ def components_read_by_the_flow(topology: Mapping[str, Any], stored: Stored) -> 
 def disk_role(topology: Mapping[str, Any], stored: Stored, component: str, weight: str,
               shape: Sequence[int]) -> Optional[str]:
     """How this weight can be read from disk piece by piece instead of held: "embed" for a declared table (only the
-    rows asked are read), "lm_head" for the text head's matrix (multiplied slice by slice), None for any other weight
-    and for one a tied graph binds whole."""
+    rows asked are read), "lm_head" for the matrix of a text head that is one matrix, with its bias or without
+    (multiplied slice by slice), None for any other weight and for one a tied graph binds whole."""
     if not topology.get("flow") or len(shape) != 2 or (component, weight) in _tied_away(topology, stored):
         return None
     if any((table.component, table.weight) == (component, weight) for table in declared_tables(topology)):
         return "embed"
-    return "lm_head" if component == head_component(topology) else None
+    alone = set(stored(component)) <= {weight, weight.removesuffix("weight") + "bias"}
+    return "lm_head" if alone and component == head_component(topology) else None

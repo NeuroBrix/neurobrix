@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one_cache
 from tests.unit.flow._component_dtypes import MODES, NARROW, SIDES, WIDE, Reached, Side, only_wide
 from tests.unit.tokenizer_facts import runner
@@ -133,7 +134,8 @@ def _compiled_session(plan, monkeypatch):
     executor = SimpleNamespace(dag={"tensors": {}, "ops": {}})
     handler.ctx = ctx = SimpleNamespace(
         mode="compiled", plan=SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in plan.items()}),
-        pkg=SimpleNamespace(cache_path="/none", defaults={"lm_config": {}}, topology={}), executors={"lm": executor},
+        pkg=SimpleNamespace(cache_path="/none", defaults={"lm_config": {}},
+                            topology=decoding("autoregressive_generation", "lm")), executors={"lm": executor},
         primary_device="cpu")
     ctx.compute_dtype = FlowContext.compute_dtype.__get__(ctx)
     handler._parse_device = lambda: "cpu"
@@ -146,7 +148,7 @@ def _compiled_session(plan, monkeypatch):
         raise Reached
     handler._setup_kv_cache = kv_cache
     with pytest.raises(Reached):
-        handler._create_session({"lm_component": "lm"})
+        handler._create_session()
     return _named(asked[0])
 
 
@@ -177,21 +179,19 @@ TOWERS = {"images spliced by a mask": {"all_pixel_values": [1, "N", H], "patch_a
 SAMPLED = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0, "lm_config": {}}
 
 
-def _rows_asked_at(side, flow, module, monkeypatch, run):
+def _rows_asked_at(side, flow, monkeypatch, run):
     """The dtype `flow` first gathers its language model's token rows at."""
     asked = []
 
-    def gathered(*_a, dtype=None, **_k):
-        asked.append(dtype if dtype is not None else _a[-1])
+    def gathered(*_a, dtype, **_k):
+        asked.append(dtype)
         raise Reached
-    table = side.tensor(np.zeros((16, H), F32))
     if side.name == "pytorch":
-        monkeypatch.setattr(module, "gather_rows", gathered)
-        monkeypatch.setattr(side.torch.nn.functional, "embedding", lambda ids, table: SimpleNamespace(to=gathered))
+        import neurobrix.pytorch.core.flow.table_gather as brick
     else:
-        flow._embed_ids = gathered
+        import neurobrix.triton.flow.table_gather as brick
+    monkeypatch.setattr(brick, "gather_rows", gathered)
     flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
-    flow._get_embed_weight = lambda name: table
     with pytest.raises(Reached):
         run()
     return _named(asked[0])
@@ -209,14 +209,15 @@ def test_a_vision_language_model_s_context_is_made_at_the_language_model_s_dtype
         import neurobrix.triton.flow.vlm as module
         flow = object.__new__(module.TritonVLMEngine)
     plan = only_wide(wide, [LM, VISION])
-    vlm = {"vision_component": VISION, "lm_component": LM, "image_token_id": 9, "spatial_merge_size": 1,
+    vlm = {"vision_component": VISION, "image_token_id": 9, "spatial_merge_size": 1,
            "prompt_template": "{modality}{text}"}
     graphs = {LM: CONTEXTS[kind], VISION: TOWERS.get(kind, {"hidden_states": ["N", H], "grid_thw": [1, 3]})}
-    flow.ctx = side.context(tmp_path, plan, {"flow": {"type": "vlm", "vlm": vlm}}, graphs, {"global.prompt": "hi"}, SAMPLED)
+    flow.ctx = side.context(tmp_path, plan, decoding("vlm", LM, vlm=vlm), graphs, {"global.prompt": "hi"}, SAMPLED,
+                            {LM: {TABLE: side.tensor(np.zeros((16, H), F32))}})
     flow.ctx.modules["tokenizer"] = runner(eos_token_id=0, pad_token_id=0, bos_token_id=1)
     flow.ctx.modules["tokenizer"].apply_chat_template = lambda *a, **k: [5, 6]
     flow.ctx.modules["tokenizer"].encode = lambda *a, **k: [5, 6]
-    assert _rows_asked_at(side, flow, module, monkeypatch, flow.execute) == plan[LM]
+    assert _rows_asked_at(side, flow, monkeypatch, flow.execute) == plan[LM]
 
 
 @SIDES
@@ -234,13 +235,13 @@ def test_an_audio_model_s_context_is_made_at_the_language_model_s_dtype(side, wi
     monkeypatch.setattr(front, reader, lambda *a: None)
     plan = only_wide(wide, [LM, "proj"])
     flow.ctx = side.context(
-        tmp_path, plan, {"flow": {"type": "audio_llm", "audio": {"stages": [
+        tmp_path, plan, decoding("audio_llm", LM, audio={"stages": [
             {"component": "proj", "execution": "forward", "length_output": None},
-            {"component": LM, "execution": "autoregressive", "logits_source": "embed_weight_tied"}]}}}, {}, {},
-        {**SAMPLED, "stt_prefix_ids": [5], "stt_suffix_ids": [6]})
+            {"component": LM, "execution": "autoregressive"}]}), {}, {},
+        {**SAMPLED, "stt_prefix_ids": [5], "stt_suffix_ids": [6]}, {LM: {TABLE: side.tensor(np.zeros((16, H), F32))}})
     flow._execute_component = lambda *a: None
     flow._get_component_output = lambda name: side.tensor(np.zeros((1, 2, H), F32), plan["proj"])
-    assert _rows_asked_at(side, flow, module, monkeypatch, flow.execute) == plan[LM]
+    assert _rows_asked_at(side, flow, monkeypatch, flow.execute) == plan[LM]
 
 
 BACKBONE, HEAD, CODES = "backbone", "codec_head", "codec_embed"

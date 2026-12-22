@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import TABLE, decoding, table
 from tests.unit.flow._component_dtypes import SIDES, Side, plans_apart, walk
 from tests.unit.tokenizer_facts import config, facts
 from tests.unit.vlm_container import front_end
@@ -83,7 +84,7 @@ DEFAULTS = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repe
                           "audio_ds_kernel_size": 3, "audio_ds_stride": 2}}
 
 
-def _flow(side, tmp_path, monkeypatch, plan, graphs, resolved, declared):
+def _flow(side, tmp_path, monkeypatch, plan, graphs, resolved, declared, layer_rows=None):
     """The branch's vlm flow over a container of `graphs` whose vlm block adds `declared`."""
     from neurobrix.core.module.audio import mel_dsp
     monkeypatch.setattr(mel_dsp, "vlm_audio_mel", lambda *a: np.zeros((H, MEL_FRAMES), F32))
@@ -92,10 +93,10 @@ def _flow(side, tmp_path, monkeypatch, plan, graphs, resolved, declared):
     else:
         from neurobrix.triton.flow.vlm import TritonVLMEngine as Flow
     vlm = {"vision_component": VISION, "vision_projection_component": PROJ, "audio_component": AUDIO,
-           "audio_projection_component": APROJ, "lm_component": LM, "image_token_id": 9, "spatial_merge_size": 1,
+           "audio_projection_component": APROJ, "image_token_id": 9, "spatial_merge_size": 1,
            "audio_preprocessing": {"sample_rate": 16000, "hop_length": 160}, **declared}
     flow = object.__new__(Flow)
-    flow.ctx = side.context(tmp_path, plan, {"flow": {"type": "vlm", "vlm": vlm}}, graphs,
+    flow.ctx = side.context(tmp_path, plan, decoding("vlm", LM, layer_rows=layer_rows, vlm=vlm), graphs,
                             {"global.prompt": "hi", **resolved}, DEFAULTS)
     return flow
 
@@ -137,7 +138,7 @@ def test_a_fixed_square_image_given_as_a_host_array_is_fed_at_the_towers_dtype(p
     assert walk(side, flow, flow.execute, shapes, VISION) == {VISION: {"images": plan[VISION]}}
 
 
-PATCH_LAYERS, PATCH_WIDTH = 2, 3
+PATCH_LAYERS, PATCH_WIDTH, LAYER_TABLE = 2, 3, "ple_token_embed.weight"
 SOUND = {"type": "semicausal_log_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 320, "hop_length": 160,
          "n_mels": 8, "dither": 0.0, "preemphasis": 0.0, "mel_floor": 0.001, "fmin": 0.0, "fmax": 8000.0,
          "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128}
@@ -178,7 +179,8 @@ def _placed_flow(side, tmp_path, monkeypatch, plan, senses=(), opened=None, *, s
         pytest.importorskip("soundfile").write(clip, np.sin(np.arange(LAST_IS_PAD) / 9).astype(F32), 16000)
         request["global.audio_path"] = str(clip)
     flow = _flow(side, tmp_path, monkeypatch, plan, graphs, request,
-                 {"prompt_order": list(order), "audio_valid_output": 1, "audio_projection_component": aproj, **declared})
+                 {"prompt_order": list(order), "audio_valid_output": 1, "audio_projection_component": aproj, **declared},
+                 table(LM, LAYER_TABLE))
     flow.ctx.pkg.defaults = {**DEFAULTS, "lm_config": {
         "image_token_id": IMAGE_MARK, "audio_token_id": SOUND_MARK, "audio_start_token_id": OPEN, "audio_end_token_id": CLOSE}}
     texts = tmp_path / "modules" / "tokenizer" / "tokenizer_config.json"
@@ -187,16 +189,13 @@ def _placed_flow(side, tmp_path, monkeypatch, plan, senses=(), opened=None, *, s
     flow.ctx.modules["tokenizer"] = _Turns()
     flow.ctx.variable_resolver.resolved[f"{AUDIO}.output_1"] = side.tensor(np.array([KEPT]))
     rows = np.arange(16, dtype=F32)[:, None]
-    flow._get_embed_weight = lambda name: side.tensor(np.repeat(rows, H, 1))
-    flow._get_ple_embed_weight = lambda name: side.tensor(np.repeat(rows, PATCH_LAYERS * PATCH_WIDTH, 1))
-    from neurobrix.core.flow import shared_steps
-    monkeypatch.setattr(shared_steps, "resolve_vlm_embed_scale", lambda *a, **k: 1.0)    # scaling needs a card
+    flow.ctx.executors[LM]._weights = {TABLE: side.tensor(np.repeat(rows, H, 1)),
+                                       LAYER_TABLE: side.tensor(np.repeat(rows, PATCH_LAYERS * PATCH_WIDTH, 1))}
     if side.name == "pytorch":
         import neurobrix.core.flow.decoder_cache as decoder_cache
     else:
         import neurobrix.triton.flow.decoder_cache as decoder_cache
         import neurobrix.triton.flow.vlm as module
-        flow._embed_ids = lambda ids, table, dtype: side.tensor(table.numpy()[np.array([ids])]).to(dtype)
         monkeypatch.setattr(module, "_ContextEmbedsBuffer", lambda context, _bound: SimpleNamespace(
             seq_len=int(context.shape[1]), view=lambda: context, last=lambda: context[:, -1:]))
 
@@ -344,6 +343,7 @@ def test_an_image_without_a_projection_is_read_as_it_is(side, tmp_path, monkeypa
 def test_patches_without_their_positions_are_refused(side, tmp_path, monkeypatch):
     side = Side(side, monkeypatch)
     flow = _placed_flow(side, tmp_path, monkeypatch, PLANS[0], ("image",))
+    flow._ensure_weights_loaded = lambda component: None
     del flow.ctx.variable_resolver.resolved["global.pixel_position_ids"]
     with pytest.raises(RuntimeError, match="preprocessing emitted none"):
         flow.execute()
