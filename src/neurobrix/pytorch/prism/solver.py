@@ -285,8 +285,6 @@ class ComponentMemory:
     peak_op_uid: str = ""
     peak_step: int = 0
     activation_profiled: bool = False
-    attention_per_block_bytes: int = 0
-    attention_dominates: bool = False
     #: the ONE arena the Triton loader allocates for the component held whole (the library's layout of
     #: `_held_weight_sizes`), and the
     #: dense part's when it is served as an expert store; None under the compiled engine (no arena) or where the
@@ -1817,30 +1815,18 @@ class PrismSolver:
 
     @staticmethod
     def _declared_vae_scale(container) -> Optional[int]:
-        """The VAE's spatial compression of this container, by its ONE derivation:
-        `resolution.container_size.vae_scale_factor` - the manifest, then the defaults in both
-        spellings, then the build - the brick the CLI binds the request with and the executor
-        sizes its latents with. None for a container without a latent space.
+        """The VAE's spatial compression of this container: its VAE components' declared `config.vae_scale_factor`
+        (contract 2.2, `resolution.container_size`, the brick the CLI binds the request with and the executor
+        sizes its latents with). None for a container without a VAE.
 
-        Prism used to read a second one, `2 ** (len(block_out_channels) - 1)` from the VAE's
-        arch, and wrote it over the caller's: right for a VAE whose compression is its block
-        count, 4x short per side for one that patchifies on top of it. Over the shared cache the
-        two disagree on SANA-Video_2B_720p only (declared 32, `spatial_compression_ratio`; the
-        arch 8): every spatial symbol of its transformer was priced at 4x per side the latent
-        the runtime runs (84x168 for 21x42 at 672x1344) - 16x over, and a 16 GB plan of layer
-        streaming, a guidance split and op-level bands it never needed (2026-10-05). The tiled
-        VAE decode was not moved by it: its tile is sized at the scale its graph measures."""
+        Prism used to read a second one, `2 ** (len(block_out_channels) - 1)` from the VAE's arch, and wrote it
+        over the caller's: 4x short per side for a VAE that patchifies on top of its blocks (SANA-Video_2B_720p:
+        declared 32, the arch 8; every spatial symbol of its transformer priced at 16x the latent it runs,
+        2026-10-05). The tiled VAE decode is sized at the scale its graph measures."""
         if not container.cache_path:
             return None
         from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
-        root = Path(str(container.cache_path))
-
-        def read(rel):
-            f = root / rel
-            return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-        declared = vae_scale_factor(read("manifest.json"), read("runtime/defaults.json"),
-                                    read("topology.json").get("components") or {})
-        return int(declared) if declared else None
+        return vae_scale_factor(container.cache_path)
 
     def solve(
         self, container: "NBXContainer", profile: PrismProfile, input_config: Optional[InputConfig] = None,
@@ -3774,7 +3760,7 @@ class PrismSolver:
                     comp.name, _executed.graph,
                     getattr(_executed, "weights_index", None) or getattr(_executed, "weight_index", None),
                     dtype_mult, _lm,
-                    (_lm or {}).get("component_name") or (self._read_defaults(container) or {}).get("lm_component"))
+                    self._decoder_component(container))
                 if _topo is not None:
                     self._expert_topology[comp.name] = _topo
                     # the graph its fused MoE ops live in, for what a card running one of them holds (`_moe_op_reserve_mb`)
@@ -3786,7 +3772,7 @@ class PrismSolver:
 
             # Activation memory; `_kept`: the ActivationProfile the activation figure is kept from
             activation_bytes, peak_op_uid, peak_step, activation_profiled, _kept = 0, "", 0, False, None
-            attn_per_block, attn_dominates, graph_price = 0, False, CapturedStepPrice()
+            graph_price = CapturedStepPrice()
 
             if comp.graph is not None and comp.name not in unloaded:
                 try:
@@ -4029,12 +4015,6 @@ class PrismSolver:
                 kv_estimate = self._estimate_kv_cache_bytes(container, target_dtype_str)
                 activation_bytes += kv_estimate
 
-            # Attention correction for transformer components
-            if any(n in comp.name.lower() for n in ('transformer', 'dit', 'diffusion')):
-                activation_bytes, attn_per_block, attn_dominates = self._apply_attention_correction(
-                    comp, activation_bytes, manifest, target_dtype_str, activation_profiled
-                )
-
             overhead_bytes = self._overhead_bytes(weight_bytes, activation_bytes, activation_profiled)
             # What the Triton allocator holds at its peak, the walk replayed through its pool and its deferred queue
             # (`ActivationProfile.held_peak_bytes`), beside the component's arena: stated, read by no decision yet.
@@ -4055,8 +4035,6 @@ class PrismSolver:
                 peak_op_uid=peak_op_uid,
                 peak_step=peak_step,
                 activation_profiled=activation_profiled,
-                attention_per_block_bytes=attn_per_block,
-                attention_dominates=attn_dominates,
                 arena_bytes=arena_bytes,
                 dense_arena_bytes=dense_arena_bytes,
                 held_peak_bytes=held_peak_bytes,
@@ -4194,23 +4172,27 @@ class PrismSolver:
                 "flows refuse it at execute, and a plan cannot cut a fusion it cannot describe.")
         return bool(lm["norm_topk_prob"])
 
+    def _decoder_component(self, container) -> Optional[str]:
+        """The component the container's flow runs as its KV-cached decoder (`topology.json` flow, contract 2.6),
+        or None when the flow decodes nothing: the one name `lm_config` describes."""
+        from neurobrix.core.runtime.lm_facts import decode_lm_component
+        topology = self._flow_topology(container)
+        return decode_lm_component(topology, list((topology.get("components") or {}).keys()))
+
     def _read_lm_config(self, container) -> Optional[Dict]:
         """The LM facts of the decoder this container's flow runs, or None when it runs none: the
         package's `lm_config` (contract 2.7.2). A flow that opens a decode session on a package
         carrying none is refused by name (`core.runtime.lm_facts.lm_config_of`, one reader for the
         plan and both engines): its KV-cached decoder once ran unplanned (VibeVoice, 2026-09-29:
         714 MiB)."""
-        from neurobrix.core.runtime.lm_facts import decode_lm_component, lm_config_of
+        from neurobrix.core.runtime.lm_facts import lm_config_of
         defaults = self._read_defaults(container)
         if not defaults:
             return None
         if defaults.get("lm_config"):
             return defaults.get("lm_config")
-        topology = self._flow_topology(container)
-        lm = decode_lm_component(topology, list((topology.get("components") or {}).keys()))
-        if lm is None:
-            return None
-        return {**lm_config_of(defaults, lm), "component_name": lm}
+        lm = self._decoder_component(container)
+        return None if lm is None else lm_config_of(defaults, lm)      # a decoder without its facts: refused by name
 
     def _kv_sequences(self, container) -> int:
         """How many sequences the decode cache holds at once (`lm_facts.decode_sequences`): the
@@ -4704,55 +4686,6 @@ class PrismSolver:
         C = P.prefill_chunk_candidates(page, rows)[-1]
         return C, (f"chunks of {C} rows: the rows the plan prices a served turn's prefill at (whole pages of "
                    f"{page}); the {self._mode} engine keeps {UNTIMED} to choose among them")
-
-    def _apply_attention_correction(
-        self, comp, activation_bytes: int, manifest: dict, dtype_str: str, profiled: bool
-    ) -> Tuple[int, int, bool]:
-        """Apply quadratic attention memory correction for transformers."""
-        vae_blocks = manifest.get('components', {}).get('vae', {}).get('blocks')
-        attrs = comp.attributes if hasattr(comp, 'attributes') else None
-
-        if not vae_blocks or not attrs:
-            return activation_bytes, 0, False
-
-        h = attrs.get('state_extent_0')
-        w = attrs.get('state_extent_1')
-        head_dim = attrs.get('attention_head_dim')
-        channels = attrs.get('state_channels')
-
-        if not all([h, w, head_dim, channels]):
-            return activation_bytes, 0, False
-
-        patch = PRISM_DEFAULTS.get("default_patch_size", 2)
-        build_seq = (h // patch) * (w // patch)
-        runtime_seq = build_seq  # Same resolution for now
-
-        num_blocks = manifest.get('components', {}).get('transformer', {}).get('blocks', 20)
-        num_heads = max(1, channels * 2)
-        batch = PRISM_DEFAULTS.get("default_batch_size", 2)
-        dtype_bytes = _dtypes().itemsize(dtype_str)
-        hidden_dim = channels * num_heads
-
-        # Attention = seq² × heads × batch + QKV
-        attn_matrix = runtime_seq * runtime_seq * num_heads * batch * dtype_bytes
-        qkv = 3 * runtime_seq * hidden_dim * batch * dtype_bytes
-        attn_per_block = int(attn_matrix + qkv)
-        block_accum = num_blocks ** 0.5
-        peak_attn = int(attn_per_block * block_accum)
-
-        attn_dominates = False
-        if not profiled and peak_attn > activation_bytes:
-            activation_bytes = peak_attn
-            attn_dominates = True
-
-        # Resolution and safety scaling
-        raw_scale = runtime_seq / build_seq if build_seq > 0 else 1.0
-        resolution_scale = max(1.0, raw_scale ** 0.7)
-        safety = 1.2
-        total_mult = resolution_scale * safety
-        activation_bytes = int(activation_bytes * total_mult)
-
-        return activation_bytes, attn_per_block, attn_dominates
 
     # =========================================================================
     # DEVICE PREPARATION
@@ -5678,9 +5611,6 @@ class PrismSolver:
             if len(shard_sizes.get(comp_name, {}) or {}) < 2:
                 return None
 
-            # Determine if attention dominates (for smarter sharding)
-            attn_per_block_mb = mem.attention_per_block_bytes / (1024 * 1024) if mem.attention_dominates else 0
-
             # The fewest cards whose SPLIT holds: the weight files dealt greedily (largest first, to the least loaded
             # card) and each card's actual bytes, at the device's cost, beside the activations of the ops it runs, judged
             # against the part one component may hold (`_usable_mb`, the authority every placement reads). It read the
@@ -5688,7 +5618,7 @@ class PrismSolver:
             # 28 854 MB a card and its head on the first, and ran out of memory on that card in its first prefill
             # (2026-11-10 03:23, 31.7 GB in use).
             cost_mult = available[0].get_cost_multiplier(model_dtype)
-            act_per_gpu = attn_per_block_mb if attn_per_block_mb > 0 else mem.activation_mb
+            act_per_gpu = mem.activation_mb
             comp_shards = sorted(shard_sizes.get(comp_name, {}).items(), key=lambda x: x[1], reverse=True)
             chosen = None
             for n in range(2, len(available) + 1):

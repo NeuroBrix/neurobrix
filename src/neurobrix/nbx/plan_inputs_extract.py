@@ -29,11 +29,10 @@ _FIXED_SUBFILES = ("profile.json", "runtime.json", "stream.json", "stream_first.
 # --- What the planner reads: the allow-list. A key not named here never leaves the container. ---------------------
 #: manifest keys read while planning: the version gate (`nbx/spec.refuse_unsupported_nbx_container_version`), the
 #: name and family (`cli/commands/run.plan_container`), the dtype (`prism/request_config.py`), the component table
-#: (`prism/solver.py`), the modules (`cli/commands/run.py`, the prompt's tokenizer), the scale and the build size
-#: (`core/runtime/resolution/container_size.vae_scale_factor`)
+#: (`prism/solver.py`), the modules (`cli/commands/run.py`, the prompt's tokenizer); the VAE scale is read from the
+#: VAE components' profiles (`core/runtime/resolution/container_size`, contract 2.2), never from the manifest
 PLANNED_MANIFEST_KEYS = frozenset({
-    "nbx_container_version", "model_name", "family", "dtype", "components", "modules", "vae_scale_factor",
-    "trace_resolution",
+    "nbx_container_version", "model_name", "family", "dtype", "components", "modules",
 })
 #: graph-shaped files (graph.json, stream_first.json, stream_next.json): the keys Prism, its profiler and the
 #: plan-time graph passes read (`pytorch|triton/prism/{solver,profiler,layer_partition}.py`,
@@ -67,7 +66,7 @@ GRAPH_SHAPED_ENTRIES = ("graph", "stream_first", "stream_next")
 DECLARED_FROM_GRAPH = ("stream", "vendor_tiling")
 DECLARED_GRAPH_DIGEST = "clip_graph_sha256"
 #: a build-time name the planner reads, shown in the payload under its neutral name (container -> payload)
-PAYLOAD_NAMES = {"trace": "build", "trace_value": "build_value", "trace_resolution": "build_resolution"}
+PAYLOAD_NAMES = {"trace": "build", "trace_value": "build_value"}
 CONTAINER_NAMES = {v: k for k, v in PAYLOAD_NAMES.items()}
 
 #: Sourced ceilings: non-graph metadata JSONs are < 5 MB in real 0.2 containers.

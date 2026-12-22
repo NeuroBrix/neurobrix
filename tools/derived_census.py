@@ -1865,9 +1865,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # autoregressive SNAC codec (triton/flow/autoregressive.py `_run_snac_codec_decoder`): the
     # n generated tokens redistributed into three codebooks by the flow's own function.
     if defaults.get("audio_output_type") == "snac_tokens" and "codec.decoder" in comps:
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes
+        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
         mt = decode_bound(require_max_tokens(defaults))
-        start, vocab = defaults["audio_token_start"], defaults["vocab_size"]
+        start, vocab = audio_token_span(defaults, topo, comps, model)
 
         def chain(n, start=start, vocab=vocab):
             codes = redistribute_snac_codes([start] * n, start, vocab)
@@ -1937,7 +1937,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             raise SystemExit(f"{model}: its tokenizer has no {NTD.SPEECH_START_TOKEN}")
         P = len(NTD.speaker_prompt_ids(tok, prompt, start_id))
         mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
-        cfg = float(NTD._require_default(defaults, "cfg_scale"))
+        cfg = float(NTD._require_default(defaults, "guidance_scale"))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
@@ -1946,8 +1946,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         if not plan.get("kv_cache"):
             raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the session refuses "
                              f"it; the census cannot key a decode the run would not reach")
+        from neurobrix.core.config.container_contract import read_fact
         kvp = session_kv_params(SimpleNamespace(**plan["kv_cache"]),
-                                int(lmc.get("max_position_embeddings") or 0), decode_bound(mt))
+                                read_fact(lmc, "max_position_embeddings", kind=int,
+                                          where=f"{model} runtime/defaults.json lm_config"), decode_bound(mt))
 
         def prefill(n, lm=lm, dim=dim, kvp=kvp):
             return [(lm, {"inputs_embeds": [1, n, dim], "position_ids": [1, n],

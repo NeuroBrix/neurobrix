@@ -126,7 +126,7 @@ def test_the_reader_gives_the_planner_the_container_names_back(catalogue_nbx, tm
     assert graph["tensors"]["hidden"]["symbolic_shape"]["dims"][1] == _sym("s1", 8)
     assert graph["ops"]["op_0"]["attributes"]["shape"][1] == {"type": "mul", "left": _sym("s1", 8), "right": 8,
                                                               "trace": 64}
-    assert manifest["trace_resolution"] == 1024
+    assert "trace_resolution" not in manifest           # the build size is read by no planner: it never leaves
     assert graph["tensors"]["pos_embed"]["is_computable"] is True
 
 
@@ -143,7 +143,6 @@ def test_a_payload_published_before_keeps_loading(catalogue_nbx, tmp_path):
     _, cdir = materialize_plan_inputs(pi, tmp_path / "mat")
     written = json.loads((cdir / "components" / "model" / "graph.json").read_text(encoding="utf-8"))
     assert written["symbolic_context"]["symbols"]["s1"]["trace_value"] == 8
-    assert json.loads((cdir / "manifest.json").read_text(encoding="utf-8"))["trace_resolution"] == 1024
 
 
 def test_a_payload_of_an_unknown_schema_is_refused_by_name(catalogue_nbx, tmp_path):

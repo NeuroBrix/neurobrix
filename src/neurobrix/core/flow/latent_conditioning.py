@@ -252,7 +252,7 @@ def _resolve_effective_cfg(cache_path: Path, args: Any) -> Optional[float]:
             if "=" not in item:
                 continue
             k, v = item.split("=", 1)
-            if k.strip() in ("global.guidance_scale", "global.cfg_scale", "guidance_scale", "cfg_scale"):
+            if k.strip() in ("global.guidance_scale", "guidance_scale"):
                 try:
                     eff_cfg = float(v.strip())
                 except ValueError as exc:
@@ -261,7 +261,7 @@ def _resolve_effective_cfg(cache_path: Path, args: Any) -> Optional[float]:
         def_f = cache_path / "runtime" / "defaults.json"
         if def_f.is_file():
             d = json.loads(def_f.read_text(encoding="utf-8"))
-            eff_cfg = d.get("guidance_scale", d.get("cfg_scale"))
+            eff_cfg = d.get("guidance_scale")
     return float(eff_cfg) if eff_cfg is not None else None
 
 

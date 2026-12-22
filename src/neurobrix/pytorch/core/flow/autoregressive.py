@@ -1162,11 +1162,11 @@ class AutoregressiveHandler(FlowHandler):
             return
         if "codec.decoder" not in self.ctx.executors:
             return
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes
+        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
         gen_ids = (generated_tokens.tolist()
                    if hasattr(generated_tokens, "tolist") else list(generated_tokens))
-        codes = redistribute_snac_codes(
-            gen_ids, defaults["audio_token_start"], defaults["vocab_size"])
+        codes = redistribute_snac_codes(gen_ids, *audio_token_span(
+            defaults, self.ctx.pkg.topology, self.ctx.executors, self.ctx.pkg.manifest.get("model_name") or ""))
         if codes is None:
             return
         c0, c1, c2 = codes

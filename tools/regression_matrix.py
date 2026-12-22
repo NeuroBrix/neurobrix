@@ -19,8 +19,8 @@ batteries and the rebuild gate use) in one mode:
 at ONE SIZE OTHER THAN THE BUILD SIZE. The judged requests of the language, speech and upscaler
 families already differ from their build extents (a prompt is not 23 tokens, a clip is not the
 build clip, a 448-pixel image is not the upscaler's build tile). An image or video request
-names no size, and the engine then renders at the container's own size - the built one
-(`resolution.container_size`). So those two families get an explicit size: the container's own
+names no size, and the engine then renders at the container's declared size (runtime/defaults.json
+`height`, `width`). So those two families get an explicit size: the container's own
 height taken to three quarters on the lattice (64 pixels for an image, 32 for a video), the
 width kept - a non-square request away from the build, the one class that catches a swapped or
 frozen spatial axis.

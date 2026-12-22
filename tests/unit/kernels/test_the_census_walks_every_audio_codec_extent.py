@@ -89,6 +89,16 @@ def _recording_run(ran, key_of):
     return run
 
 
+def _snac_pkg():
+    """An SNAC-token package as the contract writes it: `audio_token_start` in the defaults, the decoder's
+    vocabulary in `lm_config` (amendment 17), its decoder named by the flow."""
+    return SimpleNamespace(defaults={"audio_output_type": "snac_tokens", "audio_token_start": 1000,
+                                     "lm_config": {"vocab_size": 2000}},
+                           topology={"flow": {"type": "autoregressive_generation",
+                                              "generation": {"lm_component": "lm"}}},
+                           manifest={"model_name": "snac-test"})
+
+
 def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, monkeypatch):
     from neurobrix.triton.flow import autoregressive as ar
     monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
@@ -102,8 +112,7 @@ def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, 
         rv["codec.decoder.output_0"] = "wav"
 
     h = ar.TritonAutoregressiveHandler.__new__(ar.TritonAutoregressiveHandler)
-    h.ctx = SimpleNamespace(pkg=SimpleNamespace(defaults={"audio_output_type": "snac_tokens",
-                                                          "audio_token_start": 1000, "vocab_size": 2000}),
+    h.ctx = SimpleNamespace(pkg=_snac_pkg(),
                             executors={"codec.decoder": object()},
                             variable_resolver=SimpleNamespace(resolved=rv))
     h._ensure_weights_loaded = lambda name: None
@@ -119,8 +128,7 @@ def test_a_live_run_decodes_its_own_frames_once(monkeypatch):
     monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
     rv, frames = {}, []
     h = ar.TritonAutoregressiveHandler.__new__(ar.TritonAutoregressiveHandler)
-    h.ctx = SimpleNamespace(pkg=SimpleNamespace(defaults={"audio_output_type": "snac_tokens",
-                                                          "audio_token_start": 1000, "vocab_size": 2000}),
+    h.ctx = SimpleNamespace(pkg=_snac_pkg(),
                             executors={"codec.decoder": object()},
                             variable_resolver=SimpleNamespace(resolved=rv))
     h._ensure_weights_loaded = lambda name: None

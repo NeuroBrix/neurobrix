@@ -2,7 +2,8 @@
 never at the image's own size: the executor's `_conditioning_image_size` branch (the image set the resolution when the
 container declared none) is gone. The image processor hands the size it fitted the image to as global.height /
 global.width, which the executor applies; an image that arrives without them is sized by the same reader. Without a
-conditioning image the path is unchanged: the container's declared size, else its built output extent.
+conditioning image the run takes the container's declared size (runtime/defaults.json, contract 2.7.4) or the
+request's; a container that declares none is given none (no size is derived from a built latent, red line 23).
 
 Replaces test_the_conditioning_image_sets_the_resolution.py, which asserted the withdrawn order (a 448x448 image
 outranking the built latent and setting the run at 448x448).
@@ -25,9 +26,10 @@ def _ex(defaults=None, topology=None):
     ex = object.__new__(RuntimeExecutor)
     ex.pkg = types.SimpleNamespace(
         topology=topology or {"version": "0.1", "flow": {"type": "iterative_process"}, "components": {}},
-        manifest={"vae_scale_factor": 8, "family": "video"},
+        manifest={"family": "video"},
         defaults=defaults or {},
-        components={})
+        components={},
+        cache_path=None)
     return ex
 
 
@@ -59,11 +61,12 @@ def test_an_image_from_a_container_without_a_policy_is_refused_by_name(defaults)
         ex._prepare_defaults({"global.image": np.zeros((1, 3, 1, 448, 448), dtype=np.float32)})
 
 
-def test_without_a_conditioning_image_the_built_latent_still_sizes_the_run():
+def test_without_a_conditioning_image_a_container_declaring_no_size_is_given_none():
+    """The built latent no longer sizes the run: [.., 18, 26] x 8 was taken as 144x208 here."""
     topology = {"version": "0.1", "flow": {"type": "iterative_process"},
                 "components": {"transformer": {"shapes": {"hidden_states": [3, 12, 7, 18, 26]}}}}
-    ex = _ex(topology=topology)
-    assert _hw(ex._prepare_defaults({})) == (144, 208)
+    merged = _ex(topology=topology)._prepare_defaults({})
+    assert "height" not in merged and "width" not in merged
 
 
 def test_without_a_conditioning_image_the_declared_size_and_the_request_are_unchanged():

@@ -71,9 +71,9 @@ def test_the_decoder_is_named_by_the_flow():
 
 def test_the_cache_holds_every_sequence_the_decoder_runs(tmp_path):
     root = _guidance_facts(tmp_path)
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}, None, root) == 2
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.0}, None, root) == 1   # the formula's neutral scale
-    assert F.decode_sequences(VIBEVOICE_TOPO, {"cfg_scale": 1.3}, {"global.guidance_scale": 1.0}, root) == 1
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"guidance_scale": 1.3}, None, root) == 2
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"guidance_scale": 1.0}, None, root) == 1   # the formula's neutral scale
+    assert F.decode_sequences(VIBEVOICE_TOPO, {"guidance_scale": 1.3}, {"global.guidance_scale": 1.0}, root) == 1
     assert F.decode_sequences(JANUS_TOPO, {"guidance_scale": 5.0}, None, root) == 2
     assert F.decode_sequences(JANUS_TOPO, {"guidance_scale": 1.0}, None, root) == 1
     assert F.decode_sequences({"flow": {"type": "autoregressive_generation",
@@ -103,7 +103,7 @@ def test_prism_prices_the_next_token_diffusion_cache_for_both_contexts(tmp_path)
     from neurobrix.pytorch.torch_dtypes import itemsize
     solver = PrismSolver()
     c = _Container(tmp_path, {**VIBEVOICE_TOPO, "state": {"model.language_model": [VIBEVOICE_KV]}},
-                   {"cfg_scale": 1.3, "max_tokens": 2048})
+                   {"guidance_scale": 1.3, "max_tokens": 2048})
     one = kv_token_bytes(VIBEVOICE_KV, "float16", 1, itemsize)
     assert one == 28 * 12 * (128 + 128) * 2
     assert solver._kv_token_bytes(c, "float16") == 2 * one
@@ -152,6 +152,6 @@ def test_serving_a_decoder_without_a_declared_window_is_refused_by_that_name(tmp
     solver._serve_mode = True
     solver._serve_requested = True
     c = _Container(tmp_path, {**VIBEVOICE_TOPO, "state": {"model.language_model": [VIBEVOICE_KV]}},
-                   {"cfg_scale": 1.3, "max_tokens": 2048})
+                   {"guidance_scale": 1.3, "max_tokens": 2048})
     with pytest.raises(RuntimeError, match="whole window, and its KV state declares none"):
         solver._compute_kv_cache_plan(c, "float16", 16 * 2 ** 30)

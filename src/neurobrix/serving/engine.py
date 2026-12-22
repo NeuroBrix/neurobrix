@@ -80,31 +80,25 @@ class _ReadKeys(dict):
             raise ValueError(f"params key {unread[0]!r} is not read by this engine; it reads: {reads}")
 
 
-def _container_extent(manifest, cached_defaults, topo_components):
-    """The container's own output height, width and VAE scale: the cascade's refusal by name, the container's
-    own value as the fallback it reads (`run.request_input_config`)."""
+def _container_extent(cached_defaults, cache_path):
+    """The container's own output height and width (runtime/defaults.json, contract 2.7.4) and VAE scale (the VAE
+    components' `config.vae_scale_factor`, `resolution.container_size`), as a run reads them
+    (`run.request_input_config`). A "from_image" container declares no size: it is planned with none until a
+    request brings its image."""
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
-    from neurobrix.core.runtime.resolution.container_size import container_output_size
-    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor as _vsf
-    from neurobrix.core.runtime.size_policy import plan_size
-    _cos = container_output_size(manifest, cached_defaults, topo_components)
-    _cos = plan_size(cached_defaults, _cos) or _cos       # a "from_image" container: its policy at its built aspect
-    height = _resolve_runtime("height", container=cached_defaults, default=None,
-                              extra=[("the container's own output height", _cos[0] if _cos else None)])
-    width = _resolve_runtime("width", container=cached_defaults, default=None,
-                             extra=[("the container's own output width", _cos[1] if _cos else None)])
-    vae_scale = _resolve_runtime("vae_scale_factor", container=cached_defaults, default=None,
-                                 extra=[("the container's own VAE scale",
-                                         _vsf(manifest, cached_defaults, topo_components))])
-    return height, width, vae_scale
+    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
+    height = _resolve_runtime("height", container=cached_defaults, default=None)
+    width = _resolve_runtime("width", container=cached_defaults, default=None)
+    return height, width, vae_scale_factor(cache_path)
 
 
-def _temporal_axis(cached_defaults):
-    """The temporal axis, from the container as a run reads it (`run.request_input_config`): absent is the answer
-    for a model without one; a model that has one and declares none is refused at the plan, by name."""
+def _temporal_axis(cached_defaults, cache_path):
+    """The temporal axis, from the container as a run reads it (`run.request_input_config`): the frame count from
+    runtime/defaults.json, the compression from the VAE components' `config.temporal_compression_ratio`. Absent is
+    the answer for a model without one; a model that has one and declares none is refused at the plan, by name."""
     from neurobrix.core.runtime_values import resolve as _resolve_runtime
-    return (_resolve_runtime("num_frames", container=cached_defaults, default=None),
-            _resolve_runtime("temporal_compression_ratio", container=cached_defaults, default=None))
+    from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+    return (_resolve_runtime("num_frames", container=cached_defaults, default=None), vae_temporal_ratio(cache_path))
 
 
 class InferenceEngine:
@@ -311,8 +305,8 @@ class InferenceEngine:
         # The container's own output size, as the executor renders it (one authority).
         self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
-        height, width, vae_scale = _container_extent(manifest, cached_defaults, _topology.get("components") or {})
-        num_frames, temporal_compression = _temporal_axis(cached_defaults)
+        height, width, vae_scale = _container_extent(cached_defaults, cache_path)
+        num_frames, temporal_compression = _temporal_axis(cached_defaults, cache_path)
 
         self._hw_profile = hw_profile
         # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
@@ -438,7 +432,7 @@ class InferenceEngine:
             eff_cfg = kwargs.get("cfg")
             if eff_cfg is None and pkg is not None:
                 d = getattr(pkg, "defaults", None) or {}
-                eff_cfg = d.get("guidance_scale", d.get("cfg_scale"))
+                eff_cfg = d.get("guidance_scale")
             validate_negative_prompt(
                 neg,
                 family=getattr(self, "_family", None) or "",

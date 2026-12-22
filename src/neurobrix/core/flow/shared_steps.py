@@ -376,6 +376,29 @@ def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     return val
 
 
+def speech_latent_facts(cache_path: Any, acoustic: str, where: str) -> Tuple[int, float, float]:
+    """(latent width, scaling factor, bias factor) of a next-token-diffusion speech model: the acoustic tokenizer's
+    `config.latent_channels`, `config.speech_scaling_factor` and `config.speech_bias_factor` (contract 2.2,
+    amendment 17: the defaults' `acoustic_vae_dim` and factor copies are gone). Each refused by name when absent."""
+    from neurobrix.core.config.container_contract import read_fact, read_member
+    site = f"{where} components/{acoustic}/profile.json"
+    config = read_fact(read_member(Path(str(cache_path)) / "components" / acoustic / "profile.json"), "config",
+                       kind=dict, where=site)
+    return (read_fact(config, "latent_channels", kind=int, where=f"{site} config"),
+            float(read_fact(config, "speech_scaling_factor", kind=float, where=f"{site} config")),
+            float(read_fact(config, "speech_bias_factor", kind=float, where=f"{site} config")))
+
+
+def declared_scheduler_config(cache_path: Any, where: str) -> Dict[str, Any]:
+    """The scheduler class and its whole configuration as the container declares them
+    (`modules/scheduler/scheduler_config.json`, contract 2.4, amendment 17): the engine writes none of its keys
+    (the beta range, the solver order, the algorithm and the spacing stood here as literals)."""
+    from neurobrix.core.config.container_contract import read_fact, read_member
+    config = read_member(Path(str(cache_path)) / "modules" / "scheduler" / "scheduler_config.json")
+    read_fact(config, "_class_name", kind=str, where=f"{where} modules/scheduler/scheduler_config.json")
+    return dict(config)
+
+
 def encode_nopad(tok, text: str, add_special: bool = False) -> List[int]:
     """The tokenizer's ids for `text`, unpadded, whichever encode signature it offers.
 

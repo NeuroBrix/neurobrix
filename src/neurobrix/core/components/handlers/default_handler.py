@@ -5,10 +5,9 @@ A no-op handler used when no specific handler matches the component.
 All methods pass through without modification.
 """
 
-from typing import Dict, Any
 
 
-from ..base import ComponentHandler, ComponentConfig
+from ..base import ComponentHandler
 from ..registry import register_handler
 
 

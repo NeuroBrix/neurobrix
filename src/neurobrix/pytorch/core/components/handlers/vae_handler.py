@@ -125,33 +125,6 @@ class VAEComponentHandler(ComponentHandler):
         inputs[latent_key] = latent
         return inputs
 
-    def get_latent_scale(self) -> int:
-        """
-        Get VAE spatial compression factor.
-
-        Derives from block_out_channels: 2^(len(blocks)-1)
-        Falls back to class-based defaults only if derivation fails.
-
-        Returns:
-            Scale factor (e.g., 8 for AutoencoderKL, 32 for DC-AE)
-        """
-        # First try derived value from config
-        if self.config.vae_scale_factor is not None:
-            return self.config.vae_scale_factor
-
-        # Try to derive from block_out_channels
-        blocks = self.config.block_out_channels
-        if blocks:
-            return 2 ** (len(blocks) - 1)
-
-        # ZERO FALLBACK: Crash explicitly if we cannot determine the scale factor
-        # Do NOT guess based on class name - that breaks universality
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine VAE scale factor for {self.config.class_name}. "
-            "Missing both 'vae_scale_factor' and 'block_out_channels' in profile.json. "
-            "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-        )
-
     def _find_latent_key(self, inputs: Dict[str, Any]) -> Optional[str]:
         """
         Find the latent tensor key in inputs.

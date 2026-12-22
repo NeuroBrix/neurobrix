@@ -111,10 +111,9 @@ def from_image_size(max_area: int, size_multiple: int, image_hw: Tuple[int, int]
     The vendor lines are quoted in transfer/dell_cards/size_policy/research.md (the reference GPU host lead, 23/11/2026). A vendor that
     rounds otherwise declares its own key then; it is not a branch here.
 
-    A daemon plans at load, before any image (serving/engine.py `_container_extent`): with the declared height and
-    width, else the container's own output size (its built latent times the VAE scale). A "from_image" container
-    declares neither, so it is planned at its built latent, which can hold fewer pixels than `max_area` (an open
-    point of the record, not settled here)."""
+    A daemon plans at load, before any image (serving/engine.py `_container_extent`), with the declared height and
+    width: a "from_image" container declares neither (contract 2.7.4), so it is planned with no size until a
+    request brings its image."""
     ar = image_hw[0] / image_hw[1]
     return (round(math.sqrt(max_area * ar)) // size_multiple * size_multiple,
             round(math.sqrt(max_area / ar)) // size_multiple * size_multiple)
@@ -131,19 +130,6 @@ def _from_image(defaults, image_hw, asked_h, asked_w, where) -> Tuple[int, int]:
         _refuse(f"the conditioning image's aspect ({image_hw[0]}x{image_hw[1]}) leaves a side under size_multiple = "
                 f"{multiple} at max_area = {max_area} ({where}): {h}x{w}")
     return (int(asked_h) if asked_h is not None else h, int(asked_w) if asked_w is not None else w)
-
-
-def plan_size(defaults: Optional[Mapping[str, Any]], built_hw: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
-    """The size a daemon plans a "from_image" container at, before any image: what its policy resolves for the
-    container's own built aspect (`built_hw`, its built latent times the VAE scale) - the LIKELIEST request, not a
-    bound (a resolved size can hold more pixels: another aspect, the vendor's round-then-floor, an explicit size;
-    project lead 23/11/2026). None for a container of another policy, or with no built size: its declared or built
-    size stands as before."""
-    if not defaults or defaults.get("size_policy") != "from_image" or not built_hw:
-        return None
-    _policy(defaults, DEFAULTS_FILE)
-    return from_image_size(_positive_int(defaults, "max_area", "from_image", DEFAULTS_FILE),
-                           _positive_int(defaults, "size_multiple", "from_image", DEFAULTS_FILE), tuple(built_hw))
 
 
 def resolve_size(defaults: Optional[Mapping[str, Any]], image_hw: Optional[Tuple[int, int]],

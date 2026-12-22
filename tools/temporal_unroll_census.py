@@ -53,10 +53,6 @@ from pathlib import Path
 #: every graph, and a census built on it was retracted on 2026-09-12.
 TEMPORAL_NAMES = {"time", "num_frames", "frames", "temporal", "frame"}
 
-#: Fallback temporal compression when the container states none. 4 is the causal
-#: video VAE convention (4k+1 frames -> k+1 latent frames); it is READ from
-#: `runtime/defaults.json` whenever the container carries it.
-DEFAULT_COMPRESSION = 4
 
 
 def chunks(extent: int, compression: int) -> int:
@@ -129,8 +125,13 @@ def census(root: Path, second_point: Path | None):
         if not temporal:
             continue
         defaults = defaults_for(model_dir)
-        compression = int(defaults.get("temporal_compression_ratio")
-                          or DEFAULT_COMPRESSION)
+        # the VAE components' declared `config.temporal_compression_ratio` (contract 2.2), never a convention
+        from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+        compression = vae_temporal_ratio(model_dir)
+        if compression is None:
+            rows.append({"component": f"{model}/{comp}",
+                         "error": "the container's VAE components declare no config.temporal_compression_ratio"})
+            continue
         built = temporal[0][1]
         k_build = chunks(built, compression)
         run_frames = defaults.get("num_frames")

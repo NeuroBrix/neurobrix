@@ -97,13 +97,6 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
     content_ratio = ctx.variable_resolver.resolved.pop("global.audio_content_ratio", None)
 
     if audio_output_type == "snac_tokens" and generated_ids and isinstance(generated_ids, list):
-        audio_token_start = defaults.get("audio_token_start")
-        if audio_token_start is None:
-            raise RuntimeError("ZERO FALLBACK: audio_token_start missing from defaults.json.")
-        vocab_size = defaults.get("vocab_size")
-        if vocab_size is None:
-            raise RuntimeError("ZERO FALLBACK: vocab_size missing from defaults.json.")
-
         # Zero Outsider (ZO-0): if the SNAC codec is BUILT into the .nbx as a
         # `codec.decoder` component, the flow handler runs it as a proper stage
         # (via _execute_component - needed for symbolic-shape + in-graph randn

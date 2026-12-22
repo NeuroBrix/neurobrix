@@ -283,18 +283,6 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         generated_ids = self.ctx.variable_resolver.resolved.get("global.generated_token_ids")
 
         if audio_output_type == "snac_tokens" and generated_ids and isinstance(generated_ids, list):
-            audio_token_start = defaults.get("audio_token_start")
-            if audio_token_start is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio_token_start missing from defaults.json.\n"
-                    "Required for SNAC token decoding."
-                )
-            vocab_size = defaults.get("vocab_size")
-            if vocab_size is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: vocab_size missing from defaults.json.\n"
-                    "Required for SNAC token decoding."
-                )
             # SNAC is a neural network: only the container's built-in codec (`codec.decoder`, run as a stage) decodes
             # the tokens, never a vendor package; its waveform is read below with the raw outputs.
             if "codec.decoder" not in self.ctx.executors:

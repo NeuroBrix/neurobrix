@@ -134,7 +134,7 @@ def test_the_executor_arms_the_resolver_generator_for_the_request_and_disarms_af
     rt._prepare_defaults = lambda inputs: {"seed": SEED}
 
     def _init_resolver(inputs, merged):
-        rt.variable_resolver = VariableResolver({}, merged, {}, {}, {}, device="cpu", mode="compiled")
+        rt.variable_resolver = VariableResolver({}, merged, None, {}, {}, device="cpu", mode="compiled")
     rt._init_variable_resolver = _init_resolver
     rt._set_runtime_resolution_on_executors = lambda merged: None
     rt._init_helpers = lambda: None

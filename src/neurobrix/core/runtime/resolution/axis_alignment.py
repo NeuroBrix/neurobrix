@@ -47,7 +47,7 @@ def latent_axis_roles_from_variables(variables: Dict[str, Any]) -> Optional[List
         v = src.get(f"axis_{i}")
         if v in _SHAPE_SOURCE_ROLE:
             roles.append(_SHAPE_SOURCE_ROLE[v])
-        elif isinstance(v, str) and v.endswith(".state_channels"):
+        elif isinstance(v, str) and v.startswith("component.") and v.endswith(".config.latent_channels"):
             roles.append("channels")
         else:
             return None

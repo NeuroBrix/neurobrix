@@ -220,8 +220,8 @@ def test_real_devstral_container_solve_served_cpu_only(branch, mode):
     manifest = container.get_manifest() or {}
     defaults = json.loads((DEVSTRAL_CONTAINER / "runtime" / "defaults.json").read_text())
     topo = json.loads((DEVSTRAL_CONTAINER / "topology.json").read_text())
-    h, w, vs = _container_extent(manifest, defaults, topo.get("components") or {})
-    nf, tc = _temporal_axis(defaults)
+    h, w, vs = _container_extent(defaults, DEVSTRAL_CONTAINER)
+    nf, tc = _temporal_axis(defaults, DEVSTRAL_CONTAINER)
 
     prism = __import__(f"neurobrix.{branch}.prism", fromlist=["InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])

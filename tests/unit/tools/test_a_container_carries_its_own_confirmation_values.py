@@ -87,7 +87,8 @@ def cache(tmp_path, monkeypatch):
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
     (d / "runtime" / "variables.json").write_text("{}")
-    (d / "runtime" / "defaults.json").write_text("{}")
+    # the container's declared size (runtime/defaults.json, contract 2.7.4)
+    (d / "runtime" / "defaults.json").write_text(json.dumps({"height": 720, "width": 1280}))
     (d / "components" / "transformer" / "graph.json").write_text("{}")
     # every graph declares its symbolic fixed point where the loader reads it (`nbx.fixed_point`)
     (d / "topology.json").write_text(json.dumps({"components": {"transformer": {
@@ -97,7 +98,7 @@ def cache(tmp_path, monkeypatch):
 
     def write(manifest):
         (d / "manifest.json").write_text(json.dumps({
-            "model_name": MODEL, "family": "video", "vae_scale_factor": 8,
+            "model_name": MODEL, "family": "video",
             "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
             "neurotax_version": NEUROTAX_VERSION, **manifest}))
     return write

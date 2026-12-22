@@ -1,86 +1,53 @@
-"""The container's own spatial answers - ONE authority for the executor and for the plan.
+"""The container's VAE compressions - ONE reader for the executor, the plan and the CLI.
 
-Two questions a request may leave open, answered from what the container declares and
-from nothing else:
+Pixels per latent cell (`vae_scale_factor`) and pixel frames per latent frame (`temporal_compression_ratio`) are
+facts of the container's VAE components, as the contract places them: `components/<vae>/profile.json :: config.*`
+(amendment 18, §2.2), and nowhere else. The manifest's `vae_scale_factor`, the defaults' `spatial_compression_ratio`
+and `temporal_compression_ratio` and the runtime.json `attributes` were copies and are removed.
 
-* `vae_scale_factor(manifest, defaults, components)` - the spatial compression between
-  pixels and latents, in the two spellings vendors use (`vae_scale_factor`,
-  `spatial_compression_ratio`), else derived from a built latent extent against the
-  manifest's build resolution, else from the latent channel count.
-* `container_output_size(manifest, defaults, components)` - (height, width) in pixels:
-  the last two extents of a built LATENT input (backbone first, VAE second) times the
-  VAE scale. A decoder's input extents are latent extents by definition.
+The engine never derives them: the build resolution over a built latent extent, a channel count mapped to 32 or 8, a
+list of latent input names per component were guesses and are gone (red line 23). A container whose components state
+neither answers None (a language model, a speech model, an image VAE has no temporal axis); VAE components that state
+different values are refused by name.
 
-Why one module (2026-09-21, Wan2.1-T2V-1.3B): the executor answered these for the FLOW
-(`_container_output_size`, and rendered at 480x832 from the backbone's built latent),
-while the request the PLAN was budgeted under carried height=None and width=None, so
-Prism bound the VAE's spatial symbols to nothing, fell back to the build extent (112x176)
-and estimated 1.74 GiB for a decode whose first conv input alone is 24.84 GB at 480x832
-(81 frames, 192 channels, fp32). A plan is budgeted under the request the flow executes:
-both sides now read this module. Neither function ever guesses a resolution - a family
-constant was the last resort here once and was removed for cause (video 512², colour
-bands on every arm, 2026-09-05); None is a legitimate answer for a container that
-declares no spatial latent anywhere.
-"""
+Pure Python (no tensor): one copy shared by both branches."""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from pathlib import Path
+from typing import Optional, Union
 
-#: Where a spatial latent is declared, in the order it is consulted: the backbone's own
-#: input first (it is what the flow allocates), the decoder's second (Open-Sora-v2's
-#: backbone takes a FLATTENED latent and cannot answer; its VAE can).
-_LATENT_SITES = (
-    ("transformer", ("hidden_states", "sample", "latents", "x", "latent_model_input")),
-    ("unet", ("hidden_states", "sample", "latents", "x", "latent_model_input")),
-    ("dit", ("hidden_states", "sample", "latents", "x", "latent_model_input")),
-    ("transformer_2", ("hidden_states", "sample", "latents", "x", "latent_model_input")),
-    ("vae", ("z", "latents", "sample", "hidden_states")),
-    ("vae_decoder", ("z", "latents", "sample", "hidden_states")),
-)
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 
 
-def vae_scale_factor(manifest: Dict[str, Any], defaults: Dict[str, Any],
-                     components: Dict[str, Any]) -> Optional[int]:
-    """The container's declaration first, in both the names it uses; then the build."""
-    manifest_scale = (manifest or {}).get("vae_scale_factor")
-    if manifest_scale is not None:
-        return int(manifest_scale)
-    for key in ("vae_scale_factor", "spatial_compression_ratio"):
-        declared = (defaults or {}).get(key)
-        if declared:
-            return int(declared)
-    transformer_attrs = ((components or {}).get("transformer") or {}).get("attributes") or {}
-    build_latent_extent = transformer_attrs.get("state_extent_0")
-    if build_latent_extent:
-        build_pixel_res = (manifest or {}).get("trace_resolution")
-        if build_pixel_res:
-            return int(build_pixel_res) // int(build_latent_extent)
-        state_channels = transformer_attrs.get("state_channels", 4)
-        if state_channels >= 32:
-            return 32
-        return 8
-    return None
-
-
-def container_output_size(manifest: Dict[str, Any], defaults: Dict[str, Any],
-                          components: Dict[str, Any],
-                          comp_configs: Optional[Dict[str, Any]] = None) -> Optional[Tuple[int, int]]:
-    """(height, width) in pixels the container itself implies, or None.
-
-    `components` is the TOPOLOGY's component table (it carries each component's built
-    `shapes`); `comp_configs` is the loaded package's per-component configuration (it
-    carries the profile's `attributes`, the build fallback of the scale) - the executor
-    holds both, the CLI holds the topology and passes it for both."""
-    scale = vae_scale_factor(manifest, defaults, comp_configs if comp_configs is not None else components)
-    if not scale:
+def vae_fact(cache_path: Union[str, Path, None], key: str) -> Optional[int]:
+    """`config.<key>` as the container's VAE components state it (one positive integer), or None when none does."""
+    if cache_path is None:
         return None
-    for name, keys in _LATENT_SITES:
-        shapes = ((components or {}).get(name) or {}).get("shapes") or {}
-        for key in keys:
-            shape = shapes.get(key)
-            if (isinstance(shape, (list, tuple)) and len(shape) in (4, 5)
-                    and all(isinstance(v, int) for v in shape[-2:])):
-                h, w = int(shape[-2]), int(shape[-1])
-                if h > 0 and w > 0:
-                    return h * int(scale), w * int(scale)
-    return None
+    root = Path(str(cache_path)) / "components"
+    if not root.is_dir():
+        return None
+    stated = {}
+    for comp_dir in sorted(p for p in root.iterdir() if (p / "profile.json").is_file()):
+        where = f"{comp_dir.name}/profile.json"
+        config = read_fact(read_member(comp_dir / "profile.json"), "config", kind=dict, where=where)
+        if key in config:
+            value = read_fact(config, key, kind=int, where=f"{where} config")
+            if value <= 0:
+                raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} config.{key} is {value}; the contract "
+                                      f"requires a positive integer.")
+            stated[comp_dir.name] = value
+    if len(set(stated.values())) > 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): the VAE components state different values of "
+                              f"config.{key} {stated}; the engine does not choose one.")
+    return next(iter(stated.values()), None)
+
+
+def vae_scale_factor(cache_path: Union[str, Path, None]) -> Optional[int]:
+    """Pixels per latent cell, side by side (`config.vae_scale_factor`), or None for a container with no VAE."""
+    return vae_fact(cache_path, "vae_scale_factor")
+
+
+def vae_temporal_ratio(cache_path: Union[str, Path, None]) -> Optional[int]:
+    """Pixel frames per latent frame (`config.temporal_compression_ratio`), or None for a container whose VAE has no
+    temporal axis."""
+    return vae_fact(cache_path, "temporal_compression_ratio")

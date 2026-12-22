@@ -35,7 +35,7 @@ DEFAULTS = {"dtype": "float32", "seed": 42, "batch_size": 1, "channels": 4, "hei
 
 
 def _resolver(mode: str) -> VariableResolver:
-    return VariableResolver({"global.latents": SPEC}, dict(DEFAULTS), {}, {}, {}, device="cpu", mode=mode)
+    return VariableResolver({"global.latents": SPEC}, dict(DEFAULTS), None, {}, {}, device="cpu", mode=mode)
 
 
 def _as_numpy(t):
@@ -84,7 +84,7 @@ def test_a_seedless_run_still_draws():
     _arm(None)
     d = dict(DEFAULTS)
     d.pop("seed")
-    r = VariableResolver({"global.latents": SPEC}, d, {}, {}, {}, device="cpu", mode="compiled")
+    r = VariableResolver({"global.latents": SPEC}, d, None, {}, {}, device="cpu", mode="compiled")
     a = _as_numpy(r._resolve_single("global.latents", SPEC))
     assert a.shape == (1, 4, 6, 8) and abs(float(a.std()) - 1.0) < 0.3
     with pytest.raises(RuntimeError, match="no seed"):

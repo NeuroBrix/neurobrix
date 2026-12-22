@@ -53,7 +53,7 @@ def _container(root: Path) -> Path:
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({
-        "model_name": MODEL, "family": "image", "vae_scale_factor": 32, "trace_resolution": 1024,
+        "model_name": MODEL, "family": "image",
         "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
         "neurotax_version": NEUROTAX_VERSION}))
     from neurobrix.nbx.fixed_point import FIXED_POINT_FLAG
@@ -61,7 +61,8 @@ def _container(root: Path) -> Path:
         "components": {"transformer": {"shapes": {"hidden_states": [2, 32, 30, 34]},
                                        FIXED_POINT_FLAG: "fixture"}}}))
     (d / "runtime" / "variables.json").write_text("{}")
-    (d / "runtime" / "defaults.json").write_text("{}")
+    # the container's declared size (runtime/defaults.json, contract 2.7.4)
+    (d / "runtime" / "defaults.json").write_text(json.dumps({"height": 960, "width": 1088}))
     (d / "components" / "transformer" / "graph.json").write_text("{}")
     return d
 

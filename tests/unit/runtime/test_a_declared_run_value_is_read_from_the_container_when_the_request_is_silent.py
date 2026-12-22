@@ -36,7 +36,7 @@ class _Tokenizer:
 
 
 def _resolver(request=None):
-    vr = VariableResolver({}, {}, {}, {}, {}, device="cpu", mode="compiled")
+    vr = VariableResolver({}, {}, None, {}, {}, device="cpu", mode="compiled")
     vr.set("global.prompt", "hello")
     for key, value in (request or {}).items():
         vr.set(f"global.{key}", value)
