@@ -7,16 +7,10 @@ from typing import Any, Callable, Dict, Tuple
 
 import torch
 
-from neurobrix.core.runtime.prompt_length import image_positions
+from neurobrix.core.runtime.prompt_length import image_positions, is_longest_edge_vlm
 from neurobrix.core.memory.manager import release_flow_memory
 
 _log = logging.getLogger(__name__)
-
-
-def is_longest_edge_vlm(vlm: Dict[str, Any]) -> bool:
-    prep = vlm.get("preprocessing") or {}
-    ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else (vlm.get("input") or {}).get("preprocessing")
-    return ptype == "longest_edge_patch_grid"
 
 
 def validate_visual_inputs(vlm: Dict[str, Any], resolved: Dict[str, Any],

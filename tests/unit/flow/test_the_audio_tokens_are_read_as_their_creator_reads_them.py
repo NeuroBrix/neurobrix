@@ -5,6 +5,7 @@ The layout of a frame, the size of the codec's table, the window and the samples
 and the engine's reading is held to it, token by token. No card, no model."""
 import copy
 import random
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -213,3 +214,13 @@ def test_a_text_decode_loads_the_codec_its_stage_names():
     assert unloaded(flow, "audio", False) == {"tower"}
     del flow["audio"]
     assert unloaded(flow, "audio", False) == {"tower", "codec.decoder"}
+
+
+def test_the_census_keys_the_codec_at_the_one_extent_of_a_window(monkeypatch):
+    """The kernel census read the codec through two functions that are gone; it reads the window the flow runs."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
+    import derived_census as D
+    pkg, plan = speaking_package(), {"components": [{"name": "model"}, {"name": "codec.decoder"}]}
+    (_name, low, high, chain), = D.extent_sites("speaker", pkg.topology, pkg.defaults, plan)
+    assert (low, high) == (1, 1) and chain(1) == [("codec.decoder", {"c0": [1, 4], "c1": [1, 8], "c2": [1, 16]})]
+    assert D.extent_sites("writer", {"flow": {}}, {}, plan) == []

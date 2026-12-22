@@ -297,9 +297,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             # the triton output path so the crop is symmetric across modes.
             from neurobrix.core.flow.audio_utils import crop_waveform_to_content_ratio
             waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-            # Output saving is the CLI's responsibility - see comment
-            # in the SNAC branch above. Flow handler stores the waveform
-            # in the resolver and stops.
+            # The command line saves the file; a flow leaves its waveform in the resolver.
             self.ctx.variable_resolver.resolved[variable] = waveform
 
     # ─────────────────────────────────────────────────────────────

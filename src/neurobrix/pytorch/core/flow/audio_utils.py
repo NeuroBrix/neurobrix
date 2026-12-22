@@ -241,7 +241,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
     if waveform is not None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # CLI handles the actual save - see comment in SNAC branch above.
+        # the command line saves the file; a flow leaves its waveform in the resolver
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
 

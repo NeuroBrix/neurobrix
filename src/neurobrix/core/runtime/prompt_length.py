@@ -170,6 +170,14 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     return _flatten_tokenizer_output(token_ids)
 
 
+def is_longest_edge_vlm(vlm: Dict[str, Any]) -> bool:
+    """Whether the container feeds its vision tower whole images on a patch grid (`longest_edge_patch_grid`): the flow
+    that writes a token after each row of an image's vectors (`image_row_tokens`)."""
+    prep = vlm.get("preprocessing") or {}
+    ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else (vlm.get("input") or {}).get("preprocessing")
+    return ptype == "longest_edge_patch_grid"
+
+
 def image_row_tokens(lm_config, rows: int, where: str) -> list:
     """The token its creator writes after each of the `rows` rows of an image's vectors: `image_break_token_id` after
     every row but the last, `image_end_token_id` after that one (contract 2.7.2). Each refused by name when absent."""
@@ -179,15 +187,15 @@ def image_row_tokens(lm_config, rows: int, where: str) -> list:
     return [broken] * (rows - 1) + [ended]
 
 
-def image_positions(grid_rows, merge: int) -> int:
+def image_positions(grid_rows, merge: int, row_tokens: bool = False) -> int:
     """The language model positions a vision-language request's images take: each grid row (t, h, w) the vision tower
     is fed hands the language model t x (h // merge) x (w // merge) merged patches, one placeholder position each - the
     VLM flows' own count (their merged-token check) and the one Prism prices a run's cache with
-    (`cli/commands/run.request_decode_bound`)."""
+    (`cli/commands/run.request_decode_bound`). `row_tokens`: plus the token that closes each row (`image_row_tokens`)."""
     m = int(merge)
     if m < 1:
         raise ValueError(f"ZERO FALLBACK: spatial_merge_size {merge!r} - the merged patch count is undefined")
-    return sum(int(t) * (int(h) // m) * (int(w) // m) for t, h, w in grid_rows)
+    return sum(int(t) * (int(h) // m) * (int(w) // m + bool(row_tokens)) for t, h, w in grid_rows)
 
 
 def generation_type(root: Path) -> Optional[str]:
