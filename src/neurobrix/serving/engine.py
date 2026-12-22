@@ -874,7 +874,7 @@ class InferenceEngine:
         max_tokens = self._decode_bound(decode, len(token_ids), self._agent_kv.ceiling, self._agent_kv.source)
         note = bound_note(len(token_ids), self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode), max_tokens)
         from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
-        constraint = constraint_for(grammar, tokenizer, self._pkg.defaults, self.__dict__.setdefault("_grammar_vocabs", {}))
+        constraint = constraint_for(grammar, tokenizer, self.__dict__.setdefault("_grammar_vocabs", {}))
         result = self._generate_from_token_ids(token_ids, decode, kv_session=self._agent_kv, constraint=constraint)
         turn = self._agent_kv.last_turn or {}
         return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(turn.get("matched", 0)), compaction)

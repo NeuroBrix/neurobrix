@@ -51,9 +51,11 @@ from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.runtime_values import max_tokens_of, window_bound
+from neurobrix.core.config.container_contract import read_fact
 import logging
-from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
+from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
+                                              speech_diffusion_prompt_ids)
 _log = logging.getLogger(__name__)
 
 
@@ -81,6 +83,13 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
 
+    def _guidance_formula(self) -> str:
+        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
+        if getattr(self, "_cfg_formula", None) is None:
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
+        return self._cfg_formula
+
     @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         defaults = self.ctx.pkg.defaults
@@ -92,42 +101,14 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         if tok is None:
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires a tokenizer module.")
 
-        def tid(name: str) -> Optional[int]:
-            # The runtime tokenizer is a TokenizerWrapper around an HF tokenizer;
-            # these speech-control tokens are single added-tokens in the Qwen2
-            # vocab, so encoding the bare token string yields its single id.
-            # Try direct id-lookup methods (wrapper or inner tokenizer) first,
-            # then fall back to single-token encode.
-            for obj in (tok, getattr(tok, "_tokenizer", None)):
-                if obj is None:
-                    continue
-                for fn in ("convert_tokens_to_ids", "token_to_id"):
-                    f = getattr(obj, fn, None)
-                    if f is not None:
-                        try:
-                            v = f(name)
-                            if v is not None and int(v) >= 0:
-                                return int(v)
-                        except Exception:
-                            pass
-            ids = self._encode_nopad(tok, name, add_special=False)
-            if ids and len(ids) == 1:
-                return int(ids[0])
-            return None
-
-        def _require(nm: str, val: Optional[int]) -> int:
-            if val is None:
-                raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from tokenizer/defaults.")
-            return int(val)
-
-        speech_start_id = _require("speech_start", tid("<|vision_start|>"))
-        speech_end_id = _require("speech_end", tid("<|vision_end|>"))
-        speech_diffusion_id = _require("speech_diffusion", tid("<|vision_pad|>"))
-        _eos = defaults.get("eos_token_id")
-        if _eos is None:
-            _eos = tid("<|endoftext|>")
-        eos_token_id = _require("eos", _eos)
-        bos_token_id = defaults.get("bos_token_id")
+        # The speech control ids: the container's creator facts (contract 2.7.5, amendment 7), never spelled here
+        _where = "next_token_diffusion runtime/defaults.json"
+        speech_start_id, speech_end_id, speech_diffusion_id = speech_diffusion_ids(defaults, _where)
+        # EOS and BOS: the tokenizer's contract facts (2.3); a null BOS is the creator's "absent", no row added
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        _facts = facts_of(tok, "next_token_diffusion (compiled)")
+        eos_token_id = _facts.require_one("eos_token_id")
+        bos_token_id = _facts.bos_token_id
 
         valid_token_ids: List[int] = [speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id]
         if bos_token_id is not None:
@@ -135,7 +116,6 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         # ── Generation / diffusion params (data-driven) ──
         _ov = self.ctx.variable_resolver.resolved
-        max_steps = int(max_tokens_of(_ov, defaults))
         ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
         # CFG scale cascade: CLI `--cfg` (global.guidance_scale) >
         # defaults.json cfg_scale (required - ZERO FALLBACK). cfg_scale=1.0
@@ -165,17 +145,13 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         if prompt is None or prompt == "":
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires --prompt text.")
 
-        def enc(text: str, add_special: bool = False) -> List[int]:
-            return self._encode_nopad(tok, text, add_special=add_special)
-
-        system_prompt = (" Transform the text provided by various speakers into speech output, "
-                         "utilizing the distinct voice of each respective speaker.\n")
-        prompt_ids: List[int] = []
-        prompt_ids += enc(system_prompt, add_special=True)
-        prompt_ids += enc(" Text input:\n", add_special=False)
-        prompt_ids += enc(f" Speaker 0: {prompt}\n", add_special=False)
-        prompt_ids += enc(" Speech output:\n", add_special=False)
-        prompt_ids += [speech_start_id]
+        prompt_ids = speech_diffusion_prompt_ids(
+            lambda text, add_special: self._encode_nopad(tok, text, add_special=add_special), defaults, prompt, _where)
+        # The bound: the request's, else the container's; a null (the creator decodes to the window) is the window
+        # the prompt leaves, tightened by the creator's max_length_times (contract 2.7.3/2.7.5, amendment 7)
+        max_steps = int(max_tokens_of(_ov, defaults, open_bound=lambda: window_bound(
+            defaults, len(prompt_ids),
+            times=read_fact(defaults, "max_length_times", where=_where, kind=int))))
         _log.debug(f"   [{self.LM}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         # ── Load LM + the diffusion / tokenizer / connector components ──
@@ -525,7 +501,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
             # CFG guidance via the unified CFGEngine (single formula authority).
             # Identical to the prior inline `uncond + scale*(cond - uncond)`.
-            half_eps = CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
+            half_eps = CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
             eps = torch.cat([half_eps, half_eps], dim=0)
             out = scheduler.step(eps, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out

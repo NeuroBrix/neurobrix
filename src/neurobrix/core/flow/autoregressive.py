@@ -59,8 +59,9 @@ def claim_the_executor(ctx, session, generator) -> None:
 # Module-Level Helpers
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def build_generator_config(defaults: Dict, resolver: Any, gen_type: str) -> Dict:
-    """Build generator config from defaults + CLI overrides."""
+def build_generator_config(defaults: Dict, resolver: Any, gen_type: str, eos_token_id: Any) -> Dict:
+    """Build generator config from defaults + CLI overrides. `eos_token_id` is the stop the decode ends on: the
+    tokenizer's contract fact (2.3) for text, None for a VQ image decode (a fixed token count, no EOS)."""
     image_size = defaults.get("image_size")
     patch_size = defaults.get("patch_size")
     codebook_size = defaults.get("codebook_size")
@@ -85,8 +86,7 @@ def build_generator_config(defaults: Dict, resolver: Any, gen_type: str) -> Dict
         "codebook_size": codebook_size,
         "codebook_dim": codebook_dim,
         "max_tokens": max_tokens,
-        "eos_token_id": defaults.get("eos_token_id"),
-        "pad_token_id": defaults.get("pad_token_id"),
+        "eos_token_id": eos_token_id,
     }
     # The sampling, resolved the one way every decode of both branches resolves it (request > container > family).
     from neurobrix.core.module.sampling_contract import resolve_sampling

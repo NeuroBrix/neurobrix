@@ -8,7 +8,7 @@ What these tests would do if the code were wrong:
     the warm-up check;
   * a tensor on another device read, or a slot the graph produced swapped, not noticed: red at the check and the feed;
   * the repetition penalty's sign rule flipped: red against the literal logits;
-  * a page list kept across `clear`, a weight map keyed blind to its tensors, a bind or a reconcile that skips a
+  * a page list kept across `clear`, a weight map keyed blind to its tensors, a bind or a tie bind that skips a
     changed weight dict: red at the stale upload, the stale map, the stale slot, the unbound key.
 No card is needed.
 """
@@ -158,20 +158,16 @@ def test_a_cleared_cache_uploads_its_page_ids_again(monkeypatch):
     assert len(uploads) == 2                       # the same page ids after a clear: uploaded again
 
 
-def _resolve(name, weights):
-    return name if name in weights else None
-
-
 def test_the_weight_map_follows_a_replaced_weight_and_a_tensor_shared_by_two_keys():
     shared, other = torch.zeros(3), torch.ones(3)
     weights = {"a": shared, "b": shared}                 # one stored constant read under two names
     tensors = {"param::a": {}, "buffer::b": {}, "t::x": {}}
-    m, held = graph_weight_map(weights, tensors, None, _resolve)
+    m, held = graph_weight_map(weights, tensors, None)
     assert m["param::a"] is shared and m["buffer::b"] is shared
-    again, held = graph_weight_map(weights, tensors, held, _resolve)
+    again, held = graph_weight_map(weights, tensors, held)
     assert again is m                                    # nothing changed: the map held
     weights["a"] = other                                 # the same dict, one of the two names rebound
-    m2, held = graph_weight_map(weights, tensors, held, _resolve)
+    m2, held = graph_weight_map(weights, tensors, held)
     assert m2["param::a"] is other and m2["buffer::b"] is shared
 
 
@@ -206,23 +202,23 @@ def test_a_settled_bind_rebinds_a_weight_dict_whose_tensors_changed_in_place_or_
     assert seq._arena[slot] is w3
 
 
-@pytest.mark.parametrize("change", ["add", "rename"])
-def test_a_settled_reconcile_binds_a_key_added_or_renamed_in_the_same_weight_dict(change):
+@pytest.mark.parametrize("change", ["add", "replace"])
+def test_a_settled_tie_bind_follows_a_stored_weight_added_or_replaced_in_the_same_weight_dict(change):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     w, v = torch.zeros(2), torch.ones(2)
     ex = object.__new__(GraphExecutor)
-    ex._dag = {"tensors": {"param::w": {}, "param::v": {}}}
-    ex._weights = {"w": w}
-    ex._reconcile_weight_keys()                          # every key a graph name: settled, the dict kept
+    ex._dag = {"tensors": {"param::w": {}, "param::lm_head.weight": {}}}
+    ex._tied_weights_memo = {"lm_head.weight": "w"}      # the container's declared tie
+    ex._weights = {"w": w} if change == "replace" else {"x": w}
+    ex._bind_tied_weights()
     weights = ex._weights
     if change == "add":
-        weights["model.v"] = v                           # the same dict, a loader key to bind
+        weights["w"] = v                                 # the same dict, the stored weight arrives
     else:
-        weights["model.w"] = weights.pop("w")            # the same dict, a key renamed
-        weights["model.v"] = v
-    ex._reconcile_weight_keys()
-    assert ex._weights["v"] is v and "model.v" not in ex._weights
-    assert ex._weights["w"] is w
+        weights["w"] = v                                 # the same dict, the stored weight replaced
+    ex._bind_tied_weights()
+    assert ex._weights is weights
+    assert ex._weights["lm_head.weight"] is v
 
 
 # ---------------------------------------------------------------------------

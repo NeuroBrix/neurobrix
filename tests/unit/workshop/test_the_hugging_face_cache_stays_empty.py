@@ -51,9 +51,17 @@ def _hub_calls(path: Path):
     return out
 
 
+def test_the_scan_reads_a_hub_call_where_one_is_written(tmp_path):
+    """The scan proves itself on a file it must flag, not on the engine still holding a hub call: the engine's last
+    one (the tokenizer factory's `from_pretrained`) left with the tokenizer contract, so the engine may hold none."""
+    sample = tmp_path / "sample.py"
+    sample.write_text("a.from_pretrained('org/name')\nb.hf_hub_download(repo_id='org/name')\n", encoding="utf-8")
+    assert [(ln, name) for ln, name, _ in _hub_calls(sample)] == [(1, "from_pretrained"), (2, "hf_hub_download")]
+
+
 def test_no_engine_call_hands_the_hub_a_bare_id_or_downloads():
     calls = {p: _hub_calls(p) for p in sorted(SRC.rglob("*.py"))}
-    assert any(calls.values()), "no hub-reaching call found in src/: the scan reads nothing"
+    assert calls, "no engine source found in src/: the scan reads nothing"
     bare = [f"{p.relative_to(REPO)}:{ln} {name}({first.value!r})" for p, cs in calls.items() for ln, name, first in cs
             if name in LOADERS and isinstance(first, ast.Constant) and isinstance(first.value, str)]
     downloads = [f"{p.relative_to(REPO)}:{ln} {name}" for p, cs in calls.items() for ln, name, _ in cs

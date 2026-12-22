@@ -2,12 +2,15 @@
 
 Shared by `pytorch/core/flow/vlm_fixed_square.py` and `triton/flow/vlm_fixed_square.py`
 (zero Torch, zero nbxtensor, zero vendor role literals). Matches the canonical Forge PR #55
-(`#3520`) `flow.vlm` contract (`preprocessing.type == "pad_square_resize"`, `num_image_tokens`,
-`image_start_token_id`, `image_end_token_id`, `prompt_template` with `{modality}` and `{text}`).
-"""
+(`#3520`) `flow.vlm` contract (`preprocessing.type == "pad_square_resize"`, `num_image_tokens`, `prompt_template`
+with `{modality}` and `{text}`); the image bounds are `runtime/defaults.json` `lm_config.image_start_token_id` /
+`image_end_token_id` and the BOS is the tokenizer's fact (container contract 2.7.2, 2.3)."""
 from __future__ import annotations
 
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
+
+from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.module.tokenizer.contract import facts_of
 
 
 def is_fixed_square_vlm(vlm: Optional[Mapping[str, Any]]) -> bool:
@@ -101,13 +104,8 @@ def tokenize_fixed_square(
     template = vlm.get("prompt_template")
     if not isinstance(template, str) or not template:
         raise RuntimeError("ZERO FALLBACK: tokenize_fixed_square requires topology.flow.vlm.prompt_template.")
-    special = defaults.get("special_token_ids") or {}
-    bos_id = vlm.get("bos_token_id")
-    if bos_id is None:
-        bos_id = special.get("bos")
-    if bos_id is None:
-        bos_id = getattr(tokenizer, "bos_token_id", None)
-    bos_prefix = [int(bos_id)] if bos_id is not None else []
+    # the BOS the fixed-square prompt opens with: the tokenizer's contract fact (2.3), refused by name when null
+    bos_prefix = [facts_of(tokenizer, "fixed-square vlm prompt").require("bos_token_id")]
 
     if not has_visual:
         if messages and len(messages) > 1:
@@ -129,14 +127,9 @@ def tokenize_fixed_square(
     prefix_ids = bos_prefix + _encode_no_special(tokenizer, before)
     suffix_ids = _encode_no_special(tokenizer, after)
 
-    img_start = vlm.get("image_start_token_id")
-    if img_start is None:
-        img_start = special.get("begin_of_image")
-    img_end = vlm.get("image_end_token_id")
-    if img_end is None:
-        img_end = special.get("end_of_image")
-    if img_start is not None:
-        prefix_ids.append(int(img_start))
-    if img_end is not None:
-        suffix_ids = [int(img_end)] + suffix_ids
-    return prefix_ids, suffix_ids
+    # the image bounds: runtime/defaults.json lm_config, their one place (contract 2.7.2), or a refusal naming them
+    lm_config = defaults.get("lm_config")
+    where = "runtime/defaults.json lm_config"
+    img_start = read_fact(lm_config, "image_start_token_id", where=where, kind=int)
+    img_end = read_fact(lm_config, "image_end_token_id", where=where, kind=int)
+    return prefix_ids + [img_start], [img_end] + suffix_ids

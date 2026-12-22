@@ -288,11 +288,11 @@ class TTSLLMEngine(ComponentFlowHandler):
         # See core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("tts_llm (compiled)", ("temperature", "top_p", "min_p", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
-        eos_id, bos_id = defaults.get("eos_token_id"), defaults.get("bos_token_id")
-        if eos_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
-        if bos_id is None:
-            raise RuntimeError("ZERO FALLBACK: bos_token_id missing from defaults.json.")
+        # contract 2.7.5 (amendment 4): the T3 speech vocabulary's own start and stop ids, facts of the T3 model and
+        # not of its text tokenizer; each refused by name when absent
+        from neurobrix.core.config.container_contract import read_fact
+        eos_id = read_fact(defaults, "speech_stop_token_id", where="tts_llm runtime/defaults.json", kind=int)
+        bos_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
         # ── CFG via the centralized CFGEngine (single authority) ──
         # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
         # CLI > topology > defaults guidance_scale + threshold) - no inline CFG here.
@@ -300,7 +300,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
         # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
         # (cond-only path unchanged, R23-safe).
-        do_cfg, g_scale = False, 1.0
+        do_cfg, g_scale, g_formula = False, 1.0, None
         try:
             cfg_eng = CFGEngine.from_topology(self.ctx, self._execute_component, lambda _c, _o: _o)
             do_cfg, g_scale = cfg_eng.is_enabled, cfg_eng.guidance_scale
@@ -308,7 +308,11 @@ class TTSLLMEngine(ComponentFlowHandler):
                 log.debug(f"   [{lm_name}] CFG enabled via CFGEngine (guidance_scale={g_scale}, sequential)")
         except KeyError:
             pass  # no guidance_scale in cascade -> disabled (cond-only)
-        return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine
+        if do_cfg:
+            # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            g_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
+        return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, g_formula, CFGEngine
 
     def _run_t3_decode_loop(self, lm_name: str, lm_stage: Dict[str, Any], defaults: Dict[str, Any], speaker_emb, input_ids: torch.Tensor, seed: int, device, dtype) -> List[int]:
         """Configure CFG, load T3 weights, and run the autoregressive speech token loop under the request's `seed`: the
@@ -317,7 +321,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
 
-        max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, CFGEngine = self._resolve_t3_sampling_and_cfg(lm_name, defaults)
+        max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, g_formula, CFGEngine = self._resolve_t3_sampling_and_cfg(lm_name, defaults)
         log.debug(f"   [{lm_name}] Loading weights...")
         self._ensure_weights_loaded(lm_name)
         # Load auxiliary weights from the same component's weight shard
@@ -362,7 +366,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             if do_cfg and u_log is None:
                 break
             # Centralized CFG formula (cond=context, uncond=text-zeroed context).
-            logits = CFGEngine.apply_guidance(c_log, u_log, g_scale) if do_cfg else c_log
+            logits = CFGEngine.apply_guidance(c_log, u_log, g_scale, g_formula) if do_cfg else c_log
             if teacher:
                 # Teacher-forcing: dump logits, advance along the forced token path
                 # (NOT the sampled one) so all modes see the identical context.

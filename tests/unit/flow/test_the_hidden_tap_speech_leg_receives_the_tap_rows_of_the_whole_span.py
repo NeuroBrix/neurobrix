@@ -19,6 +19,8 @@ import types
 import numpy as np
 import pytest
 
+from tests.unit.tokenizer_facts import runner
+
 PROMPT_IDS = [5, 6, 7, 8, 9]
 GENERATED = [21, 22, 23, 0]      # the eos ends the decode: it is sampled, never fed
 HIDDEN = 3
@@ -50,11 +52,11 @@ def _ctx(tmp_path, with_tap=True):
     (tmp_path / "components" / "lm" / "graph.json").write_text(json.dumps({"tensors": tensors}))
     lm = types.SimpleNamespace(_dag={"tensors": tensors})
     return types.SimpleNamespace(
-        pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 16, "eos_token_id": 0},
+        pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 16},
                                   cache_path=str(tmp_path)),
         variable_resolver=types.SimpleNamespace(
             resolved={"global.prompt": "hi", "global.mode": _mode()}, resolve_all=lambda: {}),
-        modules={}, executors={"lm": lm}, persistent_mode=True, primary_device="cpu")
+        modules={"tokenizer": runner(eos_token_id=0)}, executors={"lm": lm}, persistent_mode=True, primary_device="cpu")
 
 
 def _mode():

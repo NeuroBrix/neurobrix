@@ -10,7 +10,7 @@ Architecture:
         joint(enc_frame, dec_frame) -> logits [B, 1, 1, V]
         token = argmax(logits)
 
-Audio preprocessing uses pure-numpy mel extraction (`triton/audio_frontend._nemo_mel`, zero torch).
+Audio preprocessing uses pure-numpy mel extraction (`core/module/audio/mel_dsp.nemo_mel_np`, zero torch).
 LSTM decoder + joint network run as native NumPy ops since their
 tiny graphs have build-time shapes incompatible with greedy decoding.
 
@@ -19,8 +19,7 @@ No torch imports in hot path.
 
 import time
 import numpy as np
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import nbxtensor
 from nbxtensor import DType, Tensor
@@ -117,7 +116,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
     def _preprocess_audio(self, audio_config: Dict) -> None:
         """Load and preprocess audio to NeMo-compatible mel features.
 
-        Uses pure-numpy NeMo mel extraction (`triton/audio_frontend._nemo_mel`,
+        Uses pure-numpy NeMo mel extraction (`core/module/audio/mel_dsp.nemo_mel_np`,
         zero torch), then converts to Tensor.
         """
         audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
@@ -132,9 +131,12 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         # NeMo mel in PURE NUMPY (zero torch) - bit-close mirror of the
         # torchaudio path (validated vs torch; STT-confirmed). The extractor
         # loads + resamples the audio itself.
-        from neurobrix.triton.audio_frontend import _nemo_mel, _model_config_path
+        from neurobrix.triton.audio_frontend import _model_config_path
+        from neurobrix.core.module.audio.mel_dsp import load_audio, nemo_mel_np, nemo_mel_params
         _mp = _model_config_path(self.ctx)   # raises like the compiled mirror
-        features_np = _nemo_mel(str(audio_path), _mp, None)   # [1, n_mels, frames]
+        _mp_params = nemo_mel_params(_mp)    # the container's facts, refused by name when absent
+        _mel, _valid = nemo_mel_np(load_audio(str(audio_path), _mp_params["sample_rate"]), _mp_params)
+        features_np = _mel[:, :, :_valid]    # [1, n_mels, valid frames]: a masked last frame is never counted
         actual_frames = features_np.shape[2]
         _log.debug(f"   [Audio] Features: {features_np.shape} (nemo_mel·np, {actual_frames} frames)")
 
@@ -162,26 +164,17 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         if (actual_frames > expected_frames
                 and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
             from neurobrix.core.config.loader import get_family_config
-            from neurobrix.core.module.audio.mel_dsp import nemo_mel_params
             from neurobrix.core.module.audio.stt_longform import rnnt_window_plan
             _lf = get_family_config("stt").get("long_form") or {}
             if "rnnt_overlap_seconds" not in _lf:
                 raise RuntimeError(
                     "ZERO FALLBACK: stt.yml long_form.rnnt_overlap_seconds missing.")
-            _mp_params = nemo_mel_params(_mp)
             if _dag_frames is None:
                 raise RuntimeError(
                     "ZERO FALLBACK: long-form RNNT needs the encoder's build-time frame "
                     "span from the DAG (no 3-D encoder input found).")
-            if not _mp_params.get("source"):
-                # Same hop/rate the mel was computed with (mirror of the
-                # compiled flow): built-in NeMo values on a legacy build,
-                # announced, never silent (D-PARAKEET-SYMBOLIC-T).
-                _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) - "
-                           f"sr={_mp_params['sr']} hop={_mp_params['hop']}")
             self._stt_overlap_mel = int(round(
-                float(_lf["rnnt_overlap_seconds"]) * _mp_params["sr"] / _mp_params["hop"]))
+                float(_lf["rnnt_overlap_seconds"]) * _mp_params["sample_rate"] / _mp_params["hop"]))
             wins = []
             for _start, _valid in rnnt_window_plan(actual_frames, expected_frames,
                                                    self._stt_overlap_mel):
@@ -229,7 +222,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         input_length = self.ctx.variable_resolver.resolved.get("global.length")
         if input_length is not None:
             actual_frames = int(_to_numpy(input_length).flat[0])
-            sub_factor = self.ctx.pkg.defaults.get("subsampling_factor", 8)
+            sub_factor = self._rnnt_facts()["subsampling_factor"]
             T = min((actual_frames + sub_factor - 1) // sub_factor, T_padded)
         else:
             T = T_padded
@@ -239,10 +232,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         joint_weights = self._extract_joint_weights()
 
         # TDT config
-        defaults = self.ctx.pkg.defaults
-        num_tdt_durations = defaults.get("num_tdt_durations", 1)
-        blank_id = defaults.get("blank_id", 1024)
-        vocab_size = defaults.get("vocab_size", 1024)
+        facts = self._rnnt_facts()
+        num_tdt_durations, blank_id = facts["num_tdt_durations"], facts["blank_id"]
 
         # Initialize
         tokens: List[int] = []
@@ -258,12 +249,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         # NeMo's greedy loop, mirror of the compiled flow (see there):
         # g reused until a non-blank commits the state; the duration
         # head's skip advances time after every symbol.
-        durations = defaults.get("tdt_durations")
-        if num_tdt_durations > 1 and durations is None:
-            durations = list(range(num_tdt_durations))
-            _log.debug(f"   [rnnt_decode] TDT durations: built-in consecutive "
-                       f"{durations} (not carried by this build)")
-        max_symbols_per_step = int(defaults.get("max_symbols_per_step", 10))
+        durations, max_symbols_per_step = facts["tdt_durations"], facts["max_symbols_per_step"]
         t = 0
         g = None
         h_next = c_next = None
@@ -286,8 +272,8 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
                 enc_frame = enc_out[0:1, t, :]  # [1, D_enc]
                 logits = self._run_joint(enc_frame, g, joint_weights)
                 if num_tdt_durations > 1:
-                    token_logits = logits[:vocab_size + 1]
-                    skip = durations[int(np.argmax(logits[vocab_size + 1:]))]
+                    token_logits = logits[:blank_id + 1]
+                    skip = durations[int(np.argmax(logits[blank_id + 1:]))]
                 else:
                     token_logits = logits
                 pred_token = int(np.argmax(token_logits))

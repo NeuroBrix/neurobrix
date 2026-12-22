@@ -120,7 +120,8 @@ class SpeechCFMLeg(FlowLeg):
                    if full_ids[i] == tts_eos), None)
         if hi is None:
             hi = len(full_ids)
-            _eos_set = self.ctx.pkg.defaults.get("eos_token_id")
+            from neurobrix.core.module.tokenizer.contract import facts_of
+            _eos_set = facts_of(self.ctx.modules.get("tokenizer"), "speech_cfm (triton)").eos_token_id
             _eos_set = set(_eos_set if isinstance(_eos_set, (list, tuple))
                            else [_eos_set])
             while hi > lo and full_ids[hi - 1] in _eos_set:

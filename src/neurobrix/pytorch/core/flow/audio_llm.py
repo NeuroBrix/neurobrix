@@ -131,9 +131,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # container > family file - core/module/sampling_contract.resolve_sampling); the request's --temperature and
         # --repetition-penalty are read, as every other decode reads them.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "audio_llm (compiled)"))
-        eos_token_id = defaults.get("eos_token_id")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "audio_llm (compiled)").require("eos_token_id")
         # Sampling-parameter contract: the sampler implements temperature, top-k, top-p and the repetition penalty;
         # anything else configured (min_p) is refused when asked, reported when inherited (core/module/sampling_contract).
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)

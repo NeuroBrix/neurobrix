@@ -133,15 +133,24 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer, *
                        defaults: Optional[Dict[str, Any]] = None) -> List[int]:
     """The dual-AR slow model's prompt column ids: text ids without a leading BOS, after
     `<|interleave|>` and the text subwords of the container's `speaker_tag_template`
-    (default `<|speaker:{voice}|>`, with `{voice}` resolved from `--voice`/`--speaker`,
-    container default, or `0`). Both dual-AR flows and the derived census call it."""
+    (contract 2.7.5: required, a literal when the creator varies no speaker - amendment 7, s1-mini `<|speaker:0|>`;
+    a `{voice}` in it takes `--voice`/`--speaker` or the container's voice, refused by name when neither names
+    one). Both dual-AR flows and the derived census call it."""
+    from neurobrix.core.config.container_contract import read_fact
     ids = [int(x) for x in input_ids]
     if bos_id is not None and ids and ids[0] == bos_id:
         ids = ids[1:]
     d = defaults or {}
-    resolved_voice = validate_declared_voice(voice, d, required=False)
-    tag_tpl = str(d.get("speaker_tag_template") or "<|speaker:{voice}|>")
-    tag = tag_tpl.format(voice=resolved_voice if resolved_voice is not None else "0") if "{voice}" in tag_tpl else tag_tpl
+    tag_tpl = read_fact(d, "speaker_tag_template", where="dual_ar runtime/defaults.json", kind=str)
+    if "{voice}" in tag_tpl:
+        resolved_voice = validate_declared_voice(voice, d, required=False)
+        if resolved_voice is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK (red line 23): the speaker tag {tag_tpl!r} names a voice and neither the request "
+                f"nor the container names one; the engine does not choose a speaker.")
+        tag = tag_tpl.replace("{voice}", str(resolved_voice))
+    else:
+        tag = tag_tpl
     speaker = []
     if tokenizer is not None:
         try:
@@ -150,6 +159,70 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, interleave_id, tokenizer, *
             s = tokenizer.encode(tag)
         speaker = [int(x) for x in (s.tolist() if hasattr(s, "tolist") else s)]
     return ([interleave_id] if interleave_id is not None else []) + speaker + ids
+
+
+def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults, where: str = "dual_ar runtime/defaults.json"
+                     ) -> Dict[str, Any]:
+    """What the dual-AR decode samples with, one reader for both branches: `temperature`, `top_p` and
+    `repetition_penalty` the request's (`global.<key>`, a user choice) else the container's (contract 2.7.3); the
+    penalty's `repetition_window`, the semantic `codebook_size` and the `residual_codebook_size` the container's
+    (contract 2.7.5, amendment 7, fish-speech `inference.py:151,197`). Each refused by name when absent."""
+    from neurobrix.core.config.container_contract import read_fact
+    d, req = defaults or {}, resolved or {}
+    out: Dict[str, Any] = {}
+    for key in ("temperature", "top_p", "repetition_penalty"):
+        asked = req.get(f"global.{key}")
+        out[key] = float(asked) if asked is not None else float(read_fact(d, key, where=where, kind=float))
+    for key in ("repetition_window", "codebook_size", "residual_codebook_size"):
+        out[key] = int(read_fact(d, key, where=where, kind=int))
+    return out
+
+
+def creator_penalty_window(history: List[int], window: int) -> List[int]:
+    """The ids one dual-AR repetition penalty sees, as the creator's decode loop builds them (fish-speech
+    `inference.py:194-199`): the last `window` steps of that codebook; before `window` steps the creator reads the
+    first `window` columns of its zero-filled `previous_tokens`, so the id 0 is in the window too."""
+    if len(history) < window:
+        return list(history) + [0]
+    return list(history[-window:])
+
+
+# Contract 2.7.5 (amendment 7): the speech-diffusion LM's control ids, creator facts of the model (VibeVoice
+# `modular_vibevoice_text_tokenizer.py:175-177`), never token names the engine spells.
+SPEECH_DIFFUSION_ID_KEYS = ("speech_start_id", "speech_end_id", "speech_diffusion_id")
+
+
+def speech_diffusion_ids(defaults, where: str) -> Tuple[int, int, int]:
+    """(speech start, speech end, speech diffusion) ids as the container declares them; refused by name when one is
+    not. Both next-token-diffusion flows and the derived census call it."""
+    from neurobrix.core.config.container_contract import read_fact
+    start, end, diffusion = (read_fact(defaults or {}, k, where=where, kind=int) for k in SPEECH_DIFFUSION_ID_KEYS)
+    return start, end, diffusion
+
+
+def speech_diffusion_prompt_ids(encode, defaults, prompt: str, where: str) -> List[int]:
+    """The speech-diffusion LM's prompt for one speaker, as the creator's processor builds it (VibeVoice
+    `vibevoice_processor.py:258,271,275,280,597,611`): the system prompt WITH the tokenizer's special tokens, then
+    the text header, the speaker line (`{speaker}` 0, `{text}` stripped) and the speech header without them, closed
+    by the speech start id. Every text is the container's (contract 2.7.5, amendment 7). `encode(text, add_special)`
+    is the branch's own tokenizer call."""
+    from neurobrix.core.config.container_contract import read_fact
+    d = defaults or {}
+    system, text_header, speaker_line, speech_header = (
+        read_fact(d, k, where=where, kind=str)
+        for k in ("tts_system_prompt", "tts_text_header", "tts_speaker_line", "tts_speech_header"))
+    if "{text}" not in speaker_line:
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): {where} 'tts_speaker_line' = {speaker_line!r} has no "
+                           f"{{text}} place; the prompt text cannot be written into it.")
+    start, _, _ = speech_diffusion_ids(d, where)
+    line = speaker_line.replace("{speaker}", "0").replace("{text}", prompt.strip())
+    ids: List[int] = []
+    ids += [int(x) for x in encode(system, True)]
+    ids += [int(x) for x in encode(text_header, False)]
+    ids += [int(x) for x in encode(line, False)]
+    ids += [int(x) for x in encode(speech_header, False)]
+    ids.append(int(start))
+    return ids
 
 
 _SNAC_CODEBOOK_SIZE = 4096   # each of the SNAC codec's three codebooks (Orpheus' 24 kHz SNAC)

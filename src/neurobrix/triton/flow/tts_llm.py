@@ -184,16 +184,15 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         _ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
         temperature = _ov.get("global.temperature", defaults.get("temperature", 0.8))
-        eos_token_id = defaults.get("eos_token_id")
-        bos_token_id = defaults.get("bos_token_id")
+        # contract 2.7.5 (amendment 4): the T3 speech vocabulary's own start and stop ids, facts of the T3 model and
+        # not of its text tokenizer; each refused by name when absent
+        from neurobrix.core.config.container_contract import read_fact
+        eos_token_id = read_fact(defaults, "speech_stop_token_id", where="tts_llm runtime/defaults.json", kind=int)
+        bos_token_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
         top_p = _ov.get("global.top_p", defaults.get("top_p", 0.95))
         min_p = _ov.get("global.min_p", defaults.get("min_p", 0.05))
         repetition_penalty = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
 
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
-        if bos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: bos_token_id missing from defaults.json.")
 
         _log.debug(f"   [{lm_name}] Loading weights...")
         self._ensure_weights_loaded(lm_name)
@@ -236,9 +235,13 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             guidance_scale = _cfg_engine.guidance_scale
         except KeyError:
             do_cfg = False  # no guidance_scale in cascade -> cond-only
+        guidance_formula = None
         if do_cfg:
             _log.debug(f"   [{lm_name}] CFG enabled via TritonCFGEngine "
                        f"(guidance_scale={guidance_scale}, sequential)")
+            # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            guidance_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
 
         # -- Build conditioning embeddings (DATA-DRIVEN: run the built cond_enc
         #    GRAPH, NOT a hand-rolled perceiver). R30 mirror of core
@@ -358,9 +361,9 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 uncond_logits_np = _t3_logits(last_embed_np if _uncond_steps.one_token else uncond_context_np, seq_len, _uncond_steps)
                 if uncond_logits_np is None:
                     break
-                # Pure CFG formula (cond=context, uncond=text-zeroed context).
-                logits_np = uncond_logits_np + guidance_scale * (
-                    cond_logits_np - uncond_logits_np)
+                # The declared CFG formula (cond=context, uncond=text-zeroed context).
+                logits_np = TritonCFGEngine.apply_guidance(cond_logits_np, uncond_logits_np, guidance_scale,
+                                                           guidance_formula)
 
             if _teacher:
                 # Teacher-forcing: dump logits, advance along the forced token path

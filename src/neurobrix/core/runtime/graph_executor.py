@@ -11,7 +11,6 @@ Architecture (decomposed):
   door with the executor's mode (`_torch_side`), its TensorResolver included
 - Op dispatch delegated to kernels/ infrastructure:
   - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
-  - kernels/metadata_ops.py: execute_metadata_op() for PyTorch native
   - pytorch/core/runtime/graph/sequential_dispatcher.py: NativeATenDispatcher for ATen ops
 
 Execution Modes:
@@ -1564,17 +1563,15 @@ class GraphExecutor:
 
     @staticmethod
     def consumed_in_loader_space(consumed, index_keys, graph_params, encodes=None,
-                                 flow_reads=True):
+                                 flow_reads=True, ties=None):
         """The loader keys to load for a graph that consumes `consumed`.
 
         Three readers of the weight dict, three rules, all in the LOADER's
         key space (the index's names, not the graph's):
 
-        * the graph - a loader key is wanted when the reconciliation the
-          executor runs after loading (`bind_weight_keys`, the same
-          function) binds it to a consumed name. `graph_params` is every
-          parameter the graph names, consumed or not, because the
-          reconcile's unique-suffix index is built over all of them;
+        * the graph - a loader key is wanted when it IS a consumed name (the
+          container names its weights as its graph does). `graph_params` is
+          kept in the signature the callers share;
         * the flow handler - it reads by name what the graph never
           consumes: the token embedding of a language model whose graph
           takes `inputs_embeds`, the head it projects logits with, a norm,
@@ -1593,35 +1590,18 @@ class GraphExecutor:
           to that name and the triplet is wanted through it (same day,
           `aten.mm::0` met None on the int4 builds).
 
-        The reconcile after the load runs the same function over the
-        loaded subset, in loader order. The property the tests pin is that
-        every consumed name binds after the filtered load on the fixtures
-        they carry; it is not proven for every index shape. Where the
-        binding is ambiguous the safe direction is to load."""
+        A consumed name the index does not hold is loaded by nobody and
+        refused by name at the bind (`refuse_unbound_weights`)."""
         if consumed is None:
             return None
         from neurobrix.nbx.weight_presence import is_block_key   # torch-free
         encodes = encodes or {}
         probe = {wk: encodes.get(wk, wk) for wk in index_keys}
-        probed = list(dict.fromkeys(probe.values()))          # index order, once
-        binding = GraphExecutor.bind_weight_keys(set(graph_params), probed)
-        if binding is None:
-            # Every probed key is already a graph name, or no pass bound
-            # anything: the reconcile leaves the dict alone, the binding is
-            # the identity.
-            binding = {k: k for k in probed}
-        consumed_keys = {wk for name, wk in binding.items() if name in consumed}
-        # A consumed name no pass binds is found at bind time by its longest
-        # trailing suffix among the loaded keys (`_execute_compiled_graph`);
-        # load that key. Wan2.1's text encoder names `encoder.token_embed.weight`
-        # beside `token_embed.weight`, the only key: the reconcile is the
-        # identity and a segment without flow reads loaded nothing for it.
-        probed_set = set(probed)
-        for name in consumed:
-            if name not in binding and name not in probed_set:
-                key = GraphExecutor.resolve_by_trailing_suffix(name, probed_set)
-                if key is not None:
-                    consumed_keys.add(key)
+        # A graph name binds the loader key of the same name, and only it (red line 23: the container names its
+        # weights as its graph does; a name the index lacks is refused at the bind, never looked up by a suffix).
+        ties = ties or {}
+        wanted_names = set(consumed) | {ties[name] for name in consumed if name in ties}
+        consumed_keys = {name for name in probe.values() if name in wanted_names}
         wanted = set()
         for wk in index_keys:
             if probe[wk] in consumed_keys:
@@ -1631,41 +1611,18 @@ class GraphExecutor:
         return wanted
 
     @staticmethod
-    def resolve_by_trailing_suffix(name, keys):
-        """The key the executor binds graph name `name` to at bind time:
-        `name` itself, else its longest proper trailing dotted suffix in
-        `keys`; None when neither is there. One rule for the executor and
-        for the loader filter that must load what it will look up."""
-        if name in keys:
-            return name
-        parts = name.split('.')
-        for i in range(1, len(parts)):
-            cand = '.'.join(parts[i:])
-            if cand in keys:
-                return cand
-        return None
-
-    @staticmethod
     def binding_of_the_loaded(consumed, index_keys, graph_params, encodes=None,
-                              flow_reads=True):
-        """The binding the post-load reconcile must apply: name → loaded key,
-        computed over the WHOLE index before the load. Recomputed over the
-        filtered dict it would fail pass 0's coverage test (the unconsumed
-        block params are gone on purpose) and fall to the suffix heuristics
-        that mis-bind repeated layers - review of 2026-09-13. Keys the filter
-        keeps but no pass binds stay under their own name."""
+                              flow_reads=True, ties=None):
+        """The names the load will hold -> the loader key that fills each, computed over the WHOLE index before the
+        load: every loaded key under its own name (the container names its weights as its graph does; an encoded
+        triplet under the dense name it encodes), and each declared tie's param under its stored weight."""
         encodes = encodes or {}
-        probe = {wk: encodes.get(wk, wk) for wk in index_keys}
-        probed = list(dict.fromkeys(probe.values()))
-        binding = GraphExecutor.bind_weight_keys(set(graph_params), probed) \
-            or {k: k for k in probed}
         wanted = GraphExecutor.consumed_in_loader_space(consumed, index_keys, graph_params, encodes,
-                                                        flow_reads)
-        loaded = {probe[wk] for wk in wanted}
-        out = {name: wk for name, wk in binding.items() if wk in loaded}
-        for wk in loaded:
-            if wk not in out.values():
-                out[wk] = wk
+                                                        flow_reads, ties)
+        out = {encodes.get(wk, wk): encodes.get(wk, wk) for wk in wanted}
+        for param, source in (ties or {}).items():
+            if source in out:
+                out[param] = source
         return out
 
     def _consumed_in_loader_space(self, consumed, nbx_path, component):
@@ -1692,10 +1649,11 @@ class GraphExecutor:
         # bound to the last key walked: canary-qwen streamed, a value projection as its head.
         src = self._component_from if self._component_from is not None else self
         params = src._graph_param_names()
+        ties = self._tied_weights()
         self._pending_weight_binding = self.binding_of_the_loaded(
-            consumed, keys, params, encodes, self._flow_reads_weights)
+            consumed, keys, params, encodes, self._flow_reads_weights, ties)
         return self.consumed_in_loader_space(consumed, keys, params, encodes,
-                                             self._flow_reads_weights)
+                                             self._flow_reads_weights, ties)
 
     def load_flow_read_weights(self, nbx_path, component, keys=None) -> int:
         """Load the component's NON-BLOCK weights onto this executor, and nothing else.
@@ -1973,208 +1931,28 @@ class GraphExecutor:
             return
         return self._triton_side().bind_fp32_constants(self, narrow=narrow, islands=islands, names=names)
 
-    def _reconcile_weight_keys(self) -> None:
-        """Reconcile weight dict keys with graph param names.
+    def _tied_weights(self) -> dict:
+        """{graph param: stored weight} for the ties this component declares within itself (`core/runtime/
+        tied_weights.py`), read once per executor."""
+        if getattr(self, "_tied_weights_memo", None) is None:
+            from neurobrix.core.runtime.tied_weights import ties_of
+            src = self._component_from if getattr(self, "_component_from", None) is not None else self
+            self._tied_weights_memo = ties_of(getattr(src, "_cache_path", None),
+                                              (getattr(src, "_dag", None) or {}).get("component_name")
+                                              or getattr(src, "_component_name", None))
+        return self._tied_weights_memo
 
-        Handles prefix hierarchy mismatches between built model structure
-        and HF safetensors structure. For example:
-          Build:  model.language_model.block.0.attn.key.weight
-          Import: language_model.model.block.0.attn.key.weight
-
-        Both are neurotaxed but the model wrapper hierarchy differs.
-        This method remaps self._weights keys to match graph param:: IDs.
-        Called once per component load - zero overhead during execution.
-
-        The binding itself is `bind_weight_keys`, a pure function of the two
-        key sets, so the consumed-weight filter can apply the SAME rule
-        before the load (register entries 48 and 50: a filter that joined
-        the two key spaces by a rule of its own dropped what the reconcile
-        would have bound).
-        """
-        if not self._dag or not self._weights:
+    def _bind_tied_weights(self) -> None:
+        """Every weight is held under its graph name, the container's own (red line 23: no name is reconciled by
+        a suffix or a prefix). A tied parameter is held, by reference, under its graph name beside the stored
+        weight it reads (`_tied_weights`), in the same dict (the Triton `_arenas` it holds stay alive) and again at
+        every run, so a stored weight replaced in place is followed; the load's binding is spent."""
+        self._pending_weight_binding = None
+        if not getattr(self, "_dag", None) or not getattr(self, "_weights", None):
             return
-        pending = getattr(self, "_pending_weight_binding", None)
-        # Every run asks; the answer changes only with the weight dict's keys or the graph's tensors. A run whose
-        # dict and graph are the ones a previous call left bound returns here (its walk was ~0.7 ms per decode token).
-        tensors = self._dag.get("tensors", {})
-        settled = (id(self._weights), tuple(self._weights), id(tensors), len(tensors))
-        if not pending and settled == getattr(self, "_weights_settled", None):
-            return
-        if pending:
-            # The load was filtered: apply the binding computed over the whole
-            # index before it (see binding_of_the_loaded). A key the binding
-            # does not name (a constant bound from the graph, a computed
-            # buffer) keeps its own name.
-            self._pending_weight_binding = None
-            new = {name: self._weights[wk] for name, wk in pending.items()
-                   if wk in self._weights}
-            for wk, t in self._weights.items():
-                if wk not in pending.values() and wk not in new:
-                    new[wk] = t
-            self._weights = new
-            return
-        graph_params = self._graph_param_names()
-        weight_keys = list(self._weights.keys())
-        binding = self.bind_weight_keys(graph_params, weight_keys)
-        if binding is None:
-            self._weights_settled = settled
-            return
-        new = {name: self._weights[wk] for name, wk in binding.items()}
-        # A key the binding does not name keeps its own name - the same rule
-        # as the filtered branch above. The bookkeeping entry `_arenas`
-        # (the Triton loader's device blocks, which every weight tensor of
-        # the component points INTO) was dropped here: the rebuilt dict was
-        # the arenas' last reference, the blocks were freed, and the first
-        # kernel to read a weight met a freed address - refused by the
-        # launcher's ownership door (Ming-Lite-Omni triton, 2026-09-16,
-        # `embedding_kernel` weight_ptr inside a 14 GB block freed at malloc
-        # event 295 of 426; D-MING-UNTRACKED-ADDRESS-AT-EMBEDDING).
-        for wk, t in self._weights.items():
-            if wk not in binding.values() and wk not in new:
-                new[wk] = t
-        self._weights = new
-
-    @staticmethod
-    def bind_weight_keys(graph_params, weight_keys):
-        """Map every name the weight dict will hold to the loader key that
-        fills it, by the reconciliation's three passes. One loader key may
-        fill several names (pass 0: the exact match of one graph name and
-        the prefix-strip match of another). None means the dict is left as
-        it is: every key is already a graph name, or no pass bound anything.
-
-        Pass 0: exact match, else the unique loader key whose trailing dotted
-        suffix equals the graph name (prefix strip) - accepted only when it
-        covers EVERY graph param, and then loader keys bound to no graph
-        name are DROPPED. Otherwise pass 1: a loader key one of whose
-        suffixes is a suffix unique among the graph params; pass 2: prefix
-        transformations for the ambiguous rest (A.B.rest → B.A.rest,
-        model.A.rest, model.wk, strip A); a key neither pass binds keeps its
-        own name. Keys are walked in the order given (the loader's), and a
-        later key bound to the same name wins - the old body walked a set,
-        so the winner of such a collision is now stable, and may differ
-        from what a given old run picked."""
-        graph_params = set(graph_params)
-        weight_keys = list(weight_keys)
-        key_set = set(weight_keys)
-        if key_set <= graph_params:
-            return None
-
-        # Pass 0: EXACT direct + prefix-strip binding. Exact match cannot
-        # mis-assign the way the ambiguous-suffix index below can: for a
-        # component with many structurally-repeated layers (VibeVoice
-        # acoustic/semantic tokenizers - upsample_layers.{i}.0.conv.conv.weight
-        # collide on the trailing suffix), the legacy suffix index drops them as
-        # ambiguous and the Pass-2 prefix heuristic mis-binds conv::0 to a convtr
-        # weight. Extra weight keys are tolerated (the acoustic tokenizer ships
-        # encoder weights unused by the decode-only graph) - they are simply not
-        # bound. Accepted only when it covers EVERY graph param; otherwise fall
-        # through to the legacy suffix passes.
-        gp_to_wk: dict = {}
-        for gp in graph_params:
-            if gp in key_set:
-                gp_to_wk[gp] = gp
-        if set(gp_to_wk.keys()) < graph_params:
-            suffix_index: dict = {}
-            suffix_dupe: set = set()
-            for wk in weight_keys:
-                parts = wk.split('.')
-                for i in range(1, len(parts)):
-                    cand = '.'.join(parts[i:])
-                    if cand in suffix_dupe:
-                        continue
-                    if cand in suffix_index:
-                        del suffix_index[cand]
-                        suffix_dupe.add(cand)
-                    else:
-                        suffix_index[cand] = wk
-            for gp in graph_params:
-                if gp in gp_to_wk:
-                    continue
-                if gp in suffix_index:
-                    gp_to_wk[gp] = suffix_index[gp]
-        if set(gp_to_wk.keys()) >= graph_params:
-            return dict(gp_to_wk)
-
-        # Build suffix index from graph params (unique suffixes only)
-        suffix_to_param: dict = {}
-        suffix_ambiguous: set = set()
-        for param in graph_params:
-            parts = param.split('.')
-            for i in range(len(parts)):
-                suffix = '.'.join(parts[i:])
-                if suffix in suffix_ambiguous:
-                    continue
-                if suffix in suffix_to_param:
-                    del suffix_to_param[suffix]
-                    suffix_ambiguous.add(suffix)
-                else:
-                    suffix_to_param[suffix] = param
-
-        # Pass 1: Match by unique suffix - `binding` is name → loader key
-        binding: dict = {}
-        unmatched_keys: list = []
-        reconciled = 0
-        for wk in weight_keys:
-            if wk in graph_params:
-                binding[wk] = wk
-                continue
-            parts = wk.split('.')
-            matched_param = None
-            for i in range(len(parts)):
-                suffix = '.'.join(parts[i:])
-                if suffix in suffix_to_param:
-                    matched_param = suffix_to_param[suffix]
-                    break
-            if matched_param:
-                binding[matched_param] = wk
-                reconciled += 1
-            else:
-                unmatched_keys.append(wk)
-
-        # Pass 2: Prefix transformations for ambiguous suffixes
-        # Handles multimodal models where sub-models share block structure
-        if unmatched_keys:
-            remaining_params = graph_params - set(binding.keys())
-            for wk in unmatched_keys:
-                parts = wk.split('.')
-                candidates = []
-                if len(parts) >= 2:
-                    # Try A.B.rest → B.A.rest (prefix swap)
-                    swapped = f"{parts[1]}.{parts[0]}.{'.'.join(parts[2:])}"
-                    if swapped in remaining_params:
-                        candidates.append(swapped)
-                    # Try A.B.rest → model.A.rest (prepend model, skip B)
-                    prepended = f"model.{parts[0]}.{'.'.join(parts[2:])}"
-                    if prepended in remaining_params:
-                        candidates.append(prepended)
-                if len(parts) >= 1:
-                    # Try A.rest → model.A.rest (prepend model)
-                    prepended_simple = f"model.{wk}"
-                    if prepended_simple in remaining_params:
-                        candidates.append(prepended_simple)
-                    # Try A.rest → rest (strip first segment)
-                    stripped = '.'.join(parts[1:])
-                    if stripped in remaining_params:
-                        candidates.append(stripped)
-
-                if len(candidates) == 1:
-                    binding[candidates[0]] = wk
-                    remaining_params.discard(candidates[0])
-                    reconciled += 1
-                elif len(candidates) > 1:
-                    # Multiple candidates - use the one with most segment overlap
-                    best = max(candidates, key=lambda c: sum(
-                        1 for s in c.split('.') if s in parts
-                    ))
-                    binding[best] = wk
-                    remaining_params.discard(best)
-                    reconciled += 1
-                else:
-                    binding[wk] = wk
-
-        if reconciled == 0:
-            return None
-        return binding
+        for param, source in self._tied_weights().items():
+            if source in self._weights:
+                self._weights[param] = self._weights[source]
 
     def _load_constants_from_graph(self) -> None:
         """
@@ -2265,6 +2043,7 @@ class GraphExecutor:
         _save_inputs_if_asked(getattr(self, "_component_name", None) or "?", inputs, getattr(self, "mode", "?"))
         inputs = self._take_handed_inputs(inputs)
         self._take_the_component_moe_declaration()
+        self._bind_tied_weights()          # every weight under its graph name, a declared tie beside its source
         # Explicit per-call callback wins over the persistent one
         # (installed by zero3). _execute_compiled_graph consumes via
         # self._pre_op_callback - reset in finally so the instance
@@ -2710,27 +2489,12 @@ class GraphExecutor:
         assert self._dag is not None
         tensors = self._dag.get("tensors", {})
 
-        # Reconcile weight key names with graph param names.
-        self._reconcile_weight_keys()
-        # The reconciliation REBINDS `self._weights` to a new dict; the run context was built
-        # on the one before it (`_prepare_execution`). One dict, or `unload_weights` clears the
-        # new one and the context keeps every weight of the load alive (see unload_weights).
-        if self._ctx is not None:
-            self._ctx.weights = self._weights
         self._bind_fp32_constants()
 
-        # Bind weights to arena slots (uses tensor IDs from DAG).
-        # _reconcile_weight_keys remapped most names; a robust trailing-suffix
-        # fallback covers any residual prefix mismatch it missed (e.g. a build
-        # that stored `token_embed.weight` while the rest of the component carries
-        # the `encoder.` prefix and the graph param is `encoder.token_embed.weight`
-        # - surfaced by the Wan UMT5 text_encoder, whose embed left unbound
-        # cascaded the whole encoder to None via NOP propagation). Match the graph
-        # param by stripping its leading prefix segments, longest-suffix first; the
-        # trailing suffix is unique per tensor so this cannot mis-bind.
+        # Bind weights to arena slots (uses tensor IDs from DAG), each by its graph name.
         assert self._compiled_seq is not None
         weight_map, self._weight_map_held = graph_weight_map(
-            self._weights, tensors, getattr(self, "_weight_map_held", None), GraphExecutor.resolve_by_trailing_suffix)
+            self._weights, tensors, getattr(self, "_weight_map_held", None))
         self._compiled_seq.bind_weights(weight_map)
 
         # FGP: Derive per-op device from weight tensor placement
@@ -3439,7 +3203,7 @@ class GraphExecutor:
                        f"{_cuda_peak_since_load(getattr(self, 'device', ''), self.mode, self.__dict__.pop('_held_window', None))}"
                        f"{_left_after_release(getattr(self, 'device', ''), self.mode)}")
         # Step 3: the last run's context goes with them. It holds the weight dict the run was
-        # built on (`ExecutionContext.weights`), which `_reconcile_weight_keys` had replaced on
+        # built on (`ExecutionContext.weights`), which a weight-name reconcile (removed since) had replaced on
         # the executor by the time the step above cleared it - so every weight of the load
         # outlived the unload through `self._ctx` until the executor's NEXT run. Measured on
         # SANA-Video (CPU, 2026-10-05): at post_loop the transformer's `_weights` held 0 tensors

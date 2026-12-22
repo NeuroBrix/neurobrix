@@ -89,8 +89,7 @@ class AutoregressiveGenerator:
     temperature: float
     top_p: float
     top_k: int
-    eos_token_id: "Union[int, List[int], None]"  # vendor-faithful: id or list of ids
-    pad_token_id: Optional[int]
+    eos_token_id: "Union[int, List[int], None]"  # the tokenizer's EOS fact: id or list of ids
 
     # State
     _state: GenerationState
@@ -106,8 +105,7 @@ class AutoregressiveGenerator:
                 - temperature: Sampling temperature
                 - top_p: Nucleus sampling threshold
                 - top_k: Top-K sampling size (0 = disabled)
-                - eos_token_id: End of sequence token (optional)
-                - pad_token_id: Padding token (optional)
+                - eos_token_id: the tokenizer's EOS fact (contract 2.3; None: no stop id)
         """
         self.config = config
         self._class_name = config.get("_class_name", "AutoregressiveGenerator")
@@ -119,9 +117,8 @@ class AutoregressiveGenerator:
         self.top_p = config["top_p"]
         self.top_k = config["top_k"]
         self.repetition_penalty = config["repetition_penalty"]
-        self.eos_token_id = config.get("eos_token_id")
-        self.pad_token_id = config.get("pad_token_id")
-        # defaults.json is vendor-faithful: eos_token_id may be a single id
+        self.eos_token_id = config["eos_token_id"]      # the tokenizer's EOS fact the flow put in (None: no stop id)
+        # the contract types it int | list[int] | null: eos_token_id may be a single id
         # or a list of ids (e.g. <|im_end|> + <|endoftext|>). Normalize once;
         # the stop check is a membership test.
         _eos = self.eos_token_id

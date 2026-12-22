@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from tests.unit.tokenizer_facts import runner
 
 
 class T:
@@ -56,7 +57,7 @@ def _ctx(stages, defaults):
     """A flow ctx with the stages and defaults given, persistent so the flow keeps its components."""
     return SimpleNamespace(
         pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": stages}}}, defaults=defaults),
-        plan=SimpleNamespace(strategy="first"), executors={}, modules={}, persistent_mode=True,
+        plan=SimpleNamespace(strategy="first"), executors={}, modules={"tokenizer": runner(eos_token_id=0)}, persistent_mode=True,
         primary_device="cpu", variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}))
 
 
@@ -71,7 +72,7 @@ def _sampling(monkeypatch, samplers, tokens):
 
 AUDIO_STAGES = [{"component": "proj", "execution": "forward"},
                 {"component": "lm", "execution": "autoregressive", "logits_source": "embed_weight_tied"}]
-AUDIO_DEFAULTS = {"max_tokens": 4, "eos_token_id": 0, "stt_prefix_ids": [], "stt_suffix_ids": []}
+AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [], "stt_suffix_ids": []}
 
 
 def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
@@ -138,7 +139,7 @@ def test_the_encoder_decoder_decoder_reads_the_reloaded_embedding(branch, monkey
     monkeypatch.setattr(longform, "whisper_forced_map", lambda *a, **k: {})
     monkeypatch.setattr(longform, "whisper_begin_index", lambda m: 1)
     tokens = [None, 1, 0]                 # after the start token: one token, then the end
-    defaults = {"max_tokens": 4, "temperature": 0.0, "eos_token_id": 0, "decoder_start_token_id": 5}
+    defaults = {"max_tokens": 4, "temperature": 0.0, "decoder_start_token_id": 5}
     stage = {"component": "dec", "execution": "autoregressive", "logits_source": "embed_weight_tied"}
     ctx = _ctx([stage], defaults)
     old, new = SimpleNamespace(name="old", shape=(8, 4)), SimpleNamespace(name="new", shape=(8, 4))

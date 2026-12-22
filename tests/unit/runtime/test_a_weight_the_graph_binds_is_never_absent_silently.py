@@ -357,9 +357,11 @@ def test_triton_bind_refuses_a_weight_the_graph_binds_and_nothing_fills(monkeypa
         seq.bind_weights({"post_quant_conv.weight": full["post_quant_conv.weight"]})
     for n in (f"component '{COMP}'", "param::post_quant_conv.bias", "aten.convolution::0"):
         assert n in str(e.value), str(e.value)
-    # A weight stored under a shorter name (Wan's text encoder) is resolved by the bind's
-    # trailing-suffix rule before the door: not refused.
-    seq.bind_weights({"post_quant_conv.weight": full["post_quant_conv.weight"], "bias": _W()})
+    # A weight stored under a shorter name binds by no suffix: the name is exact, or the
+    # container declares the tie (topology.json tied_weights). Refused, named.
+    with pytest.raises(P.AbsentWeightError) as e:
+        seq.bind_weights({"post_quant_conv.weight": full["post_quant_conv.weight"], "bias": _W()})
+    assert "param::post_quant_conv.bias" in str(e.value), str(e.value)
     seq.bind_weights(full)                                                          # restored
     assert seq._arena[seq._tid_to_slot["param::post_quant_conv.bias"]] is full["post_quant_conv.bias"]
 

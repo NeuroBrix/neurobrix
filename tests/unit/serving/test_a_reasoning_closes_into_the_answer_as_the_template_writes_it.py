@@ -21,6 +21,7 @@ from tests.unit.grammar_engine import load  # noqa: E402
 nbxgrammar = load()
 from neurobrix.serving.tool_calls.parsers import GlmToolCallParser, JsonToolCallParser  # noqa: E402
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer  # noqa: E402
+from tests.unit.tokenizer_facts import facts  # noqa: E402
 from neurobrix.serving.openai_api.constraint_policy import Constrain, ForcedCall, compile_constraint  # noqa: E402
 from neurobrix.serving.openai_api.turn import reasoning_gap  # noqa: E402
 
@@ -41,7 +42,7 @@ TOOLS = [{"type": "function", "function": {"name": "get_time", "parameters": {
 
 def _renderer(template):
     t = HFTokenizer.__new__(HFTokenizer)
-    t._chat_template, t._bos_token, t._eos_token = template, "", ""
+    t._chat_template, t._facts = template, facts(chat_template=template, bos_token="", eos_token="")
     return t
 
 

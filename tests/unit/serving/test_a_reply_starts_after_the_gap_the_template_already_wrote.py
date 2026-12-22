@@ -23,6 +23,7 @@ pytest.importorskip("jinja2")
 from types import SimpleNamespace as NS  # noqa: E402
 
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer  # noqa: E402
+from tests.unit.tokenizer_facts import facts  # noqa: E402
 from neurobrix.core.runtime.reply_boundary import reply_gap, without_reply_gap  # noqa: E402
 from neurobrix.serving.text_stream import TextDeltaDecoder  # noqa: E402
 
@@ -49,7 +50,8 @@ class _Tok(HFTokenizer):
     """The engine's renderer over a template, and a decode that reads pieces from a table."""
 
     def __init__(self, template, bos="", eos=""):
-        self._chat_template, self._bos_token, self._eos_token = template, bos, eos
+        self._chat_template = template
+        self._facts = facts(chat_template=template, bos_token=bos, eos_token=eos)
 
     def decode(self, ids, skip_special_tokens=False):
         return "".join(PIECES[i] for i in ids if not (skip_special_tokens and i in SPECIAL))

@@ -23,7 +23,8 @@ from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component
 from neurobrix.core.guidance_cascade import guidance_cascade   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
-from neurobrix.core.runtime.resolution.negative_text_mask import negative_mask_for as _negative_mask_for
+from neurobrix.core.runtime.resolution.negative_text_mask import (
+    guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.triton import i2v_conditioning as _i2v
 from neurobrix.triton import vace_control_conditioning as _vace
@@ -62,7 +63,7 @@ class TritonCFGEngine(CFGSteps):
     - Detection: guidance_scale vs threshold from config cascade
     - Batching: [uncond, cond] concatenation for batch=2 execution
     - Sequential: 2x batch=1 for TP strategies
-    - Application: uncond + scale * (cond - uncond)
+    - Application: the denoiser's declared cfg_formula (contract 2.2, `CFGSteps.apply_guidance`)
     - Variable management: save/restore encoder states
 
     ZERO TORCH: All tensor ops via NBXTensor.
@@ -224,9 +225,6 @@ class TritonCFGEngine(CFGSteps):
         if encoder_comp != "text_encoder" and encoder_comp.startswith("text_encoder_"):
             suffix = "_" + encoder_comp.split("text_encoder_")[1]
         mask_var = f"global.attention_mask{suffix}"
-        pos_mask = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(mask_var))
-        if pos_mask is None:
-            pos_mask = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get("global.attention_mask"))
 
         if pos_hidden.shape[1] != neg_hidden.shape[1]:
             raise RuntimeError(
@@ -247,17 +245,15 @@ class TritonCFGEngine(CFGSteps):
         else:
             batched_state = current_state  # scalar fallback
 
-        # Batch mask
-        batched_mask = None
-        if pos_mask is not None and pos_mask.shape[-1] == pos_hidden.shape[1]:
-            neg_mask = _negative_mask_for(
+        # Batch mask: [uncond, cond], each row its own embedding's, where the denoiser reads one (refused by name
+        # otherwise; `negative_text_mask.guidance_masks`). R30 mirror of pytorch/core/cfg/engine.py.
+        batched_mask, pos_mask = None, None
+        if _takes_encoder_mask(self._ctx.pkg.topology, comp_name):
+            neg_mask, pos_mask = _guidance_masks(
+                _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(mask_var)), pos_hidden,
                 _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(f"{encoder_comp}.negative_attention_mask", None)),
-                neg_hidden, encoder_comp)
-            if neg_mask is None:
-                # Create ones tensor via nbxtensor
-                ones_shape = (neg_hidden.shape[0], neg_hidden.shape[1])
-                neg_mask = nt.ones(ones_shape, dtype=pos_mask.dtype, device=pos_mask.device)
-            elif neg_mask.dtype != pos_mask.dtype:
+                neg_hidden, encoder_comp, mask_var)
+            if neg_mask.dtype != pos_mask.dtype:
                 neg_mask = neg_mask.to(pos_mask.dtype)
             batched_mask = nt.cat([neg_mask, pos_mask], dim=0)
 
@@ -370,8 +366,9 @@ class TritonCFGEngine(CFGSteps):
         noise_pred_uncond = noise_pred_batched.narrow(0, 0, half)
         noise_pred_cond = noise_pred_batched.narrow(0, half, half)
 
-        # CFG formula: uncond + scale * (cond - uncond)
-        noise_pred = noise_pred_uncond + guidance_scale * (noise_pred_cond - noise_pred_uncond)
+        # the denoiser's declared CFG formula (contract 2.2)
+        noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
+                                         self._cfg_formula(comp_name))
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond mean (triton), "

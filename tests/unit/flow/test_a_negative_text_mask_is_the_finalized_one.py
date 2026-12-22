@@ -169,7 +169,7 @@ def _negative_mask_reads(tree):
         guarded, cur = False, node
         while cur in parents:
             cur = parents[cur]
-            if isinstance(cur, ast.Call) and getattr(cur.func, "id", None) == "_negative_mask_for":
+            if isinstance(cur, ast.Call) and getattr(cur.func, "id", None) in ("_negative_mask_for", "_guidance_masks"):
                 guarded = True
                 break
             if isinstance(cur, ast.stmt):
@@ -185,7 +185,8 @@ def test_every_cfg_site_reads_the_negative_mask_through_the_rule(rel):
     # batched inputs into halves, and each half is fed through this same read.
     assert len(reads) == 1, f"{rel}: expected the batched site only, found {len(reads)}"
     unguarded = [node.lineno for node, guarded in reads if not guarded]
-    assert not unguarded, f"{rel}: the negative mask is read outside negative_mask_for at line(s) {unguarded}"
+    assert not unguarded, (f"{rel}: the negative mask is read outside negative_mask_for / guidance_masks at "
+                           f"line(s) {unguarded}")
 
 
 def test_the_site_walk_is_seen_failing_on_a_bare_read():

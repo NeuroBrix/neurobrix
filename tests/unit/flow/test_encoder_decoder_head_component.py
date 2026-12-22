@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.tokenizer_facts import runner
+
 
 class _HostNBXTensor:
     """Host stand-in for Tensor supporting select, unsqueeze, contiguous, to, and numpy."""
@@ -56,7 +58,6 @@ def _make_ctx(stage, extra_flow=None, persistent=True):
     defaults = {
         "max_tokens": 3,
         "temperature": 0.0,
-        "eos_token_id": 50257,
         "decoder_start_token_id": 50258,
         "suppress_tokens": [1350],
         "begin_suppress_tokens": [],
@@ -65,7 +66,7 @@ def _make_ctx(stage, extra_flow=None, persistent=True):
         pkg=SimpleNamespace(topology={"flow": flow_cfg}, defaults=defaults),
         plan=SimpleNamespace(strategy="first"),
         executors={},
-        modules={},
+        modules={"tokenizer": runner(eos_token_id=50257)},
         persistent_mode=persistent,
         primary_device="cpu",
         variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),

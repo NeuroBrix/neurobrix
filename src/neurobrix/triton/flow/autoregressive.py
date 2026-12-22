@@ -23,6 +23,7 @@ from neurobrix.core.state.kv_session import session_turn_steps   # a serving ses
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 # the LM facts, the session's LM and the image-AR guidance weight: one reader for the plan and
 # both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
@@ -30,7 +31,9 @@ from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for th
 from neurobrix.core.flow.autoregressive import claim_the_executor
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
-from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids
+from neurobrix.core.runtime.prompt_length import (
+    _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids, sft_generation_ids,
+)
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
 from neurobrix.triton.flow import ngram_speculative as _ngram   # `--speculative ngram`: the verify loop
@@ -39,13 +42,12 @@ from neurobrix.triton import census as _triton_census   # the shadow's pace and 
 _log = logging.getLogger(__name__)
 
 
-def _build_generator_config(defaults: Dict, resolver: Any) -> Dict[str, Any]:
-    """Build generator config from defaults.json - pure Python."""
+def _build_generator_config(defaults: Dict, resolver: Any, eos_token_id: Any) -> Dict[str, Any]:
+    """Build generator config from defaults.json - pure Python. `eos_token_id`: the tokenizer's contract fact (2.3)."""
     # The request's token budget first, the container's only when the request carries none (core.runtime_values).
     config = {
         "max_tokens": max_tokens_of(getattr(resolver, 'resolved', {}), defaults),
-        "eos_token_id": defaults.get("eos_token_id"),
-        "pad_token_id": defaults.get("pad_token_id"),
+        "eos_token_id": eos_token_id,
         "_class_name": "TritonGenerator",
     }
     # The sampling, resolved the one way every decode of both branches resolves it (request > container > family) -
@@ -287,7 +289,7 @@ class TritonAutoregressiveHandler:
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
         strategy = self._create_strategy(gen_info, session)
         generator = strategy.create_generator(
-            self.ctx.pkg.defaults, self.ctx.variable_resolver)
+            self.ctx.pkg.defaults, self.ctx.variable_resolver, self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
 
@@ -530,9 +532,6 @@ class TritonAutoregressiveHandler:
         gen_type = gen_info.get("type")
         is_image_ar = (gen_type == "autoregressive_image")
 
-        sft_format = defaults.get("sft_format")
-        special_token_ids = defaults.get("special_token_ids")
-
         # Resolve chat_mode (CLI override > defaults > False) - mirrors the
         # compiled TextProcessor.tokenize. Models with chat_mode=False (e.g. the
         # orpheus / openaudio TTS LMs, whose prompt is the bare templated text)
@@ -566,12 +565,7 @@ class TritonAutoregressiveHandler:
             use_cfg = image_cfg_weight(self.ctx.variable_resolver.resolved, defaults) > 1.0
 
         if use_cfg:
-            token_ids_un = tokenizer.format_generation_prompt(
-                prompt=prompt,
-                sft_format=sft_format,
-                special_token_ids=special_token_ids,
-                is_unconditional=True,
-            )
+            token_ids_un = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=True)
             token_ids_un = _flatten_tokenizer_output(token_ids_un)
             ids_np_uncond = np.array([token_ids_un], dtype=np.int64)
             if ids_np_uncond.shape[1] != ids_np_cond.shape[1]:
@@ -1053,6 +1047,7 @@ class TritonAutoregressiveHandler:
                 ctx=self.ctx,
                 ensure_weights_fn=self._ensure_weights_loaded,
                 cfg_weight=cfg_weight,
+                cfg_formula=cfg_formula_of(self.ctx.pkg.cache_path, head_name),   # contract 2.2, the head's own
                 vq_token_offset=vq_token_offset,
                 defaults=defaults,
                 device_idx=parse_device_idx(self.ctx.primary_device),
@@ -1092,8 +1087,11 @@ class TritonTextStrategy:
         dev_str = getattr(lm_head_executor, 'device', 'cuda:0')
         self._head_device_idx = parse_device_idx(dev_str)
 
-    def create_generator(self, defaults: Dict, resolver) -> TritonGenerator:
-        config = _build_generator_config(defaults, resolver)
+    def create_generator(self, defaults: Dict, resolver, tokenizer) -> TritonGenerator:
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        # the stop: the tokenizer's EOS fact (contract 2.3); null at the creator ends on the length bound alone
+        eos = facts_of(tokenizer, "autoregressive_text (triton)").eos_token_id
+        config = _build_generator_config(defaults, resolver, eos)
         return TritonGenerator(config)
 
     def get_logits_all(self, hidden: Tensor) -> Tensor:
@@ -1180,9 +1178,10 @@ class TritonImageStrategy:
 
     def __init__(self, head_executor, embed_executor, aligner_executor,
                  decoder_name: str, ctx, ensure_weights_fn: Callable,
-                 cfg_weight: float, vq_token_offset: int,
+                 cfg_weight: float, cfg_formula: str, vq_token_offset: int,
                  defaults: Dict, device_idx: int):
         self._head = head_executor
+        self._cfg_formula = cfg_formula
         self._embed = embed_executor
         self._aligner = aligner_executor
         self._decoder_name = decoder_name
@@ -1197,13 +1196,12 @@ class TritonImageStrategy:
         self._embed_in = _graph_input_name(embed_executor, "input")
         self._aligner_in = _graph_input_name(aligner_executor, "x_or_tuple")
 
-    def create_generator(self, defaults: Dict, resolver) -> TritonGenerator:
+    def create_generator(self, defaults: Dict, resolver, tokenizer) -> TritonGenerator:
         """VQ image generator: fixed max_tokens = num_patches², no EOS."""
         max_tokens = image_token_count(defaults)
         config = {
             "max_tokens": max_tokens,
             "eos_token_id": None,
-            "pad_token_id": None,
             "_class_name": "TritonVQImageGenerator",
         }
         from neurobrix.core.module.sampling_contract import resolve_sampling
@@ -1230,7 +1228,7 @@ class TritonImageStrategy:
             # the cfg.engine↔flow circular import at load.
             from neurobrix.triton.cfg.engine import TritonCFGEngine
             return TritonCFGEngine.apply_guidance(
-                l_cond, l_uncond, self._cfg_weight)
+                l_cond, l_uncond, self._cfg_weight, self._cfg_formula)
         return self._run_head(last)
 
     def _run_head(self, hidden: Tensor) -> Tensor:

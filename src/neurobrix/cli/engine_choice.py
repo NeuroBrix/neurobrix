@@ -75,6 +75,8 @@ def choose_engine(args, log) -> Optional[str]:
         if refusal is not None:
             log.error(f"Error: {refusal}")
             return None
+        from neurobrix.core.library_pin import identity_line
+        log.info(f"[Engine] {identity_line()}")    # the library this run computes with, in its log
     if asked:
         log.info(f"[Engine] engine: {mode}")       # the engine a flag asked for, said like the default
     # The PyTorch branch without torch installed: refused by name before anything is loaded (core/runtime/engines.py).
@@ -93,10 +95,15 @@ def triton_backend_refusal() -> Optional[str]:
     """None when the Triton backend for this hardware is installed (and, on a Mac, not on storage the machine clears);
     else the refusal with its install line: on a CPU-only machine without triton-cpu the library's own
     (`ensure_triton_cpu_or_raise`: the Triton engine needs a GPU or triton-cpu, --compiled runs on the CPU). Every
-    command that runs a Triton mode asks this (`run` through `choose_engine`, `serve`). Fetches nothing."""
+    command that runs a Triton mode asks this (`run` through `choose_engine`, `serve`). First of all, the library this
+    process imports must be the one the engine pins (`core/library_pin.py`). Fetches nothing."""
     # A census shadow (NBX_CENSUS=1, kernels/census.py) launches nothing: it runs with NO visible device on purpose
     # (the door that proves it cannot touch a card), so the presence gates, which answer for a process that WILL
     # launch, do not apply to it. Asked as requested: this runs before the choice that installs the shadow.
+    from neurobrix.core.library_pin import pin_refusal
+    refusal = pin_refusal()                     # the library imported is the one the engine pins, census included
+    if refusal is not None:
+        return refusal
     from neurobrix.kernels import census as _census
     if _census.requested():
         return None

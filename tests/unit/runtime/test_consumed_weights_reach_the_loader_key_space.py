@@ -16,23 +16,25 @@ by name to build the context and the tied logits - and an int4 build stores a
 consumed `X.weight` as three keys the graph never names, each of which the
 index says it `encodes`. Register entry 50.
 
+2026-12-22 (#3701): the suffix and prefix reconciliation is gone (red line 23). A read of the 64 served containers
+found every parameter named as its graph names it, but one weight of four Wan text encoders, which the container
+declares tied (`topology.json` tied_weights). The filter loads a consumed name's own key, or its declared tie's
+stored weight, and nothing found by a suffix.
+
 Run: PYTHONPATH=src python -m pytest tests/unit/runtime/test_consumed_weights_reach_the_loader_key_space.py
 """
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 
 filt = GraphExecutor.consumed_in_loader_space
-bind = GraphExecutor.bind_weight_keys
 
 
-def test_a_prefix_difference_does_not_drop_the_weight():
-    # Wan2.2's text encoder: every graph name carries `encoder.`, no index
-    # key does. The graph names two blocks and consumes one; the binding is
-    # computed over EVERY graph param (as the reconcile does), which is what
-    # keeps `attn.key.weight` ambiguous and block 1 bound to its own name.
+def test_a_prefix_difference_is_not_joined_by_a_guess():
+    # A graph that names `encoder.X` against an index holding `X`, with no declared tie: nothing consumed is
+    # loaded by a suffix; the bind then refuses the names by name (`refuse_unbound_weights`).
     consumed = {"encoder.token_embed.weight", "encoder.block.0.attn.key.weight"}
     graph_params = consumed | {"encoder.block.1.attn.key.weight"}
     index = ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight"]
-    assert filt(consumed, index, graph_params) == {"token_embed.weight", "block.0.attn.key.weight"}
+    assert filt(consumed, index, graph_params, flow_reads=False) == set()
 
 
 def test_none_means_everything_as_before():
@@ -73,53 +75,19 @@ def test_an_encoded_weight_is_wanted_through_the_name_the_index_says_it_encodes(
 
 
 def test_exact_names_are_the_identity_binding():
-    # The common container: every index key IS a graph name. The reconcile
-    # leaves the dict alone (bind returns None) and the filter must read
-    # that as the identity - seen failing 2026-09-13 on the first run of
-    # the regression cells: `'NoneType' object has no attribute 'get'`.
+    # The served container: every index key IS a graph name.
     graph_params = {"block.0.attn.key.weight", "block.1.attn.key.weight", "token_embed.weight"}
     consumed = {"block.0.attn.key.weight"}
     assert filt(consumed, sorted(graph_params), graph_params) == \
         {"block.0.attn.key.weight", "token_embed.weight"}
 
 
-def test_one_loader_key_can_fill_two_graph_names():
-    # Pass 0: the same loader key is the exact match of one graph name and
-    # the unique prefix-strip match of another. The result is keyed by NAME
-    # so neither vanishes - a key-keyed result kept one (review, 2026-09-13).
-    # (With every index key already a graph name the fast path leaves the
-    # dict alone - old and new - so the index carries one foreign key here.)
-    graph_params = {"x.y.weight", "y.weight"}
-    b = bind(graph_params, ["x.y.weight", "extra"])
-    assert b == {"x.y.weight": "x.y.weight", "y.weight": "x.y.weight"}, b
-    assert filt({"y.weight"}, ["x.y.weight", "extra"], graph_params) == {"x.y.weight", "extra"}
-
-
-def test_the_filter_and_the_reconcile_use_one_function():
-    graph_params = {"encoder.token_embed.weight", "encoder.block.0.attn.key.weight",
-                    "encoder.block.1.attn.key.weight"}
-    index = ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight",
-             "encoder_extra.weight"]
-    b = bind(graph_params, index)
-    assert b == {"encoder.token_embed.weight": "token_embed.weight",
-                 "encoder.block.0.attn.key.weight": "block.0.attn.key.weight",
-                 "encoder.block.1.attn.key.weight": "block.1.attn.key.weight",
-                 "encoder_extra.weight": "encoder_extra.weight"}, b
-    assert bind({"a.weight"}, ["a.weight"]) is None, \
-        "every key already a graph name: the dict is left alone"
-
-
-def test_every_consumed_name_binds_after_the_filtered_load():
-    # The property that matters: what the filter keeps, the reconcile over
-    # that subset binds to every consumed name - on the three index shapes
-    # above (prefix-different, exact, encoded). Not a proof for every shape.
+def test_every_consumed_name_is_held_after_the_filtered_load():
+    # What the filter keeps, held under its own name (an encoded triplet folded under the dense name it encodes),
+    # covers every consumed name - on the exact and the encoded index shapes.
     cases = [
-        ({"encoder.token_embed.weight", "encoder.block.0.attn.key.weight"},
-         {"encoder.block.1.attn.key.weight"},
-         ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight"], {}),
-        ({"block.0.attn.key.weight"}, {"block.1.attn.key.weight", "token_embed.weight"},
-         ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight"], {}),
-        ({"block.0.attn.key.weight"}, {"block.3.attn.key.weight"},
+        ({"block.0.attn.key.weight"}, ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight"], {}),
+        ({"block.0.attn.key.weight"},
          ["block.0.attn.key.qweight", "block.0.attn.key.scales", "block.0.attn.key.qmins",
           "block.3.attn.key.qweight"],
          {"block.0.attn.key.qweight": "block.0.attn.key.weight",
@@ -127,13 +95,9 @@ def test_every_consumed_name_binds_after_the_filtered_load():
           "block.0.attn.key.qmins": "block.0.attn.key.weight",
           "block.3.attn.key.qweight": "block.3.attn.key.weight"}),
     ]
-    for consumed, others, index, encodes in cases:
-        graph_params = consumed | others
-        loaded = [k for k in index if k in filt(consumed, index, graph_params, encodes)]
-        # after the load an encoded triplet is folded under the dense name
-        folded = list(dict.fromkeys(encodes.get(k, k) for k in loaded))
-        b = bind(graph_params, folded) or {k: k for k in folded}
-        assert consumed <= set(b.keys()), (consumed, b)
+    for consumed, index, encodes in cases:
+        loaded = [k for k in index if k in filt(consumed, index, consumed, encodes)]
+        assert consumed <= {encodes.get(k, k) for k in loaded}, (consumed, loaded)
 
 
 def _executor_with(graph_params, tmp_path, index_keys, consumed):
@@ -147,23 +111,24 @@ def _executor_with(graph_params, tmp_path, index_keys, consumed):
     return ex
 
 
-def test_the_post_load_reconcile_applies_the_pre_load_binding(tmp_path):
-    # Review, 2026-09-13: recomputed over the FILTERED dict, pass 0's coverage
-    # test fails (the unconsumed block params are gone on purpose) and the
-    # reconcile falls to the suffix heuristics. The binding computed over the
-    # whole index before the load is what the reconcile applies.
-    consumed = {"encoder.block.0.attn.key.weight"}
-    graph_params = consumed | {"encoder.block.1.attn.key.weight", "encoder.token_embed.weight"}
+def test_the_run_holds_a_declared_tie_beside_its_stored_weight(tmp_path):
+    # The container declares the tie (topology.json tied_weights); the load reads its stored weight and the run
+    # holds the graph's name for it by reference - no copy, no suffix.
+    import json
+    consumed = {"encoder.token_embed.weight", "block.0.attn.key.weight"}
+    graph_params = consumed | {"block.1.attn.key.weight"}
     index = ["token_embed.weight", "block.0.attn.key.weight", "block.1.attn.key.weight"]
     ex = _executor_with(graph_params, tmp_path, index, consumed)
+    ex._dag["component_name"] = "c"
+    ex._cache_path = str(tmp_path)
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"c": {"tied_weights": [
+        {"param": "encoder.token_embed.weight", "source_component": "c", "source_weight": "token_embed.weight"}]}}}))
     wanted = ex._consumed_in_loader_space(ex.consumed_weight_names(), tmp_path, "c")
     assert wanted == {"token_embed.weight", "block.0.attn.key.weight"}, wanted
     ex._weights = {k: object() for k in wanted}          # what the loader returns
-    loaded = dict(ex._weights)
-    ex._reconcile_weight_keys()
-    assert set(ex._weights) == {"encoder.token_embed.weight", "encoder.block.0.attn.key.weight"}, set(ex._weights)
-    assert ex._weights["encoder.block.0.attn.key.weight"] is loaded["block.0.attn.key.weight"]
-    assert getattr(ex, "_pending_weight_binding", None) is None, "applied once"
+    ex._bind_tied_weights()
+    assert ex._weights["encoder.token_embed.weight"] is ex._weights["token_embed.weight"]
+    assert getattr(ex, "_pending_weight_binding", None) is None, "spent once"
 
 
 def test_an_unreadable_index_loads_everything(tmp_path):
@@ -226,20 +191,16 @@ def test_an_encoded_weight_is_held_and_borrowed_as_the_tensor_it_was_assembled_i
     assert taken == {"head.weight": assembled, "norm.weight": lender["norm.weight"]}, taken
 
 
-def test_a_name_the_executor_resolves_by_trailing_suffix_is_loaded_in_a_piece():
-    # 2026-10-11, Wan2.1-T2V-1.3B native, layer_streaming: the text encoder's
-    # graph names the embedding twice, `encoder.token_embed.weight` (read by
-    # aten.embedding::0) and `token_embed.weight` (UMT5's shared table); the
-    # index holds only `token_embed.weight`. Every index key is then a graph
-    # name, the reconcile leaves the dict alone, and the executor finds the
-    # embedding at bind time by its trailing suffix (`_execute_compiled_graph`).
-    # The first segment, with no flow read, consumed `encoder.token_embed.weight`
-    # and loaded nothing for it: AbsentWeightError at bind_weights.
+def test_a_declared_tie_is_loaded_in_a_piece():
+    # 2026-10-11, Wan2.1-T2V-1.3B native, layer_streaming: the text encoder's graph names the embedding
+    # `encoder.token_embed.weight` (read by aten.embedding::0); the index holds only `token_embed.weight`, which
+    # the container declares as its tie. A segment with no flow read that consumes the embedding loads that key.
     graph_params = {"encoder.token_embed.weight", "token_embed.weight",
                     "blocks.0.attn.q.weight", "blocks.1.attn.q.weight"}
     index = ["token_embed.weight", "blocks.0.attn.q.weight", "blocks.1.attn.q.weight"]
     consumed = {"encoder.token_embed.weight", "blocks.0.attn.q.weight"}
-    assert filt(consumed, index, graph_params, None, False) == {"token_embed.weight", "blocks.0.attn.q.weight"}
-    loaded = GraphExecutor.binding_of_the_loaded(consumed, index, graph_params, None, False)
-    assert GraphExecutor.resolve_by_trailing_suffix("encoder.token_embed.weight", set(loaded.values())) \
-        == "token_embed.weight"
+    ties = {"encoder.token_embed.weight": "token_embed.weight"}
+    assert filt(consumed, index, graph_params, None, False, ties) == {"token_embed.weight", "blocks.0.attn.q.weight"}
+    loaded = GraphExecutor.binding_of_the_loaded(consumed, index, graph_params, None, False, ties)
+    assert loaded["encoder.token_embed.weight"] == "token_embed.weight"
+    assert filt(consumed, index, graph_params, None, False) == {"blocks.0.attn.q.weight"}, "no tie, no suffix"

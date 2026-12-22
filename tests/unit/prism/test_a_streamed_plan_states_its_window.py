@@ -19,6 +19,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from tests.conftest import installed_container
+from tests.unit._pre_contract_prompts import child_env
 
 REPO = Path(__file__).resolve().parents[3]
 MODEL = "TinyLlama-1.1B-Chat-v1.0"
@@ -27,7 +28,7 @@ from tests.unit.workshop_configuration import the_workshop_configuration  # noqa
 
 
 @pytest.mark.usefixtures("branch_side")     # the plan is a Triton one: its vendor file is read on the Triton side
-def test_a_streamed_plan_states_a_window_inside_its_rung(real_home):    # the installed model, read by the child
+def test_a_streamed_plan_states_a_window_inside_its_rung(real_home, tmp_path):    # the installed model, read by the child
     installed_container(MODEL)
     # `v100-16g` is the committed profile of the card the scenario was measured on; the rack's
     # generated `default-ff6008b7` is gitignored, absent from a worktree and from every other
@@ -35,6 +36,7 @@ def test_a_streamed_plan_states_a_window_inside_its_rung(real_home):    # the in
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "NBX_CENSUS": "1", "NBX_CENSUS_DEVICES": "1",
            "NBX_FORCE_STRATEGY": "layer_streaming", "NBX_PRISM_BUDGET_MB": "2048",
            "PYTHONPATH": str(REPO / "src"), "PYTHONNOUSERSITE": "1"}
+    env = child_env(env, tmp_path)      # an installed container built before the tokenizer contract
     with the_workshop_configuration():
         r = subprocess.run([sys.executable, "-m", "neurobrix", "run", "--model", cli_name(MODEL), "--prompt", "hi",
                             "--max-tokens", "4", "--triton", "--hardware", "v100-16g",

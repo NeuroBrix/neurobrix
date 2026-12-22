@@ -18,6 +18,10 @@ import pytest
 
 from tests.unit.prism._pinned_machine import container_root, profile, V100_16GB, pin_no_calibration, pin_dedicated_card
 
+# The on-disk TinyLlama container predates the container contract's tokenizer facts (2.3); its prompts are counted
+# as main counted them (tests/unit/_pre_contract_prompts.py, the Prism conftest), a rebuilt container by the engine.
+
+
 @pytest.fixture(autouse=True)
 def _the_card_reads_as_the_profile_states(monkeypatch):
     """The plans read the card through `_prepare_devices`: pinned to the V100-16GB profile's own runtime facts

@@ -309,6 +309,11 @@ def test_a_solve_prices_the_unified_pool_at_the_read_buffer_alone(monkeypatch, m
     M.pin_no_calibration(monkeypatch)
     M.pin_host(monkeypatch, 262144, 200000, "a quiet host (the test plans; nothing is read)")
     M.pin_dedicated_card(monkeypatch, 16151, 306, "a quiet card (the test plans; no card is read)")
+    # the prompt's length, pinned as the card and host are: 16 tokens, what "hi" measured through this container's
+    # chat template before its tokenizer_config.json lacked the contract's facts (it awaits its rebuild); the test
+    # prices the load, not the prompt
+    import neurobrix.core.runtime.prompt_length as _pl
+    monkeypatch.setattr(_pl, "run_prompt_tokens", lambda *a, **k: 16)
     model = "TinyLlama-1.1B-Chat-v1.0"
     c = NBXContainer.load(str(M.container_root(model)))
     man = c.get_manifest() or {}

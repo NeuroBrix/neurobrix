@@ -158,10 +158,6 @@
     78,
     7
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.bind_weight_keys": [
-    98,
-    4
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor.set_moe_config": [
     38,
     5
@@ -369,10 +365,6 @@
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
     33,
     5
-   ],
-   "src/neurobrix/pytorch/kernels/metadata_ops.py::_reshape": [
-    160,
-    4
    ],
    "src/neurobrix/pytorch/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
     79,

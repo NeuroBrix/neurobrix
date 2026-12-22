@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
+from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 
 # Row-stride alignment the memory-efficient attention kernel wants on its bias
@@ -923,21 +924,12 @@ class CompiledOpResolver:
         return as_strided_wrapper
 
     def _make_expand(self) -> Callable:
-        """
-        Create expand function with multi-resolution fix.
-
-        Graph contains hardcoded expand sizes from build time. When the tensor
-        has non-singleton dimensions that don't match, use actual dimensions.
-        """
+        """The expand of the graph's own size; a size that does not broadcast the input is a dimension frozen in
+        the container, refused by name (core/runtime/expand_size.py), never repaired with the input's extent."""
         def expand_wrapper(input_tensor, size, *args, **kwargs):
-            if isinstance(size, (list, tuple)) and len(size) == len(input_tensor.shape):
-                new_size = list(size)
-                for i, (actual, target) in enumerate(zip(input_tensor.shape, size)):
-                    # expand can only broadcast from size 1
-                    # If actual != 1 and actual != target, use actual
-                    if actual != 1 and actual != target and target != -1:
-                        new_size[i] = actual
-                return input_tensor.expand(*new_size)
+            refusal = expand_refusal(input_tensor.shape, size)
+            if refusal is not None:
+                raise RuntimeError(refusal)
             return input_tensor.expand(*size)
         return expand_wrapper
 

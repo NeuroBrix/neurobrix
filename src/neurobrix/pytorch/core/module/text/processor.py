@@ -141,17 +141,11 @@ class TextProcessor:
             input_ids = self._place(token_ids, device)
             return input_ids
 
-        # Priority 2: SFT format (Janus-style)
-        sft_format = self._defaults.get("sft_format")
-        special_token_ids = self._defaults.get("special_token_ids")
-
-        if sft_format and special_token_ids and hasattr(self._tokenizer, 'format_generation_prompt'):
-            token_ids = self._tokenizer.format_generation_prompt(
-                prompt=prompt,
-                sft_format=sft_format,
-                special_token_ids=special_token_ids,
-                is_unconditional=is_unconditional,
-            )
+        # Priority 2: the SFT format the container declares (Janus image generation): decided on `sft_format`
+        # alone, its ids read from the contract (prompt_length.sft_generation_ids), refused by name when absent
+        if "sft_format" in self._defaults:
+            from neurobrix.core.runtime.prompt_length import sft_generation_ids
+            token_ids = sft_generation_ids(self._tokenizer, prompt, self._defaults, is_unconditional)
             input_ids = self._place(token_ids, device)
             return input_ids
 
@@ -203,21 +197,6 @@ class TextProcessor:
             prompt = TEHandler.preprocess_prompt(prompt, self._tokenizer_vals)
 
         max_length = self.get_max_sequence_length(encoder_name)
-
-        system_message = (
-            self._topology.get("extracted_values", {})
-            .get("tokenizer", {})
-            .get("system_message", "")
-        )
-
-        if (system_message
-            and hasattr(self._tokenizer, 'encode_chat_for_diffusion')):
-            result = self._tokenizer.encode_chat_for_diffusion(
-                prompt, system_message, max_length,
-            )
-            input_ids = self._place(result["input_ids"], device)
-            attention_mask = self._place(result["attention_mask"], device)
-            return input_ids, attention_mask
 
         # Data-driven chat-template formatting for LLM text encoders (e.g. Qwen3/NextDiT)
         # when declared by topology.extracted_values.<tokenizer>.use_chat_template or chat_template_kwargs.

@@ -40,7 +40,7 @@ def _helper():
 
 def _triton_config(resolved, defaults):
     from neurobrix.triton.flow.autoregressive import _build_generator_config
-    return _build_generator_config({**SAMPLING, **defaults}, SimpleNamespace(resolved=resolved, family_defaults={}))
+    return _build_generator_config({**SAMPLING, **defaults}, SimpleNamespace(resolved=resolved, family_defaults={}), None)
 
 
 READERS = {

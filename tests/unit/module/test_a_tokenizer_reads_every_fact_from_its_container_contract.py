@@ -1,0 +1,173 @@
+"""A tokenizer learns every fact from its module's tokenizer_config.json, as the container contract types it
+(section 2.3, red line 23), and invents none.
+
+What this would catch: a key read with a default again (a missing `pad_token_id` padding with 0, a missing
+`padding_side` padding right), a runner chosen by which files happen to be in the folder instead of the declared
+`tokenizer_class`, a special token whose text and id disagree reconciled silently, the framing dropping the creator's
+EOS on truncation, an SFT prompt built without its image-start id."""
+import json
+
+import pytest
+
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.tokenizer.contract import tokenizer_facts
+from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer, frame_ids, load_tokenizer_from_path
+from neurobrix.core.runtime.prompt_length import sft_generation_ids
+from tests.unit.tokenizer_facts import BASE, config, facts
+
+NULLABLE = {k for k, v in BASE.items() if v is None}
+
+
+@pytest.mark.parametrize("key", sorted(BASE))
+def test_every_contract_key_absent_is_refused_by_its_name(key):
+    cfg = config()
+    del cfg[key]
+    with pytest.raises(ContractRefusal, match=f"'{key}'"):
+        tokenizer_facts(cfg, "m modules/tokenizer/tokenizer_config.json")
+
+
+@pytest.mark.parametrize("key", sorted(set(BASE) - NULLABLE))
+def test_a_key_the_contract_never_types_null_is_refused_null(key):
+    with pytest.raises(ContractRefusal, match=f"'{key}' is null"):
+        facts(**{key: None})
+
+
+@pytest.mark.parametrize("key,value", [
+    ("tokenizer_class", "LlamaTokenizerFast"),     # a vendor class name is not a runner of the engine
+    ("padding_side", "center"),
+    ("truncation_side", "middle"),
+    ("add_bos_token", 1),                          # an int is not the contract's bool
+    ("model_max_length", 10 ** 30),                # the vendor's sentinel is no length
+    ("eos_token_id", [2, "x"]),
+])
+def test_a_value_outside_its_type_or_closed_set_is_refused(key, value):
+    with pytest.raises(ContractRefusal, match=key):
+        facts(**{key: value})
+
+
+def test_a_nullable_fact_a_use_needs_is_refused_when_null():
+    f = facts(pad_token_id=None)
+    with pytest.raises(ContractRefusal, match="'pad_token_id' is null"):
+        frame_ids([5, 6], f, 4, padding=True, add_special_tokens=False)
+
+
+@pytest.mark.parametrize("side,kept", [("right", [5, 6]), ("left", [7, 8])])
+def test_truncation_keeps_the_creators_special_tokens_and_cuts_on_its_side(side, kept):
+    f = facts(bos_token_id=1, eos_token_id=2, add_bos_token=True, add_eos_token=True, truncation_side=side)
+    assert frame_ids([5, 6, 7, 8], f, 4, padding=False, add_special_tokens=True)["input_ids"] == [1, *kept, 2]
+
+
+@pytest.mark.parametrize("side,ids,mask", [("right", [5, 0, 0], [1, 0, 0]), ("left", [0, 0, 5], [0, 0, 1])])
+def test_padding_goes_on_the_creators_side_with_its_pad_id(side, ids, mask):
+    out = frame_ids([5], facts(pad_token_id=0, padding_side=side), 3, padding=True, add_special_tokens=True)
+    assert (out["input_ids"], out["attention_mask"]) == (ids, mask)
+
+
+def test_a_list_of_stop_ids_is_not_an_eos_to_append():
+    with pytest.raises(ContractRefusal, match="list of stop ids"):
+        frame_ids([5], facts(eos_token_id=[2, 3], add_eos_token=True), 4, False, True)
+
+
+def _hf_folder(tmp_path, **cfg):
+    tok_json = {
+        "version": "1.0", "truncation": None, "padding": None,
+        "added_tokens": [{"id": 9, "content": "<s>", "single_word": False, "lstrip": False, "rstrip": False,
+                          "normalized": False, "special": True}],
+        "normalizer": None, "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": False, "trim_offsets": True,
+                                             "use_regex": True},
+        "post_processor": None, "decoder": {"type": "ByteLevel", "add_prefix_space": True, "trim_offsets": True,
+                                            "use_regex": True},
+        "model": {"type": "BPE", "vocab": {"a": 0, "b": 1}, "merges": []},
+    }
+    (tmp_path / "tokenizer.json").write_text(json.dumps(tok_json), encoding="utf-8")
+    (tmp_path / "tokenizer_config.json").write_text(json.dumps(config(**cfg)), encoding="utf-8")
+    return tmp_path
+
+
+def test_the_runner_is_the_declared_class_not_the_files_present(tmp_path):
+    folder = _hf_folder(tmp_path)
+    (folder / "spiece.model").write_bytes(b"not read: the module declares HFTokenizer")
+    assert isinstance(load_tokenizer_from_path(folder), HFTokenizer)
+
+
+def test_a_declared_class_without_its_data_file_is_refused(tmp_path):
+    folder = _hf_folder(tmp_path, tokenizer_class="SentencePiece")
+    with pytest.raises(ContractRefusal, match=r"ONE \*\.model"):
+        load_tokenizer_from_path(folder)
+
+
+def test_a_special_token_whose_text_and_id_disagree_is_refused(tmp_path):
+    folder = _hf_folder(tmp_path, bos_token="<s>", bos_token_id=1)
+    with pytest.raises(ContractRefusal, match="'bos_token' '<s>' is id 9"):
+        load_tokenizer_from_path(folder)
+
+
+IMAGE = {"content": "<|image|>", "lstrip": False, "rstrip": False, "normalized": False, "single_word": False,
+         "special": True}
+
+
+def test_a_null_added_tokens_decoder_is_the_creator_declaring_none():
+    assert facts(added_tokens_decoder=None).added_tokens_decoder is None
+
+
+def test_the_added_tokens_decoder_entries_join_the_vocabulary(tmp_path):
+    tok = load_tokenizer_from_path(_hf_folder(tmp_path, added_tokens_decoder={"50": IMAGE}))
+    assert tok._tokenizer.token_to_id("<|image|>") == 50
+    assert [(s, a.id if a else None) for s, a in tok._tokenizer._split_added("a<|image|>b")] == [
+        ("a", None), ("", 50), ("b", None)]
+
+
+@pytest.mark.parametrize("table,named", [
+    ([IMAGE], "'added_tokens_decoder' = "),                         # a list is not the contract's dict
+    ("<|image|>", "'added_tokens_decoder' = "),
+    ({"image": IMAGE}, "key 'image' is not a token id"),
+    ({"50": "<|image|>"}, r"\['50'\] is not an object"),
+    ({"50": {k: v for k, v in IMAGE.items() if k != "special"}}, r"\['50'\] has no 'special'"),
+    ({"50": {**IMAGE, "lstrip": 0}}, r"\['50'\] 'lstrip' = 0"),
+])
+def test_an_added_tokens_decoder_outside_its_type_is_refused_by_name(table, named):
+    with pytest.raises(ContractRefusal, match=named):
+        facts(added_tokens_decoder=table)
+
+
+def test_a_config_still_carrying_add_prefix_space_is_not_read_for_it():
+    """Amendment 2: `add_prefix_space` left 2.3 (no engine reader); a file that still carries it is not refused."""
+    f = facts(add_prefix_space=True)
+    assert not hasattr(f, "add_prefix_space")
+
+
+def test_the_missing_config_file_is_refused(tmp_path):
+    folder = _hf_folder(tmp_path)
+    (folder / "tokenizer_config.json").unlink()
+    with pytest.raises(ContractRefusal, match="tokenizer_config.json does not exist"):
+        load_tokenizer_from_path(folder)
+
+
+class _Sft(HFTokenizer):
+    """format_generation_prompt over a fixed content encoding (BOS added by the facts)."""
+
+    def __init__(self, f):
+        self._facts, self._max_length = f, f.model_max_length
+
+    def encode(self, text, max_length=None, padding=True, add_special_tokens=True):
+        return frame_ids([31, 32, 33], self._facts, self._max_length, padding, add_special_tokens)["input_ids"]
+
+
+JANUS = facts(bos_token="<s>", bos_token_id=100000, pad_token_id=100015, add_bos_token=True)
+
+
+def test_the_sft_prompt_ends_with_the_image_start_id_and_its_cfg_twin_pads_between():
+    defaults = {"sft_format": "deepseek", "lm_config": {"image_start_token_id": 100016}}
+    tok = _Sft(JANUS)
+    assert sft_generation_ids(tok, "p", defaults, is_unconditional=False) == [100000, 31, 32, 33, 100016]
+    assert sft_generation_ids(tok, "p", defaults, is_unconditional=True) == [100000] + [100015] * 3 + [100016]
+
+
+@pytest.mark.parametrize("defaults,named", [
+    ({"sft_format": "deepseek", "lm_config": {}}, "image_start_token_id"),
+    ({"sft_format": "deepseek"}, "lm_config"),
+    ({"sft_format": "llama", "lm_config": {"image_start_token_id": 1}}, "sft_format"),
+])
+def test_an_sft_format_without_its_ids_or_outside_its_set_is_refused(defaults, named):
+    with pytest.raises(ContractRefusal, match=named):
+        sft_generation_ids(_Sft(JANUS), "p", defaults, is_unconditional=False)

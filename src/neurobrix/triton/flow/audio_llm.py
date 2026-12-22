@@ -149,10 +149,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         from neurobrix.triton.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "audio_llm (triton)"))
-        eos_token_id = defaults.get("eos_token_id")
-        if eos_token_id is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "audio_llm (triton)").require("eos_token_id")
 
         # Sampling-parameter contract: what the sampler does not implement (min_p) is refused when asked, reported
         # when inherited (core/module/sampling_contract).

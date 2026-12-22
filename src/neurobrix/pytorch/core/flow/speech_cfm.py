@@ -100,7 +100,8 @@ class SpeechCFMLeg(FlowLeg):
             # vendor: an un-emitted tts-eos ends the span at the last
             # non-eos generated token.
             hi = len(full_ids)
-            eos_raw = self.ctx.pkg.defaults.get("eos_token_id")
+            from neurobrix.core.module.tokenizer.contract import facts_of
+            eos_raw = facts_of(self.ctx.modules.get("tokenizer"), "speech_cfm (compiled)").eos_token_id
             eos_set = set(eos_raw if isinstance(eos_raw, (list, tuple)) else [eos_raw])
             while hi > lo and full_ids[hi - 1] in eos_set:
                 hi -= 1

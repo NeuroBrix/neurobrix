@@ -13,7 +13,8 @@ def _bytelevel(b: bytes) -> str:
 
 def test_a_byte_level_token_is_its_bytes():
     vocab = {_bytelevel(b'"'): 0, _bytelevel(b' name'): 1, _bytelevel("é".encode()): 2, "<|eos|>": 3}
-    tk = PyTokenizer({"model": {"type": "BPE", "vocab": vocab, "merges": []}, "decoder": {"type": "ByteLevel"},
+    decoder = {"type": "ByteLevel", "add_prefix_space": True, "trim_offsets": True, "use_regex": True}
+    tk = PyTokenizer({"model": {"type": "BPE", "vocab": vocab, "merges": []}, "decoder": decoder,
                       "added_tokens": [{"id": 3, "content": "<|eos|>", "special": True}]})
     assert tk.token_bytes(0) == b'"' and tk.token_bytes(1) == b" name" and tk.token_bytes(2) == "é".encode()
     assert tk.token_bytes(3) is None                                   # special: never a grammar's

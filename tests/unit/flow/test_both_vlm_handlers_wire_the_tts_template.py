@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.tokenizer_facts import runner
+
 BOS, EOS, END = 151703, 151704, 2
 SPEECH = {"condition_type": "hidden_text_merge", "tts_bos_token_id": BOS, "tts_eos_token_id": EOS}
 PROMPT_IDS = [11, 12, 13]
@@ -61,13 +63,14 @@ def _stub_handler(cache_path, primary_device, **methods):
     resolved = {"global.prompt": "transcribe", "global.audio_path": "clip.wav", "global.mode": "text"}
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(
-            defaults={"eos_token_id": END, "max_tokens": 4, "temperature": 0.0, "top_k": 1, "top_p": 1.0,
+            defaults={"max_tokens": 4, "temperature": 0.0, "top_k": 1, "top_p": 1.0,
                       "repetition_penalty": 1.0,
                       "lm_config": {"audio_chunk_length": 1, "audio_pool_step": 2}},
             topology={"flow": {"speech": SPEECH}},
             cache_path=str(cache_path)),
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get),
-        executors={}, persistent_mode=True, primary_device=primary_device)
+        executors={}, modules={"tokenizer": runner(eos_token_id=END)}, persistent_mode=True,
+        primary_device=primary_device)
     outputs = {"audio": _Rows((1, 5, 4)), "audio_proj": _Rows((1, AUDIO_TOKENS, 4))}
     return SimpleNamespace(
         ctx=ctx,

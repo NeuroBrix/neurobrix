@@ -103,13 +103,24 @@ def _flatten_tokenizer_output(token_ids: Any) -> List[int]:
     return token_ids
 
 
+def sft_generation_ids(tokenizer, prompt: str, defaults: dict, is_unconditional: bool):
+    """The prompt ids of an image-generation request in the SFT format the container declares (`runtime/defaults.json
+    :: sft_format`, contract 2.7.5), its image-start id read from `lm_config.image_start_token_id` (2.7.2) and its
+    BOS and pad from the tokenizer's own facts (2.3). Asked only where the container declares `sft_format`: the format
+    present without its ids is a named refusal, never a plain encoding."""
+    from neurobrix.core.config.container_contract import read_fact
+    where = "runtime/defaults.json"
+    fmt = read_fact(defaults, "sft_format", where=where, kind=str, allowed=("deepseek",))
+    lm = read_fact(defaults, "lm_config", where=where, kind=dict)
+    start = read_fact(lm, "image_start_token_id", where=f"{where} lm_config", kind=int)
+    return tokenizer.format_generation_prompt(prompt, fmt, start, is_unconditional=is_unconditional)
+
+
 def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None):
     """The prompt's token ids by the autoregressive flow's rule (`_tokenize` priorities 1-3): the
     SFT format for an image-AR model, the HF chat template when chat_mode is on, else a basic encode
     WITH the tokenizer's specials and no padding (orpheus, openaudio). `_tokenize` calls it; so does
     the derived census, whose prefill length is its length."""
-    sft_format = defaults.get("sft_format")
-    special_token_ids = defaults.get("special_token_ids")
     _use_chat_template = (
         chat_mode and not is_image_ar
         and hasattr(tokenizer, "apply_chat_template")
@@ -130,16 +141,10 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
         thinking_kwargs = validate_thinking_toggle(
             enable_thinking, tokenizer_chat_template_text(tokenizer), defaults=defaults
         )
-    if (is_image_ar and sft_format and special_token_ids
-            and hasattr(tokenizer, "format_generation_prompt")):
-        # Priority 1: SFT format (Janus-style image AR). Only taken for
-        # image-AR models to avoid disturbing the LLM path.
-        token_ids = tokenizer.format_generation_prompt(
-            prompt=prompt,
-            sft_format=sft_format,
-            special_token_ids=special_token_ids,
-            is_unconditional=False,
-        )
+    if is_image_ar and "sft_format" in defaults:
+        # Priority 1: the SFT format an image-AR container declares (Janus). Only taken for image-AR models to
+        # avoid disturbing the LLM path.
+        token_ids = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=False)
     elif _use_chat_template:
         # Priority 2: HF chat_template - ONLY when chat_mode is enabled
         # (TextProcessor parity). Preserves the Triton chat-LLM path
@@ -192,7 +197,7 @@ def container_tokenizer(root: Path):
     if not (root / str(path).rstrip("/")).exists():
         raise FileNotFoundError(f"ZERO FALLBACK: {root.name}: no tokenizer module at {path} - the prompt's length "
                                 f"cannot be counted the way the flow will count it")
-    return load_tokenizer_from_path(root / str(path).rstrip("/"), None)
+    return load_tokenizer_from_path(root / str(path).rstrip("/"), f"{root.name} {path}")
 
 
 def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None) -> int:

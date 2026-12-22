@@ -163,9 +163,12 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         temperature = defaults.get("temperature")
         if temperature is None:
             raise RuntimeError("ZERO FALLBACK: temperature missing from defaults.json.")
-        eos_token_id = defaults.get("eos_token_id")
-        if eos_token_id is None:
-            raise RuntimeError("ZERO FALLBACK: eos_token_id missing from defaults.json.")
+        from neurobrix.core.module.tokenizer.contract import facts_of
+        from neurobrix.core.config.container_contract import read_fact
+        eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "encoder_decoder (compiled)").require("eos_token_id")
+        # contract 2.7.5 (amendment 4): the decoder's first id is the creator's generation fact, never the EOS id
+        decoder_start_token_id = read_fact(defaults, "decoder_start_token_id",
+                                           where="encoder_decoder runtime/defaults.json", kind=int)
         # Sampling-parameter contract: this path implements temperature
         # and the repetition penalty only. Anything else configured here
         # would be silently dropped, so refuse instead. See
@@ -184,7 +187,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         )
         return (
             max_tokens, temperature, eos_token_id,
-            defaults.get("decoder_start_token_id", eos_token_id),
+            decoder_start_token_id,
             decoder_stage.get("logits_source", "embed_weight_tied"),
             defaults.get("repetition_penalty", 1.0),
             forced_map, whisper_begin_index(forced_map),
@@ -285,6 +288,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
                     logits, temperature, generated_ids=generated_ids,
                     repetition_penalty=repetition_penalty, defaults=defaults,
                     ts_ids=ts_ids, begin=begin, timestamps=seek_ctx is not None,
+                    eos_token_id=eos_token_id,
                 )
             )
             generated_ids.append(next_token)
@@ -348,7 +352,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         generated_ids: Optional[List[int]] = None,
         repetition_penalty: float = 1.0,
         defaults: Optional[dict] = None, ts_ids=None, begin: int = 1,
-        timestamps: bool = False,
+        timestamps: bool = False, eos_token_id: Optional[int] = None,
     ) -> int:
         """Sample next token from logits."""
         last_logits = logits[:, -1, :].clone()
@@ -370,7 +374,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
             _row = last_logits[0].detach().float().cpu().numpy()
             maybe_log_topk(_row, len(generated_ids or []), "torch", "raw")
             apply_whisper_logit_rules(_row, generated_ids or [], defaults, ts_ids,
-                                      begin, timestamps=timestamps)
+                                      begin, timestamps=timestamps, eos_token_id=eos_token_id)
             maybe_log_topk(_row, len(generated_ids or []), "torch", "rules")
             if temperature == 0.0:
                 return int(_np.argmax(_row))

@@ -14,6 +14,7 @@ from neurobrix.core.module.vision.input_processor import ImageInputProcessor
 from neurobrix.core.runtime.build_modes import build_refuses_mode
 from neurobrix.core.runtime.capabilities import _modes_descriptor
 from neurobrix.core.runtime.lm_facts import decode_sequences
+from tests.unit.tokenizer_facts import facts as _facts
 
 
 DUAL_TOPOLOGY = {
@@ -70,8 +71,7 @@ DUAL_TOPOLOGY = {
 
 
 class _MiniTokenizer:
-    bos_token_id = 100000
-    eos_token_id = 100001
+    facts = _facts(bos_token_id=100000, eos_token_id=100001)
     chat_template = None
 
     def encode(self, text: str, add_special_tokens: bool = False):
@@ -128,7 +128,7 @@ def test_pad_square_resize_preprocessing_contract(tmp_path):
 
 def test_tokenize_fixed_square_canonical_forge_contract_and_multiturn():
     vlm = DUAL_TOPOLOGY["flow"]["vlm"]
-    defaults = {"special_token_ids": {"bos": 100000, "eos": 100001, "begin_of_image": 100016, "end_of_image": 100593}}
+    defaults = {"lm_config": {"image_start_token_id": 100016, "image_end_token_id": 100593}}
     assert is_fixed_square_vlm(vlm)
 
     # Image+text: bos + "<|User|>: " + begin_of_image(100016) | [576 visual] | end_of_image(100593) + "\nhi\n\n<|Assistant|>:"
@@ -220,14 +220,14 @@ def test_b1_b2_b3_flow_bindings_decode_bound_and_generic_multiturn(tmp_path):
 
     # [B3] Generic non-DeepSeek prompt_template multi-turn (both has_visual=False and has_visual=True)
     custom_vlm = dict(DUAL_TOPOLOGY["flow"]["vlm"], prompt_template="Human: {modality}\n{text}\nBot:")
-    defaults = {"special_token_ids": {"bos": 1, "eos": 2, "begin_of_image": 3, "end_of_image": 4}}
+    defaults = {"lm_config": {"image_start_token_id": 100016, "image_end_token_id": 100593}}
     msgs = [
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": "hey"},
         {"role": "user", "content": "look"},
     ]
     class _StrTok:
-        bos_token_id = 1
+        facts = _facts(bos_token_id=1)
         def encode(self, s, add_special_tokens=False):
             return [ord(c) for c in s]
     pre_v, suf_v = tokenize_fixed_square(_StrTok(), "look", custom_vlm, defaults, has_visual=True, messages=msgs)
@@ -307,6 +307,7 @@ def test_vlm_fixed_square_encode_passes_padding_false():
 
     seen_padding = []
     class _PadTok:
+        facts = _facts(bos_token_id=100000)
         def encode(self, text, padding=True, add_special_tokens=True):
             seen_padding.append(padding)
             if padding:
@@ -314,6 +315,7 @@ def test_vlm_fixed_square_encode_passes_padding_false():
             return [10, 11]
 
     vlm = {"prompt_template": "<|User|>: {modality}\n{text}\n\n<|Assistant|>:", "image_start_token_id": 100016, "image_end_token_id": 100593}
-    pre, suf = tokenize_fixed_square(_PadTok(), "Describe.", vlm, {"special_token_ids": {"bos": 100000}}, has_visual=True)
+    defaults = {"lm_config": {"image_start_token_id": 100016, "image_end_token_id": 100593}}
+    pre, suf = tokenize_fixed_square(_PadTok(), "Describe.", vlm, defaults, has_visual=True)
     assert seen_padding == [False, False]
     assert len(pre) == 4 and len(suf) == 3

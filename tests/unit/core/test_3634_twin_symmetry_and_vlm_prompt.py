@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.core.flow.shared_steps import prepare_patch_pos_vlm_prompt_ids
+from tests.unit.tokenizer_facts import facts as _facts
 from neurobrix.pytorch.prism import disk_stream_plan as pt_dsp
 from neurobrix.triton.prism import disk_stream_plan as tr_dsp
 
@@ -50,7 +51,7 @@ def test_prepare_patch_pos_vlm_prompt_ids_expands_and_validates_contiguous_span(
     }), encoding="utf-8")
 
     class _FakeTok:
-        pad_token_id = 0
+        facts = _facts(pad_token_id=0)
         seen = []
 
         def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True, **kw):
@@ -63,7 +64,7 @@ def test_prepare_patch_pos_vlm_prompt_ids_expands_and_validates_contiguous_span(
         variable_resolver=SimpleNamespace(get=lambda *a, **kw: None),
     )
     ids, pad_id, lo, hi = prepare_patch_pos_vlm_prompt_ids(
-        ctx, "Describe", {}, has_image=True, image_token_id=99, n_soft=3,
+        ctx, "Describe", has_image=True, image_token_id=99, n_soft=3,
     )
     assert ids == [1, 2, 99, 99, 99, 3, 4]
     assert pad_id == 0
@@ -73,5 +74,5 @@ def test_prepare_patch_pos_vlm_prompt_ids_expands_and_validates_contiguous_span(
     # Non-contiguous or wrong count fails closed with ZERO FALLBACK
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: expected contiguous run"):
         prepare_patch_pos_vlm_prompt_ids(
-            ctx, "Describe", {}, has_image=True, image_token_id=99, n_soft=4,
+            ctx, "Describe", has_image=True, image_token_id=99, n_soft=4,
         )

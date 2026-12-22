@@ -6,7 +6,7 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Mapping, Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from neurobrix import branch_door as _branch_door
 
@@ -195,6 +195,26 @@ class RNNTSteps:
             return None
         sp_paths = list(cache_path.rglob("*.model"))
         return sp_paths[0] if sp_paths else None
+
+    def _rnnt_facts(self) -> Dict[str, Any]:
+        """The TDT decode's facts from `runtime/defaults.json` (contract 2.7.5), refused by name when
+        absent: the blank id (the joint's token logits are ids 0..blank_id, the blank last, NeMo's
+        layout; the duration logits follow), the durations (their count checked), the symbols allowed
+        per frame and the encoder's subsampling factor. No value of the engine's own."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+        d, where = self.ctx.pkg.defaults, "rnnt runtime/defaults.json"
+        facts = {k: read_fact(d, k, where=where, kind=int) for k in
+                 ("blank_id", "num_tdt_durations", "max_symbols_per_step", "subsampling_factor")}
+        durations = read_fact(d, "tdt_durations", where=where, kind=list)
+        if len(durations) != facts["num_tdt_durations"] or not all(
+                isinstance(x, int) and not isinstance(x, bool) for x in durations):
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'tdt_durations' = {durations!r} is not "
+                                  f"{facts['num_tdt_durations']} ints ('num_tdt_durations').")
+        if facts["max_symbols_per_step"] < 1 or facts["subsampling_factor"] < 1:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_symbols_per_step' and "
+                                  f"'subsampling_factor' are > 0: {facts}.")
+        facts["tdt_durations"] = list(durations)
+        return facts
 
     def _bind_window(self, features, length) -> None:
         # Bind under all possible keys the executor might look for (each branch's own tensors)
@@ -548,42 +568,33 @@ def resolve_vlm_embed_scale(
 def prepare_patch_pos_vlm_prompt_ids(
     ctx: Any,
     prompt: str,
-    defaults: Mapping[str, Any],
     *,
     has_image: bool,
     image_token_id: Optional[int],
     n_soft: int,
-) -> Tuple[List[int], int, int, int]:
+) -> Tuple[List[int], Optional[int], int, int]:
     """Pure-Python VLM prompt tokenization, image-placeholder expansion, and contiguous-span check.
 
     Shared by both ``pytorch/core/flow/vlm.py`` and ``triton/flow/vlm.py``
     (zero tensor ops; one common brick in ``core/``).
 
-    Returns ``(ids, pad_id, span_lo, span_hi)``.
+    Returns ``(ids, pad_id, span_lo, span_hi)``; ``pad_id`` is the tokenizer's pad fact with an image, else None.
     """
-    import json
     from pathlib import Path
     from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+    from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_texts, read_tokenizer_config
 
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:
         raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-    tc_path = Path(ctx.pkg.cache_path) / "modules" / "tokenizer" / "tokenizer_config.json"
-    tc = json.loads(tc_path.read_text(encoding="utf-8")) if tc_path.exists() else {}
-    pad_id = getattr(tokenizer, "pad_token_id", None)
-    if pad_id is None and tc.get("pad_token"):
-        _pt = tokenizer.encode(tc["pad_token"], add_special_tokens=False)
-        if isinstance(_pt, list) and len(_pt) == 1:
-            pad_id = int(_pt[0])
-    if pad_id is None:
-        _rp = defaults.get("pad_token_id", 0)
-        pad_id = int(_rp[0] if isinstance(_rp, list) and _rp else (_rp or 0))
+    # the pad id the image span is written with (contract 2.3, the tokenizer's fact): needed only with an image
+    pad_id = facts_of(tokenizer, "vlm prompt").require("pad_token_id") if has_image else None
     if has_image:
         if image_token_id is None:
             raise RuntimeError("ZERO FALLBACK: topology.flow.vlm must declare image_token_id.")
-        img_tok_str = tc.get("image_token") or tokenizer.decode([int(image_token_id)], skip_special_tokens=False)
-        boi = tc.get("boi_token") or ""
-        eoi = tc.get("eoi_token") or ""
+        # the image texts are the tokenizer's facts (contract 2.3, amendment 4), each refused by name when absent
+        img_tok_str, boi, eoi = image_prompt_texts(
+            read_tokenizer_config(Path(ctx.pkg.cache_path) / "modules" / "tokenizer"), "vlm prompt tokenizer_config.json")
         content = f"{boi}{img_tok_str * n_soft}{eoi}{prompt}"
     else:
         content = prompt
@@ -604,4 +615,4 @@ def prepare_patch_pos_vlm_prompt_ids(
                 f"got {len(pos)} positions after chat templating."
             )
         span_lo, span_hi = pos[0], pos[-1] + 1
-    return ids, int(pad_id), int(span_lo), int(span_hi)
+    return ids, pad_id, int(span_lo), int(span_hi)

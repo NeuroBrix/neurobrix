@@ -17,8 +17,7 @@ ZERO HARDCODE: All parameters from NBX container.
 from neurobrix.core.memory.manager import release_flow_memory
 import time
 import torch
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 
@@ -117,11 +116,8 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
     def _preprocess_audio(self, audio_config: Dict) -> None:
         """Load and preprocess audio to NeMo-compatible mel features.
 
-        NeMo preprocessing differs from Whisper:
-        - n_fft=512, window=400 (25ms), hop=160 (10ms)
-        - log mel with guard value
-        - per_feature normalization (subtract mean, divide by std per mel bin)
-        - optional dither (1e-5 Gaussian noise)
+        Every value of the mel is the container's (`mel_dsp.nemo_mel_params`, refused by name when
+        absent); the DSP is the shared numpy one (`mel_dsp.nemo_mel_np`).
         """
         audio_path = self.ctx.variable_resolver.resolved.get("global.audio_path")
         if audio_path is None:
@@ -129,76 +125,16 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
 
         device = self.ctx.primary_device
 
-        # Load audio
-        import soundfile as sf
-        audio, sr = sf.read(str(audio_path), dtype="float32")
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
-
-        # NeMo preprocessing params from the embedded model_config.yaml -
-        # the single source the numpy mirror reads too
-        # (mel_dsp.nemo_mel_params); the .nbx defaults keep precedence
-        # for the values the build carries.
+        # The NeMo mel of the shared numpy DSP (core/module/audio/mel_dsp.py, the one source both
+        # engines read), from the container's facts (modules/processor/preprocessor_config.json);
+        # only the valid frames are kept (a masked last frame is zero and never counted).
         from neurobrix.pytorch.core.flow.audio_utils import find_model_config_path
-        from neurobrix.core.module.audio.mel_dsp import nemo_mel_params
+        from neurobrix.core.module.audio.mel_dsp import load_audio, nemo_mel_np, nemo_mel_params
         _p = nemo_mel_params(find_model_config_path(self.ctx))
-        defaults = self.ctx.pkg.defaults
-        n_fft, win_length, hop_length, n_mels = _p["n_fft"], _p["win"], _p["hop"], _p["n_mels"]
-        target_sr = _p["sr"]
-        dither = defaults.get("dither", _p["dither"])
-
-        # Resample to the model's rate if needed
-        if sr != target_sr:
-            import numpy as np
-            target_len = int(len(audio) * target_sr / sr)
-            indices = np.linspace(0, len(audio) - 1, target_len)
-            audio = np.interp(indices, np.arange(len(audio)), audio).astype(np.float32)
-            sr = target_sr
-
         _log.debug(f"   [Audio] Loading: {audio_path}")
-
-        waveform = torch.from_numpy(audio).to(device=device, dtype=torch.float32)
-
-        # Pre-emphasis filter: y[n] = x[n] - 0.97*x[n-1]
-        preemph = defaults.get("preemphasis", _p["preemph"])
-        if preemph > 0:
-            waveform = torch.cat([waveform[:1], waveform[1:] - preemph * waveform[:-1]])
-
-        # Apply dither
-        if dither > 0:
-            waveform = waveform + dither * torch.randn_like(waveform)
-
-        # STFT
-        window = torch.hann_window(win_length, device=device)
-        stft = torch.stft(
-            waveform, n_fft=n_fft, hop_length=hop_length, win_length=win_length,
-            window=window, return_complex=True, center=True, pad_mode="reflect",
-        )
-        power_spectrum = stft.abs().pow(2)  # [n_fft//2+1, frames]
-
-        # Mel filterbank - R34 (Zero Outsider): NeuroBrix-internal numpy
-        # filterbank (htk, no norm) instead of torchaudio.melscale_fbanks.
-        # mel_dsp._mel_filters returns [n_mels, n_freqs]; transpose to
-        # [n_freqs, n_mels] to match the torchaudio layout (~5e-6 identical).
-        from neurobrix.core.module.audio.mel_dsp import _mel_filters as _nbx_mel_fb
-        import numpy as _np_fb
-        mel_fb = torch.from_numpy(
-            _np_fb.ascontiguousarray(
-                _nbx_mel_fb(sr, n_fft, n_mels, htk=True, norm=None).T)
-        ).to(device=device, dtype=power_spectrum.dtype)  # [n_fft//2+1, n_mels]
-
-        mel_spec = power_spectrum.T @ mel_fb  # [frames, n_mels]
-
-        # Log with guard
-        mel_spec = torch.log(mel_spec.clamp(min=1e-5))
-
-        # Per-feature normalization (NeMo normalize="per_feature")
-        mean = mel_spec.mean(dim=0, keepdim=True)
-        std = mel_spec.std(dim=0, keepdim=True).clamp(min=1e-5)
-        mel_spec = (mel_spec - mean) / std
-
-        # Transpose to [1, n_mels, frames] for encoder
-        features = mel_spec.T.unsqueeze(0)  # [1, n_mels, frames]
+        _mel, _valid = nemo_mel_np(load_audio(str(audio_path), _p["sample_rate"]), _p)
+        features = torch.from_numpy(_mel[:, :, :_valid]).to(device=device, dtype=torch.float32)
+        sr, hop_length = _p["sample_rate"], _p["hop"]
 
         actual_frames = features.shape[2]
         _log.debug(f"   [Audio] Features: {features.shape} (nemo_mel, {actual_frames} frames)")
@@ -241,14 +177,6 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: long-form RNNT needs the encoder's build-time frame "
                     "span from the DAG (no 3-D encoder input found).")
-            if not _p.get("source"):
-                # The overlap is converted with the SAME hop/rate the mel
-                # above was computed with; a legacy build without an
-                # embedded NeMo config runs both on the built-in NeMo
-                # values - said out loud, never silently (the rebuild
-                # that embeds model_config.yaml is D-PARAKEET-SYMBOLIC-T).
-                _log.debug(f"   [Audio] NeMo preprocessor params: built-in values "
-                           f"(no embedded config in this build) - sr={sr} hop={hop_length}")
             self._stt_overlap_mel = int(round(float(_lf["rnnt_overlap_seconds"]) * sr / hop_length))
             wins = []
             for _start, _valid in rnnt_window_plan(actual_frames, expected_frames,
@@ -302,7 +230,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
             actual_frames = input_length.item() if hasattr(input_length, 'item') else int(input_length)
             # Standard NeMo subsampling: (length - 1) // 2 applied twice = ~4x
             # More precisely: ceil(length / subsampling_factor)
-            sub_factor = self.ctx.pkg.defaults.get("subsampling_factor", 8)
+            sub_factor = self._rnnt_facts()["subsampling_factor"]
             T = min((actual_frames + sub_factor - 1) // sub_factor, T_padded)
         else:
             T = T_padded
@@ -323,10 +251,8 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                 joint_weights[k] = v.to(dtype)
 
         # TDT config
-        defaults = self.ctx.pkg.defaults
-        num_tdt_durations = defaults.get("num_tdt_durations", 1)
-        blank_id = defaults.get("blank_id", 1024)  # Usually vocab_size
-        vocab_size = defaults.get("vocab_size", 1024)
+        facts = self._rnnt_facts()
+        num_tdt_durations, blank_id = facts["num_tdt_durations"], facts["blank_id"]
 
         # Initialize
         tokens: List[int] = []
@@ -348,12 +274,7 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         # not (a non-blank with skip 0 keeps the frame); a plain RNNT
         # stays on the frame after a non-blank and moves one frame on a
         # blank; max_symbols_per_step guards the frame.
-        durations = defaults.get("tdt_durations")
-        if num_tdt_durations > 1 and durations is None:
-            durations = list(range(num_tdt_durations))
-            _log.debug(f"   [rnnt_decode] TDT durations: built-in consecutive "
-                       f"{durations} (not carried by this build)")
-        max_symbols_per_step = int(defaults.get("max_symbols_per_step", 10))
+        durations, max_symbols_per_step = facts["tdt_durations"], facts["max_symbols_per_step"]
         t = 0
         g = None                      # prediction-network output for (last_token, state)
         h_next = c_next = None
@@ -376,8 +297,8 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
                     enc_frame = enc_out[:, t, :]  # [1, D_enc]
                     logits = self._run_joint(enc_frame, g, joint_weights)
                     if num_tdt_durations > 1:
-                        token_logits = logits[:vocab_size + 1]  # vocab + blank
-                        skip = durations[int(logits[vocab_size + 1:].argmax().item())]
+                        token_logits = logits[:blank_id + 1]  # vocab + blank
+                        skip = durations[int(logits[blank_id + 1:].argmax().item())]
                     else:
                         token_logits = logits
                     pred_token = token_logits.argmax().item()

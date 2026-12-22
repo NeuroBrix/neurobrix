@@ -880,85 +880,10 @@ class RuntimeExecutor:
                 self.modules[mod_name] = config
 
     def _setup_tokenizer(self, mod_name: str, mod_data: Dict) -> None:
-        """Setup tokenizer module with max_length detection."""
+        """The tokenizer module: its runner and every fact from modules/<tok>/tokenizer_config.json alone
+        (container contract 2.3); no length is taken from a graph shape or another file."""
         module_path = mod_data.get("path", f"modules/{mod_name}").rstrip("/")
-        max_length = self._detect_tokenizer_max_length(mod_name)
-
-        if max_length is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Cannot determine tokenizer max_length for '{mod_name}'.\n"
-                "topology.json must contain shapes.input_ids for text component."
-            )
-
-        self.modules[mod_name] = self._load_tokenizer(module_path, max_length)
-
-    def _detect_tokenizer_max_length(self, mod_name: str) -> Optional[int]:
-        """Detect tokenizer max_length from topology or config."""
-        topology_components = self.pkg.topology.get("components", {})
-
-        # Map tokenizer to corresponding encoder
-        if mod_name == "tokenizer":
-            corresponding_encoder = "text_encoder"
-        elif mod_name.startswith("tokenizer_"):
-            suffix = mod_name[len("tokenizer_"):]
-            corresponding_encoder = f"text_encoder_{suffix}"
-        else:
-            corresponding_encoder = None
-
-        # Try from corresponding encoder
-        if corresponding_encoder and corresponding_encoder in topology_components:
-            comp_info = topology_components[corresponding_encoder]
-            shapes = comp_info.get("shapes", {})
-            if "input_ids" in shapes:
-                max_length = shapes["input_ids"][1]
-                return max_length
-
-        # Only the tokenizer's OWN encoder's fixed input length is a tokenization length. Another component's
-        # `input_ids` shape is not: a language model's decoder declares its build stimulus there ([1, 23]), the
-        # extent of a symbolic sequence axis, and taking it cut a raw prompt to 23 tokens on both branches (granite
-        # --no-chat, Mac 24/11). A prompt past what the run holds is refused by name (prompt_length.refuse_past_reach).
-
-        # Fallback: tokenizer_config.json
-        cache_path = ensure_extracted(Path(self._nbx_path_str))
-        module_path = self.pkg.modules.get(mod_name, {}).get("path", f"modules/{mod_name}")
-        tokenizer_config_path = cache_path / module_path / "tokenizer_config.json"
-        if tokenizer_config_path.exists():
-            try:
-                with open(tokenizer_config_path, encoding="utf-8") as f:
-                    tokenizer_config = json.load(f)
-                max_length = tokenizer_config.get("model_max_length")
-                if max_length is not None:
-                    return max_length
-            except Exception:
-                pass
-
-        # Fallback: defaults.json max_tokens (for audio/TTS models without text_encoder)
-        max_tokens = self.pkg.defaults.get("max_tokens")
-        if max_tokens is not None:
-            return max_tokens
-
-        # Fallback: max_position_embeddings from topology
-        for comp_name, comp_info in topology_components.items():
-            ev = comp_info.get("extracted_values", {})
-            mpe = ev.get("max_position_embeddings")
-            if mpe is not None:
-                return mpe
-
-        # Final fallback: reasonable default for TTS/audio models
-        flow_type = self.pkg.topology.get("flow", {}).get("type", "")
-        if flow_type in ("audio", "rnnt", "encoder_decoder", "audio_llm", "dual_ar", "tts_llm"):
-            return 2048
-
-        # ZERO FALLBACK: Crash if we cannot determine max_length
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine max_length for tokenizer '{mod_name}'.\n"
-            "Searched:\n"
-            "  1. topology.components.{encoder}.shapes.input_ids[1]\n"
-            "  2. modules/{mod_name}/tokenizer_config.json model_max_length\n"
-            "  3. defaults.json max_tokens\n"
-            "  4. topology.components.*.extracted_values.max_position_embeddings\n"
-            "All sources returned None."
-        )
+        self.modules[mod_name] = self._load_tokenizer(module_path)
 
     def _setup_executors(self) -> None:
         """Instantiate Neural Executors via Factory."""
@@ -1859,7 +1784,7 @@ class RuntimeExecutor:
                              what="graph tensor id", unknown_is_literal=True)
         return dag
 
-    def _load_tokenizer(self, module_path: str, max_length: int):
+    def _load_tokenizer(self, module_path: str):
         """Load tokenizer from extracted NBX cache."""
         from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
 
@@ -1873,7 +1798,7 @@ class RuntimeExecutor:
                 f"NBX path: {self._nbx_path_str}"
             )
 
-        return load_tokenizer_from_path(tokenizer_dir, max_length)
+        return load_tokenizer_from_path(tokenizer_dir, f"{self.pkg.manifest.get('model_name')} {module_path}")
 
     def _set_runtime_resolution_on_executors(self, merged_defaults: Dict[str, Any]) -> None:
         """Set runtime resolution on all executors for pos_embed scaling."""

@@ -35,12 +35,14 @@ from neurobrix.triton.scheduler.dpm_solver_pp import TritonDPMSolverPPScheduler
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.runtime_values import max_tokens_of, window_bound
+from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.flow.shared_steps import _require_default, encode_nopad   # both branches
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
-from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
+from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
+                                              speech_diffusion_prompt_ids)
 from nbxtensor import device as _nbx_device
 from neurobrix.triton.dtype import out_of_graph_store_half
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
@@ -55,66 +57,30 @@ def _to_numpy(t) -> np.ndarray:
     return np.asarray(t)
 
 
-# The LM's speech control tokens, as its tokenizer spells them.
-SPEECH_START_TOKEN = "<|vision_start|>"
-SPEECH_END_TOKEN = "<|vision_end|>"
-SPEECH_DIFFUSION_TOKEN = "<|vision_pad|>"
+_WHERE = "next_token_diffusion runtime/defaults.json"
 
 
-def special_token_id(tok, name: str) -> Optional[int]:
-    """A special token's id from the tokenizer (its own lookup, else a one-id encode); None when
-    the tokenizer does not know it as one token."""
-    for obj in (tok, getattr(tok, "_tokenizer", None)):
-        if obj is None:
-            continue
-        for fn in ("convert_tokens_to_ids", "token_to_id"):
-            f = getattr(obj, fn, None)
-            if f is not None:
-                try:
-                    v = f(name)
-                    if v is not None and int(v) >= 0:
-                        return int(v)
-                except Exception:
-                    pass
-    ids = encode_nopad(tok, name, add_special=False)
-    return int(ids[0]) if ids and len(ids) == 1 else None
-
-
-def control_token_ids(tok, defaults: Dict[str, Any]):
-    """(speech start, speech end, speech diffusion, eos, the valid next tokens) - every id resolved from the tokenizer
-    and the defaults, refused by name when one cannot be. The valid tokens are the rows the flow's constrained logits
-    project on (`_generate_kv`: last hidden @ their embedding rows): ONE rule for the flow and the derived census."""
-    def _require(nm: str, val: Optional[int]) -> int:
-        if val is None:
-            raise RuntimeError(f"ZERO FALLBACK: could not resolve {nm} token id from tokenizer/defaults.")
-        return int(val)
-
-    speech_start_id = _require("speech_start", special_token_id(tok, SPEECH_START_TOKEN))
-    speech_end_id = _require("speech_end", special_token_id(tok, SPEECH_END_TOKEN))
-    speech_diffusion_id = _require("speech_diffusion", special_token_id(tok, SPEECH_DIFFUSION_TOKEN))
-    _eos = defaults.get("eos_token_id")
-    if _eos is None:
-        _eos = special_token_id(tok, "<|endoftext|>")
-    eos_token_id = _require("eos", _eos)
+def control_token_ids(tok, defaults):
+    """(speech start, speech end, speech diffusion, eos, the valid next tokens): the speech ids the container's creator
+    facts (contract 2.7.5, amendment 7), EOS and BOS the tokenizer's contract facts (2.3), each refused by name when
+    absent. The valid tokens are the rows the flow's constrained logits project on (`_generate_kv`: last hidden @ their
+    embedding rows): ONE rule for the flow and the derived census."""
+    speech_start_id, speech_end_id, speech_diffusion_id = speech_diffusion_ids(defaults, _WHERE)
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    facts = facts_of(tok, "next_token_diffusion (triton)")
+    eos_token_id = facts.require_one("eos_token_id")
     valid: List[int] = [speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id]
-    bos_token_id = defaults.get("bos_token_id")
+    bos_token_id = facts.bos_token_id     # null at the creator: no BOS row
     if bos_token_id is not None:
         valid.append(int(bos_token_id))
     return speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id, valid
 
 
-def speaker_prompt_ids(tok, prompt: str, speech_start_id: int) -> List[int]:
-    """The LM's prompt context: the speaker instruction around `prompt`, closed by the speech
-    start token. The flow prefills it; the derived census keys its length from here."""
-    system_prompt = (" Transform the text provided by various speakers into speech output, "
-                     "utilizing the distinct voice of each respective speaker.\n")
-    ids: List[int] = []
-    ids += encode_nopad(tok, system_prompt, add_special=True)
-    ids += encode_nopad(tok, " Text input:\n", add_special=False)
-    ids += encode_nopad(tok, f" Speaker 0: {prompt}\n", add_special=False)
-    ids += encode_nopad(tok, " Speech output:\n", add_special=False)
-    ids += [int(speech_start_id)]
-    return ids
+def speaker_prompt_ids(tok, prompt: str, defaults) -> List[int]:
+    """The LM's prompt context, the creator processor's (`speech_diffusion_prompt_ids`, contract 2.7.5): the flow
+    prefills it; the derived census keys its length from here."""
+    return speech_diffusion_prompt_ids(
+        lambda text, add_special: encode_nopad(tok, text, add_special=add_special), defaults, prompt, _WHERE)
 
 
 class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
@@ -126,6 +92,13 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     SEMANTIC_TOK = "model.semantic_tokenizer"
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
+
+    def _guidance_formula(self) -> str:
+        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
+        if getattr(self, "_cfg_formula", None) is None:
+            from neurobrix.core.cfg_steps import cfg_formula_of
+            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
+        return self._cfg_formula
 
     # ─── public entry ──────────────────────────────────────────────────────────
     @refuses_a_cloned_voice_without_its_clip
@@ -153,7 +126,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         # ── generation / diffusion params (data-driven) ──
         _ov = self.ctx.variable_resolver.resolved
-        max_steps = int(max_tokens_of(_ov, defaults))
         ddpm_steps = int(_require_default(defaults, "ddpm_num_inference_steps"))
         _cfg_override = _ov.get("global.guidance_scale")
         cfg_scale = (float(_cfg_override) if _cfg_override is not None
@@ -168,7 +140,12 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         if prompt is None or prompt == "":
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires --prompt text.")
 
-        prompt_ids = speaker_prompt_ids(tok, prompt, speech_start_id)
+        prompt_ids = speaker_prompt_ids(tok, prompt, defaults)
+        # The bound: the request's, else the container's; a null (the creator decodes to the window) is the window
+        # the prompt leaves, tightened by the creator's max_length_times (contract 2.7.3/2.7.5, amendment 7)
+        max_steps = int(max_tokens_of(_ov, defaults, open_bound=lambda: window_bound(
+            defaults, len(prompt_ids),
+            times=read_fact(defaults, "max_length_times", where=_WHERE, kind=int))))
         _log.debug(f"   [{self.LM}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         for comp in (self.LM, self.HEAD, self.ACOUSTIC_TOK, self.SEMANTIC_TOK,
@@ -479,7 +456,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
-            half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale)
+            half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             out = sched.step(eps_full, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out

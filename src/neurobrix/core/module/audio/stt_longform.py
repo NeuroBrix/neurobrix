@@ -59,12 +59,14 @@ def _lookup_special_token_id(token_str: str, tokenizer) -> Optional[int]:
     """Look up a special token like `<|fr|>` in an embedded tokenizer."""
     if tokenizer is None:
         return None
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    unk_id = facts_of(tokenizer, "stt control token").unk_token_id     # null at the creator: no id is the unknown
     for method in ("token_to_id", "convert_tokens_to_ids"):
         fn = getattr(tokenizer, method, None)
         if not callable(fn):
             continue
         tid = fn(token_str)
-        if isinstance(tid, int) and tid >= 0 and tid != getattr(tokenizer, "unk_token_id", None):
+        if isinstance(tid, int) and tid >= 0 and tid != unk_id:
             return int(tid)
     get_vocab = getattr(tokenizer, "get_vocab", None)
     if callable(get_vocab):
@@ -178,8 +180,10 @@ def whisper_begin_index(forced_map: Dict[int, int]) -> int:
 
 def apply_whisper_logit_rules(logits: np.ndarray, generated: Sequence[int],
                               defaults: dict, ts_ids: Optional[Tuple[int, int]],
-                              begin: int, *, timestamps: bool) -> np.ndarray:
+                              begin: int, *, timestamps: bool, eos_token_id: int) -> np.ndarray:
     """Vendor logit rules, in place on one float row (the last position).
+
+    `eos_token_id` is the tokenizer's EOS fact (contract 2.3): the timestamp grammar bounds plain text below it.
 
     Always: `suppress_tokens`, and `begin_suppress_tokens` at the first
     free position - when the build carries them. In long-form
@@ -203,7 +207,7 @@ def apply_whisper_logit_rules(logits: np.ndarray, generated: Sequence[int],
         return logits
 
     no_ts, ts_begin = ts_ids
-    eos = int(defaults["eos_token_id"])
+    eos = int(eos_token_id)
     logits[no_ts] = _NEG
 
     seq = list(generated[begin:])

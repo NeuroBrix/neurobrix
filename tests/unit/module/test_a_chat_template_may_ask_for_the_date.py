@@ -18,6 +18,7 @@ import pytest
 jinja2 = pytest.importorskip("jinja2")
 
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer  # noqa: E402
+from tests.unit.tokenizer_facts import facts  # noqa: E402
 
 
 class _Enc:
@@ -27,8 +28,7 @@ class _Enc:
 def _renderer(template: str) -> HFTokenizer:
     t = HFTokenizer.__new__(HFTokenizer)
     t._chat_template = template
-    t._bos_token = "<s>"
-    t._eos_token = "</s>"
+    t._facts = facts(chat_template=template, bos_token="<s>", eos_token="</s>")
     t._tokenizer = type("T", (), {"encode": staticmethod(lambda s: _Enc())})()
     return t
 

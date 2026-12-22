@@ -195,9 +195,11 @@ def test_b6_plan_reuses_run_gates_no_invented_defaults(tmp_path, monkeypatch):
     up_file = tmp_path / "up.json"
     up_file.write_text(json.dumps(pi_up))
     branch_door._CHOSEN[0] = None
-    _, err_up, rc_up = _run_cli(["plan", "--plan-inputs", str(up_file), "--triton", "--json"])
-    assert rc_up == 1
-    assert "batch_size" in err_up
+    out_up, err_up, rc_up = _run_cli(["plan", "--plan-inputs", str(up_file), "--triton", "--json"])
+    # contract 2.8 (amendment 6): the batch is an engine setting, one item when the request states none; a container
+    # without batch_size plans (one item), it is not refused; the dtype stays the container's to state
+    assert rc_up == 0, err_up
+    assert json.loads(out_up)["strategy"], out_up
 
 
 def test_b6_run_explain_plan_and_plan_share_one_brick(tmp_path, monkeypatch):

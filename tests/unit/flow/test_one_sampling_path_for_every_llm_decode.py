@@ -69,7 +69,7 @@ def test_every_decode_flow_samples_through_the_one_path(rel):
 def test_the_triton_text_table_reads_the_requested_penalty():
     from neurobrix.triton.flow.autoregressive import _build_generator_config
     container = {"max_tokens": 8, "temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0}
-    config = _build_generator_config(container, _resolver({"repetition_penalty": 1.3}))
+    config = _build_generator_config(container, _resolver({"repetition_penalty": 1.3}), None)
     assert config["repetition_penalty"] == 1.3
 
 

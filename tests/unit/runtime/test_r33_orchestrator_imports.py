@@ -71,7 +71,7 @@ ORCHESTRATOR_MODULES = [
     # batch D (the input boundary: tokens, images, audio enter the engine's container)
     "neurobrix.core.module.tokenizer",
     "neurobrix.core.module.tokenizer.sp_tokenizer",
-    "neurobrix.core.module.tokenizer.factory",
+    "neurobrix.core.module.tokenizer.contract",
     "neurobrix.core.module.vision.input_processor",
     "neurobrix.pytorch.core.module.audio.input_processor",
     "neurobrix.cli.commands.run",

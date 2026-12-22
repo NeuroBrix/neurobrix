@@ -76,6 +76,11 @@ dependencies = [
     "pydantic>=2.0.0",
     "packaging>=21.0",
     "jinja2>=3.0.0",          # chat-template rendering (prompt string only)
+    # The prompt cleaning diffusion creators run before tokenizing (container contract 2.3 text_normalization,
+    # core/module/text/normalization.py): their code calls ftfy.fix_text and BeautifulSoup, so the engine computes
+    # with the same libraries (pure Python, both branches); floors = the oldest versions the port was proven equal on.
+    "ftfy>=6.0.3",
+    "beautifulsoup4>=4.9.3",
     # Media file I/O at the CLI boundary (read input / write output - not compute)
     "Pillow>=10.0.0",
     "soundfile>=0.12.0",

@@ -40,9 +40,8 @@ class TritonGenerator:
         self.top_p: float = config["top_p"]
         self.top_k: int = config["top_k"]
         self.repetition_penalty: float = config["repetition_penalty"]
-        self.eos_token_id = config.get("eos_token_id")
-        self.pad_token_id: Optional[int] = config.get("pad_token_id")
-        # defaults.json is vendor-faithful: eos_token_id may be a single id
+        self.eos_token_id = config["eos_token_id"]      # the tokenizer's EOS fact the flow put in (None: no stop id)
+        # the contract types it int | list[int] | null: eos_token_id may be a single id
         # or a list of ids (e.g. <|im_end|> + <|endoftext|>). Normalize once;
         # the stop check is a membership test.
         _eos = self.eos_token_id

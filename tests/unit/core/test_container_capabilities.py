@@ -4,6 +4,7 @@ import json
 import sys
 
 from neurobrix.core.runtime.capabilities import describe_container_capabilities
+from tests.unit.tokenizer_facts import config as contract_config
 
 
 def _write_container(root, *, manifest, topology=None, defaults=None, chat_template=None, added_tokens=None):
@@ -14,6 +15,7 @@ def _write_container(root, *, manifest, topology=None, defaults=None, chat_templ
     if chat_template is not None or added_tokens is not None:
         tok_dir = root / "modules" / "tokenizer"
         tok_dir.mkdir(parents=True, exist_ok=True)
+        (tok_dir / "tokenizer_config.json").write_text(json.dumps(contract_config()), encoding="utf-8")
         if chat_template is not None:
             (tok_dir / "chat_template.jinja").write_text(chat_template, encoding="utf-8")
         if added_tokens is not None:

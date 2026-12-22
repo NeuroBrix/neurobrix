@@ -50,14 +50,15 @@ def _write_whisper_tokenizer_dir(tok_dir):
         },
     }
     (tok_dir / "tokenizer.json").write_text(json.dumps(tok_json), encoding="utf-8")
-    (tok_dir / "tokenizer_config.json").write_text(json.dumps({"eos_token": "<|endoftext|>"}), encoding="utf-8")
+    from tests.unit.tokenizer_facts import config
+    (tok_dir / "tokenizer_config.json").write_text(json.dumps(config(eos_token="<|endoftext|>")), encoding="utf-8")
     return tok_dir
 
 
 def test_real_hf_tokenizer_whisper_language_task_and_unknown_refusal(tmp_path):
-    from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer
+    from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
 
-    tok = HFTokenizer(str(_write_whisper_tokenizer_dir(tmp_path / "tok") / "tokenizer.json"))
+    tok = load_tokenizer_from_path(_write_whisper_tokenizer_dir(tmp_path / "tok"))
     defaults = {"forced_decoder_ids": [[1, 50259], [2, 50359], [3, 50363]]}
 
     # Explicit language + translate through real HFTokenizer (special tokens in added_tokens, not vocab)

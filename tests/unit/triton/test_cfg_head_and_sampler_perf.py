@@ -7,6 +7,7 @@ import numpy as np
 from neurobrix.triton import samplers as samplers_mod
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 from neurobrix.triton.flow.autoregressive import TritonImageStrategy
+from neurobrix.core.cfg_steps import CFGSteps   # the one combination both engines inherit
 
 
 class _MiniTensor:
@@ -46,6 +47,7 @@ def test_cfg_get_logits_batches_head_into_single_run(monkeypatch) -> None:
     strat = TritonImageStrategy.__new__(TritonImageStrategy)
     strat._use_cfg = True
     strat._cfg_weight = 3.0
+    strat._cfg_formula = "uncond_plus_scale_diff"   # Janus: logit_uncond + cfg_weight * (logit_cond - logit_uncond)
     strat._head_in = "x"
 
     head_calls = []
@@ -60,7 +62,8 @@ def test_cfg_get_logits_batches_head_into_single_run(monkeypatch) -> None:
     monkeypatch.setattr(
         TritonCFGEngine,
         "apply_guidance",
-        staticmethod(lambda cond, uncond, w: _MiniTensor(uncond.numpy() + w * (cond.numpy() - uncond.numpy()))),
+        staticmethod(lambda cond, uncond, w, formula: _MiniTensor(
+            CFGSteps.apply_guidance(cond.numpy(), uncond.numpy(), w, formula))),
     )
 
     hidden = _MiniTensor(np.arange(2 * 4 * 6, dtype=np.float32).reshape(2, 4, 6))
