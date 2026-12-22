@@ -509,7 +509,7 @@ def _encode_with_mask(text, max_length=None, padding=True, add_special_tokens=Tr
 
 def test_text_processor_diffusion_applies_chat_template_when_declared():
     tok = MagicMock()
-    tok.facts = _z_image_facts(chat_template_kwargs={"enable_thinking": True})
+    tok.facts = _z_image_facts(chat_template_kwargs={"add_generation_prompt": True, "enable_thinking": True})
     tok.has_chat_template.return_value = True
     tok.apply_chat_template.return_value = "<|im_start|>user\na cat<|im_end|>\n<|im_start|>assistant\n<think>\n"
     tok.encode_with_mask.side_effect = _encode_with_mask

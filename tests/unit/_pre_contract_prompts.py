@@ -80,3 +80,21 @@ def child_env(env: dict, tmp_path: Path) -> dict:
     repo = Path(__file__).resolve().parents[2]
     parts = [str(site), env.get("PYTHONPATH", ""), str(repo)]
     return {**env, "PYTHONPATH": os.pathsep.join(p for p in parts if p)}
+
+
+def admit_pre_contract_containers(monkeypatch) -> None:
+    """Open an installed container of this rack built before the symbolic fixed point stamp.
+
+    The tools open a container only when every graph declares the fixed point (`nbx.fixed_point.refuse_unstamped`),
+    as the engine loads it. The installed containers recorded above predate that stamp; a test that plans one tests
+    the plan, not the stamp, so only those named containers are admitted: any other unstamped container is still
+    refused by name.
+    """
+    from neurobrix.nbx import fixed_point as fp
+    installed = {model for model, _prompt, _thinking in COUNTED_ON_MAIN}
+    real = fp.refuse_unstamped
+
+    def refuse(cache_path, topology):
+        if Path(cache_path).name not in installed:
+            real(cache_path, topology)
+    monkeypatch.setattr(fp, "refuse_unstamped", refuse)

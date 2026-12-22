@@ -177,8 +177,9 @@ def test_an_instance_computes_at_the_plan_s_dtype_never_the_stored_one(monkeypat
     (`instances.plan_dtypes`, `derived_census.plan_record`: the census's own source), never the container's stored
     dtype: TinyLlama stores bfloat16, a V100 plan computes it in float16 (no bf16 there). What this test would do if
     the instances read the manifest: bfloat16 instances, keys the engine never forms on that card - RED. Card-less."""
-    from tests.unit._pre_contract_prompts import pin_pre_contract_prompt_lengths
+    from tests.unit._pre_contract_prompts import admit_pre_contract_containers, pin_pre_contract_prompt_lengths
     pin_pre_contract_prompt_lengths(monkeypatch)   # an installed container built before the tokenizer contract
+    admit_pre_contract_containers(monkeypatch)     # and before the symbolic fixed point stamp
     from tests.conftest import installed_container
     import derived_census as DC
     root = installed_container("TinyLlama-1.1B-Chat-v1.0")
@@ -298,8 +299,9 @@ def test_an_op_the_plan_cuts_at_op_level_is_named_never_instanced_whole(monkeypa
     # components in temporal chunks and their ops in tiles. The instances follow the plan's cuts
     # (`derived_census.cut_bindings`) and an op the plan tiles is skipped by name. RED on 5e1301ad (every op of the
     # component instanced at the request's extent).
-    from tests.unit._pre_contract_prompts import pin_pre_contract_prompt_lengths
+    from tests.unit._pre_contract_prompts import admit_pre_contract_containers, pin_pre_contract_prompt_lengths
     pin_pre_contract_prompt_lengths(monkeypatch)   # an installed container built before the tokenizer contract
+    admit_pre_contract_containers(monkeypatch)     # and before the symbolic fixed point stamp
     from tests.conftest import installed_container
     import derived_census as DC
     root = installed_container("TinyLlama-1.1B-Chat-v1.0")
