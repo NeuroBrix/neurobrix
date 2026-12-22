@@ -128,6 +128,17 @@ def test_an_addition_s_factor_is_read_where_it_is_written(branch):
     assert not one(_op("aten::add", "ab", "c", ab, {"alpha": _s(2)}))
 
 
+@BRANCHES
+@pytest.mark.parametrize("written", [{"kwargs": {"epsilon": 3e-5}}, {"kwargs": {"epsilon": _s(3e-5)}}])
+def test_a_norm_s_epsilon_is_the_one_its_graph_writes(branch, written):
+    norm = {"input_tensor_ids": ["s", "w"], "output_tensor_ids": ["n"], "attributes": {"args": [], **written}}
+    if branch == "pytorch":
+        assert _store(branch)._rms_epsilon(norm) == 3e-5
+    else:
+        fused = _store(branch)._build_residual_rms_op("x", "r", "s", {}, norm, {t: {} for t in "xrswn"})
+        assert _s(3e-5) in (fused["attributes"]["kwargs"]["epsilon"], _s(fused["attributes"]["kwargs"]["epsilon"]))
+
+
 def _gated_unit(kwargs):
     """gelu(gate) * up, then the projection down that reads it: the gated unit's activation and product."""
     tensors = {t: {"shape": [2, 8, 16], "dtype": "float32"} for t in ("gate", "up", "a", "p")}
@@ -284,10 +295,11 @@ def _convolution(branch, x, w, y, args):
 
 
 @BRANCHES
-def test_a_video_convolution_is_chunked_on_the_stride_its_graph_writes(branch):
-    """At a stride of 2 the one-shot path fits the budget; read as 1, it holds eight times more and is cut."""
-    def cut(stride, budget, transposed=False):
-        args = [_l(*[stride] * 3), _l(1, 1, 1), _l(1, 1, 1), _s(transposed), _l(0, 0, 0), _s(1)]
+def test_a_video_convolution_is_chunked_on_the_arguments_its_graph_writes(branch):
+    """At a stride of 2 the one-shot path fits the budget; read as 1, it holds eight times more and is cut. A padding
+    adds frames, a dilation takes some away."""
+    def cut(stride, budget, transposed=False, padding=1, dilation=1):
+        args = [_l(*[stride] * 3), _l(padding, 1, 1), _l(dilation, 1, 1), _s(transposed), _l(0, 0, 0), _s(1)]
         found = []
         for g, _op_, p in _convolution(branch, [1, 64, 65, 512, 512], [64, 64, 3, 3, 3], [1, 64, 65, 512, 512], args):
             solver = _twin(branch, "solver").PrismSolver()
@@ -298,6 +310,8 @@ def test_a_video_convolution_is_chunked_on_the_stride_its_graph_writes(branch):
     budgets = [n * 256 * MB for n in range(1, 64)]
     one, two = ([cut(st, b) == ["c"] for b in budgets] for st in (1, 2))
     assert sum(one) > sum(two), "the stride changes what the convolution holds"
+    padded, dilated = (sum(cut(1, b, **more) == ["c"] for b in budgets) for more in ({"padding": 16}, {"dilation": 16}))
+    assert padded > sum(one) > dilated > 0
     b = budgets[one.index(False) - 1]
     assert cut(1, b) == ["c"] and cut(2, b) == [] and cut(1, b, transposed=True) == []
 
@@ -400,3 +414,14 @@ def test_a_speech_graph_s_axes_are_read_where_they_are_written():
         _op("aten::scaled_dot_product_attention", ["q", "k", "v"], ["y"], [_t("q"), _t("k"), _t("v"), *tail], kw), {}, set())
     assert causal(_s(None), _s(0.0), _s(True)) and causal(is_causal=_s(True)) and causal(is_causal=True)
     assert not causal(_s(None), _s(0.0), _s(False)) and not causal()
+
+
+@pytest.mark.parametrize("kind, args, safe", [
+    ("transpose", [_s(1), _s(2)], True), ("transpose", [_s(3), _s(1)], False), ("transpose", [_s(1), _s(-1)], False),
+    ("permute", [_l(0, 2, 1, 3)], True), ("permute", [_l(0, 1, 3, 2)], False)])
+def test_a_speech_graph_s_axis_moves_are_read_where_they_are_written(kind, args, safe):
+    """An exchange that leaves the feature axis last mixes no position into it; any other needs a proof."""
+    from neurobrix.core.flow import speech_cfm as SP
+    op = _op(f"aten::{kind}", ["x"], ["y"], [_t("x"), *args])
+    tensors = {"x": {"shape": [1, 2, 8, 16], "dtype": "float32"}}
+    assert SP._op_is_safe_axis_move("o", op, {"o": op}, tensors, {}, {}, set(), set(), set()) is safe
