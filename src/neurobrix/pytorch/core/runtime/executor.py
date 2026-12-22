@@ -1088,6 +1088,52 @@ class RuntimeExecutor:
         weight_mb = float(getattr(mem, "weight_mb", 0.0) or 0.0)
         return max(0.0, float(demand_mb) - weight_mb - overhead_mb), False
 
+    def _release_for_a_new_plan(self) -> bool:
+        """Every component released and the cache returned, so that Prism reads a card this process no longer holds.
+        Returns the persistence in force before, which a refused plan gives back (`hold_components`)."""
+        was_warm = self._persistent_mode
+        # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold
+        self.hold_components(False)
+        for name, ex in list(self.executors.items()):
+            self._unload_component_weights(name)
+            getattr(ex, "release_invariant_state", lambda: None)()
+        _release_device_memory(self._get_primary_device())
+        return was_warm
+
+    def _take_plan(self, new_plan, changed: list, persistent: bool) -> None:
+        """`new_plan` becomes the plan this executor runs: `changed` (the components it executes otherwise) rebuilt, the
+        strategy, the flow and the op tiling read from it. `persistent` is applied before any executor is rebuilt
+        (`_build_executor` copies it): a plan priced phase by phase is served cold, its components never held together."""
+        from neurobrix.core.workspace import adopt_load_ceiling
+        self.plan, self._strategy_name = new_plan, new_plan.strategy
+        adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
+        self.hold_components(persistent)
+        for c in changed:
+            self.executors[c] = self._build_executor(c)
+            self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor
+        self._init_strategy()
+        if self._flow_ctx is not None:         # None: a plan taken before the first request
+            self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
+        self._input_synthesizer.plan = self.plan
+        self._apply_plan_tiling(components=set(changed))
+
+    def replan_between_requests(self, solve, persistent) -> list:
+        """The plan `solve()` gives, taken before a request's first step (a serving daemon whose request is of another
+        size than its plan's, `serving/request_plan`): every component released first, so the plan is priced on the card
+        as the request will find it. A refusal leaves the plan and the persistence as they were; the weights load again
+        at the next request. `persistent`: the daemon's warm or cold decision for a plan. Returns the components the plan
+        executes otherwise."""
+        from neurobrix.core.runtime.replan import signature
+        was_warm = self._release_for_a_new_plan()
+        try:
+            new_plan = solve()
+        except BaseException:
+            self.hold_components(was_warm)
+            raise
+        changed = [c for c in self.executors if signature(self.plan, c) != signature(new_plan, c)]
+        self._take_plan(new_plan, changed, persistent(new_plan))
+        return changed
+
     def _replan_after_oom(self, comp_name: str, failure: str, demand_mb: Optional[float] = None) -> None:
         """Growth and the component's observed demand (`demand_mb`) recorded, every component unloaded and the cache
         released, Prism asked again; its plan applied where it changes a component left, else (or on Prism's refusal)
@@ -1116,34 +1162,15 @@ class RuntimeExecutor:
             raise RuntimeError(f"{said}; {comp_name} holds state between its calls ({', '.join(held[comp_name])}), so "
                                f"its failed call cannot be run again in this run: the next run plans with the record")
         loaded = [c for c, e in self.executors.items() if getattr(e, "_weights_loaded", False) and c != comp_name]
-        was_warm = self._persistent_mode
-        # a warm daemon's components keep their weights through an unload (`_unload_component_weights`): released cold,
-        # so the re-plan reads a card they no longer hold; the new plan's decision is taken below
-        self.hold_components(False)
-        for name, ex in list(self.executors.items()):
-            self._unload_component_weights(name)
-            getattr(ex, "release_invariant_state", lambda: None)()
-        # every component released: the re-plan reads the card's free memory, the range's free chunks returned
-        _release_device_memory(self._get_primary_device())
+        was_warm = self._release_for_a_new_plan()
         try:
             new_plan, changed = self._replanned_plan(comp_name, said, held, again=again)
         except RuntimeError:
             self.hold_components(was_warm)          # refused: the daemon keeps the decision it had
             raise
-        old_strategy, self.plan, self._strategy_name = self.plan.strategy, new_plan, new_plan.strategy
-        from neurobrix.core.workspace import adopt_load_ceiling
-        adopt_load_ceiling(self.plan)          # the loads again under the new plan read at its ceiling
-        # a daemon's warm or cold decision for the new plan (a run's persistence as it was), before any executor is
-        # rebuilt (`_build_executor` copies it): a plan priced phase by phase is served cold, its components never held
-        # together
-        self.hold_components(self.replan.persistent(new_plan) if self.replan.persistent is not None else was_warm)
-        for c in changed:
-            self.executors[c] = self._build_executor(c)
-            self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor
-        self._init_strategy()
-        self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
-        self._input_synthesizer.plan = self.plan
-        self._apply_plan_tiling(components=set(changed))
+        old_strategy = self.plan.strategy
+        # a daemon's warm or cold decision for the new plan (a run's persistence as it was)
+        self._take_plan(new_plan, changed, self.replan.persistent(new_plan) if self.replan.persistent is not None else was_warm)
         for c in self._held_beside_after_replan(comp_name, loaded):
             self._ensure_weights_loaded(c)      # loaded again under the new plan (flows may run it directly)
         note = (f"[Prism] re-planned after a device out-of-memory: {said}; plan {old_strategy} -> {new_plan.strategy}, "

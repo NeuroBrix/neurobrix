@@ -41,6 +41,7 @@ def _engine() -> InferenceEngine:
     e.max_context = None       # no --max-context: the session holds the plan's whole reach
     e._container = SimpleNamespace(_cache_path=None)
     e._plan = e._executor.plan = SimpleNamespace(strategy="single_gpu", primary_device="cpu", loading_mode="eager")
+    e._plan_for = lambda asked: None      # the plan of a request's size has its own test (a request of another size)
     return e
 
 
