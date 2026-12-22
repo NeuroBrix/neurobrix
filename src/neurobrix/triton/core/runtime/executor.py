@@ -373,42 +373,19 @@ class RuntimeExecutor:
             self._init_strategy()
             self._is_setup = True
 
-    def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
-        """Arm the run's random streams, once per request, in EVERY mode.
+    def _arm_random_stream(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
+        """Arm the run's one random stream, once per request and in every mode, with the seed of the run
+        (`core.runtime.run_seed`), and record that seed as `global.seed`.
 
-        The shared run stream (`nbxtensor/random/rng_stream`, torch-free) carries the request's seed
-        (`global.seed`, else the container's default) for both engines: THE ONE DRAW (owner
-        2026-10-13) - every seeded `init: randn` variable is the vendor's CPU draw from it,
-        the same bytes in the compiled and the Triton branch - and, in the Triton branch,
-        every draw the graph makes (a sampler's multinomial, a scheduler's noise, a vocoder's
-        random phase: `aten.rand` inside Kokoro's decoder was the one that escaped when only
-        two flows armed it). Armed for the Triton branch only, the compiled branch's seeded
-        run found the stream inactive and drew its initial noise unseeded (Wan2.1-I2V native,
-        2026-10-13 12:09: the Triton arm on the vendor's draw bit for bit, the native arm on
-        an uncorrelated one). The ATen branch's graph-level random ops keep drawing from the
-        run's sampling generator (graph/run_generator), the stream the scheduler noise comes
-        from, never from a second stream on the same seed. A seedless request keeps the
-        unseeded draw in each engine, as before."""
-        from nbxtensor import random as rng_stream
-        rng_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
-
-    @staticmethod
-    def run_seed(inputs: Dict[str, Any], merged_defaults: Dict[str, Any]):
-        """The seed a request runs under: the request's `global.seed` when it
-        carries one, else the merged defaults' (family, generation type, then
-        the container - the same source the ATen branch's sampling generator
-        reads, R30). Two holes this closes, found by the CogVideoX-2b
-        fingerprint walk (2026-09-16: the first differing op between two
-        runs was the initial latent's view): the CLI puts `global.seed` in the
-        request as None when no --seed is given, and `dict.get(key, default)`
-        returns that None instead of the default; and the default read was
-        the container's alone, which declares no seed, while the family
-        declares 42 - so the Triton stream ran unseeded on every seedless
-        request and the ATen branch did not."""
-        seed = inputs.get("global.seed")
-        if seed is None:
-            seed = merged_defaults.get("seed")
-        return seed
+        THE ONE DRAW (owner 2026-10-13): the initial noise, the random ops of the graphs and the noise of the
+        scheduler's steps are the next values of this stream, the creator's one CPU generator for the seed, the same
+        bytes in both branches."""
+        from nbxtensor import random as run_stream
+        from neurobrix.core.runtime.run_seed import run_seed
+        seed = run_seed(inputs, merged_defaults)
+        if seed is not None:
+            self.variable_resolver.set("global.seed", seed)
+        run_stream.set_run_seed(seed)
 
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
         """A request run to its end: `execute_steps` drained, the same operations in the same order."""
@@ -533,7 +510,7 @@ class RuntimeExecutor:
 
         ctx = self._flow_context(kv_session, constraint, scope)
 
-        self._arm_random_streams(inputs, merged_defaults)
+        self._arm_random_stream(inputs, merged_defaults)
         self._flow_ctx = ctx
         self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
@@ -859,7 +836,8 @@ class RuntimeExecutor:
                 # keys (contract 2.4 `sigma_schedule`, `dynamic_shift_length`), in the config this factory reads.
                 # The Triton branch's own zero-torch scheduler (the PyTorch branch's executor builds the torch one).
                 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
-                self.modules[mod_name] = TritonSchedulerFactory.create(config)
+                self.modules[mod_name] = TritonSchedulerFactory.create(
+                    config, f"{self.pkg.manifest.get('model_name') or ''} modules/{mod_name}/{mod_name}_config.json")
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)
             else:

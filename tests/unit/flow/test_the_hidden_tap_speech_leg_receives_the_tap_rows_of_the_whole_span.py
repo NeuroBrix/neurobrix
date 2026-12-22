@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from tests.unit.tokenizer_facts import runner
+from tests.unit.vlm_container import front_end
 
 PROMPT_IDS = [5, 6, 7, 8, 9]
 GENERATED = [21, 22, 23, 0]      # the eos ends the decode: it is sampled, never fed
@@ -50,6 +51,7 @@ def _ctx(tmp_path, dtype):
     tensors = {"input::inputs_embeds": {"shape": ["B", "S", HIDDEN]}, "input::position_ids": {"shape": ["B", "S"]}}
     (tmp_path / "components" / "lm").mkdir(parents=True)
     (tmp_path / "components" / "lm" / "graph.json").write_text(json.dumps({"tensors": tensors}))
+    front_end(tmp_path)
     lm = types.SimpleNamespace(_dag={"tensors": tensors})
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology=topology, defaults={"max_tokens": 16},

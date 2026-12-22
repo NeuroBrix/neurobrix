@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
     CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
@@ -337,12 +338,7 @@ class SpeechCFMLeg(FlowLeg):
             "text_embedding", "hidden_projection", "backbone", "codec_head", "codec_embedding",
         )}
         # The request's seed (its --seed, else the container's): the codec draws and the solver noise.
-        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
-        seed = RuntimeExecutor.run_seed(self.resolved, self.ctx.pkg.defaults)
-        if seed is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
-                               "re-import a current build or pass --seed.")
-        seed = int(seed)
+        seed = seed_of(self.resolved)
         # ── 1. tts span over the full sequence ──────────────────────
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) - {len(span_ids)} tokens, seed={seed}")

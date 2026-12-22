@@ -25,13 +25,14 @@ mirrors the vendor pipeline op-for-op:
 
 Every model value is read at its contract place (core.flow.image_gen.image_gen_facts):
 no model names, no literals (ZERO FALLBACK on missing contract keys).
-The RNG is the generation.seed chain (CLI global.seed override >
-defaults.seed > raise), driving latent init deterministically.
+The initial latents are the next draw of the run's seeded stream, in the
+scheduler's declared `noise_dtype`.
 """
 import time
 from typing import Any, Dict
 import torch
 from neurobrix.core.flow.base import FlowLeg
+from neurobrix.pytorch import run_stream
 from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts, log  # this file's pure names: one object, shared state
 
 
@@ -59,24 +60,17 @@ class ImageGenLeg(FlowLeg):
     # ── the leg ──
 
     def _denoise_image_latents(self, facts, cond, device):
-        """Initialize latents from the shared seeded draw and run the declared scheduler with 2-chunk CFG."""
+        """Draw the latents from the run's stream and run the declared scheduler with 2-chunk CFG."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
-        from neurobrix.pytorch.seeded_draw import seeded_gaussian
         from neurobrix.core.flow.step_cache import StepCache
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
-        scheduler = SchedulerFactory.create(facts["scheduler_config"])
+        scheduler = SchedulerFactory.create(*facts["scheduler"])
         dtype = self.ctx.compute_dtype(facts["denoiser"])
         steps, vae_scale = facts["steps"], facts["vae_scale_factor"]
-        # Latent init through the SHARED seeded frontier (R30): both
-        # engines consume the same CPU fp32 array, so they start from
-        # bit-identical noise - RNG provenance can never explain a
-        # cross-engine divergence.
-        latents = torch.from_numpy(seeded_gaussian(
-            facts["seed"], (1, facts["latent_channels"], facts["height"] // vae_scale, facts["width"] // vae_scale),
-        )).to(device=device, dtype=dtype)
-        scheduler.set_timesteps(steps, device=device)
-        if scheduler.timesteps is None:
-            raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
+        latents = run_stream.next_normal(
+            (1, facts["latent_channels"], facts["height"] // vae_scale, facts["width"] // vae_scale),
+            getattr(torch, scheduler.noise_dtype)).to(device=device, dtype=getattr(torch, scheduler.latents_dtype))
+        scheduler.set_timesteps(steps)
         # F1 step cache (drift tier, opt-in) - the shared brick, same
         # config channels as the diffusion flow (registry step_cache /
         # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
@@ -87,10 +81,10 @@ class ImageGenLeg(FlowLeg):
             if sc is not None and sc.should_skip(i):
                 guided = sc.prev_pred
             else:
+                value, t_dtype = model_timestep(t, facts["convention"])
                 noise_pred = self._run(
-                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0),
-                    timestep=torch.full((2,), float(model_timestep(float(t), facts["convention"])),
-                                        device=device, dtype=dtype),
+                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
+                    timestep=torch.full((2,), value, device=device, dtype=getattr(torch, t_dtype)),
                     encoder_hidden_states=cond, return_dict=False,
                 )
                 if isinstance(noise_pred, (tuple, list)):
@@ -99,7 +93,7 @@ class ImageGenLeg(FlowLeg):
                 guided = guided_prediction(uncond, text, facts)
                 if sc is not None:
                     sc.observe(guided)
-            latents = scheduler.step(guided.float(), t, latents.float(), return_dict=False).to(dtype)
+            latents = scheduler.step(guided, latents)
             if (i + 1) % 5 == 0:
                 log.debug(f"   [image_gen] step {i + 1}/{steps}")
         if sc is not None:

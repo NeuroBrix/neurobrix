@@ -1,6 +1,5 @@
 """The PyTorch branch's part of the variable resolver (`core/runtime/resolution/variable_resolver.py`): an array
-entering the engine as a torch tensor, the run-scoped seeded `torch.Generator`, and the `allocate` resolution method
-in torch tensors. The Triton branch's are in the common resolver, on NBXTensor (`_allocate_nbx`, R33)."""
+entering the engine as a torch tensor, and the `allocate` resolution method in torch tensors. The Triton branch's are in the common resolver, on NBXTensor (`_allocate_nbx`, R33)."""
 from __future__ import annotations
 
 import os
@@ -14,15 +13,10 @@ from neurobrix.core.runtime.resolution.variable_resolver import dump_init_latent
 from neurobrix.pytorch import run_stream
 
 
-def seeded_generator(device: Any, seed: int) -> torch.Generator:
-    """A `torch.Generator` on `device` seeded with `seed` (`VariableResolver.sampling_generator`)."""
-    return torch.Generator(device=device).manual_seed(seed)
-
-
 def allocate(resolver, name: str, init_type: str, shape_tuple: tuple, dtype_str: str,
              resolver_node: Dict[str, Any]) -> torch.Tensor:
     """The `allocate` resolution method in torch tensors on `resolver.device`: `init_type` one of empty, zeros, ones,
-    randn, uniform, full; `dtype_str` the runtime defaults' dtype, a torch dtype name. Anything else is refused by
+    randn, uniform, full; `dtype_str` the dtype the rule declares, a torch dtype name. Anything else is refused by
     name."""
     if not hasattr(torch, dtype_str):
         raise RuntimeError(f"Invalid torch dtype: {dtype_str}")
@@ -54,29 +48,16 @@ def allocate(resolver, name: str, init_type: str, shape_tuple: tuple, dtype_str:
                 _ft = torch.load(_fl, map_location=device, weights_only=True)
             if tuple(_ft.shape) == tuple(shape_tuple):
                 return _ft.to(dtype=dtype, device=device)
-        # THE ONE DRAW (owner 2026-10-13): a seeded run draws its initial noise from the branch's run
-        # stream (`neurobrix.pytorch.run_stream`, the vendor's CPU generator for the seed); a seedless run
-        # keeps torch's unseeded draw.
-        if run_stream.active():
-            _t = run_stream.next_normal(shape_tuple).to(device=device, dtype=dtype)
-        elif resolver.defaults.get("seed") is not None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed "
-                f"{resolver.defaults.get('seed')}) and the run stream is not armed - the executor arms "
-                "it for every mode before any variable resolves (one draw for both engines).")
-        else:
-            _t = torch.randn(shape_tuple, dtype=dtype, device=device)
+        # THE ONE DRAW (owner 2026-10-13): the initial noise is the run stream's next draw, the creator's CPU
+        # generator for the seed, in the dtype the creator draws it in.
+        _t = run_stream.next_normal(shape_tuple, dtype).to(device)
         dump_init_latent(
             name, lambda: _t.detach().to(
                 torch.float32 if _t.dtype == torch.bfloat16 else _t.dtype).cpu().numpy())
         return _t
 
     elif init_type == "uniform":
-        # Uniform [0, 1) from the run-scoped sampling stream
-        generator = resolver.sampling_generator()
-        if generator is not None:
-            return torch.rand(shape_tuple, dtype=dtype, device=device, generator=generator)
-        return torch.rand(shape_tuple, dtype=dtype, device=device)
+        return run_stream.next_uniform(shape_tuple).to(device=device, dtype=dtype)
 
     elif init_type == "full":
         fill_value = resolver_node.get("fill_value")

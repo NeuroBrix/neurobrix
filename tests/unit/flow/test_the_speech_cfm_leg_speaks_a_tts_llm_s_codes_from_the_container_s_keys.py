@@ -23,6 +23,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from neurobrix.core.runtime.run_seed import run_seed
+
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 MEL = 80
@@ -517,7 +519,7 @@ RUNS = pytest.mark.parametrize("run", [_pytorch_run, _triton_run], ids=["pytorch
 def test_a_request_with_no_seed_in_it_or_its_container_is_refused_before_any_decode(run, asked, tmp_path,
                                                                                     monkeypatch):
     flow, rec = run(tmp_path, monkeypatch, asked, {})
-    with pytest.raises(RuntimeError, match="no RNG seed"):
+    with pytest.raises(RuntimeError, match="nor the container \\(runtime/defaults.json 'seed'\\) declares a seed"):
         flow.execute()
     assert rec["tok"] == [] and rec["lm"] == [] and rec["draw"] == [] and rec["leg"] == []
 
@@ -534,7 +536,8 @@ def test_a_tts_container_with_no_speech_block_is_refused_by_execute_before_any_d
 @pytest.mark.parametrize("request_seed, container_seed, seed", [(3, 9, 3), (None, 9, 9), (0, 9, 0)])
 def test_the_speech_lm_and_the_leg_run_under_the_request_s_one_seed(run, request_seed, container_seed, seed, tmp_path,
                                                                    monkeypatch):
-    flow, rec = run(tmp_path, monkeypatch, {"global.seed": request_seed}, {"seed": container_seed})
+    recorded = run_seed({"global.seed": request_seed}, {"seed": container_seed})          # as the executor records it
+    flow, rec = run(tmp_path, monkeypatch, {"global.seed": recorded}, {})
     flow.execute()
     rs = np.random.RandomState(seed)
     assert rec["draw"] == [int(rs.randint(2 ** 31)) for _ in range(3)]       # the speech LM's sampler

@@ -7,8 +7,9 @@ from typing import Any
 
 import nbxtensor
 import numpy as np
-from nbxtensor import random as _nbx_random
 from nbxtensor.dtype import parse_dtype
+
+from neurobrix.triton import run_stream
 
 
 def from_numpy(arr: np.ndarray) -> nbxtensor.Tensor:
@@ -22,16 +23,11 @@ def allocate_nbx(
     shape: tuple[int, ...],
     dtype_str: str,
     device: Any,
-    defaults: dict[str, Any],
     dump_fn: Callable[[str, Any], None],
     resolver_node: dict[str, Any],
 ) -> nbxtensor.Tensor:
-    """The Triton branch's `allocate`: NBXTensor end-to-end. The random
-    inits are drawn by the house random kernels from the branch's own
-    run-scoped seeded stream (`nbxtensor/random/rng_stream`, armed by the flow
-    from the same data-driven seed) - never torch's generator (R33).
-    The engines' noise streams are therefore distinct by construction;
-    each is reproducible per (seed, draw order)."""
+    """The Triton branch's `allocate`: NBXTensor end-to-end, in the dtype the rule declares. A random init is the run
+    stream's next draw (`neurobrix.triton.run_stream`), the same bytes as the PyTorch branch's."""
     dt = parse_dtype(str(dtype_str).replace("torch.", ""))
     dev = device if isinstance(device, str) else "cuda"
     if init_type == "empty":
@@ -50,25 +46,13 @@ def allocate_nbx(
             arr = np.load(fixed)
             if tuple(arr.shape) == tuple(shape):
                 return nbxtensor.Tensor.from_numpy(np.ascontiguousarray(arr)).to(dt)
-        # THE ONE DRAW (owner 2026-10-13): the seeded run's initial noise is the shared run stream's
-        # draw (`nbxtensor.random.init_draw`, the vendor's CPU draw), the same bytes as the compiled
-        # branch; the house randn kernel serves a seedless run and the hot loop's own draws.
-        if _nbx_random.active():
-            # from_numpy lands on the process's card (the Triton branch's one device); the dtype
-            # follows the variable's declared one.
-            t = nbxtensor.Tensor.from_numpy(np.ascontiguousarray(_nbx_random.init_draw(shape))).to(dt)
-        elif defaults.get("seed") is not None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: '{name}' is a seeded run's initial draw (seed {defaults.get('seed')}) "
-                "and the run stream is not armed - the executor arms it for every mode before any "
-                "variable resolves (one draw for both engines)."
-            )
-        else:
-            t = nbxtensor.randn(list(shape), dtype=dt, device=dev)
-        dump_fn(name, t.numpy)
+        # THE ONE DRAW (owner 2026-10-13): the initial noise is the run stream's next draw, the creator's CPU
+        # generator for the seed, in the dtype the creator draws it in. It lands on the process's card.
+        t = run_stream.normal(shape, dt)
+        dump_fn(name, lambda: t.to(nbxtensor.DType.float32).numpy())
         return t
     if init_type == "uniform":
-        return nbxtensor.rand(list(shape), dtype=dt, device=dev)
+        return run_stream.uniform(shape, dt)
     if init_type == "full":
         fill_value = resolver_node.get("fill_value")
         if fill_value is None:

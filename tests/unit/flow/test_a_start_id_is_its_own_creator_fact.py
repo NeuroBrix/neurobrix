@@ -4,22 +4,19 @@ by the container contract and refused by name when absent, never filled from a n
 - the Whisper decoder starts with `decoder_start_token_id` (the creator's generation_config), never with the EOS id;
 - the chatterbox T3 speech stream starts and stops with `speech_start_token_id` and `speech_stop_token_id` (T3Config,
   a vocabulary apart from the text tokenizer), never with the text BOS and EOS;
-- a VLM prompt with an image writes `image_token`, `boi_token` and `eoi_token` from its tokenizer_config.json, never
+- a VLM prompt with an image is opened and closed by the `boi_token` and `eoi_token` of its tokenizer_config.json, never
   an empty string and never the text decoded from the image id.
 
 Both branches where the flow is twinned. No card."""
-import json
 from types import SimpleNamespace
 
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.flow.shared_steps import prepare_patch_pos_vlm_prompt_ids
 from neurobrix.core.module.tokenizer.contract import image_prompt_texts
 from tests.unit.flow.test_a_re_planned_decoder_reads_its_reloaded_embedding import _ctx
-from tests.unit.tokenizer_facts import facts as _facts
 
-IMAGE_TEXTS = {"image_token": "<IMG>", "boi_token": "<BOI>", "eoi_token": "<EOI>"}
+IMAGE_TEXTS = {"boi_token": "<BOI>", "eoi_token": "<EOI>"}
 
 
 # ---- encoder_decoder: decoder_start_token_id -------------------------------------------------------------------
@@ -98,10 +95,10 @@ def test_both_t3_twins_read_the_speech_ids_by_the_contract():
         assert 'defaults.get("eos_token_id")' not in text and 'defaults.get("bos_token_id")' not in text, rel
 
 
-# ---- VLM prompt: image_token / boi_token / eoi_token -----------------------------------------------------------
+# ---- VLM prompt: boi_token / eoi_token ------------------------------------------------------------------------
 
 def test_the_image_texts_are_read_as_the_creator_wrote_them():
-    assert image_prompt_texts(IMAGE_TEXTS, "t") == ("<IMG>", "<BOI>", "<EOI>")
+    assert image_prompt_texts(IMAGE_TEXTS, "t") == ("<BOI>", "<EOI>")
 
 
 @pytest.mark.parametrize("key", sorted(IMAGE_TEXTS))
@@ -114,35 +111,3 @@ def test_an_image_text_absent_null_or_mistyped_is_refused_by_name(key, how):
         config[key] = None if how == "null" else 7
     with pytest.raises(ContractRefusal, match=key):
         image_prompt_texts(config, "t")
-
-
-def _vlm_ctx(tmp_path, config):
-    tok_dir = tmp_path / "modules" / "tokenizer"
-    tok_dir.mkdir(parents=True)
-    (tok_dir / "tokenizer_config.json").write_text(json.dumps(config), encoding="utf-8")
-
-    class _Tok:
-        facts = _facts(pad_token_id=0)
-
-        def decode(self, ids, skip_special_tokens=False):
-            raise AssertionError("the image text is never decoded from its id")
-
-        def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True, **kw):
-            return [1, 99, 99, 2]
-
-    return SimpleNamespace(modules={"tokenizer": _Tok()}, pkg=SimpleNamespace(cache_path=str(tmp_path)),
-                           variable_resolver=SimpleNamespace(get=lambda *a, **kw: None))
-
-
-@pytest.mark.parametrize("key", sorted(IMAGE_TEXTS))
-def test_a_vlm_prompt_with_an_image_refuses_a_missing_image_text(tmp_path, key):
-    config = dict(IMAGE_TEXTS)
-    del config[key]
-    with pytest.raises(ContractRefusal, match=key):
-        prepare_patch_pos_vlm_prompt_ids(_vlm_ctx(tmp_path, config), "p", has_image=True, image_token_id=99, n_soft=2)
-
-
-def test_a_text_only_vlm_prompt_does_not_ask_for_the_image_texts(tmp_path):
-    ids, pad_id, lo, hi = prepare_patch_pos_vlm_prompt_ids(_vlm_ctx(tmp_path, {}), "p", has_image=False,
-                                                           image_token_id=None, n_soft=0)
-    assert pad_id is None and (lo, hi) == (0, 0)

@@ -1,121 +1,134 @@
-"""A seeded run's initial noise is the vendor's CPU draw for the seed, in each branch, from that branch's own run
-stream: the PyTorch branch's is torch's CPU generator itself (`neurobrix.pytorch.run_stream`); the Triton branch's is
-the library's torch-free reproduction of it (`nbxtensor/random/rng_stream.init_draw`, `nbxtensor/random/mt_randn.py`),
-within 4 ulp of it.
+"""Every draw of a seeded run is the creator's: torch's CPU generator for the seed, continued in order, in the dtype the
+creator draws it in. The PyTorch branch's stream is that generator (`neurobrix.pytorch.run_stream`), the Triton
+branch's the library's torch-free reproduction of it (`nbxtensor.random`), within 4 ulp.
 
-The owner's rule, 2026-10-13 02:05: one draw, data-driven, the vendor's at equal seed in both branches. Before it the
-compiled branch drew `torch.randn` on a device generator and the Triton branch its Philox kernel: three verdicts of
-2026-10-13 differed between the branches only by the draw (Wan2.1-I2V native, mochi, CogVideoX-2b).
+The initial noise is a variable its container allocates (`runtime/variables.json`), whose rule carries its dtype in
+exactly one of two places: `dtype`, or `dtype_source`, the pointer of the fact that holds it (a denoising loop's noise
+is drawn in the `noise_dtype` of its scheduler's configuration).
 
-What this test does if the code is wrong: the bytes cells fail when a branch's `randn` allocation is not the vendor's
-CPU draw for the seed (the cross cell when the two branches part by more than the library's 4 ulp); the order cell
-fails if a second `init: randn` variable does not continue the stream; the seedless cell fails if an unseeded run
-stops drawing; the arming cells fail if a branch's executor leaves its own stream unarmed; the door cell fails if a
-seeded resolver with no armed stream draws unseeded in silence.
+What this file does if the code is wrong: a branch's initial noise is drawn on the device, in float32 then rounded, in
+the engine's own dtype, or twice from the start of the stream; a rule that declares no dtype, or two, is served; a
+pointer to a scheduler fact answers without the file or the key; a draw on an unarmed stream returns numbers.
 
-Run: python -m pytest tests/unit/runtime/test_the_two_engines_draw_the_same_initial_noise.py
-"""
-from __future__ import annotations
+The two generators take their numbers differently in float16 and bfloat16 than in float32, so a draw then rounded is
+another draw, not the same one coarser: the shapes here hold more than 16 values and not a multiple of 16."""
+import json
 
 import numpy as np
 import pytest
-
 import torch
 
-from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
-from neurobrix.pytorch import run_stream
-from nbxtensor.random import rng_stream
-from nbxtensor.random.mt19937 import mt_randn
+from neurobrix.core.config.container_contract import ContractRefusal
+from tests.unit.run_draws import BRANCHES, Stream, armed_executor, resolver, unarmed  # noqa: F401
+from tests.unit.host_tensor import HostTensor
 
-SPEC = {"type": "tensor", "role": "state_tensor",
-        "resolver": {"method": "allocate", "init": "randn",
-                     "shape_source": {"axis_0": "runtime.batch_size", "axis_1": "runtime.channels",
-                                      "axis_2": "runtime.height", "axis_3": "runtime.width"}}}
-DEFAULTS = {"dtype": "float32", "seed": 42, "batch_size": 1, "channels": 4, "height": 6, "width": 8}
+SHAPE = (1, 4, 3, 5)
+DTYPES = ["float32", "float16", "bfloat16"]
 
-
-def _resolver(mode: str) -> VariableResolver:
-    return VariableResolver({"global.latents": SPEC}, dict(DEFAULTS), None, {}, {}, device="cpu", mode=mode)
-
-
-def _as_numpy(t):
-    return np.asarray(t.numpy() if callable(getattr(t, "numpy", None)) else t)
-
-
-def _vendor(seed, shape):
-    return torch.randn(shape, generator=torch.Generator("cpu").manual_seed(seed)).numpy()
-
-
-def _arm(seed):
-    run_stream.set_run_seed(seed)
-    rng_stream.set_run_seed(seed)
+pytestmark = pytest.mark.usefixtures("unarmed")
 
 
 @pytest.fixture(autouse=True)
-def _disarm():
-    yield
-    _arm(None)
+def _host_tensors(monkeypatch):
+    from neurobrix.triton import run_stream
+    monkeypatch.setattr(run_stream, "Tensor", HostTensor)
 
 
-def test_each_branch_draws_the_vendors_bytes_for_one_seed():
-    _arm(42)
-    a = _as_numpy(_resolver("compiled")._resolve_single("global.latents", SPEC))
-    b = _as_numpy(_resolver("triton")._resolve_single("global.latents", SPEC))
-    assert a.shape == (1, 4, 6, 8) and a.dtype == np.float32
-    assert np.array_equal(a, _vendor(42, (1, 4, 6, 8))), "the PyTorch draw is the vendor's CPU draw for the seed"
-    assert np.array_equal(b, mt_randn(42, (1, 4, 6, 8))), "the Triton draw is the library's reproduction of it"
-    # torch's CPU logarithm and cosine are its vector library's, which differs by processor: 16 fp32 epsilons apart at
-    # most on Apple silicon (2026-12-22), counted against 1, the draw's own scale (a value near 0 has no such ULP)
-    np.testing.assert_allclose(a, b, rtol=0, atol=32 * np.finfo(np.float32).eps)
+def _rule(init="randn", **dtype):
+    return {"type": "tensor", "role": "state_tensor", "resolver": {
+        "method": "allocate", "init": init, **dtype,
+        "shape_source": {f"axis_{i}": f"runtime.n{i}" for i in range(len(SHAPE))}}}
 
 
-@pytest.mark.parametrize("mode", ["compiled", "triton"])
-def test_a_second_random_variable_continues_the_stream(mode):
-    _arm(7)
-    r = _resolver(mode)
-    a1 = _as_numpy(r._resolve_single("global.latents", SPEC))
-    a2 = _as_numpy(r._resolve_single("global.latents", SPEC))
-    assert not np.array_equal(a1, a2), "the second draw is the stream's next, not the first again"
-    if mode == "compiled":
-        g = torch.Generator("cpu").manual_seed(7)
-        assert np.array_equal(a1, torch.randn(a1.shape, generator=g).numpy())
-        assert np.array_equal(a2, torch.randn(a2.shape, generator=g).numpy())
+SIZES = {f"n{i}": n for i, n in enumerate(SHAPE)}
 
 
-def test_a_seedless_run_still_draws():
-    _arm(None)
-    d = dict(DEFAULTS)
-    d.pop("seed")
-    r = VariableResolver({"global.latents": SPEC}, d, None, {}, {}, device="cpu", mode="compiled")
-    a = _as_numpy(r._resolve_single("global.latents", SPEC))
-    assert a.shape == (1, 4, 6, 8) and abs(float(a.std()) - 1.0) < 0.3
+def _drawn(branch, *rules, seed=42, container=None):
+    names = [f"global.v{i}" for i in range(len(rules))]
+    executor, _ = armed_executor(branch, {"global.seed": seed}, SIZES, dict(zip(names, rules)), container)
+    return [executor.variable_resolver.get(name) for name in names]
+
+
+def _numbers(tensor):
+    return tensor.array if isinstance(tensor, HostTensor) else tensor.float().numpy()
+
+
+def _is_vendors(branch, tensor, want):
+    assert str(tensor.dtype).replace("torch.", "") == str(want.dtype).replace("torch.", "")
+    if branch == "pytorch":
+        assert torch.equal(tensor, want)
+    elif want.dtype == torch.float32:
+        np.testing.assert_array_max_ulp(_numbers(tensor), want.numpy(), maxulp=4)
+    else:                                                    # 4 ulp of the float32 normal under a coarser rounding
+        near = np.isclose(_numbers(tensor), want.float().numpy(), rtol=2.0 ** -7, atol=1e-6)
+        assert near.all() and (_numbers(tensor) == want.float().numpy()).mean() > 0.9
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_the_initial_noise_is_the_vendor_s_draw_in_its_dtype_and_the_next_one_follows(branch, dtype):
+    first, second = _drawn(branch, _rule(dtype=dtype), _rule(dtype="float32"))
+    vendor = torch.Generator().manual_seed(42)
+    _is_vendors(branch, first, torch.randn(SHAPE, generator=vendor, dtype=getattr(torch, dtype)))
+    _is_vendors(branch, second, torch.randn(SHAPE, generator=vendor))
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_uniform_variable_is_the_stream_s_next_draw(branch):
+    first, second = _drawn(branch, _rule("uniform", dtype="float32"), _rule(dtype="float32"))
+    vendor = torch.Generator().manual_seed(42)
+    np.testing.assert_array_equal(_numbers(first), torch.rand(SHAPE, generator=vendor).numpy())
+    _is_vendors(branch, second, torch.randn(SHAPE, generator=vendor))
+
+
+def _container(tmp_path, facts):
+    (tmp_path / "modules" / "scheduler").mkdir(parents=True)
+    (tmp_path / "modules" / "scheduler" / "scheduler_config.json").write_text(json.dumps(facts))
+    return tmp_path
+
+
+POINTER = "module.scheduler.config.noise_dtype"
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_loop_s_noise_is_drawn_in_the_dtype_its_scheduler_declares(branch, tmp_path):
+    container = _container(tmp_path, {"noise_dtype": "bfloat16", "latents_dtype": "float32"})
+    noise, = _drawn(branch, _rule(dtype_source=POINTER), container=container)
+    _is_vendors(branch, noise, torch.randn(SHAPE, generator=torch.Generator().manual_seed(42), dtype=torch.bfloat16))
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("declared, named", [
+    ({}, "neither of 'dtype' and 'dtype_source'"),
+    ({"dtype": "float32", "dtype_source": POINTER}, "dtype and dtype_source of"),
+    ({"dtype": None}, "'dtype'")])
+def test_a_rule_that_does_not_declare_one_dtype_is_refused(branch, declared, named, tmp_path):
+    with pytest.raises(ContractRefusal, match=named):
+        _drawn(branch, _rule(**declared), container=_container(tmp_path, {"noise_dtype": "float32"}))
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_defaults_dtype_is_no_dtype_of_a_variable(branch):
+    r = resolver(branch, {"global.v": _rule()}, {**SIZES, "dtype": "float32"})
+    with pytest.raises(ContractRefusal, match="global.v"):
+        r.get("global.v")
+
+
+@pytest.mark.parametrize("pointer, facts, named", [
+    (POINTER, {"latents_dtype": "float32"}, "noise_dtype"),
+    (POINTER, None, "no container"),
+    ("module.scheduler.noise_dtype", {"noise_dtype": "float32"}, "is not 'module.scheduler.config.<key>'"),
+    ("module.tokenizer.config.noise_dtype", {"noise_dtype": "float32"}, "is not 'module.scheduler.config.<key>'")])
+def test_a_scheduler_pointer_without_its_fact_is_refused(pointer, facts, named, tmp_path):
+    container = None if facts is None else _container(tmp_path, facts)
+    with pytest.raises(ContractRefusal, match=named):
+        resolver("pytorch", {}, {}, container).resolve_pointer(pointer)
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("init", ["randn", "uniform"])
+def test_a_draw_on_an_unarmed_stream_is_refused(branch, init):
+    r = resolver(branch, {"global.v": _rule(init, dtype="float32")}, SIZES)
+    assert not Stream(branch).active()
     with pytest.raises(RuntimeError, match="no seed"):
-        run_stream.next_normal((2, 2))
-
-
-def test_the_pytorch_executor_arms_its_own_stream():
-    from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
-    ex = RuntimeExecutor.__new__(RuntimeExecutor)
-    ex.mode = "compiled"
-    ex.variable_resolver = _resolver("compiled")
-    ex._arm_random_streams({"global.seed": 42}, {"seed": 7})
-    assert run_stream.active(), "the PyTorch run stream is not armed"
-    assert np.array_equal(run_stream.next_normal((2, 3)).numpy(), _vendor(42, (2, 3)))
-
-
-@pytest.mark.parametrize("mode", ["triton", "triton_sequential"])
-def test_the_triton_executor_arms_its_own_stream(mode):
-    from neurobrix.triton.core.runtime.executor import RuntimeExecutor
-    ex = RuntimeExecutor.__new__(RuntimeExecutor)
-    ex.mode = mode
-    ex.variable_resolver = _resolver(mode)
-    ex._arm_random_streams({"global.seed": 42}, {"seed": 7})
-    assert rng_stream.active(), f"{mode}: the run stream is not armed"
-    assert np.array_equal(rng_stream.init_draw((2, 3)), mt_randn(42, (2, 3)))
-
-
-@pytest.mark.parametrize("mode", ["compiled", "triton"])
-def test_a_seeded_resolver_with_no_armed_stream_is_refused(mode):
-    _arm(None)
-    with pytest.raises(RuntimeError, match="run stream is not armed"):
-        _resolver(mode)._resolve_single("global.latents", SPEC)
+        r.get("global.v")

@@ -11,9 +11,3 @@ ZERO HARDCODE: All parameters from NBX container.
 # The rule and its history live in core.runtime_values.
 import logging
 log = logging.getLogger(__name__)
-
-
-# Shared default sampler seed (R27/R28) - MUST equal the triton dual_ar literal
-# (triton/flow/dual_ar.py:_DUALAR_SEED) so the two separate code paths draw
-# identical randoms when --seed is not passed.
-DUALAR_SEED = 1234

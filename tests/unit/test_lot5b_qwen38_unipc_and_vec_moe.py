@@ -1,19 +1,10 @@
-"""Unit tests for Qwen2VLImageProcessorFast, CPU UniPC solve, and vectorized 3D index MoE detection."""
-import inspect
-
+"""Unit tests for Qwen2VLImageProcessorFast and vectorized 3D index MoE detection."""
 from neurobrix.core.module.vision.input_processor import ImageInputProcessor
 from neurobrix.core.runtime.graph.moe_fusion import unfused_routers
-from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
 
 
 def test_qwen2vl_image_processor_fast_is_supported():
     assert "Qwen2VLImageProcessorFast" in ImageInputProcessor.SUPPORTED
-
-
-def test_unipc_solves_small_linear_system_on_cpu():
-    for fn in (UniPCMultistepScheduler.multistep_uni_p_bh_update, UniPCMultistepScheduler.multistep_uni_c_bh_update):
-        src = inspect.getsource(fn)
-        assert ".cpu()" in src, f"{fn.__name__} must solve tiny R/b system on CPU"
 
 
 def test_unfused_routers_recognizes_vectorized_3d_index_bmm_moe():

@@ -2,10 +2,9 @@
 
 Mirror of core/flow/image_gen.py over the SAME flow.image_gen contract
 and the SAME component graphs - Tensor end-to-end, zero torch (R33).
-The two engines share ONE seeded CPU fp32 gaussian frontier
-(nbxtensor/random/seeded_draw.py:seeded_gaussian): identical seed, identical
-initial latents, so the engines can only diverge through kernel
-numerics (R30 by construction).
+The two branches draw the initial latents from the same seeded stream
+(`neurobrix.triton.run_stream`): identical seed, identical latents, so they
+can only diverge through kernel numerics (R30 by construction).
 
 Structure is the compiled leg's, section for section:
 
@@ -30,8 +29,8 @@ from typing import Any, Dict
 
 import numpy as np
 
-from nbxtensor import Tensor
-from nbxtensor.random import seeded_gaussian
+from nbxtensor import DType, Tensor
+from neurobrix.triton import run_stream
 from neurobrix.triton.flow.speech import SpeechLeg   # the speech leg's plumbing, the same
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.image_gen import decoded_latents, guided_prediction, image_gen_facts
@@ -89,20 +88,12 @@ class ImageGenLeg(FlowLeg):
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
         from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
-        scheduler = TritonSchedulerFactory.create(facts["scheduler_config"])
+        scheduler = TritonSchedulerFactory.create(*facts["scheduler"])
         vae_scale, lat_ch = facts["vae_scale_factor"], facts["latent_channels"]
         h_lat, w_lat = facts["height"] // vae_scale, facts["width"] // vae_scale
-        # Latent init through the SHARED seeded frontier (R30): both
-        # engines consume the same CPU fp32 array - RNG provenance can
-        # never explain a cross-engine divergence.
-        latents = Tensor.from_numpy(
-            seeded_gaussian(facts["seed"], (1, lat_ch, h_lat, w_lat)), device=self._dev)
-
+        latents = run_stream.normal((1, lat_ch, h_lat, w_lat), getattr(DType, scheduler.noise_dtype), self._dev).to(
+            getattr(DType, scheduler.latents_dtype))
         scheduler.set_timesteps(steps)
-        timesteps = scheduler.timesteps
-        if timesteps is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: scheduler produced no timesteps.")
         # F1 step cache (drift tier, opt-in) - the shared brick, same
         # config channels as the diffusion flow (registry step_cache /
         # --set global.step_cache_* / NBX_STEP_CACHE_*). The signal is
@@ -111,20 +102,16 @@ class ImageGenLeg(FlowLeg):
         # of the compiled leg.
         from neurobrix.triton.flow.step_cache import StepCache
         _sc = StepCache.setup(self.ctx, steps)
-        for i, t in enumerate(timesteps):
-            t_f = float(t.item()) if isinstance(t, Tensor) else float(t)
+        for i, t in enumerate(scheduler.timesteps):
             if _sc is not None and _sc.should_skip(i):
                 guided = _sc.prev_pred
-                latents = scheduler.step(
-                    guided.to("float32"), t_f, latents.to("float32"),
-                    return_dict=False)
+                latents = scheduler.step(guided, latents)
                 if (i + 1) % 5 == 0:
                     _log.debug(f"   [image_gen] step {i + 1}/{steps}")
                 continue
-            lat_in = nbxtensor.cat([latents, latents], dim=0)
-            t_in = Tensor.from_numpy(
-                np.full((2,), model_timestep(t_f, facts["convention"]), dtype=np.float32),
-                device=self._dev)
+            lat_in = nbxtensor.cat([latents, latents], dim=0).to(DType.float32)
+            value, t_dtype = model_timestep(t, facts["convention"])
+            t_in = Tensor.from_numpy(np.full((2,), value, dtype=t_dtype), device=self._dev)
             noise_pred = self._run(
                 facts["denoiser"], hidden_states=lat_in,
                 timestep=t_in, encoder_hidden_states=cond,
@@ -137,9 +124,7 @@ class ImageGenLeg(FlowLeg):
             guided = guided_prediction(uncond, text, facts)
             if _sc is not None:
                 _sc.observe(guided)
-            latents = scheduler.step(
-                guided.to("float32"), t_f, latents.to("float32"),
-                return_dict=False)
+            latents = scheduler.step(guided, latents)
             if (i + 1) % 5 == 0:
                 _log.debug(f"   [image_gen] step {i + 1}/{steps}")
         if _sc is not None:
