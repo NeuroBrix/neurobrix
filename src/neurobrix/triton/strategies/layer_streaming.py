@@ -121,7 +121,7 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
     last = draws[-3:]
     rates = sorted(b / s for b, s in last)
     med = rates[1]
-    b, sec = sum(x[0] for x in last), sum(x[1] for x in last)
+    b = sum(x[0] for x in last)
     where = f"{os.path.basename(str(nbx_path))}:{component}"
     if rates[-1] - rates[0] > _ad.STEADY_SPREAD * med:
         if _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med,
@@ -285,7 +285,7 @@ class LayerStreamingStrategy(TritonStrategy):
         executor's OWN dag, a segment executor asks the loader for precisely
         its own weights with nothing further to arrange.
         """
-        from neurobrix.triton.prism.layer_partition import LayerPartitioner, build_segment_graph, Segment
+        from neurobrix.triton.prism.layer_partition import build_segment_graph, Segment
         base = self.context.component_executors.get(component_name)
         if base is None:
             raise RuntimeError(
@@ -312,8 +312,6 @@ class LayerStreamingStrategy(TritonStrategy):
                 f"{2 * len(bounds)} op ids absent, e.g. {missing[0]!r}). The "
                 f"graph was transformed after Prism read it; re-plan rather "
                 f"than execute boundaries that no longer mean what they meant.")
-
-        nbx_path = self._nbx_path(component_name)
 
         # A segment executor is the COMPONENT's executor with a different
         # graph. Built from the base executor's own resolved configuration
