@@ -53,13 +53,22 @@ def test_a_component_s_weights_are_priced_at_the_width_it_holds_them_in(branch):
         comp = _component()
         comp.name = "lm"
         solver = _solver(branch, lm=dtype)
-        weight = solver._compute_memory(_container(comp), [comp], request, profile, {"lm": dtype})["lm"].weight_bytes
+        dtypes = {"lm": dtype, "vae": {"float16": "float32", "float32": "float16"}[dtype]}    # a neighbour at the other
+        weight = solver._compute_memory(_container(comp), [comp], request, profile, dtypes)["lm"].weight_bytes
         return weight, solver._weight_dtype_mult["lm"], sum(t["size_bytes"] for t in comp.weights_index["tensors"].values())
 
     half, half_mult, stored = priced("float16")
     full, full_mult, _ = priced("float32")
     assert (half, half_mult) == (stored, 1.0)
     assert (full, full_mult) == (2 * stored, 2.0)
+
+
+@BRANCHES
+def test_a_component_with_no_resolved_dtype_is_refused_by_name(branch):
+    solver = _solver(branch, lm="float16")
+    assert solver._run_dtype("lm") == "float16"
+    with pytest.raises(RuntimeError, match="ZERO FALLBACK: no run dtype is resolved for 'vae'"):
+        solver._run_dtype("vae")
 
 
 @BRANCHES
