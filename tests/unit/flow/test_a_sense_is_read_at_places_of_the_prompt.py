@@ -45,6 +45,7 @@ def _ctx(root, tokenizer=None, ids=IDS, **texts):
 
 @pytest.mark.parametrize("order,parts,ids", [
     (["image", "audio", "text"], ["image", "audio", "text"], [2, 6, 9, 9, 7, 11, 8, 8, 8, 12, 5, 3]),
+    (["audio", "text", "image"], ["audio", "text", "image"], [2, 11, 8, 8, 8, 12, 5, 6, 9, 9, 7, 3]),
     (["image", "text", "audio"], ["image", "text", "audio"], [2, 6, 9, 9, 7, 5, 11, 8, 8, 8, 12, 3])])
 def test_the_parts_are_written_in_the_declared_order(order, parts, ids, tmp_path):
     tokenizer = _Tokenizer()
@@ -53,8 +54,10 @@ def test_the_parts_are_written_in_the_declared_order(order, parts, ids, tmp_path
     assert [p["type"] for p in message["content"]] == parts and {"type": "text", "text": "say"} in message["content"]
     assert turn.ids == ids and turn.row_ids == [0 if i in (8, 9) else i for i in ids]
     assert {s: ids[a:b] for s, (a, b) in turn.spans.items()} == {"image": [9, 9], "audio": [8, 8, 8]}
-    assert [ids[a:b] for _s, a, b in turn.pieces()] == [
-        r for r in ([2, 6], [9, 9], ids[4:ids.index(8)], [8, 8, 8], ids[ids.index(12):]) if r]
+    pieces = turn.pieces()
+    assert [i for _s, a, b in pieces for i in ids[a:b]] == ids
+    assert [s for s, _a, _b in pieces] == ["text", [p for p in parts if p != "text"][0], "text",
+                                           [p for p in parts if p != "text"][1], "text"]
 
 
 @pytest.mark.parametrize("sense,ids", [("image", [2, 6, 9, 9, 7, 5, 3]), ("audio", [2, 5, 11, 8, 8, 12, 3])])

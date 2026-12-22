@@ -48,6 +48,13 @@ def test_the_frames_and_their_mask_are_the_creators(side, tmp_path):
     assert sound.real.dtype == bool and sound.real.tolist() == [[True] * 20 + [side == "left"]]
 
 
+@pytest.mark.parametrize("samples,frames", [(640, 3), (641, 4), (768, 4)])
+def test_a_frame_is_cut_with_the_sample_after_it(samples, frames, tmp_path):
+    """The creator cuts windows of one sample more than the frame, so a last frame that ends the sound is not one."""
+    facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 480000}))
+    assert read_sound(_clip(tmp_path, samples), facts).frames.shape[1] == frames
+
+
 def test_a_long_sound_is_cut_at_the_container_s_bound(tmp_path):
     facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 1600}))
     long, short = read_sound(_clip(tmp_path), facts), read_sound(_clip(tmp_path, 1600), facts)

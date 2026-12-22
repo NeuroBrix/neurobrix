@@ -290,6 +290,65 @@ def test_a_sound_the_container_does_not_describe_is_refused_by_name(change, name
         flow.execute()
 
 
+def _senses(side):
+    if side.name == "pytorch":
+        from neurobrix.pytorch.core.flow import vlm_placed
+    else:
+        from neurobrix.triton.flow import vlm_placed
+    return vlm_placed
+
+
+def _component(side, tmp_path, monkeypatch, made, unloaded=None):
+    """The flow, whose components each hand back `made`; `unloaded` collects the ones it unloads."""
+    flow = _placed_flow(side, tmp_path, monkeypatch, PLANS[0])
+    flow._ensure_weights_loaded = flow._execute_component = lambda *a: None
+    flow._unload_component_weights = lambda name: (unloaded if unloaded is not None else []).append(name)
+    flow._get_component_output = lambda name: None if made is None else side.tensor(made)
+    return flow
+
+
+@SIDES
+def test_a_component_that_makes_nothing_or_no_mask_is_refused_by_name(side, tmp_path, monkeypatch):
+    side = Side(side, monkeypatch)
+    run, frames = _senses(side).sense_vectors, {"frames": np.zeros((1, 5, 640), F32)}
+    with pytest.raises(RuntimeError, match=f"'{AUDIO}' produced no output"):
+        run(_component(side, tmp_path / "none", monkeypatch, None), AUDIO, None, frames)
+    flow = _component(side, tmp_path / "mask", monkeypatch, np.zeros((1, 5, H), F32))
+    with pytest.raises(RuntimeError, match=f"'{AUDIO}' made no output 2"):
+        run(flow, AUDIO, None, frames, 2)
+
+
+@SIDES
+@pytest.mark.parametrize("held", [False, True], ids=["one request", "a server"])
+def test_a_run_component_is_unloaded_unless_the_next_request_needs_it(held, side, tmp_path, monkeypatch):
+    """Vectors [N, width] read as [1, N, width]."""
+    side, unloaded = Side(side, monkeypatch), []
+    flow = _component(side, tmp_path, monkeypatch, np.zeros((5, H), F32), unloaded)
+    flow.ctx.persistent_mode = held
+    monkeypatch.setattr(_senses(side), "release_flow_memory", lambda *a: None)
+    vectors = _senses(side).sense_vectors(flow, AUDIO, None, {"frames": np.zeros((1, 5, 640), F32)})
+    assert tuple(vectors.shape) == (1, 5, H)
+    assert unloaded == ([] if held else [AUDIO])
+
+
+@SIDES
+def test_an_image_without_a_projection_is_read_as_it_is(side, tmp_path, monkeypatch):
+    side = Side(side, monkeypatch)
+    flow = _component(side, tmp_path, monkeypatch, np.ones((1, 2, H), F32))
+    vlm = {"vision_component": VISION, "vision_projection_component": None}
+    out = _senses(side).placed_vectors(flow, vlm, {"pixel_values": np.zeros((1, 4, H), F32)}, None)
+    assert {sense: tuple(v.shape) for sense, v in out.items()} == {"image": (1, 2, H)}
+
+
+@SIDES
+def test_patches_without_their_positions_are_refused(side, tmp_path, monkeypatch):
+    side = Side(side, monkeypatch)
+    flow = _placed_flow(side, tmp_path, monkeypatch, PLANS[0], ("image",))
+    del flow.ctx.variable_resolver.resolved["global.pixel_position_ids"]
+    with pytest.raises(RuntimeError, match="preprocessing emitted none"):
+        flow.execute()
+
+
 @SIDES
 def test_a_mask_that_keeps_nothing_and_a_video_are_refused(side, tmp_path, monkeypatch):
     side = Side(side, monkeypatch)

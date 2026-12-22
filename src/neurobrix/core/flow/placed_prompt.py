@@ -34,7 +34,7 @@ class PlacedPrompt(NamedTuple):
         for sense, (start, end) in sorted(self.spans.items(), key=lambda item: item[1]):
             out += [("text", at, start), (sense, start, end)]
             at = end
-        return [piece for piece in out + [("text", at, len(self.ids))] if piece[1] < piece[2]]
+        return out + [("text", at, len(self.ids))]
 
 
 def places_patches_and_sounds(cache_path) -> bool:
