@@ -1444,12 +1444,10 @@ def oversize_for_class(exc: BaseException):
     """The bytes asked and the card's total when a key's tensors cannot FIT the memory class,
     else None.
 
-    This is not a certification failure, it is a CENSUS defect arriving late: Wan2.1-T2V's
-    video VAE projects 81 frames of 722x1282x96 to RGB, whose input alone is 28.8 GB, and the
-    16 GB census recorded it because the shadow planned the op at its graph shape. A real
-    16 GB run never forms that key - Prism tiles the decode long before it - so no certified
-    entry is owed for it and reporting it beside genuine failures buries both. Named, counted
-    apart, and left for the census to stop recording (2026-09-22)."""
+    This is not a certification failure: the key was never proven wrong, it could not be drawn here, and reporting
+    it beside genuine failures buries both. Named and counted apart. Whether an entry is OWED is another question,
+    read in the class's census table (`models_forming`): Wan2.1-T2V's 28.8 GB projection was a census defect no 16 GB
+    run forms (2026-09-22), Sana 4K's RMS norm is formed by its runs (2026-12-22)."""
     if isinstance(exc, H.KeyTooLargeForClass):
         return (exc.asked, exc.card)
     m = _OVERSIZE.search(str(exc))
@@ -1544,6 +1542,12 @@ def _who_forms_it(models: Optional[List[str]]) -> str:
             f"their first launch sweeps it. What does not fit is the certification, not always the run.")
 
 
+def _keep_owed(summary: Dict[str, Any], key_text: str, formed_by: Optional[List[str]]) -> None:
+    """A key too large to certify that models form stays owed, at the pass that refuses it and at every later one."""
+    if formed_by:
+        summary.setdefault("owed_oversize", []).append({"key": key_text, "models": list(formed_by)})
+
+
 def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str, log,
                       formed_by: Optional[List[str]] = None) -> bool:
     """Count a key's failure; return True when the run must STOP because the
@@ -1557,8 +1561,7 @@ def after_key_failure(exc: BaseException, summary: Dict[str, Any], key_text: str
         log(f"[certify] TOO LARGE FOR THIS CLASS at {key_text}: the key's tensors ask "
             f"{asked / 2**30:.1f} GiB of the {usable / 2**30:.1f} GiB a {card / 2**30:.1f} GiB card plans against. "
             f"{_who_forms_it(formed_by)}")
-        if formed_by:
-            summary.setdefault("owed_oversize", []).append({"key": key_text, "models": list(formed_by)})
+        _keep_owed(summary, key_text, formed_by)
         return False
     summary["failed"] = summary.get("failed", 0) + 1
     if sticky_cuda_error(exc):
@@ -2074,8 +2077,11 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 continue
             _r = refused.get((qual, ktext))
             if only_missing and _r is not None and int(_r.get("usable_bytes", -1)) == usable_now:
-                summary["refused_known"] = summary.get("refused_known", 0) + 1
-                continue                      # refused by size at this very bound: named in the register, not owed
+                summary["refused_known"] = summary.get("refused_known", 0) + 1     # not drawn again at this very bound
+                formed_by = models_forming(qual, ktext, vendor, profile, certifying_class)
+                log(f"[certify] {qual} {ktext}: refused by size before, at this bound. {_who_forms_it(formed_by)}")
+                _keep_owed(summary, ktext, formed_by)
+                continue
             # RE-PROVE, NOT RE-SWEEP (the owner, 2026-09-29 01:37): a certificate this class holds under
             # another code generator keeps its configuration - proven again here by the oracle and one
             # timing under the witness. A sweep only where that configuration fails the oracle, or where
