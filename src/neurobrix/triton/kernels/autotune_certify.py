@@ -1583,7 +1583,7 @@ def stored_epoch_keys(vendor: str, profile: str, shipped_root, memory_class: int
 
 
 class ReproveLedger:
-    """The per-key record of an epoch re-prove (`--reprove-epoch-from`), one TSV line appended per key tried:
+    """The per-key record of a re-prove that never sweeps (`--reprove-epoch-from`, `--reprove-only`), one TSV line appended per key tried:
     file (vendor/profile/name, relative to the draft tree: two profiles hold files of one name), key, memory_class, outcome (reproven | failed), seconds, reason, date. A failed key is NOT swept and NOT
     dropped silently: its line is what lists it for the full recertification (`tools/certified_epoch_stamp.py`
     reads it). Two certifiers (one per memory class) may append to one ledger: each line is one locked write."""
@@ -1608,7 +1608,7 @@ class ReproveLedger:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-#: the ledger of an epoch re-prove, at the root of its draft tree (`C.files` reads only `*/*/*.json` there)
+#: the ledger of a re-prove that never sweeps, at the root of its draft tree (`C.files` reads only `*/*/*.json` there)
 REPROVE_LEDGER = "reprove_epoch_ledger.tsv"
 
 
@@ -1630,7 +1630,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             models: Optional[List[str]] = None, skip_proven_since: Optional[str] = None,
             skip_keys: Optional[str] = None, keys_path: Optional[str] = None,
             reprove_epoch_from: Optional[str] = None, generators=None,
-            recertify_shipped: bool = False) -> Dict[str, Any]:
+            recertify_shipped: bool = False, reprove_only: bool = False) -> Dict[str, Any]:
     """Certify every census shape for `profile` on this machine; write the files.
 
     `only_missing` with a draft `out`: a key is missing only when NEITHER the draft NOR the shipped tables cover it
@@ -1653,11 +1653,18 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     stored configuration alone, by the oracle and one timing, as `--reprove-generator` does. The proofs go into the
     DRAFT tree `out`, which must be another directory: the shipped tree is only read. A key whose stored
     configuration does not re-prove is not swept: it is written to the draft's ledger (`ReproveLedger`) for the full
-    recertification. A draft key already held for this class is skipped (a resumed re-prove)."""
+    recertification. A draft key already held for this class is skipped (a resumed re-prove).
+
+    `reprove_only` with `reprove_generator` and a draft `out`: the same promise for a change of generator. A key whose
+    stored configuration fails under the running generator, or that holds none for this class, is listed in the draft's
+    ledger and never swept."""
     log = log or functools.partial(print, flush=True)   # a run of hours, read while it runs: never buffered
     if reprove_epoch_from is not None:
         _refuse_reprove_args(reprove_epoch_from, out, census_path or models or keys_path or only_missing
                              or reprove_unclocked or reprove_generator)
+    if reprove_only and not (reprove_generator and out):
+        raise RuntimeError("--reprove-only needs --reprove-generator and --out: it re-proves the configurations a draft "
+                           "tree stores, and lists in that draft's ledger each one that fails")
     # The entry condition, before anything is timed. It lives HERE and not in the
     # CLI because this is the narrowest point: the door then holds for every
     # caller, not only for the one that types the documented command.
@@ -1704,6 +1711,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     _refuse_unknown_models(vendor, profile, certifying_class, models)
     shapes, reprove_from, ledger, key_source = _key_source(vendor, profile, certifying_class, models, keys_path,
                                                            reprove_epoch_from, out, log)
+    if reprove_only:
+        ledger = ReproveLedger(root / REPROVE_LEDGER)
     tuners = census_tuners(shapes)
     if kernels:
         want = set(kernels)
@@ -1879,7 +1888,7 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
     its bits epochs), of this class's entry under another generator for `--reprove-generator` - or (…, None)."""
     if reprove_from is not None:
         stored = reprove_from.get((qual, ktext))
-        label = (f"bits epoch " + ", ".join(sorted("none" if e is None else str(e) for e in {
+        label = ("bits epoch " + ", ".join(sorted("none" if e is None else str(e) for e in {
             p.get("bits_epoch") for c in C.class_certifications(stored) for p in C.certification_proofs(c)}))
             + f" ({C.reproof_source(stored, None) or 'no generator named'})") if stored else None
         return stored, label
@@ -1887,8 +1896,8 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
     return stored, C.reproof_source(stored, C.proof_backend({"backend": _backend()}))
 
 
-def _reprove_epoch(qual, tuner, key, tol, rng, stored, stored_label, common, summary):
-    """The epoch re-prove of one key: the stored configuration alone, its unit tile kept; a failure, or a configuration
+def _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary):
+    """The re-prove of one key that never sweeps (an epoch re-prove, `--reprove-only`): the stored configuration alone, its unit tile kept; a failure, or a configuration
     or tile that is not the stored one, is raised to the loop's handlers and noted for the full recertification -
     never swept here."""
     entry = certify_key(qual, tuner, key, tol, rng, only_config=stored["config"],
@@ -2038,10 +2047,13 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                                         reproven_from=f"the unit measured beside the FMA configuration proven "
                                                       f"{owed.get('proof', {}).get('date', '?')}", **common)
                     summary["unit_owed"] = summary.get("unit_owed", 0) + 1
-                elif reprove and reprove_from is not None:
-                    entry = _reprove_epoch(qual, tuner, key, tol, rng, stored, stored_label, common, summary)
+                elif reprove and ledger is not None:
+                    entry = _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary)
                 elif reprove_from is not None:
                     continue                  # no stored head for this class: nothing to re-prove
+                elif ledger is not None:
+                    raise LookupError(f"the draft stores no configuration of class {certifying_class} GB for this key: "
+                                      f"nothing to re-prove, and --reprove-only sweeps nothing")
                 elif reprove:
                     entry = _reprove_or_sweep(qual, tuner, key, tol, rng, stored, stored_label, common, summary, log, dtype)
                 else:
