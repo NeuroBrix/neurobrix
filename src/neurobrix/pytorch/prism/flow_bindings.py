@@ -25,6 +25,10 @@
   under the placement floor: Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020
   fp32 attention, 9.9 GB of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on
   Apple silicon and on a 16 GB card (2026-10-14).
+* **A length another component makes** - a stage fed by a component that learns a length while it runs (a speech decoder,
+  its frames summed from predicted durations) is sized at the greatest length the producer declares for this request
+  (`connections.lengths_fed`), as the producer itself is; a length no container bounds stays at the build's, and the plan
+  says so (`symbols.unbounded_lengths`).
 * **A VACE control encoder's pair** - under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
   its batch (`image_dsp.VACE_CONTROL_CLIPS`, the CLI's `vace_control_pair_np`).
@@ -372,13 +376,26 @@ class FlowBindings:
                 out[comp] = {"fed": int(fed), "per_pass": int(per)}
         return out
 
+    def lengths_made_before(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
+        """{symbol id: extent} of the input axes of `comp` whose length another component makes as it runs: the
+        expression its graph writes for that axis, at the greatest length it declares for this request."""
+        from neurobrix.core.runtime import symexpr
+        from neurobrix.core.runtime.connections import lengths_fed
+        from neurobrix.pytorch.prism.profiler import ActivationProfiler
+        out = {}
+        for sid, (producer, extent) in lengths_fed(
+                self.topology, comp, lambda name: dag if name == comp else self.graph(name)).items():
+            made = ActivationProfiler(self.graph(producer)).build_symbol_map(input_config, placement_floor=False)
+            out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
+        return out
+
     def overrides(self, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} this component's flow imposes on top of the name-driven map."""
         comp = dag.get("component_name")
         if not comp:
             return {}
         table = (dag.get("symbolic_context") or {}).get("symbols") or {}
-        out: Dict[str, int] = {}
+        out: Dict[str, int] = self.lengths_made_before(comp, dag, input_config)
         vis = self.vision_inputs(comp)
         if vis:
             # every symbol the runtime binder binds from the tower's inputs, the patch-row axis included (the

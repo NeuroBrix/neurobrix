@@ -37,7 +37,7 @@ class Census:
     """The sites of a request about a picture over the container of `creator`; `seen` holds what each run of the tower
     and of its projection was handed, (component, inputs, native bf16, attention budget)."""
 
-    def __init__(self, creator, root, monkeypatch, lost=0):
+    def __init__(self, creator, root, monkeypatch, lost=0, kept_of=None):
         names, parts, template, order = CREATORS[creator]
         self.container, self.seen, self.decoder = root / "M", [], None
         front_end(self.container, creator)
@@ -54,9 +54,9 @@ class Census:
 
         def run_at_inputs(_model, comp, dtype, mode, inputs, has_native_bf16, sdpa, _unhandled, **_kw):
             self.seen.append((comp, inputs, has_native_bf16, tuple(sdpa)))
-            count = runs[fed[comp]] - lost
+            count = kept_of if kept_of and comp == VISION else runs[fed[comp]] - lost
             fed[comp] += 1
-            return [], {f"output_{i}": [1, count, H] for i in range(3)}
+            return [], D.Outputs({f"output_{i}": [1, count, H] for i in range(3)}, ["output_0"] if kept_of else [])
         self.projects = PROJ in graphs
         self.topology = decoding("vlm", LM, components=[c for c in (VISION, PROJ) if c in graphs], vlm={
             "vision_component": VISION, "vision_projection_component": PROJ if self.projects else None, "prompt_order": order})
@@ -117,6 +117,20 @@ def test_the_decoder_is_derived_over_the_prompt_the_flow_writes(creator, tmp_pat
     assert set(inputs) == set(GRAPHS[creator][LM])
     assert inputs["inputs_embeds"] == [1, first, H] and inputs["position_ids"][-1] == first
     assert len(inputs["position_ids"]) == len(GRAPHS[creator][LM]["position_ids"][1])
+
+
+@pytest.mark.parametrize("creator", ["gemma", "glm"])
+def test_a_tower_that_learns_how_many_rows_it_keeps_gives_the_picture_s_places(creator, tmp_path, monkeypatch):
+    """Its graph declares the most it may keep; the preparation of the picture counts what it does keep."""
+    census = Census(creator, tmp_path, monkeypatch, kept_of=5000)
+    census.sites()
+    if census.projects:
+        fed = next(inputs for comp, inputs, *_ in census.seen if comp == PROJ)
+        assert any(census.visual.count in shape for shape in fed.values() if isinstance(shape, list))
+    assert census.decoder[1] > census.visual.count
+    (tmp_path / "less").mkdir()
+    with pytest.raises(SystemExit, match="keeps at most 2 vectors a pass"):
+        Census(creator, tmp_path / "less", monkeypatch, kept_of=2).sites()
 
 
 def test_a_chain_that_does_not_fill_the_places_is_refused(tmp_path, monkeypatch):
