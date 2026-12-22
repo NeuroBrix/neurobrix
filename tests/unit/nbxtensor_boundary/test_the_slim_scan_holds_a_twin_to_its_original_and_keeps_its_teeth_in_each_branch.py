@@ -1,6 +1,6 @@
 """`tools/engine_slim_scan.py` reads the engine's two branches (RED_LINES.md lines 16-22): a twin is held to its
 original, and the scan keeps its teeth inside each side. Proven on a repository written here, with a doubled brick
-`prism` (`pytorch/prism/` and `triton/prism/`), one case per rule.
+`prism` (`pytorch/prism/` and `triton/prism/`), and a brick `flow` the PyTorch side keeps deeper, one case per rule.
 
 What would this file do if the scan were wrong?
   * a twin counted as a duplicate of its original, or listed beside its original's entry: RED (twin rule);
@@ -17,6 +17,8 @@ from __future__ import annotations
 import ast
 import importlib.util
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location("engine_slim_scan", REPO / "tools" / "engine_slim_scan.py")
@@ -107,6 +109,24 @@ def test_a_real_duplicate_inside_each_branch_and_in_the_rest_of_the_engine_is_st
         ("duplicate", "src/neurobrix/core.py", "common_b"),
     }
     assert not expected - got, sorted(expected - got)
+
+
+@pytest.mark.parametrize("root", ["core", "core/module"])
+def test_a_brick_the_pytorch_side_keeps_deeper_has_the_same_twins_and_the_same_teeth(tmp_path, root):
+    """`triton/flow/loop.py` twins `pytorch/core/flow/loop.py`, `triton/scheduler/...` `pytorch/core/module/scheduler/...`:
+    one copy per branch is by design; a duplicate inside one branch, or of a file that is no namesake, still counts."""
+    r = _repo(tmp_path)
+    deep, flat = f"src/neurobrix/pytorch/{root}/flow/loop.py", "src/neurobrix/triton/flow/loop.py"
+    for rel in (deep, flat):
+        _write(r, rel, "def step(values, limit):\n" + _body("%") + "\ndef forgotten():\n    return 1\n")
+    _write(r, "src/neurobrix/triton/flow/user.py", "from neurobrix.triton.flow.loop import step\nstep([], 1), forgotten\n")
+    _write(r, "tools/use_flow.py", "step\n")
+    got = _scan(r)
+    assert ("duplicate", deep, "step") not in got and ("duplicate", flat, "step") not in got, sorted(got)
+    assert ("dead", deep, "forgotten") in got, "a name only the other branch uses does not keep it alive"
+    _write(r, "src/neurobrix/triton/flow/again.py", "def step_again(values, limit):\n" + _body("%"))
+    _write(r, "tools/use_flow.py", "step, step_again\n")
+    assert ("duplicate", "src/neurobrix/triton/flow/again.py", "step_again") in _scan(r)
 
 
 def test_a_member_named_only_through_the_door_is_alive_and_one_nobody_names_is_dead(tmp_path):
