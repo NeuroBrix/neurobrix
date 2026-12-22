@@ -171,6 +171,12 @@ def _handlers():
     return out
 
 
+def _flow(handler, ctx, execute):
+    """A flow of `handler`'s branch: the run context, the component call and the branch's tensor conversions."""
+    return SimpleNamespace(ctx=ctx, _execute_component=execute, _is_tensor=handler._is_tensor, _host=handler._host,
+                           _like=handler._like)
+
+
 @pytest.mark.parametrize("handler", _handlers())
 def test_each_flow_runs_the_component_over_the_patches_and_restores_its_input(tmp_path, handler):
     scale, net = 2, _net(2)
@@ -182,7 +188,7 @@ def test_each_flow_runs_the_component_over_the_patches_and_restores_its_input(tm
         seen.append(res["global.pixel_values"].shape)
         res["net.out"] = net(res["global.pixel_values"])
 
-    handler._run_over_patches(SimpleNamespace(ctx=ctx, _execute_component=execute), "net",
+    handler._run_over_patches(_flow(handler, ctx, execute), "net",
                               {"size": 16, "padding": 3, "pad_mode": "edge"})
     assert seen == [(1, 3, 22, 22)] * (3 * 4)
     assert res["global.pixel_values"] is x
@@ -199,5 +205,5 @@ def test_a_patch_run_that_makes_two_outputs_is_refused(tmp_path, handler):
         res["net.aux"] = res["net.out"] * 2
 
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        handler._run_over_patches(SimpleNamespace(ctx=ctx, _execute_component=execute), "net",
+        handler._run_over_patches(_flow(handler, ctx, execute), "net",
                                   {"size": 8, "padding": 2, "pad_mode": "edge"})
