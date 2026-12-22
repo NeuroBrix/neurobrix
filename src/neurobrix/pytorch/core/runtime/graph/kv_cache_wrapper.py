@@ -531,7 +531,8 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
     def _block_reads(at, first: int, past: int, c: int, e: int, window, spans):
         """What the query rows at positions `at` (`first` .. `past - 1`) read of the keys at positions `c` .. `e - 1`: None
         for every key, False for none, else the boolean [rows, keys] (`readable_keys`)."""
-        if window is not None and e <= first - window + 1:
+        two_way = any(lo < past and hi > first and lo < e and hi > c for lo, hi in spans)    # an image both hold a part of
+        if window is not None and e <= first - window + 1 and not two_way:
             return False
         if e <= first + 1 and (window is None or c > past - 1 - window):
             return None

@@ -117,18 +117,19 @@ def test_a_whole_prefill_then_decode_steps_read_the_declared_keys():
     assert torch.allclose(torch.cat(out, 2), want, atol=1e-5)
 
 
+@pytest.mark.parametrize("window", [W, None])
 @pytest.mark.parametrize("cut", [4, 8, 12])
-def test_prefill_chunks_over_the_pages_read_the_declared_keys(cut):
+def test_prefill_chunks_over_the_pages_read_the_declared_keys(cut, window):
     n = 21
     q, k, v = _qkv(n, 1)
     spans = ((cut + 1, n - 1),)
-    want = _want(q, k, v, _read(n, W, spans))
-    w = _wrapper(); w.image_spans = spans
+    want = _want(q, k, v, _read(n, window, spans))
+    w = _wrapper((LayerMask(window, True),)); w.image_spans = spans
     out = []
     for a, b in ((0, cut), (cut, n)):
         w.begin_chunk(a, b - a, whole_pages=True)
         rel = tuple((lo - a, hi - a) for lo, hi in spans if lo >= a and hi <= b)
-        out.append(_call(w, q[:, :, a:b], k[:, :, a:b], v[:, :, a:b], _additive(_read(b - a, W, rel))))
+        out.append(_call(w, q[:, :, a:b], k[:, :, a:b], v[:, :, a:b], _additive(_read(b - a, window, rel))))
     assert torch.allclose(torch.cat(out, 2), want, atol=1e-5)
 
 
@@ -166,13 +167,28 @@ def test_a_spilled_chunk_with_an_image_reads_its_later_keys():
     q, k, v = _qkv(n, 3)
     w = _wrapper((LayerMask(3, True),)); w.image_spans = spans
     w.cache.card_pages, w.cache.host_spill = 3, HostSpill(1, KV, D, D, 1 << 20)
-    w.spill_scores_bytes = 4 * H * 3 * 4 + 4 * KV * 2 * D * 4 * 4      # rows cut below the image's length
+    w.spill_scores_bytes = 4 * KV * 2 * D + 4 * H * 3                 # one key a block, three rows: below the image's length
+    assert w._spill_cut(H, KV, 2 * D, 8) == (1, 3)
     out = []
     for a, b in ((0, 12), (12, 20)):
         w.begin_chunk(a, b - a, whole_pages=True)
         out.append(_call(w, q[:, :, a:b], k[:, :, a:b], v[:, :, a:b]))
     assert w.cache.spilled
     assert torch.allclose(torch.cat(out, 2), _want(q, k, v, _read(n, 3, spans)), atol=1e-5)
+
+
+@pytest.mark.parametrize("spans", [(), ((1, 7),), ((5, 12),), ((0, 5), (9, 12)), ((2, 4), (6, 9))])
+@pytest.mark.parametrize("window", [None, 1, 3, 9])
+def test_a_key_block_is_skipped_or_read_whole_only_when_every_row_says_so(window, spans):
+    first, past, keys = 5, 9, 14
+    for c in range(keys):
+        for e in range(c + 1, keys + 1):
+            got = KVCacheAttentionWrapper._block_reads(torch.arange(first, past), first, past, c, e, window, spans)
+            want = _read(keys, window, spans)[first:past, c:e]
+            assert np.array_equal(np.full_like(want, True) if got is None else np.full_like(want, False) if got is False
+                                  else got.numpy(), want), (c, e)
+            if window is not None and e <= first - window + 1 and not want.any():
+                assert got is False, "a block before every row's window, no image over it, is not read"
 
 
 @pytest.mark.parametrize("mask, named", [("causal", "not the pattern"), ("shorter", "not the pattern"), (None, "hands this attention no mask")])
@@ -189,3 +205,33 @@ def test_the_spans_of_a_request_end_with_it():
     assert w.image_spans == ()
     w.image_spans = ((0, 3),); w.end_request()
     assert w.image_spans == ()
+
+
+def test_a_mask_is_known_by_the_object_it_is_never_by_a_reused_address():
+    """A freed mask's address goes to the next one: what was read of the first says nothing of the second."""
+    import weakref
+    w = _wrapper((CAUSAL,)); w.begin_chunk(0, 8, whole_pages=True)
+    q, k, v = _qkv(8)
+    good, bad = _additive(_read(8, None)), _additive(_read(8, 2))
+    _call(w, q, k, v, good)
+    (key,) = [key for key in w._chunk_masks if key[0] == "graph_mask"]
+    for earlier in (weakref.ref(good), lambda: None):                    # another mask at this address, alive or gone
+        w._chunk_masks[(key[0], id(bad), *key[2:])] = earlier
+        with pytest.raises(RuntimeError, match="not the causal pattern|not the pattern"):
+            w._require_declared(bad, 8, 0, "prefill chunk", None, (), 0)
+
+
+def test_a_chunk_holds_one_dense_mask_per_read_pattern():
+    """What the plan prices (`kv_mask_facts.mask_patterns`): four layers of two patterns hold two masks."""
+    from neurobrix.core.runtime.kv_mask_facts import mask_patterns
+    facts = {**LM, "layer_types": ["sliding_attention", "full_attention"] * 2}
+    cfg = KVCacheConfig(num_layers=4, num_kv_heads=KV, k_head_dim=D, v_head_dim=D, max_cache_len=64, dtype="float32",
+                        page_tokens=PT, async_release=False)
+    w = KVCacheAttentionWrapper(cfg, num_heads=H, masks=layer_masks(facts, 4, "x"))
+    w.begin_chunk(0, 8, whole_pages=True)
+    q, k, v = _qkv(8)
+    for layer in range(4):
+        w.intercept_attention(q, k, v, attn_mask=None, is_causal=True, layer_idx=layer, k_pre_transposed=False,
+                              v_pre_transposed=False, enable_gqa=True)
+    dense = [m for m in w._chunk_masks.values() if isinstance(m, torch.Tensor)]
+    assert len(dense) == mask_patterns(facts, "x") == 2 and all(tuple(m.shape) == (8, 8) for m in dense)

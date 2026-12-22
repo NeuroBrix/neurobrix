@@ -48,25 +48,31 @@ def resident_signature(plan) -> tuple:
                          for n, a in plan.components.items())))
 
 
-def chunk_mask_bytes(input_config, mode: str) -> int:
+def chunk_mask_bytes(input_config, mode: str, masks: int) -> int:
     """The reserve a serving session's prefill chunk has for its attention over the cached keys
     (`price.session_chunk_attention_bytes`, the one figure both engines' wrappers spend), at the request's rows, cached
-    keys and their dtype (`InputConfig.seq_len`, `prefill_keys`, `prefill_key_dtype`). 0 for a request that states no
-    cached keys: a run's one pass attends its own rows, which the walk prices."""
+    keys and their dtype (`InputConfig.seq_len`, `prefill_keys`, `prefill_key_dtype`), for the `masks` its layers'
+    patterns hold. 0 for a request that states no cached keys: a run's one pass attends its own rows, which the walk
+    prices."""
     rows, keys = (int(getattr(input_config, f, 0) or 0) for f in ("seq_len", "prefill_keys"))
     from neurobrix.pytorch.prism.host_footprint import engine_of
     from neurobrix.core.state.price import session_chunk_attention_bytes
-    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode), _dtypes().itemsize)
+    return (session_chunk_attention_bytes(rows, keys, input_config.prefill_key_dtype, engine_of(mode), _dtypes().itemsize,
+                                          masks=masks)
             if rows and keys else 0)
 
 
-def price_chunk_mask(component_memory, declared, input_config, mode: str, overhead: Callable) -> None:
+def price_chunk_mask(component_memory, declared, input_config, mode: str, overhead: Callable,
+                     lm_config: Callable) -> None:
     """Add `chunk_mask_bytes` to the priced activations of the flow's decoder - `declared[0]`, the solver's
     `_kv_declared` (None: the flow decodes nothing) - in `component_memory` {name: ComponentMemory}, and restate its
-    overhead by the solver's own rule (`overhead(weight_bytes, activation_bytes, profiled)`)."""
-    mem, more = (component_memory.get(declared[0]) if declared else None), chunk_mask_bytes(input_config, mode)
-    if mem is None or not more:
+    overhead by the solver's own rule (`overhead(weight_bytes, activation_bytes, profiled)`). One mask per read pattern
+    of the decoder's layers, from the container's own facts (`lm_config()`, `kv_mask_facts.mask_patterns`)."""
+    mem = component_memory.get(declared[0]) if declared else None
+    if mem is None or not getattr(input_config, "prefill_keys", None):
         return
+    from neurobrix.core.runtime.kv_mask_facts import mask_patterns
+    more = chunk_mask_bytes(input_config, mode, mask_patterns(lm_config(), "runtime/defaults.json 'lm_config'"))
     mem.activation_bytes = int(mem.activation_bytes) + more
     mem.overhead_bytes = overhead(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
 

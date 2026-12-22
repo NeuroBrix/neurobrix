@@ -265,13 +265,14 @@ def served_reach(kv_plan, tier: Optional[KVTier], window: int) -> "tuple[int, st
 def session_chunk_reserve(kv_plan, itemsize) -> Optional[int]:
     """The bytes the plan reserved for a session chunk's attention over the cache, as the compiled wrapper spends them
     on a spilled chunk (`price.session_chunk_attention_bytes`, the figure Prism priced from the same three fields,
-    with the caller's branch's `itemsize`);
+    with the caller's branch's `itemsize`) - ONE mask's worth: such a chunk writes one score matrix at a time and holds
+    no mask, however many read patterns the plan priced a plain chunk's masks for;
     None for a plan with no session chunk (a run's one pass): the wrapper keeps its one page of rows."""
     if kv_plan is None or not getattr(kv_plan, "prefill_chunk", None):
         return None
     from neurobrix.core.state.price import session_chunk_attention_bytes
     return session_chunk_attention_bytes(kv_plan.prefill_chunk, kv_plan.max_cache_len, kv_plan.dtype, "compiled",
-                                         itemsize)
+                                         itemsize, masks=1)
 
 
 def attach_spill(cache, tier: Optional[KVTier], kv_plan, window: int) -> str:

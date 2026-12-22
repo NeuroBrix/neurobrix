@@ -40,12 +40,40 @@ def test_the_reserve_is_rows_by_keys_at_the_engines_mask_item_size():
     from nbxtensor.dtype.itemsize import itemsize as triton_width
     from neurobrix.core.state.price import session_chunk_attention_bytes as reserve
     from neurobrix.pytorch.torch_dtypes import itemsize as width     # each branch hands in its own width reader
-    assert reserve(4096, 61440, "float16", "compiled", width) == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
-    assert reserve(4096, 61440, "float16", "triton", triton_width) == 2 * 503316480                # its mask is float32
-    assert reserve(128, 2048, "float32", "compiled", width) == 128 * 2048 * 4
-    for bad in ((0, 8), (8, 0)):
+    assert reserve(4096, 61440, "float16", "compiled", width, masks=1) == 503316480 == 480 * 2 ** 20      # the 480 MiB of the failure
+    assert reserve(4096, 61440, "float16", "triton", triton_width, masks=1) == 2 * 503316480                # its mask is float32
+    assert reserve(128, 2048, "float32", "compiled", width, masks=1) == 128 * 2048 * 4
+    assert reserve(128, 2048, "float16", "compiled", width, masks=2) == 2 * 128 * 2048 * 2     # one per read pattern
+    for rows, keys, masks in ((0, 8, 1), (8, 0, 1), (8, 8, 0)):
         with pytest.raises(ValueError):
-            reserve(*bad, "float16", "compiled", width)
+            reserve(rows, keys, "float16", "compiled", width, masks=masks)
+
+
+SLIDING = {"layer_types": ["sliding_attention", "full_attention"], "sliding_window": 64, "use_bidirectional_attention": None}
+
+
+def test_the_read_patterns_are_counted_from_the_declared_layers():
+    from neurobrix.core.runtime.kv_mask_facts import mask_patterns
+    assert mask_patterns({"num_hidden_layers": 22}, "here") == 1                     # no key window declared: causal
+    assert mask_patterns(SLIDING, "here") == 2
+    assert mask_patterns({**SLIDING, "layer_types": ["sliding_attention"] * 5}, "here") == 1
+
+
+@pytest.mark.parametrize("branch,mode,width", [("pytorch", "compiled", 2), ("triton", "triton", 4)])
+def test_a_decoder_of_two_read_patterns_is_priced_two_masks(monkeypatch, branch, mode, width):
+    """The layers of a decoder that alternates a window and the whole cache hold one mask each through a chunk."""
+    import importlib
+    solver_cls = importlib.import_module(f"neurobrix.{branch}.prism").PrismSolver
+    prof = profile(V100_16GB, loader=importlib.import_module("neurobrix.triton.prism").loader) if branch == "triton" \
+        else profile(V100_16GB)
+
+    def decoder_bytes(facts):
+        solver, c, cfg = _served(monkeypatch, mode)
+        read = solver_cls._read_lm_config
+        monkeypatch.setattr(solver, "_read_lm_config", lambda container: {**read(solver, container), **facts})
+        cfg = dataclasses.replace(cfg, seq_len=512, prefill_keys=2048, prefill_key_dtype="float16")
+        return solver.solve_smart(c, prof, cfg, serve_mode=True, mode=mode).component_memory["model"].activation_bytes
+    assert decoder_bytes(SLIDING) - decoder_bytes({}) == 512 * 2048 * width
 
 
 @pytest.mark.parametrize("mode,itemsize", [("compiled", 2), ("triton", 4)])
@@ -87,3 +115,17 @@ def test_a_run_states_no_cached_keys_and_its_plan_is_untouched(monkeypatch):
     monkeypatch.setattr("neurobrix.core.state.price.session_chunk_attention_bytes", lambda *a_: seen.append(a_) or 0)
     b = solver2.solve_smart(c2, profile(V100_16GB), at, serve_mode=False, mode="compiled")
     assert not seen and a.component_memory["model"].activation_bytes == b.component_memory["model"].activation_bytes
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_pass_with_no_cached_keys_asks_nothing_of_the_mask(branch):
+    import importlib
+    from types import SimpleNamespace
+
+    def asked(*_a):
+        raise AssertionError("a pass over its own rows holds no chunk mask")
+    mem = SimpleNamespace(weight_bytes=1, activation_bytes=5, overhead_bytes=7, activation_profiled=True)
+    for held, declared in (({"lm": mem}, ("lm", {})), ({"lm": mem}, None), ({}, ("lm", {}))):
+        importlib.import_module(f"neurobrix.{branch}.prism.served_prefill").price_chunk_mask(
+            held, declared, SimpleNamespace(seq_len=512, prefill_keys=None), "compiled", asked, asked)
+    assert (mem.activation_bytes, mem.overhead_bytes) == (5, 7)

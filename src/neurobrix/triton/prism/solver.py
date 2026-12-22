@@ -6671,7 +6671,7 @@ class PrismSolver:
         self._container_for_cuts = container
         from neurobrix.triton.prism.served_prefill import price_chunk_mask   # a session's chunk mask over the cached keys
         price_chunk_mask(component_memory, self._kv_declared(container), getattr(self, "_input_config", None),
-                         self._mode, self._overhead_bytes)
+                         self._mode, self._overhead_bytes, lambda: self._read_lm_config(container))
         for name, mem in component_memory.items():
             vt = self._vendor_tiling_declaration(name)
             if vt is not None:          # a declaration IS the vendor's reference cut (none says "memory")
