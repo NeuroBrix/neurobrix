@@ -111,15 +111,16 @@ def test_execute_gated_delta_rule_enforces_fp32_contract_zero_fallback(monkeypat
     v = _FakeGPUTensor((1, 4, 2, 16), DType.float16)
     beta = _FakeGPUTensor((1, 4, 2), DType.float16)
 
+    FACTS = {"qk_l2norm": True, "eps": 1e-6, "scale": 0.25}
     g_ok = _FakeGPUTensor((1, 4, 2), DType.float32)
     st_ok = _FakeGPUTensor((1, 2, 16, 16), DType.float32)
-    out, st = gdr_mod.execute_gated_delta_rule(q, k, v, g_ok, beta, st_ok, return_state=True)
+    out, st = gdr_mod.execute_gated_delta_rule(q, k, v, g_ok, beta, st_ok, return_state=True, **FACTS)
     assert out is v and st is st_ok
 
     g_bad = _FakeGPUTensor((1, 4, 2), DType.float16)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*float32 decay g"):
-        gdr_mod.execute_gated_delta_rule(q, k, v, g_bad, beta, st_ok, return_state=True)
+        gdr_mod.execute_gated_delta_rule(q, k, v, g_bad, beta, st_ok, return_state=True, **FACTS)
 
     st_bad = _FakeGPUTensor((1, 2, 16, 16), DType.float16)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK.*float32 recurrent state"):
-        gdr_mod.execute_gated_delta_rule(q, k, v, g_ok, beta, st_bad, return_state=True)
+        gdr_mod.execute_gated_delta_rule(q, k, v, g_ok, beta, st_bad, return_state=True, **FACTS)

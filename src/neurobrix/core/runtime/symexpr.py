@@ -172,3 +172,35 @@ def evaluate(node: Any, symbol: Callable[[str, Any], Any], slot: str):
             f"expression carries a real node ({real_node(node) or type(value).__name__}); an extent "
             f"is an integer, never a float: {_show(node)}")
     return value
+
+
+def tensor_extents(tensor: str, meta: dict, symbols: dict) -> list:
+    """The extents of a graph tensor when its graph's symbols take the values `symbols` ({symbol id: extent}): each
+    dimension its declared expression (`symbolic_shape.dims`) evaluated, or its integer. An expression whose own
+    build value is not the extent the tensor was built with, a symbol with no value, a negative result: refused by
+    name - the build's extent is not this request's, and is never read in its place."""
+    built = meta.get("shape") or []
+    dims = (meta.get("symbolic_shape") or {}).get("dims") or built
+
+    def refuse(axis, why):
+        raise ExpressionError(f"ZERO FALLBACK: dimension {axis} of tensor '{tensor}' (built at {list(built)}) {why}; "
+                              "its extent is what the container's graph declares, never assumed.")
+
+    if len(dims) != len(built):
+        refuse(len(built), f"is one of {len(dims)} declared for the {len(built)} it was built with")
+    extents = []
+    for axis, (node, was) in enumerate(zip(dims, built)):
+        recorded = node.get("trace", node.get("trace_value")) if isinstance(node, dict) else node
+        if isinstance(node, (dict, int)) and recorded != was:
+            refuse(axis, f"is declared {_show(node)}, which is not the {was!r} it was built with")
+
+        def symbol(sid, _node, axis=axis):
+            value = symbols.get(sid)
+            if value is None:
+                refuse(axis, f"follows the symbol {sid}, which this request gives no value (it gives {sorted(symbols)})")
+            return int(value)
+        value = evaluate(node, symbol, SHAPE)
+        if value < 0:
+            refuse(axis, f"is declared {_show(node)}, which is {value} at this request")
+        extents.append(value)
+    return extents

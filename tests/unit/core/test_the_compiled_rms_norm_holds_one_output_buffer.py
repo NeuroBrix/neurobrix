@@ -18,7 +18,7 @@ def test_the_op_allocates_one_buffer_beyond_its_input_at_its_peak():
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     base = torch.cuda.memory_allocated()
-    out = rms_norm_fp32(x, w)
+    out = rms_norm_fp32(x, w, 1e-6)
     torch.cuda.synchronize()
     extra = torch.cuda.max_memory_allocated() - base
     # x.pow(2) is freed by its mean before the normalised buffer is made, and that buffer IS the output: one buffer

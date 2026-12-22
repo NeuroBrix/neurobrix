@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit.decoder_facts import Executor
 from tests.unit.tokenizer_facts import runner
 from tests.unit.vlm_container import front_end, graph_of
 
@@ -77,9 +78,9 @@ class Side:
             path = tmp_path / "components" / component / "graph.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(graph))
-            executors[component] = SimpleNamespace(_dag=graph)
+            executors[component] = Executor(_dag=graph)
         for component, held in (weights or {}).items():
-            executors.setdefault(component, SimpleNamespace(_dag=None))._weights = held
+            executors.setdefault(component, Executor(_dag=None))._weights = held
         ctx = SimpleNamespace(
             plan=SimpleNamespace(components={c: SimpleNamespace(dtype=d) for c, d in plan.items()}), mode=self.mode,
             pkg=SimpleNamespace(topology=topology, defaults=defaults, cache_path=str(tmp_path), manifest={}),

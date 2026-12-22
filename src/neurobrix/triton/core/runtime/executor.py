@@ -116,7 +116,7 @@ class RuntimeExecutor:
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
-            execution_plan: Prism PipelineExecutionPlan (contains allocations).
+            execution_plan: Prism ExecutionPlan (contains allocations).
             mode: Execution engine mode, one of the Triton branch's:
                   - "triton" (default): Triton-pure compiled (TritonSequence)
                   - "triton_sequential": Triton-pure op-by-op (debug)

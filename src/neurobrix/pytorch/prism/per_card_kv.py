@@ -158,50 +158,6 @@ def compute_kv_floor_bytes(defaults: dict, max_context: Optional[int], token_byt
     return floor_tokens * token_bytes
 
 
-def serialize_plan_kv_dict(kv_plan) -> Optional[Dict[str, Any]]:
-    """Serialize KVCachePlan fields into the plan JSON dict."""
-    if kv_plan is None:
-        return None
-    return {
-        "max_cache_len": kv_plan.max_cache_len,
-        "num_layers": kv_plan.num_layers,
-        "num_kv_heads": kv_plan.num_kv_heads,
-        "k_head_dim": kv_plan.k_head_dim,
-        "v_head_dim": kv_plan.v_head_dim,
-        "head_dim": kv_plan.head_dim,
-        "dtype": kv_plan.dtype,
-        "memory_mb": kv_plan.memory_mb,
-        "memory_bytes": kv_plan.memory_bytes,
-        "per_token_bytes": kv_plan.per_token_bytes,
-        "initial_cache_len": kv_plan.initial_cache_len,
-        "session_reach": kv_plan.session_reach,
-        "prefill_chunk": kv_plan.prefill_chunk,
-        "prefill_chunk_reason": kv_plan.prefill_chunk_reason,
-        "max_context": kv_plan.max_context,
-    }
-
-
-def load_kv_cache_plan_dict(kv_data: Optional[Dict[str, Any]], kv_cls):
-    """Reconstruct a KVCachePlan instance from serialized plan JSON."""
-    if not kv_data:
-        return None
-    return kv_cls(
-        max_cache_len=kv_data["max_cache_len"],
-        num_layers=kv_data["num_layers"],
-        num_kv_heads=kv_data["num_kv_heads"],
-        k_head_dim=kv_data.get("k_head_dim") or kv_data["head_dim"],
-        v_head_dim=kv_data.get("v_head_dim") or kv_data["head_dim"],
-        dtype=kv_data["dtype"],
-        memory_bytes=int(kv_data["memory_bytes"]),
-        per_token_bytes=kv_data.get("per_token_bytes", 0),
-        initial_cache_len=int(kv_data["initial_cache_len"]),
-        session_reach=kv_data.get("session_reach"),
-        prefill_chunk=kv_data.get("prefill_chunk"),
-        prefill_chunk_reason=kv_data.get("prefill_chunk_reason", ""),
-        max_context=kv_data.get("max_context"),
-    )
-
-
 def extract_max_context(input_config) -> Optional[int]:
     """Return validated `--max-context` cap from `input_config`, or None when uncapped."""
     from neurobrix.core.state.price import validate_max_context

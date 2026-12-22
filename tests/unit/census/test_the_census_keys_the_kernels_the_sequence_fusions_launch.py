@@ -72,7 +72,7 @@ def graph(detach: bool = False) -> dict:
     h = add("aten.add::0", "aten::add", ["input::x", "input::r"], [4, 8])
     hf = add("aten._to_copy::0", "aten::_to_copy", [h], [4, 8], "float32",
              kwargs={"dtype": {"type": "dtype", "value": "torch.float32"}})
-    add("custom.rms_norm::0", "custom::rms_norm", [hf, w], [4, 8])
+    add("custom.rms_norm::0", "custom::rms_norm", [hf, w], [4, 8], kwargs={"epsilon": 1e-6})
     gain = add("aten.add::1", "aten::add", ["input::scale"], [2, 1, 8],
                args=[T_("input::scale"), {"type": "scalar", "value": 1}])
     p = add("aten.mul::2", "aten::mul", ["input::xn", gain], [2, 4, 8])

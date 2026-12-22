@@ -87,7 +87,7 @@ class RuntimeExecutor:
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
-            execution_plan: Prism PipelineExecutionPlan (contains allocations).
+            execution_plan: Prism ExecutionPlan (contains allocations).
             mode: Execution engine mode, one of the PyTorch branch's:
                   - "compiled" (default): PyTorch fused (CompiledSequence + cuDNN)
                   - "sequential": PyTorch eager op-by-op

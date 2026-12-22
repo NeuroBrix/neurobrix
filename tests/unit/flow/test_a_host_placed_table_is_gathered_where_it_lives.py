@@ -35,7 +35,7 @@ from neurobrix.pytorch.core.flow import table_gather
 from neurobrix.pytorch.core.flow.autoregressive import GraphLMSession
 from neurobrix.pytorch.core.flow.table_gather import TokenRows, gather_rows
 from neurobrix.core.runtime.lm_facts import TokenTable
-from tests.unit.decoder_facts import TABLE, decoding
+from tests.unit.decoder_facts import TABLE, Executor, decoding
 from tests.unit.tokenizer_facts import runner
 
 HOST = "cpu"
@@ -151,7 +151,7 @@ def _decode(monkeypatch, table, context_device, script):
                       "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3]},
             manifest={}),
         variable_resolver=_Resolver(resolved),
-        executors={"language_model": types.SimpleNamespace(
+        executors={"language_model": Executor(
             _weights={TABLE: table}, _dag=None)},
         modules={"tokenizer": runner(eos_token_id=0)},
         primary_device=context_device,
@@ -201,7 +201,7 @@ def test_the_decode_loop_with_the_context_on_the_card(monkeypatch, table_device)
 
 def _rows_of(table):
     """The rows a session reads: a table its component holds loaded, found by its declared name."""
-    ctx = types.SimpleNamespace(executors={"lm": types.SimpleNamespace(_weights={TABLE: table})})
+    ctx = types.SimpleNamespace(executors={"lm": Executor(_weights={TABLE: table})})
     return TokenRows(ctx, lambda name: None, TokenTable("lm", TABLE, 1.0))
 
 

@@ -1,7 +1,16 @@
 """The topology of a container whose flow decodes token by token (contract 2.6), for tests that read or walk it."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 TABLE = "embed_tokens.weight"
+
+
+class Executor(SimpleNamespace):
+    """A component's executor as a flow reads it: the weights it holds, through the door the engine's own has."""
+
+    def held_weight(self, name):
+        return (self._weights or {}).get(name)
 
 
 def table(component, weight=TABLE, scale=1.0):

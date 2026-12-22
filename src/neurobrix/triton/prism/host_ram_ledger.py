@@ -489,43 +489,15 @@ def _solo_store_avail_mb(
     return min(avail, w_room)
 
 
-def _unified_expert_store_room_fraction(dev, profile=None) -> float:
-    """Resolved `memory.unified_expert_store_room_fraction` policy for `dev` (vendor file > policies.yml)."""
+def _unified_expert_store_room_fraction(dev) -> float:
+    """`memory.unified_expert_store_room_fraction` of `dev`'s vendor file as it resolves (its own figure, else the
+    engine's policy, `config/vendors/policies.yml`)."""
     from neurobrix.triton.prism.attention_scratch import vendor_memory
-    from neurobrix.triton.prism import hardware_facts
-    p_dev = None
-    dev_str = getattr(dev, "device_string", None)
-    if profile is not None:
-        for cand in getattr(profile, "devices", ()) or ():
-            if getattr(cand, "device_string", None) == dev_str:
-                p_dev = cand
-                break
-    if p_dev is None and getattr(dev, "architecture", None) is not None:
-        p_dev = dev
-    raw = None
-    if p_dev is not None and getattr(p_dev, "architecture", None):
-        mem = vendor_memory(p_dev)
-        raw = mem.get("unified_expert_store_room_fraction")
-    if raw is None:
-        entry = hardware_facts.policies().get("memory.unified_expert_store_room_fraction") or {}
-        raw = entry.get("value")
-        if raw is None and isinstance(entry.get("per_backend"), dict):
-            pb = entry["per_backend"]
-            if "metal" in pb:
-                raw = pb["metal"]
-            elif pb:
-                raw = next(iter(pb.values()))
-    if raw is None:
-        raise KeyError(
-            "ZERO FALLBACK: memory.unified_expert_store_room_fraction is absent from "
-            "the resolved vendor profile and policies.yml"
-        )
-    frac = float(raw)
-    if not (0.0 < frac <= 1.0):
-        raise ValueError(
-            f"ZERO FALLBACK: memory.unified_expert_store_room_fraction must be in (0, 1], got {frac}"
-        )
-    return frac
+    share = vendor_memory(dev.spec).get("unified_expert_store_room_fraction")
+    if share is None or not 0.0 < float(share) <= 1.0:
+        raise ValueError(f"ZERO FALLBACK: memory.unified_expert_store_room_fraction of {dev.spec.brand}/{dev.spec.architecture} "
+                         f"is {share!r}; a share in (0, 1] is stated in its vendor file or in policies.yml")
+    return float(share)
 
 
 def store_budget_with_peers(
@@ -560,7 +532,7 @@ def store_budget_with_peers(
     if ops["is_unified"](dev.device_string, profile):
         dense_mb, cache_mb = chosen
         floor_mb = floor[1] if floor is not None else 0.0
-        frac = _unified_expert_store_room_fraction(dev, profile)
+        frac = _unified_expert_store_room_fraction(dev)
         cap_mb = max(floor_mb, max(0.0, room_mb - dense_mb) * frac)
         if cache_mb > cap_mb:
             chosen = (dense_mb, float(cap_mb))

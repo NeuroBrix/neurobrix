@@ -69,23 +69,6 @@ def test_a_fact_the_profile_does_not_carry_is_refused():
         T.plan_seconds("single_gpu", {"c": "cuda:1"}, {"c": Work(1, 1, 1)}, {}, {"cuda:0": GPU}, HOST, F16, stored=ST)
 
 
-def test_a_request_runs_a_loop_per_step_a_language_model_per_token_and_the_rest_once():
-    diffusion = {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]},
-                 "post_loop": ["vae"]}
-    assert T.uses_per_request(diffusion, 20, None) == {"text_encoder": ("once", 1), "vae": ("once", 1),
-                                                       "transformer": ("loop", 20)}
-    llm = {"type": "vlm", "order": ["model.visual", "model.language_model", "lm_head"],
-           "generation": {"lm_component": "model.language_model", "head_component": "lm_head"}}
-    assert T.uses_per_request(llm, None, 8) == {"model.visual": ("once", 1), "model.language_model": ("token", 8),
-                                                "lm_head": ("token", 8)}
-    asr = {"order": ["model.encoder", "model.decoder"],
-           "stages": [{"component": "model.encoder", "execution": "forward"},
-                      {"component": "model.decoder", "execution": "autoregressive"}]}
-    assert T.uses_per_request(asr, None, 5)["model.decoder"] == ("token", 5)
-    with pytest.raises(T.MissingFact, match="step count"):
-        T.uses_per_request(diffusion, None, None)
-
-
 def test_a_load_is_priced_at_the_engine_s_own_measured_loader_rate():
     """A load is the engine's LOADER - read, decode, convert, land - at its measured rate (`weight_load_gbps`,
     tools/profile_facts.py), cold the first time and warm after; never a bare copy rate. The rule-13 proof (V100 rack,

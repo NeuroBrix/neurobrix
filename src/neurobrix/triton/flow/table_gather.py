@@ -62,4 +62,4 @@ class TokenRows:
         if spec is not None:
             return executor.disk_stream_strategy.make_disk_stream_embed_ref(
                 {self._table.weight: spec}, device=executor.device, compute_dtype=executor.dtype)
-        return (executor._weights or {}).get(self._table.weight)
+        return executor.held_weight(self._table.weight)

@@ -270,14 +270,18 @@ class AudioTokenCodec(NamedTuple):
         return sum(len(places) for places in self.layout.values())
 
 
-def auxiliary_weights(weights: Mapping[str, Any], declared: Mapping[str, str], where: str) -> Dict[str, Any]:
-    """The weights a stage's flow reads beside its component's graph, by the names the stage declares for them
-    (`auxiliary_weights`: name -> key of the component's store). A declared weight the store does not hold is refused
-    by name: a flow that went on without it would compute another model."""
-    missing = {name: key for name, key in declared.items() if key not in weights}
+def auxiliary_weights(executor, stage: Mapping[str, Any]) -> Dict[str, Any]:
+    """The weights a flow reads beside the graph of `stage`'s component, by the names the stage declares for them
+    (`auxiliary_weights`: name -> key of the component's store, contract 2.7.5). A declared weight the component's
+    `executor` does not hold is refused by name: a flow that went on without it would compute another model."""
+    from neurobrix.core.config.container_contract import read_fact
+    where = f"topology.json flow.audio.stages['{stage['component']}']"
+    declared = read_fact(stage, "auxiliary_weights", where=where, kind=dict)
+    held = {name: executor.held_weight(key) for name, key in declared.items()}
+    missing = {name: declared[name] for name, weight in held.items() if weight is None}
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: {where} declares auxiliary weights its component does not hold: {missing}.")
-    return {name: weights[key] for name, key in declared.items()}
+    return held
 
 
 def speech_start_positions(defaults, where: str) -> List[int]:

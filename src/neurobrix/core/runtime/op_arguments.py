@@ -35,6 +35,22 @@ def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], de
     return default
 
 
+def stated_argument(attrs: Dict[str, Any], name: str, op: str) -> Any:
+    """The keyword argument `name` the graph states for its op `op` (`graph_argument`'s reading); an op that does not
+    state it is refused by name."""
+    value = graph_argument(attrs, name, None, None)
+    if value is None:
+        raise KeyError(f"ZERO FALLBACK: the graph's {op} states no '{name}' (it states {sorted(attrs.get('kwargs') or attrs)})")
+    return value
+
+
+def gated_delta_facts(attrs: Dict[str, Any]) -> Tuple[bool, float, float]:
+    """(queries and keys are normalised, the norm's epsilon, the queries' scale) of a `custom::gated_delta_rule`."""
+    op = "custom::gated_delta_rule"
+    return (bool(stated_argument(attrs, "qk_l2norm", op)), float(stated_argument(attrs, "eps", op)),
+            float(stated_argument(attrs, "scale", op)))
+
+
 def asks_only_a_dtype(attrs: Dict[str, Any]) -> bool:
     """An `aten::_to_copy` whose every argument beside `dtype` asks nothing: null, or a flag that is false. A device, a
     layout or a memory format it names makes it a transfer."""

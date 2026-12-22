@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tests.unit.decoder_facts import TABLE, decoding
+from tests.unit.decoder_facts import TABLE, Executor, decoding
 from tests.unit.tokenizer_facts import runner
 
 
@@ -46,7 +46,7 @@ class Run:
 
     def __init__(self, ctx, name, old, new, output):
         self.ctx, self.name, self.new, self.output = ctx, name, new, output
-        ctx.executors[name] = SimpleNamespace(_weights={TABLE: old})
+        ctx.executors[name] = Executor(_weights={TABLE: old})
         self.calls, self.read = 0, []
 
     def execute(self, comp, phase, t):

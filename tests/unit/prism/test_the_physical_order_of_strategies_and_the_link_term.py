@@ -15,6 +15,7 @@ import pytest
 
 from types import SimpleNamespace
 
+from neurobrix.core.runtime.request_runs import uses_per_request
 from neurobrix.pytorch.prism import solver as S
 from neurobrix.pytorch.prism import time_estimate as TE
 from neurobrix.pytorch.prism.work import Work
@@ -143,9 +144,9 @@ def test_plan_seconds_adds_the_link_term_when_links_are_given():
 def test_the_uses_follow_the_flow_s_names():
     """GLM-4.1V-9B: the decoder counted once estimated every streaming plan at 2.5 s
     (prism_choices_2026_10_25_after.tsv, 16:30). The decoder and the head are the names the container writes."""
-    flow = decoding("vlm", "model.language_model", head="lm_head",
-                    order=["model.visual", "model.language_model", "lm_head"])["flow"]
-    uses = TE.uses_per_request(flow, None, 32)
+    topology = decoding("vlm", "model.language_model", head="lm_head",
+                        order=["model.visual", "model.language_model", "lm_head"])
+    uses = uses_per_request(topology, None, None, 32)
     assert uses["model.language_model"] == ("token", 32) and uses["lm_head"] == ("token", 32)
     assert uses["model.visual"] == ("once", 1) and len(uses) == 3
 

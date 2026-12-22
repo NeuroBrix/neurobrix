@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Mapping, Optional
+from neurobrix.core.runtime.op_arguments import stated_argument
 from neurobrix.pytorch import dtype_rules as _dtypes
 
 _PRODUCTS = frozenset({"aten::mm", "aten::addmm", "aten::bmm", "aten::baddbmm", "aten::matmul", "aten::linear"})
@@ -81,7 +82,7 @@ def op_flops(kind: str, ins: List[List[int]], outs: List[List[int]], attrs: Mapp
         if len(q) == 4 and len(v) == 4:
             b, l, dk = int(q[0]), int(q[1]), int(q[3])
             hv, dv = int(v[2]), int(v[3])
-            norms = 2 * (3 * dk + 1) if attrs.get("qk_l2norm", True) else 0
+            norms = 2 * (3 * dk + 1) if stated_argument(attrs, "qk_l2norm", kind) else 0
             return b * l * hv * (7 * dk * dv + 2 * dv + dk + norms)
     return out
 

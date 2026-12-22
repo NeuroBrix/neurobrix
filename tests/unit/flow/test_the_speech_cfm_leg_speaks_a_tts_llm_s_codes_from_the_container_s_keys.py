@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.runtime.run_seed import run_seed
+from tests.unit.decoder_facts import Executor
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
@@ -387,7 +388,7 @@ def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
         variable_resolver=types.SimpleNamespace(resolved=res, resolve_all=lambda: dict(res)),
         persistent_mode=persistent, primary_device="cuda:0", modules={"tokenizer": object()},
         executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561)),
-                   "t3_cfg": types.SimpleNamespace(_weights={
+                   "t3_cfg": Executor(_weights={
                        "te": np.zeros((256, 4)), "se": np.zeros((6563, 4)), "sh": np.zeros((6563, 4))})})
 
 

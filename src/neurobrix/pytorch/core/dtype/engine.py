@@ -35,7 +35,7 @@ import logging
 _log = logging.getLogger(__name__)
 
 
-def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+def rms_norm_fp32(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
     """RMSNorm with fp32 variance accumulation - the single source for the
     fp32-upcast policy that reassembled / hand-rolled RMSNorm ops need.
 

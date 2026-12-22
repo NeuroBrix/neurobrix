@@ -128,7 +128,7 @@ def test_prism_s_plan_hands_the_resolver_its_chip_s_listing(m4_pro_lists_swiglu,
     from neurobrix.core.runtime import factory as F
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     from neurobrix.pytorch.core.runtime.graph.compiled_ops import CompiledOpResolver
-    from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, ExecutionPlan, PrismSolver
+    from neurobrix.pytorch.prism.solver import ComponentMemory, DeviceState, PrismSolver
     from tests.unit.prism import _pinned_machine as PM
     branch_door.choose("compiled")
     prof = PM.profile(getattr(PM, machine))
@@ -137,8 +137,7 @@ def test_prism_s_plan_hands_the_resolver_its_chip_s_listing(m4_pro_lists_swiglu,
                       recommended_mb=float(spec.memory_mb))
     plan = PrismSolver()._build_plan({"m": (device, {})}, {"m": ComponentMemory("m", 2**20, 2**20, 0)}, [dev],
                                      {"m": "float16"}, prof, "single_gpu")
-    plan.save(tmp_path / "plan.json")
-    alloc = ExecutionPlan.load(tmp_path / "plan.json").components["m"]
+    alloc = plan.components["m"]
     assert (alloc.architecture, alloc.vendor_profile) == (arch, profile)
 
     built = []
@@ -178,7 +177,7 @@ def test_a_compiled_op_is_one_dynamic_graph_and_keeps_its_attributes(monkeypatch
     x, res, w = torch.randn(2, 8), torch.randn(2, 8), torch.randn(8)
     want = fs.fused_residual_rms_norm(x, res, w, eps=0.5)
     assert all(torch.equal(a, b) for a, b in zip(f(x, res, w), want))
-    assert not torch.equal(f(x, res, w)[0], fs.fused_residual_rms_norm(x, res, w)[0])     # 0.5 is not the default
+    assert not torch.equal(f(x, res, w)[0], fs.fused_residual_rms_norm(x, res, w, eps=1e-6)[0])
 
 
 # The hops between the executor and every resolver it builds: each drives the real code path and goes

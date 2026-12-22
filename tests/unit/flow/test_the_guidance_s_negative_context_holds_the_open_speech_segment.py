@@ -99,7 +99,7 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
     flow = Engine.__new__(Engine)
     flow.ctx = SimpleNamespace(
         primary_device="cpu", pkg=SimpleNamespace(topology=decoder_facts.decoding("next_token_diffusion", LM)),
-        executors={LM: SimpleNamespace(_weights={decoder_facts.TABLE: up(TABLE.copy())})})
+        executors={LM: decoder_facts.Executor(_weights={decoder_facts.TABLE: up(TABLE.copy())})})
     flow._execute_component = flow._ensure_weights_loaded = flow._unload_component_weights = None
     monkeypatch.setattr(Engine, "_guidance_formula", lambda self: "uncond_plus_scale_diff")
 

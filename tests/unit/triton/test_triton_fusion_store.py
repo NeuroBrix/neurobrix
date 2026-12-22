@@ -229,7 +229,7 @@ def test_all_fusion_store_passes_respect_fp32_pins_on_every_removed_op():
     for pin in ("cast0", "rms0"):
         ops = {
             "cast0": {"op_uid": "cast0", "op_type": "aten::_to_copy", "input_tensor_ids": ["sum0"], "output_tensor_ids": ["sum_f32"], "attributes": {"kwargs": {"dtype": {"type": "scalar", "value": "torch.float32"}}}},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum_f32", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum_f32", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
         }
         order = ["cast0", "rms0"]
         assert elide_norm_casts(c_tensors, ops, order, fp32_op_uids={pin}) == 0
@@ -240,7 +240,7 @@ def test_all_fusion_store_passes_respect_fp32_pins_on_every_removed_op():
     for pin in ("add0", "rms0"):
         ops = {
             "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
         }
         order = ["add0", "rms0"]
         assert fuse_residual_rms_norm_ops(r_tensors, ops, order, fp32_op_uids={pin}) == 0
@@ -264,7 +264,7 @@ def test_normalize_for_branch_matches_compiled_fusion_with_fp32_island():
         },
         "ops": {
             "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
             "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
@@ -306,7 +306,7 @@ def test_normalize_for_container_matches_compiled_for_fp16_and_non_fp16(tmp_path
         },
         "ops": {
             "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
             "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
@@ -477,7 +477,7 @@ def test_normalize_for_container_skips_fusion_store_during_active_calibration(tm
         },
         "ops": {
             "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
             "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },
@@ -518,7 +518,7 @@ def test_layer_streaming_normalize_matches_plan_normalize_under_active_calibrati
         },
         "ops": {
             "add0": {"op_uid": "add0", "op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["sum0"]},
-            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"]},
+            "rms0": {"op_uid": "rms0", "op_type": "custom::rms_norm", "input_tensor_ids": ["sum0", "w"], "output_tensor_ids": ["norm0"], "attributes": {"kwargs": {"epsilon": 1e-6}}},
             "gelu0": {"op_uid": "gelu0", "op_type": "aten::gelu", "input_tensor_ids": ["g"], "output_tensor_ids": ["g_out"], "attributes": {"kwargs": {}}},
             "mul0": {"op_uid": "mul0", "op_type": "aten::mul", "input_tensor_ids": ["g_out", "u"], "output_tensor_ids": ["out"]},
         },

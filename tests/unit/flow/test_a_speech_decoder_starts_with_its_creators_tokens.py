@@ -12,6 +12,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
+from neurobrix.core.runtime.graph_executor import GraphExecutor
 from tests.unit.flow._component_dtypes import SIDES, WIDE, Reached, Side
 
 F32 = np.float32
@@ -111,9 +112,15 @@ def _refused(flow):
 
 def test_a_weight_is_read_under_the_very_key_its_stage_declares():
     """A key that only ends like the declared one is another weight."""
+    executor = GraphExecutor.__new__(GraphExecutor)
+    executor._weights = {"other.text_emb.weight": 1, "b": 2}
     with pytest.raises(RuntimeError, match="does not hold: {'text_emb': 'text_emb.weight'}"):
-        auxiliary_weights({"other.text_emb.weight": 1}, {"text_emb": "text_emb.weight"}, "stage")
-    assert auxiliary_weights({"a": 1, "b": 2}, {"x": "b"}, "stage") == {"x": 2}
+        auxiliary_weights(executor, {"component": LM, "auxiliary_weights": {"text_emb": "text_emb.weight"}})
+    assert auxiliary_weights(executor, {"component": LM, "auxiliary_weights": {"x": "b"}}) == {"x": 2}
+    with pytest.raises(ContractRefusal, match="'auxiliary_weights'"):
+        auxiliary_weights(executor, {"component": LM})
+    executor._weights = None
+    assert executor.held_weight("b") is None
 
 
 @pytest.mark.parametrize("positions", [[], [0, -1], [True], ["0"], [0.0]])

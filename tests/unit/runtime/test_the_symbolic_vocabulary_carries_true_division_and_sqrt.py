@@ -270,10 +270,11 @@ def test_prisms_profiler_declines_a_real_dim():
     from neurobrix.pytorch.prism.profiler import _eval_symbolic_expr, ActivationProfiler
     assert _eval_symbolic_expr(REAL_SIZE, "s2", 26) is None
     assert _eval_symbolic_expr(H_STEPS, "s2", 90) == 46
-    p = ActivationProfiler.__new__(ActivationProfiler)
-    assert p._eval_dim_expr(H_STEPS, {"s2": 90}) == 46
+    p = ActivationProfiler({"ops": {}, "tensors": {}})
+    built = lambda dim, was: {"shape": [was], "symbolic_shape": {"dims": [{**dim, "trace": was}]}}      # noqa: E731
+    assert p._resolve_shape(built(H_STEPS, 14), {"s2": 90}) == [46]
     with pytest.raises(ValueError, match="shape slot"):
-        p._eval_dim_expr(REAL_SIZE, {"s2": 90})
+        p._resolve_shape(built(REAL_SIZE, 14), {"s2": 90})
 
 
 def _tile_graph(dim3):

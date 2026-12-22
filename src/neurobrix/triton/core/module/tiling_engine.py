@@ -644,8 +644,8 @@ def make_tiled_rms(tile_factor: int) -> Callable:
     """An rms_norm run in bands of rows."""
     from neurobrix.triton.kernels.ops.fused_upsample_conv_torch import tiled_rms_norm_spatial
 
-    def _tiled(x, weight=None, eps=1e-6, *args, **kwargs):
-        return tiled_rms_norm_spatial(x, weight, eps, tile_factor=tile_factor, weight_dtype=kwargs.get("weight_dtype"))
+    def _tiled(x, weight, *, epsilon, weight_dtype=None):         # `epsilon`: the name the graph's op states it under
+        return tiled_rms_norm_spatial(x, weight, epsilon, tile_factor=tile_factor, weight_dtype=weight_dtype)
     return _tiled
 
 

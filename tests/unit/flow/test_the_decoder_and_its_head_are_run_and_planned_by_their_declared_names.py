@@ -216,15 +216,6 @@ def test_a_flow_that_decodes_nothing_has_no_head(branch, tmp_path):
 
 
 @BRANCHES
-def test_the_decoder_and_both_heads_run_at_every_token(branch):
-    uses = importlib.import_module(f"neurobrix.{branch}.prism.time_estimate").uses_per_request
-    flow = {**IMAGE["flow"], "order": list(IMAGE["components"])}
-    assert uses(flow, None, 8) == {"vision": ("once", 1), **{name: ("token", 8) for name in ("lm", "text_head", "image_head")}}
-    # a flow that decodes nothing names no decoder, and none is asked of it
-    assert uses({"type": "iterative_process", "order": ["vae"]}, None, None) == {"vae": ("once", 1)}
-
-
-@BRANCHES
 def test_a_streamed_component_asks_the_container_once_what_its_flow_reads(branch, tmp_path, monkeypatch):
     import neurobrix.core.runtime.flow_reads as flow_reads
     base = _module(branch, "strategies.base", "strategies.base")

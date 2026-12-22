@@ -15,9 +15,9 @@ estimate built on an invented throughput would rank plans by the invention.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Mapping, Optional
 
-from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decoder_names
+from neurobrix.core.runtime.request_runs import MissingFact
 from neurobrix.pytorch.prism.work import Work
 
 #: strategies whose weights cross the host link at every use of a component
@@ -29,10 +29,6 @@ STORAGE_EVERY_USE = frozenset({"cpu_streaming"})
 #: strategies that hold every weight of a component on the accelerators: no expert store, no per-use expert traffic
 RESIDENT_STRATEGIES = frozenset({"single_gpu", "single_gpu_lifecycle", "component_placement", "block_scatter",
                                  "pipeline_parallel", "weight_sharding", "op_level_tiling"})
-
-
-class MissingFact(KeyError):
-    """The profile does not carry a measured fact the estimate needs."""
 
 
 @dataclass(frozen=True)
@@ -380,39 +376,3 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
     if links is not None:
         total += link_seconds(strategy, allocations, works, uses, links, flow=flow)
     return total
-
-
-def uses_per_request(flow: Mapping[str, Any], steps: Optional[int], tokens: Optional[int]) -> Dict[str, tuple]:
-    """{component: (kind, runs)} for a request, read from the container's flow (topology.json) - never from a family:
-    a component of an iterative process's loop runs `steps` times ("loop"); the flow's language model and its head
-    (`generation.lm_component` / `head_component`) and a stage executed "autoregressive" run once at the prompt and
-    once per generated token ("token", `tokens`); every other component once ("once"). `steps` / `tokens` are the
-    request's (or the container's defaults); a flow that loops or generates without them is refused by name."""
-    out: Dict[str, tuple] = {}
-    for comp in list(flow.get("order") or []) + list(flow.get("pre_loop") or []) + list(flow.get("post_loop") or []):
-        out.setdefault(comp, ("once", 1))
-    loop = (flow.get("loop") or {}).get("components") or []
-    if loop:
-        if not steps:
-            raise MissingFact(f"the flow loops over {loop} and the request names no step count")
-        for comp in loop:
-            out[comp] = ("loop", int(steps))
-        if (flow.get("generation") or {}).get("boundary_ratio") and len(loop) >= 2:
-            # A dual denoiser (Wan2.2-A14B's two experts, `core/flow/iterative_process._setup_dual_denoiser`): EACH step
-            # runs ONE expert, the high-noise one above the boundary, the low-noise one below - `steps` uses between
-            # them, not `steps` each (the rule-13 proof priced Wan2.2's layer_streaming at twice its reloads, 2026-10-27).
-            # Every term of a plan's time is linear in an expert's uses and the experts are alike, so the split is read
-            # as even: the sum (the steps) is exact, and so is each expert's one cold load while both run.
-            k = len(loop)
-            for i, comp in enumerate(loop):
-                out[comp] = ("loop", int(steps) // k + (1 if i < int(steps) % k else 0))
-    token_comps = []
-    if flow.get("type") in DECODING_FLOWS:
-        token_comps = [name for name in (*decoder_names(flow), flow["generation"].get("head_component")) if name]
-    token_comps += [s["component"] for s in (flow.get("stages") or []) if s.get("execution") == "autoregressive"]
-    if token_comps:
-        if not tokens:
-            raise MissingFact(f"the flow generates with {token_comps} and the request names no token count")
-        for comp in token_comps:
-            out[comp] = ("token", int(tokens))
-    return out

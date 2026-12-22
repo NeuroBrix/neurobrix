@@ -195,7 +195,7 @@ def test_build_estimate_works_and_estimate_times_arity():
     ranked = [(100.0, "single_gpu", {"enc": ("cuda:0", {})}, ["cuda:0"])]
 
     works, runs, prompt, err = build_estimate_works(
-        solver, container, SimpleNamespace(positional_symbol_map=lambda: {}, steps=None, decode_tokens=None, max_tokens=None), {"enc": ("once", 1)},
+        solver, container, SimpleNamespace(steps=None, decode_tokens=None, max_tokens=None), {"enc": ("once", 1)},
         {}, {}, ranked, set(), ActivationProfiler, solver._component_dtypes,
     )
     assert err is None
@@ -218,6 +218,6 @@ def test_build_estimate_works_and_estimate_times_arity():
         topology=None,
         host_measured=None,
     )
-    est = solver._estimate_times(ranked, container, SimpleNamespace(positional_symbol_map=lambda: {}, steps=None, decode_tokens=None, max_tokens=None), profile)
+    est = solver._estimate_times(ranked, container, SimpleNamespace(steps=None, decode_tokens=None, max_tokens=None), profile)
     assert isinstance(est, dict)
     assert "single_gpu" in est

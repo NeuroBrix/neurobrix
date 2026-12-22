@@ -3106,6 +3106,11 @@ class GraphExecutor:
         """Get raw DAG dict (read-only access)."""
         return self._dag
 
+    def held_weight(self, name: str) -> Any:
+        """The weight stored under `name` as this executor holds it, for a flow that reads it outside the graph; None
+        when it holds no such weight."""
+        return (self._weights or {}).get(name)
+
     def release_run_tensors(self) -> None:
         """Drop what the last run left in the arena - its inputs and its intermediates, outputs included - keeping
         the weights bound. A caller that has consumed a run's outputs and runs the executor again (a temporal

@@ -16,7 +16,6 @@ import logging
 import math
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass, field
 from neurobrix.core.state.residency_tier import ResidencyPlan, compute_residency_plan
@@ -29,7 +28,7 @@ from neurobrix.pytorch.mapped_pages import can_drop_pages
 from neurobrix.pytorch.prism.zero3_window import held_blocks, zero3_admission_mb, zero3_window_mb
 from neurobrix.pytorch.prism.expert_topology import (
     can_read_discrete_expert_files, expert_store_budget, expert_store_floor,
-    expert_store_from_dict, expert_store_record, expert_store_to_dict,
+    expert_store_record,
     explain_expert_store, file_backed_experts, host_held_weight_mb, pin_experts_to_host_budget, refuse_unheld_expert_files,
 )
 from neurobrix.pytorch.prism.host_ram_ledger import (
@@ -39,8 +38,8 @@ from neurobrix.pytorch.prism.host_ram_ledger import (
 )
 from neurobrix.pytorch.prism.per_card_kv import (
     compute_kv_floor_bytes, extract_max_context, fgp_per_card_weights_bytes,
-    finalize_rung_kv_room, load_kv_cache_plan_dict, make_pages_policy_decision,
-    per_card_kv_accounting, plan_bounded_cards, serialize_plan_kv_dict,
+    finalize_rung_kv_room, make_pages_policy_decision,
+    per_card_kv_accounting, plan_bounded_cards,
 )
 from neurobrix.pytorch.prism import owed_facts as OF
 from neurobrix.pytorch.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
@@ -73,6 +72,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
@@ -638,128 +638,6 @@ class ExecutionPlan:
         return alloc.device if alloc else "cpu"
 
 
-    def to_dict(self, hardware_profile: str = "unknown") -> Dict[str, Any]:
-        return {
-            "version": "0.1.0",
-            "created_at": datetime.now().isoformat(),
-            "hardware_profile": hardware_profile,
-            "strategy": self.strategy,
-            "loading_mode": self.loading_mode,
-            "target_dtype": self.target_dtype,
-            "total_memory_mb": self.total_memory_mb,
-            "components": {
-                name: {
-                    "devices": alloc.devices,
-                    "primary_device": alloc.device,
-                    "dtype": alloc.dtype,
-                    "dtype_reason": alloc.dtype_reason,
-                    "memory_mb": alloc.memory_mb,
-                    "architecture": alloc.architecture,
-                    "vendor": alloc.vendor,
-                    "vendor_profile": alloc.vendor_profile,
-                    "sharded": alloc.sharded,
-                    "shard_map": alloc.shard_map,
-                    "resident_weight_mb": alloc.resident_weight_mb,
-                    "deferred_drain_cliff_bytes": alloc.deferred_drain_cliff_bytes,
-                    "attention_scores_budget_bytes": alloc.attention_scores_budget_bytes,
-                    "strategy": alloc.strategy,
-                    **expert_store_to_dict(alloc),
-                }
-                for name, alloc in self.components.items()
-            },
-            "memory_breakdown": {
-                name: {
-                    "weight_mb": mem.weight_mb,
-                    "activation_mb": mem.activation_mb,
-                    "overhead_mb": mem.overhead_mb,
-                    "total_mb": mem.total_mb,
-                    "peak_op": mem.peak_op_uid,
-                    "activation_profiled": mem.activation_profiled,
-                    "arena_bytes": mem.arena_bytes,
-                    "dense_arena_bytes": mem.dense_arena_bytes,
-                    "held_peak_bytes": mem.held_peak_bytes,
-                    "pool_ratio": mem.pool_ratio, "sequence_graph_unmeasured_on": list(mem.sequence_graph_unmeasured_on),
-                    "sequence_graph_bytes": mem.sequence_graph_bytes, "sequence_graph_note": mem.sequence_graph_note,
-                }
-                for name, mem in self.component_memory.items()
-            },
-            "kv_cache_plan": serialize_plan_kv_dict(self.kv_cache_plan),
-            "residency_plan": self.residency_plan.to_dict() if self.residency_plan else None,
-        }
-
-    def save(self, output_path: Path, hardware_profile: str = "unknown") -> None:
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(output_path, 'w', encoding="utf-8") as f:
-            json.dump(self.to_dict(hardware_profile), f, indent=2)
-
-    @classmethod
-    def load(cls, plan_path: Path) -> "ExecutionPlan":
-        with open(plan_path, 'r', encoding="utf-8") as f:
-            data = json.load(f)
-
-        components = {
-            name: ComponentAllocation(
-                name=name,
-                devices=comp["devices"],
-                # required, like `devices` and `memory_mb` beside it: a plan
-                # serialised without a dtype is a defect, not a float32 request
-                dtype=comp["dtype"],
-                dtype_reason=comp.get("dtype_reason"),
-                memory_mb=comp["memory_mb"],
-                architecture=comp.get("architecture", ""),
-                vendor=comp.get("vendor", ""),
-                # a plan saved before the field resolved no chip profile: empty, refused where an accelerator reads it
-                vendor_profile=comp.get("vendor_profile", ""),
-                sharded=comp["sharded"],
-                shard_map=comp.get("shard_map", {}),
-                # a plan saved before the field streamed every zero3 block: 0 is that plan's meaning
-                resident_weight_mb=float(comp.get("resident_weight_mb", 0.0)),
-                # a plan saved before the field drained at the profile's cliff: None is that meaning
-                deferred_drain_cliff_bytes=comp.get("deferred_drain_cliff_bytes"),
-                # a plan saved before the field states no budget: the engine refuses it on a device that writes scores
-                attention_scores_budget_bytes=comp.get("attention_scores_budget_bytes"),
-                # a plan saved before these fields carried no component strategy: the dataclass default
-                strategy=comp.get("strategy", "single_gpu"),
-                **expert_store_from_dict(comp),
-            )
-            for name, comp in data.get("components", {}).items()
-        }
-
-        component_memory = {
-            name: ComponentMemory(
-                component_name=name,
-                weight_bytes=int(mem.get("weight_mb", 0) * 1024 * 1024),
-                activation_bytes=int(mem.get("activation_mb", 0) * 1024 * 1024),
-                overhead_bytes=int(mem.get("overhead_mb", 0) * 1024 * 1024),
-                peak_op_uid=mem.get("peak_op", ""),
-                activation_profiled=mem.get("activation_profiled", False),
-                # a plan saved before these fields laid out no arena and replayed no pool: None
-                arena_bytes=mem.get("arena_bytes"),
-                dense_arena_bytes=mem.get("dense_arena_bytes"),
-                held_peak_bytes=mem.get("held_peak_bytes"),
-                pool_ratio=mem.get("pool_ratio"), sequence_graph_unmeasured_on=tuple(mem.get("sequence_graph_unmeasured_on") or ()),
-                sequence_graph_bytes=int(mem.get("sequence_graph_bytes") or 0), sequence_graph_note=mem.get("sequence_graph_note") or "",
-            )
-            for name, mem in data.get("memory_breakdown", {}).items()
-        }
-
-        kv_cache_plan = load_kv_cache_plan_dict(data.get("kv_cache_plan"), KVCachePlan)
-
-        return cls(
-            components=components,
-            target_dtype=data.get("target_dtype", "float32"),
-            total_memory_mb=data.get("total_memory_mb", 0.0),
-            strategy=data.get("strategy", "unknown"),
-            component_memory=component_memory,
-            loading_mode=data.get("loading_mode", "lazy"),
-            kv_cache_plan=kv_cache_plan,
-            residency_plan=ResidencyPlan.from_dict(data.get("residency_plan")),
-        )
-
-
-# Backwards compatibility
-PipelineExecutionPlan = ExecutionPlan
 
 
 # =============================================================================
@@ -5010,72 +4888,21 @@ class PrismSolver:
         return allocations, fresh
 
     def _classify_lifecycle(self, container) -> Tuple[set, set]:
-        """Classify components as persistent (loop-resident) or transient (used once).
-
-        Lifecycle classification per family:
-
-        LLM / image_vq (autoregressive):
-        - Persistent: language_model + gen_head + gen_embed + gen_aligner (every token)
-        - Transient: vision_model, gen_vision_model, aligner (used once)
-
-        Diffusion (iterative_process):
-        - Persistent: transformer/dit (called N times in denoising loop)
-        - Transient: text_encoder(s), VAE (used once per request)
-
-        Audio (encoder-decoder / transducer):
-        - Persistent: decoder, predictor, joiner (autoregressive / streaming)
-        - Transient: encoder (used once per utterance)
-
-        Source: topology.json flow config.
-        """
-        topology_path = container.cache_path / "topology.json" if container.cache_path else None
-        flow_config = {}
-        if topology_path and topology_path.exists():
-            with open(topology_path, encoding="utf-8") as f:
-                topo = json.load(f)
-                flow_config = topo.get("flow", {})
-
-        manifest = container.get_manifest() or {}
-        all_comps = set(manifest.get("components", {}).keys())
-        # A warm daemon releases nothing between a flow's stages (the flow's `_unload_component` under
-        # `persistent_mode`): no component is transient there, every weight is resident beside the component that runs
-        # - the room `_try_op_level_tiling` reads (`resident_beside`). Priced transient, a served component's stage was
-        # budgeted released while the daemon still held it (the Triton twin's served Sana 4K VAE, V100-32GB, 2026-12-14).
-        if getattr(self, "_serve_mode", False) and not getattr(self, "_serve_cold_fallback", False):
-            return all_comps, set()
-        category = getattr(self, '_model_category', 'diffusion')
-        persistent = set()
-
-        if category in ("llm", "image_vq"):
-            # Autoregressive: generation loop components are persistent
-            gen_config = flow_config.get("generation", {})
-            persistent.update(c for c in (gen_config.get(k) for k in ("lm_component", "head_component", "embed_component", "aligner_component")) if c)
-            # Fallback by name convention
-            if not persistent:
-                for name in all_comps:
-                    if name in ("language_model", "model", "llm") or \
-                       (name.startswith("gen_") and name != "gen_vision_model"):
-                        persistent.add(name)
-
-        elif category == "diffusion":
-            # Diffusion: loop components (transformer/dit) are persistent
-            loop_comps = flow_config.get("loop", {}).get("components", [])
-            persistent.update(loop_comps)
-            # Fallback by name convention
-            if not persistent:
-                persistent.update(n for n in all_comps if any(k in n.lower() for k in ("transformer", "dit", "unet", "diffusion")))
-
-        else:
-            # Audio: decoder/predictor/joiner are persistent (autoregressive output)
-            for name in all_comps:
-                if any(k in name.lower() for k in ("decoder", "predictor", "joiner", "language_model")):
-                    persistent.add(name)
-
-        # If no classification succeeded, treat all as persistent (safe default)
-        if not persistent:
-            persistent = all_comps
-
-        return persistent, all_comps - persistent
+        """(persistent, transient) components of a plan that keeps some loaded on one card. Transient: a component the
+        flow runs alone and releases (`_flow_phases`), outside what it runs again and again (its denoising loop, its
+        decoder and head: `request_runs.repeated_components`). Persistent: every other one, those no phase names
+        included - nothing says they are released. A warm daemon releases nothing between the stages of a flow, so none
+        is transient there: a served Sana 4K's text encoder, priced released, met its VAE with the 13 517 MB the daemon
+        still held (V100-32GB, 2026-12-14)."""
+        held = set((container.get_manifest() or {}).get("components") or {})
+        served = getattr(self, "_serve_mode", False) and not getattr(self, "_serve_cold_fallback", False)
+        phases = None if served else self._flow_phases(container)
+        if phases is None:
+            return held, set()
+        repeated = set(repeated_components(self._flow_topology(container)["flow"])[1])
+        kept = {name for phase in phases if len(phase) > 1 or phase & repeated for name in phase}
+        transient = {name for phase in phases for name in phase if name not in kept} & held
+        return held - transient, transient
 
     def _try_single_gpu_lifecycle(
         self, sorted_comps, comp_mem, devices, shard_sizes, profile, container
@@ -7180,7 +7007,8 @@ class PrismSolver:
         tokens = (getattr(input_config, "decode_tokens", None) or getattr(input_config, "max_tokens", None)
                   or (self._read_defaults(container) or {}).get("max_tokens"))
         try:
-            uses = TE.uses_per_request(flow, getattr(input_config, "steps", None), tokens)
+            uses = uses_per_request(self._flow_topology(container), self._read_defaults(container),
+                                    getattr(input_config, "steps", None), tokens)
         except TE.MissingFact as exc:
             return {name: f"not estimated: {exc}" for _s, name, _a, _d in ranked}
         works, runs, prompt, err = build_estimate_works(
@@ -8315,22 +8143,15 @@ class PrismSolver:
         return allocations, devices
 
     def _reentered_components(self, container) -> set:
-        """The components the request runs once per generated TOKEN (`time_estimate.uses_per_request`: the flow's
-        language model and head, an autoregressive stage) - the ones whose pieces are held between runs: a few hundred MB
+        """The components the request runs once per generated TOKEN (`request_runs.repeated_components`: the flow's
+        language model and head) - the ones whose pieces are held between runs: a few hundred MB
         short of the rung, every piece reloaded per token cost Janus-Pro-7B an hour for a 41 s plan. A denoiser run per
         step is not held yet: on Metal mochi-1-preview's transformer held in 61 pieces saved 6 % of the estimate and
         entered its VAE with 1.2 GB more driver memory than the plain cut, and the VAE's stream ran out of memory (the
         Mac, 2026-10-27 23:47) - the per-piece cost is not measured, so the plain cut stays where the gain is a few
-        steps. Empty when the flow cannot say (a generation with no token count)."""
-        from neurobrix.pytorch.prism import time_estimate as TE
-        ic = getattr(self, "_input_config", None)
-        tokens = getattr(ic, "max_tokens", None) or (self._read_defaults(container) or {}).get("max_tokens")
-        try:
-            uses = TE.uses_per_request(self._flow_topology(container).get("flow") or {}, getattr(ic, "steps", None),
-                                       tokens)
-        except TE.MissingFact:
-            return set()
-        return {name for name, (kind, _n) in uses.items() if kind == "token"}
+        steps."""
+        kind, repeated = repeated_components(self._flow_topology(container).get("flow") or {})
+        return set(repeated) if kind == "token" else set()
 
     def _output_bytes(self, container) -> int:
         """What the run's output boundary holds on the host: the largest graph output among the

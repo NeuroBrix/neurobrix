@@ -13,7 +13,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.lm_facts import TokenTable, token_table
-from tests.unit.decoder_facts import TABLE, decoding, table
+from tests.unit.decoder_facts import TABLE, Executor, decoding, table
 
 SCALE = 50.5          # sqrt(2560) at the creator's float16; the square root itself is 50.596
 
@@ -72,7 +72,7 @@ def _context(executors, **component_dtypes):
 
 
 def _holds(**weights):
-    return SimpleNamespace(_weights=weights, device="cuda:0", dtype="float32")
+    return Executor(_weights=weights, device="cuda:0", dtype="float32")
 
 
 # ---- the rows ---------------------------------------------------------------------------------------------------

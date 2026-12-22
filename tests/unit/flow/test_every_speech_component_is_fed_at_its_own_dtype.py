@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tests.unit.decoder_facts import TABLE, decoding
+from tests.unit.decoder_facts import TABLE, Executor, decoding
 from tests.unit.flow._component_dtypes import NARROW, SIDES, WIDE, Side, only_wide, plans_apart, walk
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
 from tests.unit.scheduler.scheduler_configs import config
@@ -165,7 +165,7 @@ def _diffusion_model(torch, plan, flow):
         def width(self, _kind, frames):
             return frames
 
-    class LanguageModel(Component):
+    class LanguageModel(Component, Executor):
         embed = torch.eye(EMBED)
         _weights = {TABLE: embed}
 
