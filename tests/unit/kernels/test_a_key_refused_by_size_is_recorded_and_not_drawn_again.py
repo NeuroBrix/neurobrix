@@ -84,3 +84,11 @@ def test_a_refusal_made_at_another_bound_is_tried_again(needs_device, monkeypatc
     _loop(monkeypatch, tmp_path, 16384, calls)
     again = _loop(monkeypatch, tmp_path, 32768, calls)                 # the class's capacity moved: drawn again
     assert len(calls) == 2 and again.get("refused_known", 0) == 0
+
+
+def test_the_loop_names_the_models_that_form_the_refused_key_in_its_own_class(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(AC, "models_forming", lambda *a: asked.append(a) or ["Sana_1600M_4Kpx_BF16"])
+    summary = _loop(monkeypatch, tmp_path, 16384, [])
+    assert asked == [(RMS, AC.C.key_repr(KEY), "nvidia", "volta", 16)]
+    assert summary["owed_oversize"] == [{"key": AC.C.key_repr(KEY), "models": ["Sana_1600M_4Kpx_BF16"]}]
