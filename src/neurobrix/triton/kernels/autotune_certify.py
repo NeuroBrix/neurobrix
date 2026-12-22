@@ -1382,6 +1382,36 @@ def _file_entries(cache: Dict[str, Dict[str, Dict]], dtype: str, path: Path) -> 
     return entries
 
 
+def shipped_coverage_root(root: Path, only_missing: bool, recertify_shipped: bool) -> Optional[Path]:
+    """The shipped tables `--only-missing` reads beside a draft `root`, or None: not asked (no `--only-missing`), the
+    draft IS the shipped tree, or `--recertify-shipped` asks for the shipped keys to be certified again."""
+    if not only_missing or recertify_shipped:
+        return None
+    shipped = Path(C.directory())
+    return None if Path(root).resolve() == shipped.resolve() else shipped
+
+
+def _shipped_entries(cache: Dict[str, Dict[str, Dict]], dtype: str, path: Path) -> Dict[str, Dict]:
+    """One shipped kernel file's entries of THIS library's bits epoch, read once per dtype and pass. An entry proven
+    under another epoch (or none) is refused by the loader, so it covers nothing and is left out here."""
+    entries = cache.get(dtype)
+    if entries is None:
+        entries = cache[dtype] = {k: e for k, e in _read_file(path).items()
+                                  if C.entry_epochs(e) == {C.BITS_EPOCH}}
+    return entries
+
+
+def _covered_by_shipped(entries: Dict[str, Dict], qual: str, key: tuple, ktext: str, cls: Optional[int],
+                        reprove_unclocked: bool, reprove_generator: bool) -> bool:
+    """`--only-missing`'s question asked of the shipped tables, by the very rule it asks of the draft
+    (`coverage_asked` under the running generator; a matrix-unit measurement still owed is not coverage)."""
+    running = C.proof_backend({"backend": _backend()})
+    if not C.coverage_asked(entries, ktext, cls, True, reprove_unclocked, reprove_generator, running):
+        return False
+    return not unit_owed(qual, key, C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls),
+                                                                  running))
+
+
 def _read_file(path: Path) -> Dict[str, Dict]:
     if not path.exists():
         return {}
@@ -1599,8 +1629,15 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
             reprove_generator: bool = False, working_set_mb: Optional[int] = None,
             models: Optional[List[str]] = None, skip_proven_since: Optional[str] = None,
             skip_keys: Optional[str] = None, keys_path: Optional[str] = None,
-            reprove_epoch_from: Optional[str] = None, generators=None) -> Dict[str, Any]:
+            reprove_epoch_from: Optional[str] = None, generators=None,
+            recertify_shipped: bool = False) -> Dict[str, Any]:
     """Certify every census shape for `profile` on this machine; write the files.
+
+    `only_missing` with a draft `out`: a key is missing only when NEITHER the draft NOR the shipped tables cover it
+    (`shipped_coverage_root`). Before card 3702 it read the draft alone, so a draft started empty re-proved every key
+    the engine already ships: about three quarters of the Volta round of 2026-12-18..21 (17 830 of 22 066 keys on
+    16 GB, 15 271 of 19 328 on 32 GB) went to keys shipped for the same class, bits epoch and generator.
+    `recertify_shipped` is the named way to certify those keys again anyway.
 
     `generators` (a `certify_generators.GeneratorCover`, the CLI's): handed to the pass's writer (`_BoundedWriter`),
     which binds it to the generator this pass runs - refused there, before any key is measured, when another pinned
@@ -1634,6 +1671,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         raise RuntimeError(f"this machine carries the profile {active[0]}/{active[1]}, not {vendor}/{profile}: a "
                            f"certification is measured on the profile it names")
     root = Path(out) if out else C.directory()
+    shipped_root = shipped_coverage_root(root, only_missing, recertify_shipped)
     hw_id = _bind_hardware_profile()
     log(f"[certify] hardware profile {hw_id}: has_native_bf16={_policy.has_native_bf16()} - the wrappers' dtype policy in force")
     atc = _tuning.autotune_cache()
@@ -1671,6 +1709,9 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         want = set(kernels)
         shapes = {q: ks for q, ks in shapes.items() if q in want}
     rng = np.random.default_rng(20260907)   # one draw for every certification: a key's witness is reproducible
+    if shipped_root is not None:
+        log(f"[certify] --only-missing reads the shipped tables too ({shipped_root}): a key they cover for this "
+            f"class, bits epoch and generator is not certified again (--recertify-shipped to do it anyway)")
     summary: Dict[str, Any] = {"vendor": vendor, "profile": profile, "directory": str(root), "kernels": {},
                                "certified": 0, "skipped": 0, "failed": 0, "unreachable": 0,
                                "excluded_configs": 0, "key_source": key_source, "started": time.time()}
@@ -1681,7 +1722,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
         return _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
                              floor_bytes, rng, summary, log, writer, bench, skip_proven_since,
-                             _read_skip_keys(skip_keys), reprove_from=reprove_from, ledger=ledger)
+                             _read_skip_keys(skip_keys), reprove_from=reprove_from, ledger=ledger,
+                             shipped_root=shipped_root)
     finally:
         writer.flush_all()
 
@@ -1915,7 +1957,7 @@ def _read_skip_keys(path: Optional[str]):
 def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                   reprove_generator, certifying_device, certifying_class, budget_bytes, floor_bytes,
                   rng, summary, log, writer, bench, skip_proven_since=None, skip_keys=None,
-                  reprove_from=None, ledger=None):
+                  reprove_from=None, ledger=None, shipped_root=None):
     # `reprove_from`, {(qual, key text): the stored class head} (`stored_epoch_keys`): the epoch re-prove - each
     # stored configuration proven again alone, into the draft tree `root`; every key tried is noted in `ledger`
     note = functools.partial(_ledger_note, ledger, root, certifying_class)
@@ -1934,6 +1976,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             summary["skipped"] += len(keys)
             continue
         per_dtype: Dict[str, Dict[str, Dict]] = {}
+        shipped_per_dtype: Dict[str, Dict[str, Dict]] = {}
         for key in keys:
             if limit is not None and attempts >= limit:
                 break
@@ -1951,6 +1994,11 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             owed = None
             if reprove_from is not None and C.entry_for_memory_gb(entries.get(ktext), certifying_class) is not None:
                 continue                      # the draft holds this class's re-proof already (a resumed re-prove)
+            if shipped_root is not None and _covered_by_shipped(
+                    _shipped_entries(shipped_per_dtype, dtype, C.file_for(vendor, profile, qual, dtype, root=shipped_root)),
+                    qual, key, ktext, certifying_class, reprove_unclocked, reprove_generator):
+                summary["covered_by_shipped"] = summary.get("covered_by_shipped", 0) + 1
+                continue                      # the engine ships it for this class, epoch and generator: not owed
             if C.coverage_asked(entries, ktext, certifying_class, only_missing, reprove_unclocked, reprove_generator,
                                 C.proof_backend({"backend": _backend()})):
                 # certified FOR THIS CARD's memory class already, under the running code generator (the one the
