@@ -221,6 +221,14 @@ def test_each_speech_segment_is_one_stream_of_each_tokenizer(monkeypatch, side):
 
 
 @SIDES
+def test_the_streams_restart_where_the_segment_closes_and_not_where_one_opens(monkeypatch, side):
+    streams = []
+    _run(monkeypatch, side, [DIFF, START, DIFF, END, DIFF, EOS], streams=streams)
+    assert [e[1] for e in streams if e[0] == "z"] == [1, 2, "restart", 1]
+    assert [e[1] for e in streams if e[0] == "samples"] == [1, 2, "restart", 1]
+
+
+@SIDES
 def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(monkeypatch, side):
     """One latent a step, first and later; the encoder's chunks are the samples the decoder gives of one latent, at
     the first step (4) and at a later one (3)."""
