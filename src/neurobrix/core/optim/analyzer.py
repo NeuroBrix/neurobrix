@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from neurobrix.core.runtime.graph.op_arguments import asks_only_a_dtype
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype
 
 from .report import AnalysisReport, Finding, graph_fingerprint
 

@@ -14,11 +14,12 @@ Called BEFORE CompiledSequence.compile() to transform the DAG in-place.
 """
 
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
+
+from ..op_arguments import graph_argument
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
     resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs,
 )
-from .op_arguments import graph_argument
 import re
 import os
 

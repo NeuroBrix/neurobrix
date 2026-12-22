@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.graph.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 _log = logging.getLogger(__name__)

@@ -78,7 +78,7 @@ from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from neurobrix.core.runtime.graph.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import graph_argument
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
 from nbxtensor import memory as _nbx_memory

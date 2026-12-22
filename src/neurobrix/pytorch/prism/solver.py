@@ -71,7 +71,7 @@ from neurobrix.pytorch.prism.memory_estimator import compute_dtype_factor
 from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
-from neurobrix.core.runtime.graph.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
 if TYPE_CHECKING:

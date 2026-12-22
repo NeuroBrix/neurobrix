@@ -1,7 +1,7 @@
 """`aten::bucketize` runs on the Triton branch (compiled and sequential) through the tensor library's public
 `nbxtensor.functional.bucketize`, with the flags its graph op records in whichever form the build recorded them.
 
-The flags are read once per op by `neurobrix.core.runtime.graph.op_arguments` (schema position, then kwargs, then named
+The flags are read once per op by `neurobrix.core.runtime.op_arguments` (schema position, then kwargs, then named
 attribute): before, the generic name lookup read only `kwargs`, so a flag carried only as the op's named attribute was
 dropped and `right=True` answered `right=False`'s index at every exact boundary hit.
 
