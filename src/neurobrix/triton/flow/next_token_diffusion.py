@@ -161,17 +161,12 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                      self.ACOUSTIC_CONN, self.SEMANTIC_CONN):
             self._ensure_weights_loaded(comp)
 
-        import os as _os_ntd
         with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
                 self.SEMANTIC_TOK, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
-            emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
+            emitted_tokens, audio_chunks, n_diffusion, step, start = self._generate_kv(
                 prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
-                valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias, acoustic, semantic)
-        _vv_dump_path = _os_ntd.environ.get("NBX_VV_DUMP_LATENTS", "")
+                valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias, acoustic, semantic)
         elapsed = (time.perf_counter() - start) * 1000
-        if _vv_dump_path and _vv_latents:
-            np.save(_vv_dump_path, np.stack(_vv_latents))
-            _log.debug(f"   [VV-DIAG] dumped {len(_vv_latents)} first-K latents → {_vv_dump_path}")
         _log.debug(f"   [{self.LM}] {step + 1} steps, {n_diffusion} speech_diffusion tokens in {elapsed:.0f}ms")
         _log.debug(f"   [{self.LM}] emitted histogram: start={emitted_tokens.count(speech_start_id)} "
                    f"diff={emitted_tokens.count(speech_diffusion_id)} end={emitted_tokens.count(speech_end_id)} "
@@ -196,7 +191,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                     defaults, scaling, bias, acoustic, semantic):
+                     scaling, bias, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context, everything on the
         device. The CFG negative context (the open speech segment alone) is a
@@ -207,10 +202,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         tokens' rows. `acoustic` and `semantic` are the two tokenizers' open
         streams (`temporal_stream_runner.Stream`)."""
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
-        import os as _os_vv
-        _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
-        _vv_dump_k = int(_os_vv.environ.get("NBX_VV_DUMP_K", "4"))
-        _vv_latents: list = []
         ar = TritonAutoregressiveHandler(self.ctx, self._execute_component,
                                          self._ensure_weights_loaded, self._unload_component_weights)
         session = ar._create_session({"lm_component": self.LM})
@@ -271,10 +262,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                     session.use_branch(pos_branch)
                     neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
-                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, defaults)         # Tensor [1,vae]
+                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim)         # Tensor [1,vae]
                 latent_np = _to_numpy(speech_latent)                                          # [1,vae]
-                if _vv_dump_path and n_diffusion <= _vv_dump_k:
-                    _vv_latents.append(latent_np.astype(np.float32).reshape(-1))
                 scaled_np = (latent_np / scaling - bias)[:, :, np.newaxis]                    # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: Tensor.from_numpy(scaled_np.astype(np.float32))})
                 audio_chunks.append(chunk)                                                    # [1,1,samples]
@@ -302,7 +291,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                     emitted_tokens.extend([next_token] * _skip)
                     if len(emitted_tokens) >= max_steps:
                         break
-        return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
+        return emitted_tokens, audio_chunks, n_diffusion, step, start
 
     @staticmethod
     def _last_hidden(hidden: Tensor) -> Tensor:
@@ -312,7 +301,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         return hidden.contiguous()
 
     # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
-    def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim, defaults) -> Tensor:
+    def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim) -> Tensor:
         # the class and configuration the container declares (`shared_steps.declared_scheduler_config`)
         sched = TritonSchedulerFactory.create(declared_scheduler_config(
             self.ctx.pkg.cache_path, self.ctx.pkg.manifest.get("model_name") or ""))

@@ -251,7 +251,7 @@ def test_the_speech_head_samples_as_it_declares(monkeypatch, tmp_path, side, con
         got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, "cpu", gen=np.random.RandomState(5))
     else:
         flow._rng = np.random.RandomState(5)
-        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, {})
+        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4)
 
     x = np.random.RandomState(5).standard_normal((2, 4)).astype(np.float32)[:1].astype(np.float64)
     for i, t in enumerate(_model_t(r, conv) for r in (1000.0, 400.0)):      # 999 in bfloat16 is 1000

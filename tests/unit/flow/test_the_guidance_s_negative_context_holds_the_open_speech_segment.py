@@ -113,7 +113,7 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
         fed.append((name, x.shape))
         return up(np.full((1, 1, H), float(x.reshape(-1)[0]) * 10, dtype=np.float32))
     flow._connector = connector
-    head = [[START], START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, {}, 1.0, 0.0]
+    head = [[START], START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, 1.0, 0.0]
     if side == "pytorch":
         flow.ctx.compute_dtype = lambda _component: torch.float32
         got = flow._generate_kv(*head, torch.float32, "cpu", None, acoustic, semantic)

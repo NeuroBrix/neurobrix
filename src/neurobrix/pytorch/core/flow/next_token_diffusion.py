@@ -153,18 +153,13 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                      self.ACOUSTIC_CONN, self.SEMANTIC_CONN):
             self._ensure_weights_loaded(comp)
 
-        import os as _os_ntd
         with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
                 self.SEMANTIC_TOK, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
-            emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start = self._generate_kv(
+            emitted_tokens, audio_chunks, n_diffusion, step, start = self._generate_kv(
                 prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
-                valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, defaults, scaling, bias,
+                valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias,
                 dtype, device, diffusion_gen, acoustic, semantic)
-        _vv_dump_path = _os_ntd.environ.get("NBX_VV_DUMP_LATENTS", "")
         elapsed = (time.perf_counter() - start) * 1000
-        if _vv_dump_path and _vv_latents:
-            _np_vv.save(_vv_dump_path, _np_vv.stack(_vv_latents))
-            _log.debug(f"   [VV-DIAG] dumped {len(_vv_latents)} first-K latents → {_vv_dump_path}")
         _log.debug(f"   [{self.LM}] {step + 1} steps, {n_diffusion} speech_diffusion tokens "
                    f"in {elapsed:.0f}ms")
         _log.debug(f"   [{self.LM}] first 10 emitted token ids: {emitted_tokens[:10]}")
@@ -198,7 +193,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                     defaults, scaling, bias, dtype, device, diffusion_gen, acoustic, semantic):
+                     scaling, bias, dtype, device, diffusion_gen, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context; the CFG negative
         context is a second decode branch of the same attention wrapper
@@ -206,11 +201,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         it takes what the step before fed the LM, and holds the open speech
         segment alone (the header's CFG section). `acoustic` and `semantic` are
         the two tokenizers' open streams (`temporal_stream_runner.Stream`)."""
-        import os as _os_vv
         from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler
-        _vv_dump_path = _os_vv.environ.get("NBX_VV_DUMP_LATENTS", "")
-        _vv_dump_k = int(_os_vv.environ.get("NBX_VV_DUMP_K", "4"))
-        _vv_latents: list = []
         ar = AutoregressiveHandler(self.ctx, self._execute_component, self._ensure_weights_loaded,
                                    self._unload_component_weights)
         session = ar._create_session({"lm_component": self.LM})
@@ -279,8 +270,6 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                     neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
                     pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, device, gen=diffusion_gen)  # [1,vae]
-                if _vv_dump_path and n_diffusion <= _vv_dump_k:
-                    _vv_latents.append(speech_latent.detach().float().cpu().numpy().reshape(-1))
                 scaled = (speech_latent / scaling - bias).unsqueeze(-1)                         # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: scaled.to(
                     device=device, dtype=self.ctx.compute_dtype(self.ACOUSTIC_TOK))})           # [1,1,samples]
@@ -298,7 +287,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                 last_hidden = last(session.decode_step(dummy, inputs_embeds=next_embed))
             fed_token, fed_embed, neg_reopens = next_token, next_embed, neg_reopens or next_token == speech_start_id
             seq += 1
-        return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
+        return emitted_tokens, audio_chunks, n_diffusion, step, start
 
     def _sample_speech_tokens(
         self, condition, neg_condition, cfg_scale, ddpm_steps, vae_dim, device, gen=None
