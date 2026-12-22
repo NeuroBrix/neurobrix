@@ -13,15 +13,14 @@ What each test would do if the code were wrong:
   * a mask ramp on the wrong end, a tile placed at the input stride instead of the output's, the output not zero where
     no tile reaches: red.
 
-Needs the vendor oracle's diffusers (`~/venvs/vendor_oracle`, docs/internal/environments.md): skipped by
-name elsewhere. A vendor import here is a TEST's, never the engine's (R34).
+Needs diffusers (the `dev` extra) and fails without it: this comparison is the proof. A vendor import here is a TEST's,
+never the engine's (R34).
 """
 from __future__ import annotations
 
 import pytest
 
 torch = pytest.importorskip("torch")
-diffusers = pytest.importorskip("diffusers")
 
 from neurobrix.pytorch.core.module.vendor_tiling import mask_sum, ramp_crop  # noqa: E402
 
