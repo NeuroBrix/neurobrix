@@ -94,7 +94,7 @@ def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():
             "model.vision_tower",
         }
 
-    # Orpheus TTS codec.decoder stays loaded
+    # Orpheus's codec.decoder stays loaded: the stage that carries `audio_codes` names it
     orpheus_topo = {
         "flow": {
             "type": "autoregressive_generation",
@@ -104,6 +104,7 @@ def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():
                 "lm_component": "model",
                 "head_component": "lm_head",
             },
+            "audio": {"stages": [{"component": "codec.decoder", "audio_codes": {}}]},
         }
     }
     for served in (False, True):

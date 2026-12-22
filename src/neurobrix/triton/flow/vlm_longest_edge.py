@@ -7,22 +7,20 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Tuple
 
-from neurobrix.core.runtime.prompt_length import image_positions
+from neurobrix.core.runtime.prompt_length import image_positions, is_longest_edge_vlm
+import nbxtensor
 from nbxtensor.memory import release_flow_memory
 
 _log = logging.getLogger(__name__)
 
 
-def is_longest_edge_vlm(vlm: Dict[str, Any]) -> bool:
-    prep = vlm.get("preprocessing") or {}
-    ptype = prep.get("type") if isinstance(prep, dict) and prep.get("type") else (vlm.get("input") or {}).get("preprocessing")
-    return ptype == "longest_edge_patch_grid"
-
-
 def validate_visual_inputs(vlm: Dict[str, Any], resolved: Dict[str, Any],
-                           has_image: bool, has_video: bool, grid_thw, video_grid_thw) -> bool:
+                           has_image: bool, has_video: bool, grid_thw, video_grid_thw, audio_path) -> bool:
     if has_image and has_video:
         raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, not both.")
+    if audio_path and (has_image or has_video):
+        raise RuntimeError("ZERO FALLBACK: one modality per request - this flow reads the image or video and would leave the "
+                           "sound unread; provide --audio or --input-image / --input-video, not both.")
     from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
     le = is_longest_edge_vlm(vlm)
     if has_image and not is_fixed_square_vlm(vlm) and ((resolved.get("global.image_sizes") is None) if le else (grid_thw is None)):
@@ -70,6 +68,16 @@ def run_longest_edge_vision(
     if n_modal != expected:
         raise RuntimeError(f"ZERO FALLBACK: vision output has {n_modal} tokens, expected {expected} for {h_px}x{w_px}.")
     return modal, n_modal, (t, h, w)
+
+
+def with_row_tokens(modal, rows: int, row_embeds):
+    """[1, rows * cols, H] image vectors with the vector of its closing token (`row_embeds` [1, rows, H]) after each row:
+    [1, rows * (cols + 1), H]."""
+    cols = int(modal.shape[1]) // rows
+    pieces = []
+    for r in range(rows):
+        pieces += [modal[:, r * cols:(r + 1) * cols], row_embeds[:, r:r + 1]]
+    return nbxtensor.cat(pieces, dim=1)
 
 
 def _run_projector(ctx, ops, proj_name: str, vis_out, image_sizes):

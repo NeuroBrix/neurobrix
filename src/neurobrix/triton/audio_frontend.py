@@ -222,7 +222,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     # pre-change path. NBX_DISABLE_STT_CHUNKING=1 = truncating path.
     import os as _os_sw
     ctx._stt_seek = None
-    feats = None
+    feats = valid = None
     # Only the encoder_decoder flow consumes the seek context (the
     # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     _flow_type = ctx.pkg.topology.get("flow", {}).get("type")
@@ -249,7 +249,8 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
             ctx._audio_windows = [Tensor.from_numpy(_fit(w[None])) for w in _wins]
             feats = _fit(_wins[0][None])
     if feats is None:
-        feats = _fit(extract_features_np(front, str(audio_path), input_shape))
+        feats, valid = extract_features_np(front, str(audio_path), input_shape)
+        feats = _fit(feats)
     _log.debug("%s", f"   [Audio·np] Features: {tuple(feats.shape)} ({preprocessing})"
                      + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
@@ -263,7 +264,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     short = variable.split(".")[-1] if "." in variable else variable
     ctx.variable_resolver.resolved[short] = nbx
 
-    frames = time_extent(feats.shape, preprocessing)
+    frames = time_extent(feats.shape, preprocessing) if valid is None else valid
     length = Tensor.from_numpy(np.array([frames], dtype=np.int64))
     for k in ["global.audio_signal_length", "audio_signal_length", "global.length", "length"]:
         ctx.variable_resolver.resolved[k] = length

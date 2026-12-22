@@ -264,7 +264,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
     # ─────────────────────────────────────────────────────────────
 
     def _postprocess_audio_output(self, output_config: Dict) -> None:
-        """Process TTS output: decode audio tokens or store raw waveform."""
+        """Process TTS output: store the raw waveform the last stage gave."""
         variable = output_config.get("variable", "global.output_audio")
 
         # Read-and-clear the per-request content fraction. A stage that feeds a
@@ -275,21 +275,6 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         content_ratio = self.ctx.variable_resolver.resolved.pop(
             "global.audio_content_ratio", None
         )
-
-        # Check if output is audio token IDs or raw waveform
-        # Detection is DATA-DRIVEN: defaults.json audio_output_type and audio_token_start
-        defaults = self.ctx.pkg.defaults
-        audio_output_type = defaults.get("audio_output_type")
-        generated_ids = self.ctx.variable_resolver.resolved.get("global.generated_token_ids")
-
-        if audio_output_type == "snac_tokens" and generated_ids and isinstance(generated_ids, list):
-            # SNAC is a neural network: only the container's built-in codec (`codec.decoder`, run as a stage) decodes
-            # the tokens, never a vendor package; its waveform is read below with the raw outputs.
-            if "codec.decoder" not in self.ctx.executors:
-                raise RuntimeError(
-                    "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; "
-                    "the PyTorch branch decodes audio tokens only with the codec built into the container. Remedy: the "
-                    "corrected container with its codec built in.")
 
         # Raw waveform: find output tensor from last stage (Kokoro, VibeVoice, etc.)
         waveform = None
@@ -312,9 +297,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
             # the triton output path so the crop is symmetric across modes.
             from neurobrix.core.flow.audio_utils import crop_waveform_to_content_ratio
             waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-            # Output saving is the CLI's responsibility - see comment
-            # in the SNAC branch above. Flow handler stores the waveform
-            # in the resolver and stops.
+            # The command line saves the file; a flow leaves its waveform in the resolver.
             self.ctx.variable_resolver.resolved[variable] = waveform
 
     # ─────────────────────────────────────────────────────────────

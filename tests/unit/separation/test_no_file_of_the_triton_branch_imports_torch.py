@@ -36,7 +36,7 @@ def test_the_triton_audio_output_runs_no_torch_codec():
     text = (TRITON / "core" / "module" / "audio" / "output_processor.py").read_text(encoding="utf-8")
     assert "decode_snac_tokens" not in text and "import snac" not in text
     flow = (TRITON / "core" / "flow" / "audio_utils.py").read_text(encoding="utf-8")
-    assert "decode_snac_tokens" not in flow and "carries no `codec.decoder` component" in flow
+    assert "decode_snac_tokens" not in flow and "import snac" not in flow
 
 
 def test_the_triton_branch_tiles_with_its_own_tiling_engine():
