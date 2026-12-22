@@ -270,10 +270,10 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
 
     def generate(*args):
         log.append(("generate", args[-2].component, args[-1].component))
-        return [DIFF, EOS], ["wave"], 1, 1, [], 0.0
+        return [DIFF, EOS], ["wave"], 1, 1, 0.0
     monkeypatch.setattr(NTD, "torch" if side == "pytorch" else "nbxtensor", SimpleNamespace(
         cat=lambda chunks, *_a, **_k: SimpleNamespace(shape=(1, 1, len(chunks)))))
-    flow._generate_kv = lambda *a: (generate(*a)[0], ["wave", "wave"], 1, 1, [], 0.0)
+    flow._generate_kv = lambda *a: (generate(*a)[0], ["wave", "wave"], 1, 1, 0.0)
     assert Engine.execute.__wrapped__(flow) == "done"
     dec, enc = Engine.ACOUSTIC_TOK, Engine.SEMANTIC_TOK
     assert log == [("open", dec, (1, 1)), ("open", enc, (4, 3)), ("generate", dec, enc), ("close", enc), ("close", dec)]
