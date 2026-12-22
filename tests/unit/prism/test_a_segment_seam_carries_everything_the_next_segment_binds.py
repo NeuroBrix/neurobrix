@@ -196,7 +196,7 @@ def test_a_symbol_whose_source_is_not_a_component_input_is_not_carried_and_stays
     assert "input::absent" not in seg["symbol_carriers"]
     r = SymbolResolver(seg["symbolic_context"])
     r.bind_from_inputs({t: SimpleNamespace(shape=(1, 23, 8))
-                        for t in seg["input_tensor_ids"]}, seg["input_tensor_ids"], seg["tensors"])
+                        for t in seg["input_tensor_ids"]})
     assert "s9" not in r.bindings and {"s0", "s1"} <= set(r.bindings)
 
 

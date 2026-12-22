@@ -22,7 +22,7 @@ CTX = {"symbols": {"s1": {"name": "seq_len", "trace_value": 23, "source": "input
 def test_the_aten_shape_resolver_refuses_an_unbound_symbol():
     from neurobrix.core.runtime.symbols import SymbolResolver, ShapeResolutionError
     r = SymbolResolver(CTX)
-    r.bind_from_inputs({}, {})                    # the flow provided no inputs_embeds
+    r.bind_from_inputs({})                    # the flow provided no inputs_embeds
     with pytest.raises(ShapeResolutionError, match="s1"):
         r.resolve(SYM)
 
@@ -45,7 +45,7 @@ def _compiled_read(resolver, offset=0):
 def test_the_compiled_sequence_refuses_an_unbound_symbol_by_name():
     from neurobrix.core.runtime.symbols import SymbolResolver, ShapeResolutionError
     r = SymbolResolver(CTX)
-    r.bind_from_inputs({}, {})
+    r.bind_from_inputs({})
     with pytest.raises(ShapeResolutionError, match="symbol 's1' .*seq_len"):
         _compiled_read(r)(None)
     with pytest.raises(ShapeResolutionError, match="symbol 's1' .*no shape resolver"):

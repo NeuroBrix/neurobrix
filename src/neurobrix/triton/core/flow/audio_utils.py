@@ -86,29 +86,11 @@ def postprocess_text_output(ctx: FlowContext) -> None:
 
 
 def postprocess_audio_output(ctx: FlowContext) -> None:
-    """Process TTS output: decode audio tokens or store raw waveform."""
-    defaults = ctx.pkg.defaults
-    audio_output_type = defaults.get("audio_output_type")
-    generated_ids = ctx.variable_resolver.resolved.get("global.generated_token_ids")
-
+    """Process TTS output: store the raw waveform the flow's decoder gave."""
     # Read-and-clear the per-request content fraction so a stale ratio cannot
     # crop a later warm-mode request routed through a different model (R30:
     # the kokoro stage sets this in both modes; both must consume it).
     content_ratio = ctx.variable_resolver.resolved.pop("global.audio_content_ratio", None)
-
-    if audio_output_type == "snac_tokens" and generated_ids and isinstance(generated_ids, list):
-        # Zero Outsider (ZO-0): if the SNAC codec is BUILT into the .nbx as a
-        # `codec.decoder` component, the flow handler runs it as a proper stage
-        # (via _execute_component - needed for symbolic-shape + in-graph randn
-        # setup). Skip the vendor `snac` decode here; the flow binds global.output_audio.
-        if "codec.decoder" in ctx.executors:
-            return
-
-        # The vendor SNAC package is a torch model: the Triton branch never runs it.
-        raise RuntimeError(
-            "ZERO FALLBACK: this container declares SNAC audio tokens but carries no `codec.decoder` component; the "
-            "Triton branch decodes audio tokens only with the codec built into the container. Remedy: the corrected "
-            "container with its codec built in, or run this one with --compiled.")
 
     # Raw waveform output: the decoder's library tensor, kept as it is (the output
     # boundary reads it). Shape is read WITHOUT converting, so only the matching
@@ -142,7 +124,7 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
 
     if waveform is not None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # CLI handles the actual save - see comment in SNAC branch above.
+        # the command line saves the file; a flow leaves its waveform in the resolver
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
 

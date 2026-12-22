@@ -89,21 +89,21 @@ def test_a_whisper_window_is_its_chunk_at_its_rate(tmp_path):
 @pytest.mark.parametrize("n_mels", [80, 128])
 def test_the_whisper_mel_is_cut_by_its_container_s_facts(tmp_path, n_mels):
     front = mel_dsp.audio_front_end(_container(tmp_path, {**WHISPER, "n_mels": n_mels}))
-    feats = mel_dsp.extract_features_np(front, _clip(tmp_path, 3.3), (None, 999, None))
+    feats, valid = mel_dsp.extract_features_np(front, _clip(tmp_path, 3.3), (None, 999, None))
     assert feats.shape == (1, n_mels, WHISPER["n_samples"] // WHISPER["hop_length"]), \
         "the mel count is the container's, the graph's shape is not read"
-    assert mel_dsp.time_extent(feats.shape, "whisper_mel") == 200
+    assert mel_dsp.time_extent(feats.shape, "whisper_mel") == valid == 200
 
 
 def test_the_conformer_stacks_by_its_container_s_facts(tmp_path):
     wav = _clip(tmp_path, 1.0)
-    two = mel_dsp.extract_features_np(mel_dsp.audio_front_end(_container(tmp_path, CONFORMER)), wav)
-    three = mel_dsp.extract_features_np(
+    two, two_valid = mel_dsp.extract_features_np(mel_dsp.audio_front_end(_container(tmp_path, CONFORMER)), wav)
+    three, _ = mel_dsp.extract_features_np(
         mel_dsp.audio_front_end(_container(tmp_path, {**CONFORMER, "frame_stack": 3, "n_mels": 64})), wav)
     frames = 16000 // 160 + 1
     assert two.shape == (1, frames // 2, 2 * 80)
     assert three.shape == (1, frames // 3, 3 * 64)
-    assert mel_dsp.time_extent(two.shape, "conformer_mel") == frames // 2
+    assert mel_dsp.time_extent(two.shape, "conformer_mel") == two_valid == frames // 2
 
 
 def test_the_type_is_never_read_off_the_graph():

@@ -10,6 +10,7 @@ classes, all of one class - a stage whose length the flow learns only from VALUE
 * orpheus-3b-0.1-ft 22 misses (32 GB), every one in its SNAC codec: the shadow's draws fall
   below `audio_token_start`, no frame survives the filter, and the codec NEVER ran - its census
   recorded 8 keys, all from the prefill.
+  Its codec now decodes windows of one extent, as its creator does: the shadow runs one window.
 
 Kokoro is the fourth audio model and is NOT walked, on purpose: its Triton decoder runs every
 block at exactly the built frame length (`triton/flow/audio.py`, `_try_chunked_forward` pads the
@@ -18,10 +19,9 @@ last block), so its keys do not depend on how many frames the durations predict 
 
 What each test would do if the code were wrong, each SEEN red on its injection (2026-09-28): the
 tool's walk turned back into an opt-in - no walking shadow, the first test fails; the
-autoregressive flow's walk branch disabled - the codec runs zero times (`[] == [1..10]`); the
 DualAR flow's disabled - it decodes at the shadow's one length (`[3] == [1..12]`); the walk's
-no-key guard removed - a stage that never ran prints a walk and the last test fails. The two
-live tests pin that outside a shadow each site decodes once, as before.
+no-key guard removed - a stage that never ran prints a walk and the last test fails. The
+live test pins that outside a shadow the DualAR site decodes once.
 """
 from __future__ import annotations
 
@@ -89,54 +89,15 @@ def _recording_run(ran, key_of):
     return run
 
 
-def _snac_pkg():
-    """An SNAC-token package as the contract writes it: `audio_token_start` in the defaults, the decoder's
-    vocabulary in `lm_config` (amendment 17), its decoder named by the flow."""
-    return SimpleNamespace(defaults={"audio_output_type": "snac_tokens", "audio_token_start": 1000,
-                                     "lm_config": {"vocab_size": 2000}},
-                           topology={"flow": {"type": "autoregressive_generation",
-                                              "generation": {"lm_component": "lm"}}},
-                           manifest={"model_name": "snac-test"})
-
-
-def test_the_snac_codec_is_walked_although_no_frame_survives_the_shadow(shadow, monkeypatch):
+def test_a_shadow_runs_the_audio_token_codec_at_its_one_window(shadow, monkeypatch):
+    """The codec of a model that writes audio tokens decodes windows of one extent: the shadow, whose draws are text
+    ids, meets its keys with one window and walks nothing."""
     from neurobrix.triton.flow import autoregressive as ar
-    monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
-    rv = {}
-    frames = []
-
-    def execute(name, method, _):
-        frames.append(rv["c0"].shape[1])
-        for obs in triton_census._OBSERVERS:
-            obs.add(f"codec::({rv['c0'].shape[1]},)")      # an exact extent: every frame count a class
-        rv["codec.decoder.output_0"] = "wav"
-
-    h = ar.TritonAutoregressiveHandler.__new__(ar.TritonAutoregressiveHandler)
-    h.ctx = SimpleNamespace(pkg=_snac_pkg(),
-                            executors={"codec.decoder": object()},
-                            variable_resolver=SimpleNamespace(resolved=rv))
-    h._ensure_weights_loaded = lambda name: None
-    h._execute_component = execute
-    # the shadow's draws: token 1, below the audio range - no frame survives the filter
-    h._run_snac_codec_decoder([1] * 40, max_tokens=70)
-    assert sorted(set(frames)) == list(range(1, 11)), frames      # 70 tokens = 10 frames, every one met
-    assert rv["global.output_audio"] == "wav"
-
-
-def test_a_live_run_decodes_its_own_frames_once(monkeypatch):
-    from neurobrix.triton.flow import autoregressive as ar
-    monkeypatch.setattr(ar, "Tensor", SimpleNamespace(from_numpy=lambda a: a))
-    rv, frames = {}, []
-    h = ar.TritonAutoregressiveHandler.__new__(ar.TritonAutoregressiveHandler)
-    h.ctx = SimpleNamespace(pkg=_snac_pkg(),
-                            executors={"codec.decoder": object()},
-                            variable_resolver=SimpleNamespace(resolved=rv))
-    h._ensure_weights_loaded = lambda name: None
-    h._execute_component = lambda *a: frames.append(rv["c0"].shape[1])
-    h._run_snac_codec_decoder([1000 + i for i in range(21)] + [5], max_tokens=70)
-    assert frames == [3]
-    h._run_snac_codec_decoder([1, 2, 3], max_tokens=70)             # no frame: nothing runs, as before
-    assert frames == [3] and "global.output_audio" not in rv
+    from tests.unit.flow.test_the_audio_tokens_are_read_as_their_creator_reads_them import handler, speaking_package
+    monkeypatch.setattr(ar, "nbxtensor", SimpleNamespace(cat=lambda parts, dim: np.concatenate(parts, axis=dim)))
+    h, seen = handler("triton", speaking_package(), monkeypatch)
+    h._decode_audio_tokens([1] * 40)
+    assert [{k: v.shape for k, v in w.items()} for w in seen] == [{"c0": (1, 4), "c1": (1, 8), "c2": (1, 16)}]
 
 
 def test_the_dual_ar_codec_is_walked_over_its_frames(shadow, monkeypatch):

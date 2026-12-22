@@ -33,7 +33,7 @@ def _make_ar_handler(monkeypatch, kv_sess=None):
     monkeypatch.setattr("neurobrix.core.runtime.phase_trace.mark", lambda *_a, **_k: None)
 
     ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}),
+        pkg=SimpleNamespace(topology={"flow": {"generation": {"type": "autoregressive_text"}}}, defaults={}, manifest={}),
         variable_resolver=SimpleNamespace(resolved={}),
         constraint=None,
         kv_session=kv_sess,

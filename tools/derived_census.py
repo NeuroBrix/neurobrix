@@ -752,7 +752,7 @@ def first_full_binding(model: str, comp: str, lo: int, hi: int, inputs_of) -> in
     def empty(n):
         res = SymbolResolver(g.get("symbolic_context") or {})
         feed = {f"input::{k}": _Shape(v) for k, v in inputs_of(n).items()}
-        res.bind_from_inputs(feed, list(feed), T)
+        res.bind_from_inputs(feed)
         out = set()
         for tid, t in T.items():
             ss = t.get("symbolic_shape")
@@ -1796,7 +1796,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     g = raw_graph(model, comp)
     res = SymbolResolver(g.get("symbolic_context") or {})
     feed = {f"input::{k}": _Shape(v) for k, v in inputs.items()}
-    res.bind_from_inputs(feed, list(feed), g.get("tensors") or {})
+    res.bind_from_inputs(feed)
     syms = dict(res.bindings)
     launches = derive_component(model, comp, cdtype, mode, syms, has_native_bf16, *sdpa, unhandled,
                                 tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, out_dtypes=out_dtypes)
@@ -1867,19 +1867,13 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
 
             sites.extend(_decoder_sites(model, "model", plan, P, mt,
                                         lambda n, rows=rows: {"inp": [1, rows, n]}))
-    # autoregressive SNAC codec (triton/flow/autoregressive.py `_run_snac_codec_decoder`): the
-    # n generated tokens redistributed into three codebooks by the flow's own function.
-    if defaults.get("audio_output_type") == "snac_tokens" and "codec.decoder" in comps:
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
-        mt = decode_bound(require_max_tokens(defaults))
-        start, vocab = audio_token_span(defaults, topo, comps, model)
-
-        def chain(n, start=start, vocab=vocab):
-            codes = redistribute_snac_codes([start] * n, start, vocab)
-            if codes is None:
-                return []
-            return [("codec.decoder", {f"c{i}": [1, len(codes[i])] for i in range(3)})]
-        sites.append(("codec.decoder audio tokens", 1, int(mt), chain))
+    # the codec of generated audio tokens (triton/flow/autoregressive.py `_decode_audio_tokens`): it runs once per
+    # window, and every window has the one extent its stage declares.
+    from neurobrix.core.flow.audio_utils import audio_token_codec
+    codec = audio_token_codec(defaults, topo, comps, model)
+    if codec is not None:
+        window = (codec.component, {name: [1, codec.window_frames * len(places)] for name, places in codec.layout.items()})
+        sites.append((f"{codec.component} audio window", 1, 1, lambda _n, st=[window]: st))
     # autoregressive text (triton/flow/autoregressive.py): after the prefill, each decode step runs
     # the LM at ONE position against the KV cache - its length P + 1 .. P + max_tokens, K/V the
     # cache's (the plan's kv_cache: dtype, KV heads), through the interceptor's attention call.
@@ -1972,8 +1966,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))
     # tts_llm (triton/flow/tts_llm.py): the speech LM on its KV cache - the prefill over the whole
-    # context [cond, text, bos] (L0 = cond + text + 1: the conditioning encoder's output length, the
-    # flow's own `tts_llm_text_ids`, the BOS speech token), then one position per speech token;
+    # context [cond, text, speech starts] (L0 = cond + text + starts: the conditioning encoder's output length, the
+    # flow's own `tts_llm_text_ids`, one start token per declared position), then one position per speech token;
     # CFG runs its uncond context as a second branch of the same cache, batch 1. Its audio is
     # the speech leg's token2wav (topology.flow.speech), which no site here derives.
     if flow.get("type") == "tts_llm" and prompt:
@@ -2014,6 +2008,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
 def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
+    from neurobrix.core.flow.audio_utils import speech_start_positions
     from neurobrix.triton.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
     flow = topo.get("flow") or {}
     stages = (flow.get("audio") or flow).get("stages") or []
@@ -2031,11 +2026,11 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
                          f"the census cannot read the speech LM's context start from its graph")
     cond_len = int(out["shape"][1])
     text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults))
-    L0 = cond_len + text_len + 1
+    L0 = cond_len + text_len + len(speech_start_positions(defaults, f"{model} runtime/defaults.json"))
     gl = raw_graph(model, lm)
     dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
 
-    # the speech LM on its KV cache (core/flow/decoder_cache): the prefill over [cond, text, bos],
+    # the speech LM on its KV cache (core/flow/decoder_cache): the prefill over [cond, text, speech starts],
     # then one position per speech token; the CFG uncond context is a second branch of the same
     # cache, the same lengths at batch 1 - the same keys
     return _decoder_sites(model, lm, plan, L0, mt,

@@ -34,6 +34,14 @@ def test_the_image_takes_its_merged_patches():
     assert image_positions([(1, 28, 42), (1, 4, 6)], 2) == 294 + 6, "each image's grid row counts"
 
 
+def test_an_image_whose_rows_are_closed_takes_one_more_position_per_row():
+    """Devstral writes a token after each row of an image's vectors: 14 rows of 21 merged patches are 14 x 22 positions."""
+    fed = {"pixel_values": (1, 3, 392, 588), "grid_thw": np.array(GRID)}
+    vlm = {**VLM, "preprocessing": {"type": "longest_edge_patch_grid", "patch_size": 14}}
+    flow = SimpleNamespace(flow={"vlm": vlm}, vision_inputs=lambda comp: fed)
+    assert run.request_image_positions(flow) == 294 + 14
+
+
 def test_the_cli_counts_the_image_s_positions_into_the_run_s_bound():
     flow = _flow({"hidden_states": (1176, 1176), "grid_thw": np.array(GRID)})
     assert run.request_image_positions(flow) == 294

@@ -353,9 +353,7 @@ class TritonAutoregressiveHandler:
         generated_tokens = generator.get_generated_tokens()
         strategy.process_output(generated_tokens, self.ctx)
 
-        # Zero Outsider (ZO-0): SNAC codec built into the .nbx → run it as a
-        # stage with Tensor codes (R30 mirror of the compiled path; no `snac`).
-        self._run_snac_codec_decoder(generated_tokens, generator.max_tokens)
+        self._decode_audio_tokens(generated_tokens)
 
         if not is_image:
             if not self.ctx.persistent_mode:
@@ -435,48 +433,31 @@ class TritonAutoregressiveHandler:
         resolved["global.attention_mask"] = Tensor.from_numpy(np.ones(tuple(input_ids.shape), dtype=np.int64))
         return self.ctx.variable_resolver.resolve_all()
 
-    def _run_snac_codec_decoder(self, generated_tokens, max_tokens: int) -> None:
-        """ZO-0 (triton): decode orpheus SNAC tokens through the BUILT
-        codec.decoder, Tensor end-to-end. Redistributes the 7-tokens/frame
-        stream into the 3 SNAC codebooks (pure python) and runs the codec as a
-        stage via _execute_component. No `snac` import."""
-        defaults = self.ctx.pkg.defaults
-        if defaults.get("audio_output_type") != "snac_tokens":
-            return
-        if "codec.decoder" not in self.ctx.executors:
-            return
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
+    def _decode_audio_tokens(self, generated_tokens) -> None:
+        """Speak the generated audio tokens through the container's own codec, window by window as its creator does
+        (`audio_utils.audio_code_windows`), and bind the kept samples, in order, as `global.output_audio`. A container
+        that generates no audio token leaves here at once."""
+        from neurobrix.core.flow.audio_utils import audio_code_windows, audio_token_codec
         from neurobrix.kernels import census as _census
-        start, vocab = audio_token_span(defaults, self.ctx.pkg.topology, self.ctx.executors,
-                                       self.ctx.pkg.manifest.get("model_name") or "")
-        rv = self.ctx.variable_resolver.resolved
-
-        def _decode(gen_ids) -> bool:
-            codes = redistribute_snac_codes(list(gen_ids), start, vocab)
-            if codes is None:
-                return False
-            for key, vals in (("c0", codes[0]), ("c1", codes[1]), ("c2", codes[2])):
-                t = Tensor.from_numpy(np.array([vals], dtype=np.int64))
-                rv[f"codec.decoder.{key}"] = t
-                rv[key] = t
-            # triton loads component weights on demand - load codec.decoder before
-            # running it (else the in-graph codebook embedding weight is None).
-            self._ensure_weights_loaded("codec.decoder")
-            self._execute_component("codec.decoder", "forward", None)
-            return True
-
-        if _census.walks_extents():
-            # The codec's extent is the number of generated tokens inside the audio range - a
-            # value filter a shadow cannot pass (its draws fall below audio_token_start, no
-            # frame survives, and the codec never ran: orpheus's 22 misses, 2026-09-28). The
-            # census meets every key class of that extent up to the request's token bound.
-            _triton_census.walk_extent(1, max_tokens, lambda n: _decode([start] * n),
-                                       name="codec.decoder audio tokens")
-        elif not _decode(generated_tokens):
+        codec = audio_token_codec(self.ctx.pkg.defaults, self.ctx.pkg.topology, self.ctx.executors,
+                                  self.ctx.pkg.manifest.get("model_name") or "")
+        if codec is None:
             return
-        wav = rv.get("codec.decoder.output_0")
-        if wav is not None:
-            rv["global.output_audio"] = wav
+        rv, (lo, hi) = self.ctx.variable_resolver.resolved, codec.keep_samples
+        # A census shadow draws no audio token; every window has one extent, so one window meets the codec's keys.
+        windows = ([{name: [1] * (codec.window_frames * len(places)) for name, places in codec.layout.items()}]
+                   if _census.active() else audio_code_windows(generated_tokens, codec))
+        if not windows:
+            raise RuntimeError(f"ZERO FALLBACK: the {len(generated_tokens)} generated tokens hold no window of "
+                               f"{codec.window_frames} audio frames the codec can decode: there is no sound to give.")
+        self._ensure_weights_loaded(codec.component)     # this branch loads a component's weights on demand
+        kept = []
+        for window in windows:
+            for name, codes in window.items():
+                rv[name] = rv[f"{codec.component}.{name}"] = Tensor.from_numpy(np.array([codes], dtype=np.int64))
+            self._execute_component(codec.component, "forward", None)
+            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # a view would keep the whole window alive
+        rv["global.output_audio"] = nbxtensor.cat(kept, dim=-1)
 
     # ─── SETUP ────────────────────────────────────────────────────────
 
@@ -1146,13 +1127,6 @@ class TritonTextStrategy:
         """Store generated tokens in variable resolver."""
         ctx.variable_resolver.resolved["global.output_tokens"] = generated_tokens
         ctx.variable_resolver.resolved["output_tokens"] = generated_tokens
-
-        # SNAC audio post-processing for TTS models
-        audio_output_type = ctx.pkg.defaults.get("audio_output_type")
-        if audio_output_type == "snac_tokens":
-            ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_tokens
-            from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
-            postprocess_audio_output(ctx)
 
 
 def _graph_input_name(executor, fallback: str) -> str:
