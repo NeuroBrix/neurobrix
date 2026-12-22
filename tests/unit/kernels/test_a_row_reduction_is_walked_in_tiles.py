@@ -45,7 +45,8 @@ def test_a_long_row_reduction_reserves_no_local_memory():
     code = textwrap.dedent("""
         import ctypes
         import neurobrix  # the application: nbxtensor's host services
-        from neurobrix.pytorch.prism.autodetect import load_default_profile
+        from neurobrix import branch_door; branch_door.choose("triton")      # a Triton run's process
+        from neurobrix.triton.prism.autodetect import load_default_profile
         from neurobrix.triton.dtype import declare_hardware_profile
         declare_hardware_profile(load_default_profile())   # as a run declares it: the row tile's register bound is the profile's
         import nbxtensor

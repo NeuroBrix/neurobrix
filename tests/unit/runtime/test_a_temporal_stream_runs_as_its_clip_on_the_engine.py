@@ -96,7 +96,7 @@ def _input(x, mode, device):
 
 
 def _host(t):
-    if hasattr(t, "to_cuda") and hasattr(t, "_device"):          # a Tensor: read back to the host
+    if not isinstance(t, torch.Tensor):          # the library's tensor: read back to the host
         return torch.from_numpy(t.numpy()).float()
     return t.detach().float().cpu()
 

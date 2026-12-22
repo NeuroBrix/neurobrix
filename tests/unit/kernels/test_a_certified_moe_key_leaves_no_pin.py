@@ -23,7 +23,7 @@ def _certify_a_windowed_key(monkeypatch):
     AC._bind_hardware_profile()
     monkeypatch.setattr(tuning.oracles(), "ORACLE_MAX_MACS", 3 * 64 * 96 * 128)
     key = (96, 128, 64, 8, True, False, "fp16", "int64", "fp16", "fp16", "int64", "int64", "int64")
-    AC.certify_key("fused_moe", tuning.autotuner("fused_moe"), key, 2e-2, np.random.default_rng(3),
+    AC.certify_key("fused_moe", AC.census_tuners(["fused_moe"])["fused_moe"], key, 2e-2, np.random.default_rng(3),
                    bench=lambda fn: (fn(), 1.0)[1])
 
 

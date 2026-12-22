@@ -168,5 +168,5 @@ def test_an_fp32_input_value_survives_the_entry_of_an_fp16_component(mode, devic
     else:
         t = x.to(device)
     out = ex.run({"t": t})["out"]
-    got = torch.from_numpy(out.numpy()).float() if hasattr(out, "to_cuda") else out.detach().float().cpu()
+    got = torch.from_numpy(out.numpy()).float() if mode.startswith("triton") else out.detach().float().cpu()
     assert got.tolist() == [-2049.0, -4097.0], f"{mode}/{device}: the input was narrowed at entry: {got.tolist()}"
