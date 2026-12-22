@@ -24,6 +24,10 @@ class T:
         """A slice of the context: one position wide."""
         return T((1, length, 4))
 
+    def __getitem__(self, cut):
+        """The first positions of the sequence, `[:, :n]`."""
+        return T((1, cut[1].stop, 4))
+
     @classmethod
     def cat(cls, parts, dim=1):
         """A concatenation along the sequence: the positions add up."""
@@ -70,7 +74,7 @@ def _sampling(monkeypatch, samplers, tokens):
     monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids: tokens[len(ids)])
 
 
-AUDIO_STAGES = [{"component": "proj", "execution": "forward"},
+AUDIO_STAGES = [{"component": "proj", "execution": "forward", "length_output": None},
                 {"component": "lm", "execution": "autoregressive", "logits_source": "embed_weight_tied"}]
 AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [], "stt_suffix_ids": []}
 

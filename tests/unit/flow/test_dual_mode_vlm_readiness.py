@@ -188,7 +188,7 @@ def test_pytorch_fixed_square_vision_and_vlm_direct_logits():
 
     # validate_visual_inputs accepts pad_square_resize without grid_thw or global.image_sizes
     vlm = dict(DUAL_TOPOLOGY["flow"]["vlm"], num_image_tokens=4)
-    assert validate_visual_inputs(vlm, {}, has_image=True, has_video=False, grid_thw=None, video_grid_thw=None) is False
+    assert validate_visual_inputs(vlm, {}, has_image=True, has_video=False, grid_thw=None, video_grid_thw=None, audio_path=None) is False
 
     # run_fixed_square_vision drives resolved[...] + exec_comp + get_out + unload_comp
     resolved = {}
@@ -307,8 +307,8 @@ def test_vlm_1d_rope_segment_guard_present_in_both_branches():
     pt_src = (root / "pytorch" / "core" / "flow" / "vlm.py").read_text(encoding="utf-8") if (root / "pytorch").exists() else ""
     tr_src = (root / "triton" / "flow" / "vlm.py").read_text(encoding="utf-8")
     if pt_src:
-        assert "if has_visual and merge is not None:" in pt_src
-    assert "if has_visual and merge is not None:" in tr_src
+        assert "if has_visual and merge is not None and not _le:" in pt_src
+    assert "if has_visual and merge is not None and not _le:" in tr_src
 
 
 def test_vlm_fixed_square_encode_passes_padding_false():

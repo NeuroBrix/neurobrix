@@ -218,14 +218,7 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         T_padded = enc_out.shape[1]
         self._enc_frames = int(T_padded)   # encoder frame axis (long-form merge)
 
-        # Compute actual encoder output length
-        input_length = self.ctx.variable_resolver.resolved.get("global.length")
-        if input_length is not None:
-            actual_frames = int(_to_numpy(input_length).flat[0])
-            sub_factor = self._rnnt_facts()["subsampling_factor"]
-            T = min((actual_frames + sub_factor - 1) // sub_factor, T_padded)
-        else:
-            T = T_padded
+        T = self._encoder_length(int(T_padded))
 
         # Extract weights to numpy
         dec_weights = self._extract_decoder_weights()

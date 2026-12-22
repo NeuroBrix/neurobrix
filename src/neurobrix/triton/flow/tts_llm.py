@@ -30,6 +30,7 @@ from nbxtensor.random import draw_from_masked_logits
 
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
 from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
@@ -176,7 +177,6 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         # -- Step 3: Autoregressive speech token generation --
         lm_name = lm_stage["component"]
-        aux_weights_config = lm_stage.get("auxiliary_weights", {})
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         # the request's sampling (global.*, --temperature 0 is greedy), else the container's, refused by name when
@@ -198,7 +198,8 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         self._ensure_weights_loaded(lm_name)
 
         # Load auxiliary weights
-        aux_weights = _load_auxiliary_weights(self.ctx, lm_name, aux_weights_config)
+        aux_weights = auxiliary_weights(self.ctx.executors[lm_name]._weights, lm_stage["auxiliary_weights"],
+                                        f"tts_llm {lm_name}")
 
         text_emb_w = aux_weights.get("text_emb")
         speech_emb_w = aux_weights.get("speech_emb")
@@ -260,14 +261,13 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
 
         _log.debug(f"   [{lm_name}] Text embeds: {text_embeds_np.shape}")
 
-        # -- Initial speech token (BOS) --
-        bos_embed_np = speech_emb_np[bos_token_id:bos_token_id + 1]  # [1, dim]
-        bos_embed_np = bos_embed_np[np.newaxis, :, :]  # [1, 1, dim]
+        # -- The speech start tokens, one per declared position (chatterbox writes two, both at position 0) --
+        bos_positions = speech_start_positions(defaults, "tts_llm runtime/defaults.json")
+        bos_embed_np = speech_emb_np[[bos_token_id] * len(bos_positions)][np.newaxis, :, :]  # [1, starts, dim]
         if speech_pos_emb_np is not None:
-            bos_pos = speech_pos_emb_np[0:1]  # [1, dim]
-            bos_embed_np = bos_embed_np + bos_pos[np.newaxis, :, :]
+            bos_embed_np = bos_embed_np + speech_pos_emb_np[bos_positions][np.newaxis, :, :]
 
-        # -- Build initial context: [cond, text, bos_speech] (+ uncond) --
+        # -- Build initial context: [cond, text, speech starts] (+ uncond) --
         context_np = np.concatenate(
             [cond_embeds_np, text_embeds_np, bos_embed_np], axis=1)
         uncond_context_np = None
@@ -278,7 +278,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         text_len = text_embeds_np.shape[1]
 
         _log.debug(f"   [{lm_name}] Initial context: {context_np.shape} "
-                   f"(cond={cond_len}, text={text_len}, speech=1)")
+                   f"(cond={cond_len}, text={text_len}, speech={len(bos_positions)})")
         _log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
 
@@ -622,32 +622,6 @@ def _get_component_output(ctx, comp_name):
         if key in resolved and _is_tensor(resolved[key]):
             return resolved[key]
     return None
-
-
-def _load_auxiliary_weights(ctx, comp_name: str, aux_config: Dict) -> Dict:
-    """Load auxiliary weights from a component's weight store."""
-    result = {}
-    executor = ctx.executors.get(comp_name)
-    if executor is None:
-        return result
-    weights = getattr(executor, '_weights', {})
-
-    for aux_name, weight_key in aux_config.items():
-        if weight_key in weights:
-            result[aux_name] = weights[weight_key]
-            continue
-        for wk, wv in weights.items():
-            if wk.endswith(weight_key) or wk == weight_key:
-                result[aux_name] = wv
-                break
-
-    loaded = list(result.keys())
-    missing = [k for k in aux_config if k not in result]
-    if loaded:
-        _log.debug(f"   [{comp_name}] Auxiliary weights loaded: {len(loaded)}/{len(aux_config)}")
-    if missing:
-        _log.warning(f"   [{comp_name}] Auxiliary weights missing: {missing}")
-    return result
 
 
 def _dump_t3_logits_np(path, step, cond, uncond, comb) -> None:

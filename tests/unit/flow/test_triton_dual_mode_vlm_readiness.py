@@ -73,7 +73,7 @@ def test_triton_executor_detect_flow_type_dual_mode_text_and_image():
 
 def test_triton_fixed_square_vision_and_vlm_direct_logits(tmp_path):
     vlm = DUAL_TOPOLOGY["flow"]["vlm"]
-    assert validate_visual_inputs(vlm, {}, has_image=True, has_video=False, grid_thw=None, video_grid_thw=None) is False
+    assert validate_visual_inputs(vlm, {}, has_image=True, has_video=False, grid_thw=None, video_grid_thw=None, audio_path=None) is False
 
     # Stage real aligner/graph.json tensors map (input::x_or_tuple)
     align_dir = tmp_path / "components" / "aligner"

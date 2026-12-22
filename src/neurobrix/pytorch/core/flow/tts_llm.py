@@ -27,6 +27,7 @@ import torch
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from neurobrix.pytorch.seeded_draw import draw_from_masked_logits   # PyTorch twin of the seeded draw frontier (R30/R34)
+from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.runtime_values import max_tokens_of
@@ -178,7 +179,7 @@ class TTSLLMEngine(ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
         return speaker_emb
 
-    def _build_t3_contexts(self, lm_name: str, bos_token_id: int, aux_weights: Dict[str, torch.Tensor], speaker_emb, input_ids: torch.Tensor, do_cfg: bool, device, dtype):
+    def _build_t3_contexts(self, lm_name: str, bos_token_id: int, bos_positions: List[int], aux_weights: Dict[str, torch.Tensor], speaker_emb, input_ids: torch.Tensor, do_cfg: bool, device, dtype):
         """Build conditional (and optional CFG unconditional) initial embedding contexts."""
         text_emb_w, speech_emb_w = aux_weights.get("text_emb"), aux_weights.get("speech_emb")
         text_pos_emb_w, speech_pos_emb_w = aux_weights.get("text_pos_emb"), aux_weights.get("speech_pos_emb")
@@ -206,16 +207,16 @@ class TTSLLMEngine(ComponentFlowHandler):
                 text_embeds = text_embeds + text_pos
                 uncond_text = uncond_text + text_pos  # zero-token + position
             log.debug(f"   [{lm_name}] Text embeds: {text_embeds.shape}")
-            # ── Initial speech token (BOS) ──
-            bos_embed = gather_rows(speech_emb_w, [[bos_token_id]], device=device, dtype=dtype)
+            # ── The speech start tokens, one per declared position (chatterbox writes two, both at position 0) ──
+            bos_embed = gather_rows(speech_emb_w, [[bos_token_id] * len(bos_positions)], device=device, dtype=dtype)
             if speech_pos_emb_w is not None:
-                bos_embed = bos_embed + gather_rows(speech_pos_emb_w, [0], device=device, dtype=dtype).unsqueeze(0)
-        # ── Build initial context: [cond, text, bos_speech] ──
+                bos_embed = bos_embed + gather_rows(speech_pos_emb_w, bos_positions, device=device, dtype=dtype).unsqueeze(0)
+        # ── Build initial context: [cond, text, speech starts] ──
         context_embeds = torch.cat([cond_embeds, text_embeds, bos_embed], dim=1)
         # CFG uncond context (batch=1): zero the TEXT embedding (vendor text_emb[1].zero_());
         # speaker-cond + speech tokens are shared. Grown in lockstep with context_embeds.
         uncond_context = torch.cat([cond_embeds, uncond_text, bos_embed], dim=1) if do_cfg else None
-        log.debug(f"   [{lm_name}] Initial context: {context_embeds.shape} (cond={cond_embeds.shape[1]}, text={text_embeds.shape[1]}, speech=1)")
+        log.debug(f"   [{lm_name}] Initial context: {context_embeds.shape} (cond={cond_embeds.shape[1]}, text={text_embeds.shape[1]}, speech={len(bos_positions)})")
         return context_embeds, uncond_context, speech_emb_w, speech_pos_emb_w, speech_head_w.to(dtype=dtype)
 
     def _t3_step_logits(self, lm_name: str, ctx_embeds: torch.Tensor, steps, speech_head_w_typed: torch.Tensor, device) -> Optional[torch.Tensor]:
@@ -317,8 +318,9 @@ class TTSLLMEngine(ComponentFlowHandler):
         log.debug(f"   [{lm_name}] Loading weights...")
         self._ensure_weights_loaded(lm_name)
         # Load auxiliary weights from the same component's weight shard
-        aux = self._load_auxiliary_weights(lm_name, lm_stage.get("auxiliary_weights", {}))
-        ctx_e, uctx_e, sp_emb_w, sp_pos_w, sp_head_w = self._build_t3_contexts(lm_name, bos_id, aux, speaker_emb, input_ids, do_cfg, device, dtype)
+        aux = auxiliary_weights(self.ctx.executors[lm_name]._weights, lm_stage["auxiliary_weights"], f"tts_llm {lm_name}")
+        ctx_e, uctx_e, sp_emb_w, sp_pos_w, sp_head_w = self._build_t3_contexts(
+            lm_name, bos_id, speech_start_positions(defaults, "tts_llm runtime/defaults.json"), aux, speaker_emb, input_ids, do_cfg, device, dtype)
         log.debug(f"   [{lm_name}] Generating speech tokens (max={max_tokens})...")
         start = time.perf_counter()
         # Diagnostic component-isolation hook (gated, default-off): force a fixed
@@ -429,41 +431,6 @@ class TTSLLMEngine(ComponentFlowHandler):
             if key in resolved and isinstance(resolved[key], torch.Tensor):
                 return resolved[key]
         return None
-
-    def _load_auxiliary_weights(
-        self, comp_name: str, aux_config: Dict[str, str]
-    ) -> Dict[str, torch.Tensor]:
-        """Load auxiliary weights from a component's weight store.
-
-        These are weights in the same safetensors shard but NOT in the graph
-        (e.g., text_emb, speech_emb, speech_head for Chatterbox T3).
-        """
-        result = {}
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None:
-            return result
-
-        weights = getattr(executor, '_weights', {})
-
-        for aux_name, weight_key in aux_config.items():
-            # Try exact key match first
-            if weight_key in weights:
-                result[aux_name] = weights[weight_key]
-                continue
-            # Try suffix match (weight keys may have component prefix)
-            for wk, wv in weights.items():
-                if wk.endswith(weight_key) or wk == weight_key:
-                    result[aux_name] = wv
-                    break
-
-        loaded = list(result.keys())
-        missing = [k for k in aux_config if k not in result]
-        if loaded:
-            log.debug(f"   [{comp_name}] Auxiliary weights loaded: {len(loaded)}/{len(aux_config)}")
-        if missing:
-            log.warning(f"   [{comp_name}] Auxiliary weights missing: {missing}")
-
-        return result
 
     def _load_default_conditioning(self) -> Optional[Dict[str, torch.Tensor]]:
         """Load the embedded default-voice conditioning (built by the build toolchain).

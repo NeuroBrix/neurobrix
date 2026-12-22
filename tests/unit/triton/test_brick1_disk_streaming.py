@@ -805,7 +805,7 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
         "flow": {
             "audio": {
                 "stages": [
-                    {"component": "encoder", "execution": "forward"},
+                    {"component": "encoder", "execution": "forward", "length_output": None},
                     {"component": "lm", "execution": "autoregressive", "logits_source": "embed_weight_tied"},
                 ]
             }
@@ -826,7 +826,6 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
     flow._compute_dtype = lambda: np.float32
     flow._ensure_weights_loaded = lambda comp: None
     flow._get_embed_weight = lambda comp: ref
-    flow._get_last_forward_output = lambda stages: resolved["encoder.output_0"]
     flow._get_component_output = lambda comp: resolved.get(f"{comp}.output_0")
 
     def _fake_execute_component(comp, *args, **kwargs):
@@ -884,7 +883,6 @@ def test_triton_audio_llm_never_injects_disk_stream_embed_ref_and_streams_tied_l
     flow2._compute_dtype = lambda: np.float32
     flow2._ensure_weights_loaded = lambda comp: None
     flow2._get_embed_weight = lambda comp: resident_weight
-    flow2._get_last_forward_output = lambda stages: resolved2["encoder.output_0"]
     flow2._get_component_output = lambda comp: resolved2.get(f"{comp}.output_0")
     flow2._embed_ids = lambda ids, w, dt: _FakeTensor(np.ones((1, len(ids), 4), dtype=np.float32))
 

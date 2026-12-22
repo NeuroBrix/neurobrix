@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 from neurobrix import branch_door
+from neurobrix.core.flow.audio_utils import audio_code_stages
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.loader import RuntimePackage
@@ -276,7 +277,7 @@ def _autoregressive_phases(flow: Dict[str, Any], engine: Optional[str] = None,
     # names (an understanding tower the generation never calls) is in no phase: Prism holds it
     # concurrent with every other, nothing says it is unloaded.
     # A TEXT decode declares no phases: its head, and a codec stage where the flow has one, run beside
-    # the loaded model in both engines (`_run_snac_codec_decoder` precedes `session.cleanup()`).
+    # the loaded model in both engines (`_decode_audio_tokens` precedes `session.cleanup()`).
     gen = flow.get("generation") or {}
     if gen.get("type") != "autoregressive_image":
         return None
@@ -462,8 +463,8 @@ def _named_outside_image_gen(flow: Dict[str, Any]) -> set:
 def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
                             inputs: Optional[frozenset] = None) -> set:
     # An autoregressive decode (`autoregressive_image` or `autoregressive_text`): both engines' handlers load, on
-    # demand, only the components its `generation` block names (plus `codec.decoder` when a text-audio codec is in the
-    # container) - in core/flow/autoregressive.py and triton/flow/autoregressive.py alike, whatever the mode and on
+    # demand, only the components its `generation` block names (plus the codec, the stage that carries `audio_codes`, of a
+    # container that speaks) - in core/flow/autoregressive.py and triton/flow/autoregressive.py alike, whatever the mode and on
     # every request of a session. Any other component in `flow.order` (e.g. a VLM vision tower / projector carried by
     # an autoregressive_text container such as Devstral-Small-2-24B or Qwen3.8-27B, or an understanding tower in
     # Janus-Pro-7B) is never loaded. A block that leaves any required component unnamed declares nothing.
@@ -488,7 +489,7 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
         keys = ("lm_component", "head_component")
         if not all(gen.get(k) for k in keys):
             return set()
-        named = {gen[k] for k in keys} | {"codec.decoder"}
+        named = {gen[k] for k in keys} | {s["component"] for s in audio_code_stages(flow)}
     else:
         return set()
     return {c for c in (flow.get("order") or []) if isinstance(c, str) and c not in named}

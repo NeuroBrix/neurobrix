@@ -170,6 +170,15 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
     return _flatten_tokenizer_output(token_ids)
 
 
+def image_row_tokens(lm_config, rows: int, where: str) -> list:
+    """The token its creator writes after each of the `rows` rows of an image's vectors: `image_break_token_id` after
+    every row but the last, `image_end_token_id` after that one (contract 2.7.2). Each refused by name when absent."""
+    from neurobrix.core.config.container_contract import read_fact
+    broken, ended = (read_fact(lm_config or {}, k, kind=int, where=where)
+                     for k in ("image_break_token_id", "image_end_token_id"))
+    return [broken] * (rows - 1) + [ended]
+
+
 def image_positions(grid_rows, merge: int) -> int:
     """The language model positions a vision-language request's images take: each grid row (t, h, w) the vision tower
     is fed hands the language model t x (h // merge) x (w // merge) merged patches, one placeholder position each - the

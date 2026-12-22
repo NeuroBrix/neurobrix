@@ -674,14 +674,6 @@ class TextStrategy(GenerationStrategy):
         ctx.variable_resolver.resolved["global.output_tokens"] = generated_tokens
         ctx.variable_resolver.resolved["output_tokens"] = generated_tokens
 
-        # SNAC audio post-processing for TTS models (Orpheus)
-        audio_output_type = ctx.pkg.defaults.get("audio_output_type")
-        if audio_output_type == "snac_tokens":
-            generated_ids = generated_tokens.tolist() if hasattr(generated_tokens, 'tolist') else list(generated_tokens)
-            ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_ids
-            from neurobrix.pytorch.core.flow.audio_utils import postprocess_audio_output
-            postprocess_audio_output(ctx)
-
 
 class ImageStrategy(GenerationStrategy):
     """Strategy for VQ image generation (Janus, LlamaGen, etc.)."""
@@ -1039,9 +1031,7 @@ class AutoregressiveHandler(FlowHandler):
         """Process generated tokens, release weights/cache per persistence, and record serving session."""
         generated_tokens = generator.get_generated_tokens()
         strategy.process_output(generated_tokens, self.ctx)
-        # Zero Outsider (ZO-0): SNAC codec built into the .nbx → run it as a stage
-        # (no vendor `snac`, no HF download).
-        self._run_snac_codec_decoder(generated_tokens)
+        self._decode_audio_tokens(generated_tokens)
         cache_len = session.kv_wrapper.get_cache_len() if session.kv_wrapper is not None else 0
         if not self.ctx.persistent_mode:
             # R30 mirror of the Triton flow: a non-persistent executor releases its language model through the
@@ -1151,35 +1141,27 @@ class AutoregressiveHandler(FlowHandler):
         resolved["global.attention_mask"] = torch.ones_like(input_ids)
         return self.ctx.variable_resolver.resolve_all()
 
-    def _run_snac_codec_decoder(self, generated_tokens) -> None:
-        """ZO-0: decode orpheus SNAC tokens through the BUILT `codec.decoder`
-        component. Redistributes the 7-tokens/frame stream into the 3 SNAC
-        codebooks (pure python) and runs the codec as a proper stage via
-        `_execute_component` (so symbolic shapes + the in-graph NoiseBlock randn
-        are set up correctly). No `snac` import."""
-        defaults = self.ctx.pkg.defaults
-        if defaults.get("audio_output_type") != "snac_tokens":
+    def _decode_audio_tokens(self, generated_tokens) -> None:
+        """Speak the generated audio tokens through the container's own codec, window by window as its creator does
+        (`audio_utils.audio_code_windows`), and bind the kept samples, in order, as `global.output_audio`. A container
+        that generates no audio token leaves here at once."""
+        from neurobrix.core.flow.audio_utils import audio_code_windows, audio_token_codec
+        codec = audio_token_codec(self.ctx.pkg.defaults, self.ctx.pkg.topology, self.ctx.executors,
+                                  self.ctx.pkg.manifest.get("model_name") or "")
+        if codec is None:
             return
-        if "codec.decoder" not in self.ctx.executors:
-            return
-        from neurobrix.core.flow.audio_utils import redistribute_snac_codes, audio_token_span
-        gen_ids = (generated_tokens.tolist()
-                   if hasattr(generated_tokens, "tolist") else list(generated_tokens))
-        codes = redistribute_snac_codes(gen_ids, *audio_token_span(
-            defaults, self.ctx.pkg.topology, self.ctx.executors, self.ctx.pkg.manifest.get("model_name") or ""))
-        if codes is None:
-            return
-        c0, c1, c2 = codes
-        dev = self._parse_device()
-        rv = self.ctx.variable_resolver.resolved
-        for key, vals in (("c0", c0), ("c1", c1), ("c2", c2)):
-            t = torch.tensor([vals], dtype=torch.long, device=dev)
-            rv[f"codec.decoder.{key}"] = t
-            rv[key] = t
-        self._execute_component("codec.decoder", "forward", None)
-        wav = rv.get("codec.decoder.output_0")
-        if wav is not None:
-            rv["global.output_audio"] = wav
+        rv, dev, (lo, hi) = self.ctx.variable_resolver.resolved, self._parse_device(), codec.keep_samples
+        ids = generated_tokens.tolist() if hasattr(generated_tokens, "tolist") else list(generated_tokens)
+        kept = []
+        for window in audio_code_windows(ids, codec):
+            for name, codes in window.items():
+                rv[name] = rv[f"{codec.component}.{name}"] = torch.tensor([codes], dtype=torch.long, device=dev)
+            self._execute_component(codec.component, "forward", None)
+            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # the next window reuses the output
+        if not kept:
+            raise RuntimeError(f"ZERO FALLBACK: the {len(ids)} generated tokens hold no window of "
+                               f"{codec.window_frames} audio frames the codec can decode: there is no sound to give.")
+        rv["global.output_audio"] = torch.cat(kept, dim=-1)
 
     # ─── SETUP HELPERS ─────────────────────────────────────────────────────────
 

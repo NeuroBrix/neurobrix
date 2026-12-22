@@ -54,10 +54,10 @@ from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sa
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
-from neurobrix.core.runtime.prompt_length import image_positions   # the merged patch count Prism prices too
+from neurobrix.core.runtime.prompt_length import image_positions, image_row_tokens   # the merged patch count Prism prices too
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
-from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs
+from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs, with_row_tokens
 from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
 from .vlm_fixed_square import run_fixed_square_vision
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
@@ -280,7 +280,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: vlm flow requires a text prompt.")
         has_image = pixel_values is not None
         has_video = pixel_values_videos is not None
-        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw)
+        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw, audio_path)
         has_visual = has_image or has_video
         # Text-only→speech form (deepstack class) - R30 mirror of
         # pytorch/core/flow/vlm.py: a --mode audio request on a build declaring
@@ -514,6 +514,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if prefix_ids:
             parts.append(self._embed_ids(prefix_ids, embed_weight, dtype))
         if modal_embeds is not None:
+            if has_image and _le:
+                _rows = image_row_tokens(lm_cfg, h // merge, "runtime/defaults.json lm_config")
+                modal_embeds = with_row_tokens(modal_embeds, len(_rows), self._embed_ids(_rows, embed_weight, dtype))
+                n_modal = int(modal_embeds.shape[1])
             parts.append(modal_embeds)
         if suffix_ids:
             parts.append(self._embed_ids(suffix_ids, embed_weight, dtype))
@@ -548,7 +552,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         segments: List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]] = []
         if prefix_ids:
             segments.append(("text", len(prefix_ids), None))
-        if has_visual and merge is not None:
+        if has_visual and merge is not None and not _le:
             segments.append(("visual", n_modal,
                              (t, h // merge, wgrid // merge, _t_scale)))
         elif n_modal:
