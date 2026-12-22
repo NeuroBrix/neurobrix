@@ -42,6 +42,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
 #: A group norm over the axis: its statistics read every row of its input, then each output row is its input row's.
@@ -808,15 +809,8 @@ class TokenAxis:
 
     def _dim_arg(self, op: Dict[str, Any], rank: int) -> Optional[List[int]]:
         """The dims a dim-taking op works over, or None for all of them."""
-        attrs = op.get("attributes") or {}
-        args = self._args(op)
-        raw = None
-        for key in ("dim", "dims"):
-            if key in attrs and not isinstance(attrs[key], dict):
-                raw = attrs[key]
-                break
-        if raw is None and len(args) > 1:
-            raw = args[1]
+        name = "dims" if _short(str(op.get("op_type") or "")) == "flip" else "dim"
+        raw = graph_argument(op.get("attributes") or {}, name, 1, None)
         if raw is None:
             return None
         if isinstance(raw, list):
@@ -845,9 +839,7 @@ class TokenAxis:
             # aten's positions: split / split_with_sizes / chunk (x, n, dim); slice (x, dim, start,
             # end, step); select / narrow (x, dim, ...); unbind (x, dim).
             pos = 2 if ty in ("split", "split_with_sizes", "chunk") else 1
-            attr = (op.get("attributes") or {}).get("dim")
-            d = attr if isinstance(attr, int) and not isinstance(attr, bool) else (
-                args[pos] if len(args) > pos else 0)
+            d = graph_argument(op.get("attributes") or {}, "dim", pos, 0)
             if not isinstance(d, int) or isinstance(d, bool):
                 raise _Mix(f"{ty} along an unknown dimension")
             if lay.axis == d % rank:
@@ -1080,11 +1072,10 @@ class TokenAxis:
     def _rule_sdpa(self, op, ins, s_in, lays, outs) -> Tuple[Verdict, Dict[str, Layout]]:
         self._no_s_args(op)
         ty = _short(str(op.get("op_type") or ""))
-        args = self._args(op)
-        kw = (op.get("attributes") or {}).get("kwargs") or {}
+        attrs = op.get("attributes") or {}
         at_causal, at_dropout = _SDPA_FLAGS[ty]
-        causal = kw.get("is_causal", args[at_causal] if len(args) > at_causal else False)
-        dropout = kw.get("dropout_p", args[at_dropout] if len(args) > at_dropout else 0.0)
+        causal = graph_argument(attrs, "is_causal", at_causal, False)
+        dropout = graph_argument(attrs, "dropout_p", at_dropout, 0.0)
         if dropout not in (0, 0.0, None, False):
             raise _Mix("attention with dropout draws random numbers per position")
         q, k, v = ins[0], ins[1], ins[2]

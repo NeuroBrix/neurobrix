@@ -71,6 +71,7 @@ from neurobrix.core.dtype.creator import dtype_record, explain_dtype, held_weigh
 from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
+from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
 if TYPE_CHECKING:
@@ -3200,10 +3201,10 @@ class PrismSolver:
             if len(w) != 5 or len(x) != 5:
                 continue
             at = op.get("attributes") or {}
-            if at.get("transposed"):
+            if graph_argument(at, "transposed", 6, False):
                 continue
-            need, _frame = _tiling.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
-                                           at.get("dilation", 1), dtype_bytes, dtype_bytes)
+            need, _frame = _tiling.conv3d_need(x, w, graph_argument(at, "stride", 3, 1), graph_argument(at, "padding", 4, 0),
+                                           graph_argument(at, "dilation", 5, 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
         return out

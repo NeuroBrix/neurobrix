@@ -24,6 +24,7 @@ from nbxtensor.shape import numel as _shape_numel
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 
 def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int,
@@ -1069,7 +1070,8 @@ class ActivationProfiler:
         width = (widths[out_tid] if widths is not None and out_tid in widths
                  else self._compute_size([1], self.tensors.get(out_tid, {})))
         attrs = op.get("attributes") or {}
-        return int(tiled_conv2d_band_bytes(x_shape, w_shape, attrs["stride"], attrs["padding"], attrs["dilation"],
+        return int(tiled_conv2d_band_bytes(x_shape, w_shape, graph_argument(attrs, "stride", 3, 1),
+                                           graph_argument(attrs, "padding", 4, 0), graph_argument(attrs, "dilation", 5, 1),
                                            int(factor), int(width), int(width)))
 
     @staticmethod
