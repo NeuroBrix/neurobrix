@@ -71,6 +71,6 @@ def test_a_device_plan_is_priced_without_the_host_gemm_and_a_host_placed_one_is_
                         load_rates={"compiled": {"F16": {"device": {"cold": 1.0, "warm": 2.0}}}})
     host = T.host_facts({"weight_reload_gbps": {"compiled": {"F16": 1.0}}})
     kw = dict(engine="compiled", stored={"c": "float16"})
-    assert T.plan_seconds("single_gpu", {"c": "cuda:0"}, {"c": Work(1, 1, 1)}, {}, {"cuda:0": gpu}, host, "float16", **kw) > 0
+    assert T.plan_seconds("single_gpu", {"c": "cuda:0"}, {"c": Work(1, 1, 1)}, {}, {"cuda:0": gpu}, host, {"c": "float16"}, **kw) > 0
     with pytest.raises(T.MissingFact, match="host_matmul_gflops"):
-        T.plan_seconds("single_gpu", {"c": "cpu"}, {"c": Work(1, 1, 1)}, {}, {"cuda:0": gpu}, host, "float16", **kw)
+        T.plan_seconds("single_gpu", {"c": "cpu"}, {"c": Work(1, 1, 1)}, {}, {"cuda:0": gpu}, host, {"c": "float16"}, **kw)

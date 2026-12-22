@@ -15,7 +15,7 @@ estimate built on an invented throughput would rank plans by the invention.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Dict, Mapping, Optional
 
 from neurobrix.triton.prism.work import Work
 
@@ -316,14 +316,14 @@ def _host_compute_seconds(comp: str, w: Work, first: Optional[Work], n: int, pas
 
 
 def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[str, Work], uses: Mapping[str, int],
-                 devices: Mapping[str, DeviceFacts], host: Optional[HostFacts], dtype: Union[str, Mapping[str, str]],
+                 devices: Mapping[str, DeviceFacts], host: Optional[HostFacts], dtype: Mapping[str, str],
                  phases: Optional[Mapping[str, int]] = None, prompt: Optional[Mapping[str, Work]] = None,
                  links: Optional[Mapping[tuple, float]] = None, engine: Optional[str] = None,
                  stored: Optional[Mapping[str, str]] = None, held: Optional[Mapping[str, float]] = None,
                  resident: Optional[Mapping[str, float]] = None,
                  flow: Optional[Mapping[str, Any]] = None) -> float:
     """The plan's estimated seconds for the request. `devices`: {device string ("cuda:0"): its facts}; `uses`: {component:
-    runs per request}; `dtype`: the dtype every component computes in, or {component: its own}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
+    runs per request}; `dtype`: {component: the dtype it computes in}; `phases`: {component: phases that load it} for the strategies that load per phase (1 when
     absent); `prompt`: {component: the work of its one prompt pass} for a generating component whose `works` entry is
     the work of ONE token - the prompt pass runs once more, over the same loaded weights; `stored`: {component: the
     dtype most of its weights are stored in} (the weights index), which the loader rate is read for; `held`: {component:
@@ -338,7 +338,7 @@ def plan_seconds(strategy: str, allocations: Mapping[str, Any], works: Mapping[s
         w, n = works[comp], int(uses.get(comp, 1))
         first = (prompt or {}).get(comp)                      # the prompt pass, one more use of the same weights
         passes = n + (1 if first is not None else 0)
-        comp_dtype = dtype if isinstance(dtype, str) else dtype[comp]
+        comp_dtype = dtype[comp]
         dev = _device_of(alloc)
         if dev.startswith("cpu"):
             total += _host_compute_seconds(comp, w, first, n, passes, host, strategy)
