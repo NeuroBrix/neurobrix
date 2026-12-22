@@ -27,7 +27,6 @@ import atelier as _atelier  # the workshop's roots (docs/internal/_atelier.md v2
 import argparse
 import hashlib
 import json
-import os
 import sys
 from pathlib import Path
 from one_name import cli_name  # noqa: E402  (the one name a command line passes; tools/one_name.py)
