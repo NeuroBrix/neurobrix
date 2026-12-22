@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- 2,562 more kernel shapes on NVIDIA Volta and 11 on the Apple M4 Pro start from a certified setting instead of a search at first launch. The Volta ones are proven under Triton 3.8.0 and 3.9.0.
 - An input whose length differs from the fixed length a model's graph declares is refused by name on both execution branches, before anything is computed: the message gives the input, the axis, the length received and the length declared. A graph that declares its length as variable takes any length.
 - `--reprove-only` leaves a setting that is already proven as it is, even where the device's matrix unit was never timed beside it: that timing chooses a setting, which this option promises never to do.
 - A kernel certification that owes its keys to a second code generator gives its device back before it starts that proof. It used to keep the memory of its last key, and on a full card every key of the second proof failed for lack of room.
