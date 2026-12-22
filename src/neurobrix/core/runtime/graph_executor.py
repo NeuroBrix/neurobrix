@@ -33,6 +33,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
+from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
@@ -2319,9 +2320,9 @@ class GraphExecutor:
             elif isinstance(val, dict):
                 tensor_inputs[input_name] = val
 
+        refuse_other_extents(self._dag, tensor_inputs)
         # Bind symbolic shapes from actual inputs
         if self._symbolic_shapes_enabled and self._shape_resolver:
-            assert self._dag is not None
             self._shape_resolver.bind_from_inputs(
                 tensor_inputs,
                 self._dag.get("tensors", {})

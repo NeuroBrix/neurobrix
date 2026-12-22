@@ -369,7 +369,9 @@ def _decode_dag(component="model"):
     }
     tensors = {tid: {"shape": [4, 16], "dtype": "float16"} for tid in ("h", "n", "s", "y", "z")}
     for i in ("x", "r", "q"):
-        tensors[f"input::{i}"] = {"shape": [4, 16], "dtype": "float16", "is_input": True, "input_name": i}
+        rows = {"type": "symbol", "id": f"rows_{i}", "trace": 4}         # the prefill hands no row of q
+        tensors[f"input::{i}"] = {"shape": [4, 16], "symbolic_shape": {"dims": [rows, 16]}, "dtype": "float16",
+                                  "is_input": True, "input_name": i}
     tensors["param::w"] = {"shape": [16], "dtype": "float16", "is_weight": True}
     return {"format": "tensor_dag", "version": "0.1", "component_name": component, "ops": ops,
             "execution_order": list(ops), "tensors": tensors,
