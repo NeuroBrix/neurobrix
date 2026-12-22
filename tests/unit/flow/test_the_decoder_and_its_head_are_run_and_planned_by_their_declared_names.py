@@ -7,6 +7,7 @@ component, or leaves the head out, asks about that one - the answer is then anot
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 from types import SimpleNamespace
 
@@ -145,6 +146,29 @@ def test_a_next_token_diffusion_runs_the_text_head_the_container_names(branch):
     assert flow._components()[:2] == ["lm", "lm_head"] and flow._logits_head()._component == "lm_head"
     _, whole = _diffusion_flow(branch, decoding("next_token_diffusion", "lm"))
     assert whole._components() == ["lm", *flow._components()[2:]] and whole._logits_head()._component is None
+
+
+@BRANCHES
+def test_a_next_token_diffusion_takes_its_rows_from_the_decoder_s_table(branch, monkeypatch):
+    topology = decoding("next_token_diffusion", "lm", components=("vision",), rows=table("vision", "tokens", 2.0))
+    topology["components"]["vision"]["token_embedding"] = table("vision", "another", 3.0)
+    module, flow = _diffusion_flow(branch, topology)
+    decoder = _module(branch, "core.flow.autoregressive", "flow.autoregressive")
+    handler = decoder.AutoregressiveHandler if branch == "pytorch" else decoder.TritonAutoregressiveHandler
+    monkeypatch.setattr(handler, "__init__", _nothing)
+    monkeypatch.setattr(handler, "_create_session", _nothing)
+    flow._execute_component = flow._unload_component_weights = _nothing
+
+    class Asked(Exception):
+        pass
+
+    def rows(ctx, load, declared):
+        raise Asked(tuple(declared))
+    monkeypatch.setattr(module, "TokenRows", rows)
+    arguments = [None] * (len(inspect.signature(flow._generate_kv).parameters))
+    with pytest.raises(Asked) as asked:
+        flow._generate_kv(*arguments)
+    assert asked.value.args == (("vision", "tokens", 2.0),)
 
 
 @BRANCHES

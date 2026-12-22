@@ -162,6 +162,9 @@ def test_the_weights_an_audio_stage_reads_are_held_whole():
     assert disk_role(topology, stored.get, "speech_lm", "tokens", (8, 4)) is None, "the stage reads the whole table"
     del stages[1]["auxiliary_weights"]
     assert disk_role(topology, stored.get, "speech_lm", "tokens", (8, 4)) == "embed"
+    # a stage of a component that lends no table and is no head is read for its weight alone
+    stages[0]["auxiliary_weights"] = {"voice": "patch"}
+    assert components_read_by_the_flow(topology, stored.get) == {"speech_lm", "vision"}
 
 
 def test_a_table_another_graph_is_tied_to_is_held_whole():
