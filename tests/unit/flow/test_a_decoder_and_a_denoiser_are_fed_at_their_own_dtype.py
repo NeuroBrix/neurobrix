@@ -171,10 +171,12 @@ H = 4
 CONTEXTS = {
     "one row per position": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
     "images spliced by a mask": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
+    "patches at stated positions": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
     "sections of positions spliced by a mask": {
         "inputs_embeds": ["B", "S", H], "position_ids": [3, "B", "S"], "image_pos_masks": ["B", "S", H],
         "image_embeds": ["N", H], "audio_pos_masks": ["B", "S", H], "audio_embeds": ["N", H]}}
-TOWERS = {"images spliced by a mask": {"all_pixel_values": [1, "N", H], "patch_attention_mask": [1, 1, "N"], "tgt_sizes": [1, 2]}}
+TOWERS = {"images spliced by a mask": {"all_pixel_values": [1, "N", H], "patch_attention_mask": [1, 1, "N"], "tgt_sizes": [1, 2]},
+          "patches at stated positions": {"pixel_values": [1, "N", H], "pixel_position_ids": [1, "N", 2]}}
 SAMPLED = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0, "lm_config": {}}
 
 
@@ -185,12 +187,14 @@ def _rows_asked_at(side, flow, module, monkeypatch, run):
     def gathered(*_a, dtype=None, **_k):
         asked.append(dtype if dtype is not None else _a[-1])
         raise Reached
+    table = side.tensor(np.zeros((16, H), F32))
     if side.name == "pytorch":
         monkeypatch.setattr(module, "gather_rows", gathered)
+        monkeypatch.setattr(side.torch.nn.functional, "embedding", lambda ids, table: SimpleNamespace(to=gathered))
     else:
         flow._embed_ids = gathered
     flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
-    flow._get_embed_weight = lambda name: side.tensor(np.zeros((16, H), F32))
+    flow._get_embed_weight = lambda name: table
     with pytest.raises(Reached):
         run()
     return _named(asked[0])

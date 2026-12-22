@@ -20,6 +20,7 @@ import pytest
 from neurobrix import branch_door
 from neurobrix.nbx.container import NBXContainer
 from neurobrix.nbx.plan_inputs import extract_plan_inputs, materialize_plan_inputs
+from tests.unit.nbx._payload_plans import assert_the_same_plan
 from tests.unit.nbx.test_plan_inputs import _write_synthetic_llm_nbx
 
 _BUILD_VOCABULARY = re.compile(r"tr(ace|aced)", re.IGNORECASE)
@@ -181,7 +182,7 @@ def test_the_plan_from_the_payload_equals_the_plan_from_the_container(catalogue_
             records.append(json.dumps(plan_record(solver_cls().solve_smart(container, hw, ic, mode=mode,
                                                                             replan=False)),
                                       sort_keys=True, default=repr))
-        assert records[0] == records[1], mode
+        assert_the_same_plan(*map(json.loads, records))
 
 
 def _with_declarations(nbx_path: Path, digest: str | None = None) -> None:
