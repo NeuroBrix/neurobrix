@@ -98,7 +98,7 @@ def _symbolic_graph(build_h: int, build_w: int, scale: int) -> dict:
 
 def test_an_add_is_sized_at_the_request_not_at_the_build():
     g = _symbolic_graph(7, 10, 32)         # built at 224x320: 36 MiB fp32-equivalent, under 1 GiB
-    request = InputConfig(batch_size=1, height=3072, width=4096, dtype="float16", vae_scale=32)
+    request = InputConfig(batch_size=1, height=3072, width=4096, vae_scale=32)
     solver = PrismSolver()
     assert solver._identify_inplace_add_candidates_static(g) == []          # the build's answer
     priced = solver._identify_inplace_add_candidates_static(g, input_config=request)
@@ -123,7 +123,7 @@ def test_an_add_is_sized_at_the_request_not_at_the_build():
 
 def test_a_plan_from_the_chain_branch_carries_the_request_sized_adds(monkeypatch):
     g = _symbolic_graph(7, 10, 32)
-    request = InputConfig(batch_size=1, height=3072, width=4096, dtype="float16", vae_scale=32)
+    request = InputConfig(batch_size=1, height=3072, width=4096, vae_scale=32)
     solver = PrismSolver()
     spec = {"fork_uid": "aten.relu::0", "merge_uid": "aten.add::0", "chain_uids": ["aten.relu::1"],
             "spatial_axis": 2, "halo": 0, "shape": [1, 128, 3072, 4096], "bytes_fp32": 6 * GiB}

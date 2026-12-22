@@ -127,13 +127,13 @@ def test_a_plan_the_split_does_not_raise_keeps_its_guidance_batch(monkeypatch, m
 def test_a_split_component_binds_one_branchs_batch(tmp_path):
     topo, _te, tr = _container(tmp_path)
     fb = FlowBindings(topo, tmp_path)
-    ic = InputConfig(batch_size=2, guidance_passes=2, dtype="float16", flow=fb)
+    ic = InputConfig(batch_size=2, guidance_passes=2, flow=fb)
     assert ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 2
-    split = InputConfig(batch_size=2, guidance_passes=2, dtype="float16",
+    split = InputConfig(batch_size=2, guidance_passes=2,
                         flow=fb.split_guidance(["transformer"]))
     assert ActivationProfiler(tr).build_symbol_map(split)["s0"] == 1
     assert fb.cfg_split_components == frozenset(), "split_guidance changed the bindings it was asked on"
-    no_guidance = InputConfig(batch_size=2, dtype="float16", flow=fb.split_guidance(["transformer"]))
+    no_guidance = InputConfig(batch_size=2, flow=fb.split_guidance(["transformer"]))
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         ActivationProfiler(tr).build_symbol_map(no_guidance)
 

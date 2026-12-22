@@ -19,7 +19,7 @@ _MEMORY_CACHE_ATTRS = (
     "_live_floor",
 )
 
-_SOLVE_CACHE_ATTRS = ("_memory_cache", "_device_sharing_cache", "_force_fp32_cache")
+_SOLVE_CACHE_ATTRS = ("_memory_cache", "_device_sharing_cache")
 
 
 def init_solve_caches(solver: Any) -> None:
@@ -110,23 +110,6 @@ def cached_device_sharing(solver: Any, dev_index: int, reader_fn: Callable[[int]
     if cache is not None:
         cache[dev_index] = reading
     return reading
-
-
-def force_fp32_cached_get(solver: Any, container: Any, profile: Any) -> Optional[Set[str]]:
-    """Return cached forced-fp32 component set, or None on miss."""
-    cache = getattr(solver, "_force_fp32_cache", None)
-    key = (id(container), id(profile))
-    if cache is not None and key in cache:
-        return set(cache[key])
-    return None
-
-
-def force_fp32_cached_set(solver: Any, container: Any, profile: Any, comps: Set[str]) -> Set[str]:
-    """Cache forced-fp32 component set when cache is active and return it."""
-    cache = getattr(solver, "_force_fp32_cache", None)
-    if cache is not None:
-        cache[(id(container), id(profile))] = frozenset(comps)
-    return comps
 
 
 def resolve_lm_component(

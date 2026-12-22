@@ -122,7 +122,7 @@ def test_the_base_holds_the_flow_reads_and_a_piece_borrows_them(tmp_path):
     try:
         pin_host(mp, 24576, 18186, "the Mac, idle")
         impose_rung(mp, 16384)
-        root = container_root(model)
+        root = container_root(model, weights_read=True)
         plan = PrismSolver().solve_smart(NBXContainer.load(str(root)), profile(APPLE_M4_PRO),
                                          InputConfig(batch_size=1), mode="triton")
     finally:

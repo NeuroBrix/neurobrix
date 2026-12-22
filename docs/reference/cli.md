@@ -548,7 +548,6 @@ neurobrix plan [options] [target]
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
 | `--batch-size` `BATCH_SIZE` | - | Planned batch size |
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
-| `--dtype` `DTYPE` | - | Planned compute dtype override |
 | `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
 | `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |

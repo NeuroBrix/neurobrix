@@ -58,13 +58,14 @@ class ImageGenLeg(FlowLeg):
 
     # ── the leg ──
 
-    def _denoise_image_latents(self, facts, cond, device, dtype):
+    def _denoise_image_latents(self, facts, cond, device):
         """Initialize latents from the shared seeded draw and run the declared scheduler with 2-chunk CFG."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
         from neurobrix.pytorch.seeded_draw import seeded_gaussian
         from neurobrix.core.flow.step_cache import StepCache
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
         scheduler = SchedulerFactory.create(facts["scheduler_config"])
+        dtype = self.ctx.compute_dtype(facts["denoiser"])
         steps, vae_scale = facts["steps"], facts["vae_scale_factor"]
         # Latent init through the SHARED seeded frontier (R30): both
         # engines consume the same CPU fp32 array, so they start from
@@ -87,7 +88,7 @@ class ImageGenLeg(FlowLeg):
                 guided = sc.prev_pred
             else:
                 noise_pred = self._run(
-                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0).to(dtype),
+                    facts["denoiser"], hidden_states=torch.cat([latents, latents], dim=0),
                     timestep=torch.full((2,), float(model_timestep(float(t), facts["convention"])),
                                         device=device, dtype=dtype),
                     encoder_hidden_states=cond, return_dict=False,
@@ -108,7 +109,7 @@ class ImageGenLeg(FlowLeg):
     def run(self, state: Dict[str, Any]) -> None:
         t0 = time.perf_counter()
         facts = image_gen_facts(self.ctx, self.resolved)
-        device, dtype = state["device"], state["dtype"]
+        device = state["device"]
         self._device = device
         log.debug(f"   [image_gen] leg start: {facts['width']}x{facts['height']} steps={facts['steps']} "
                   f"cfg={facts['guidance_scale']} seed={facts['seed']}")
@@ -122,9 +123,9 @@ class ImageGenLeg(FlowLeg):
         neg_embeds = prompt_embeds * 0  # vendor contract
         cond = torch.cat([neg_embeds, prompt_embeds], dim=0)  # [2, N, H]
         # ── 2. FlowMatchEuler loop + 2-chunk CFG ─────────────────────
-        latents = self._denoise_image_latents(facts, cond, device, dtype)
+        latents = self._denoise_image_latents(facts, cond, device)
         # ── 6. VAE decode ─────────────────────────────────────────────
         z = decoded_latents(latents.float(), facts)
-        image = self._run(facts["vae"], sample=z.to(dtype))
+        image = self._run(facts["vae"], sample=z)
         self.resolved["global.output_image"] = image
         log.debug(f"   [image_gen] image {list(image.shape)} in {time.perf_counter() - t0:.1f}s")

@@ -53,7 +53,7 @@ class SpeechLeg(FlowLeg):
 
     def _run(self, comp: str, **inputs) -> Tensor:
         self.engine._ensure_weights_loaded(comp)
-        for name, val in inputs.items():
+        for name, val in self._at_component_dtype(comp, inputs).items():
             self.resolved[f"{comp}.{name}"] = val
             self.resolved[f"global.{name}"] = val
         self.engine._execute_component(comp, "forward", None)
@@ -89,7 +89,6 @@ class SpeechLeg(FlowLeg):
                 "ZERO FALLBACK: speech leg invoked without "
                 "topology.flow.speech.")
         t0 = time.perf_counter()
-        dtype = state["hidden_tap"].dtype
         # Leg device = the tap's device; every cross-call operand is
         # normalized onto it (multi-GPU placement discipline).
         self._dev = int(state["hidden_tap"].device.index)
@@ -103,6 +102,7 @@ class SpeechLeg(FlowLeg):
         c_tproj = _require(comps, "text_projection", "speech components")
         c_hproj = _require(comps, "hidden_projection", "speech components")
         c_voc = _require(comps, "vocoder", "speech components")
+        dtype = self.ctx.compute_dtype(c_backbone)      # the talker's context is the talker's
 
         num_groups = int(_require(sp, "num_code_groups", "codec groups"))
         codec_eos = int(_require(sp, "codec_eos_token_id", "codec eos"))
@@ -173,7 +173,6 @@ class SpeechLeg(FlowLeg):
             thinker_embed_w)
         if needs_move(tts_embeds, self._dev):
             tts_embeds = transfer_tensor(tts_embeds, self._dev)
-        tts_embeds = tts_embeds.to(dtype)                    # [1, 3, 2048]
         # The thinker LM (the placement giant) is finished once its embed
         # rows are extracted - release it BEFORE loading the talker branch
         # so the two never coexist in VRAM (compiled-leg idiom).

@@ -302,9 +302,6 @@ def _cast_floats_to(result, dtype: DType):
     return result
 
 
-from neurobrix.core.flow.base import resolve_compute_dtype  # noqa: E402,F401  (the one resolution, both branches)
-
-
 # ============================================================================
 # TRITON DTYPE ENGINE
 # ============================================================================
@@ -540,8 +537,7 @@ class TritonDtypeEngine:
         magnitude exceeds the half-precision bound - computed in fp32 with
         an fp32 output whatever their class; `narrow_op_uids` are the fp32-
         class ops the record lets narrow back to the compute dtype. The
-        same sets the compiled DtypeEngine honours (R30; closes
-        D-PRECISION-CONTRACT-TRITON-PARITY, 2026-09-06)."""
+        same sets the compiled DtypeEngine honours."""
         self._activations_fp16_safe = bool(safe)
         self._fp32_op_uids = frozenset(fp32_op_uids or ())
         self._narrow_op_uids = frozenset(narrow_op_uids or ())

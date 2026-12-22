@@ -63,7 +63,7 @@ def test_the_towers_activations_are_priced_at_the_image():
     from neurobrix.pytorch.prism.solver import InputConfig
     fb, topo = _bindings()
     vis = topo["flow"]["vlm"]["vision_component"]
-    cfg = InputConfig(batch_size=1, height=448, width=448, flow=fb, dtype="bfloat16", vae_scale=8, mode="text")
+    cfg = InputConfig(batch_size=1, height=448, width=448, flow=fb, vae_scale=8, mode="text")
     ap = ActivationProfiler(fb.graph(vis)).estimate_peak_memory(input_config=cfg, dtype_bytes=2, placement_floor=True)
     assert ap.peak_bytes < 1 << 30, f"{ap.peak_bytes / 2**30:.2f} GiB for a 1 024-patch image"
 

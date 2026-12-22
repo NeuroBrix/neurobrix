@@ -42,7 +42,6 @@ Run: CUDA_VISIBLE_DEVICES= PYTHONPATH=src python -m pytest -q \
 from __future__ import annotations
 
 
-import pytest
 
 from neurobrix.pytorch.prism.profiler import ActivationProfiler
 
@@ -115,7 +114,7 @@ def test_the_sana_4k_decoder_is_priced_at_what_it_held():
     from neurobrix.pytorch.prism.solver import PrismSolver
     container = NBXContainer.load(str(cache))
     vae = [c for c in container.get_neural_components() if c.name == "vae"]
-    request = InputConfig(batch_size=1, height=3072, width=4096, dtype="float16", vae_scale=32)
+    request = InputConfig(batch_size=1, height=3072, width=4096, vae_scale=32)
     got = {}
     for mode in ("triton", "compiled"):
         s = PrismSolver()

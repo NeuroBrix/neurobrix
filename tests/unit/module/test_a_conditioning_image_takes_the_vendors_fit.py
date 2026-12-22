@@ -69,8 +69,3 @@ def test_a_fit_the_engine_does_not_reproduce_is_refused(tmp_path, bad):
     path, _ = _png(tmp_path, 40, 40, seed=4)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: condition_image_fit"):
         image_dsp.i2v_vae_condition_np(str(path), height=20, width=60, fit=bad)
-
-
-def test_the_container_flag_is_carried():
-    from neurobrix.nbx import component_flags
-    assert "condition_image_fit" in component_flags.RUNTIME_COMPONENT_FLAGS

@@ -93,9 +93,9 @@ def test_a_component_the_container_does_not_declare_has_no_dtype():
     """`_get_component_dtype` and the three placement paths that inlined it answered an
     undeclared name with an invented "bfloat16" - the cost multiplier of every whole-component
     decision then rested on a guess. It is refused."""
-    c = SimpleNamespace(get_neural_components=lambda: [
-        SimpleNamespace(name="a", get_dominant_dtype=lambda: "float16")])
+    c = SimpleNamespace(get_neural_components=lambda: [SimpleNamespace(name="a")])
     s = PrismSolver()
+    s._component_dtypes = {"a": "float16", "not_declared": "float16"}
     assert s._get_component_dtype(c, "a") == "float16"
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         s._get_component_dtype(c, "not_declared")

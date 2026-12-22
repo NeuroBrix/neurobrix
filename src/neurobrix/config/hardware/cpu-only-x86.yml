@@ -4,7 +4,6 @@
 
 id: cpu-only-x86
 vendor: generic
-preferred_dtype: float32
 summary:
   total_gpus: 0
   total_vram_gb: 0

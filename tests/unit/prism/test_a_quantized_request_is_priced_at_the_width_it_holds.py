@@ -320,7 +320,7 @@ def _priced(branch, mode, solver_mode, monkeypatch=None, routed=()):
         from neurobrix.pytorch.prism.loader import load_profile
         from neurobrix.pytorch.prism.profiler import InputConfig
     comp = _component()
-    comp.name, comp.get_dominant_dtype = "lm", (lambda: "float16")
+    comp.name = "lm"
     if routed:      # an expert store's routed experts, as `read_expert_topology` names them
         import neurobrix.triton.prism.expert_topology as ET
         topo = SimpleNamespace(layers=[SimpleNamespace(expert_weight_names=tuple(routed))])
@@ -329,7 +329,8 @@ def _priced(branch, mode, solver_mode, monkeypatch=None, routed=()):
     solver._mode = solver_mode
     container = _container(comp)
     request = InputConfig(batch_size=1, seq_len=2, quantize_weights=mode)
-    return solver._compute_memory(container, [comp], request, "float16", load_profile("v100-16g"))["lm"]
+    return solver._compute_memory(container, [comp], request, "float16", load_profile("v100-16g"),
+                                  component_dtypes={"lm": "float16"})["lm"]
 
 
 @pytest.fixture

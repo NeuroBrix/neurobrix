@@ -159,7 +159,8 @@ def test_triton_speech_cfm_buckets_and_caches_position_ids_by_identity(monkeypat
             raise AssertionError(comp)
 
     fake_bb = SimpleNamespace(_dag=_causal_softmax_dag())
-    ctx = SimpleNamespace(executors={"bb": fake_bb}, variable_resolver=SimpleNamespace(resolved={}))
+    ctx = SimpleNamespace(executors={"bb": fake_bb}, compute_dtype={"bb": mod.DType.float32}.__getitem__,
+                          variable_resolver=SimpleNamespace(resolved={}))
     leg = _FakeLeg(SimpleNamespace(ctx=ctx, _ensure_weights_loaded=lambda name: None))
     leg._dev = 0
 
@@ -168,7 +169,7 @@ def test_triton_speech_cfm_buckets_and_caches_position_ids_by_identity(monkeypat
         "talker_sampling": {"temperature": 0.0, "top_p": 1.0, "top_k": 1, "top_min_tokens_to_keep": 1, "repetition_penalty": 1.0, "repetition_window": 16},
     }
     prefix = _FakeTensor(np.arange(1, 31, dtype=np.float32).reshape(1, 30, 1).repeat(4, axis=2))
-    codes = leg._generate_codec_codes(sp, {"backbone": "bb", "codec_head": "head", "codec_embedding": "cemb"}, prefix, seed=42, dtype=mod.DType.float32)
+    codes = leg._generate_codec_codes(sp, {"backbone": "bb", "codec_head": "head", "codec_embedding": "cemb"}, prefix, seed=42)
     assert codes == [3, 3, 3]
     assert seen_shapes == [(1, 32, 4), (1, 32, 4), (1, 32, 4), (1, 64, 4)]
     assert seen_pos_objs[0] is seen_pos_objs[1] is seen_pos_objs[2]

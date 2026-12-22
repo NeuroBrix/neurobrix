@@ -122,7 +122,7 @@ def test_vlm_serve_binds_declared_preprocessor_config(branch, tmp_path):
     topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
+    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
 
     smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
     assert smap["s1"] == 384
@@ -138,7 +138,7 @@ def test_vlm_serve_without_its_preprocessor_is_refused_by_name(branch, tmp_path)
     topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-undeclared-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
+    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
 
     with pytest.raises(ContractRefusal, match="preprocessor_config.json does not exist"):
         profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
@@ -165,7 +165,7 @@ def test_vlm_serve_binds_preprocessor_size_variants(branch, pc_payload, expected
     topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-variant-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
+    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
 
     smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
     assert (smap["s1"], smap["s2"]) == expected_hw
@@ -184,7 +184,7 @@ def test_vlm_serve_undeclared_preprocessor_config_refuses_zero_fallback(branch, 
     topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-empty-proc-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
+    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
 
     with pytest.raises(MissingRuntimeValue, match="height"):
         profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
@@ -200,7 +200,7 @@ def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
     (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     dag = _vision_dag("transformer")
     fb = fb_mod.FlowBindings(topo, tmp_path, "diff-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
+    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
 
     with pytest.raises(MissingRuntimeValue, match="height"):
         profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
@@ -238,7 +238,7 @@ def test_real_devstral_container_solve_served_cpu_only(branch, mode):
         if not getattr(d, "runtime_total_mb", None):
             d.runtime_total_mb = int(d.memory_mb)
     ic = prism.InputConfig(
-        **rc_mod.served_plan_fields(defaults, manifest, topo, DEVSTRAL_CONTAINER),
+        **rc_mod.served_plan_fields(defaults, topo, DEVSTRAL_CONTAINER),
         height=h, width=w, vae_scale=vs, num_frames=nf, temporal_compression=tc,
         flow=fb_mod.FlowBindings(topo, DEVSTRAL_CONTAINER, manifest.get("model_name")),
         max_context=8192,

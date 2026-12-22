@@ -200,12 +200,12 @@ def test_a_weight_transpose_read_in_place_is_no_buffer():
 def test_the_estimate_drops_it_only_for_an_engine_that_reads_in_place():
     """The caller says which engine it prices: the compiled estimate keeps the transposed bytes."""
     profiler = ActivationProfiler(_linear("aten::mm"))
-    kept = profiler.estimate_peak_memory().peak_bytes
-    free = profiler.estimate_peak_memory(in_place_weight_reads=True).peak_bytes
+    kept = profiler.estimate_peak_memory(dtype_bytes=4).peak_bytes
+    free = profiler.estimate_peak_memory(dtype_bytes=4, in_place_weight_reads=True).peak_bytes
     assert kept - free == 400_000, (kept, free)
     copied = ActivationProfiler(_linear("aten::expand"))
-    assert (copied.estimate_peak_memory(in_place_weight_reads=True).peak_bytes
-            == copied.estimate_peak_memory().peak_bytes)
+    assert (copied.estimate_peak_memory(dtype_bytes=4, in_place_weight_reads=True).peak_bytes
+            == copied.estimate_peak_memory(dtype_bytes=4).peak_bytes)
 
 
 def test_the_partitioner_still_prices_a_cut_between_a_transpose_and_its_contraction():

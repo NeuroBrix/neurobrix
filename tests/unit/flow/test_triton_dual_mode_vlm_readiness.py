@@ -91,6 +91,7 @@ def test_triton_fixed_square_vision_and_vlm_direct_logits(tmp_path):
         variable_resolver=SimpleNamespace(resolved=resolved),
         persistent_mode=True,
         primary_device="cpu",
+        compute_dtype={"vision_model": nt.DType.float32, "aligner": nt.DType.float16}.__getitem__,
     )
     ops = (
         lambda name: None,
@@ -103,7 +104,9 @@ def test_triton_fixed_square_vision_and_vlm_direct_logits(tmp_path):
         ctx, ops, vlm, "vision_model", {"input::images": {}}, pv, nt.DType.float32,
     )
     assert ran == ["vision_model", "aligner"]
-    assert "vision_model.images" in resolved and "aligner.x_or_tuple" in resolved
+    # each component is fed at its own dtype, not at the decoder's
+    assert resolved["vision_model.images"].nbx_dtype == nt.DType.float32
+    assert resolved["aligner.x_or_tuple"].nbx_dtype == nt.DType.float16
     assert tuple(modal.shape) == (1, 4, 8) and n_modal == 4 and grid == (1, 1, 4)
 
     # Direct-logits [B, S, V] and tied-embedding [B, S, H]

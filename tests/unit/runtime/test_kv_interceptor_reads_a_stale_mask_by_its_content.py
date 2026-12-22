@@ -81,12 +81,16 @@ def test_decode_with_a_mask_that_is_not_causal_is_refused():
                               k_pre_transposed=False, v_pre_transposed=False)
 
 
-def test_a_mask_that_covers_the_keys_is_kept_untouched():
+def test_a_mask_that_covers_the_keys_is_handed_on_when_it_is_causal_and_refused_when_the_steps_after_it_would_lose_it():
+    """A padding mask read at the prefill was lost at the first decode step, which reads every cached key."""
     w = _wrapper(); q, k, v = _qkv(T, 6)
-    m = _mask("padding")
+    m = _mask("causal_additive")
     out = w.intercept_attention(q, k, v, attn_mask=m, is_causal=False, layer_idx=0,
                                 k_pre_transposed=False, v_pre_transposed=False)
-    assert torch.allclose(out, F.scaled_dot_product_attention(q, k, v, attn_mask=m), atol=1e-6, equal_nan=True)
+    assert torch.allclose(out, F.scaled_dot_product_attention(q, k, v, attn_mask=m), atol=1e-6)
+    with pytest.raises(RuntimeError, match=r"KV interceptor \(layer 0, prefill\).*not the pattern the KV cache applies"):
+        _wrapper().intercept_attention(q, k, v, attn_mask=_mask("padding"), is_causal=False, layer_idx=0,
+                                       k_pre_transposed=False, v_pre_transposed=False)
 
 
 def _frozen_decode_mask(kind, n=T):

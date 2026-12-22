@@ -45,12 +45,12 @@ FLOOR_MB = TOP_K * EXPERT // MB                       # 72: one layer's top_k ex
 
 
 class _Container:
-    """The dtype door's declared components; no cache path (fgp finds no block structure)."""
+    """The declared component; no cache path (fgp finds no block structure)."""
     from pathlib import Path as _P
     cache_path = _P("/nonexistent-prism-fixture")
 
     def get_neural_components(self):
-        return [SimpleNamespace(name="model", get_dominant_dtype=lambda: "bfloat16")]
+        return [SimpleNamespace(name="model")]
 
 
 def _expert_names(layer):
@@ -77,7 +77,7 @@ def _indexed(tmp_path, dtype="bfloat16"):
     # It declares its component, as every container does (`get_neural_components`): the plan reads
     # the graph's constants from it (`_graph_constants_mb`); this one carries no graph, so none.
     return SimpleNamespace(cache_path=tmp_path, get_neural_components=lambda: [
-        SimpleNamespace(name="model", graph=None, get_dominant_dtype=lambda: "bfloat16")])
+        SimpleNamespace(name="model", graph=None)])
 
 
 def _model_mem():
@@ -91,6 +91,7 @@ def _solver(stacked=False):
     s.oom_reserve_mb = PRISM_DEFAULTS["oom_reserve_mb"]
     s._mode = "compiled"
     s._expert_topology = _topology(stacked)
+    s._component_dtypes = {"model": "bfloat16"}      # what the solve resolves before it places
     return s
 
 

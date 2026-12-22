@@ -19,7 +19,6 @@
 
 id: v100-32g-tighthost
 vendor: dell
-preferred_dtype: float16
 summary:
   total_gpus: 1
   total_vram_gb: 32.0

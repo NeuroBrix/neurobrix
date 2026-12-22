@@ -72,7 +72,7 @@ def _triton_scratch(branch):
 
 def _walk(branch, cached_keys):
     _, profiler = _prism(branch)
-    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS, dtype="float16")
+    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS)
     kw = {} if cached_keys is None else {"cached_keys": cached_keys}
     return profiler.ActivationProfiler(_attention_graph()).estimate_peak_memory(
         input_config=cfg, dtype_bytes=2, attention_scratch=_triton_scratch(branch), mode="triton", **kw).peak_bytes
@@ -112,7 +112,7 @@ def test_a_pass_that_states_no_cached_keys_is_priced_at_its_own_rows(branch):
     scratch = _triton_scratch(branch)
     own_rows = scratch(1, H, ROWS, ROWS, D=D, Dv=D, Hk=HK, mask=False)
     _, profiler = _prism(branch)
-    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS, dtype="float16")
+    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS)
     bare = profiler.ActivationProfiler(_attention_graph()).estimate_peak_memory(
         input_config=cfg, dtype_bytes=2, mode="triton").peak_bytes
     assert _walk(branch, None) - bare == own_rows

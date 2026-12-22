@@ -1261,7 +1261,7 @@ def embeddings(door, handler, body) -> Dict[str, Any]:
 
 _PLAN_INT_KEYS = ("height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context", "batch_size")
 _PLAN_BOOL_KEYS = ("no_resolution_binning",)
-_PLAN_STR_KEYS = ("mode", "dtype", "prompt")
+_PLAN_STR_KEYS = ("mode", "prompt")
 _PLAN_ALLOWED_KEYS = frozenset({
     "target", "model", "hub", "mode_engine", "engine_mode",
     *_PLAN_INT_KEYS, *_PLAN_BOOL_KEYS, *_PLAN_STR_KEYS,

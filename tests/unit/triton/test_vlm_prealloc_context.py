@@ -139,22 +139,22 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d), resolve_all=lambda: resolved),
         pkg=SimpleNamespace(
             cache_path=tmp_path,
-            manifest={"dtype": "float32"},
+            manifest={},
             topology={"flow": {"vlm": vlm_cfg}},
             defaults={
                 "max_tokens": 4,
                 "lm_config": {},
-                "dtype": "float32", "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
+                "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0,
             },
         ),
         executors={}, modules={"tokenizer": runner(eos_token_id=2, unk_token_id=0)},
         persistent_mode=True,
         primary_device="cuda:0",
+        compute_dtype={"lm": np.float32}.__getitem__,
     )
 
     observed_feed_shapes = []
     observed_first_values = []
-    eng._compute_dtype = lambda: np.float32
     eng._tokenize_with_placeholder_run = lambda *_a, **_kw: ([1, 2, 3], 0, 0)
     eng._tokenize_text_only = lambda *_a, **_kw: [1, 2, 3]
     eng._build_masked_splice_ids = lambda *_a, **_kw: ([1, 2, 3], (0, 0), (0, 0))

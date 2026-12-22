@@ -122,7 +122,7 @@ from neurobrix.pytorch import torch_dtypes
 engine = DtypeEngine(torch.float16)
 assert engine.accumulation_dtype(torch.float16) == torch.float32
 assert engine.storage_dtype(torch.float64) in (torch.float32, torch.float64)
-assert session_chunk_attention_bytes(4, 8, "float16", "compiled", torch_dtypes.itemsize) == 64
+assert session_chunk_attention_bytes(4, 8, "float16", "compiled", torch_dtypes.itemsize, masks=1) == 64
 assert not [m for m in sys.modules if blocked(m)], [m for m in sys.modules if blocked(m)]
 print("IMPORTED", len(sys.argv) - 1)
 """

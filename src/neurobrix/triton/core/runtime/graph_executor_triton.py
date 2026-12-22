@@ -14,7 +14,7 @@ import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection, memory as _nbx_memory, zeros
 from nbxtensor.dtype import bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
-from nbxtensor.io import archived_storage, constant_array, read_stored_constants
+from nbxtensor.io import constant_array, read_stored_constants
 from nbxtensor.memory import StackedSlabPromotion, join_weights, needs_move, parse_device_idx, transfer_tensor
 from nbxtensor.nn import functional as _nbx_F
 from nbxtensor.quant import STORAGE_LEAVES, assemble_quantized
@@ -658,12 +658,10 @@ def _run_triton_sequential(self, input_map: dict, device_idx: int,
         self._seq_dump_pass = getattr(self, "_seq_dump_pass", -1) + 1
     del skip_kills  # unused, kept for signature parity
     from neurobrix.triton.sequential import TritonSequentialDispatcher
-    # Precision contract of THIS component for the triton-sequential
-    # engine: the same resolver as the compiled and triton paths, flag
-    # only - no per-op island in that dispatcher yet, so the contract is
-    # taken only when the record needs none (D-PRECISION-CONTRACT-TRITON-PARITY).
-    _seq_safe, _seq_pins, _seq_narrow = self.precision_contract(
-        "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32")
+    # Precision contract of THIS component for the triton-sequential engine: the same resolver, flag and per-op
+    # islands as the compiled and triton paths, at the dtype it computes in (under bf16 the op contracts still state
+    # islands of their own).
+    _seq_safe, _seq_pins, _seq_narrow = self.precision_contract(parse_dtype(self.dtype).name)
     dispatcher = TritonSequentialDispatcher(
         device_idx=device_idx, compute_dtype=parse_dtype(self.dtype),
         precision_contract=(bool(_seq_safe), _seq_pins, _seq_narrow),
@@ -1325,10 +1323,8 @@ def _ensure_triton_compiled(self, device_idx: int):
     # Precision contract of THIS component for the triton engine: the
     # same resolver as the compiled path, flag AND per-op islands - the
     # Triton dtype engine pins the record's fp32 islands and narrows the
-    # narrowable ops exactly as the compiled one (R30;
-    # D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
-    _safe, _pins, _narrow = self.precision_contract(
-        "float16" if str(self.dtype) in ("float16", "torch.float16") else "float32", at_compile=True, measure=True)
+    # narrowable ops exactly as the compiled one.
+    _safe, _pins, _narrow = self.precision_contract(parse_dtype(self.dtype).name, at_compile=True, measure=True)
     self._triton_seq.set_precision_contract(bool(_safe), _pins, _narrow)
 
     self._triton_seq._consumed_input_tids = self._consumed_input_tids

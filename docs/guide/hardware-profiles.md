@@ -55,13 +55,6 @@ id: my-2xv100-32g
 # Server/workstation vendor (auto-detected from DMI/SMBIOS)
 vendor: dell
 
-# Default compute dtype for this hardware
-# Prism assigns this dtype to models that don't override it
-#   float16  - Volta, Turing, Ampere (V100, T4, RTX 20/30/40, A100)
-#   bfloat16 - Hopper+ (H100, H200) and CPUs with AMX
-#   float32  - CPU fallback (no half-precision acceleration)
-preferred_dtype: float16
-
 # Quick summary of the hardware
 summary:
   total_gpus: 2
@@ -137,7 +130,6 @@ notes: "2 x Tesla V100-SXM2-32GB, NVLink mesh, Dell C4140"
 |-------|----------|-------------|
 | `id` | Yes | Unique profile identifier, used internally |
 | `vendor` | No | Machine vendor (dell, supermicro, etc.) |
-| `preferred_dtype` | No | The compute dtype the planner takes when every device of the profile supports it |
 | `summary` | Yes | Quick stats for display and solver hints |
 | `cpu` | Yes | CPU information (required even with GPUs) |
 | `devices` | Yes | List of GPU devices (empty `[]` for CPU-only) |
@@ -169,19 +161,16 @@ The `cpu.features` list tells NeuroBrix what accelerated operations are availabl
 | `float16` | Volta+ (V100, all RTX, A100, T4, etc.) |
 | `bfloat16` | Ampere+ (A100, RTX 30/40, H100) |
 
-### `preferred_dtype` Guidelines
+### Compute dtype
 
-| Hardware | Recommended | Why |
-|----------|-------------|-----|
-| V100, T4, RTX 20 series | `float16` | No bf16 support |
-| A100, RTX 30/40, L40S | `float16` or `bfloat16` | Both work, bf16 avoids overflow |
-| H100, H200 | `bfloat16` | Native bf16 tensor cores |
-| CPU with AMX | `bfloat16` | Hardware bf16 matrix multiply |
-| CPU with NEON + FP16 | `float16` | Apple Silicon half-precision |
-| CPU (generic) | `float32` | No half-precision acceleration |
+A profile states what its devices compute in (`supports_dtypes`), never which dtype a model takes. Each component of a
+model computes in the dtype its creator runs it in, carried by the container:
 
-!!! tip "`preferred_dtype`"
-    Prism takes it when every device of the profile supports it (`supports_dtypes`).
+| Creator's dtype | On a device that computes in it | Elsewhere |
+|-----------------|---------------------------------|-----------|
+| `float32` | `float32` | `float32` |
+| `float16` | `float16` | `float32` |
+| `bfloat16` | `bfloat16` | `float16` with `float32` accumulators; `float32` when a weight does not fit `float16` |
 
 ## CPU-Only Profiles
 
@@ -190,7 +179,6 @@ NeuroBrix runs on machines without any GPU. Small models run on the CPU, for dev
 ```yaml
 # Hardware Profile: CPU-Only Workstation
 id: cpu-workstation
-preferred_dtype: float32
 summary:
   total_gpus: 0
   total_vram_gb: 0
@@ -213,7 +201,6 @@ For CPU-only machines:
 
 - `devices` is an empty list `[]`
 - `topology` is `CPU-Only`
-- `preferred_dtype` is typically `float32` (or `bfloat16` if the CPU has AMX)
 - Prism allocates everything to CPU memory
 - Models that fit in RAM will run - TinyLlama (1.1B), small diffusion models, etc.
 - A model larger than that is planned with the `cpu_streaming` strategy: one component is loaded at a time, so only the largest component must fit in RAM (slower)
@@ -228,7 +215,6 @@ To target one specific GPU on a multi-GPU machine:
 ```yaml
 # Use only GPU 0 (V100 32GB)
 id: single-v100-32g
-preferred_dtype: float16
 summary:
   total_gpus: 1
   total_vram_gb: 32.0

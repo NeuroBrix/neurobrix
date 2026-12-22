@@ -23,9 +23,7 @@ import types
 
 import pytest
 import torch
-import yaml
 
-from neurobrix.core.config.loader import CONFIG_ROOT
 from nbxtensor import DType
 import nbxtensor.backend.capabilities as _nbx_capabilities  # the module the moved names live in (M2 cut of tensor.py)
 from neurobrix.core.config.loader import vendor_file  # the device whole: engine file + library half
@@ -33,7 +31,7 @@ from tests.unit.accelerator_vendor_files import accelerator_vendor_files  # the 
 
 pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a chosen side (tests/conftest.py)
 
-PROFILES = accelerator_vendor_files()   # a CPU device's float64 is the DtypeEngine's own table (device_supports_fp64)
+PROFILES = accelerator_vendor_files()   # a CPU device's float64 is the host's own (device_supports_fp64)
 BRANCHES = ("compiled", "triton")
 KEYS = ("kernels_carry_fp64", "stores_fp64")
 
@@ -145,7 +143,6 @@ def test_a_profile_whose_devices_disagree_is_refused_by_both_branches():
 def test_the_engine_declares_the_profile_s_capability_to_nbx_tensor(monkeypatch, devices, expected):
     from nbxtensor.backend.cpu import pool
     monkeypatch.setattr(pool, "_STATE", dict(pool._STATE))      # the declared CPU pool size, restored after the cell
-    from nbxtensor import tensor as T
     import nbxtensor.backend.capabilities as _nbx_capabilities
     from tests.unit._compute_kept import set_for_test
     monkeypatch.setattr(_nbx_capabilities, "_BACKEND_HAS_FP64", None)
@@ -235,12 +232,12 @@ def test_a_device_less_profile_answers_the_host_s_own_and_no_profile_is_refused(
     compiled reader answers the host's own; the Triton readers keep their refusal (Triton has no
     host compute backend), and the solver routes that profile by name (next test). Red on c4fd00d6:
     the compiled reader refused it, and every component's plan with it (Dell re-review 22:13)."""
-    from neurobrix.core.dtype.config import architecture_supports_dtype, profile_device_supports_fp64
+    from neurobrix.core.dtype.config import profile_device_supports_fp64
     from neurobrix.pytorch.prism.loader import load_profile
     from neurobrix.triton.dtype import profile_triton_has_fp64, profile_triton_stores_fp64
     cpu_only = load_profile("cpu-only-x86")
     assert not cpu_only.devices
-    assert profile_device_supports_fp64(cpu_only) is architecture_supports_dtype("cpu", "float64")
+    assert profile_device_supports_fp64(cpu_only) is True
     for reader in (profile_triton_has_fp64, profile_triton_stores_fp64):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             reader(cpu_only)
@@ -270,7 +267,6 @@ def test_the_solver_prices_a_cpu_only_profile_in_every_mode(mode):
     """The solver's width pass (`PrismSolver._activation_widths`, run by `_compute_memory` before the
     CPU-only cascade) on the device-less profile: priced at the host's answer, never refused; and a
     missing profile is refused, not priced wide by a branch of its own."""
-    from neurobrix.core.dtype.config import architecture_supports_dtype
     from neurobrix.pytorch.prism.loader import load_profile
     if mode in ("triton", "triton_sequential"):
         from neurobrix.triton.prism.solver import PrismSolver
@@ -282,7 +278,7 @@ def test_the_solver_prices_a_cpu_only_profile_in_every_mode(mode):
     container = types.SimpleNamespace(cache_path=None)
     widths = solver._activation_widths(comp, container, _Profiler(), None, "float32",
                                        load_profile("cpu-only-x86"))
-    assert widths["y"] == (8 if architecture_supports_dtype("cpu", "float64") else 4)
+    assert widths["y"] == 8       # the host computes float64
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         solver._activation_widths(comp, container, _Profiler(), None, "float32", None)
 

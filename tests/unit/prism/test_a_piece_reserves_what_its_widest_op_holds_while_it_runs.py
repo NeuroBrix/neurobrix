@@ -119,7 +119,7 @@ def test_the_placement_estimate_and_the_partitioner_hold_one_figure_for_a_graph(
     lp = LayerPartitioner(as_graph(g))
     figure = max(lp.op_peak_curve())
     threshold = 60 * MB
-    ap = ActivationProfiler(g).estimate_peak_memory(vram_per_gpu_bytes=int(threshold / 0.85) + 1)
+    ap = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=4, vram_per_gpu_bytes=int(threshold / 0.85) + 1)
     assert ap.peak_bytes == figure, (ap.peak_bytes / MB, figure / MB)
     assert figure < 80 * MB                                   # not the product twice
     flagged = [o[0] for o in ap.overflow_ops]

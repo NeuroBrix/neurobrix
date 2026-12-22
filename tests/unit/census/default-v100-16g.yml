@@ -3,7 +3,6 @@
 # test_the_derived_table_is_the_walked_census.py; only what the derivation reads is stated.
 id: auto-v100-16gb-16g
 vendor: nvidia
-preferred_dtype: float16
 cpu:
   model: Intel(R) Xeon(R) Gold 6230 CPU @ 2.10GHz
   cores: 40

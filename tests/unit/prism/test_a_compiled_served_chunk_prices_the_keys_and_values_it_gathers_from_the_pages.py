@@ -67,7 +67,7 @@ def _attention_graph():
 
 def _walk(branch, scratch, cached_keys):
     _, profiler, _ = _modules(branch)
-    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS, dtype="float16", prefill_keys=cached_keys,
+    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS, prefill_keys=cached_keys,
                                prefill_key_dtype=CACHE_DTYPE if cached_keys else None)
     kw = {} if cached_keys is None else {"cached_keys": cached_keys}
     return profiler.ActivationProfiler(_attention_graph()).estimate_peak_memory(

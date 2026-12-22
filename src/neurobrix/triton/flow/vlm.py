@@ -205,8 +205,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     """Vision-conditioned LLM (R33): encode image → merge embeds →
     mrope decode. Mirror of pytorch/core/flow/vlm.py VLMEngine."""
 
-    _compute_dtype = TritonAudioLLMEngine._compute_dtype
-
     # ─── main ────────────────────────────────────────────────────────
 
     def _dispatch_alt_vlm_contract(self, vlm: Dict[str, Any], vision_name, lm_name):
@@ -259,7 +257,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "vision_component, lm_component, image_token_id and "
                 "spatial_merge_size.")
 
-        dtype = self._compute_dtype()
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # ── Step 1: request modality (image XOR audio, plus text) ──
         # R30 mirror of the compiled flow's modality dispatch.
@@ -432,7 +430,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _tail = L - (_nc - 1) * _W
             n_modal = _aftercnn(_W) * (_nc - 1) + _aftercnn(_tail)
             feats = Tensor.from_numpy(
-                np.ascontiguousarray(feats_np)).to(dtype)
+                np.ascontiguousarray(feats_np)).to(self.ctx.compute_dtype(audio_name))
             resolved[f"{audio_name}.input_features"] = feats
             resolved["global.input_features"] = feats
             _flens = Tensor.from_numpy(np.array([L], dtype=np.int64))
@@ -772,7 +770,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         (allowed CPU glue); every device tensor is Tensor."""
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._compute_dtype()
 
         vision_name = vlm.get("vision_component")
         proj_name = vlm.get("vision_projection_component")
@@ -785,6 +782,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if not lm_name:
             raise RuntimeError(
                 "ZERO FALLBACK: staged vlm contract requires lm_component.")
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # Positions discriminator (R30 mirror): plain [B, S] positions
         # only - an M-RoPE LM graph (rank-3 position_ids) needs its own
@@ -857,7 +855,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
 
             self._ensure_weights_loaded(proj_name)
-            resolved[f"{proj_name}.x"] = vis_hidden.to(dtype)
+            resolved[f"{proj_name}.x"] = vis_hidden.to(self.ctx.compute_dtype(proj_name))
             resolved["global.x"] = resolved[f"{proj_name}.x"]
             resolved[f"{proj_name}.tgt_sizes"] = tgt_sizes
             self._execute_component(proj_name, "forward", None)
@@ -913,9 +911,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             attn_np = np.where(allowed, np.float32(0.0),
                                np.float32(-np.inf)).astype(np.float32)
             attn = Tensor.from_numpy(np.ascontiguousarray(
-                attn_np.reshape(1, 1, s_cnn, s_cnn))).to(dtype)
+                attn_np.reshape(1, 1, s_cnn, s_cnn))).to(self.ctx.compute_dtype(audio_name))
             feats = Tensor.from_numpy(np.ascontiguousarray(
-                feats_np[None])).to(dtype)
+                feats_np[None])).to(self.ctx.compute_dtype(audio_name))
             self._ensure_weights_loaded(audio_name)
             resolved[f"{audio_name}.input_features"] = feats
             resolved["global.input_features"] = feats
@@ -932,7 +930,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
 
             self._ensure_weights_loaded(aproj_name)
-            resolved[f"{aproj_name}.audio_features"] = aud_hidden.to(dtype)
+            resolved[f"{aproj_name}.audio_features"] = aud_hidden.to(self.ctx.compute_dtype(aproj_name))
             resolved["global.audio_features"] = \
                 resolved[f"{aproj_name}.audio_features"]
             self._execute_component(aproj_name, "forward", None)
@@ -1193,7 +1191,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         (allowed CPU glue); every device tensor is Tensor."""
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._compute_dtype()
 
         vision_name = vlm.get("vision_component")
         vproj_name = vlm.get("vision_projection_component")
@@ -1208,6 +1205,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: the M-RoPE masked-splice contract requires "
                 "topology.flow.vlm.lm_component and spatial_merge_size.")
+        dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         _missing = [n for n in ("inputs_embeds", "position_ids",
                                 "image_pos_masks", "image_embeds",
@@ -1289,7 +1287,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             # source for BOTH the projection input (raw tower output) and
             # the LM input (projected rows); the decode loop rewrites it
             # with the projected rows before every LM forward.
-            _vin = vis_out.reshape(-1, vis_out.shape[-1]).to(dtype)
+            _vin = vis_out.reshape(-1, vis_out.shape[-1]).to(self.ctx.compute_dtype(vproj_name))
             resolved[f"{vproj_name}.image_embeds"] = _vin
             resolved["global.image_embeds"] = _vin
             self._execute_component(vproj_name, "forward", None)
@@ -1336,7 +1334,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _l2 = (_l1 - int(_k) + 2 * (int(_k) // 2)) // int(_s) + 1
             self._ensure_weights_loaded(audio_name)
             _x = Tensor.from_numpy(
-                np.ascontiguousarray(feats_np.T[None])).to(dtype)  # [1,L,mel]
+                np.ascontiguousarray(feats_np.T[None])).to(self.ctx.compute_dtype(audio_name))  # [1,L,mel]
             resolved[f"{audio_name}.x"] = _x
             resolved["global.x"] = _x
             self._execute_component(audio_name, "forward", None)
@@ -1350,7 +1348,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
 
             self._ensure_weights_loaded(aproj_name)
-            _ain = aud_hidden.to(dtype)
+            _ain = aud_hidden.to(self.ctx.compute_dtype(aproj_name))
             resolved[f"{aproj_name}.audio_feats"] = _ain
             resolved["global.audio_feats"] = _ain
             self._execute_component(aproj_name, "forward", None)
@@ -1506,7 +1504,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 release_flow_memory(self.ctx.primary_device)
             _leg.run({
                 "gen_hidden": _gen_hidden,
-                "dtype": dtype,
             })
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
@@ -1844,7 +1841,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         import math
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
-        dtype = self._compute_dtype()
 
         vision_name = vlm.get("vision_component")
         proj_name = vlm.get("vision_projection_component")
@@ -1853,6 +1849,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         image_token_id = vlm.get("image_token_id")
         if not lm_name:
             raise RuntimeError("ZERO FALLBACK: patch-pos/PLE vlm flow requires lm_component.")
+        dtype = self.ctx.compute_dtype(lm_name)
 
         in_cfg = vlm.get("input", {})
         prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))
@@ -1988,7 +1985,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         logits_source = ("lm_head" if (head_name and head_name in self.ctx.executors) else "embed_weight_tied")
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
-        _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
+        _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
+                                                image_spans=((span_lo, span_hi),) if has_image else ()))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):

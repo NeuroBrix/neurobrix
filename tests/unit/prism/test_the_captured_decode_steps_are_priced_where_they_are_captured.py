@@ -761,12 +761,13 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     from neurobrix.pytorch.prism.loader import load_profile
     container = NBXContainer.load(str(cache))
     comps = container.get_neural_components()
-    request = InputConfig(batch_size=1, seq_len=23, dtype="float16", max_tokens=128)
+    request = InputConfig(batch_size=1, seq_len=23, max_tokens=128)
 
     def priced(mode="compiled"):
         s = PrismSolver()
         s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
-        return s._compute_memory(container, comps, request, "float16", profile=load_profile("v100-16g"))
+        return s._compute_memory(container, comps, request, "float16", profile=load_profile("v100-16g"),
+                                 component_dtypes={c.name: "float16" for c in comps})      # bfloat16 creators, on Volta
 
     on = priced()
     decoder = next(n for n, m in on.items() if m.sequence_graph_bytes)

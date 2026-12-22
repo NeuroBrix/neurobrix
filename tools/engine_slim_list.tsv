@@ -73,7 +73,6 @@ wrapper	src/neurobrix/kernels/census_table.py	EmptyCensus	a typed refusal of the
 wrapper	src/neurobrix/kernels/census_table.py	rows_for(root)	the tests read a table under a temporary root (tests/unit/kernels/test_the_census_is_one_table)
 wrapper	src/neurobrix/nbx/atomic_install.py	installing(allow_break)	the one deliberate opening of the install lock (a lock held by another host broken on purpose), named in the refusal a user reads
 wrapper	src/neurobrix/nbx/cache.py	extract(allow_replace)	the deliberate opening a refusal names (`extract(..., allow_replace=True)`, or its env): replacing a live model is said, never silent
-wrapper	src/neurobrix/nbx/component_flags.py	clear	the reset of the process's flag table the plan tests start from
 wrapper	src/neurobrix/nbx/weight_presence.py	AbsentWeightError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/processors/declaration.py	DeclarationRefused	a named refusal: its type says the container's processor declaration was refused, to the reader and to a caller that catches it (2026-11-16)
 wrapper	src/neurobrix/processors/espeak_ng/reader/data_files.py	DataFileError	a named refusal: a pinned data file that is absent or malformed, raised by the reader and its word reading (2026-11-16)

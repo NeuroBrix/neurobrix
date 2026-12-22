@@ -5,7 +5,7 @@ a10-24g, rtx3060-12g, rtx3080-10g and rtx3090-24g, included: they name ampere, a
 capability that resolved before, what the engine builds is byte-identical to main's (engine 9787ac25, library 50597afc):
 - the merged vendor profile (the engine's half and the library's, `get_vendor_config`), its file by capability
   (`vendor_profile_for_device`) and its Triton arena factor with its source (`declared_arena_factor`);
-- the device each twin's detector makes of one nvidia-smi line, and the preferred dtype of the profile it writes;
+- the device each twin's detector makes of one nvidia-smi line;
 - the devices of each shipped hardware profile as the engine's loader reads them.
 cc 8.6 is the one capability that did not run when auto-detected: main's detector named it `ampere_consumer`, which had
 no engine file ("No hardware profile"). Its detected device is fingerprinted with the architecture read as `ampere`
@@ -35,7 +35,16 @@ amd, intel and apple class) and the 4 active ones (7.0, 8.0, 9.0, apple-m4-pro),
 key dropped and found equal to the stored figure: no other value moved. The value by class, in MiB: nvidia volta and
 turing 6, ampere 40, hopper 50, ada 96, blackwell 126; amd cdna and cdna2 8, rdna4 64, rdna3 96, cdna3 and cdna4 256;
 intel mtl 4, arl_h and arl_s 8, dg2, lnl, ptl_h, ptl_u and wcl 16, bmg 24, xe_lp 36, pvc 408; apple base chips (m1 to
-m6) 8, pro 24, max 48, ultra and apple_silicon 96."""
+m6) 8, pro 24, max 48, ultra and apple_silicon 96.
+A hardware profile states no preferred dtype any more (a component computes in its creator's): the 18 `detected`
+entries, which hashed that word beside the device, are re-derived on main 5d3ebce55 over the device alone; the entries
+main held were first recomputed there and found equal, so no detected device moved.
+`precision.supports_tf32` of nvidia volta went from true to false (Volta has no TF32): its vendor entry is re-derived,
+and with that one key put back it is equal to the figure main held, so no other value moved.
+2026-12-22 (pin nbxtensor 68fc9c1): the OPEN row of every dimension ladder of a library device file (`up_to: null`) is
+a quarter-octave (`per_octave: 4`) instead of a fixed step for ever (library PR 192). The 45 entries it touched (41
+vendor, 4 active) are re-derived: the profiles of the former pin aa797ad, with those open rows alone rewritten, give
+exactly these figures, and unrewritten the figures stored before."""
 import hashlib
 import json
 import subprocess
@@ -180,7 +189,7 @@ def _active_fingerprint(arch):
 
 
 def _detected_fingerprint(twin, name, memory_mb, cc):
-    """The fingerprint of the device one twin's detector makes of one nvidia-smi line, and its preferred dtype."""
+    """The fingerprint of the device one twin's detector makes of one nvidia-smi line."""
     import importlib
     detector = importlib.import_module(f"neurobrix.{twin}.prism.autodetect")
     line = f"0, {name}, {memory_mb}, {cc}, 00000000:01:00.0\n"
@@ -193,7 +202,7 @@ def _detected_fingerprint(twin, name, memory_mb, cc):
         detector.subprocess.run, detector._detect_pcie_version_sysfs = real_run, real_pcie
     if cc == AMPERE_86:
         device = dict(device, architecture="ampere")
-    return _sha({"device": device, "preferred": detector._PREFERRED_DTYPE.get(device["architecture"], "float16")})
+    return _sha({"device": device})
 
 
 def _shipped_fingerprint(hardware_id):

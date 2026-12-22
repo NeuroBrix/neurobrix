@@ -70,7 +70,7 @@ def _priced(branch, cached_keys):
     def scratch(b, h, tq, tk, D=None, Dv=None, Hk=None, mask=False, keys_upto=None, **_):
         asked.append((tk, keys_upto))
         return 0
-    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS, dtype="float16",
+    cfg = profiler.InputConfig(batch_size=1, seq_len=ROWS,
                                prefill_keys=cached_keys, prefill_key_dtype="float16" if cached_keys else None)
     kw = {} if cached_keys is None else {"cached_keys": cached_keys}
     profiler.ActivationProfiler(_decoder_graph()).estimate_peak_memory(

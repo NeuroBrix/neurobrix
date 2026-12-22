@@ -90,7 +90,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     def execute(self) -> Dict[str, Any]:
         defaults = self.ctx.pkg.defaults
         device = self.ctx.primary_device
-        dtype = self.ctx.compute_dtype()
+        dtype = self.ctx.compute_dtype(self.LM)      # the language model's context
 
         # ── Resolve special token ids from the embedded tokenizer (no hardcode) ──
         tok = self.ctx.modules.get("tokenizer")
@@ -276,19 +276,19 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                         session.use_branch(pos_branch)
                     neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
-                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, dtype, device, gen=diffusion_gen)  # [1,vae]
+                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, device, gen=diffusion_gen)  # [1,vae]
                 if _vv_dump_path and n_diffusion <= _vv_dump_k:
                     _vv_latents.append(speech_latent.detach().float().cpu().numpy().reshape(-1))
                 scaled = (speech_latent / scaling - bias).unsqueeze(0)                          # [1,1,vae]
-                chunk = self._acoustic_decode(scaled, dtype, device)                             # [1,1,3200]
+                chunk = self._acoustic_decode(scaled, device)                             # [1,1,3200]
                 if chunk is None:
                     raise RuntimeError(f"ZERO FALLBACK: acoustic_tokenizer returned no audio at step {step}.")
                 audio_chunks.append(chunk)
-                acoustic_embed = self._connector(self.ACOUSTIC_CONN, speech_latent, dtype, device)  # [1,H]
-                semantic_features = self._semantic_encode(chunk, dtype, device)                  # [1,Td,128]
+                acoustic_embed = self._connector(self.ACOUSTIC_CONN, speech_latent, device)  # [1,H]
+                semantic_features = self._semantic_encode(chunk, device)                  # [1,Td,128]
                 if semantic_features.dim() == 3:
                     semantic_features = semantic_features.mean(dim=1)                            # [1,128]
-                semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features, dtype, device)  # [1,H]
+                semantic_embed = self._connector(self.SEMANTIC_CONN, semantic_features, device)  # [1,H]
                 next_embed = (acoustic_embed + semantic_embed).to(dtype=dtype).unsqueeze(1)      # [1,1,H]
             with torch.no_grad():
                 last_hidden = last(session.decode_step(dummy, inputs_embeds=next_embed))
@@ -297,13 +297,14 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         return emitted_tokens, audio_chunks, n_diffusion, step, _vv_latents, start
 
     def _sample_speech_tokens(
-        self, condition, neg_condition, cfg_scale, ddpm_steps, vae_dim, dtype, device, gen=None
+        self, condition, neg_condition, cfg_scale, ddpm_steps, vae_dim, device, gen=None
     ) -> torch.Tensor:
         # Lazy import: the CFG engine module would create a circular import at
         # module load (cfg.engine <-> flow). Imported here (cached after first
         # call) so the unified guidance formula is the single authority.
         from neurobrix.pytorch.core.cfg.engine import CFGEngine
         scheduler = self._build_scheduler()
+        dtype = self.ctx.compute_dtype(self.HEAD)
         scheduler.set_timesteps(ddpm_steps, device=device)
 
         cond = torch.cat([condition, neg_condition], dim=0).to(device=device, dtype=dtype)  # [2, 1536]
@@ -357,21 +358,21 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         )
         return self._require_tensor(out, self.HEAD)
 
-    def _acoustic_decode(self, latents_3d, dtype, device) -> Optional[torch.Tensor]:
+    def _acoustic_decode(self, latents_3d, device) -> Optional[torch.Tensor]:
         out = self.ctx.executors[self.ACOUSTIC_TOK].run(
-            {"latents": latents_3d.to(device=device, dtype=dtype)}
+            {"latents": latents_3d.to(device=device, dtype=self.ctx.compute_dtype(self.ACOUSTIC_TOK))}
         )
         return self._primary(out)
 
-    def _semantic_encode(self, waveform_chunk, dtype, device) -> torch.Tensor:
+    def _semantic_encode(self, waveform_chunk, device) -> torch.Tensor:
         out = self.ctx.executors[self.SEMANTIC_TOK].run(
-            {"input_values": waveform_chunk.to(device=device, dtype=dtype)}
+            {"input_values": waveform_chunk.to(device=device, dtype=self.ctx.compute_dtype(self.SEMANTIC_TOK))}
         )
         return self._require_tensor(out, self.SEMANTIC_TOK)
 
-    def _connector(self, comp_name, x_2d, dtype, device) -> torch.Tensor:
+    def _connector(self, comp_name, x_2d, device) -> torch.Tensor:
         out = self.ctx.executors[comp_name].run(
-            {"x": x_2d.to(device=device, dtype=dtype)}
+            {"x": x_2d.to(device=device, dtype=self.ctx.compute_dtype(comp_name))}
         )
         return self._require_tensor(out, comp_name)
 

@@ -49,7 +49,7 @@ def _make_container(dag):
     comp = SimpleNamespace(
         name="dit",
         graph=dag,
-        get_dominant_dtype=lambda: "float16",
+        weights_index={"tensors": {"w": {"dtype": "float16", "shape": [8, 8], "size_bytes": 128}}},
     )
     container = MagicMock()
     container.cache_path = None
@@ -79,13 +79,13 @@ def test_compute_memory_cache_hit_restores_full_solver_dict():
 
     ref_solver = PrismSolver()
     ref_solver._mode = "compiled"
-    ref_out = ref_solver._compute_memory(container, container.get_components(), cfg, "float16", profile)
+    ref_out = ref_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
     ref_dict = {k: v for k, v in ref_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 
     cached_solver = PrismSolver()
     cached_solver._mode = "compiled"
     init_solve_caches(cached_solver)
-    out1 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile)
+    out1 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
     dict_after_first = {k: v for k, v in cached_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 
     # Wipe every cached side-effect attribute before the 2nd (cache-hit) call
@@ -93,7 +93,7 @@ def test_compute_memory_cache_hit_restores_full_solver_dict():
         cached_solver.__dict__.pop(attr, None)
 
     with patch.object(ActivationProfiler, "estimate_peak_memory", side_effect=AssertionError("must hit cache")):
-        out2 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile)
+        out2 = cached_solver._compute_memory(container, container.get_components(), cfg, "float16", profile, {"dit": "float16"})
 
     dict_after_second = {k: v for k, v in cached_solver.__dict__.items() if k not in _SOLVE_CACHE_ATTRS}
 
@@ -162,9 +162,8 @@ def test_zero_plan_difference_and_helper_caches():
     assert [c[1] for c in ordered] == ["single_gpu", "component_placement"]
 
     ap = ActivationProfiler(dag)
-    smap = ap.build_symbol_map(InputConfig(batch_size=1, seq_len=2))
-    cfg = InputConfig(batch_size=1, seq_len=2, dtype="float16")
-    res_no_ov = ap.estimate_peak_memory(cfg)
-    res_with_ov = ap.estimate_peak_memory(cfg, vram_per_gpu_bytes=1024 * 1024 * 1024)
+    cfg = InputConfig(batch_size=1, seq_len=2)
+    res_no_ov = ap.estimate_peak_memory(cfg, dtype_bytes=2)
+    res_with_ov = ap.estimate_peak_memory(cfg, dtype_bytes=2, vram_per_gpu_bytes=1024 * 1024 * 1024)
     assert res_no_ov.peak_bytes == res_with_ov.peak_bytes
     assert res_with_ov.overflow_ops == []

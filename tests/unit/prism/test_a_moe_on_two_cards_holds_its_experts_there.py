@@ -39,7 +39,7 @@ def _solve(config, serve):
 
 def test_a_served_moe_holds_its_experts_on_the_cards(monkeypatch):
     _machine(monkeypatch)
-    p = _solve(InputConfig(batch_size=2, dtype="float16"), serve=True)
+    p = _solve(InputConfig(batch_size=2), serve=True)
     model = p.components["model"]
     assert model.strategy == "expert_store", (p.strategy, model.strategy, model.resident_weight_mb)
     assert model.expert_cards, "no block's experts held on a card: every routed weight crosses the host link"
@@ -54,7 +54,7 @@ def test_a_short_run_never_overfills_a_card(monkeypatch):
     s = PrismSolver()
     c = NBXContainer.load(str(container_root(MODEL)))
     p = s.solve_smart(c, load_profile(PROFILE), InputConfig(batch_size=1, seq_len=17, max_tokens=16,
-                                                            decode_tokens=16, dtype="float16"), mode="compiled")
+                                                            decode_tokens=16), mode="compiled")
     assert p.strategy != "weight_sharding", f"weight_sharding, whose split this request overfills: {p.selection_reason}"
     model = p.components["model"]
     assert model.strategy == "expert_store" and model.expert_cards, (p.strategy, model.strategy, model.expert_cards)
@@ -69,7 +69,7 @@ def test_a_card_whose_runtime_facts_the_profile_lacks_is_refused_by_name(monkeyp
     pin_dedicated_card(monkeypatch, 16151, 0, "a V100-16GB this process has not touched yet")
     c = NBXContainer.load(str(container_root("TinyLlama-1.1B-Chat-v1.0")))
     with pytest.raises(ProfileFactMissing, match="runtime_context_mb"):
-        PrismSolver().solve_smart(c, profile(spec), InputConfig(batch_size=1, dtype="float16"), mode="compiled")
+        PrismSolver().solve_smart(c, profile(spec), InputConfig(batch_size=1), mode="compiled")
 
 
 def test_a_served_cache_takes_what_the_models_residency_leaves(monkeypatch):
@@ -77,7 +77,7 @@ def test_a_served_cache_takes_what_the_models_residency_leaves(monkeypatch):
     before it. Sized first, the window (244 500 tokens) left the home card's blocks on the host: 0.9 s a token served,
     0.33 s run. What this would do if the code were wrong: the home card's experts get a 72 MB cache - RED."""
     _machine(monkeypatch)
-    p = _solve(InputConfig(batch_size=2, dtype="float16"), serve=True)
+    p = _solve(InputConfig(batch_size=2), serve=True)
     model = p.components["model"]
     held_mb = model.expert_cache_mb + sum(c["cache_mb"] for k, c in (model.expert_cards or {}).items() if k == "cuda:2")
     assert held_mb > 10000, (model.expert_cache_mb, model.expert_cards)     # the home card's room went to the experts

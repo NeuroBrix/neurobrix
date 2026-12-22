@@ -51,7 +51,10 @@ class StateCacheFactory:
     ) -> 'KVCacheAttentionWrapper':
         """A KV cache wrapper over `config` (device ignored: the wrapper allocates on the first q's device)."""
         from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVCacheAttentionWrapper
-        return KVCacheAttentionWrapper(StateCacheFactory.config(ctx, lm_config, hardware))
+        from neurobrix.core.runtime.kv_mask_facts import layer_masks
+        config = StateCacheFactory.config(ctx, lm_config, hardware)
+        return KVCacheAttentionWrapper(config, masks=layer_masks(lm_config, config.num_layers,
+                                                                 "runtime/defaults.json 'lm_config'"))
 
     @staticmethod
     def config(ctx: 'FlowContext', lm_config: Dict[str, Any], hardware=None) -> 'KVCacheConfig':

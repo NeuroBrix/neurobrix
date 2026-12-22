@@ -27,7 +27,7 @@ def test_the_cache_fits_the_card_that_holds_it(monkeypatch):
     pin_no_calibration(monkeypatch)
     c = NBXContainer.load(str(container_root(MODEL)))
     p = PrismSolver().solve_smart(c, load_profile(PROFILE), InputConfig(batch_size=1, seq_len=17, max_tokens=40,
-                                                                   decode_tokens=40, dtype="float16"), mode="triton")
+                                                                   decode_tokens=40), mode="triton")
     model = p.components["model"]
     assert model.strategy == "weight_sharding", f"this request no longer plans the dealt files: {p.strategy}"
     first = sorted(set(model.shard_map.values()))[0]

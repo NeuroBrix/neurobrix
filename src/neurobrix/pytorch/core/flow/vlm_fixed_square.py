@@ -33,8 +33,8 @@ def run_fixed_square_vision(
 
     start = time.perf_counter()
     ensure_loaded(vision_name)
-    pv_dev = (torch.from_numpy(pixel_values).to(device=device, dtype=dtype)
-              if isinstance(pixel_values, np.ndarray) else pixel_values.to(device=device, dtype=dtype))
+    pv_dev = (torch.from_numpy(pixel_values) if isinstance(pixel_values, np.ndarray) else pixel_values).to(
+        device=device, dtype=ctx.compute_dtype(vision_name))
     vis_in_key = first_graph_input_key(vis_tensors, "images")
     resolved[f"{vision_name}.{vis_in_key}"] = resolved[f"global.{vis_in_key}"] = pv_dev
     exec_comp(vision_name, "forward", None)
@@ -46,7 +46,7 @@ def run_fixed_square_vision(
         release_flow_memory(ctx.primary_device)
 
     proj_name = vlm.get("vision_projection_component")
-    modal = _run_projector(ctx, ops, proj_name, vis_out, device, dtype) if proj_name else vis_out
+    modal = _run_projector(ctx, ops, proj_name, vis_out, device) if proj_name else vis_out
     if modal.dim() == 2:
         modal = modal.unsqueeze(0)
     modal = modal.to(device=device, dtype=dtype)
@@ -57,13 +57,13 @@ def run_fixed_square_vision(
     return modal, n_modal, (1, 1, n_modal)
 
 
-def _run_projector(ctx, ops, proj_name: str, vis_out: torch.Tensor, device, dtype) -> torch.Tensor:
+def _run_projector(ctx, ops, proj_name: str, vis_out: torch.Tensor, device) -> torch.Tensor:
     ensure_loaded, exec_comp, get_out, unload_comp = ops
     resolved = ctx.variable_resolver.resolved
     ensure_loaded(proj_name)
     proj_tensors = (getattr(ctx.executors.get(proj_name), "_dag", None) or {}).get("tensors", {})
     proj_in_key = first_graph_input_key(proj_tensors, "x_or_tuple")
-    proj_in = vis_out.to(device=device, dtype=dtype)
+    proj_in = vis_out.to(device=device, dtype=ctx.compute_dtype(proj_name))
     resolved[f"{proj_name}.{proj_in_key}"] = resolved[f"global.{proj_in_key}"] = proj_in
     exec_comp(proj_name, "forward", None)
     out = get_out(proj_name)
