@@ -189,7 +189,7 @@ def test_triton_channel_stats_norm_and_missing_latent_refusal():
     vr = SimpleNamespace(resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default)
     h.ctx = SimpleNamespace(
         variable_resolver=vr,
-        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}),
+        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}, cache_path=None),
     )
     with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
         h._maybe_condition_vae_latents(n, "global.latents", sched, 4)

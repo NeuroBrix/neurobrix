@@ -58,10 +58,10 @@ def test_the_family_value_is_kept_when_the_container_declares_none():
     assert T.model_confirmation("video", _manifest()) == fam
 
 
-def test_a_container_without_a_validation_block_is_refused_by_name():
-    """A container that predates amendment 16 carries no validation block: refused, never read as declaring none."""
-    with pytest.raises(ValueError, match="carries no validation block"):
-        T.model_confirmation("video", {}, MODEL)
+def test_a_container_without_a_validation_block_keeps_the_familys_values():
+    """The block is carried only by the models whose registry declares one of its keys (contract 2.8, amendment 16):
+    no block is no confirmation value declared, the family's section stands."""
+    assert T.model_confirmation("video", {}, MODEL) == T.confirmation("video")
 
 
 def test_the_containers_value_wins_and_the_familys_other_values_stay():

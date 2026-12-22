@@ -93,12 +93,14 @@ VALIDATION_KEYS = ("tiling_probe", "envelope", "confirmation", "gate")
 
 def validation_value(manifest: dict, key: str, model: str = "the container") -> Optional[dict]:
     """manifest.json `validation.<key>` (contract 2.8, amendment 16: every key optional, each with its `source`), or
-    None when the container declares none - said plainly on stderr, never filled in. A container with no validation
-    block at all predates the contract and is refused by name."""
+    None when the container declares none - said plainly on stderr, never filled in. The block itself is carried
+    only by the models whose registry declares one of its keys: no block is no key declared, not a refusal."""
     block = manifest.get("validation")
+    if block is None:
+        block = {}
     if not isinstance(block, dict):
-        raise ValueError(f"{model}: manifest.json carries no validation block (contract 2.8, amendment 16) - this "
-                         f"container predates it; validate the rebuilt container")
+        raise ValueError(f"{model}: manifest.json validation is {type(block).__name__} {block!r}, not a mapping "
+                         f"(contract 2.8, amendment 16)")
     value = block.get(key)
     if value is None:
         print(f"[{model}] manifest.json validation.{key}: not declared", file=sys.stderr)

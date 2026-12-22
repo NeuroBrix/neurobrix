@@ -64,15 +64,14 @@ class _Ctx:
 
 
 def _make_ctx(tmp_path) -> _Ctx:
-    vae_dir = tmp_path / "components" / "vae"
-    vae_dir.mkdir(parents=True, exist_ok=True)
-    (vae_dir / "profile.json").write_text(json.dumps({
-        "config": {
-            "temporal_compression_ratio": _RATIO,
-            "latent_channels": 4,
-            "scaling_factor": 0.13,
-        }
-    }))
+    """The container as the contract places its facts (2.2): the VAE encoder's compressions on its profile, the
+    denoiser's conditioning spec on its own."""
+    vae = {"temporal_compression_ratio": _RATIO, "latent_channels": 4, "scaling_factor": 0.13,
+           "latents_mean": None, "latents_std": None}
+    for comp, config in (("vae", vae), ("vae_encoder", vae), ("transformer", {"i2v_latent_conditioning": _spec()})):
+        comp_dir = tmp_path / "components" / comp
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        (comp_dir / "profile.json").write_text(json.dumps({"config": config}))
     return _Ctx(tmp_path)
 
 
@@ -83,7 +82,7 @@ def _latent_np() -> np.ndarray:
 
 def _spec(**overrides) -> dict:
     spec = {"style": "state_video_mask", "condition_component": "vae_encoder",
-            "channel_dim": 1, "cond_frame_indices": [0]}
+            "channel_dim": 1, "cond_frame_indices": [0], "mask_channels": _RATIO}
     spec.update(overrides)
     return spec
 
@@ -99,13 +98,10 @@ def _compiled_reference(tmp_path, spec: dict, num_frames: int) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# CPU: spec normalization parity (layout alias, defaults)
+# CPU: spec parity (the denoiser's declared spec, read by both branches)
 # ---------------------------------------------------------------------------
 
-def test_spec_normalization_parity(tmp_path, monkeypatch):
-    flag = {"layout": "state_video_mask"}
-    from neurobrix.core.runtime.resolution import i2v_spec
-    monkeypatch.setattr(i2v_spec, "get_component_flag", lambda *a, **k: dict(flag))
+def test_spec_normalization_parity(tmp_path):
     ctx = _make_ctx(tmp_path)
     spec_c = compiled_i2v.conditioning_spec(ctx, "transformer")
     spec_t = triton_i2v.conditioning_spec(ctx, "transformer")

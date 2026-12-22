@@ -13,6 +13,7 @@ case RED; the name-based text rebinding restored -> the image-token case RED."""
 import json
 
 from neurobrix.pytorch.prism.flow_bindings import FlowBindings
+from tests.unit.tokenizer_facts import diffusion_config
 from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
 
 
@@ -31,7 +32,6 @@ def _container(tmp_path, guidance_input=False):
                                                      + (["guidance"] if guidance_input else [])}}},
         "connections": [{"from": "text_encoder.last_hidden_state",
                          "to": "transformer.encoder_hidden_states"}],
-        "extracted_values": {"tokenizer": {}},
     }
     te = _graph("text_encoder", {"s0": {"name": "batch", "trace_value": 1, "source": "input::input_ids::dim_0"},
                                  "s1": {"name": "seq_len", "trace_value": 31, "source": "input::input_ids::dim_1"}})
@@ -43,7 +43,15 @@ def _container(tmp_path, guidance_input=False):
         (tmp_path / "components" / name).mkdir(parents=True)
         (tmp_path / "components" / name / "graph.json").write_text(json.dumps(g))
     (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    _tokenizer(tmp_path)
     return topo, te, tr
+
+
+def _tokenizer(root, max_sequence_length=512):
+    """The text encoder's tokenizer_config.json (contract 2.3): the length it tokenizes a prompt to."""
+    (root / "modules" / "tokenizer").mkdir(parents=True)
+    (root / "modules" / "tokenizer" / "tokenizer_config.json").write_text(
+        json.dumps(diffusion_config(max_sequence_length=max_sequence_length)))
 
 
 def test_the_loop_denoiser_runs_the_cfg_batch_and_the_encoder_its_tokenized_length(tmp_path):
@@ -82,6 +90,7 @@ def test_the_vace_control_encoder_runs_the_pair(tmp_path):
     profile.parent.mkdir(parents=True)
     spec = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 2}
     profile.write_text(json.dumps({"config": {"vace_control_conditioning": spec, "vace_layers": [0, 2]}}))
+    _tokenizer(tmp_path)
     fb = FlowBindings(topo, tmp_path, "m")
     enc = _graph("vae_encoder", {"s0": {"name": "batch", "source": "input::args::dim_0"},
                                  "s1": {"name": "time", "source": "input::args::dim_2"}})

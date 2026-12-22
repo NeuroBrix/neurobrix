@@ -52,9 +52,17 @@ def test_a_container_that_declares_none_runs_none_and_says_so(tmp_path, monkeypa
     assert "[M] manifest.json validation.tiling_probe: not declared" in capsys.readouterr().err
 
 
-def test_a_container_without_the_validation_block_is_refused_by_name(tmp_path, monkeypatch):
+def test_a_container_without_the_validation_block_declares_no_probe(tmp_path, monkeypatch, capsys):
+    """The block is carried only by the models whose registry declares one of its keys (contract 2.8, amendment 16:
+    each key optional): no block is no probe, said plainly, never a refusal."""
     _container(tmp_path, monkeypatch, "M", {"model_name": "M"})
-    with pytest.raises(ValueError, match="M: manifest.json carries no validation block"):
+    assert CC.tiling_probe_spec("M") == ({}, None)
+    assert "[M] manifest.json validation.tiling_probe: not declared" in capsys.readouterr().err
+
+
+def test_a_validation_block_that_is_not_a_mapping_is_refused_by_name(tmp_path, monkeypatch):
+    _container(tmp_path, monkeypatch, "M", {"model_name": "M", "validation": ["tiling_probe"]})
+    with pytest.raises(ValueError, match="M: manifest.json validation is list"):
         CC.tiling_probe_spec("M")
 
 

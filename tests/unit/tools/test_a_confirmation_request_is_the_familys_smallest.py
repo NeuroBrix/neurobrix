@@ -27,7 +27,7 @@ with the_workshop_configuration():
 def test_the_confirmation_values_replace_the_family_bound(monkeypatch):
     monkeypatch.setattr(TR.Z, "request_args", lambda model, family, extra: ["--prompt", "x", "--steps", "20"])
     monkeypatch.setattr(TR, "confirmation", lambda family: {"steps": 8, "size_fraction": 0.5})
-    monkeypatch.setattr(TR, "container_topology", lambda model: {})      # a container that declares none
+    monkeypatch.setattr(TR, "container_manifest", lambda model: {})      # a container that declares none
     monkeypatch.setattr(TR, "off_build_size", lambda model, family: (320, 512))
     req = TR.derived_request("M", "image")
     assert req == ["--prompt", "x", "--steps", "8", "--height", "320", "--width", "512"], req
@@ -48,7 +48,7 @@ def test_a_speech_models_confirmation_is_one_short_sentence(monkeypatch):
     """tts: the derived request is the family's confirmation sentence, shorter than its calibration
     sentence - a TTS decode is as long as the text it speaks (orpheus past 2 400 s on the Mac, 2026-10-04)."""
     from neurobrix.core.config import get_family_config
-    monkeypatch.setattr(TR, "container_topology", lambda model: {})
+    monkeypatch.setattr(TR, "container_manifest", lambda model: {})
     cal = get_family_config("tts")["calibration"]["prompt"]
     req = TR.derived_request("orpheus-3b-0.1-ft", "tts")
     said = req[req.index("--prompt") + 1]
