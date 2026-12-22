@@ -1,5 +1,7 @@
 """What the tests of the models that answer about images, videos and sounds stand on: the preparation block of each
-creator (contract 2.5, the values of the model registry), and a tokenizer that knows their marks."""
+creator (contract 2.5, the values of the model registry), and a tokenizer that knows their marks. Every block resizes
+by PIL unless a test asks otherwise: the sizes and layouts are the same under each creator's own function, which
+`vision/test_a_picture_is_resized_by_its_creators_own_function.py` holds word by word."""
 import json
 import re
 from copy import deepcopy

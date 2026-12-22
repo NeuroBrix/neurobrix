@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **A photo is turned upright only when the model's creator turns it.** Pictures were turned by their camera's orientation
+  mark for every model; the model now says whether its creator does it, and a model that does not say is refused by name.
+- A model that makes a length while it runs (the frames of a voice, the rows a mask keeps) is planned and tuned at the
+  greatest length it declares. The size of the example it was built with is never used in its place.
+- A request that names no seed, on a model that names none, now tells the seed it drew: ask for that seed to make the
+  same picture or sound again.
 - **A norm run in bands keeps the model's own epsilon, and a plan measures the shapes the model states.** A large image
   or video decoder whose normalization is cut into bands was computed with an epsilon of 1e-6 whatever its creator
   wrote; it now uses the value of the model (1e-5 for Sana's image decoder), on both engines. The planner reads every

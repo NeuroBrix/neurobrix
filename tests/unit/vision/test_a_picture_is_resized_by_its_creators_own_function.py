@@ -87,6 +87,18 @@ def test_a_second_resize_reads_what_the_first_one_leaves(word, after, tmp_path, 
     assert asked[-1][1] == (3, 308, 392) and asked[-1][3] is False
 
 
+def test_a_second_resize_by_pil_goes_back_to_8_bits(tmp_path, asked, monkeypatch):
+    """The creator who resizes a video by torchvision, then hands its frames to PIL: PIL reads 8-bit pixels."""
+    seen, was = [], Image.Image.resize
+    monkeypatch.setattr(Image.Image, "resize", lambda img, size, how: seen.append((img.mode, size, how)) or was(img, size, how))
+    front_end(tmp_path, "ming", pre_resize=_first("torchvision_v1_bicubic"), resample=3, max_pixels=90000)
+    path = _picture(tmp_path, 300, 400)
+    seen.clear()
+    brick.read_visual(tmp_path, "image", path)
+    (first,), ((mode, (width, height), how),) = asked, seen
+    assert first[0] == "uint8" and (mode, how) == ("RGB", 3) and not width % 28 and not height % 28
+
+
 def test_float32_pixels_reach_the_values_unrounded(tmp_path, monkeypatch):
     monkeypatch.setattr(branch_door, "names", lambda *_a: (
         lambda pixels, height, width, *, in_float32: np.full((3, height, width), 100.5 if pixels.dtype == np.float32 else 100,

@@ -74,7 +74,7 @@ def _reference_clip(image_path, pc):
 
 
 #: the fit the former inline block performed, now declared by a container (`condition_image_fit`: a LANCZOS stretch)
-STRETCH = {"crop": "none", "resample": "lanczos"}
+STRETCH = {"exif_transpose": False, "crop": "none", "resample": "lanczos"}
 
 
 @pytest.mark.parametrize("h,w", [(480, 640), (256, 384), (128, 160)])
@@ -112,7 +112,7 @@ def test_i2v_temporal_pad_bit_identical(synthetic_png):
 ])
 def test_clip_centercrop_bit_identical(synthetic_png, pc):
     got = torch.from_numpy(ImageInputProcessor.process(
-        "clip_centercrop", synthetic_png, preprocessor_config=dict(pc)))
+        "clip_centercrop", synthetic_png, preprocessor_config={**pc, "exif_transpose": False}))
     ref = _reference_clip(synthetic_png, dict(pc))
     assert got.shape == ref.shape and got.dtype == torch.float32
     assert torch.equal(got, ref)

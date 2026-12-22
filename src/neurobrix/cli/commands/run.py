@@ -542,18 +542,18 @@ def _request_image_hw(args, cache_path):
     _img_path = getattr(args, 'input_image', None)
     if not _img_path:
         return None
-    from neurobrix.core.module.vision.input_processor import conditioning_image_size, is_conditioning_image
+    from neurobrix.core.module.vision.input_processor import (
+        conditioning_image_size, input_photo_size, is_conditioning_image,
+    )
     _topo_path = Path(cache_path) / "topology.json"
     if is_conditioning_image(json.loads(_topo_path.read_text(encoding="utf-8")) if _topo_path.exists() else {}, cache_path):
         return conditioning_image_size(cache_path, _img_path, getattr(args, 'height', None),
                                        getattr(args, 'width', None))
     if getattr(args, 'height', None) or getattr(args, 'width', None):
         return None
-    from PIL import Image as _PILImage
     try:
-        with _PILImage.open(_img_path) as _im:
-            return (_im.size[1], _im.size[0])       # PIL gives (W, H)
-    except Exception as _e:                         # noqa: BLE001
+        return input_photo_size(cache_path, _img_path)
+    except (OSError, ValueError) as _e:
         raise MissingRuntimeValue(
             f"the request names an input image the engine cannot read "
             f"({_img_path!r}: {type(_e).__name__}: {_e}), so its height and "

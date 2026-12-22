@@ -29,18 +29,14 @@ from typing import Optional
 
 import numpy as np
 
+from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.video_frames import decode_frames, frame_count
 
 # CLIP defaults - used ONLY when the embedded preprocessor_config.json
 # omits the keys (mirrors the config's own documented defaults).
 _CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 _CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
-
-
-def _load_rgb(image_path: str):
-    """Boundary file I/O (R34-allowed): decode the image file to RGB."""
-    from PIL import Image
-    return Image.open(image_path).convert("RGB")
 
 
 def _center_crop_box(h: int, w: int, th: int, tw: int):
@@ -68,9 +64,9 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
     return out
 
 
-#: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): the crop and the resample
-#: always, the two linear options with the linear resample only
-_FIT_KEYS = {"crop": ("none", "center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
+#: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
+#: upright, the crop and the resample always, the two linear options with the linear resample only
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
@@ -79,7 +75,7 @@ _PIL_FILTERS = {"lanczos": "LANCZOS", "bicubic": "BICUBIC"}
 
 def _check_fit(fit) -> None:
     """Refuse, by name, a `condition_image_fit` this DSP does not reproduce: an unknown key or value, a missing
-    crop/resample (or linear option), a linear option on a PIL resample, a resample before a centre crop."""
+    exif_transpose/crop/resample (or linear option), a linear option on a PIL resample, a resample before a centre crop."""
     if not isinstance(fit, dict):
         raise RuntimeError("ZERO FALLBACK: condition_image_fit is required: the conditioning image's crop and "
                            "resample are its container's (vae_encoder), never this DSP's choice")
@@ -88,7 +84,7 @@ def _check_fit(fit) -> None:
             raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.{k} = {v!r} is not a fit this engine "
                                f"reproduces ({_FIT_KEYS})")
     linear = fit.get("resample") == "linear"
-    missing = sorted(k for k in ("crop", "resample") + (_LINEAR_OPTIONS if linear else ()) if k not in fit)
+    missing = sorted(k for k in ("exif_transpose", "crop", "resample") + (_LINEAR_OPTIONS if linear else ()) if k not in fit)
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit declares no {missing}")
     stray = [k for k in _LINEAR_OPTIONS if k in fit and not linear]
@@ -141,7 +137,8 @@ def i2v_vae_condition_np(
                            f"{width!r}): the caller resolves them from the container's size policy; the image's own "
                            f"size is not the run's")
     h, w = int(height), int(width)
-    arr = _fit_condition(_load_rgb(image_path), h, w, fit)                  # HWC
+    _check_fit(fit)
+    arr = _fit_condition(read_photo(image_path, fit["exif_transpose"]), h, w, fit)                  # HWC
     clip = np.ascontiguousarray(
         arr.transpose(2, 0, 1))[np.newaxis, :, np.newaxis]       # 1,3,1,H,W
     t = int(pad_to_num_frames or 0)
@@ -180,7 +177,8 @@ def clip_centercrop_np(image_path: str, preprocessor_config: dict) -> np.ndarray
     mean = np.asarray(pc.get("image_mean", list(_CLIP_MEAN)), dtype=np.float32)
     std = np.asarray(pc.get("image_std", list(_CLIP_STD)), dtype=np.float32)
 
-    img = _load_rgb(image_path)
+    img = read_photo(image_path, read_fact(pc, "exif_transpose", where="modules/processor/preprocessor_config.json",
+                                           kind=bool))
     if pc.get("do_resize", True):
         scale = rs / min(img.width, img.height)
         img = img.resize(

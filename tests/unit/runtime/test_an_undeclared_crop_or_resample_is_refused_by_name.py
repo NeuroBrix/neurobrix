@@ -48,12 +48,12 @@ def test_the_dsp_no_longer_stretches_an_undeclared_image(tmp_path):
 def test_the_dsp_refuses_a_resample_before_a_centre_crop(tmp_path):
     with pytest.raises(RuntimeError, match="resamples before its centre crop"):
         image_dsp.i2v_vae_condition_np(_png(tmp_path), height=20, width=60,
-                                       fit={"resample": "bicubic", "crop": "center"})
+                                       fit={"exif_transpose": False, "resample": "bicubic", "crop": "center"})
 
 
-@pytest.mark.parametrize("fit", [{"crop": "none", "resample": "lanczos", "antialias": True},
-                                 {"crop": "none", "resample": "linear"},
-                                 {"crop": "none", "resample": "nearest"}])
+@pytest.mark.parametrize("fit", [{"exif_transpose": False, "crop": "none", "resample": "lanczos", "antialias": True},
+                                 {"exif_transpose": False, "crop": "none", "resample": "linear"},
+                                 {"exif_transpose": False, "crop": "none", "resample": "nearest"}])
 def test_the_dsp_refuses_a_fit_it_does_not_reproduce(tmp_path, fit):
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: condition_image_fit"):
         image_dsp.i2v_vae_condition_np(_png(tmp_path), height=20, width=60, fit=fit)
