@@ -67,7 +67,7 @@ def bind_from_shapes(dag: Dict[str, Any], inputs: Dict[str, Any]) -> Dict[str, i
     res = SymbolResolver(dag.get("symbolic_context") or {})
     feed = {f"input::{k}": (v if isinstance(v, _Shape) else
                             _Values(v) if hasattr(v, "dtype") else _Shape(v)) for k, v in inputs.items()}
-    res.bind_from_inputs(feed, list(feed), dag.get("tensors") or {})
+    res.bind_from_inputs(feed)
     return dict(res.bindings)
 
 

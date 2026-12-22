@@ -73,6 +73,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
 
 if TYPE_CHECKING:
@@ -2632,6 +2633,9 @@ class PrismSolver:
         # what each component's dtype is answered by, where it is not its creator's
         for _name, _alloc in plan.components.items():
             _alloc.dtype_reason = self._dtype_choices[_name].reason
+        _open = unbounded_lengths({_name: container.get_component(_name).graph for _name in plan.components})
+        if _open:
+            plan.selection_reason = f"{plan.selection_reason} - {_open}"
         # The components whose fed items the vendor's reference runs in separate passes: priced per pass above, run
         # per pass by the executor (the declaration is the container's, read through the request's flow bindings).
         _flow = getattr(input_config, "flow", None)
@@ -4308,7 +4312,7 @@ class PrismSolver:
             dims = ss.get("dims") if isinstance(ss, dict) else ss
             _symbol_ids_in(dims, used_by_tensors)
 
-        bound_to_request = set()
+        bound_to_request = set(output_symbols(graph))       # sized at its declared greatest, or said unbounded
         try:
             from neurobrix.pytorch.prism.profiler import ActivationProfiler as _AP
             _map = _AP(graph).build_symbol_map(input_config)

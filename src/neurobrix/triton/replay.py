@@ -52,7 +52,6 @@ launch band is ~10x smaller - Phase 4b may revisit it separately).
 from __future__ import annotations
 
 import os
-import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 from nbxtensor.memory import StepStabilizer
@@ -188,7 +187,6 @@ def _store_slab_size(seq, sig: tuple, nbytes: int) -> None:
 # The replay MECHANISM is the library's (`nbxtensor.device.frozen_plan()`, moved 2026-11-12: the owner's red line): the
 # recording interceptor, the launch recorder and its seams, the frozen plan and its copies. What stays here is the
 # engine's policy: when a sequence measures, records, verifies and replays, its signature, its plans' lifetimes.
-from nbxtensor import device as _nbx_device  # noqa: E402
 FP = _nbx_device.frozen_plan()
 FrozenPlan = FP.FrozenPlan
 STATE = FP.STATE
@@ -407,6 +405,8 @@ def signature(seq) -> Optional[tuple]:
     # flow contract: five falsified byte-divergence mechanisms on the
     # VibeVoice tokenizers (2026-08-13 adjudication log) put them
     # behind the capability gate until the residual is root-caused.
+    if getattr(getattr(seq, "_symbol_resolver", None), "waits_for_an_op", False):
+        return _decline(seq, "one of its lengths is known only when an op of the graph returned")
     if getattr(seq, "_replay_ineligible", False):
         return _decline(seq, "a stage-driven sequence (outside the standard flow contract)")
     # A run that frees inputs its caller hands over (a layer-streamed piece's `_consumed_input_tids`) frees their memory

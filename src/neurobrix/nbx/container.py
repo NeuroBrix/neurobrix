@@ -437,6 +437,8 @@ class NBXContainer:
         if graph_path.exists():
             with open(graph_path, encoding="utf-8") as f:
                 graph = json.load(f)
+            from neurobrix.core.runtime.symbols import refuse_unknown_sources
+            refuse_unknown_sources(graph, comp_name)
         else:
             graph = None
 

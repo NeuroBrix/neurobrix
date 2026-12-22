@@ -254,6 +254,8 @@ class DecodeSteps:
             return "a per-op callback streams its weights"
         if inv is not None:
             return "it holds an invariant partition"
+        if getattr(self._shape_resolver, "waits_for_an_op", False):
+            return "one of its lengths is known only when an op of the graph returned"
         if census is not None:
             return "a precision calibration observes every op"
         if getattr(self, "_deferred_at", None):

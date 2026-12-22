@@ -67,7 +67,7 @@ def _sequence(w):
 
 
 def _run(seq, resolver, x):
-    resolver.bind_from_inputs({"x": x}, seq.dag["tensors"])
+    resolver.bind_from_inputs({"x": x})
     seq.bind_symbols(resolver)
     seq.bind_inputs({"input::x": x})
     seq.run()

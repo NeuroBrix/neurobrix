@@ -404,8 +404,8 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
         id="v100-host9g", vendor="nvidia", devices=[spec],
         cpu=cpu_mod.CPUConfig(model="Xeon", cores=8, threads=16, ram_mb=18_000, architecture="x86_64"),
     )
-    aux_comp = SimpleNamespace(name="aux", profile={"config": {"creator_dtype": "float16"}})
-    lm_comp = SimpleNamespace(name="lm", profile={"config": {"creator_dtype": "float16"}})
+    aux_comp = SimpleNamespace(name="aux", graph=None, profile={"config": {"creator_dtype": "float16"}})
+    lm_comp = SimpleNamespace(name="lm", graph=None, profile={"config": {"creator_dtype": "float16"}})
 
     _write_weights_index(tmp_path, _topology(topo_mod), "float16")
 

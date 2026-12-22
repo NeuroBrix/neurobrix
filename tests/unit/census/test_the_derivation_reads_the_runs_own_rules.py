@@ -400,5 +400,5 @@ def test_a_value_bound_symbol_is_read_from_the_feeds_value():
                        "s1": {"name": "val_grid_thw_2_fd2", "source": "input::grid_thw::val_2_fd2"}}}
     res = SymbolResolver(ctx)
     feed = {"input::grid_thw": D._Shape(np.array([[1, 28, 32]]))}
-    res.bind_from_inputs(feed, list(feed), {})
+    res.bind_from_inputs(feed)
     assert dict(res.bindings) == {"s0": 28, "s1": 16}

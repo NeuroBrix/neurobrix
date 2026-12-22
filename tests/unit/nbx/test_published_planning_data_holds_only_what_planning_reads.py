@@ -42,13 +42,13 @@ def _catalogue_shaped(nbx_path: Path) -> None:
     graph = json.loads(items["components/model/graph.json"])
     graph["symbolic_context"] = {
         "symbols": {
-            "s0": {"name": "batch_size", "source": "input_ids.shape[0]", "constraints": {"min": 1}, "trace_value": 1},
-            "s1": {"name": "seq_len", "source": "input_ids.shape[1]", "constraints": {"min": 1}, "trace_value": 8},
+            "s0": {"name": "batch_size", "source": "input::input_ids::dim_0", "constraints": {"min": 1}, "trace_value": 1},
+            "s1": {"name": "seq_len", "source": "input::input_ids::dim_1", "constraints": {"min": 1}, "trace_value": 8},
         },
         "expressions": {},
         "computed_expressions": {"64": {"type": "mul", "factors": ["s1", 8], "trace_value": 64}},
     }
-    dims = {"input_ids": [_sym("s0", 1), _sym("s1", 8)],
+    dims = {"input::input_ids": [_sym("s0", 1), _sym("s1", 8)],
             "hidden": [_sym("s0", 1), _sym("s1", 8), 64]}
     for tid, meta in graph["tensors"].items():
         meta["tensor_id"] = tid
@@ -63,7 +63,7 @@ def _catalogue_shaped(nbx_path: Path) -> None:
     graph["computable_buffers"] = {"pos_embed": dict(spec)}
     graph["joins"] = []
     graph["ops"]["op_0"]["attributes"] = {
-        "args": [{"type": "tensor", "tensor_id": "input_ids"}],
+        "args": [{"type": "tensor", "tensor_id": "input::input_ids"}],
         "kwargs": {},
         "shape": [_sym("s0", 1), {"type": "mul", "left": _sym("s1", 8), "right": 8, "trace": 64}],
     }

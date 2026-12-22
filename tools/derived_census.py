@@ -752,7 +752,7 @@ def first_full_binding(model: str, comp: str, lo: int, hi: int, inputs_of) -> in
     def empty(n):
         res = SymbolResolver(g.get("symbolic_context") or {})
         feed = {f"input::{k}": _Shape(v) for k, v in inputs_of(n).items()}
-        res.bind_from_inputs(feed, list(feed), T)
+        res.bind_from_inputs(feed)
         out = set()
         for tid, t in T.items():
             ss = t.get("symbolic_shape")
@@ -1796,7 +1796,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     g = raw_graph(model, comp)
     res = SymbolResolver(g.get("symbolic_context") or {})
     feed = {f"input::{k}": _Shape(v) for k, v in inputs.items()}
-    res.bind_from_inputs(feed, list(feed), g.get("tensors") or {})
+    res.bind_from_inputs(feed)
     syms = dict(res.bindings)
     launches = derive_component(model, comp, cdtype, mode, syms, has_native_bf16, *sdpa, unhandled,
                                 tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, out_dtypes=out_dtypes)
