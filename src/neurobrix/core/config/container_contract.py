@@ -77,3 +77,15 @@ def read_member(path: Union[str, Path]) -> dict:
     if not isinstance(member, dict):
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} is not a JSON object.")
     return member
+
+
+def component_config(cache_path: Union[str, Path, None], component: str, model: str = "") -> Tuple[dict, str]:
+    """(`component`'s contract 2.2 config, its place for a refusal): the `config` object of
+    `components/<component>/profile.json`. A missing container, profile or config is refused by name."""
+    where = f"{model + ' ' if model else ''}components/{component}/profile.json"
+    if cache_path is None:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): no container to read {where} from; contract 2.2 places "
+                              f"'{component}' config in it.")
+    config = read_fact(read_member(Path(cache_path) / "components" / component / "profile.json"), "config",
+                       where=where, kind=dict)
+    return config, f"{where} config"

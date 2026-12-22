@@ -68,9 +68,10 @@ def test_the_combination_takes_no_implicit_formula():
                                  "pytorch/core/flow/next_token_diffusion.py", "triton/flow/next_token_diffusion.py",
                                  "pytorch/core/flow/autoregressive.py", "triton/flow/autoregressive.py"])
 def test_every_guided_flow_reads_its_formula(rel):
-    """Each caller asks `cfg_formula_of` and passes the formula to the combination; none spells the arithmetic."""
+    """Each caller asks `cfg_formula_of` (a denoiser through its step convention, which reads it) and passes the
+    formula to the combination; none spells the arithmetic."""
     text = (SRC / rel).read_text(encoding="utf-8")
-    assert "cfg_formula_of(" in text, rel
+    assert "cfg_formula_of(" in text or "denoiser_step_convention(" in text, rel
     assert "+ guidance_scale * (" not in text and "+ g_scale * (" not in text, rel
 
 
@@ -110,3 +111,7 @@ def test_the_t3_reads_its_formula_when_it_guides(tmp_path, monkeypatch):
     assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7] is False
 
 
+def test_a_denoiser_s_step_convention_reads_its_formula_through_the_one_reader():
+    """The step convention a denoiser flow reads takes its `cfg_formula` from `cfg_formula_of`, never a second reader."""
+    text = (SRC / "core/runtime/resolution/denoiser_step.py").read_text(encoding="utf-8")
+    assert "cfg_formula_of(cache_path, component)" in text

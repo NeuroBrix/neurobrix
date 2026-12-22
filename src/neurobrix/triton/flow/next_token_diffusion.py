@@ -95,12 +95,17 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     ACOUSTIC_CONN = "model.acoustic_connector"
     SEMANTIC_CONN = "model.semantic_connector"
 
+    def _step_convention(self) -> dict:
+        """Contract 2.2 (amendment 6): the prediction head's declared step convention, read once per flow - its
+        timestep scale and convention, prediction sign and guidance combination (`denoiser_step_convention`)."""
+        if getattr(self, "_head_convention", None) is None:
+            from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
+            self._head_convention = denoiser_step_convention(self.ctx.pkg.cache_path, self.HEAD)
+        return self._head_convention
+
     def _guidance_formula(self) -> str:
-        """Contract 2.2 (amendment 6): the prediction head's own guidance combination, read once per flow."""
-        if getattr(self, "_cfg_formula", None) is None:
-            from neurobrix.core.cfg_steps import cfg_formula_of
-            self._cfg_formula = cfg_formula_of(self.ctx.pkg.cache_path, self.HEAD)
-        return self._cfg_formula
+        """The prediction head's declared guidance combination (`_step_convention`)."""
+        return self._step_convention()["cfg_formula"]
 
     # ─── public entry ──────────────────────────────────────────────────────────
     @refuses_a_cloned_voice_without_its_clip
@@ -439,15 +444,18 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             cond_nbx = Tensor.from_numpy(np.concatenate([pos_cond_np, neg_cond_np], axis=0).astype(np.float32))  # [2,H]
         speech = Tensor.from_numpy(self._rng.standard_normal((2, vae_dim)).astype(np.float32))               # [2,vae]
 
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
+        conv = self._step_convention()
         for i, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
             combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
-            t_val = float(sched._ts_np[i])
+            t_val = model_timestep(float(sched._ts_np[i]), conv)
             t_batch = Tensor.from_numpy(np.array([t_val, t_val], dtype=np.float32))  # [2]
             eps = self._head_forward(combined, t_batch, cond_nbx)            # [2,vae]
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
-            half_eps = TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, self._guidance_formula())
+            half_eps = signed_prediction(
+                TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             out = sched.step(eps_full, t, speech)
             speech = out["prev_sample"] if isinstance(out, dict) else out
