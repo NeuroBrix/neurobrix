@@ -249,4 +249,4 @@ def test_on_a_card_the_triton_rows_are_the_library_s(dtype):
     got = rows([[3, 0, 5]])
     assert tuple(got.shape) == (1, 3, 4) and got.dtype == held.dtype and isinstance(got, nbxtensor.Tensor)
     want = _value().astype(dtype)[[3, 0, 5]] * np.asarray(SCALE, dtype=dtype)
-    assert np.array_equal(got.to(DType.float32).to_cpu().numpy()[0], want.astype(np.float32))
+    assert np.array_equal(got.to(DType.float32).numpy()[0], want.astype(np.float32))
