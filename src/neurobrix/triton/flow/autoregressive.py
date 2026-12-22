@@ -465,7 +465,7 @@ class TritonAutoregressiveHandler:
             for name, codes in window.items():
                 rv[name] = rv[f"{codec.component}.{name}"] = Tensor.from_numpy(np.array([codes], dtype=np.int64))
             self._execute_component(codec.component, "forward", None)
-            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # the next window reuses the output
+            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # a view would keep the whole window alive
         rv["global.output_audio"] = nbxtensor.cat(kept, dim=-1)
 
     # ─── SETUP ────────────────────────────────────────────────────────

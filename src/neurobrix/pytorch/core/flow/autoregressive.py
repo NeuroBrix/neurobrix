@@ -1157,7 +1157,7 @@ class AutoregressiveHandler(FlowHandler):
             for name, codes in window.items():
                 rv[name] = rv[f"{codec.component}.{name}"] = torch.tensor([codes], dtype=torch.long, device=dev)
             self._execute_component(codec.component, "forward", None)
-            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # the next window reuses the output
+            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # a view would keep the whole window alive
         if not kept:
             raise RuntimeError(f"ZERO FALLBACK: the {len(ids)} generated tokens hold no window of "
                                f"{codec.window_frames} audio frames the codec can decode: there is no sound to give.")
