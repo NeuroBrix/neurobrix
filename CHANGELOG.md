@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- Media files are read and written with the FFmpeg program that installs with the engine, and no other. When it was missing the engine asked to install it, or used whatever FFmpeg the system had; it is now refused by name.
 - The PyTorch engine no longer carries checks for a tensor of the other engine, which it never receives.
 - **A norm run in bands keeps the model's own epsilon, and a plan measures the shapes the model states.** A large image
   or video decoder whose normalization is cut into bands was computed with an epsilon of 1e-6 whatever its creator

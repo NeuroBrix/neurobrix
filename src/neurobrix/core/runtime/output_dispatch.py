@@ -449,7 +449,7 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
     """Write video as H.264/mp4 using ffmpeg."""
     import os
     import subprocess
-    from neurobrix.core.components.runtime_deps import resolve_ffmpeg_exe
+    from neurobrix.core.components.ffmpeg import ffmpeg_exe
 
     T, H, W, _ = frames_uint8.shape
     if T <= 0 or H <= 0 or W <= 0:
@@ -457,9 +457,8 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
             f"ZERO FALLBACK: cannot encode empty video {output_path!r} "
             f"(shape={tuple(frames_uint8.shape)}, fps={fps})"
         )
-    ffmpeg_exe = resolve_ffmpeg_exe()
     cmd = [
-        ffmpeg_exe, "-y",
+        ffmpeg_exe(), "-y",
         "-f", "rawvideo",
         "-vcodec", "rawvideo",
         "-s", f"{W}x{H}",

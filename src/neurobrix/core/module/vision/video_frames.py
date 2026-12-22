@@ -9,7 +9,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
 import numpy as np
 
-from neurobrix.core.components.runtime_deps import ensure_python_dep
+from neurobrix.core.components.ffmpeg import ffmpeg_library
 
 
 class VideoFacts(NamedTuple):
@@ -115,19 +115,15 @@ def group_seconds(taken: Sequence[int], video: VideoFacts, facts: Dict[str, Any]
     return [g[0] if word == "first" else (g[0] + g[-1]) / 2 for g in groups]
 
 
-def _ffmpeg():
-    return ensure_python_dep("imageio_ffmpeg", "imageio-ffmpeg>=0.4.0", "reading input video frames")
-
-
 def frame_count(video_path: str) -> int:
     """The number of frames ffmpeg finds in the file."""
-    return int(_ffmpeg().count_frames_and_secs(str(video_path))[0])
+    return int(ffmpeg_library().count_frames_and_secs(str(video_path))[0])
 
 
 def decode_frames(video_path: str, wanted=None):
     """(what ffmpeg says of the file, then each frame as it is decoded): `(index, [H, W, 3] uint8)` for the indices
     in `wanted`, all of them when None. A generator, so a long video is never held whole."""
-    stream = _ffmpeg().read_frames(str(video_path))
+    stream = ffmpeg_library().read_frames(str(video_path))
     try:
         meta = next(stream)
         yield meta

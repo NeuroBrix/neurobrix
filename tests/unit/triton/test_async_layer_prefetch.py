@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 from tests.unit.separation import sepc_copy_marks
-from nbxtensor import Event, Stream
+from nbxtensor import Stream
 from neurobrix.core.state.residency_tier import ResidencyPlan
 from neurobrix.triton.strategies.async_prefetch import (
     AsyncLayerPrefetcher,

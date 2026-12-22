@@ -7,7 +7,6 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
 if TYPE_CHECKING:  # R33: the ATen branch imports it; the Triton flows share two functions of this module
     pass
 from pathlib import Path
