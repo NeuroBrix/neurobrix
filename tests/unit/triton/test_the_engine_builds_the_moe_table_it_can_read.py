@@ -1,15 +1,7 @@
-"""The ENGINE's own table builder, driven through the wrapper the model uses.
+"""What the engine's MoE tables stand on under Metal: an address read under a pin whose lifetime is the table's.
 
-The kernel-level proof (test_the_moe_table_reads_through_a_pinned_scope) pinned
-and captured by hand. This test asserts the engine now does the same thing
-itself: `build_ptr_tables` on Metal must produce tables a shader can read
-(device capture under a pin whose lifetime is the table's), and
-`_nbx_moe_wrappers.invoke_fused_moe` - the exact launch the model path takes - must match the
-fp64 oracle through them. Same granite geometry, same instrument.
-
-Red before the metal branch existed: the data_ptr tables read as silent zeros
-(measured, demo_moe_table_pinned.py). Green by construction now - and the pin
-assertions keep it honest: a table whose pin died is an accident, not a pass.
+The tables themselves are judged through the engine's own entry (`execute_moe_fused` against the fp64 oracle, by
+test_the_fused_moe_reads_a_transposed_stacked_slab): built from unpinned addresses they read as silent zeros.
 """
 from __future__ import annotations
 
@@ -18,11 +10,7 @@ import pytest
 
 triton = pytest.importorskip("triton")
 
-from nbxtensor import DType  # noqa: E402
-from nbxtensor import Tensor
-from nbxtensor.dtype.convert import bf16_bits_to_f32 as bf16_carrier_to_float32  # noqa: E402
-
-E, TOP_K, K, N = 32, 8, 1024, 512
+from nbxtensor import Tensor  # noqa: E402
 
 
 def _metal_or_skip():
@@ -34,89 +22,6 @@ def _metal_or_skip():
         return d
     except Exception:
         pytest.skip("no Metal backend the engine can resolve")
-
-
-def _bf16(a32):
-    return ((np.asarray(a32, dtype=np.float32).view(np.uint32) + 0x7FFF)
-            >> 16).astype(np.uint16)
-
-
-def _val(bits):
-    return (bits.astype(np.uint32) << 16).view(np.float32).astype(np.float64)
-
-
-def test_the_engine_table_matches_fp64_through_the_wrapper():
-    drv = _metal_or_skip()
-    from nbxtensor.ops import wrappers as w
-    from nbxtensor.ops import moe_wrappers as _nbx_moe_wrappers  # the family the moved names live in (M2 split)
-    from neurobrix.triton import moe as M
-    import nbxtensor.memory.pointer_tables as PT  # the MoE pointer tables (M2)
-
-    rng = np.random.default_rng(11)
-
-    a_bits = _bf16(rng.standard_normal((1, K)) * 0.05)
-    a = Tensor.from_numpy(a_bits, dtype=DType.bfloat16)
-
-    # Engine convention: experts carry torch Linear layout [N, K] (out, in);
-    # build_ptr_tables hands the kernel stride_bk=stride(1)=1,
-    # stride_bn=stride(0)=K for exactly that layout.
-    def _experts():
-        nbx, f64 = [], []
-        for _ in range(E):
-            wm = _bf16(rng.standard_normal((N, K)) * 0.05)
-            f64.append(_val(wm))
-            nbx.append(Tensor.from_numpy(wm, dtype=DType.bfloat16))
-        return nbx, f64
-
-    gate_w, gate64 = _experts()
-
-    tables = PT.build_ptr_tables(gate_w, gate_w, gate_w)
-
-    # The pin half of the contract: held now, for the table's lifetime.
-    assert tables.pins, "metal tables built without a pin are an accident"
-    assert drv._PIN_COUNTS, "the pin holds no addresses"
-
-    chosen = np.array([3, 17, 4, 29, 11, 0, 25, 8], dtype=np.int32)
-    weights = rng.random(TOP_K).astype(np.float32)
-    weights /= weights.sum()
-
-    # One sorted block per assignment, exactly as the kernel-level proof.
-    BM = 16
-    EM = TOP_K * BM
-    sorted_ids = np.full(EM, TOP_K, dtype=np.int32)
-    for s in range(TOP_K):
-        sorted_ids[s * BM] = s
-
-    t_w = Tensor.from_numpy(weights)
-    t_sid = Tensor.from_numpy(sorted_ids)
-    t_eid = Tensor.from_numpy(chosen)
-    t_np = Tensor.from_numpy(np.array([EM], dtype=np.int32))
-
-    a64 = _val(a_bits)
-    oracle = np.stack([weights[s] * (a64[0] @ gate64[chosen[s]].T)
-                       for s in range(TOP_K)])
-
-    out = Tensor.from_numpy(_bf16(np.zeros((TOP_K, N))),
-                               dtype=DType.bfloat16)
-    dev = 0
-    _nbx_moe_wrappers.invoke_fused_moe(
-        a, tables.gate_ptrs[dev], out, t_w, t_sid, t_eid, t_np,
-        N, K,
-        tables.gate_stride_bk[dev], tables.gate_stride_bn[dev],
-        TOP_K, mul_routed_weight=True,
-    )
-
-    got = bf16_carrier_to_float32(out.numpy()).astype(np.float64)
-    live = int((np.abs(got) > 0).sum())
-    assert live == TOP_K * N, (
-        f"only {live}/{TOP_K * N} outputs nonzero: the ENGINE's table did not "
-        f"resolve - the silent-zeros defect through build_ptr_tables")
-    rel = np.abs(got - oracle) / np.maximum(np.abs(oracle), 1e-3)
-    assert float(rel.max()) < 5e-2, (
-        f"engine table diverges from fp64 oracle: max rel {rel.max():.3e}")
-
-    tables.release_pins()
-    assert not drv._PIN_COUNTS, "release_pins left addresses pinned"
 
 
 def test_the_capability_answers_from_the_selected_driver():

@@ -14,8 +14,27 @@ from neurobrix.pytorch.prism.cpu_config import CPUConfig
 
 
 def test_both_engines_are_measured_here(needs_device):     # the Triton engine's base is a kernel launched on a card
-    base = {e: A._measure_runtime_base_mb(e) for e in A._BASE_PROBES}
+    from neurobrix.triton.prism import autodetect as T      # each branch measures its own engine
+    base = {e: side._measure_runtime_base_mb(e) for side in (A, T) for e in side._BASE_PROBES}
     assert set(base) == {"compiled", "triton"} and all(isinstance(v, int) and v > 0 for v in base.values())
+
+
+def test_the_compiled_probe_works_on_the_device_torch_drives():
+    """The probe launches its GEMM, convolution and attention on CUDA or on Metal: asked of CUDA alone, a Mac's base was
+    its imports (162 MB kept for 289 MB with the device's work, M4 Pro, 2026-12-22)."""
+    import torch
+    ran = []
+
+    class _Seen(torch.overrides.TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            ran.append((getattr(func, "__name__", str(func)), str((kwargs or {}).get("device"))))
+            return func(*args, **(kwargs or {}))
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else None
+    with _Seen():
+        exec(A._BASE_PROBES["compiled"], {})
+    assert {d for name, d in ran if name == "ones"} == ({device} if device else set())
+    work = {"matmul", "__matmul__", "conv2d", "scaled_dot_product_attention"} & {name for name, _ in ran}
+    assert len(work) == (3 if device else 0), work
 
 
 def test_the_profile_carries_it_and_an_old_profile_reads_as_unmeasured():

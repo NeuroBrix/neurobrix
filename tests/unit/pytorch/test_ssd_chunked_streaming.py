@@ -420,8 +420,9 @@ def test_pytorch_solver_and_mapped_pages_import_without_fcntl():
     code = (
         "import sys; sys.modules['fcntl'] = None; "
         "from neurobrix.pytorch import mapped_pages; "
-        "assert mapped_pages.evict_file_pages(0) in (True, False); "
-        "import neurobrix.pytorch.prism.solver as s; assert hasattr(s, 'PrismSolver')"
+        "import neurobrix.pytorch.prism.solver as s; assert hasattr(s, 'PrismSolver'); "
+        "sys.platform = 'win32'; "       # the system that has no fcntl
+        "assert mapped_pages.evict_file_pages(0) in (True, False)"
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
@@ -444,9 +445,12 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     weights_dir.mkdir(parents=True)
     shard_path = weights_dir / "shard_000.safetensors"
 
-    emb = torch.randn(128, 32, dtype=torch.float32)
-    head_w = torch.randn(128, 32, dtype=torch.float32)
-    head_b = torch.randn(128, dtype=torch.float32)
+    import mmap
+    page = mmap.PAGESIZE                  # a chunk is a whole number of pages: 4 KiB on x86, 16 KiB on Apple silicon
+    vocab = 4 * page // (32 * 4)          # a table and a head of four pages each
+    emb = torch.randn(vocab, 32, dtype=torch.float32)
+    head_w = torch.randn(vocab, 32, dtype=torch.float32)
+    head_b = torch.randn(vocab, dtype=torch.float32)
     norm_w = torch.randn(32, dtype=torch.float32)
     save_file(
         {
@@ -459,9 +463,9 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     )
 
     tensors_meta = {
-        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"module": "token", "block_type": "emb"}},
-        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128, 32], "size_bytes": 128 * 32 * 4, "semantic": {"block_type": "head"}},
-        "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [128], "size_bytes": 128 * 4},
+        "embed_tokens.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [vocab, 32], "size_bytes": vocab * 32 * 4, "semantic": {"module": "token", "block_type": "emb"}},
+        "lm_head.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [vocab, 32], "size_bytes": vocab * 32 * 4, "semantic": {"block_type": "head"}},
+        "lm_head.bias": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [vocab], "size_bytes": vocab * 4},
         "norm.weight": {"shard": "shard_000.safetensors", "dtype": "float32", "shape": [32], "size_bytes": 32 * 4},
     }
     (nbx_dir / "components" / "model" / "weights_index.json").write_text(
@@ -470,7 +474,7 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
 
     sizes_by_comp = {"model": {k: v["size_bytes"] for k, v in tensors_meta.items()}}
     disk_plan, eff_bytes = plan_disk_stream_for_components(
-        ["model"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+        ["model"], sizes_by_comp, is_block_key, available_bytes=2 * page, budget_fraction=0.5, budget_mb=1
     )
     assert "embed_tokens.weight" in disk_plan["model"]
     assert "lm_head.weight" in disk_plan["model"]
@@ -517,14 +521,14 @@ def test_layer_streaming_wires_real_disk_sources_and_runs_autoregressive_flow(tm
     assert base_exec.disk_stream_specs == {
         "embed_tokens.weight": {
             "kind": "embed", "weight_key": "embed_tokens.weight", "chunk_bytes": chunk["embed_tokens.weight"],
-            "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [128, 32],
+            "shard_path": str(shard_path), "base_offset": offsets["embed_tokens.weight"], "shape": [vocab, 32],
             "sf_dtype": "F32"},
         "lm_head.weight": {
             "kind": "lm_head", "weight_key": "lm_head.weight", "chunk_bytes": chunk["lm_head.weight"],
-            "shard_path": str(shard_path), "base_offset": offsets["lm_head.weight"], "shape": [128, 32],
+            "shard_path": str(shard_path), "base_offset": offsets["lm_head.weight"], "shape": [vocab, 32],
             "sf_dtype": "F32",
             "bias": {"kind": "bias", "weight_key": "lm_head.bias", "chunk_bytes": 0, "shard_path": str(shard_path),
-                     "base_offset": offsets["lm_head.bias"], "shape": [128], "sf_dtype": "F32"}},
+                     "base_offset": offsets["lm_head.bias"], "shape": [vocab], "sf_dtype": "F32"}},
     }
 
     session = GraphLMSession.__new__(GraphLMSession)
@@ -568,6 +572,7 @@ def test_cli_ssd_stream_parsers_and_solve_unsupported_mode_guard(monkeypatch):
 
 def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     import json
+    import mmap
     from safetensors.torch import save_file
     import torch.nn.functional as F
     from neurobrix.core.runtime.graph_executor import GraphExecutor
@@ -577,10 +582,12 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     from neurobrix.pytorch.strategies.base import StrategyContext
     from neurobrix.pytorch.strategies.layer_streaming import LayerStreamingStrategy
 
+    page = mmap.PAGESIZE
+    vocab = 4 * page // (32 * 4)          # a table and a head of four pages each
     nbx_dir = tmp_path / "vlm.nbx"
     for comp, tensor_name, tensor in [
-        ("llm.model", "token_embed.weight", torch.randn(128, 32, dtype=torch.float32)),
-        ("llm.lm_head", "weight", torch.randn(128, 32, dtype=torch.float32)),
+        ("llm.model", "token_embed.weight", torch.randn(vocab, 32, dtype=torch.float32)),
+        ("llm.lm_head", "weight", torch.randn(vocab, 32, dtype=torch.float32)),
     ]:
         wdir = nbx_dir / "components" / comp / "weights"
         wdir.mkdir(parents=True)
@@ -589,8 +596,8 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
             tensor_name: {
                 "shard": "shard_000.safetensors",
                 "dtype": "float32",
-                "shape": [128, 32],
-                "size_bytes": 128 * 32 * 4,
+                "shape": [vocab, 32],
+                "size_bytes": vocab * 32 * 4,
                 "semantic": {"module": "token", "block_type": "emb"} if comp == "llm.model" else {},
             }
         }
@@ -603,11 +610,11 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
             head_ref = tensor
 
     sizes_by_comp = {
-        "llm.model": {"token_embed.weight": 128 * 32 * 4},
-        "llm.lm_head": {"weight": 128 * 32 * 4},
+        "llm.model": {"token_embed.weight": vocab * 32 * 4},
+        "llm.lm_head": {"weight": vocab * 32 * 4},
     }
     disk_plan, _ = plan_disk_stream_for_components(
-        ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=8192, budget_fraction=0.5, budget_mb=1
+        ["llm.model", "llm.lm_head"], sizes_by_comp, is_block_key, available_bytes=2 * page, budget_fraction=0.5, budget_mb=1
     )
     assert is_fully_disk_streamed("llm.lm_head", sizes_by_comp, disk_plan, is_block_key)
     assert not is_fully_disk_streamed("missing", sizes_by_comp, disk_plan, is_block_key)
@@ -653,7 +660,7 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     logits = flow._compute_logits(embedded, embed_weight, "lm_head", "llm.lm_head")
     assert torch.allclose(logits, F.linear(embedded[:, -1:, :], head_ref), atol=1e-5, rtol=1e-5)
     tied = flow._compute_logits(embedded, embed_weight, "embed_weight_tied", None)
-    assert tied.shape == (1, 1, 128)
+    assert tied.shape == (1, 1, vocab)
     assert torch.allclose(tied, F.linear(embedded[:, -1:, :], emb_ref), atol=1e-5, rtol=1e-5)
 
     from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine

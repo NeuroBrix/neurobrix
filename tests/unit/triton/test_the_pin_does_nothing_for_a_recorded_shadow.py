@@ -39,8 +39,10 @@ def _run(body: str, census: bool) -> subprocess.CompletedProcess:
                TOOLCHAINS="Metal")
     if census:
         env.update(NBX_CENSUS="1", NBX_CENSUS_DEVICES="1", CUDA_VISIBLE_DEVICES="")
-    pre = ("from neurobrix.triton import census\ncensus.install(hardware='default-9f169c79')\n"
-           if census else "")
+    pre = ""
+    if census:                       # this machine's own profile, written in the test's engine home the child inherits
+        from neurobrix.triton.prism.autodetect import get_or_create_default_profile
+        pre = f"from neurobrix.triton import census\ncensus.install(hardware={get_or_create_default_profile()!r})\n"
     code = pre + textwrap.dedent(body)
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
                           timeout=300)
@@ -61,8 +63,9 @@ def test_a_recorded_shadow_is_pinned_as_nothing():
     p = _run("""
         import neurobrix
         from nbxtensor import DType; from nbxtensor import Tensor
+        import nbxtensor
         from nbxtensor.backend import triton_ext_driver as drv
-        t = Tensor.empty((4, 64, 32), dtype=DType.bfloat16)
+        t = nbxtensor.empty((4, 64, 32), dtype=DType.bfloat16)
         v = t.select(0, 1)
         with drv.pinned_addresses(v):
             a = drv.pinned_gpu_address(v.data_ptr())

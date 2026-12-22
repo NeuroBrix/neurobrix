@@ -32,7 +32,7 @@ pytestmark = pytest.mark.skipif(not _has_gpu(), reason="needs a device")
 ])
 def test_a_slice_reads_numpys_bounds(key):
     a = np.arange(1 * 2 * 3 * 60 * 90, dtype=np.float32).reshape(1, 2, 3, 60, 90)
-    t = Tensor.from_numpy(a).to_cuda()
+    t = Tensor.from_numpy(a)
     got = t[key]
     want = a[key]
     assert tuple(got.shape) == want.shape, (tuple(got.shape), want.shape)
@@ -41,6 +41,6 @@ def test_a_slice_reads_numpys_bounds(key):
 
 
 def test_a_step_is_refused_by_name():
-    t = Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32)).to_cuda()
+    t = Tensor.from_numpy(np.zeros((4, 4), dtype=np.float32))
     with pytest.raises(RuntimeError, match="step 2"):
         t[0:4:2]

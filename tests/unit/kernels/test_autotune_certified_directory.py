@@ -64,8 +64,6 @@ def _one_16g_card(monkeypatch):
     (`test_an_entry_serves_only_the_memory_class_it_covered.py`)."""
     import dataclasses
     from nbxtensor.dtype import policy as P
-    from nbxtensor import tensor as T
-    import nbxtensor.backend.capabilities as _nbx_capabilities
     previous = P.compute()
     before_fp64 = _nbx_capabilities._BACKEND_HAS_FP64
     dev = type("Dev", (), {"index": 0, "name": "Tesla V100-SXM2-16GB", "memory_mb": 16384,
@@ -371,6 +369,8 @@ def test_the_validated_file_is_read_from_its_compiled_index_until_its_sources_ch
     # What this does if the index were wrong: a second parse of the source, an index served after its source changed,
     # one class's index read for another, a corrupt index read - red.
     from nbxtensor.ops import autotune_certified as CI
+    # under the generator the proofs name: another one is answered from the source's other proofs, not the index
+    monkeypatch.setattr(C, "running_generator", lambda: C.proof_backend(_entry()["proof"]))
     path = _write(root, {C.key_repr(KEY): _entry()})
     assert C.lookup(KERNEL, _Tuner(), KEY, memory_gb=16) is not None
     built = sorted(CI.directory().rglob("*.idx"))

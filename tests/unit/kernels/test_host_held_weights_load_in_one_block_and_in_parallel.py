@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 from nbxtensor.dtype.convert import bf16_bits_to_f16
-from neurobrix.triton import weight_loader as W
 from nbxtensor.io.safetensors import split_across_workers
 
 
@@ -34,7 +33,6 @@ def _io():
 
 def _stage(raw, shape, source, target, host_arena=None):
     """A host-held weight staged as the engine's loader stages it: nbxtensor's primitive, the loader's I/O pool."""
-    from neurobrix.triton import weight_loader as W
     from nbxtensor.io import safetensors as SF
     return SF.load_to_pinned_host(raw, shape, source, target, _io(), host_arena)
 
@@ -73,8 +71,9 @@ def test_host_weights_share_one_pinned_block_that_outlives_the_load():
     assert len(DeviceAllocator._host_pinned_ptr_size) == before + 1, "a pinned block per weight"
     del arena
     for r, t in zip(raws, ts):
-        want = (r.astype(np.uint32) << 16).view(np.float32).astype(np.float16)
-        assert np.array_equal(t.numpy().view(np.uint16), want.view(np.uint16))
+        # a value past float16's range is held at its largest finite one, as the loaders narrow
+        want = np.clip((r.astype(np.uint32) << 16).view(np.float32), -65504.0, 65504.0).astype(np.float16)
+        assert np.array_equal(t.numpy(), want, equal_nan=True)
     del ts, t                       # the loop above left the last weight bound to `t`
     assert len(DeviceAllocator._host_pinned_ptr_size) == before, "the block outlived its last weight"
 

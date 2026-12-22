@@ -23,6 +23,7 @@ import pytest
 triton = pytest.importorskip("triton")
 import triton.language as tl  # noqa: E402
 
+import nbxtensor  # noqa: E402
 from nbxtensor.backend.launcher import launch  # noqa: E402
 from nbxtensor import DType  # noqa: E402
 from nbxtensor.memory.allocator import DeviceAllocator as DA  # noqa: E402
@@ -60,7 +61,7 @@ def _a_pinned_first_block_and_a_far_block_of_its_segment(drv):
     opens a segment and carves both."""
     kept, firsts, scopes = [], {}, []
     for i in range(4096):
-        t = Tensor.empty((INSIDE + 4 * N,), dtype=DType.uint8, device="cuda:0")
+        t = nbxtensor.empty((INSIDE + 4 * N,), dtype=DType.uint8)
         kept.append(t)
         base, size = DA.containing(t.data_ptr())
         if base == t.data_ptr() and DA._cuda_ptr_size[base] < size:

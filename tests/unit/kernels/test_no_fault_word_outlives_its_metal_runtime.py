@@ -48,15 +48,16 @@ def test_the_refusal_cell_keeps_the_runtime_and_its_fault_word():
 
 @pytest.mark.skipif(not _on_metal(), reason="needs an Apple GPU")
 def test_a_cell_that_resets_the_runtime_leaves_a_fault_word_of_the_runtime_in_force():
-    """Arm the fault word, run a lifetime cell that resets the runtime through the library's own reset, and find the
+    """Arm the fault word, reset the runtime through the library's own reset, and find the
     word an armed launch binds next in an allocation of the runtime in force. With a reset that keeps the word, it is
     the dropped runtime's - red."""
     from nbxtensor.backend import faults, metal_device
     from nbxtensor.memory.allocator import DeviceAllocator
-    import tests.unit.kernels.test_metal_runtime_lifetime as lifetime
     device = DeviceAllocator.get_device()
     faults.device_fault_buffer(device)
-    lifetime.test_resetting_the_runtime_clears_every_cache_that_holds_it()
+    before = metal_device.runtime()
+    metal_device.reset_runtime_for_tests()
+    assert metal_device.runtime() is not before, "the reset kept the runtime: this cell proves nothing"
     word = faults.device_fault_buffer(device)
     buffer, _offset = metal_device.runtime().buffer_for_pointer(int(word.data_ptr()))
     assert buffer is not None, "the fault word an armed launch binds lies in no allocation of the runtime in force"

@@ -111,23 +111,8 @@ def test_bf16_to_fp16_still_takes_its_bit_exact_path():
     np.testing.assert_allclose(got.astype(np.float32), [1.0, 2.0, -1.0])
 
 
-def test_an_unconvertible_pair_refuses_instead_of_overflowing(monkeypatch):
-    """The guard is the point: a dtype pair nobody handled must fail HERE,
-    naming itself, rather than write past a buffer and be caught - or not -
-    somewhere downstream."""
-    import nbxtensor.io.safetensors as wl   # the staging primitive's module (M2)
-
-    real = wl.np.ascontiguousarray
-
-    def sabotage(arr, *a, **k):
-        # Simulate a future pair that escapes conversion: hand back an array
-        # wider than the target buffer.
-        out = real(arr, *a, **k)
-        return out.astype(np.float64) if out.dtype == np.float16 else out
-
-    monkeypatch.setattr(wl.np, "ascontiguousarray", sabotage)
-    # The staging cast (`cast`, shared by the loader's I/O workers) converting nothing: the pair escapes.
-    monkeypatch.setattr(wl, "cast", lambda arr, want, io: arr)
-    with pytest.raises(RuntimeError, match="would overflow"):
-        _stage(np.zeros(256, np.float16).tobytes(), (256,),
-                            DType.float16, DType.float16)
+def test_a_source_wider_than_its_buffer_refuses_instead_of_overflowing():
+    """The guard is the point: a source holding more elements than its shape declares fails HERE, by name, rather than
+    write past the pinned buffer and be caught - or not - somewhere downstream."""
+    with pytest.raises(ValueError, match="would overflow"):
+        _stage(np.zeros(256, np.float16).tobytes(), (128,), DType.float16, DType.float16)

@@ -19,11 +19,12 @@ pytestmark = pytest.mark.usefixtures("branch_side")   # reads vendor files on a 
 
 
 def test_the_profile_declares_the_measured_unit():
-    from nbxtensor.tuning import hardware_file as active_vendor_profile
-    prof = active_vendor_profile()
-    if not prof or "apple" not in str(prof.get("architecture", "")).lower():
-        pytest.skip("this cell reads the ACTIVE Apple profile; not on Apple")
-    lattice = (prof.get("tiling") or {}).get("extent_lattice")
+    from neurobrix.triton.prism import load_profile
+    from neurobrix.triton.prism.autodetect import get_or_create_default_profile
+    prof = load_profile(get_or_create_default_profile())      # the tiling is the engine's half of the vendor file
+    if not any(d.architecture == "apple_silicon" for d in prof.devices):
+        pytest.skip("this cell reads this machine's profile; not on Apple")
+    lattice = prof.tile_extent_lattice
     assert lattice == 16, (
         f"apple_m4_pro.tiling.extent_lattice is {lattice!r}, not the measured "
         f"16 - a change here moves how every tiled upscaler aligns; re-measure "
@@ -34,7 +35,6 @@ def test_the_yaml_carries_the_value_off_apple_too():
     """The file is data, checkable on any machine - the CI that is not a Mac
     must still catch a lattice silently dropped from the profile."""
     import pathlib
-    import yaml
 
     p = (pathlib.Path(__file__).resolve().parents[3]
          / "src/neurobrix/config/vendors/apple/apple_m4_pro.yml")

@@ -13,6 +13,7 @@ from neurobrix.pytorch import rng_pin, run_stream
 from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
 from tests.unit.host_tensor import HostTensor, put_under_the_triton_stepper
+from tests.unit.run_draws import assert_the_library_s_draw
 from tests.unit.scheduler.scheduler_configs import CONFIGS, config
 
 SHAPE = (1, 4, 5, 5)             # 100 values: a tail of 4 past the blocks of 16 a generator draws
@@ -73,10 +74,13 @@ def test_a_steps_noise_is_the_streams_in_the_latents_dtype(branch, name, dtype):
     stepped = scheduler.step(branch.tensor(zero, dtype), branch.tensor(zero, dtype))
     assert branch.dtype(stepped) == dtype
     expected = (kept.float() * weight).to(getattr(torch, dtype)).float().numpy()
-    assert np.array_equal(branch.host(stepped), expected)
-    after = torch.randn(16, generator=generator)
-    stream = triton_stream if branch.triton else run_stream
-    assert np.array_equal(np.asarray(stream.next_normal((16,))), after.numpy())
+    after = torch.randn(16, generator=generator).numpy()
+    following = np.asarray((triton_stream if branch.triton else run_stream).next_normal((16,)))
+    if branch.triton:
+        assert_the_library_s_draw(branch.host(stepped), expected, dtype, float(weight))
+        assert_the_library_s_draw(following, after)
+    else:
+        assert np.array_equal(branch.host(stepped), expected) and np.array_equal(following, after)
 
 
 @pytest.mark.parametrize("name", DRAWS)

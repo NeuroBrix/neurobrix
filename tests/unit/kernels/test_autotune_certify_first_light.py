@@ -34,21 +34,29 @@ pytestmark = [pytest.mark.skipif(not _cuda_available(), reason="needs a CUDA car
               pytest.mark.usefixtures("without_matrix_unit")]   # the certifier's cells: GEMMs that carry a key
 
 
-def _recorded_key(tuner, call):
-    """The key the wrapper computes for this call (the autotuner's own key)."""
+_KEYS = {}
+
+
+def _recorded_key(tuner, a, b):
+    """The key the wrapper computes for the product of the arrays `a` and `b` (the autotuner's own key), read once per
+    process: a product launched again goes by the library's native plan and asks the tuner nothing."""
+    import nbxtensor
+    from nbxtensor import Tensor
     from nbxtensor.ops import autotune_cache as atc
-    seen = {}
+    ident = (a.shape, b.shape, a.dtype.name, b.dtype.name)
+    if ident in _KEYS:
+        return _KEYS[ident]
     saved = tuner.run
 
     def spy(*args, **kwargs):
-        seen["key"] = atc.key_of(tuner, args, kwargs)
+        _KEYS[ident] = atc.key_of(tuner, args, kwargs)
         return saved(*args, **kwargs)
     tuner.run = spy
     try:
-        call()
+        nbxtensor.matmul(Tensor.from_numpy(a), Tensor.from_numpy(b))
     finally:
         tuner.run = saved
-    return seen["key"]
+    return _KEYS[ident]
 
 
 @pytest.fixture
@@ -63,8 +71,6 @@ def root(tmp_path, monkeypatch):
 
 
 def test_one_matmul_shape_is_certified_gated_and_served(root, monkeypatch):
-    from nbxtensor import Tensor
-    import nbxtensor
     from nbxtensor import tuning
     matmul_kernel = tuning.autotuner("matmul")
     qual = "matmul"
@@ -75,7 +81,7 @@ def test_one_matmul_shape_is_certified_gated_and_served(root, monkeypatch):
     dt = np.float16
     a = (rng.standard_normal((96, 64)) * 0.1).astype(dt)
     b = (rng.standard_normal((64, 80)) * 0.1).astype(dt)
-    key = _recorded_key(matmul_kernel, lambda: nbxtensor.matmul(Tensor.from_numpy(a), Tensor.from_numpy(b)))
+    key = _recorded_key(matmul_kernel, a, b)
     matmul_kernel.cache.pop(key, None)
     dtype = C.output_dtype(matmul_kernel, key)
     tol = Z._tolerance(vendor, profile, dtype)
@@ -112,8 +118,6 @@ def test_a_config_that_diverges_from_the_oracle_is_excluded_and_recorded(root, m
     """The certifier's judgement is the oracle's: a config whose result is
     made wrong is excluded with its deviation, and the file's gate still
     re-reads (its deviation is above the tolerance)."""
-    from nbxtensor import Tensor
-    import nbxtensor
     from nbxtensor import tuning
     matmul_kernel = tuning.autotuner("matmul")
     qual = "matmul"
@@ -121,7 +125,7 @@ def test_a_config_that_diverges_from_the_oracle_is_excluded_and_recorded(root, m
     rng = np.random.default_rng(3)
     a = (rng.standard_normal((64, 64)) * 0.1).astype(np.float16)
     b = (rng.standard_normal((64, 64)) * 0.1).astype(np.float16)
-    key = _recorded_key(matmul_kernel, lambda: nbxtensor.matmul(Tensor.from_numpy(a), Tensor.from_numpy(b)))
+    key = _recorded_key(matmul_kernel, a, b)
     matmul_kernel.cache.pop(key, None)
     tol = Z._tolerance(vendor, profile, C.output_dtype(matmul_kernel, key))
     real = F.oracle_deviation

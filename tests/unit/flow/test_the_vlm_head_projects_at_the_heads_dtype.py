@@ -55,4 +55,4 @@ def test_the_triton_head_casts_the_hidden_row_never_the_weight(monkeypatch):
     assert cast == [], "the head weight was cast to float32"
     assert logits._dtype == DType.float32 and tuple(logits.shape) == (1, 1, 64)
     ref = h_np.reshape(1, 16).astype(np.float16).astype(np.float32) @ w_np.astype(np.float32).T
-    assert np.allclose(logits.to_cpu().numpy().reshape(1, 64), ref, atol=2e-2, rtol=2e-2)
+    assert np.allclose(logits.numpy().reshape(1, 64), ref, atol=2e-2, rtol=2e-2)

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.unit._descriptor_path import path_of
+
 torch = pytest.importorskip("torch")
 
 
@@ -466,7 +468,7 @@ def test_the_drop_makes_its_cache_pin_and_marker_durable_before_any_shard_is_unl
     real_fsync, real_unlink = os.fsync, Path.unlink
 
     def _fsync(fd):
-        events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        events.append(("fsync", path_of(fd)))
         return real_fsync(fd)
 
     def _unlink(self, *a, **kw):

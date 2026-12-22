@@ -290,13 +290,13 @@ def test_foreground_command_forwards_keep_alive():
 # 4. --keep-alive idle TTL unload + transparent reload & keep_alive=0
 # ---------------------------------------------------------------------------
 
-def test_keep_alive_idle_ttl_unloads_and_reloads_transparently(tmp_path):
+def test_keep_alive_idle_ttl_unloads_and_reloads_transparently(short_tmp_path):
     engine = _FakeEngine()
     daemon = ServingDaemon(
         "fake-model", "cpu-test", mode="triton", idle_timeout=5.0,
         engine=engine, keep_alive=0.08,
     )
-    sock_path, thread = _start_daemon_on_unix_socket(tmp_path, daemon)
+    sock_path, thread = _start_daemon_on_unix_socket(short_tmp_path, daemon)
     try:
         # 1st request: served warm
         c = _connect(sock_path)
@@ -333,13 +333,13 @@ def test_keep_alive_idle_ttl_unloads_and_reloads_transparently(tmp_path):
         thread.join(timeout=3.0)
 
 
-def test_keep_alive_zero_unloads_immediately_after_each_request(tmp_path):
+def test_keep_alive_zero_unloads_immediately_after_each_request(short_tmp_path):
     engine = _FakeEngine()
     daemon = ServingDaemon(
         "fake-model", "cpu-test", mode="triton", idle_timeout=5.0,
         engine=engine, keep_alive=0,
     )
-    sock_path, thread = _start_daemon_on_unix_socket(tmp_path, daemon)
+    sock_path, thread = _start_daemon_on_unix_socket(short_tmp_path, daemon)
     try:
         c = _connect(sock_path)
         res1 = c.generate(prompt="first")
@@ -360,13 +360,13 @@ def test_keep_alive_zero_unloads_immediately_after_each_request(tmp_path):
         thread.join(timeout=3.0)
 
 
-def test_keep_alive_minus_one_stays_resident(tmp_path):
+def test_keep_alive_minus_one_stays_resident(short_tmp_path):
     engine = _FakeEngine()
     daemon = ServingDaemon(
         "fake-model", "cpu-test", mode="triton", idle_timeout=5.0,
         engine=engine, keep_alive=-1,
     )
-    sock_path, thread = _start_daemon_on_unix_socket(tmp_path, daemon)
+    sock_path, thread = _start_daemon_on_unix_socket(short_tmp_path, daemon)
     try:
         c = _connect(sock_path)
         res = c.generate(prompt="stay")

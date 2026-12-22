@@ -310,6 +310,8 @@ def test_n4_cache_invalidates_when_live_hardware_stamp_changes(tmp_path, monkeyp
     import neurobrix.core.runtime.setup_resolver as sr
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)   # the cache is tested here, not the visibility rule
     monkeypatch.setattr("neurobrix.core.paths.engine_home", lambda: tmp_path)
+    monkeypatch.setattr(sr, "_normalize_os", lambda *a: "linux")      # a machine NVML answers on, whichever runs this
+    monkeypatch.setattr(sr.platform, "machine", lambda: "x86_64")
     stamps = iter(["drv=535.104;gpus=1", "drv=580.65;gpus=1"])
     monkeypatch.setattr(sr, "_live_hw_stamp", lambda os_name, machine: next(stamps))
     calls = {"n": 0}

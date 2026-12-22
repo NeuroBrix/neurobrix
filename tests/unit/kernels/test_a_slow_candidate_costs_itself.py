@@ -122,15 +122,20 @@ def test_a_config_that_fits_is_not_excluded():
     assert fits is True
 
 
-def test_the_bench_scratch_is_counted_not_just_the_arguments():
+def test_the_bench_scratch_is_counted_not_just_the_arguments(monkeypatch):
     """The whole point over bench_would_swap: a config whose ARGUMENTS fit but
-    whose args + 256 MB bench buffer do not must still be excluded."""
+    whose args + the bench's cache flush do not must still be excluded."""
+    from nbxtensor.backend import launcher
     from nbxtensor.ops import autotune_refusals as R
+    monkeypatch.setattr(launcher, "_BENCH_FLUSH", {})      # the scratch still to allocate, as before a first bench
 
-    # args 500 MB fit in 700 MB available on their own; + 256 MB bench + margin
-    # they do not.
+    # room, margin taken off, for the arguments and half of the flush this device's profile sizes
+    arg_bytes, flush = 500 * 2**20, launcher.bench_flush_to_allocate()
+    assert flush > 0
+    available_mb = (arg_bytes + flush / 2) / (1.0 - R._FOOTPRINT_MARGIN) / 2**20
+    assert arg_bytes < available_mb * (1.0 - R._FOOTPRINT_MARGIN) * 2**20, "the arguments alone fit"
     fits, _, fp = R.config_footprint_fits(
-        arg_bytes=500 * 2**20, config_scratch_bytes=0, available_mb=700)
+        arg_bytes=arg_bytes, config_scratch_bytes=0, available_mb=available_mb)
     assert fits is False, (
         "counting only arguments (as bench_would_swap does per-key) would let "
         "this through; the bench scratch is what tips it over")

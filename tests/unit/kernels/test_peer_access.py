@@ -115,7 +115,7 @@ def test_a_cross_device_transfer_is_byte_identical_either_way():
     import numpy as np
 
     from nbxtensor import DType
-    from nbxtensor import Tensor
+    import nbxtensor
     from nbxtensor.memory.device_transfer import transfer_tensor
 
     rs = np.random.RandomState(1234)
@@ -129,7 +129,7 @@ def test_a_cross_device_transfer_is_byte_identical_either_way():
             DeviceAllocator._peer_enabled.discard((0, 1))
             DeviceAllocator._peer_refused.add((0, 1))
         DeviceAllocator.set_device(0)
-        t = Tensor.zeros(source.shape, dtype=DType.float16, device="cuda:0")
+        t = nbxtensor.zeros(source.shape, dtype=DType.float16)
         DeviceAllocator.memcpy(t.data_ptr(), source.ctypes.data,
                                source.nbytes, kind=1)
         moved = transfer_tensor(t.narrow(2, 7, 23), 1)
