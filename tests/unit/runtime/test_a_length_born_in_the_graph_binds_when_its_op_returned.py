@@ -327,6 +327,7 @@ def _early(dag):
 BAD = {
     "no source": (lambda g: _symbol(g, source=None), "neither an axis or a value of an input"),
     "another form": (lambda g: _symbol(g, source="t::i"), "neither an axis or a value of an input"),
+    "a tensor that is no input": (lambda g: _symbol(g, source="t::i::dim_0"), "neither an axis or a value of an input"),
     "an absent input": (lambda g: _symbol(g, source="input::z::dim_0"), "the graph has no input 'input::z'"),
     "an absent op": (lambda g: _symbol(g, source="aten::nonzero::7::out_0::dim_0"), "runs no such op with an output 0"),
     "an op it does not run": (lambda g: g["execution_order"].remove(MAKER), "runs no such op with an output 0"),
