@@ -121,7 +121,7 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
         variable_resolver=SimpleNamespace(resolved=resolved, get=resolved.get, resolve_all=lambda: resolved),
         executors={"perception": object(), "lm": SimpleNamespace(_weights={}, _dag=None)},
         modules={"tokenizer": runner(eos_token_id=0)}, persistent_mode=True, primary_device="cpu", plan=None,
-        _audio_windows=[f"w{i}" for i in range(windows)] if windows > 1 else None)
+        compute_dtype={"lm": "float32"}.__getitem__, _audio_windows=[f"w{i}" for i in range(windows)] if windows > 1 else None)
     for n in names:
         monkeypatch.setattr(front, n, lambda *a: None)
 
@@ -140,7 +140,6 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
     engine = cls(ctx, execute, None, lambda n: None, lambda n: None)
     engine._get_component_output = lambda c: resolved.get(f"{c}.output_0")
     if branch == "triton":
-        engine._compute_dtype = lambda: "float32"
         engine._get_embed_weight = lambda c: SimpleNamespace(stream_logits=None)
         monkeypatch.setattr(flow, "nbxtensor", SimpleNamespace(
             cat=lambda parts, dim: np.concatenate(parts, axis=dim).view(Vectors)))
@@ -177,7 +176,7 @@ def test_the_encoder_is_told_the_frames_its_creator_counts(branch, masks, tmp_pa
     if branch == "pytorch":
         torch = pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.audio_utils as front
-        monkeypatch.setattr(front, "get_compute_dtype", lambda c: torch.float32)
+        ctx.compute_dtype = {"perception": torch.float32}.__getitem__
         monkeypatch.setattr(front, "get_component_input_shape", lambda c, comp: None)
         front.preprocess_audio_input(ctx, {}, stages)
     else:

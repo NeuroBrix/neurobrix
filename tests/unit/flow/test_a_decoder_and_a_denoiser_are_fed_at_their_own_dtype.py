@@ -234,7 +234,7 @@ def test_an_audio_model_s_context_is_made_at_the_language_model_s_dtype(side, wi
     plan = only_wide(wide, [LM, "proj"])
     flow.ctx = side.context(
         tmp_path, plan, {"flow": {"type": "audio_llm", "audio": {"stages": [
-            {"component": "proj", "execution": "forward"},
+            {"component": "proj", "execution": "forward", "length_output": None},
             {"component": LM, "execution": "autoregressive", "logits_source": "embed_weight_tied"}]}}}, {}, {},
         {**SAMPLED, "stt_prefix_ids": [5], "stt_suffix_ids": [6]})
     flow._execute_component = lambda *a: None
