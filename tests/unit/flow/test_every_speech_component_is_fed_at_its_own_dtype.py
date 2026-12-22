@@ -233,3 +233,21 @@ def test_an_audio_model_s_features_are_made_at_its_first_stage_s_dtype(wide, tmp
     preprocess_audio_input(ctx, {"input": {"variable": "global.input_features"}},
                            [{"component": "encoder"}, {"component": "lm"}])
     assert side.dtype_of(resolved["global.input_features"]) == plan["encoder"]
+
+
+@SIDES
+@pytest.mark.parametrize("held", [NARROW, WIDE])
+def test_a_leg_hands_a_component_its_floating_tensors_at_the_dtype_it_computes_in(side, held, monkeypatch):
+    """Whatever dtype the tensor was made in; ids and plain values pass as they are."""
+    from neurobrix.core.flow.base import FlowContext, FlowLeg
+    side = Side(side, monkeypatch)
+    ctx = SimpleNamespace(mode=side.mode, variable_resolver=SimpleNamespace(resolved={}),
+                          plan=SimpleNamespace(components={"wide": SimpleNamespace(dtype=WIDE),
+                                                           "narrow": SimpleNamespace(dtype=NARROW)}))
+    ctx.compute_dtype = FlowContext.compute_dtype.__get__(ctx)
+    leg = FlowLeg(SimpleNamespace(ctx=ctx))
+    x, ids = side.tensor(np.ones((1, 2), np.float32), held), side.tensor(np.arange(3))
+    for component, dtype in (("wide", WIDE), ("narrow", NARROW)):
+        handed = leg._at_component_dtype(component, {"x": x, "ids": ids, "steps": 4})
+        assert side.dtype_of(handed["x"]) == dtype
+        assert handed["ids"] is ids and handed["steps"] == 4
