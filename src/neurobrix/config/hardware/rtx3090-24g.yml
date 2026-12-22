@@ -3,7 +3,6 @@
 
 id: rtx3090-24g
 vendor: nvidia
-preferred_dtype: bfloat16
 summary:
   total_gpus: 1
   total_vram_gb: 24

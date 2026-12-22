@@ -42,7 +42,7 @@ def run_longest_edge_vision(
     resolved = ctx.variable_resolver.resolved
     start = time.perf_counter()
     ensure_loaded(vision_name)
-    pv_t = pixel_values.to(dtype) if hasattr(pixel_values, "to") else pixel_values
+    pv_t = pixel_values.to(ctx.compute_dtype(vision_name)) if hasattr(pixel_values, "to") else pixel_values
     resolved[f"{vision_name}.pixel_values"] = resolved["global.pixel_values"] = pv_t
     if "input::image_sizes" in vis_tensors:
         resolved[f"{vision_name}.image_sizes"] = image_sizes
@@ -55,7 +55,7 @@ def run_longest_edge_vision(
         unload_comp(vision_name)
         release_flow_memory(ctx.primary_device)
     proj_name = vlm.get("vision_projection_component")
-    modal = _run_projector(ctx, ops, proj_name, vis_out, image_sizes, dtype) if proj_name else vis_out
+    modal = _run_projector(ctx, ops, proj_name, vis_out, image_sizes) if proj_name else vis_out
     if modal.ndim == 2:
         modal = modal.reshape(1, int(modal.shape[0]), int(modal.shape[1]))
     modal = modal.to(dtype)
@@ -72,7 +72,7 @@ def run_longest_edge_vision(
     return modal, n_modal, (t, h, w)
 
 
-def _run_projector(ctx, ops, proj_name: str, vis_out, image_sizes, dtype):
+def _run_projector(ctx, ops, proj_name: str, vis_out, image_sizes):
     ensure_loaded, exec_comp, get_out, unload_comp = ops
     resolved = ctx.variable_resolver.resolved
     ensure_loaded(proj_name)
@@ -81,7 +81,7 @@ def _run_projector(ctx, ops, proj_name: str, vis_out, image_sizes, dtype):
         raise RuntimeError(f"ZERO FALLBACK: missing projector graph contract at {gp}.")
     pt = json.loads(gp.read_text(encoding="utf-8")).get("tensors", {})
     feat_shape = (pt.get("input::image_features") or {}).get("shape") or []
-    proj_in = vis_out.to(dtype)
+    proj_in = vis_out.to(ctx.compute_dtype(proj_name))
     if proj_in.ndim == 3 and len(feat_shape) == 2:
         proj_in = proj_in.reshape(int(proj_in.shape[1]), int(proj_in.shape[2]))
     resolved[f"{proj_name}.image_features"] = resolved["global.image_features"] = proj_in

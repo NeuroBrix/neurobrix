@@ -18,10 +18,8 @@
 #                   compute the bound is beyond any activation: no island.
 #   reference     : the path the census runs on. `conservative` = the
 #                   engine's default on fp16 hardware (fp32 matmul store).
-#                   A component Prism pins to fp32 compute as a whole
-#                   (requires_fp32_compute, conv cascades) calibrates there,
-#                   in fp32: its record then shows no island by construction
-#                   and the whole-component pin stays the protection.
+#                   A component its creator runs in fp32 computes in fp32
+#                   everywhere: its record shows no island.
 # ============================================================================
 headroom_bits: 2
 reference: conservative

@@ -347,9 +347,9 @@ def host_tier_pays_off(plan, profile, *, pinned: bool, engine: str = "compiled",
     measured = next((getattr(d, "measured", None) for d in devices if getattr(d, "measured", None)), None)
     if not isinstance(measured, dict):
         return True, ""
-    raw_dtype = getattr(plan, "target_dtype", None) or getattr(kv_plan, "dtype", None)
+    raw_dtype = getattr(kv_plan, "dtype", None)      # the generating model's: the plan's own name is its widest component's
     if not raw_dtype:
-        raise RuntimeError("ZERO FALLBACK: host_tier_pays_off requires plan.target_dtype or kv_plan.dtype; neither is set")
+        raise RuntimeError("ZERO FALLBACK: host_tier_pays_off requires kv_cache_plan.dtype; it is not set")
     dtype = str(raw_dtype)
     tflops, rate_note = _measured_rate(measured.get("matmul_tflops"), engine, dtype)
     h2d_key = "h2d_gbps" if pinned else "h2d_pageable_gbps"

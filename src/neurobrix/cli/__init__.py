@@ -346,7 +346,6 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--max-context', type=int, default=None, dest='max_context', help='Planned max KV context')
     p.add_argument('--batch-size', type=int, default=None, dest='batch_size', help='Planned batch size')
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
-    p.add_argument('--dtype', default=None, help='Planned compute dtype override')
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
     p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')

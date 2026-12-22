@@ -93,24 +93,6 @@ _NVIDIA_DTYPE_MAP = {
     "12": ["float32", "float16", "bfloat16", "float8_e4m3fn"],
 }
 
-# Architecture → preferred dtype (tensor core sweet spot)
-_PREFERRED_DTYPE = {
-    # NVIDIA
-    "kepler": "float32", "maxwell": "float16", "pascal": "float16",
-    "volta": "float16", "turing": "float16",
-    "ampere": "bfloat16", "ada": "bfloat16",
-    "hopper": "bfloat16", "blackwell": "bfloat16", "blackwell_consumer": "bfloat16",
-    # AMD
-    "cdna": "float16", "cdna2": "float16", "cdna3": "bfloat16",
-    "rdna2": "float16", "rdna3": "float16", "rdna4": "float16",
-    # Apple (M1=fp16, M2+=bf16 - refined below by chip generation)
-    "apple_silicon": "float16",
-    # Others
-    "wormhole": "float16", "grayskull": "float16", "blackhole": "bfloat16",
-    "musa": "float16", "birensupa": "float16",
-    "corex": "float16", "hygon_dcu": "float16",
-    "mlu": "float16",
-}
 
 # ---------------------------------------------------------------------------
 # AMD: rocminfo gfx ID → architecture name
@@ -512,17 +494,6 @@ def detect_hardware() -> Dict[str, Any]:
     total_vram_gb = round(total_vram_mb / 1024, 1) if total_vram_mb > 0 else 0
     ram_gb = round(cpu.get("ram_mb", 0) / 1024, 1) if cpu.get("ram_mb") else 0
 
-    # --- Preferred dtype ---
-    if devices:
-        arch = devices[0].get("architecture", "unknown")
-        preferred_dtype = _PREFERRED_DTYPE.get(arch, "float16")
-        # Apple M2+: prefer bf16 (same exponent range as fp32, no overflow)
-        if arch == "apple_silicon" and "bfloat16" in devices[0].get("supports_dtypes", []):
-            preferred_dtype = "bfloat16"
-    else:
-        # CPU-only: derive from CPU features
-        preferred_dtype = _cpu_preferred_dtype(cpu)
-
     # --- Profile ID ---
     if devices:
         model_short = _shorten_gpu_name(devices[0].get("model", "gpu"))
@@ -570,7 +541,6 @@ def detect_hardware() -> Dict[str, Any]:
     profile: Dict[str, Any] = {
         "id": profile_id,
         "vendor": vendor,
-        "preferred_dtype": preferred_dtype,
         "summary": summary,
         "cpu": cpu,
         "devices": devices,
@@ -932,21 +902,6 @@ def _detect_cpu_windows() -> Dict[str, Any]:
         "features": _windows_cpu_features(arch),
         "features_source": WINDOWS_FEATURES_SOURCE,
     }
-
-
-def _cpu_preferred_dtype(cpu: Dict[str, Any]) -> str:
-    """Determine preferred dtype for CPU-only inference."""
-    features = cpu.get("features", [])
-    # Intel AMX - native bf16 matrix ops
-    if "amx_bf16" in features or "amx_tile" in features:
-        return "bfloat16"
-    # AVX512 BF16 extension
-    if "avx512_bf16" in features:
-        return "bfloat16"
-    # ARM FP16 arithmetic (Apple Silicon, Graviton3+)
-    if "fp16" in features or "fphp" in features or "asimdhp" in features:
-        return "float16"
-    return "float32"
 
 
 # ============================================================================

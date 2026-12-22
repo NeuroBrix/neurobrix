@@ -50,9 +50,9 @@ class SpeechCFMLeg(FlowLeg):
     def _run(self, comp: str, _direct: bool = False, **inputs):
         self.engine._ensure_weights_loaded(comp)
         if _direct:
-            raw = self.ctx.executors[comp].run(inputs)
+            raw = self.ctx.executors[comp].run(self._at_component_dtype(comp, inputs))
             return next(iter(raw.values())) if isinstance(raw, dict) else (raw[0] if isinstance(raw, (tuple, list)) else raw)
-        for name, val in inputs.items():
+        for name, val in self._at_component_dtype(comp, inputs).items():
             self.resolved[f"{comp}.{name}"] = val
             self.resolved[f"global.{name}"] = val
         self.engine._execute_component(comp, "forward", None)
@@ -114,18 +114,18 @@ class SpeechCFMLeg(FlowLeg):
         return full_ids[lo:hi], lm_hidden[0, lo:hi].to(device), lo, hi
 
     def _build_speech_prefix(self, audio_bos: int, text_eos: int, norm_proj: bool, c_temb: str, c_hproj: str,
-                             span_ids: List[int], span_hidden: torch.Tensor, device, dtype):
+                             span_ids: List[int], span_hidden: torch.Tensor, device):
         """Build the additive text+hidden conditioning prefix for the codec AR."""
         # span_hidden: [T, H_llm]
         text_emb = self._run(c_temb, input=torch.tensor([span_ids], dtype=torch.long, device=device))  # [1, T, H]
-        proj = self._run(c_hproj, audio_features=span_hidden.to(dtype))  # [1, T, H]
+        proj = self._run(c_hproj, audio_features=span_hidden)  # [1, T, H]
         if proj.dim() == 2:
             proj = proj.unsqueeze(0)
         if norm_proj:
             proj = torch.nn.functional.normalize(proj, p=2, dim=-1)
         merged = text_emb.to(device) + proj.to(device)  # [1, T, H]
         fix_emb = self._run(c_temb, input=torch.tensor([[text_eos, audio_bos]], dtype=torch.long, device=device))  # [1, 2, H]
-        return torch.cat([merged, fix_emb.to(device)], dim=1).to(dtype)
+        return torch.cat([merged, fix_emb.to(device)], dim=1)
 
     def _run_codec_backbone_step(
         self,
@@ -134,7 +134,6 @@ class SpeechCFMLeg(FlowLeg):
         use_buckets: bool,
         pos_cache: Dict[int, torch.Tensor],
         device,
-        dtype,
         max_pos: Optional[int] = None,
     ) -> torch.Tensor:
         """Run one codec AR backbone step with optional power-of-two causal bucketing."""
@@ -157,16 +156,17 @@ class SpeechCFMLeg(FlowLeg):
             if use_buckets:
                 pos_cache[bucket] = pos
         hidden = self._run(c_bb, inputs_embeds=feed, position_ids=pos)
-        return hidden[:, seq_len - 1 : seq_len].contiguous().to(dtype)
+        return hidden[:, seq_len - 1 : seq_len].contiguous()
 
     def _generate_codec_codes(self, codec_eos: int, min_new: int, max_new: int, samp_vals, slots,
-                              prefix: torch.Tensor, seed: int, device, dtype) -> List[int]:
+                              prefix: torch.Tensor, seed: int, device) -> List[int]:
         """Run the full-context codec AR loop using SeededDrawStream."""
         c_bb, c_head, c_cemb = slots["backbone"], slots["codec_head"], slots["codec_embedding"]
         stream = SeededDrawStream(seed)
         temp, top_p, top_k, min_keep, rep, rep_win = samp_vals
         codes: List[int] = []
-        context = prefix
+        dtype = self.ctx.compute_dtype(c_bb)   # the context is the backbone's input
+        context = prefix.to(dtype)
         bb_exec = self.ctx.executors.get(c_bb)
         bb_dag = getattr(bb_exec, "_dag", None) if bb_exec is not None else None
         use_buckets = is_causal_backbone_dag(bb_dag)
@@ -183,7 +183,7 @@ class SpeechCFMLeg(FlowLeg):
         # vendor token2wav replay 2026-08-02). For the last-row read the
         # growing-context forward is exactly the vendor's KV decode.
         for t in range(max_new):
-            last = self._run_codec_backbone_step(c_bb, context, use_buckets, pos_cache, device, dtype, max_pos)
+            last = self._run_codec_backbone_step(c_bb, context, use_buckets, pos_cache, device, max_pos)
             logits = self._run(c_head, input=last)
             z = logits.reshape(-1).float().cpu().numpy().astype(np.float64)
             code = stream.draw_chattts(z, temp, top_p, top_k, min_tokens_to_keep=min_keep, seen_ids=codes, repetition_penalty=rep, penalty_window=rep_win, eos_masked=(t < min_new), eos_id=codec_eos)
@@ -196,13 +196,13 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] {len(codes)} speech codes")
         return codes
 
-    def _encode(self, c_fenc: str, all_tok, xvec, pmel, dtype):
+    def _encode(self, c_fenc: str, all_tok, xvec, pmel):
         """flow_encoder on the prompt + generated tokens: (h [1, Tm, mel] fp32, spks, conds [1, mel, Tm] or None).
         An encoder that declares the reference-mel input is handed `pmel[None]` and returns the condition itself."""
         inputs = {"token": all_tok, "embedding": xvec}
         takes_prompt = ENCODER_PROMPT_INPUT in graph_input_names(self.ctx.executors.get(c_fenc))
         if takes_prompt:
-            inputs[ENCODER_PROMPT_INPUT] = pmel.unsqueeze(0).to(dtype)
+            inputs[ENCODER_PROMPT_INPUT] = pmel.unsqueeze(0)
         fe_out = self._run(c_fenc, **inputs)
         if not isinstance(fe_out, (tuple, list)):
             raise RuntimeError("ZERO FALLBACK: flow_encoder must return (h, spk) - rebuild the container's flow_encoder component.")
@@ -210,11 +210,11 @@ class SpeechCFMLeg(FlowLeg):
             raise RuntimeError(f"ZERO FALLBACK: flow_encoder takes '{ENCODER_PROMPT_INPUT}' but returns no conds (third output) - rebuild its component.")
         return fe_out[0].float(), fe_out[1], (fe_out[2].float() if takes_prompt else None)
 
-    def _solve_cfm_mel(self, slots, voc, all_tok, xvec, pmel, seed, device, dtype):
+    def _solve_cfm_mel(self, slots, voc, all_tok, xvec, pmel, seed, device):
         """Run flow_encoder and the CFG CFM Euler integration on the t_scheduler grid to produce mel."""
         n_steps, cfg_rate = cfm_steps(self.resolved, voc), float(require(voc, "inference_cfg_rate", "CFM"))
         mel_bins = int(require(voc, "mel_bins", "vocoder geometry"))
-        h, spk_p, conds = self._encode(slots["flow_encoder"], all_tok, xvec, pmel, dtype)
+        h, spk_p, conds = self._encode(slots["flow_encoder"], all_tok, xvec, pmel)
         trim = encoder_trim(voc)
         if trim:
             h = h[:, :int(h.shape[1]) - trim]
@@ -241,9 +241,9 @@ class SpeechCFMLeg(FlowLeg):
         t_cur, dt = ts[0], ts[1] - ts[0]
         for stp in range(1, n_steps + 1):
             dphi = self._run(
-                slots["flow_decoder"], x=torch.cat([x, x], dim=0).to(dtype), mask=mask_in.to(dtype),
-                mu=mu_in.to(dtype), t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32).to(dtype),
-                spks=spks_in.to(dtype), cond=cond_in.to(dtype),
+                slots["flow_decoder"], x=torch.cat([x, x], dim=0), mask=mask_in,
+                mu=mu_in, t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32),
+                spks=spks_in, cond=cond_in,
             )
             dphi = (dphi[0] if isinstance(dphi, (tuple, list)) else dphi).float()
             d_c, d_u = dphi.chunk(2, dim=0)
@@ -255,7 +255,7 @@ class SpeechCFMLeg(FlowLeg):
         log.debug(f"   [speech_cfm] CFM {n_steps} steps -> mel {list(mel.shape)}")
         return mel
 
-    def _encode_reference_audio(self, sp, comps, voc, ref_path: str, device, dtype):
+    def _encode_reference_audio(self, sp, comps, voc, ref_path: str, device):
         """Run declared speaker_encoder and speech_tokenizer on `--reference-audio` using per-encoder DSP blocks."""
         from neurobrix.core.flow.speech_cfm import extract_reference_mel_np, reference_audio_encoder_slots
         from neurobrix.core.flow.speech_ref_dsp import (
@@ -266,9 +266,9 @@ class SpeechCFMLeg(FlowLeg):
         sp_enc, st_comp = ref_slots["speaker_encoder"], ref_slots["speech_tokenizer"]
         sp_dsp = resolve_encoder_dsp(sp, "speaker_encoder_dsp")
         sp_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[sp_enc], "_dag", None), sp_dsp)
-        sp_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt, dtype)) for k, a, dt in sp_pairs}
+        sp_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for k, a, dt in sp_pairs}
         xv_t = self._run(sp_enc, _direct=True, **sp_kwargs)
-        xvec = xv_t.to(device=device, dtype=dtype)
+        xvec = xv_t.to(device=device)
         if not self.ctx.persistent_mode:
             self.engine.unload_component_weights(sp_enc)
 
@@ -278,7 +278,7 @@ class SpeechCFMLeg(FlowLeg):
         else:
             st_dsp = resolve_encoder_dsp(sp, "speech_tokenizer_dsp")
             st_pairs = extract_graph_audio_inputs(ref_path, getattr(self.ctx.executors[st_comp], "_dag", None), st_dsp)
-            st_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt, dtype)) for k, a, dt in st_pairs}
+            st_kwargs = {k: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for k, a, dt in st_pairs}
             pt_t = self._run(st_comp, _direct=True, **st_kwargs)
             ptoks = pt_t.to(device=device, dtype=torch.long)
             if ptoks.dim() == 1:
@@ -292,7 +292,7 @@ class SpeechCFMLeg(FlowLeg):
         pmel = torch.from_numpy(pmel_np).to(device=device, dtype=torch.float32)
         return xvec, ptoks, pmel, "reference_audio"
 
-    def token2wav(self, codes: List[int], seed: int, device, dtype, span_ids: List[int]) -> None:
+    def token2wav(self, codes: List[int], seed: int, device, span_ids: List[int]) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
         speaker constants -> flow_encoder -> CFM -> vocoder; the waveform bound as `global.output_audio`, its rate
         as `global.audio_sample_rate`. `span_ids` are the text ids the codes speak (the diagnostic dump's)."""
@@ -302,16 +302,16 @@ class SpeechCFMLeg(FlowLeg):
         from neurobrix.core.flow.audio_utils import reference_audio_path
         ref_path = reference_audio_path(self.resolved)
         if ref_path is not None:
-            xvec, ptoks, pmel, req_spk = self._encode_reference_audio(sp, comps, voc, ref_path, device, dtype)
+            xvec, ptoks, pmel, req_spk = self._encode_reference_audio(sp, comps, voc, ref_path, device)
         else:
             consts = self._load_speaker_constants()
             kb, req_spk = speaker_key(sp, self.resolved, consts)
-            xvec = consts[f"{kb}.xvector"].to(device=device, dtype=dtype)
+            xvec = consts[f"{kb}.xvector"].to(device=device)
             ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
             pmel = consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32)
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)  # [1, Tp+Tg]
-        mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device, dtype)  # [1, 80, Tg*up]
-        wav = self._run(slots["vocoder"], speech_feat=mel.to(dtype))
+        mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device)  # [1, 80, Tg*up]
+        wav = self._run(slots["vocoder"], speech_feat=mel)
         waveform = (wav[0] if isinstance(wav, (tuple, list)) else wav).reshape(-1).float()
         dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), waveform.detach().cpu().numpy(), req_spk)
         self.resolved["global.output_audio"] = waveform
@@ -320,7 +320,7 @@ class SpeechCFMLeg(FlowLeg):
     def run(self, state: Dict[str, Any]) -> None:
         sp = speech_contract(self.ctx)
         t0 = time.perf_counter()
-        device, dtype = state["device"], state["dtype"]
+        device = state["device"]
         comps = require(sp, "components", "functional component slots")
         tts_bos, tts_eos = int(require(sp, "tts_bos_token_id", "tts span")), int(require(sp, "tts_eos_token_id", "tts span"))
         audio_bos, text_eos = int(require(sp, "audio_bos_token_id", "prefix ids")), int(require(sp, "text_eos_token_id", "prefix ids"))
@@ -347,10 +347,10 @@ class SpeechCFMLeg(FlowLeg):
         span_ids, span_hidden, lo, hi = self._extract_tts_span(tts_bos, tts_eos, state["full_ids"], state["lm_hidden"], device)
         log.debug(f"   [speech_cfm] tts span [{lo}:{hi}) - {len(span_ids)} tokens, seed={seed}")
         # ── 2. condition: additive merge + prefix ────────────────────
-        prefix = self._build_speech_prefix(audio_bos, text_eos, norm_proj, slots["text_embedding"], slots["hidden_projection"], span_ids, span_hidden, device, dtype)
+        prefix = self._build_speech_prefix(audio_bos, text_eos, norm_proj, slots["text_embedding"], slots["hidden_projection"], span_ids, span_hidden, device)
         # ── 3. codec AR loop (shared seeded frontier) ────────────────
-        codes = self._generate_codec_codes(codec_eos, min_new, max_new, samp_vals, slots, prefix, seed, device, dtype)
+        codes = self._generate_codec_codes(codec_eos, min_new, max_new, samp_vals, slots, prefix, seed, device)
         # ── 4. token2wav: constants → flow → CFM → vocoder ──────────
-        self.token2wav(codes, seed, device, dtype, span_ids)
+        self.token2wav(codes, seed, device, span_ids)
         log.debug(f"   [speech_cfm] waveform {int(self.resolved['global.output_audio'].numel())} samples @ "
                   f"{self.resolved['global.audio_sample_rate']} Hz in {time.perf_counter() - t0:.1f}s")

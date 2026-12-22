@@ -389,7 +389,6 @@ def load_profile(hardware_id: str) -> PrismProfile:
         devices=devices,
         topology=topology,
         cpu=cpu_config,
-        preferred_dtype=data.get("preferred_dtype", None),
         # the vendor's block (the architecture's facts) under the profile's (this machine's, measured by the engine), key by
         # key, into its tables (weight_reload_gbps: {engine: {stored}}) - the reference GPU host's 1.12 rule, 2026-11-03 22:54
         host_measured=engine_facts.of_engine(

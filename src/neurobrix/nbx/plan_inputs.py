@@ -233,7 +233,7 @@ def _synthesize_weights_index_payload(
         "version": wi.get("version", "1.0"),
         "format": wi.get("format", "safetensors"),
         "component": wi.get("component") or cname,
-        "dtype": wi.get("dtype") or comp_spec.get("dtype"),
+        "dtype": wi.get("dtype"),
         "shards": shards_by_name,
         "tensors": tensors,
     }
@@ -304,8 +304,6 @@ def materialize_plan_inputs(plan_inputs: Dict[str, Any], root_dir: Path) -> Tupl
         manifest["family"] = plan_inputs["family"]
     if "nbx_container_version" not in manifest and plan_inputs.get("nbx_container_version") is not None:
         manifest["nbx_container_version"] = plan_inputs["nbx_container_version"]
-    if "dtype" not in manifest and plan_inputs.get("dtype") is not None:
-        manifest["dtype"] = plan_inputs["dtype"]
 
     refuse_unsupported_nbx_container_version(manifest, container="plan-inputs")
     cdir = _safe_child_path(Path(root_dir), manifest.get("model_name"), field="model_name")

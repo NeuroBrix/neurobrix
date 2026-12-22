@@ -73,44 +73,6 @@ class ComponentData:
         """
         return self.graph is not None or (self.weight_paths is not None and len(self.weight_paths) > 0)
 
-    def get_dominant_dtype(self) -> str:
-        """
-        Get dominant dtype for this component.
-
-        Priority:
-        1. profile.hints.dtype (ACTUAL weight dtype from build hints)
-        2. config.torch_dtype (HuggingFace original - actual weight dtype)
-        3. profile.dtype (build-time dtype - may differ from weights if hardware converted)
-        4. float32 (fallback)
-
-        CRITICAL: profile.dtype is build-time dtype (after hardware conversion).
-        For bf16 models on V100, build runs as fp16 but weights remain bf16.
-        We need the ACTUAL weight dtype to choose correct conversion:
-        - bf16 → fp32 (same exponent range, no overflow)
-        - bf16 → fp16 would cause precision loss
-        """
-        # PRIORITY 1: hints.dtype from profile (ACTUAL weight dtype)
-        # This is the dtype of weights BEFORE any build-time conversion
-        if self.profile:
-            hints = self.profile.get("hints", {})
-            hints_dtype = hints.get("dtype")
-            if hints_dtype:
-                return hints_dtype
-
-        # PRIORITY 2: torch_dtype from HF config (original model dtype)
-        torch_dtype = self.config.get("torch_dtype")
-        if torch_dtype:
-            return torch_dtype
-
-        # PRIORITY 3: profile.dtype (build-time, may differ from weights)
-        if self.profile:
-            profile_dtype = self.profile.get("dtype")
-            if profile_dtype:
-                return profile_dtype
-
-        # Default
-        return "float32"
-
 
 class NBXContainer:
     """

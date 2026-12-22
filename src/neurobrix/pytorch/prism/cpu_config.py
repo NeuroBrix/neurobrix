@@ -13,7 +13,7 @@ import logging
 from typing import Dict, TYPE_CHECKING
 
 if TYPE_CHECKING:  # R33: the ATen branch imports it; shared code only annotates
-    import torch
+    pass
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -91,12 +91,6 @@ _ISA_HIERARCHY = [
     (["avx"], "AVX"),
     (["sse4_2"], "SSE41"),
 ]
-
-# ISA features required for dtype correctness on CPU
-_DTYPE_ISA_REQUIREMENTS = {
-    "bfloat16": {"recommended": ["amx_bf16", "avx512_bf16"], "minimum": ["avx512f"]},
-    "float16": {"recommended": ["f16c"], "minimum": ["avx2"]},
-}
 
 # =============================================================================
 # CPU offload strategies that involve CPU in compute
@@ -178,42 +172,6 @@ def apply_dnnl_isa(cpu: CPUConfig) -> None:
     logger.debug(f"No recognized ISA features in {cpu.features}, DNNL_MAX_CPU_ISA not set")
 
 
-def validate_dtype_isa(cpu: CPUConfig, preferred_dtype: Optional[str]) -> None:
-    """
-    Validate preferred_dtype compatibility with CPU ISA features.
-
-    Warns if dtype chosen is suboptimal for the CPU.
-    Does NOT crash - dtype may still work via software emulation.
-    ZERO HARDCODE: requirements from _DTYPE_ISA_REQUIREMENTS.
-    """
-    if preferred_dtype is None:
-        return
-
-    # ARM (Apple Silicon, Jetson) has native fp16/bf16 via NEON - skip x86 ISA checks
-    if cpu.architecture in ("arm64", "aarch64"):
-        return
-
-    requirements = _DTYPE_ISA_REQUIREMENTS.get(preferred_dtype)
-    if requirements is None:
-        return  # float32 always works
-
-    feature_set = set(cpu.features)
-    has_recommended = any(f in feature_set for f in requirements["recommended"])
-    has_minimum = any(f in feature_set for f in requirements["minimum"])
-
-    if not has_minimum:
-        logger.warning(
-            f"[CPU] preferred_dtype={preferred_dtype} but CPU lacks "
-            f"minimum ISA features {requirements['minimum']}. "
-            f"Performance may be severely degraded."
-        )
-    elif not has_recommended:
-        logger.debug(
-            f"[CPU] preferred_dtype={preferred_dtype} - works but CPU lacks "
-            f"optimal features {requirements['recommended']}"
-        )
-
-
 #: The share of the installed RAM a process may hold page-locked for weights. Its source, by name: zero3's offload
 #: rule (`should_pin_memory`, the zero3 rewrite of 2026-03-03), written when pinning made a page-locked copy beside
 #: each pageable original (per-weight `pin_memory()`), so the weights at most twice this share. Neither zero3's one
@@ -254,7 +212,6 @@ def apply_cpu_config(
     cpu: CPUConfig,
     strategy: str,
     device_count: int,
-    preferred_dtype: Optional[str] = None,
     mode: str = "compiled",
 ) -> None:
     """
@@ -266,4 +223,3 @@ def apply_cpu_config(
     involves_cpu = strategy_involves_cpu(strategy, device_count)
     apply_dnnl_isa(cpu)
     apply_thread_config(cpu, involves_cpu, mode)
-    validate_dtype_isa(cpu, preferred_dtype)

@@ -37,19 +37,6 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
     3. Output postprocessing (tokens->text or waveform->file)
     """
 
-    def _get_compute_dtype(self) -> str:
-        """Return compute dtype as a STRING (e.g. "float16", "bfloat16").
-
-        ZERO TORCH IN TRITON: this method MUST NOT import or return
-        torch.dtype.
-
-        Resolved from the Prism plan via the triton-side resolver
-        (`triton/dtype.py:resolve_compute_dtype`) - the plan is the
-        authority, the manifest is only its no-plan fallback.
-        """
-        from neurobrix.triton.dtype import resolve_compute_dtype
-        return resolve_compute_dtype(self.ctx)
-
     def execute(self) -> Dict[str, Any]:
         """Execute the audio pipeline from topology.json flow.audio."""
         from neurobrix.core.flow.audio_utils import refuse_reference_audio_on_preset_only

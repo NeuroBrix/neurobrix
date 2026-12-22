@@ -1233,7 +1233,7 @@ def verdict(r: dict) -> str:
             if o.get("rc") != 0:
                 tail += "; the oracle did not run"
             elif o.get("corrected_identical"):
-                tail += f"; corrected output IDENTICAL to the sequential oracle"
+                tail += "; corrected output IDENTICAL to the sequential oracle"
             else:
                 dd = o.get("diff") or {}
                 m = dd.get("psnr_db", dd.get("snr_db", dd.get("psnr_mean_db")))
@@ -1506,15 +1506,6 @@ def lock_holder_alive(text: str) -> bool:
 ARM_LABELS = ("A", "B")
 
 
-# The ignored pointers a measurement depends on. They are gitignored BY DESIGN,
-# so a fresh checkout has none of them, and a worktree without them measures a
-# different engine from the one anybody meant: Prism's registry flags read False
-# there. Two GPU hours went to exactly that on 2026-09-05 - PixArt VAE fp32 vs
-# fp16 - and the answer was blamed on the change rather than on the tree.
-#: The registry pointer only: it is the one ignored file beside src/ that the engine reads.
-FROZEN_POINTERS = (".nbx_registry",)
-
-
 FLIGHTREC_OPT = "--allow-unrecorded"
 
 
@@ -1591,7 +1582,7 @@ def frozen_src_refusal(src, repo_root):
 
     So it is a precondition, checked before a second of card is spent, and it
     refuses three things: no `--src`; a `--src` inside the live repository; a
-    `--src` whose worktree does not carry the ignored pointers.
+    `--src` that does not exist.
     """
     if src is None:
         return ("no --src: the engine is installed editable, so a campaign "
@@ -1606,13 +1597,6 @@ def frozen_src_refusal(src, repo_root):
                 f"worktree and point --src at its src/")
     if not src.is_dir():
         return f"--src {src} does not exist"
-    worktree = src.parent
-    missing = [p for p in FROZEN_POINTERS if not (worktree / p).exists()]
-    if missing:
-        return (f"--src {src} is a worktree without {', '.join(missing)}: these "
-                f"are gitignored by design, so a fresh checkout has none of them "
-                f"and the registry's flags read False there. Copy or link them "
-                f"beside src/ before measuring")
     return None
 
 
@@ -1630,8 +1614,8 @@ def frozen_trees_refusal(trees, repo_root):
     `--src` beside `--trees` to get past it, which is the shape of every bypass
     this discipline is meant to prevent.
 
-    Each path gets the SAME three checks as `--src`: it exists, it is not inside
-    the live repository, and its worktree carries the ignored pointers.
+    Each path gets the SAME checks as `--src`: it exists, and it is not inside
+    the live repository.
     """
     if not trees:
         return "no --trees"

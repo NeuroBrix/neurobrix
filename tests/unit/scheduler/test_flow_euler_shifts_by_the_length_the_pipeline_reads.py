@@ -99,16 +99,6 @@ def test_an_unknown_or_incomplete_declaration_is_refused(engine, decl):
         engine(decl)
 
 
-def test_the_container_flag_reaches_the_scheduler_config():
-    from neurobrix.nbx import component_flags
-    from neurobrix.core.runtime.registry_flags import get_component_flag
-    component_flags.register("a-model", {"scheduler": {"shift": 1.0, "dynamic_shift_length": PER_FRAME}})
-    try:
-        assert get_component_flag("a-model", "scheduler", "dynamic_shift_length") == PER_FRAME
-    finally:
-        component_flags.clear()
-
-
 def test_the_runtime_pointer_resolves_to_the_request_s_latent_frames():
     from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
     vr = VariableResolver.__new__(VariableResolver)

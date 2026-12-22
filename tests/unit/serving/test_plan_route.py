@@ -7,7 +7,6 @@ import urllib.request
 from types import SimpleNamespace
 
 from neurobrix import branch_door
-from neurobrix.nbx import component_flags
 from neurobrix.nbx.plan_inputs import extract_plan_inputs
 from neurobrix.serving.openai_api.door import HttpDoor
 from tests.unit.nbx.test_plan_inputs import _write_synthetic_llm_nbx
@@ -98,9 +97,6 @@ def test_b1_b3_b4_m1_m2_http_v1_plan_hub_slug_only_and_read_only_daemon(tmp_path
     monkeypatch.setattr(_requests, "get", fake_get)
     monkeypatch.setattr("neurobrix.cli.utils.REGISTRY_URL", "https://hub.example")
 
-    component_flags.clear()
-    component_flags.register("Synthetic-Tiny-LLM", {"model": {"requires_fp32_compute": True}})
-
     branch_door._CHOSEN[0] = None
     branch_door.choose("triton")
     door = HttpDoor(_FakeDaemon("triton_sequential", hw_profile=hw), host="127.0.0.1", port=0)
@@ -119,8 +115,6 @@ def test_b1_b3_b4_m1_m2_http_v1_plan_hub_slug_only_and_read_only_daemon(tmp_path
         st2, body2 = _http_call(f"{base}/plan?target=acme/tiny&max_tokens=32&no_resolution_binning=true")
         assert st2 == 200
         assert body2["mode"] == "triton_sequential"
-
-        assert component_flags.get("Synthetic-Tiny-LLM", "model", "requires_fp32_compute") is True
 
         for bad_body in (
             {"target": "http://169.254.169.254/latest/meta-data/"},
@@ -148,7 +142,6 @@ def test_b1_b3_b4_m1_m2_http_v1_plan_hub_slug_only_and_read_only_daemon(tmp_path
         assert len(seen_urls) == 2
     finally:
         door.close()
-        component_flags.clear()
 
 
 def test_m3_http_v1_plan_requires_bearer_auth(monkeypatch):

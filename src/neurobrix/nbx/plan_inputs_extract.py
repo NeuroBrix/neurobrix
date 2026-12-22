@@ -28,11 +28,11 @@ _FIXED_SUBFILES = ("profile.json", "runtime.json", "stream.json", "stream_first.
 
 # --- What the planner reads: the allow-list. A key not named here never leaves the container. ---------------------
 #: manifest keys read while planning: the version gate (`nbx/spec.refuse_unsupported_nbx_container_version`), the
-#: name and family (`cli/commands/run.plan_container`), the dtype (`prism/request_config.py`), the component table
+#: name and family (`cli/commands/run.plan_container`), the component table
 #: (`prism/solver.py`), the modules (`cli/commands/run.py`, the prompt's tokenizer); the VAE scale is read from the
 #: VAE components' profiles (`core/runtime/resolution/container_size`, contract 2.2), never from the manifest
 PLANNED_MANIFEST_KEYS = frozenset({
-    "nbx_container_version", "model_name", "family", "dtype", "components", "modules",
+    "nbx_container_version", "model_name", "family", "components", "modules",
 })
 #: graph-shaped files (graph.json, stream_first.json, stream_next.json): the keys Prism, its profiler and the
 #: plan-time graph passes read (`pytorch|triton/prism/{solver,profiler,layer_partition}.py`,
@@ -325,13 +325,7 @@ def _build_component_entry(
     profile = _read_json_bytes(files.pop("profile.json", None))
     wi_raw = _read_json_bytes(files.pop("weights_index.json", None))
 
-    comp_dtype = (profile or {}).get("hints", {}).get("dtype") or config.get("torch_dtype")
-    if comp_dtype is None and wi_raw is not None:
-        comp_dtype = wi_raw.get("dtype")
-    entry: Dict[str, Any] = {
-        "category": get_category_from_config(config),
-        "dtype": comp_dtype,
-    }
+    entry: Dict[str, Any] = {"category": get_category_from_config(config)}
     if config:
         entry["config"] = config
     if any(fname != "config.json" for fname in config_files):
@@ -344,19 +338,10 @@ def _build_component_entry(
             wi["shards"] = {Path(k).name: int(v) for k, v in shard_sizes.items()}
             wi["total_bytes"] = max(int(wi.get("total_bytes") or 0), sum(wi["shards"].values()))
         entry["weights_index"] = wi
+        entry["dtype"] = wi["dtype"]        # the stored dtype; what the component computes in is its profile's to state
     elif shard_sizes:
-        if not comp_dtype:
-            raise ValueError(f"Missing dtype for component {comp_name!r} weights")
-        tot = sum(shard_sizes.values())
-        entry["weights_index"] = {
-            "version": "1.0",
-            "component": comp_name,
-            "dtype": comp_dtype,
-            "total_bytes": tot,
-            "dtype_bytes": {str(comp_dtype): tot},
-            "shards": {Path(k).name: int(v) for k, v in shard_sizes.items()},
-            "tensor_count": 0,
-        }
+        raise ValueError(f"components/{comp_name} holds weight files and no weights_index.json: their stored dtypes "
+                         "cannot be read.")
     graph_digest = hashlib.sha256(files["graph.json"]).hexdigest() if "graph.json" in files else None
     for key in GRAPH_SHAPED_ENTRIES:
         graph_raw = _read_json_bytes(files.pop(f"{key}.json", None))
@@ -424,7 +409,6 @@ def _assemble_plan_inputs(
         "nbx_container_version": ver,
         "model_name": manifest.get("model_name"),
         "family": manifest.get("family"),
-        "dtype": manifest.get("dtype"),
         "download_size_bytes": download_size_bytes,
         "total_weight_bytes": total_weight_bytes,
         "dtype_breakdown": dtype_breakdown,

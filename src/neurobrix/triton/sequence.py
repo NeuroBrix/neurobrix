@@ -408,7 +408,7 @@ class TritonSequence(SequenceSteps):
     def set_precision_contract(self, safe: bool, fp32_op_uids=(), narrow_op_uids=()) -> None:
         """The component's precision contract - the flag AND the per-op
         islands of the calibration record (the same sets the compiled
-        engine honours; D-PRECISION-CONTRACT-TRITON-PARITY closed 2026-09-06).
+        engine honours).
         Set after construction, before compile()."""
         self._activations_fp16_safe = bool(safe)
         self._dtype_engine.set_precision_contract(safe, fp32_op_uids, narrow_op_uids)
