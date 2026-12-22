@@ -4812,9 +4812,11 @@ class PrismSolver:
 
     def _kv_sequences(self, container) -> int:
         """How many sequences the decode cache holds at once (`lm_facts.decode_sequences`): the
-        guidance batch of an image-AR generation, the negative context of a next-token diffusion."""
+        guidance batch of an image-AR generation, a speech LM's guided context, the negative context of a
+        next-token diffusion - each decided by its component's contract 2.2 facts in the container's cache."""
         from neurobrix.core.runtime.lm_facts import decode_sequences
-        return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {})
+        return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {},
+                                cache_path=getattr(container, "cache_path", None))
 
     def _cached_keys(self, container, comp_name: str, input_config) -> Optional[int]:
         """The cached keys `comp_name`'s attention reads beside its own rows: a serving session's prefill chunk over the

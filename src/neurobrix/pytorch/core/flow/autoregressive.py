@@ -24,12 +24,12 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
-from neurobrix.core.runtime.lm_facts import image_guidance_weight   # one reader, both engines
+from neurobrix.core.guidance_cascade import guidance_cascade   # one reader: both engines and Prism
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 from neurobrix.pytorch.torch_dtypes import itemsize as _itemsize   # this branch's width reader
 from neurobrix.pytorch.core.runtime.graph.sequence_graph import MAX_STEP_ROWS
-from neurobrix.core.flow.autoregressive import claim_the_executor, build_generator_config, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
+from neurobrix.core.flow.autoregressive import claim_the_executor, build_generator_config, image_ar_component, detect_int_arange_for_rope, get_graph_input_name, log, reset_recurrent_on_error  # this file's pure names: one object, shared state
 
 #: tokens drafted per n-gram verify pass: a verify step brings its token and these, the rows a captured step key carries
 #: at most (sequence_graph.MAX_STEP_ROWS); the Triton twin drafts as many (triton/flow/ngram_speculative.MAX_DRAFT)
@@ -695,6 +695,7 @@ class ImageStrategy(GenerationStrategy):
         output_extractor,
         ensure_weights_fn: Callable,
         cfg_weight: float,
+        guided: bool,
         cfg_formula: str,
         vq_token_offset: int,
         defaults: Dict,
@@ -707,7 +708,7 @@ class ImageStrategy(GenerationStrategy):
         self._output_extractor = output_extractor
         self._ensure_weights = ensure_weights_fn
         self._cfg_weight = cfg_weight
-        self._use_cfg = cfg_weight > 1.0
+        self._use_cfg = guided
         self._vq_token_offset = vq_token_offset
         self._defaults = defaults
 
@@ -766,7 +767,7 @@ class ImageStrategy(GenerationStrategy):
 
     def process_output(self, generated_tokens: torch.Tensor, ctx: FlowContext) -> None:
         # Load decoder weights
-        decoder_name = ctx.pkg.topology["flow"]["generation"].get("decoder_component", "gen_vision_model")
+        decoder_name = image_ar_component(ctx.pkg.topology["flow"]["generation"], "decoder_component")
         if decoder_name in ctx.executors:
             self._ensure_weights(decoder_name)
 
@@ -1307,7 +1308,6 @@ class AutoregressiveHandler(FlowHandler):
     def _setup_kv_cache(self, executor, lm_config: Dict[str, Any], dag: Dict[str, Any], device: str, dtype):
         """Configure SDPA KV cache wrapper (or recompute oracle) and register op interceptors."""
         import os as _os_kv
-        from neurobrix.pytorch.core.module.cache.factory import StateCacheFactory
         sdpa_op_types = {
             "aten::scaled_dot_product_attention",
             "aten::_scaled_dot_product_efficient_attention",
@@ -1492,9 +1492,9 @@ class AutoregressiveHandler(FlowHandler):
 
         elif gen_type == "autoregressive_image":
             # Get component executors
-            head_name = gen_info.get("head_component", "gen_head")
-            embed_name = gen_info.get("embed_component", "gen_embed")
-            aligner_name = gen_info.get("aligner_component", "gen_aligner")
+            head_name = image_ar_component(gen_info, "head_component")
+            embed_name = image_ar_component(gen_info, "embed_component")
+            aligner_name = image_ar_component(gen_info, "aligner_component")
 
             for comp_name in [head_name, embed_name, aligner_name]:
                 if comp_name in self.ctx.executors:
@@ -1508,8 +1508,10 @@ class AutoregressiveHandler(FlowHandler):
                 missing = [n for n, e in [(head_name, head_executor), (embed_name, embed_executor), (aligner_name, aligner_executor)] if e is None]
                 raise RuntimeError(f"ZERO FALLBACK: Missing VQ executors: {missing}")
 
-            # the request's guidance weight, else the container's: the one reader both engines ask (lm_facts)
-            cfg_weight = image_guidance_weight(self.ctx.variable_resolver.resolved, defaults)
+            # the request's guidance weight, else the container's, and the head's own decision (its contract 2.2
+            # guidance_mode and formula's neutral scale, amendment 14): the one cascade both engines and Prism ask
+            cfg_weight, guided = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
+                                                  self.ctx.pkg.cache_path)
             # VQ token offset
             lm_vocab_size = defaults.get("lm_vocab_size")
             codebook_size = defaults.get("codebook_size")
@@ -1523,10 +1525,11 @@ class AutoregressiveHandler(FlowHandler):
                 head_executor=head_executor,
                 embed_executor=embed_executor,
                 aligner_executor=aligner_executor,
-                decoder_executor=self.ctx.executors.get(gen_info.get("decoder_component", "gen_vision_model")),
+                decoder_executor=self.ctx.executors.get(image_ar_component(gen_info, "decoder_component")),
                 output_extractor=self._output_extractor,
                 ensure_weights_fn=self._ensure_weights_loaded,
                 cfg_weight=cfg_weight,
+                guided=guided,
                 cfg_formula=cfg_formula_of(self.ctx.pkg.cache_path, head_name),   # contract 2.2, the head's own
                 vq_token_offset=vq_token_offset,
                 defaults=defaults,
@@ -1582,7 +1585,8 @@ class AutoregressiveHandler(FlowHandler):
         # CFG check (image only)
         use_cfg = False
         if gen_type == "autoregressive_image":
-            use_cfg = image_guidance_weight(self.ctx.variable_resolver.resolved, defaults) > 1.0
+            _, use_cfg = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
+                                          self.ctx.pkg.cache_path)
 
         input_ids_cond = tp.tokenize(prompt, device, is_unconditional=False)
 
@@ -1596,12 +1600,12 @@ class AutoregressiveHandler(FlowHandler):
 
     def _unload_non_lm_weights(self, gen_info: Dict) -> None:
         """Unload component weights after generation."""
-        comp_names = [
-            gen_info.get("head_component", "gen_head"),
-            gen_info.get("embed_component", "gen_embed"),
-            gen_info.get("aligner_component", "gen_aligner"),
-            gen_info.get("decoder_component", "gen_vision_model"),
-        ]
+        # an image-AR generation's own components; a text generation keeps its language model and its head
+        if gen_info.get("type") != "autoregressive_image":
+            comp_names = []
+        else:
+            comp_names = [image_ar_component(gen_info, r) for r in ("head_component", "embed_component",
+                                                                     "aligner_component", "decoder_component")]
         for comp_name in comp_names:
             if comp_name in self.ctx.executors:
                 self._unload_component_weights(comp_name)

@@ -13,14 +13,18 @@ SRC = Path(__file__).resolve().parents[3] / "src"
 PROBE = r"""
 import sys, json
 from neurobrix.core.runtime.lm_facts import decode_sequences
-topo = {"flow": {"type": "tts_llm"}, "extracted_values": {"_global": {"guidance_scale": 1.5}}}
-n = decode_sequences(topo, {}, None)
+topo = {"flow": {"type": "tts_llm", "stages": [{"component": "t3_cfg", "execution": "autoregressive"}]}}
+n = decode_sequences(topo, {"guidance_scale": 0.5}, None, sys.argv[1])
 print(json.dumps({"n": n, "torch": "torch" in sys.modules}))
 """
 
 
-def test_the_cascade_reads_without_torch():
-    r = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True,
+def test_the_cascade_reads_without_torch(tmp_path):
+    t3 = tmp_path / "components" / "t3_cfg"
+    t3.mkdir(parents=True)
+    (t3 / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": "pos_plus_scale_diff"}}), encoding="utf-8")
+    r = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path)], capture_output=True, text=True,
                        env={"PYTHONPATH": str(SRC), "PATH": "/usr/bin:/bin"})
     assert r.returncode == 0, r.stderr[-800:]
     out = json.loads(r.stdout.strip().splitlines()[-1])

@@ -45,8 +45,7 @@ def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
 
 @pytest.mark.parametrize("defaults, manifest, want", [
     ({}, {"dtype": "bfloat16"}, (1, None, "bfloat16")),                       # a served LLM: one prompt, no guidance
-    ({"guidance_scale": 4.5, "dtype": "float16"}, {}, (2, 2, "float16")),      # guidance in force doubles
-    ({"guidance_scale": 1.0}, {"dtype": "float32"}, (1, None, "float32")),     # guidance stated, not in force
+    ({"guidance_scale": 4.5, "dtype": "float16"}, {}, (1, None, "float16")),   # a flow that guides no decode
     ({"dtype": "float16"}, {"dtype": "float32"}, (1, None, "float16")),       # the container's dtype before the manifest's
 ])
 def test_the_batch_and_the_dtype_of_a_plan_follow_the_container_not_a_literal(defaults, manifest, want):

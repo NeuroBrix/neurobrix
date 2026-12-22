@@ -24,11 +24,11 @@ from neurobrix.core.state.kv_session import session_turn_steps   # a serving ses
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
-# the LM facts, the session's LM and the image-AR guidance weight: one reader for the plan and
-# both engines' sessions (core/runtime/lm_facts.py)
-from neurobrix.core.runtime.lm_facts import (  # noqa: F401  (re-exported for the census)
-    image_guidance_weight as image_cfg_weight, lm_config_of as session_lm_config, session_lm_name)
-from neurobrix.core.flow.autoregressive import claim_the_executor
+# the LM facts and the session's LM: one reader for the plan and both engines' sessions (core/runtime/lm_facts.py)
+from neurobrix.core.runtime.lm_facts import lm_config_of as session_lm_config, session_lm_name
+# the guidance scale and decision: one cascade for both engines and Prism (core/guidance_cascade.py)
+from neurobrix.core.guidance_cascade import guidance_cascade
+from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import (
@@ -562,7 +562,8 @@ class TritonAutoregressiveHandler:
         # prefill MUST run at batch=2 for shapes to bind correctly.
         use_cfg = False
         if is_image_ar:
-            use_cfg = image_cfg_weight(self.ctx.variable_resolver.resolved, defaults) > 1.0
+            _, use_cfg = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
+                                          self.ctx.pkg.cache_path)
 
         if use_cfg:
             token_ids_un = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=True)
@@ -1009,10 +1010,10 @@ class TritonAutoregressiveHandler:
         defaults = self.ctx.pkg.defaults
 
         if gen_type == "autoregressive_image":
-            head_name = gen_info.get("head_component", "gen_head")
-            embed_name = gen_info.get("embed_component", "gen_embed")
-            aligner_name = gen_info.get("aligner_component", "gen_aligner")
-            decoder_name = gen_info.get("decoder_component", "gen_vision_model")
+            head_name = image_ar_component(gen_info, "head_component")
+            embed_name = image_ar_component(gen_info, "embed_component")
+            aligner_name = image_ar_component(gen_info, "aligner_component")
+            decoder_name = image_ar_component(gen_info, "decoder_component")
 
             for cn in (head_name, embed_name, aligner_name):
                 if cn in self.ctx.executors:
@@ -1029,7 +1030,10 @@ class TritonAutoregressiveHandler:
                 raise RuntimeError(
                     f"autoregressive_image requires executors: missing {missing}")
 
-            cfg_weight = image_cfg_weight(self.ctx.variable_resolver.resolved, defaults)
+            # the request's guidance weight, else the container's, and the head's own decision (its contract 2.2
+            # guidance_mode and formula's neutral scale, amendment 14): the one cascade both engines and Prism ask
+            cfg_weight, guided = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
+                                                  self.ctx.pkg.cache_path)
 
             lm_vocab_size = defaults.get("lm_vocab_size")
             codebook_size = defaults.get("codebook_size")
@@ -1047,6 +1051,7 @@ class TritonAutoregressiveHandler:
                 ctx=self.ctx,
                 ensure_weights_fn=self._ensure_weights_loaded,
                 cfg_weight=cfg_weight,
+                guided=guided,
                 cfg_formula=cfg_formula_of(self.ctx.pkg.cache_path, head_name),   # contract 2.2, the head's own
                 vq_token_offset=vq_token_offset,
                 defaults=defaults,
@@ -1178,7 +1183,7 @@ class TritonImageStrategy:
 
     def __init__(self, head_executor, embed_executor, aligner_executor,
                  decoder_name: str, ctx, ensure_weights_fn: Callable,
-                 cfg_weight: float, cfg_formula: str, vq_token_offset: int,
+                 cfg_weight: float, guided: bool, cfg_formula: str, vq_token_offset: int,
                  defaults: Dict, device_idx: int):
         self._head = head_executor
         self._cfg_formula = cfg_formula
@@ -1188,7 +1193,7 @@ class TritonImageStrategy:
         self._ctx = ctx
         self._ensure_weights = ensure_weights_fn
         self._cfg_weight = cfg_weight
-        self._use_cfg = cfg_weight > 1.0
+        self._use_cfg = guided
         self._vq_token_offset = vq_token_offset
         self._defaults = defaults
         self._device_idx = device_idx

@@ -21,7 +21,7 @@ GPU compute path.
 CFG mirrors the compiled engine: a prompt-free negative LM context grows with the
 same per-step feedback embeddings as the positive one and is forwarded on
 diffusion steps; the batch=2 head output is split into cond/uncond and combined
-via `uncond + scale*(cond - uncond)`. cfg_scale=1.0 disables it.
+via `uncond + scale*(cond - uncond)`. The head formula's neutral scale disables it (cfg_steps.NEUTRAL_SCALE).
 """
 
 import time
@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
+from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.triton.scheduler.dpm_solver_pp import TritonDPMSolverPPScheduler
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 
@@ -199,7 +200,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
         # Prefill embeddings (numpy gather over the embedding table).
         inputs_embeds_np = embed_np[np.array(prompt_ids, dtype=np.int64)][np.newaxis, :, :]  # [1,S,H]
-        use_cfg = cfg_scale != 1.0
+        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
         neg_inputs_embeds_np = embed_np[np.array([speech_start_id], dtype=np.int64)][np.newaxis, :, :]  # [1,1,H]
 
         _log.debug(f"   [{self.LM}] next-token-diffusion (max_steps={max_steps}, "
@@ -332,7 +333,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
         valid_rows = nbxtensor.nn.functional.embedding(Tensor.from_numpy(np.asarray(valid_arr, dtype=np.int64)), embed_w)  # [n_valid, H]
         valid_rows_t = valid_rows.to(DType.float32).transpose(0, 1).contiguous()                     # [H, n_valid]
-        use_cfg = cfg_scale != 1.0
+        use_cfg = cfg_scale != NEUTRAL_SCALE[self._guidance_formula()]
         pos_branch = session.branch_state()
         neg_branch = session.new_branch() if use_cfg else None
         _log.debug(f"   [{self.LM}] next-token-diffusion (max_steps={max_steps}, "

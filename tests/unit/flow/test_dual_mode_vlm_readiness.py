@@ -102,11 +102,20 @@ def test_unloaded_by_request_partitions_dual_mode_legs():
     assert unloaded_by_request(DUAL_TOPOLOGY, mode="text", served=True) == set()
 
 
-def test_decode_sequences_is_1_for_dual_text_mode_and_2_for_image_cfg():
+def test_decode_sequences_is_1_for_dual_text_mode_and_2_for_image_cfg(tmp_path):
+    """The image head guides by its contract 2.2 guidance_mode cfg and its formula (Janus: uncond_plus_scale_diff,
+    neutral 1.0, amendment 14): two sequences in image mode, one at the neutral scale and in text or chat mode."""
+    import json
+    head = tmp_path / "components" / "gen_head"
+    head.mkdir(parents=True)
+    (head / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"}}), encoding="utf-8")
     defaults = {"guidance_scale": 5.0}
-    assert decode_sequences(DUAL_TOPOLOGY, defaults, resolved={"global.mode": "text"}) == 1
-    assert decode_sequences(DUAL_TOPOLOGY, defaults, resolved={"global.mode": "chat"}) == 1
-    assert decode_sequences(DUAL_TOPOLOGY, defaults, resolved={"global.mode": "image"}) == 2
+    assert decode_sequences(DUAL_TOPOLOGY, defaults, {"global.mode": "text"}, tmp_path) == 1
+    assert decode_sequences(DUAL_TOPOLOGY, defaults, {"global.mode": "chat"}, tmp_path) == 1
+    assert decode_sequences(DUAL_TOPOLOGY, defaults, {"global.mode": "image"}, tmp_path) == 2
+    assert decode_sequences(DUAL_TOPOLOGY, defaults, {"global.mode": "image", "global.guidance_scale": 1.0},
+                            tmp_path) == 1
 
 
 def test_pad_square_resize_preprocessing_contract(tmp_path):

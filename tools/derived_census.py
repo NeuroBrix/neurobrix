@@ -1886,7 +1886,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = AR.session_lm_name(gen, [c for c in (topo.get("components") or {}) if c in comps])
         P = prompt_tokens(model, prompt)
         image_ar = gen.get("type") == "autoregressive_image"
-        B = 2 if image_ar and AR.image_cfg_weight({}, defaults) > 1.0 else 1
+        B = 2 if image_ar and AR.guidance_cascade(topo, defaults, {}, CACHE / model)[1] else 1
         mt = _db(AR.image_token_count(defaults) if image_ar else
                  max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
         kv = plan["kv_cache"]
@@ -2713,7 +2713,8 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             # components its generation names (the understanding tower never runs)
             from neurobrix.triton.flow import autoregressive as AR_
             _d = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text())
-            lm_batch = 2 if AR_.image_cfg_weight({}, _d) > 1.0 else 1
+            lm_batch = 2 if AR_.guidance_cascade(json.loads((CACHE / a.model / "topology.json").read_text()), _d, {},
+                                                 CACHE / a.model)[1] else 1
             runs = {gen[k] for k in ("lm_component", "head_component", "embed_component",
                                      "aligner_component", "decoder_component") if gen.get(k)}
     # Every other flow: the component's symbols as Prism binds them for THIS request - the run's own

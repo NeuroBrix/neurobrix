@@ -290,24 +290,19 @@ class TTSLLMEngine(ComponentFlowHandler):
         from neurobrix.core.config.container_contract import read_fact
         eos_id = read_fact(defaults, "speech_stop_token_id", where="tts_llm runtime/defaults.json", kind=int)
         bos_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
-        # ── CFG via the centralized CFGEngine (single authority) ──
-        # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
-        # CLI > topology > defaults guidance_scale, and the guidance decision) - no inline CFG here.
-        # The t3_cfg backbone is built batch=1 (a baked-batch reshape breaks batch=2),
-        # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
-        # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled
-        # (cond-only path unchanged, R23-safe).
-        do_cfg, g_scale, g_formula = False, 1.0, None
-        try:
-            cfg_eng = CFGEngine.from_topology(self.ctx, self._execute_component, lambda _c, _o: _o)
-            do_cfg, g_scale = cfg_eng.is_enabled, cfg_eng.guidance_scale
-            if do_cfg:
-                log.debug(f"   [{lm_name}] CFG enabled via CFGEngine (guidance_scale={g_scale}, sequential)")
-        except KeyError:
-            pass  # no guidance_scale in cascade -> disabled (cond-only)
+        # ── CFG: the guidance cascade gives the scale (request, else container) and the speech LM's own decision
+        # (its contract 2.2 guidance_mode and its formula's neutral scale, amendment 14; chatterbox guides at any
+        # cfg_weight above 0). The t3_cfg backbone is built batch=1 (a baked-batch reshape breaks batch=2), so CFG
+        # runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per step, then
+        # CFGEngine.apply_guidance with the component's own formula.
+        from neurobrix.core.cfg_steps import cfg_formula_of
+        from neurobrix.core.guidance_cascade import guidance_cascade
+        g_scale, do_cfg = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
+                                           self.ctx.pkg.cache_path)
+        g_formula = None
         if do_cfg:
+            log.debug(f"   [{lm_name}] CFG enabled (guidance_scale={g_scale}, sequential)")
             # contract 2.2 (amendment 5): the T3's own combination (chatterbox: cond + cfg * (cond - uncond))
-            from neurobrix.core.cfg_steps import cfg_formula_of
             g_formula = cfg_formula_of(self.ctx.pkg.cache_path, lm_name)
         return max_tokens, temp, top_p, min_p, rep, eos_id, bos_id, do_cfg, g_scale, g_formula, CFGEngine
 

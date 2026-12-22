@@ -11,8 +11,10 @@ Why it is a module: `batch_size=2` stood in `run` for every model ("CFG effectiv
 upscalers and speech models, which run no guidance, and over the batch_size: 1 diffusion containers declare), and the
 same literal stood in the daemon until 2026-11-10 with dtype="float16" for every served family: a served LLM's
 151 936-wide head was priced twice over for a batch nobody sends. CFG doubles the batch only where guidance is in
-force: a diffusion loop's denoisers declare it (contract 2.2 `config.guidance_mode`, `cfg_steps.guidance_mode_of`),
-any other guided decode by its `guidance_scale` (`guidance_cascade.LM_GUIDED_ABOVE`). The dtype is the one execution
+force and batched: a diffusion loop's denoisers declare it (contract 2.2 `config.guidance_mode`,
+`cfg_steps.guidance_mode_of`); an image-AR generation runs its LM on [cond, uncond] when its head guides (its
+`guidance_mode` and its formula's neutral scale, amendment 14, `cfg_steps.component_guides`). A speech LM guides by two
+sequential batch-1 passes, counted as decode contexts (`lm_facts.decode_sequences`), never as a batch. The dtype is the one execution
 resolves: every container declares one (float32 for swin2SR, bfloat16 for TinyLlama, float16 for whisper), some ONLY
 in the manifest.
 """
@@ -20,8 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Tuple
 
-from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
-from neurobrix.core.guidance_cascade import LM_GUIDED_ABOVE
+from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_mode_of, guided_decode_component
 from neurobrix.core.runtime_values import resolve
 
 #: the batch a request that states none is planned with (contract 2.8, an engine setting: one item)
@@ -32,19 +33,23 @@ def request_batch_and_dtype(request: Any, cached_defaults: Mapping[str, Any], ma
                             single: Optional[int], topology: Mapping[str, Any],
                             cache_path: Any) -> Tuple[int, Optional[int], str]:
     """(batch_size, guidance_passes, dtype): the batch from the request (its explicit batch, then its single item,
-    then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), else
-    from the request's then the container's `guidance_scale`; the dtype from the request, then the container's
+    then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), or from
+    an image-AR head's guidance decision on the request's then the container's `guidance_scale`; the dtype from the request, then the container's
     defaults, then its manifest."""
     # contract 2.8 (amendment 6): the batch is an engine setting, not a model fact - the request's, else the request's
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
                          default=ENGINE_BATCH_SIZE)
-    if (topology.get("flow") or {}).get("type") == DIFFUSION_FLOW:
+    flow = topology.get("flow") or {}
+    if flow.get("type") == DIFFUSION_FLOW:
         guided = guidance_mode_of(cache_path, topology) == "cfg"
-    else:
-        # None is a legitimate answer here: an LLM, an STT, an upscaler runs no guidance and declares no scale
+    elif flow.get("type") == "autoregressive_generation" and \
+            (flow.get("generation") or {}).get("type") == "autoregressive_image":
+        # None is a legitimate answer here: a head whose guidance_mode is not cfg reads no scale
         guidance = resolve("guidance_scale", request, cached_defaults, default=None)
-        guided = guidance is not None and float(guidance) > LM_GUIDED_ABOVE
+        guided = component_guides(cache_path, guided_decode_component(topology), guidance)
+    else:
+        guided = False
     guidance_passes = None
     if guided:
         # [uncond, cond]: the two branches the CFG engines concatenate on the batch axis.

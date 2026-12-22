@@ -40,6 +40,53 @@ def cfg_formula_of(cache_path: Any, component: str) -> str:
     return _component_fact(cache_path, component, "cfg_formula", CFG_FORMULAS)
 
 
+#: the scale at which each contract 2.2 `cfg_formula` gives back its conditioned branch alone, so one pass suffices
+#: (amendment 14: the neutral factor comes from the formula, never a fixed number of the engine). Arithmetic of the
+#: formula, not a model value: neg + 1 * (pos - neg) = pos; pos + 0 * (pos - neg) = pos.
+NEUTRAL_SCALE = {"uncond_plus_scale_diff": 1.0, "pos_plus_scale_diff": 0.0}
+
+
+def neutral_scale_of(cache_path: Any, component: str) -> float:
+    """The scale at which `component`'s own guidance combination (contract 2.2 `config.cfg_formula`) is its
+    conditioned branch alone."""
+    return NEUTRAL_SCALE[cfg_formula_of(cache_path, component)]
+
+
+def guided_decode_component(topology: dict) -> Any:
+    """The component whose contract 2.2 `config.guidance_mode` decides a token decode's guidance (amendment 14): an
+    image-AR generation's `flow.generation.head_component` (Janus `gen_head`), a speech LM's autoregressive stage
+    (chatterbox `t3_cfg`). None for a flow that guides no decode (an LLM, an STT, an upscaler)."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    flow = topology.get("flow") or {}
+    kind = flow.get("type")
+    if kind == "autoregressive_generation" and (flow.get("generation") or {}).get("type") == "autoregressive_image":
+        head = (flow.get("generation") or {}).get("head_component")
+        if not head:
+            raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.generation names no "
+                                  "head_component; contract 2.2 reads the image decode's config.guidance_mode from it.")
+        return head
+    if kind == "tts_llm":
+        for st in flow.get("stages") or []:
+            if st.get("execution") == "autoregressive" and st.get("component"):
+                return st["component"]
+        raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.stages of the tts_llm flow name no "
+                              "autoregressive component; contract 2.2 reads its config.guidance_mode from it.")
+    return None
+
+
+def component_guides(cache_path: Any, component: str, scale: Any) -> bool:
+    """Whether a guided decode component runs its two passes (amendment 14): its contract 2.2 `config.guidance_mode`
+    is `cfg` and the scale is not its formula's neutral one (`neutral_scale_of`). `embedded` and `none` run one pass
+    whatever the scale; `cfg` with no scale is refused by name."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    if _component_fact(cache_path, component, "guidance_mode", GUIDANCE_MODES) != "cfg":
+        return False
+    if scale is None:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): '{component}' declares config.guidance_mode cfg and "
+                              f"neither the request nor runtime/defaults.json gives a guidance_scale.")
+    return float(scale) != neutral_scale_of(cache_path, component)
+
+
 def guidance_mode_of(cache_path: Any, topology: dict) -> str:
     """Contract 2.2 `config.guidance_mode` of a diffusion flow's denoisers (`topology.flow.loop.components`), or a
     refusal by name: a flow with no loop component, a denoiser that declares none, two denoisers that disagree (one
