@@ -11,27 +11,54 @@ from typing import Any, Callable
 
 #: contract 2.2 `config.cfg_formula`: how a component's two guidance branches combine (closed set)
 CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
+#: contract 2.2 `config.guidance_mode` of a diffusion denoiser (closed set): `cfg` runs the two guidance passes
+#: [uncond, cond], `embedded` takes the scale as an input of one pass (Flux-style), `none` runs one unguided pass
+GUIDANCE_MODES = ("cfg", "embedded", "none")
+#: the flow whose loop components are the diffusion denoisers contract 2.2 gives a `guidance_mode`
+DIFFUSION_FLOW = "iterative_process"
 
 
-def cfg_formula_of(cache_path: Any, component: str) -> str:
-    """Contract 2.2 `config.cfg_formula` of `component` (`components/<component>/profile.json`), in its closed set,
-    or a refusal naming the component and the key: a guidance combination is the creator's fact, never assumed.
-    (The contract reader is imported here: this module loads standalone, with no package import, test-proved.)"""
+def _component_fact(cache_path: Any, component: str, key: str, allowed: tuple) -> str:
+    """Contract 2.2 `config.<key>` of `component` (`components/<component>/profile.json`), in its closed set, or a
+    refusal naming the component and the key. (The contract reader is imported here: this module loads standalone,
+    with no package import, test-proved.)"""
     from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     path = Path(cache_path) / "components" / component / "profile.json"
     if not path.is_file():
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} does not exist; contract 2.2 places "
-                              f"'{component}' config.cfg_formula in it.")
+                              f"'{component}' config.{key} in it.")
     with open(path, encoding="utf-8") as f:
         profile = json.load(f)
     where = f"components/{component}/profile.json"
     config = read_fact(profile, "config", where=where, kind=dict)
-    return read_fact(config, "cfg_formula", where=f"{where} config", kind=str, allowed=CFG_FORMULAS)
+    return read_fact(config, key, where=f"{where} config", kind=str, allowed=allowed)
+
+
+def cfg_formula_of(cache_path: Any, component: str) -> str:
+    """Contract 2.2 `config.cfg_formula` of `component`: a guidance combination is the creator's fact, never
+    assumed."""
+    return _component_fact(cache_path, component, "cfg_formula", CFG_FORMULAS)
+
+
+def guidance_mode_of(cache_path: Any, topology: dict) -> str:
+    """Contract 2.2 `config.guidance_mode` of a diffusion flow's denoisers (`topology.flow.loop.components`), or a
+    refusal by name: a flow with no loop component, a denoiser that declares none, two denoisers that disagree (one
+    run takes one guidance decision for its whole loop)."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    denoisers = list(((topology.get("flow") or {}).get("loop") or {}).get("components") or [])
+    if not denoisers:
+        raise ContractRefusal("ZERO FALLBACK (red line 23): topology.json flow.loop.components names no denoiser; "
+                              "contract 2.2 reads config.guidance_mode from each.")
+    modes = {c: _component_fact(cache_path, c, "guidance_mode", GUIDANCE_MODES) for c in denoisers}
+    if len(set(modes.values())) != 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): the denoisers declare different config.guidance_mode "
+                              f"{modes}; one run guides its whole loop one way.")
+    return next(iter(modes.values()))
 
 
 class CFGMode(Enum):
     """CFG execution mode."""
-    DISABLED = auto()     # No CFG (scale <= threshold)
+    DISABLED = auto()     # No CFG pass (guidance_mode embedded or none)
     BATCHED = auto()      # Batch [cond, uncond] together (default)
     SEQUENTIAL = auto()   # Run cond/uncond separately (TP strategy)
 
@@ -62,7 +89,7 @@ class CFGSteps:
 
     @property
     def is_enabled(self) -> bool:
-        """Check if CFG is enabled (guidance_scale above threshold)."""
+        """Check if CFG is enabled (two guidance passes)."""
         return self.mode != CFGMode.DISABLED
 
     def _split_components(self) -> frozenset:

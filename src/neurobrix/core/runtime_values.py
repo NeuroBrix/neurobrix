@@ -1,4 +1,4 @@
-"""Runtime values come from the request, the container, or the family config.
+"""Runtime values come from the request or the container, never a family file (red line 23).
 
 A literal standing in for a runtime dimension or parameter is a silent wrong
 answer waiting to happen. It looks like a default and behaves like a claim: the
@@ -29,12 +29,11 @@ _SENTINEL = object()
 def resolve(name: str,
             request: Any = None,
             container: Optional[Mapping[str, Any]] = None,
-            family: Optional[Mapping[str, Any]] = None,
             *,
             extra: Sequence[tuple] = (),
             default: Any = _SENTINEL,
             why: str = "") -> Any:
-    """The request, then the container, then the family config, then refusal.
+    """The request, then `extra`, then the container, then refusal.
 
     `default` exists only for values that are genuinely OPTIONAL - a dimension
     that does not apply to a model (num_frames on an image model). Passing a
@@ -57,24 +56,18 @@ def resolve(name: str,
         v = container.get(name)
         if v is not None:
             return v
-    if family is not None:
-        v = family.get(name)
-        if v is not None:
-            return v
     if default is not _SENTINEL:
         return default
     looked = ", ".join(
         [f"request.{name}"]
         + [s for s, _ in extra]
-        + [f"container runtime/defaults.json[{name!r}]",
-           f"family config[{name!r}]"])
+        + [f"container runtime/defaults.json[{name!r}]"])
     raise MissingRuntimeValue(
         f"{name!r} is required to run this model and nothing declares it. "
         f"Looked in: {looked}."
         + (f" {why}" if why else "")
-        + " Declare it in the container's runtime/defaults.json or the family "
-          "config, or pass it with the request - the engine will not invent a "
-          "value for it.")
+        + " Declare it in the container's runtime/defaults.json, or pass it "
+          "with the request - the engine will not invent a value for it.")
 
 
 def max_tokens_of(request, defaults, open_bound=None):

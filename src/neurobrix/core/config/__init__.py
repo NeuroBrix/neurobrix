@@ -25,9 +25,7 @@ from neurobrix.core.config.system import (
 from neurobrix.core.config.loader import (
     # Family config
     get_family_config,
-    get_family_defaults,
     get_output_processing,
-    cascade_default,
     list_families,
     # Vendor config
     get_vendor_config,
@@ -49,9 +47,7 @@ __all__ = [
     "memory_class_gb",
     # Family config
     "get_family_config",
-    "get_family_defaults",
     "get_output_processing",
-    "cascade_default",
     "list_families",
     # Vendor config
     "get_vendor_config",

@@ -1,13 +1,13 @@
 """ONE sampling path for every text, vlm and audio_llm decode, both branches (the supervisor 2026-11-02 06:40): the four
 parameters (temperature, top-k, top-p, repetition penalty) are resolved one way - the request, then the container, then
-the family file - and drawn by the branch's one CombinedSampler.
+a refusal by name (red line 23: no family file) - and drawn by the branch's one CombinedSampler.
 
 What this test would do if the code were wrong:
   - a flow that reads its sampling by hand (the vlm and audio_llm decodes read `global.temperature` themselves, audio_llm
     took the container's temperature whatever the request said, the Triton text table dropped --repetition-penalty) or
     draws with its own helper (`audio_utils.sample_token`, `_sample_token_nbx`, neither knowing top-k): RED by file;
-  - a request's value that loses to the container, a container null that hides the family's value, or a missing value
-    given a literal instead of a refusal: RED;
+  - a request's value that loses to the container, or a missing (or null) container value given a literal or a family
+    file's instead of a refusal: RED;
   - the warm daemon path dropping --top-k, --top-p or --max-tokens, or the daemon refusing them: RED.
 """
 from __future__ import annotations
@@ -26,24 +26,26 @@ OWN_SAMPLERS = {"sample_token", "_sample_token_nbx"}
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
 
 
-def _resolver(request=None, family=None):
-    return types.SimpleNamespace(resolved={f"global.{k}": v for k, v in (request or {}).items()},
-                                 family_defaults=family or {})
+def _resolver(request=None):
+    return types.SimpleNamespace(resolved={f"global.{k}": v for k, v in (request or {}).items()})
 
 
-def test_the_request_wins_then_the_container_then_the_family():
+def test_the_request_wins_then_the_container():
     from neurobrix.core.module.sampling_contract import resolve_sampling
-    family = {"temperature": 0.7, "top_k": 50, "top_p": 0.9, "repetition_penalty": 1.0}
-    container = {"temperature": 0.6, "top_k": 20, "top_p": None, "repetition_penalty": 1.2}
-    got = resolve_sampling(_resolver({"top_k": 3}, family), container, "test")
+    container = {"temperature": 0.6, "top_k": 20, "top_p": 0.9, "repetition_penalty": 1.2}
+    got = resolve_sampling(_resolver({"top_k": 3}), container, "test")
     assert got == {"temperature": 0.6, "top_k": 3, "top_p": 0.9, "repetition_penalty": 1.2}
     assert isinstance(got["top_k"], int) and isinstance(got["temperature"], float)
 
 
 def test_a_value_no_source_carries_is_refused_by_name():
+    from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.core.module.sampling_contract import resolve_sampling
-    with pytest.raises(RuntimeError, match="no value for top_k"):
+    with pytest.raises(ContractRefusal, match="has no 'top_k'"):
         resolve_sampling(_resolver(), {"temperature": 0.0, "top_p": 1.0, "repetition_penalty": 1.0}, "test")
+    with pytest.raises(ContractRefusal, match="'top_p' is null"):
+        resolve_sampling(_resolver(), {"temperature": 0.0, "top_k": 0, "top_p": None, "repetition_penalty": 1.0},
+                         "test")
 
 
 def _calls(tree):

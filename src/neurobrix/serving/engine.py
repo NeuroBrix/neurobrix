@@ -310,8 +310,8 @@ class InferenceEngine:
         # InputConfig the CLI now fills from the request.
         # The container's own output size, as the executor renders it (one authority).
         self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
-        _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
-        height, width, vae_scale = _container_extent(manifest, cached_defaults, _topo_components)
+        _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
+        height, width, vae_scale = _container_extent(manifest, cached_defaults, _topology.get("components") or {})
         num_frames, temporal_compression = _temporal_axis(cached_defaults)
 
         self._hw_profile = hw_profile
@@ -322,7 +322,7 @@ class InferenceEngine:
         # rule a run plans with - `batch_size=2` and "float16" stood here for every served family
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
         input_config = self._input_config = InputConfig(
-            **served_plan_fields(self._family, cached_defaults, manifest),
+            **served_plan_fields(cached_defaults, manifest, _topology, cache_path),
             height=height,
             width=width,
             vae_scale=vae_scale,

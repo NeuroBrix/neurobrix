@@ -272,7 +272,7 @@ def test_real_devstral_container_solve_served_cpu_only(branch, mode):
         if not getattr(d, "runtime_total_mb", None):
             d.runtime_total_mb = int(d.memory_mb)
     ic = prism.InputConfig(
-        **rc_mod.served_plan_fields(manifest.get("family"), defaults, manifest),
+        **rc_mod.served_plan_fields(defaults, manifest, topo, DEVSTRAL_CONTAINER),
         height=h, width=w, vae_scale=vs, num_frames=nf, temporal_compression=tc,
         flow=fb_mod.FlowBindings(topo, DEVSTRAL_CONTAINER, manifest.get("model_name")),
         max_context=8192,

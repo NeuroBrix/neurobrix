@@ -503,7 +503,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
@@ -1002,7 +1002,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
@@ -1426,7 +1426,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
+        # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)

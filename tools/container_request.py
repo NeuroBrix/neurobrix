@@ -171,13 +171,8 @@ def off_build_size(model: str, family: str) -> Optional[Tuple[int, int]]:
     size = container_output_size(pkg.manifest, pkg.defaults,
                                  pkg.topology.get("components", {}) or {}, pkg.components)
     if size is None:
-        # The container states no size: the engine then renders at the family's own default
-        # (executor: "a family constant is the last resort"), which is what it was built at.
-        from neurobrix.core.config import get_family_config
-        fam_defaults = get_family_config(family).get("defaults") or {}
-        if "height" not in fam_defaults or "width" not in fam_defaults:
-            return None
-        size = (fam_defaults["height"], fam_defaults["width"])
+        # The container states no size: no request is derived from it (no family file holds one, red line 23).
+        return None
     h, w = (int(v) for v in size)
     step = LATTICE[family]
     h2 = max(step, (int(h * float(frac)) * 3 // 4) // step * step)

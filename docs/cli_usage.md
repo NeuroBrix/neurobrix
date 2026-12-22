@@ -300,12 +300,10 @@ temperature is 0). Each of the four values is taken from the first source that s
 
 1. the request: the flag (`--temperature`, `--top-k`, `--top-p`, `--repetition-penalty`), or the same key in a `serve` request (the warm path forwards all four and
    `--max-tokens`);
-2. the model's container: its `runtime/defaults.json`, the vendor's generation config as the container holds it;
-3. the family's documented defaults, in `config/families/<family>.yml` under `defaults:`. For `llm`, `vlm`,
-   `audio_llm` and `multimodal`: temperature 0.7, top-k 50, top-p 0.9, repetition penalty 1.0.
+2. the model's container: its `runtime/defaults.json`, the creator's generation values as the container holds them.
 
-A value the container leaves empty (`null`) lets the family's value through. A value no source sets stops the run with
-an error naming it; the engine never substitutes one. The repetition penalty counts the prompt's tokens and the
+No other source exists: a family file holds no model value. A value neither source sets (absent or `null` in the
+container) stops the run with an error naming it; the engine never substitutes one. The repetition penalty counts the prompt's tokens and the
 generated ones for a text decode, and the generated ones for a decode fed with image or audio embeddings.
 
 ## What a command prints

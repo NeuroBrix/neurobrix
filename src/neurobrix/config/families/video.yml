@@ -1,20 +1,13 @@
 # Family-level constants for video generation models
-# NeuroBrix ZERO HARDCODE: All video family models share these defaults
+# Engine settings shared by the video family. No model value lives here (red line 23): every one is the container's.
 
 output_processing:
   layout: "CTHW"             # Channel-Time-Height-Width (diffusers standard: [B,C,T,H,W])
   channel_axis: 1            # Channels at dimension 1 (after batch)
-  time_axis: 2               # Temporal dimension at position 2
   batch_axis: 0              # Batch at dimension 0
   valid_channels: [3]        # RGB video (no alpha typically)
   bit_depth: 8               # 8-bit output per channel
   output_format: "mp4"       # Default output file format
-
-# Model values (frame count, steps, guidance scale, frame rate) are the CONTAINER's: the build embeds them in
-# runtime/defaults.json. The family never supplies one (a family default planned 16 frames for a
-# container that declared none).
-defaults:
-  negative_prompt: ""        # Empty is allowed
 
 # Values a video container MUST declare: the run refuses by name when the request and the container
 # both leave one out (`request_input_config`), instead of planning on an invented one.
@@ -23,8 +16,6 @@ required_container_values: ["num_frames", "num_inference_steps", "guidance_scale
 execution:
   flow_type: "iterative_process"
   has_kv_cache: false
-  use_graph_executor: true
-  compiled_mode: true
 
 inputs:
   required: ["--prompt"]

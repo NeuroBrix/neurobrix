@@ -292,7 +292,7 @@ def effective_sampling(ctx, defaults):
         if val is None:
             continue
         config[name] = val
-        # EXPLICIT means the value DIFFERS from the registry default,
+        # EXPLICIT means the value DIFFERS from the container's default,
         # not merely that the resolver holds one. The configuration
         # pipeline populates `global.*` from defaults too, so presence
         # alone classifies every inherited field as a user request - the
@@ -300,35 +300,16 @@ def effective_sampling(ctx, defaults):
         # top_k=20 nobody had asked for. Re-requesting the default value
         # lands in the inherited branch, which is harmless: it is the
         # same value that was going to be ignored either way.
-        # The default cascade has two rungs: the model's defaults.json and
-        # the family's defaults (config/families/<family>.yml). A value
-        # equal to EITHER is inherited - the family rung populates
-        # `global.*` for a model whose defaults carry no such key
-        # (audio_llm top_k=50, 2026-09-05: every model of the family refused).
-        inherited = [defaults.get(name), family_default(ctx, name)]
+        ref = defaults.get(name)
         same = False
-        for ref in inherited:
-            if ref is None:
-                continue
+        if ref is not None:
             try:
-                same = same or float(val) == float(ref)
+                same = float(val) == float(ref)
             except (TypeError, ValueError):
-                same = same or val == ref
+                same = val == ref
         if not same:
             explicit.add(name)
     return config, explicit
-
-
-def family_default(ctx, name):
-    """The family-level default of a sampling parameter, or None."""
-    try:
-        family = (getattr(getattr(ctx, "pkg", None), "manifest", None) or {}).get("family")
-        if not family:
-            return None
-        from neurobrix.core.config.loader import get_family_config
-        return ((get_family_config(family) or {}).get("defaults") or {}).get(name)
-    except Exception:
-        return None
 
 
 def require_contract(flow: str, block: Dict[str, Any], key: str, where: str):

@@ -38,7 +38,7 @@ def synthesize_position_ids(ctx: Any, comp_inputs: List[str], comp_shapes: Dict[
 def prepare_guidance_conditioning(ctx: Any, guidance_scale: float) -> bool:
     """Inject global.guidance and synthesize txt_ids/img_ids unconditionally for guidance-embedding denoisers.
 
-    Runs regardless of whether guidance_scale > cfg_threshold so guidance_scale <= 1.0 works cleanly.
+    Runs whatever the guidance decision, so a guidance_scale <= 1.0 works cleanly.
     Returns True if the topology declares a guidance-embedding denoiser, else False.
     """
     spec = resolve_guidance_embedding_spec(ctx.pkg.topology)

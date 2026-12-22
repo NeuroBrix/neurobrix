@@ -42,21 +42,20 @@ def save_audio(
 
     from neurobrix.pytorch.core.module.audio.output_processor import AudioOutputProcessor
 
-    audio_cfg = get_output_processing("tts")
     _flow = pkg.topology.get("flow", {})
-    flow_sr = (
+    sample_rate = (
         _flow.get("audio", {}).get("sample_rate")
         # Generative-speech contract (omni lineage): the vocoder's rate
         # is declared in topology.flow.speech.vocoder - same data-driven
         # source, different flow block.
         or _flow.get("speech", {}).get("vocoder", {}).get("sample_rate")
     )
-    sample_rate = (
-        flow_sr
-        or pkg.defaults.get("sample_rate")
-        or audio_cfg.get("sample_rate")
-        or 24000
-    )
+    if not sample_rate:
+        # contract 2.7.5: the rate is the container's `sample_rate`, refused by name when absent (no family rate, no
+        # literal)
+        from neurobrix.core.config.container_contract import read_fact
+        sample_rate = read_fact(pkg.defaults or {}, "sample_rate", kind=int,
+                                where=f"{pkg.manifest.get('model_name') or '?'} runtime/defaults.json")
     AudioOutputProcessor.save_waveform(waveform, output_path, sample_rate)
     return output_path
 

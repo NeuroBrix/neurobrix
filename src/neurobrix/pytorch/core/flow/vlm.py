@@ -443,7 +443,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling).
+        # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
@@ -955,7 +955,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             raise RuntimeError(
                 "ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling).
+        # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
@@ -1427,7 +1427,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if max_tokens is None:
             raise RuntimeError("ZERO FALLBACK: max_tokens missing from defaults.json.")
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > family file - core/module/sampling_contract.resolve_sampling).
+        # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
         from neurobrix.core.module.sampling_contract import sampler_config
         sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))

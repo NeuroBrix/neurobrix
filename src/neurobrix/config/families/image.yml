@@ -1,5 +1,5 @@
 # Family-level constants for image generation models
-# NeuroBrix ZERO HARDCODE: All image family models share these defaults
+# Engine settings shared by the image family. No model value lives here (red line 23): every one is the container's.
 
 output_processing:
   layout: "CHW"              # Channel-Height-Width ordering (PyTorch standard)
@@ -9,46 +9,9 @@ output_processing:
   bit_depth: 8               # 8-bit output (0-255)
   output_format: "png"       # Default output file format
 
-# =============================================================================
-# DIFFUSION-BASED IMAGE GENERATION (PixArt, SDXL, Flux, etc.)
-# =============================================================================
-diffusion:
-  defaults:
-    num_inference_steps: 20    # Default denoising steps
-    guidance_scale: 7.5        # Default CFG scale
-    cfg_threshold: 1.0         # Enable CFG when guidance_scale > this value
-    negative_prompt: ""        # Empty is allowed (user choice)
-
-# =============================================================================
-# AUTOREGRESSIVE IMAGE GENERATION (Janus, LlamaGen, etc.)
-# Uses LLM-style token-by-token generation, not diffusion
-# =============================================================================
-autoregressive:
-  defaults:
-    temperature: 1.0           # Sampling temperature (1.0 = diverse)
-    top_p: 1.0                 # Nucleus sampling (1.0 = disabled)
-    top_k: 0                   # Top-k sampling (0 = disabled)
-    cfg_weight: 5.0            # Classifier-free guidance weight
-
-  # VQ (Vector Quantized) tokenizer settings
-  vq:
-    patch_size: 16             # VQ patch size (pixels per token)
-    codebook_size: 16384       # Number of visual tokens
-
-  # Inherits LLM architecture constants for RoPE, attention, etc.
-
-# =============================================================================
-# SHARED DEFAULTS (apply to both diffusion and autoregressive)
-# =============================================================================
-defaults:
-  height: 1024               # Default output height
-  width: 1024                # Default output width
-
 execution:
   # flow_type varies per model (iterative_process diffusion vs autoregressive_generation VQ)
   has_kv_cache: false        # Diffusion path; VQ-image override via topology check
-  use_graph_executor: true
-  compiled_mode: true
 
 inputs:
   required: ["--prompt"]

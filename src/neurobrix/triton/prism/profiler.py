@@ -73,7 +73,7 @@ class InputConfig:
     one of them is a claim about a request nobody made: a config built without
     them planned a 1024x1024 float16 batch of two for an upscaler handed a
     448x448 image. Values come from `core.runtime_values.resolve` - the request,
-    then the container's runtime/defaults.json, then the family config - and the
+    then the container's runtime/defaults.json - and the
     engine refuses by name when none of them provides one.
 
     `None` here means ABSENT, and absent is legitimate only for a dimension the

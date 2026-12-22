@@ -10,15 +10,9 @@ output_processing:
   bit_depth: 8
   output_format: "png"
 
-defaults:
-  # No height/width - output spatial = input * upscale_factor (per-model)
-  pass_through: true
-
 execution:
   # flow_type varies per model (static_graph or forward_pass).
   has_kv_cache: false
-  use_graph_executor: true
-  compiled_mode: true
 
 inputs:
   required: ["--input-image"]

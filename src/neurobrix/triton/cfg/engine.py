@@ -12,15 +12,13 @@ Interface:
         output = engine.execute_with_cfg(comp_name, state, timestep)
 """
 
-import math
-import numpy as np
 from typing import Any, Callable, Dict, Optional, TYPE_CHECKING
 
 import nbxtensor as nt
 from nbxtensor import DType, Tensor
 from nbxtensor.dtype import parse_dtype
 from neurobrix.core.runtime.debug import DEBUG
-from neurobrix.core.cfg_steps import CFGMode, CFGSteps, guidance_embedding_component
+from neurobrix.core.cfg_steps import CFGMode, CFGSteps
 from neurobrix.core.guidance_cascade import guidance_cascade   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import (
@@ -60,7 +58,7 @@ class TritonCFGEngine(CFGSteps):
     Unified Classifier-Free Guidance engine - triton mode.
 
     Handles:
-    - Detection: guidance_scale vs threshold from config cascade
+    - Detection: the guidance cascade (scale from request or container, two passes under guidance_mode cfg)
     - Batching: [uncond, cond] concatenation for batch=2 execution
     - Sequential: 2x batch=1 for TP strategies
     - Application: the denoiser's declared cfg_formula (contract 2.2, `CFGSteps.apply_guidance`)
@@ -79,39 +77,23 @@ class TritonCFGEngine(CFGSteps):
         """
         Create TritonCFGEngine from topology config cascade.
 
-        Priority for guidance_scale:
-        1. CLI global.guidance_scale
-        2. topology.extracted_values._global.guidance_scale
-        3. Family config default
-
-        Detects guidance-embedding models (Flux) and disables batch-2 CFG.
+        The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, the
+        topology's extracted values, then the container; a diffusion loop runs its two passes when its denoisers'
+        contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
+        triton/guidance_conditioning; `none`: one unguided pass).
         """
-        family = ctx.pkg.manifest.get("family")
-        if family is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: 'family' missing in manifest.\n"
-                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-            )
         try:
             cli = ctx.variable_resolver.get("global.guidance_scale")
         except KeyError:
             cli = None
-        guidance_scale, cfg_threshold = guidance_cascade(
-            family, ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli})
+        guidance_scale, do_cfg = guidance_cascade(
+            ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli}, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(
                 f"'guidance_scale' is required to run this model and nothing declares it: container "
-                f"{ctx.pkg.manifest.get('model_name') or '?'!r} (family {family!r}) has none in runtime/defaults.json, "
-                f"the topology's extracted values or the request. Declare it in the container, or pass it with "
-                f"the request.")
-
-        do_cfg = guidance_scale > cfg_threshold
-
-        # Guidance-embedding models (Flux-style) disable batch-2 CFG; their conditioning
-        # (global.guidance, txt_ids, img_ids) is prepared unconditionally in triton/guidance_conditioning.
-        if guidance_embedding_component(ctx.pkg.topology) is not None:
-            do_cfg = False
+                f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json, the topology's "
+                f"extracted values or the request. Declare it in the container, or pass it with the request.")
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":

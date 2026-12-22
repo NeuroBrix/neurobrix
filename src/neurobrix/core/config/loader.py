@@ -29,7 +29,7 @@ def get_family_config(family: str) -> Dict[str, Any]:
     """
     Load family-level configuration.
 
-    ZERO HARDCODE: Family defaults (image, llm, audio, video) from config files.
+    Engine settings of a family (modes, inputs, output format); never a model value (red line 23).
 
     Args:
         family: Family name (image, llm, audio, video)
@@ -346,77 +346,6 @@ def get_output_processing(family: str) -> Dict[str, Any]:
         return config.get("output_processing", {})
     except FileNotFoundError:
         return {}
-
-
-def get_family_defaults(family: str) -> Dict[str, Any]:
-    """
-    Get default values for a family.
-
-    Returns dict with keys like:
-    - num_inference_steps: int
-    - guidance_scale: float
-    - height: int
-    - width: int
-    - negative_prompt: str
-    """
-    try:
-        config = get_family_config(family)
-        return config.get("defaults", {})
-    except FileNotFoundError:
-        return {}
-
-
-def cascade_default(
-    cli_value: Optional[Any],
-    defaults: Dict[str, Any],
-    defaults_key: str,
-    family: str,
-    family_key: Optional[str] = None
-) -> Any:
-    """
-    Cascade through value sources silently.
-
-    Resolution order:
-    1. CLI value (if not None)
-    2. runtime/defaults.json value (if key exists)
-    3. Family config value (if key exists)
-    4. CRASH (ZERO FALLBACK)
-
-    Args:
-        cli_value: Value from command line (may be None)
-        defaults: Dict from runtime/defaults.json
-        defaults_key: Key to look up in defaults
-        family: Family name for family config
-        family_key: Key in family config (defaults to defaults_key)
-
-    Returns:
-        First non-None value from cascade
-
-    Raises:
-        RuntimeError: If all sources are empty
-    """
-    if family_key is None:
-        family_key = defaults_key
-
-    # 1. CLI value
-    if cli_value is not None:
-        return cli_value
-
-    # 2. runtime/defaults.json
-    if defaults_key in defaults and defaults[defaults_key] is not None:
-        return defaults[defaults_key]
-
-    # 3. Family config
-    family_defaults = get_family_defaults(family)
-    if family_key in family_defaults and family_defaults[family_key] is not None:
-        return family_defaults[family_key]
-
-    # 4. CRASH
-    raise RuntimeError(
-        f"ZERO FALLBACK: No value for '{defaults_key}' found.\n"
-        f"Checked: CLI arg, runtime/defaults.json, config/families/{family}.yml\n"
-        f"Provide value via --{defaults_key.replace('_', '-')} or update configs."
-    )
 
 
 # ============================================================================

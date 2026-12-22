@@ -39,7 +39,6 @@ def main() -> int:
     from neurobrix.nbx import NBXContainer
     from neurobrix.pytorch.prism import PrismSolver, load_profile, InputConfig
     from neurobrix.pytorch.prism.autodetect import get_or_create_default_profile
-    from neurobrix.core.config import get_family_defaults
 
     prof = load_profile(get_or_create_default_profile())
     budget_mb = sum(d.memory_mb for d in prof.devices)
@@ -60,14 +59,13 @@ def main() -> int:
             # first pass here used a flat 1024x1024 and made Wan2.1's VAE
             # 26865 MB, of which 25344 was activation -- an 8x over-estimate
             # that turned a model into a refusal. run.py documents this exact
-            # trap; this is its fallback chain: defaults.json -> family -> 1024.
+            # trap; this is its chain: defaults.json -> 1024 (no family file holds a size).
             cached_defaults = {}
             dj = path / "runtime" / "defaults.json"
             if dj.exists():
                 cached_defaults = json.loads(dj.read_text())
-            fam_defaults = get_family_defaults(rec["family"]) if rec["family"] else {}
-            height = cached_defaults.get("height") or fam_defaults.get("height") or 1024
-            width = cached_defaults.get("width") or fam_defaults.get("width") or 1024
+            height = cached_defaults.get("height") or 1024
+            width = cached_defaults.get("width") or 1024
             icfg = InputConfig(
                 batch_size=2,  # CFG effectively doubles batch, as run.py does
                 height=height, width=width, dtype="float16",
@@ -77,9 +75,7 @@ def main() -> int:
             )
             rec["input_config"] = {"batch_size": 2, "height": height, "width": width,
                                    "num_frames": cached_defaults.get("num_frames"),
-                                   "source": ("defaults.json" if cached_defaults.get("height")
-                                              else ("family config" if fam_defaults.get("height")
-                                                    else "fallback 1024"))}
+                                   "source": "defaults.json" if cached_defaults.get("height") else "fallback 1024"}
             solver = PrismSolver()
             plan = solver.solve(c, prof, icfg)
             # What the solver DECIDED to tile, before the plan filters it.

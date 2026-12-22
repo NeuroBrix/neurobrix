@@ -5,7 +5,7 @@ engines can call it without either subtree pulling on the other.
 
 === WHAT IT HOLDS ===
 
-`resolve_sampling` - THE resolution of a decode's four sampling parameters (request > container > family file), read
+`resolve_sampling` - THE resolution of a decode's four sampling parameters (request > container > refusal), read
 by every text, vlm and audio_llm decode of both branches, which then draw with their branch's one `CombinedSampler`
 (`CombinedSampler(sampler_config(...))` in each branch, no compute shared; the maintainer 2026-11-02 06:40).
 Before it, four flow paths sampled on their own and each implemented a different subset (the vlm and audio_llm decodes
@@ -122,6 +122,7 @@ _WARNED = set()
 # The parameters every LLM-headed decode samples with, through its branch's ONE sampler (core/module/autoregressive/
 # samplers.CombinedSampler, triton/samplers.CombinedSampler): text, vlm and audio_llm decodes of both branches.
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
+#: each key's type in contract 2.7.3 (`runtime/defaults.json`), the cast of a request's value
 _CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float}
 #: What the sampler implements - the contract enforce_sampling_support checks every other configured key against.
 SAMPLER_IMPLEMENTS = SAMPLING_KEYS
@@ -133,32 +134,20 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
     Order, the first that carries a value wins:
       1. the request - `global.<key>`, set by the CLI flag (`--temperature`, `--top-k`, `--top-p`,
          `--repetition-penalty`) or a serving request;
-      2. the container - its `runtime/defaults.json` (the vendor's generation_config as the build embedded it);
-      3. the family file - `config/families/<family>.yml` `defaults:` (and its generation-type block), the documented
-         defaults (docs/cli_usage.md, "Sampling").
-    A null is no value: a container that declares `top_k: null` leaves the family's value in force. A key that no
-    source carries is refused by name - never a literal in the code. (The executor's injected `global.*` defaults are
-    the container's over the family's: the order holds.)
+      2. the container - its `runtime/defaults.json` (contract 2.7.3: the creator's generation values, as the registry
+         wrote them).
+    A key the request leaves out is read with the contract's reader (`container_contract.read_fact`): absent, null or
+    of the wrong type, it is refused by name - never a literal, never a family file (red line 23).
     """
+    from neurobrix.core.config.container_contract import read_fact
     resolved = getattr(resolver, "resolved", None) or {}
-    family = getattr(resolver, "family_defaults", None) or {}
     container = container_defaults or {}
-    out, missing = {}, []
+    out = {}
     for key in SAMPLING_KEYS:
         value = resolved.get(f"global.{key}")
         if value is None:
-            value = container.get(key)
-        if value is None:
-            value = family.get(key)
-        if value is None:
-            missing.append(key)
-            continue
+            value = read_fact(container, key, where=f"sampling: {site} runtime/defaults.json", kind=_CASTS[key])
         out[key] = _CASTS[key](value)
-    if missing:
-        raise RuntimeError(
-            f"ZERO FALLBACK: sampling: {site} has no value for {', '.join(missing)} - neither the request "
-            f"(--{missing[0].replace('_', '-')}), the container's runtime/defaults.json nor the family file "
-            f"(config/families/<family>.yml `defaults:`) declares it.")
     return out
 
 

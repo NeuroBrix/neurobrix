@@ -7,7 +7,7 @@ DATA-DRIVEN DESIGN:
 - Family is read from manifest.json (set at build/import time)
 - The model (via variables.json) decides how to use them
 
-ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > family config
+ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > refusal (never a family file)
 """
 
 import os as _os_dbg
@@ -26,16 +26,15 @@ from neurobrix import branch_door as _branch_door
 from neurobrix.nbx.completeness import whole_manifest
 
 
-def _rt(name, args, container, family, **kw):
-    """request -> container runtime/defaults.json -> family config -> refuse.
+def _rt(name, args, container, **kw):
+    """request -> container runtime/defaults.json -> refuse (never a family file, red line 23).
 
     One door for every runtime dimension and parameter. A literal standing in
     for one of these is a claim the engine never checked: `height`/`width` fell
     through to 1024 and the plan came out identical for a 448x448 request and a
     160x112 one (measured 2026-09-17).
     """
-    return _resolve_runtime(name, request=args, container=container,
-                            family=family, **kw)
+    return _resolve_runtime(name, request=args, container=container, **kw)
 
 
 # The request flag that carries a container value, where the flag is not spelled as the value
@@ -541,11 +540,11 @@ def _require_container_values(args, manifest: dict, family, cache_path, cached_d
     _container_name = (manifest or {}).get("model_name") or cache_path.name
     for _key in _required:
         _flag = _REQUEST_FLAG.get(_key, _key)
-        _rt(_key, args, cached_defaults, None,
+        _rt(_key, args, cached_defaults,
             extra=[(f"request.{_flag}", getattr(args, _flag, None))] if _flag != _key else (),
             why=(f"The {family} family requires its container to declare it (required_container_values), and the "
                  f"container {_container_name!r} ({cache_path}) does not."))
-    return _rt("num_frames", args, cached_defaults, None, default=None)
+    return _rt("num_frames", args, cached_defaults, default=None)
 
 
 def _request_image_hw(args, cache_path):
@@ -609,8 +608,8 @@ def _request_decode_tokens(args, cached_defaults, flow, mode):
 def request_input_config(args, manifest: dict, family, cache_path):
     """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
     the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
-    container's defaults, the family's, the container's own output size and VAE scale, the
-    manifest's dtype - in that order (`_rt`). One implementation: `cmd_run` plans with it, and the
+    container's defaults, the container's own output size and VAE scale, the manifest's dtype - in
+    that order (`_rt`); never a family file. One implementation: `cmd_run` plans with it, and the
     derived census (tools/derived_census.py) binds a component's symbols from it without running
     anything."""
     InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
@@ -619,15 +618,9 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
     # Resolution for the Prism activation estimate MUST match the resolution the
     # executor actually generates at - otherwise Prism over/under-estimates the VAE
-    # activation and mis-decides tiling/placement. The executor's merged_defaults
-    # fall back to the FAMILY config (config/families/<family>.yml), not just the
-    # per-model defaults.json. run.py read only defaults.json + a hardcoded 1024
-    # fallback, so for video (family default 512x512) Prism estimated the VAE at
-    # 1024x1024 (8x the real activation) and force-tiled a VAE that fits natively
-    # - producing tile seams. Mirror the executor's fallback chain: args ->
-    # defaults.json -> family config -> 1024.
-    from neurobrix.core.config import get_family_defaults as _get_family_defaults
-    _fam_defaults = _get_family_defaults(family) if family else {}
+    # activation and mis-decides tiling/placement (a 1024x1024 estimate for a video
+    # rendered at 512x512 force-tiled a VAE that fits natively - tile seams). The
+    # executor's chain is mirrored: the request, then the container.
     # The image request's size (`_request_image_hw`): a conditioning image's from the container's size policy,
     # any other image's own.
     _img_hw = _request_image_hw(args, cache_path)
@@ -645,13 +638,14 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The topology as the executor reads it: the cache path's own file (the container
     # object answers an empty topology for an extracted directory).
     _topo_path = cache_path / "topology.json"
-    _topo_components = (json.load(open(_topo_path, encoding="utf-8")).get("components") or {}) if _topo_path.exists() else {}
+    _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
+    _topo_components = _topology.get("components") or {}
     _cos = container_output_size(manifest, cached_defaults, _topo_components)
-    height = _rt("height", args, cached_defaults, _fam_defaults,
+    height = _rt("height", args, cached_defaults,
                  extra=[("the input image's height", _img_hw[0] if _img_hw else None),
                         ("the container's own output height", _cos[0] if _cos else None)],
                  default=None)
-    width = _rt("width", args, cached_defaults, _fam_defaults,
+    width = _rt("width", args, cached_defaults,
                 extra=[("the input image's width", _img_hw[1] if _img_hw else None),
                        ("the container's own output width", _cos[1] if _cos else None)],
                 default=None)
@@ -669,7 +663,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The VAE scale in the container's own spellings (manifest, defaults, build), the
     # same brick the executor reads: without it the plan's spatial symbols bind to nothing.
     from neurobrix.core.runtime.resolution.container_size import vae_scale_factor as _vsf
-    vae_scale = _rt("vae_scale_factor", args, cached_defaults, _fam_defaults,
+    vae_scale = _rt("vae_scale_factor", args, cached_defaults,
                     extra=[("the container's own VAE scale", _vsf(manifest, cached_defaults, _topo_components))],
                     default=None)
     # A MODEL value is the request's or the container's, never the family file. Every key a family lists under
@@ -677,14 +671,14 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # here: the run refuses by name, the container named, when neither the request nor the container declares it.
     # Any other family has no temporal axis, and absent is its answer for the frame count.
     num_frames = _require_container_values(args, manifest, family, cache_path, cached_defaults)
-    temporal_compression = _rt("temporal_compression_ratio", args, cached_defaults,
-                               _fam_defaults, default=None)
+    temporal_compression = _rt("temporal_compression_ratio", args, cached_defaults, default=None)
 
     _single = 1 if (getattr(args, 'input_image', None)
                     or getattr(args, 'audio', None)
                     or getattr(args, 'prompt', None)) else None
     request_batch_and_dtype = _branch_door.names("prism", "request_config", "request_batch_and_dtype")[0]
-    batch_size, guidance_passes, dtype = request_batch_and_dtype(args, cached_defaults, _fam_defaults, manifest, _single)
+    batch_size, guidance_passes, dtype = request_batch_and_dtype(args, cached_defaults, manifest, _single, _topology,
+                                                                 cache_path)
 
     # The text's length where the flow's own preprocessing makes it without a tokenizer:
     # a phonemizer container (the audio flow's condition - `phoneme_vocab` declared, no

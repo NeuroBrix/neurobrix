@@ -295,7 +295,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         bos_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
         # ── CFG via the centralized CFGEngine (single authority) ──
         # The engine owns the FORMULA (apply_guidance) + the CASCADE (from_topology:
-        # CLI > topology > defaults guidance_scale + threshold) - no inline CFG here.
+        # CLI > topology > defaults guidance_scale, and the guidance decision) - no inline CFG here.
         # The t3_cfg backbone is built batch=1 (a baked-batch reshape breaks batch=2),
         # so CFG runs SEQUENTIALLY: two batch=1 forwards (cond / text-zeroed uncond) per
         # step, then engine.apply_guidance. Models with no guidance_scale -> CFG disabled

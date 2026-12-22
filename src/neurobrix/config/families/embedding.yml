@@ -13,8 +13,6 @@ output_processing:
 execution:
   # flow_type from topology.json (forward_pass: tokenize, run flow.order once; both engines)
   has_kv_cache: false
-  use_graph_executor: true
-  compiled_mode: true
 
 inputs:
   required: ["--prompt"]

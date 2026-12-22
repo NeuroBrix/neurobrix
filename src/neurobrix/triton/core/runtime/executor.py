@@ -18,7 +18,6 @@ from typing import Any, Callable, Dict, List, Optional
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
-from neurobrix.core.config import get_family_defaults, get_family_config
 from neurobrix.nbx.cache import ensure_extracted
 from neurobrix.core.flow import FlowContext
 from neurobrix.core.flow.base import requests_speech
@@ -85,7 +84,7 @@ def _kv_on_card(executor, card) -> dict:
 #: what one request sets up on the executor and its units read back: held per request while requests interleave
 #: (core/serving/request_scope.py); the graph executors' interceptors and the branch's run streams ride with them
 _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_output_extractor", "_flow_ctx",
-                "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request", "_family_layer",
+                "_completed", "_replanned", "_oom_strategies", "_oom_observed", "_binned_request",
                 "_loop_id")
 
 
@@ -577,44 +576,15 @@ class RuntimeExecutor:
             cal.write_measured(identity, component, census, self.mode)
 
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Prepare merged defaults from family config, pkg defaults, and user inputs."""
-        # ZERO FALLBACK: family MUST be in manifest
-        family = self.pkg.manifest.get("family")
-        if family is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: 'family' missing in manifest.\n"
-                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-            )
-        family_defaults = get_family_defaults(family)
-
-        # Cascade generation-type-specific defaults (e.g. image.yml diffusion.defaults)
-        # Detect generation type from manifest or topology flow type
-        generation_type = self.pkg.manifest.get("generation_type")
-        if generation_type is None:
-            flow_type = self.pkg.topology.get("flow", {}).get("type", "")
-            if flow_type == "iterative_process":
-                generation_type = "diffusion"
-            elif flow_type == "autoregressive":
-                generation_type = "autoregressive"
-
-        merged_defaults = dict(family_defaults)
-        if generation_type:
-            try:
-                family_cfg = get_family_config(family)
-                gen_defaults = family_cfg.get(generation_type, {}).get("defaults", {})
-                merged_defaults.update(gen_defaults)
-            except FileNotFoundError:
-                pass
-        # the family layer before the container's: a container null leaves the family's value to resolve_sampling
-        self._family_layer = dict(merged_defaults)
-        merged_defaults.update(self.pkg.defaults)
+        """Prepare merged defaults: the container's runtime/defaults.json under the user's inputs (red line 23: no
+        family file supplies a model value)."""
+        merged_defaults = dict(self.pkg.defaults)
         # A run with a conditioning image generates at the size its container's size policy gives
         # (`size_policy.resolve_size`): the image processor fitted the image through that reader and hands its
         # result as global.height/global.width (applied below); an image that arrives without them is sized by
         # the same reader here. The image's own size is never the run's. Otherwise, unchanged: the container's
         # declared size, else its built output extent - the backbone's latent times the VAE scale (Allegro built
-        # at [.., 90, 160] × 8 = 720×1280); a family constant is the last resort only (video family: 512²
-        # rendered colour bands, 2026-09-05).
+        # at [.., 90, 160] × 8 = 720×1280).
         if "global.image" in inputs and ("global.height" not in inputs or "global.width" not in inputs):
             merged_defaults["height"], merged_defaults["width"] = self._conditioning_run_size(inputs)
         elif "height" not in self.pkg.defaults or "width" not in self.pkg.defaults:
@@ -655,16 +625,14 @@ class RuntimeExecutor:
             device=self._get_primary_device(),
             mode=self.mode,
         )
-        self.variable_resolver.family_defaults = self._family_layer
 
         # Inject user inputs
         for name, value in inputs.items():
             self.variable_resolver.set(name, value)
 
-        # Inject generation-type defaults as global.* variables (fallback if not user-set)
-        # e.g. num_inference_steps from image.yml diffusion.defaults → global.num_inference_steps
+        # The container's generation values as global.* variables where the request set none
         _global_default_keys = ("num_inference_steps", "guidance_scale", "height", "width",
-                                "temperature", "top_p", "top_k", "cfg_weight", "negative_prompt")
+                                "temperature", "top_p", "top_k", "negative_prompt")
         for key in _global_default_keys:
             global_key = f"global.{key}"
             if global_key not in self.variable_resolver.resolved and key in merged_defaults:

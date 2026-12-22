@@ -4250,9 +4250,7 @@ class PrismSolver:
         """How many sequences the decode cache holds at once (`lm_facts.decode_sequences`): the
         guidance batch of an image-AR generation, the negative context of a next-token diffusion."""
         from neurobrix.core.runtime.lm_facts import decode_sequences
-        manifest = container.get_manifest() or {}
-        return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {},
-                                family=manifest.get("family"))
+        return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {})
 
     def _cached_keys(self, container, comp_name: str, input_config) -> Optional[int]:
         """The cached keys `comp_name`'s attention reads beside its own rows: a serving session's prefill chunk over the
@@ -6402,7 +6400,7 @@ class PrismSolver:
             raise MissingRuntimeValue(
                 f"tiling was required for this component but the request's "
                 f"extent is not known: height={_h!r}, width={_w!r}. Declare them "
-                f"in the container's runtime/defaults.json or the family config.")
+                f"in the container's runtime/defaults.json, or pass them with the request.")
         if vae_scale:
             latent_h = max(1, _h // vae_scale)
             latent_w = max(1, _w // vae_scale)

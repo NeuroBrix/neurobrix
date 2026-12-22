@@ -14,7 +14,7 @@ PROBE = r"""
 import sys, json
 from neurobrix.core.runtime.lm_facts import decode_sequences
 topo = {"flow": {"type": "tts_llm"}, "extracted_values": {"_global": {"guidance_scale": 1.5}}}
-n = decode_sequences(topo, {}, None, family="audio")
+n = decode_sequences(topo, {}, None)
 print(json.dumps({"n": n, "torch": "torch" in sys.modules}))
 """
 
@@ -25,7 +25,7 @@ def test_the_cascade_reads_without_torch():
     assert r.returncode == 0, r.stderr[-800:]
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["torch"] is False, "the guided decode's pricing loaded torch"
-    assert out["n"] in (1, 2)
+    assert out["n"] == 2
 
 
 def test_the_engine_and_prism_read_the_same_cascade():

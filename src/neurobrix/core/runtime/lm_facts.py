@@ -131,21 +131,18 @@ def image_guidance_weight(resolved: Optional[Mapping[str, Any]], defaults: Mappi
 
 
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
-                     resolved: Optional[Mapping[str, Any]] = None, family: Optional[str] = None) -> int:
+                     resolved: Optional[Mapping[str, Any]] = None) -> int:
     """How many sequences the decode cache holds at once: an image-AR generation under guidance
     decodes [cond, uncond] as a batch of 2; a next-token diffusion under guidance keeps a second,
     negative context beside the prompt's (a second branch of the same cache); a speech LM under
     guidance (tts_llm) keeps its text-zeroed context beside the conditioned one, read through the
-    CFG engine's own cascade (`family` names its defaults). One otherwise."""
+    CFG engine's own cascade. One otherwise."""
     flow = topology.get("flow") or {}
     kind = flow.get("type")
     if kind == "tts_llm":
         from neurobrix.core.guidance_cascade import guidance_cascade
-        if family is None:
-            raise RuntimeError("ZERO FALLBACK: a tts_llm decode counts its sequences through the CFG cascade, "
-                               "which needs the container's family (manifest) - none was given.")
-        scale, threshold = guidance_cascade(family, topology, defaults, resolved)
-        return 2 if scale is not None and scale > threshold else 1
+        _, guided = guidance_cascade(topology, defaults, resolved)
+        return 2 if guided else 1
     if kind == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image":
         if flow.get("vlm") and (resolved or {}).get("global.mode") in ("text", "chat"):
