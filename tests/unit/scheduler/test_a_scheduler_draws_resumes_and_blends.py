@@ -122,6 +122,26 @@ def test_a_cut_run_continues_bit_for_bit(branch, name, dtype):
     assert np.array_equal(branch.host(_run(branch, fresh, middle, dtype, range(9, 20))), branch.host(end))
 
 
+@pytest.mark.parametrize("name", ("UniPCMultistepScheduler", "DPMSolverMultistepScheduler"))
+def test_a_multistep_run_holds_no_more_than_its_order_and_a_new_schedule_starts_from_nothing(branch, name):
+    scheduler = branch.create(config(name, solver_order=2), "toy")
+    scheduler.set_timesteps(8)
+    _run(branch, scheduler, branch.tensor(_normal(0)), "float32", range(5))
+    assert len(scheduler.checkpoint_state()["history"]) == scheduler.solver.history <= 2
+    scheduler.set_timesteps(8)
+    assert scheduler.checkpoint_state() == {"step": 0, "history": []}
+
+
+@pytest.mark.parametrize("step", (1, 9))
+def test_a_checkpoint_outside_the_schedule_is_refused(branch, step):
+    scheduler = branch.create(config("FlowMatchEulerDiscreteScheduler"), "toy")
+    scheduler.set_timesteps(8)
+    scheduler.set_begin_index(2)
+    with pytest.raises(ValueError, match=f"at step {step} of a schedule of 8"):
+        scheduler.restore_state({"step": step, "history": []}, like=branch.tensor(_normal(0)))
+    scheduler.restore_state({"step": 8, "history": []}, like=branch.tensor(_normal(0)))
+
+
 @pytest.mark.parametrize("name,changes", ((DRAWS[0], {}), (DRAWS[1], {}), ("DDIMScheduler", {"eta": 0.5})))
 def test_a_run_that_draws_at_each_step_cannot_be_cut(branch, name, changes):
     scheduler = branch.create(config(name, **changes), "toy")
