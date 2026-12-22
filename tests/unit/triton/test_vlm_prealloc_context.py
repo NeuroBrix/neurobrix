@@ -10,6 +10,7 @@ import pytest
 from neurobrix.triton.flow import decoder_cache as dc_mod
 from neurobrix.triton.flow import vlm as vlm_mod
 from tests.unit.tokenizer_facts import runner
+from tests.unit.vlm_container import front_end
 
 
 class _StubTensor:
@@ -129,6 +130,7 @@ def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_graph_j
     lm_dir = tmp_path / "components" / "lm"
     lm_dir.mkdir(parents=True)
     (lm_dir / "graph.json").write_text(lm_graph_json, encoding="utf-8")
+    front_end(tmp_path)
 
     eng = vlm_mod.TritonVLMEngine.__new__(vlm_mod.TritonVLMEngine)
     resolved = {

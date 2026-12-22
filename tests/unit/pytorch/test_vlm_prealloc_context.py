@@ -16,6 +16,7 @@ import torch
 
 from neurobrix.pytorch.core.flow import vlm as vlm_mod
 from tests.unit.tokenizer_facts import runner
+from tests.unit.vlm_container import front_end
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
@@ -103,7 +104,7 @@ def _reference_contexts():
     return refs
 
 
-def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vlm_cfg: dict, mode=None):
+def _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached: bool, lm_tensors: dict, vlm_cfg: dict, mode=None):
     """Shared card-less monkeypatches and stub VLMEngine for decode-loop tests."""
     from neurobrix.core.flow import decoder_cache as dc_mod
     from neurobrix.core.module import sampling_contract as sc_mod
@@ -146,6 +147,7 @@ def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vl
 
     monkeypatch.setattr(dc_mod, "open_decoder_cache", lambda *_a, **_kw: _FakeCache() if kv_cached else None)
 
+    front_end(tmp_path)
     eng = vlm_mod.VLMEngine.__new__(vlm_mod.VLMEngine)
     resolved = {
         "global.prompt": "hello",
@@ -160,7 +162,7 @@ def _setup_vlm_decode_harness(monkeypatch, kv_cached: bool, lm_tensors: dict, vl
         variable_resolver=SimpleNamespace(resolved=resolved, get=lambda k, d=None: resolved.get(k, d),
                                           resolve_all=lambda: resolved),
         pkg=SimpleNamespace(
-            cache_path="unused",
+            cache_path=tmp_path,
             manifest={},
             topology={"flow": flow},
             defaults={
@@ -203,11 +205,11 @@ def _assert_the_loop_fed_the_cat_bytes_without_a_cat(resolved, cat_calls, fed, k
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
-def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, kv_cached) -> None:
+def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving VLMEngine._execute_staged_splice over 4 decode steps makes 0 torch.cat calls on the embeds."""
     vlm_cfg = {"lm_component": "lm", "preprocessing": {"text": {}}, "logits_source": "lm_head"}
     eng, resolved, cat_calls, fed = _setup_vlm_decode_harness(
-        monkeypatch, kv_cached, {"input::position_ids": {"shape": [1, 1]}}, vlm_cfg)
+        monkeypatch, tmp_path, kv_cached, {"input::position_ids": {"shape": [1, 1]}}, vlm_cfg)
     out = eng._execute_staged_splice(vlm_cfg)
 
     assert isinstance(out, dict)
@@ -215,7 +217,7 @@ def test_execute_staged_splice_decode_loop_makes_zero_cat_calls(monkeypatch, kv_
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
-def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, kv_cached) -> None:
+def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving VLMEngine.execute over 4 decode steps makes 0 torch.cat calls on the embeds, and the context it hands
     the speech leg is the cat of the prompt and the generated embeds (the last, eos, token excepted)."""
     from neurobrix.pytorch.core.flow import speech as speech_mod
@@ -238,7 +240,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, kv_cached) -> Non
 
     monkeypatch.setattr(speech_mod, "SpeechLeg", _SpeechLegSpy)
     eng, resolved, cat_calls, fed = _setup_vlm_decode_harness(
-        monkeypatch, kv_cached, {"input::position_ids": {"shape": [1, 1]}}, vlm_cfg, mode="audio")
+        monkeypatch, tmp_path, kv_cached, {"input::position_ids": {"shape": [1, 1]}}, vlm_cfg, mode="audio")
     out = eng.execute()
 
     assert isinstance(out, dict)
@@ -250,7 +252,7 @@ def test_execute_decode_loop_makes_zero_cat_calls(monkeypatch, kv_cached) -> Non
 
 
 @pytest.mark.parametrize("kv_cached", [False, True])
-def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatch, kv_cached) -> None:
+def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatch, tmp_path, kv_cached) -> None:
     """Driving VLMEngine._execute_mrope_masked_splice over 4 decode steps makes 0 torch.cat calls on the embeds."""
     vlm_cfg = {
         "lm_component": "lm",
@@ -265,7 +267,7 @@ def test_execute_mrope_masked_splice_decode_loop_makes_zero_cat_calls(monkeypatc
         "input::audio_pos_masks": {"shape": [1, 1, 4]},
         "input::audio_embeds": {"shape": [1, 4]},
     }
-    eng, resolved, cat_calls, fed = _setup_vlm_decode_harness(monkeypatch, kv_cached, lm_tensors, vlm_cfg)
+    eng, resolved, cat_calls, fed = _setup_vlm_decode_harness(monkeypatch, tmp_path, kv_cached, lm_tensors, vlm_cfg)
     out = eng._execute_mrope_masked_splice(vlm_cfg)
 
     assert isinstance(out, dict)

@@ -24,7 +24,7 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # audio IO + STFT (numpy)
 # ---------------------------------------------------------------------------
-def _load_audio(audio_path: str, target_sr: int) -> np.ndarray:
+def load_audio(audio_path: str, target_sr: int) -> np.ndarray:
     try:
         import soundfile as sf
         audio, sr = sf.read(str(audio_path), dtype="float32")
@@ -105,7 +105,7 @@ def _mel_to_hz(mels: np.ndarray, *, htk: bool) -> np.ndarray:
     return freqs
 
 
-def _mel_filters(sr: int, n_fft: int, n_mels: int, *, htk: bool, norm,
+def mel_filters(sr: int, n_fft: int, n_mels: int, *, htk: bool, norm,
                  fmin: float = 0.0, fmax: Optional[float] = None) -> np.ndarray:
     """Mel filterbank [n_mels, n_freqs] - pure numpy, R34 (no librosa). Bit-for-bit
     reimplementation of librosa.filters.mel: triangular bands over the rfft grid,
@@ -187,7 +187,7 @@ def audio_front_end(model_path: Path) -> dict:
 def _whisper_mel(audio_path: str, p: dict) -> np.ndarray:
     """Whisper log-mel of one window (WhisperFeatureExtractor called with the creator's `max_length` padding):
     the clip cut or zero-padded to the container's `n_samples`. [1, n_mels, frames]."""
-    audio = _load_audio(audio_path, p["sample_rate"])
+    audio = load_audio(audio_path, p["sample_rate"])
     nsamp = p["n_samples"]
     audio = audio[:nsamp] if len(audio) >= nsamp else np.pad(audio, (0, nsamp - len(audio)))
     return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])[None]
@@ -204,7 +204,7 @@ def vlm_audio_mel(audio_path: str, block: dict, where: str) -> np.ndarray:
     from neurobrix.core.config.container_contract import read_fact
     read_fact(block, "type", where=where, kind=str, allowed=("whisper_mel",))
     p = _positive_facts(block, _VLM_MEL_FACTS, where)
-    audio = _load_audio(audio_path, p["sample_rate"])
+    audio = load_audio(audio_path, p["sample_rate"])
     return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])
 
 
@@ -215,7 +215,7 @@ def _whisper_logmel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
     taken over THE WHOLE INPUT, then (x + 4) / 4. [n_mels, frames]."""
     power = _stft_power(audio, n_fft, hop, window=hann_window(n_fft, periodic=True),
                         pad_mode="reflect")[:, :-1]   # drop last frame
-    mf = _mel_filters(sr, n_fft, n_mels, htk=False, norm="slaney")
+    mf = mel_filters(sr, n_fft, n_mels, htk=False, norm="slaney")
     mel = mf @ power
     log = np.log10(np.clip(mel, 1e-10, None))
     log = np.maximum(log, log.max() - 8.0)
@@ -227,9 +227,9 @@ def _conformer_mel(audio_path: str, p: dict) -> np.ndarray:
     """Granite conformer: log10 mel + amax norm + frame-stacking, from the container's facts."""
     sr, n_fft, win, hop = p["sample_rate"], p["n_fft"], p["win_length"], p["hop_length"]
     n_mels, fs = p["n_mels"], p["frame_stack"]
-    audio = _load_audio(audio_path, sr)
+    audio = load_audio(audio_path, sr)
     power = _stft_power(audio, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
-    mf = _mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
+    mf = mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
     log = np.log10(np.clip((mf @ power).T, 1e-10, None))    # [frames, n_mels]
     log = np.maximum(log, log.max() - 8.0) / 4.0 + 1.0
     if fs > 1:
@@ -291,7 +291,7 @@ def nemo_mel_np(audio: np.ndarray, p: dict) -> Tuple[np.ndarray, int]:
     x = np.concatenate([x[:1], x[1:] - p["preemphasis"] * x[:-1]])
     window = hann_window(p["win"], periodic=p["window_periodic"])     # window_type: the closed set is hann
     power = _stft_power(x, p["n_fft"], p["hop"], window=window, pad_mode=p["pad_mode"])
-    mf = _mel_filters(p["sample_rate"], p["n_fft"], p["n_mels"], htk=False, norm=p["mel_norm"])
+    mf = mel_filters(p["sample_rate"], p["n_fft"], p["n_mels"], htk=False, norm=p["mel_norm"])
     mel = mf.astype(np.float64) @ power                                 # [n_mels, frames]
     guard = p["log_zero_guard_value"]
     mel = np.log(mel + guard) if p["log_zero_guard_type"] == "add" else np.log(np.maximum(mel, guard))
@@ -342,7 +342,7 @@ def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional
 
 def _raw_waveform(audio_path: str, p: dict, input_shape) -> np.ndarray:
     """Raw waveform at the container's sample rate, shaped to the graph input."""
-    audio = _load_audio(audio_path, p["sample_rate"])[None]       # [1, samples]
+    audio = load_audio(audio_path, p["sample_rate"])[None]       # [1, samples]
     if input_shape and len(input_shape) == 3:
         channels = input_shape[1]
         wf = audio[:, None, :]                              # [1, 1, samples]
@@ -360,7 +360,7 @@ def extract_features_np(front: dict, audio_path: str,
     counts (`nemo_mel_valid_frames`: a masked last frame is in the features and not in the length)."""
     kind = front["type"]
     if kind == "nemo_mel":
-        return nemo_mel_np(_load_audio(audio_path, front["sample_rate"]), front)
+        return nemo_mel_np(load_audio(audio_path, front["sample_rate"]), front)
     if kind == "whisper_mel":
         feats = _whisper_mel(audio_path, front)
     elif kind == "conformer_mel":
@@ -384,7 +384,7 @@ def whisper_seek_context(audio_path: str, p: dict) -> "Optional[dict]":
     parameters; each window's mel goes through the window mel code
     (`whisper_window_mel`)."""
     sr, hop, nsamp = p["sample_rate"], p["hop_length"], p["n_samples"]
-    audio = _load_audio(audio_path, sr)
+    audio = load_audio(audio_path, sr)
     if len(audio) <= nsamp:
         return None   # one window: the classic path, nothing computed twice
     # The vendor computes the log-mel over the WHOLE audio (dynamic-range
@@ -415,7 +415,7 @@ def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
     frames], or None when the audio fits one window (the classic path,
     nothing computed twice)."""
     sr, hop, nsamp, n_mels = p["sample_rate"], p["hop_length"], p["n_samples"], p["n_mels"]
-    audio = _load_audio(audio_path, sr)
+    audio = load_audio(audio_path, sr)
     if len(audio) <= nsamp:
         return None
     n_win = -(-len(audio) // nsamp)               # ceil: next multiple of one window
@@ -443,9 +443,7 @@ def whisper_window_mel(seek_ctx: dict, seek: int) -> np.ndarray:
     return np.ascontiguousarray(win)[None]
 
 
-load_audio = _load_audio
 stft_power = _stft_power
-mel_filters = _mel_filters
 
 
 # ---------------------------------------------------------------------------
@@ -498,11 +496,11 @@ def ve_linear_mel_partials_np(wav_path: str, cfg: dict) -> np.ndarray:
     fmin = float(cfg["fmin"]) if cfg.get("fmin") is not None else 0.0
     fmax = float(cfg["fmax"]) if cfg.get("fmax") is not None else float(sr / 2.0)
 
-    pcm = _load_audio(wav_path, sr).astype(np.float32)
+    pcm = load_audio(wav_path, sr).astype(np.float32)
     if cfg.get("trim_top_db") is not None:
         pcm = _trim_silence_np(pcm, float(cfg["trim_top_db"]))
     power = _stft_power(pcm, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
-    fb = _mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney", fmin=fmin, fmax=fmax)
+    fb = mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney", fmin=fmin, fmax=fmax)
     mel = (fb @ power).T.astype(np.float32)  # [T, mel_bins], unnormalized linear power mel
 
     t_frames = mel.shape[0]
@@ -533,7 +531,7 @@ def kaldi_fbank_np(wav_path: str, cfg: dict) -> np.ndarray:
     fmin = float(cfg.get("fmin", 20.0))
     fmax = float(cfg["fmax"]) if cfg.get("fmax") is not None else float(sr / 2.0)
 
-    pcm = _load_audio(wav_path, sr).astype(np.float64)
+    pcm = load_audio(wav_path, sr).astype(np.float64)
     if len(pcm) < win_len:
         pcm = np.pad(pcm, (0, win_len - len(pcm)))
     n_frames = 1 + (len(pcm) - win_len) // hop_len
@@ -546,7 +544,7 @@ def kaldi_fbank_np(wav_path: str, cfg: dict) -> np.ndarray:
     frames = frames * povey[None, :]
     spec = np.fft.rfft(frames, n=n_fft, axis=1)
     power = (np.abs(spec) ** 2).T
-    fb = _mel_filters(sr, n_fft, mel_bins, htk=True, norm=None, fmin=fmin, fmax=fmax)
+    fb = mel_filters(sr, n_fft, mel_bins, htk=True, norm=None, fmin=fmin, fmax=fmax)
     log_fbank = np.log(np.maximum(fb @ power, 1e-10)).T
     if cfg.get("center_per_bin", True):
         log_fbank = log_fbank - log_fbank.mean(axis=0, keepdims=True)
@@ -559,7 +557,7 @@ def whisper_log_mel_ref_np(wav_path: str, cfg: dict) -> Tuple[np.ndarray, int]:
     mel_bins = _req_dsp_int(cfg, "mel_bins", "n_mels", ctx="whisper_log_mel")
     n_fft = _req_dsp_int(cfg, "n_fft", ctx="whisper_log_mel")
     hop = _req_dsp_int(cfg, "hop_length", ctx="whisper_log_mel")
-    pcm = _load_audio(wav_path, sr).astype(np.float32)
+    pcm = load_audio(wav_path, sr).astype(np.float32)
     max_sec = cfg.get("max_seconds")
     if max_sec is not None and float(max_sec) > 0:
         pcm = pcm[: int(round(float(max_sec) * sr))]
