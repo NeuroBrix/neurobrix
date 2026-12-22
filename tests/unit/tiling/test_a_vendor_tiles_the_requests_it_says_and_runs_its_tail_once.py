@@ -113,7 +113,7 @@ def test_the_axes_a_vendor_cuts_are_symbols_of_the_graph():
 
 def test_a_tensor_fed_to_a_component_binds_its_symbols_or_is_refused():
     assert cut.fed_symbols(_graph(), "tail", [2, 4, 5, 6, 7]) == {"batch": 2, "time": 5, "height": 6, "width": 7}
-    for shape in ([2, 3, 5, 6, 7], [4, 5, 6, 7]):
+    for shape in ([2, 3, 5, 6, 7], [4, 5, 6, 7], [2, 4, 5, 6, 7, 8]):
         with pytest.raises(RuntimeError, match="'tail' reads .* feeds it"):
             cut.fed_symbols(_graph(), "tail", shape)
     two = _graph()
@@ -194,8 +194,9 @@ def test_a_request_that_gives_a_tiled_axis_no_extent_is_refused(branch, tmp_path
 
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_the_plan_prices_the_tail_at_the_joined_tiles_with_its_weights(branch, tmp_path, monkeypatch):
-    """The tail reads the whole joined tensor: its weights, its run, and the tensors around it are beside no tile."""
-    _write(tmp_path, "vae", _graph(scale_t=4), dict(SUM, tiles_when="always", tail_component="tail"))
+    """The tail reads the whole joined tensor: its weights, its run, and the tensors around it are beside no tile. The
+    joined extent is the one the vendor states (4 frames for 1), not the one a tile's graph computes (3 for 1)."""
+    _write(tmp_path, "vae", _graph(scale_t=3), dict(SUM, tiles_when="always", tail_component="tail"))
     _write(tmp_path, "tail", _graph())
     prices = {}
     for weight in (5, 9000):
