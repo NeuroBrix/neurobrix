@@ -47,6 +47,18 @@ _VENDOR_MARKS = ("cudaErrorNoDevice", "driver_total=0MB", "No GPU runtime found"
                  "Found no NVIDIA driver")
 
 
+def triton_device() -> bool:
+    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer). False on a
+    host whose absence of a device is recognised (above); a broken driver or a library that does not import raises."""
+    from nbxtensor import device, errors
+    try:
+        return device.count() > 0
+    except errors.DeviceQueryFailed:
+        if _state()[0] is None:
+            raise
+        return False
+
+
 @functools.lru_cache(maxsize=1)
 def _state() -> tuple:
     """(reason, marks): the skip reason and the texts that name the refusal, or (None, ()) when nothing is armed."""

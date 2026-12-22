@@ -27,22 +27,14 @@ import torch
 from neurobrix.pytorch import run_stream
 from nbxtensor.random import rng_stream
 from nbxtensor.random.mt19937 import MT19937
+from tests._no_device import triton_device
 
 CFG = {"num_train_timesteps": 1000, "beta_start": 0.0001, "beta_end": 0.02, "beta_schedule": "linear",
        "prediction_type": "epsilon", "timestep_spacing": "linspace", "steps_offset": 0}
 SHAPE = (1, 4, 3, 8, 8)
 
 
-def _triton_device() -> bool:
-    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
-    try:
-        import nbxtensor
-        return nbxtensor.device.count() > 0
-    except Exception:
-        return False
-
-
-card = pytest.mark.skipif(not _triton_device(), reason="the Triton engine needs a device")
+card = pytest.mark.skipif(not triton_device(), reason="the Triton engine needs a device")
 
 
 @pytest.fixture(autouse=True)

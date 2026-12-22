@@ -24,6 +24,7 @@ import torch
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.pytorch.prism.flow_bindings import FlowBindings
+from tests._no_device import triton_device
 
 PAIR = {"condition_component": "vae_encoder", "mask_channels": 64, "z_dim": 16}
 
@@ -100,16 +101,7 @@ def test_the_executor_runs_the_items_group_by_group_and_joins_them_in_order():
         Executor._run_in_item_passes(fake, "enc", "pre_loop", None, {"x": x}, fed=4, per_pass=3)
 
 
-def _triton_device() -> bool:
-    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
-    try:
-        import nbxtensor
-        return nbxtensor.device.count() > 0
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not _triton_device(), reason="the Triton kind lives on a card")
+@pytest.mark.skipif(not triton_device(), reason="the Triton kind lives on a card")
 def test_the_join_is_the_run_s_own_tensor_kind():
     from neurobrix import branch_door as _branch_door
     Executor = _branch_door.module("core.runtime", "executor").RuntimeExecutor

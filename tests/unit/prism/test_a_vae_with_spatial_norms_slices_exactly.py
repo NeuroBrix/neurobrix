@@ -13,6 +13,7 @@ import torch
 from neurobrix.pytorch.prism.chunked_region import MIX, NORM, TokenAxis
 from neurobrix.pytorch.strategies.tiled_norm import group_norm_apply, norm_statistics
 from neurobrix.pytorch.strategies.value_parking import to_host
+from tests._no_device import triton_device
 
 CACHE = Path(os.environ.get("NEUROBRIX_CACHE", os.path.expanduser("~/.neurobrix/cache")))
 MOCHI_VAE = CACHE / "mochi-1-preview" / "components" / "vae" / "graph.json"
@@ -48,16 +49,7 @@ def test_a_value_parked_on_the_host_leaves_metal():
     assert to_host(v).device.type == "cpu"
 
 
-def _triton_device() -> bool:
-    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
-    try:
-        import nbxtensor
-        return nbxtensor.device.count() > 0
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not _triton_device(), reason="the Triton engine needs a device")
+@pytest.mark.skipif(not triton_device(), reason="the Triton engine needs a device")
 @pytest.mark.parametrize("shape,group,dtype", [((3, 64, 24, 20), 32, "float32"), ((2, 32, 5, 12, 16), 8, "float16"),
                                                ((1, 128, 3, 60, 106), 32, "float16")])
 def test_the_triton_engine_slices_its_group_norm_as_its_whole_norm(shape, group, dtype):

@@ -17,6 +17,7 @@ import pytest
 
 from neurobrix.pytorch.prism import runtime_widths as pytorch_widths
 from neurobrix.triton.prism import runtime_widths as triton_widths
+from tests._no_device import triton_device
 
 torch = pytest.importorskip("torch")
 
@@ -127,16 +128,7 @@ def test_the_triton_price_of_a_guarded_product(engine, dtypes, same, copies, sto
     assert (got, out) == (copies, stored)
 
 
-def _triton_device() -> bool:
-    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
-    try:
-        import nbxtensor
-        return nbxtensor.device.count() > 0
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not _triton_device(), reason="the Triton wrappers' copies are Tensors on a device")
+@pytest.mark.skipif(not triton_device(), reason="the Triton wrappers' copies are Tensors on a device")
 @pytest.mark.parametrize("engine", ["triton", "triton_sequential"])
 @pytest.mark.parametrize("op_type,dtypes,same", [c for c in CASES if c[0] not in ("aten::mm", "aten::bmm")],
                          ids=[f"{c[0]}:{'/'.join(map(str, c[1]))}{':same' if c[2] else ''}" for c in CASES

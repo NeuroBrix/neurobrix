@@ -33,7 +33,8 @@ def test_the_compiled_probe_works_on_the_device_torch_drives():
     with _Seen():
         exec(A._BASE_PROBES["compiled"], {})
     assert {d for name, d in ran if name == "ones"} == ({device} if device else set())
-    assert ("scaled_dot_product_attention" in {name for name, _ in ran}) == bool(device)
+    work = {"matmul", "__matmul__", "conv2d", "scaled_dot_product_attention"} & {name for name, _ in ran}
+    assert len(work) == (3 if device else 0), work
 
 
 def test_the_profile_carries_it_and_an_old_profile_reads_as_unmeasured():

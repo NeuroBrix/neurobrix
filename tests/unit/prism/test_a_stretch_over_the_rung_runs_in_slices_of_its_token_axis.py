@@ -39,6 +39,7 @@ from neurobrix.core.optim.passes.normalize import graph_fingerprint
 from neurobrix.pytorch.prism.chunked_region import TokenAxis, plan_region
 from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 from neurobrix.core.runtime.graph_executor import GraphExecutor
+from tests._no_device import triton_device
 
 B, T_BUILD, D = 2, 6, 4
 COMPONENT = "transformer"
@@ -339,15 +340,6 @@ def _half_graph_of(make, name):
     return g
 
 
-def _triton_device() -> bool:
-    """Whether the library has a device here, CUDA or Metal: what a Triton cell needs (never torch's answer)."""
-    try:
-        import nbxtensor
-        return nbxtensor.device.count() > 0
-    except Exception:
-        return False
-
-
 def _on_card(monkeypatch, half):
     """The test's graph and weights in `half` on card 0, for the Triton modes."""
     from nbxtensor import Tensor
@@ -364,7 +356,7 @@ def _on_card(monkeypatch, half):
     return ex, card
 
 
-@pytest.mark.skipif(not _triton_device(), reason="the Triton modes live on a card")
+@pytest.mark.skipif(not triton_device(), reason="the Triton modes live on a card")
 @pytest.mark.parametrize("mode", ["triton", "triton_sequential"])
 def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype(mode, monkeypatch, declared_profile):
     """The same stitch in the two Triton modes (R30), fp16 on the card: every partial summed is at the
@@ -417,7 +409,7 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
     contract without the plan's pins -> the output stays half in the four modes."""
     from neurobrix.pytorch.core.dtype import engine as DE
     if mode.startswith("triton"):
-        if not _triton_device():
+        if not triton_device():
             pytest.skip("the Triton modes live on a card")
         request.getfixturevalue("declared_profile")      # a Triton sequence runs under the declared profile, on a card
         ex, card = _on_card(monkeypatch, "float16")

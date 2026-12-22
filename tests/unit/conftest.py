@@ -153,8 +153,9 @@ def _hardware_facts_of_no_machine(request, monkeypatch):
 def short_tmp_path():
     """A directory whose path leaves room for a socket's name in an AF_UNIX address (104 bytes on macOS, 108 on Linux):
     pytest's own directory is under the user's temporary folder, already past it on macOS."""
+    import os
     import shutil
     import tempfile
-    path = Path(tempfile.mkdtemp(prefix="nbx-", dir="/tmp"))
+    path = Path(tempfile.mkdtemp(prefix="nbx-", dir=None if os.name == "nt" else "/tmp"))
     yield path
     shutil.rmtree(path)

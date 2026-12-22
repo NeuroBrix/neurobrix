@@ -55,7 +55,9 @@ def test_a_cell_that_resets_the_runtime_leaves_a_fault_word_of_the_runtime_in_fo
     from nbxtensor.memory.allocator import DeviceAllocator
     device = DeviceAllocator.get_device()
     faults.device_fault_buffer(device)
+    before = metal_device.runtime()
     metal_device.reset_runtime_for_tests()
+    assert metal_device.runtime() is not before, "the reset kept the runtime: this cell proves nothing"
     word = faults.device_fault_buffer(device)
     buffer, _offset = metal_device.runtime().buffer_for_pointer(int(word.data_ptr()))
     assert buffer is not None, "the fault word an armed launch binds lies in no allocation of the runtime in force"
