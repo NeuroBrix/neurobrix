@@ -327,7 +327,7 @@ def test_a_tiled_band_is_priced_at_the_convolution_s_own_stride_padding_and_dila
     assert len({band(1, 1, 1), band(2, 1, 1), band(1, 8, 1), band(1, 1, 7)}) == 4
 
 
-def test_a_video_convolution_s_declared_cost_follows_the_arguments_its_graph_writes():
+def test_a_video_convolution_s_declared_cost_follows_the_arguments_its_graph_writes(monkeypatch):
     solver = _twin("triton", "solver").PrismSolver()
     solver._mode = "triton_sequential"
     declared = solver._conv3d_workspace(_twin("triton", "loader").load_profile("v100-16g"), "float16")
@@ -340,6 +340,13 @@ def test_a_video_convolution_s_declared_cost_follows_the_arguments_its_graph_wri
         assert a == b
         return a
     assert len({cost(), cost(stride=2), cost(padding=4), cost(dilation=2), cost(groups=2)}) == 5
+    # The count of groups moves the cost through the weight's shape alone: what is handed over is read itself.
+    from nbxtensor import tuning
+    handed, true_cost = [], tuning.conv3d_cost
+    monkeypatch.setattr(tuning, "conv3d_cost", lambda *a, **k: (handed.append(a[5]), true_cost(*a, **k))[1])
+    declared = solver._conv3d_workspace(_twin("triton", "loader").load_profile("v100-16g"), "float16")
+    cost(groups=2)
+    assert set(handed) == {2}
 
 
 @BRANCHES
