@@ -403,7 +403,9 @@ def _served_executor(weights):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     dag = _dag()
     dag.update(format="tensor_dag", version="0.1")
-    dag["tensors"]["input::x"].update(is_input=True, input_name="x")
+    rows = {"type": "symbol", "symbol_id": "s0", "trace_value": 1}
+    declared = dag["tensors"]["input::x"]["shape"]
+    dag["tensors"]["input::x"].update(is_input=True, input_name="x", symbolic_shape={"dims": [rows, *declared[1:]]})
     ex = GraphExecutor(family="llm", vendor="nvidia", arch="volta", device="cpu", dtype="float32", mode="compiled")
     ex.load_graph_from_dict(dag)
     ex._weights = {"w1": weights[0], "w2": weights[1]}

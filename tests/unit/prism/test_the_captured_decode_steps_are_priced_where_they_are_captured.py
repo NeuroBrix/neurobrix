@@ -766,8 +766,9 @@ def test_compute_memory_prices_the_cards_reserved_rise_for_the_decoder_alone(mon
     def priced(mode="compiled"):
         s = PrismSolver()
         s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
-        return s._compute_memory(container, comps, request, "float16", profile=load_profile("v100-16g"),
-                                 component_dtypes={c.name: "float16" for c in comps})      # bfloat16 creators, on Volta
+        s._component_dtypes = {c.name: "float16" for c in comps}                                # bfloat16 creators, on Volta
+        return s._compute_memory(container, comps, request, profile=load_profile("v100-16g"),
+                                 component_dtypes=s._component_dtypes)
 
     on = priced()
     decoder = next(n for n, m in on.items() if m.sequence_graph_bytes)

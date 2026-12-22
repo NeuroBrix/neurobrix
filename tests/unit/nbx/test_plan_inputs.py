@@ -197,9 +197,21 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
     assert pi["family"] == "llm"
     assert pi["total_weight_bytes"] >= 512_016_384
     assert pi["dtype_breakdown"] == {"bfloat16": 512_016_384}
+    assert {name: c["dtype"] for name, c in pi["components"].items()} == {"model": "bfloat16", "lm_head": "bfloat16"}
     assert pi["download_size_bytes"] == nbx_path.stat().st_size
     const_tensor = pi["components"]["model"]["graph"]["tensors"]["const_0"]
     assert const_tensor["constant_data"] == "1"
+
+
+def test_weight_files_without_their_index_are_refused_by_the_component_s_name(tmp_path):
+    whole, bare = tmp_path / "whole.nbx", tmp_path / "bare.nbx"
+    _write_synthetic_llm_nbx(whole, weight_bytes=200_000)
+    with zipfile.ZipFile(whole) as src, zipfile.ZipFile(bare, "w") as dst:
+        for name in src.namelist():
+            if name != "components/lm_head/weights_index.json":
+                dst.writestr(name, src.read(name))
+    with pytest.raises(ValueError, match="components/lm_head holds weight files and no weights_index.json"):
+        extract_plan_inputs(bare)
 
 
 def test_b7_preserves_config_subfiles_no_stub_graph_no_invented_defaults(tmp_path):

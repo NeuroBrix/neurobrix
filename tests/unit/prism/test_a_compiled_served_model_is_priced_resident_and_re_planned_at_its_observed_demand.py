@@ -50,7 +50,7 @@ def _solver(serve: bool, observed=None, cold_fallback: bool = False):
     s._arena_over_allocation = lambda *_a, **_k: None
     s._live_floor = {}
     s._neural_components = [SimpleNamespace(name=n) for n in _FIGURES]
-    s._input_config, s._target_dtype_str = SimpleNamespace(height=4096, width=4096), "bfloat16"
+    s._input_config = SimpleNamespace(height=4096, width=4096)
     tiled = SimpleNamespace(fusion_pairs=[1, 2, 3], tiled_ops=[1] * 23, residual_chains=[1] * 9)
     s._detect_op_level_tiling_pairs = lambda *_a: {"decoder": tiled}
     s._tiled_peak_bytes = lambda _c, _n, _p, _pr, _ic: (20480 * _MB, "aten.pixel_shuffle::4")
@@ -142,7 +142,7 @@ def test_a_guidance_split_keeps_the_observation_of_a_component_outside_its_loop(
     s._plan_class = lambda candidates: 2 if candidates == "split" else 0
     s._evaluate_all_strategies = lambda *_a: "split"
     request = _Request(2, SimpleNamespace(split_guidance=lambda loop: ("one pass each", tuple(loop))))
-    _, memory, _, _ = s._split_guidance_batch("batch", None, [], request, "bfloat16", None, None, [], [], {})
+    _, memory, _, _ = s._split_guidance_batch("batch", None, [], request, None, None, [], [], {})
     assert memory["decoder"].activation_mb == 22000
     assert memory["denoiser"].activation_mb == 3565 and memory["encoder"].activation_mb == 56
 
@@ -172,7 +172,7 @@ def test_the_token_slices_keep_the_observation_of_every_component_they_do_not_cu
     s._layer_stream_partitions = {"denoiser": SimpleNamespace(chunks=[{"slice": 2}])}
     s._evaluate_all_strategies = lambda *_a: ["sliced"]
     request = _Request(2, SimpleNamespace(split_guidance=lambda loop: ("one pass each", tuple(loop))))
-    _, memory, _, _ = s._split_token_axis(["whole"], None, [], request, "bfloat16", None, None, [], [], {})
+    _, memory, _, _ = s._split_token_axis(["whole"], None, [], request, None, None, [], [], {})
     assert memory["decoder"].activation_mb == 22000 and memory["denoiser"].activation_mb == 3565
     assert memory["encoder"].activation_mb == (500 if guidance == "none" else 56)
 

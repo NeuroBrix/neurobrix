@@ -51,7 +51,7 @@ def test_only_an_unmeasured_gemm_the_unit_can_take_is_owed(volta):
     assert not AC.unit_owed(MM, ABOVE, None)
 
 
-def _loop(monkeypatch, tmp_path, entries, keys, calls):
+def _loop(monkeypatch, tmp_path, entries, keys, calls, ledger=None, shipped_root=None):
     monkeypatch.setattr(AC.C, "output_dtype", lambda tuner, key: "fp16")
     monkeypatch.setattr(AC.C, "file_for", lambda v, p, q, d, root=None: tmp_path / f"{q.rsplit('.', 1)[-1]}.{d}.json")
     monkeypatch.setattr(AC.C, "entry_covers", lambda e, k, *a, **kw: k in e)
@@ -71,7 +71,8 @@ def _loop(monkeypatch, tmp_path, entries, keys, calls):
                "kernels": {}, "started": 0.0}
     dev = {"memory_mb": 16384, "name": "card", "ordinal": 0, "visible_devices": "0"}
     return AC._certify_loop({MM: keys}, {MM: object()}, "nvidia", "volta", tmp_path, None, True, False, False,
-                            dev, 16, None, None, None, summary, lambda _m: None, types.SimpleNamespace(add=None), None)
+                            dev, 16, None, None, None, summary, lambda _m: None, types.SimpleNamespace(add=None), None,
+                            ledger=ledger, shipped_root=shipped_root)
 
 
 def test_a_pass_that_fills_what_is_missing_measures_the_owed_unit_beside_the_stored_configuration(
@@ -86,3 +87,17 @@ def test_a_measured_entry_is_not_drawn_again(volta, monkeypatch, tmp_path):
     calls = []
     _loop(monkeypatch, tmp_path, {AC.C.key_repr(ABOVE): _entry(True)}, [ABOVE], calls)
     assert calls == []
+
+
+@pytest.mark.parametrize("shipped", [False, True], ids=["in the draft", "in the shipped tables"])
+def test_a_pass_that_only_re_proves_what_is_stored_times_no_tile_of_the_unit(volta, monkeypatch, tmp_path, shipped):
+    """`--reprove-only`: a key already proven under the running generator, its unit still unmeasured, is left as it is;
+    timing the unit's tiles and keeping the fastest would be a choice that pass promises never to make."""
+    entries, calls, noted = {AC.C.key_repr(ABOVE): _entry(False)}, [], []
+    ledger = types.SimpleNamespace(note=lambda *a: noted.append(a))
+    if shipped:
+        monkeypatch.setattr(AC, "_shipped_entries", lambda per, dtype, path: entries)
+    summary = _loop(monkeypatch, tmp_path, {} if shipped else entries, [ABOVE], calls, ledger,
+                    tmp_path / "shipped" if shipped else None)
+    assert calls == [] and noted == [] and summary["failed"] == 0
+    assert summary.get("covered_by_shipped", 0) == int(shipped)

@@ -329,7 +329,7 @@ def _priced(branch, mode, solver_mode, monkeypatch=None, routed=()):
     solver._mode = solver_mode
     container = _container(comp)
     request = InputConfig(batch_size=1, seq_len=2, quantize_weights=mode)
-    return solver._compute_memory(container, [comp], request, "float16", load_profile("v100-16g"),
+    return solver._compute_memory(container, [comp], request, load_profile("v100-16g"),
                                   component_dtypes={"lm": "float16"})["lm"]
 
 

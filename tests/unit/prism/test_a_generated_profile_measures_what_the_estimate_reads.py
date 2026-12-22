@@ -171,7 +171,7 @@ def _decide(reload_gbps):
     host = T.HostFacts(matmul_flops=1e12, memory_bps=10 * gb, reload_gbps={"compiled": {"BF16": reload_gbps}})
     works, uses = {"lm": Work(flops=10 ** 9, weight_bytes=4 * gb)}, {"lm": 2}
     kw = dict(engine="compiled", stored={"lm": "bfloat16"}, held={"lm": 0.75}, phases={"lm": 3})
-    plans = {s: T.plan_seconds(s, {"lm": "cuda:0"}, works, uses, {"cuda:0": dev}, host, "float16", **kw)
+    plans = {s: T.plan_seconds(s, {"lm": "cuda:0"}, works, uses, {"cuda:0": dev}, host, {"lm": "float16"}, **kw)
              for s in ("layer_streaming", "lazy_sequential")}
     return min(plans, key=plans.get)
 

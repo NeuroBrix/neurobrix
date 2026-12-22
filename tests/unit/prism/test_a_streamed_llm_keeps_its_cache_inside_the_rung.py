@@ -12,7 +12,7 @@ Three defects, one plan. On main (fa6e13d2), the Mac's profile, host idle at 18 
   against a 16 384 MB rung, 15 073.3 usable, 17 276.7 capacity - past the device itself;
 * the segment reserve was the RUN-mode KV estimate while a serve plan demands two turns
   (`_kv_min_tokens`), so closing the first defect alone REFUSED Qwen3 in serve mode;
-* the reserve's dtype was `getattr(self, "_target_dtype_str", "float16")` - invented when
+* the reserve's dtype was read as `getattr(self, ..., "float16")` - invented when
   absent - and after the fp32 fallback `solve` updated a local, not the attribute, so the
   re-evaluated strategies reserved an fp32 cache at 2 bytes.
 
@@ -72,7 +72,7 @@ def _judge_expert_store(p, s, seen, c, model, dev):
     lm = s._lm_component_name
     a = p.components[lm]
     m = seen[lm]
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     store = (m.activation_bytes - kv_est + m.overhead_bytes
              + (a.resident_weight_mb + a.expert_cache_mb) * MB)
     beside = sum(q.total_bytes for n, q in seen.items() if n != lm)
@@ -156,7 +156,7 @@ def test_a_served_llm_on_a_shared_card_sizes_its_cache_on_the_rung_not_the_capac
     # plan does not fit what is free now. The bound below is the same: cache + activations inside the rung.
     # (the door itself - the plan's bytes on the card against what is free now - is pinned in
     # test_a_unified_plan_fits_its_host_side_in_the_free_memory.py and test_a_whole_plan_is_budgeted_against_the_pools_fact.py)
-    kv_est = s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    kv_est = s._estimate_kv_cache_bytes(c)
     floor = sum(m.activation_bytes - (kv_est if n == s._lm_component_name else 0)
                 for n, m in p.component_memory.items())
     held = (floor + p.kv_cache_plan.memory_bytes) / MB
@@ -168,7 +168,7 @@ def test_the_reserve_refuses_to_invent_a_dtype(monkeypatch):
     """With no dtype decided, the reserve is REFUSED - it was sized at an invented float16."""
     _, s, _, c, evals = _solve(monkeypatch, LLMS[0], False)
     sorted_comps, comp_mem, devices, shard_sizes, prof, container = evals[0][1:7]
-    del s._target_dtype_str
+    del s._component_dtypes, s._container_for_cuts
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         s._try_layer_streaming(sorted_comps, comp_mem, devices, shard_sizes, prof, container)
 

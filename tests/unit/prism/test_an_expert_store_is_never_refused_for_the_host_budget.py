@@ -49,9 +49,8 @@ def _solver(solver_mod, topo_mod, mode, usable_mb=13_000.0, host_mb=HOST_MB):
     s = solver_mod.PrismSolver()
     s._mode = mode
     s._lm_component_name = "lm"
-    s._target_dtype_str = "float16"
     s._expert_topology = {"lm": _topology(topo_mod)}
-    s._estimate_kv_cache_bytes = lambda c, d: int(600 * MB)
+    s._estimate_kv_cache_bytes = lambda c: int(600 * MB)
     s._parse_blocks = lambda c, n: {"block_sizes": {0: 400.0, 1: 400.0}}
     s._usable_mb = lambda dev: usable_mb
     s._get_component_dtype = lambda c, n: "float16"
@@ -422,7 +421,6 @@ def test_b1_narrowed_two_zero3_components_entry_predicts_store_settle_declines(
         s = solver_mod.PrismSolver()
         s._expert_topology = {"lm": _topology(topo_mod)}
         s._lm_component_name = "lm"
-        s._target_dtype_str = "float16"
         monkeypatch.setattr(of_mod, "measure_owed", lambda *a, **kw: None)
         monkeypatch.setattr(s, "_prepare_devices", lambda _p: [
             solver_mod.DeviceState(device_string="cuda:0", capacity_mb=16_000.0, used_mb=0.0,
@@ -525,14 +523,12 @@ def test_host_ledger_checks_resolved_compute_dtype(solver_mod, topo_mod, mode, m
     monkeypatch.setattr(topo_mod, "can_drop_pages", lambda: True)
     monkeypatch.setattr(solver_mod, "can_drop_pages", lambda: True)
     s, prof, devs = _solver(solver_mod, topo_mod, mode)
-    # Stored in bfloat16, dominant dtype bfloat16, but resolved compute dtype is float16 (e.g. V100)
+    # Stored in bfloat16, computed in float16 (a V100)
     container = _write_weights_index(tmp_path, s._expert_topology["lm"], "bfloat16")
-    s._get_component_dtype = lambda c, n: "bfloat16"
-    s._target_dtype_str = "float16"
+    s._get_component_dtype = lambda c, n: s._component_dtypes[n]
     s._component_dtypes = {"lm": "float16"}
     assert s._try_zero3([("lm", _mem(solver_mod, WEIGHT_MB))], {}, devs, {}, prof, container) is None
     # Matching resolved compute dtype on the same index is accepted
-    s._target_dtype_str = "bfloat16"
     s._component_dtypes = {"lm": "bfloat16"}
     assert s._try_zero3([("lm", _mem(solver_mod, WEIGHT_MB))], {}, devs, {}, prof, container) is not None
 
@@ -790,9 +786,9 @@ def test_discrete_store_can_read_files_returns_false_when_cache_absent(
         name="lm", devices=["cuda:0"], dtype="float16", memory_mb=0.0,
         architecture="volta", vendor="nvidia", strategy="expert_store",
     )
-    args = (({"lm": topo}, {"lm": "float16"}, "float16", "lm", alloc, topo_mod.can_read_discrete_expert_files)
+    args = (({"lm": topo}, "lm", alloc, topo_mod.can_read_discrete_expert_files)
             if topo_mod is pt_topo else
-            ({"lm": topo}, {"lm": "float16"}, "float16", mode, "lm", alloc,
+            ({"lm": topo}, mode, "lm", alloc,
              topo_mod.can_read_discrete_expert_files, solver_mod.engine_of))
     assert hrl.discrete_store_can_read_files(None, *args) is False
     assert hrl.discrete_store_can_read_files(SimpleNamespace(cache_path=None), *args) is False
@@ -1083,7 +1079,7 @@ def test_peer_store_charges_preceding_zero3_streaming_window(
         s._loads_on_demand = lambda strat: loads_on_demand
         s._flow_phases = lambda c: phases
         s._unloaded_by_request = lambda c: set()
-        s._estimate_kv_cache_bytes = lambda c, d: 0
+        s._estimate_kv_cache_bytes = lambda c: 0
         s._live_activation_mb = lambda mem, dev=None: 0.0
         for t in s._expert_topology.values():
             _write_weights_index(tmp_path, t, "float16")
@@ -1278,7 +1274,7 @@ def test_ordinary_zero3_reserves_feasible_later_store_or_window(
         s._loads_on_demand = lambda strat: False
         s._flow_phases = lambda c: None
         s._unloaded_by_request = lambda c: set()
-        s._estimate_kv_cache_bytes = lambda c, d: 0
+        s._estimate_kv_cache_bytes = lambda c: 0
         s._live_activation_mb = lambda mem, dev=None: 0.0
         for t in s._expert_topology.values():
             _write_weights_index(tmp_path, t, "float16")
@@ -1347,7 +1343,7 @@ def test_store_budget_with_peers_reserves_ungranted_peer_window(
     s._loads_on_demand = lambda strat: False
     s._flow_phases = lambda c: None
     s._unloaded_by_request = lambda c: set()
-    s._estimate_kv_cache_bytes = lambda c, d: 0
+    s._estimate_kv_cache_bytes = lambda c: 0
     s._live_activation_mb = lambda mem, dev=None: 0.0
     _write_weights_index(tmp_path, s._expert_topology["a"], "float16")
     cont = SimpleNamespace(cache_path=tmp_path)

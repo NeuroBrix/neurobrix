@@ -194,7 +194,7 @@ def test_cpu_streaming_sizes_its_cache_against_the_host_it_runs_on(monkeypatch):
     assert p.strategy == "cpu_streaming", p.strategy
     host = s._host_budget_mb(profile(V100_16GB))
     gpu = s._effective_capacity_mb(s._prepare_devices(profile(V100_16GB))[0])
-    lm, kv_est = s._lm_component_name, s._estimate_kv_cache_bytes(c, s._target_dtype_str)
+    lm, kv_est = s._lm_component_name, s._estimate_kv_cache_bytes(c)
     assert s._loads_on_demand(p.strategy) and s._flow_phases(c), "precondition: the check reads the phases"
     held = s._phase_peak(c, {n: m.total_bytes - (kv_est if n == lm else 0)
                              for n, m in p.component_memory.items()}) / MB

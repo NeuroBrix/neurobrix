@@ -24,6 +24,7 @@ from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.core.runtime.host_held import decoded_constant
+from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.triton.core.runtime.runtime_quant import load_triton_weights_entry, triton_tensor_nbytes
 
 _log = logging.getLogger("neurobrix.core.runtime.graph_executor")
@@ -438,11 +439,7 @@ def _run_triton(self, inputs: Dict[str, Any],
         if value is None and "." in input_name:
             cur = inputs
             for part in input_name.split("."):
-                if isinstance(cur, dict) and part in cur:
-                    cur = cur[part]
-                else:
-                    cur = None
-                    break
+                cur = cur.get(part) if isinstance(cur, dict) else None
             value = cur
         if value is None:
             continue
@@ -525,6 +522,7 @@ def _run_triton(self, inputs: Dict[str, Any],
     value = val = None              # the loops' last input, held by this frame otherwise
     self._drop_handed_inputs()
     self._parked_inputs = parked
+    refuse_other_extents(self._dag, {**input_map, **parked})
 
     if self.mode == "triton_sequential":
         raw_outputs = self._run_triton_sequential(

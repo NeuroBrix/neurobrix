@@ -22,7 +22,6 @@ from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a c
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
-from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm, the same
 from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 import logging
 from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
@@ -351,95 +350,3 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 name=f"{codec_q} frames")
         else:
             _decode(codes_np)
-
-    def _try_chunked_forward(self, comp_name: str) -> bool:
-        """Run chunked forward if input seq_len exceeds graph's build-time seq_len."""
-        executor = self.ctx.executors.get(comp_name)
-        if executor is None:
-            return False
-
-        dag = getattr(executor, '_dag', None)
-        if dag is None:
-            return False
-
-        graph_input_name = None
-        graph_seq_len = None
-        for _tid, spec in dag.get("tensors", {}).items():
-            iname = spec.get("input_name")
-            if iname:
-                shape = spec.get("shape", [])
-                if len(shape) == 3:
-                    graph_seq_len = shape[2]
-                    if isinstance(graph_seq_len, dict):
-                        graph_seq_len = graph_seq_len.get("trace_value", graph_seq_len)
-                    graph_input_name = iname
-                break
-
-        if graph_input_name is None or not isinstance(graph_seq_len, int):
-            return False
-
-        # Find actual input tensor
-        resolved = self.ctx.variable_resolver.resolved
-        actual_input = None
-        for key in [f"global.{graph_input_name}", graph_input_name]:
-            val = resolved.get(key)
-            if _is_tensor(val) and len(val.shape) == 3:
-                actual_input = val
-                break
-
-        if actual_input is None:
-            connections = self.ctx.pkg.topology.get("connections", [])
-            for conn in connections:
-                if conn.get("to", "") == f"{comp_name}.{graph_input_name}":
-                    val = resolved.get(conn.get("from", ""))
-                    if _is_tensor(val) and len(val.shape) == 3:
-                        actual_input = val
-                        break
-
-        if actual_input is None:
-            return False
-
-        actual_seq = actual_input.shape[2]
-        if actual_seq <= graph_seq_len:
-            return False
-
-        _log.debug(f"   [{comp_name}] Chunked: {actual_seq} frames -> {graph_seq_len}-frame blocks")
-        waveform_chunks = []
-
-        actual_np = float32_host(actual_input)
-
-        for chunk_start in range(0, actual_seq, graph_seq_len):
-            chunk_end = min(chunk_start + graph_seq_len, actual_seq)
-            chunk = actual_np[:, :, chunk_start:chunk_end]
-
-            if chunk.shape[2] < graph_seq_len:
-                pad_width = ((0, 0), (0, 0), (0, graph_seq_len - chunk.shape[2]))
-                chunk = np.pad(chunk, pad_width, mode='constant')
-
-            chunk_nbx = Tensor.from_numpy(chunk.astype(np.float32))
-            output = executor.run({graph_input_name: chunk_nbx})
-
-            if isinstance(output, dict):
-                out_tensor = next(iter(output.values()))
-            elif _is_tensor(output):
-                out_tensor = output
-            else:
-                out_tensor = None
-
-            if out_tensor is not None:
-                out_np = float32_host(out_tensor)
-                if chunk_end - chunk_start < graph_seq_len and out_np.ndim >= 2:
-                    ratio = (chunk_end - chunk_start) / graph_seq_len
-                    trim_len = int(out_np.shape[-1] * ratio)
-                    out_np = out_np[..., :trim_len]
-                waveform_chunks.append(out_np)
-
-        if waveform_chunks:
-            full_output_np = np.concatenate(waveform_chunks, axis=-1)
-            full_output = Tensor.from_numpy(full_output_np.astype(np.float32))
-            self.ctx.variable_resolver.resolved[f"{comp_name}.output_0"] = full_output
-            self.ctx.variable_resolver.resolved["global.output_audio"] = full_output
-            _log.debug(f"   [{comp_name}] Waveform: {list(full_output.shape)}")
-
-        return True
-
