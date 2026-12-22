@@ -9,7 +9,9 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set
+
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 _log = logging.getLogger(__name__)
 
@@ -105,20 +107,13 @@ def _sargs(op: Dict[str, Any]) -> List[Any]:
 
 def _topk_k(op: Dict[str, Any]) -> Optional[int]:
     """Extract integer k from an ``aten::topk`` op."""
-    attrs = op.get("attributes") or {}
-    if "k" in attrs and isinstance(attrs["k"], int):
-        return int(attrs["k"])
-    sa = _sargs(op)
-    return int(sa[0]) if sa and isinstance(sa[0], int) else None
+    k = graph_argument(op.get("attributes") or {}, "k", 1, None)
+    return k if isinstance(k, int) else None
 
 
 def _topk_largest(op: Dict[str, Any]) -> bool:
     """Return True unless ``aten::topk`` explicitly specifies ``largest=False``."""
-    attrs = op.get("attributes") or {}
-    if "largest" in attrs:
-        return bool(attrs["largest"])
-    sa = _sargs(op)
-    return bool(sa[2]) if len(sa) > 2 and isinstance(sa[2], bool) else True
+    return bool(graph_argument(op.get("attributes") or {}, "largest", 3, True))
 
 
 def _is_param_tid(tensors: Dict[str, Any], tid: Optional[str]) -> bool:
@@ -300,9 +295,9 @@ def _parse_renorm_pair(ops, consumer_map, w_tid: str, wcs: List[str], routing_op
     """Parse ``w / (sum(w, dim=-1, keepdim=True) [+ eps])`` and return ``(new_w_tid, norm_eps)``."""
     sum_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::sum")
     div_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::div")
-    sa, sattrs = _sargs(ops[sum_uid]), ops[sum_uid].get("attributes", {})
-    dims = sattrs.get("dim", sa[0] if sa else None)
-    keep = sattrs.get("keepdim", sa[1] if len(sa) > 1 else False)
+    sattrs = ops[sum_uid].get("attributes", {})
+    dims = graph_argument(sattrs, "dim", 1, None)
+    keep = graph_argument(sattrs, "keepdim", 2, False)
     if dims not in ([-1], [1], -1, 1) or keep is not True:
         return declined_cls(f"gathered weights summed over {dims} keepdim={keep}, not renormalised")
     sum_out = ops[sum_uid]["output_tensor_ids"][0]
@@ -540,8 +535,7 @@ def _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, weights_tid
     sum_uid = _only_consumer(consumer_map, ops[unflat_uid]["output_tensor_ids"][0])
     if sum_uid is None or ops.get(sum_uid, {}).get("op_type") != "aten::sum":
         return declined_cls("reshaped expert output is not summed over top_k")
-    sattrs, sa = ops[sum_uid].get("attributes", {}), _sargs(ops[sum_uid])
-    if sattrs.get("dim", sa[0] if sa else None) not in ([1], 1):
+    if graph_argument(ops[sum_uid].get("attributes", {}), "dim", 1, None) not in ([1], 1):
         return declined_cls("expert combine sum is not over dim=1")
     interior.add(sum_uid)
     exit_tid = ops[sum_uid]["output_tensor_ids"][0]

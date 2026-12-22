@@ -29,11 +29,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from neurobrix.core.runtime.op_arguments import graph_argument
+
 #: the attribute stamped on each attention this pass rewrote: its causal flag stands for the removed mask
 CAUSAL_FROM_MASK = "nbx_causal_from_mask"
 
 _SDPA = "aten::scaled_dot_product_attention"
-_MASK_AT = 3                      # q, k, v, attn_mask: the mask's position among the attention's inputs
+_MASK_AT = 3                      # q, k, v, attn_mask: the mask's position among the attention's inputs and arguments
+_CAUSAL_AT = 5                    # ..., dropout_p, is_causal
 
 
 def _index(ops: Dict[str, Any], order: List[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
@@ -141,7 +144,7 @@ def _mask_chain(uid: str, ops: Dict[str, Any], producer: Dict[str, str],
     """
     od = ops[uid]
     inputs = od.get("input_tensor_ids", [])
-    if len(inputs) <= _MASK_AT or len((od.get("attributes") or {}).get("args") or []) > _MASK_AT + 1:
+    if len(inputs) <= _MASK_AT or graph_argument(od.get("attributes") or {}, "is_causal", _CAUSAL_AT, False):
         return None
     mask_tid = inputs[_MASK_AT]
     where_uid = _upstream(ops, producer, mask_tid, "aten::where")
@@ -172,10 +175,14 @@ def _rewrite_attention(od: Dict[str, Any]) -> None:
     mask_tid = inputs[_MASK_AT]
     od["input_tensor_ids"] = list(inputs[:_MASK_AT])
     attrs = od.setdefault("attributes", {})
-    if attrs.get("args"):
-        attrs["args"] = [a for a in attrs["args"] if not (
-            isinstance(a, dict) and a.get("type") == "tensor" and a.get("tensor_id") == mask_tid)]
-    attrs.setdefault("kwargs", {})["is_causal"] = True
+    no_mask, causal = {"type": "scalar", "value": None}, {"type": "scalar", "value": True}
+    args = [no_mask if isinstance(a, dict) and a.get("type") == "tensor" and a.get("tensor_id") == mask_tid else a
+            for a in attrs.get("args") or []]
+    if len(args) > _CAUSAL_AT:
+        args[_CAUSAL_AT] = causal
+    else:
+        attrs.setdefault("kwargs", {})["is_causal"] = True
+    attrs["args"] = args
     attrs[CAUSAL_FROM_MASK] = True
 
 

@@ -78,6 +78,7 @@ from neurobrix.triton.prism.memory_estimator import compute_dtype_factor
 from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
+from neurobrix.core.runtime.op_arguments import graph_argument
 from nbxtensor import tuning as _tuning
 _ts = _tuning.tiling_sizes()
 from nbxtensor import memory as _nbx_memory
@@ -1682,8 +1683,8 @@ class PrismSolver:
                 w = Spec(ws, _contiguous_strides(ws), names[int(x_width)])
                 worst = 0
                 for unit in units:
-                    cost = conv3d_cost(x, w, attrs.get("stride", 1), attrs.get("padding", 0),
-                                           attrs.get("dilation", 1), int(attrs.get("groups", 1) or 1),
+                    cost = conv3d_cost(x, w, graph_argument(attrs, "stride", 3, 1), graph_argument(attrs, "padding", 4, 0),
+                                           graph_argument(attrs, "dilation", 5, 1), int(graph_argument(attrs, "groups", 8, 1)),
                                            bool(attrs.get("has_bias")), names[int(out_width)], unit)
                     worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))
                 return worst
@@ -3767,10 +3768,10 @@ class PrismSolver:
             if len(w) != 5 or len(x) != 5:
                 continue
             at = op.get("attributes") or {}
-            if at.get("transposed"):
+            if graph_argument(at, "transposed", 6, False):
                 continue
-            need, _frame = _ts.conv3d_need(x, w, at.get("stride", 1), at.get("padding", 0),
-                                           at.get("dilation", 1), dtype_bytes, dtype_bytes)
+            need, _frame = _ts.conv3d_need(x, w, graph_argument(at, "stride", 3, 1), graph_argument(at, "padding", 4, 0),
+                                           graph_argument(at, "dilation", 5, 1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
         return out

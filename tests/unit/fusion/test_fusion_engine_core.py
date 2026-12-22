@@ -89,14 +89,14 @@ def test_fusion_engine_vertical_parses_gelu_kwargs_and_rejects_unknown():
         "op_type": "aten::gelu",
         "input_tensor_ids": ["m_out"],
         "output_tensor_ids": ["g_out"],
-        "attributes": {"kwargs": {"approximate": {"value": "tanh"}}},
+        "attributes": {"kwargs": {"approximate": {"type": "scalar", "value": "tanh"}}},
     }
     res = FusionEngine().plan(dag_tanh, env={"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert res.vertical_groups == 1
     assert dag_tanh["_optim_fusion_vertical"]["groups"][0]["gelu_tanh"] is True
 
     dag_bad = copy.deepcopy(dag_tanh)
-    dag_bad["ops"]["op_silu"]["attributes"] = {"kwargs": {"approximate": {"value": "bogus"}}}
+    dag_bad["ops"]["op_silu"]["attributes"] = {"kwargs": {"approximate": {"type": "scalar", "value": "bogus"}}}
     res_bad = FusionEngine().plan(dag_bad, env={"NBX_OPTIM_FUSION_VERTICAL": "1"})
     assert res_bad.vertical_groups == 0
     assert "_optim_fusion_vertical" not in dag_bad

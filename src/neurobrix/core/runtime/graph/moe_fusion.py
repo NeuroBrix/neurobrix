@@ -14,6 +14,8 @@ Called BEFORE CompiledSequence.compile() to transform the DAG in-place.
 """
 
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
+
+from neurobrix.core.runtime.op_arguments import graph_argument
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
     resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs,
@@ -1394,15 +1396,9 @@ def _count_total_experts(
 # ============================================================================
 
 def _extract_topk_k(op_data: Dict[str, Any]) -> Optional[int]:
-    """Extract k value from topk op attributes."""
-    attrs = op_data.get("attributes", {})
-    args = attrs.get("args", [])
-    # topk args: [input_tensor, k, dim, largest, sorted]
-    for arg in args:
-        if arg.get("type") == "scalar" and isinstance(arg.get("value"), int):
-            return arg["value"]
-    # Also check top-level attributes
-    return attrs.get("k")
+    """The k of an aten::topk."""
+    k = graph_argument(op_data.get("attributes") or {}, "k", 1, None)
+    return k if isinstance(k, int) else None
 
 
 def _get_input_tensor_id(op_data: Dict[str, Any], idx: int) -> Optional[str]:
