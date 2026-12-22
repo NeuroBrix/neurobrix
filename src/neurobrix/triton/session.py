@@ -11,6 +11,9 @@ from typing import Dict, List, Optional
 import nbxtensor as nt
 from nbxtensor import Tensor, device as _nbx_device
 
+from neurobrix.core.runtime.kv_mask_facts import CAUSAL
+from neurobrix.core.state.price import spilled_chunk_rows
+
 
 class TritonLMSession:
     """Encapsulates TritonSequence + KV cache lifecycle.
@@ -281,8 +284,13 @@ class TritonLMSession:
         # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of
         # a page the card's positions already fill - cut there, the older pages spilling as the chunks write
         bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
+        windows = [mask.window for mask in set(self.kv_wrapper.masks) or {CAUSAL}]      # one mask a read pattern
         while s < total:
-            rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
+            rows = rows_planned
+            if bound and chunk and (cache.spilled or s + rows > bound):
+                rows = spilled_chunk_rows(rows, cache.page_tokens, bound, windows)
+            if bound:
+                rows = min(rows, bound - (s - cache.spilled) % cache.page_tokens)
             (s, real, chunk_ids, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             _nbx_device.select(self.device_idx)
             input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))

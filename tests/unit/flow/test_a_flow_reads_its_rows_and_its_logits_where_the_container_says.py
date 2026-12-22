@@ -196,7 +196,7 @@ def test_a_head_the_plan_streams_is_multiplied_slice_by_slice(branch):
     hidden = branch.tensor(_value(6, 4).reshape(2, 3, 4))
     logits = branch.head(_context({"lm_head": executor}, lm_head=branch.dtype("float32")), lambda n: None, "lm_head")(hidden)
     assert asked == [("lm_head", (6, 4), executor.device, "float16")] and not executor.fed
-    assert np.array_equal(branch.back(logits), branch.back(hidden @ weight.T))
+    assert np.array_equal(branch.back(logits), branch.back((hidden.reshape(6, 4) @ weight.T).reshape(2, 3, 16)))
 
 
 def test_a_head_that_holds_a_table_the_plan_streams_still_runs_its_graph(branch):

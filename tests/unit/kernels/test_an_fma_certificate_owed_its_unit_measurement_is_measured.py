@@ -16,8 +16,6 @@ import types
 
 import pytest
 
-pytestmark = pytest.mark.needs_gpu_runtime
-
 from neurobrix.triton.kernels import autotune_certify as AC
 from tests.unit.prism._pinned_machine import V100_16GB, profile
 from tests.unit.kernels._vendor_file import bind_vendor_file
@@ -29,9 +27,10 @@ CONFIG = {"kwargs": {"BLOCK_M": 64, "BLOCK_N": 64, "BLOCK_K": 32, "GROUP_M": 8},
 
 
 @pytest.fixture
-def volta(monkeypatch):
-    with bind_vendor_file("7.0", profile(V100_16GB)):
-        yield
+def rule(monkeypatch):
+    """The unit's rule as these keys meet it, so the loop's cells need no card; the rule itself has its own test."""
+    monkeypatch.setattr(AC, "unit_owed", lambda qual, key, held: held is not None and qual == MM and key == ABOVE
+                        and "unit_measured" not in held["proof"])
 
 
 def _entry(measured: bool):
@@ -43,12 +42,14 @@ def _entry(measured: bool):
     return {"config": CONFIG, "proof": proof, "excluded": []}
 
 
-def test_only_an_unmeasured_gemm_the_unit_can_take_is_owed(volta):
-    assert AC.unit_owed(MM, ABOVE, _entry(False))
-    assert not AC.unit_owed(MM, ABOVE, _entry(True))
-    assert not AC.unit_owed(MM, BELOW, _entry(False))
-    assert not AC.unit_owed("baddbmm", ABOVE, _entry(False))
-    assert not AC.unit_owed(MM, ABOVE, None)
+@pytest.mark.needs_gpu_runtime
+def test_only_an_unmeasured_gemm_the_unit_can_take_is_owed():
+    with bind_vendor_file("7.0", profile(V100_16GB)):
+        assert AC.unit_owed(MM, ABOVE, _entry(False))
+        assert not AC.unit_owed(MM, ABOVE, _entry(True))
+        assert not AC.unit_owed(MM, BELOW, _entry(False))
+        assert not AC.unit_owed("baddbmm", ABOVE, _entry(False))
+        assert not AC.unit_owed(MM, ABOVE, None)
 
 
 def _loop(monkeypatch, tmp_path, entries, keys, calls, ledger=None, shipped_root=None):
@@ -76,21 +77,21 @@ def _loop(monkeypatch, tmp_path, entries, keys, calls, ledger=None, shipped_root
 
 
 def test_a_pass_that_fills_what_is_missing_measures_the_owed_unit_beside_the_stored_configuration(
-        volta, monkeypatch, tmp_path):
+        rule, monkeypatch, tmp_path):
     calls = []
     entries = {AC.C.key_repr(ABOVE): _entry(False), AC.C.key_repr(BELOW): _entry(False)}
     _loop(monkeypatch, tmp_path, entries, [ABOVE, BELOW], calls)
     assert calls == [(ABOVE, CONFIG)], calls
 
 
-def test_a_measured_entry_is_not_drawn_again(volta, monkeypatch, tmp_path):
+def test_a_measured_entry_is_not_drawn_again(rule, monkeypatch, tmp_path):
     calls = []
     _loop(monkeypatch, tmp_path, {AC.C.key_repr(ABOVE): _entry(True)}, [ABOVE], calls)
     assert calls == []
 
 
 @pytest.mark.parametrize("shipped", [False, True], ids=["in the draft", "in the shipped tables"])
-def test_a_pass_that_only_re_proves_what_is_stored_times_no_tile_of_the_unit(volta, monkeypatch, tmp_path, shipped):
+def test_a_pass_that_only_re_proves_what_is_stored_times_no_tile_of_the_unit(rule, monkeypatch, tmp_path, shipped):
     """`--reprove-only`: a key already proven under the running generator, its unit still unmeasured, is left as it is;
     timing the unit's tiles and keeping the fastest would be a choice that pass promises never to make."""
     entries, calls, noted = {AC.C.key_repr(ABOVE): _entry(False)}, [], []
@@ -101,3 +102,36 @@ def test_a_pass_that_only_re_proves_what_is_stored_times_no_tile_of_the_unit(vol
                     tmp_path / "shipped" if shipped else None)
     assert calls == [] and noted == [] and summary["failed"] == 0
     assert summary.get("covered_by_shipped", 0) == int(shipped)
+
+
+def test_the_clock_question_reaches_the_shipped_tables_and_the_draft(monkeypatch):
+    """`--reprove-unclocked` is asked of both stores: a proof without a clock covers its key in neither."""
+    asked = []
+    monkeypatch.setattr(AC, "_backend", lambda: {"triton": "3.8.0", "name": "cuda"})
+    monkeypatch.setattr(AC.C, "coverage_asked",
+                        lambda entries, key, cls, only, clock, generator, running: asked.append((entries, clock)) or False)
+    shipped, draft = {"shipped": 1}, {"draft": 1}
+    for clock in (True, False):
+        asked.clear()
+        assert AC._coverage(MM, ABOVE, "k", draft, shipped, 16, True, clock, False, True, {}) == (False, None)
+        assert asked == [(shipped, clock), (draft, clock)]
+
+
+def test_a_pass_not_asked_for_what_is_missing_owes_nothing(rule, monkeypatch):
+    monkeypatch.setattr(AC, "_backend", lambda: {"triton": "3.8.0", "name": "cuda"})
+    monkeypatch.setattr(AC.C, "coverage_asked", lambda *a: True)
+    monkeypatch.setattr(AC.C, "entry_for_memory_gb", lambda e, cls: e)
+    held = _entry(False)
+    assert AC._coverage(MM, ABOVE, "k", {"k": held}, None, 16, False, False, False, True, {}) == (True, None)
+    covered, owed = AC._coverage(MM, ABOVE, "k", {"k": held}, None, 16, True, False, False, True, {})
+    assert not covered and owed["config"] == CONFIG
+
+
+def test_the_summary_counts_the_units_it_measured(monkeypatch):
+    monkeypatch.setattr(AC, "certify_key", lambda qual, tuner, key, tol, rng, only_config=None, **k: {"kept": only_config})
+    summary = {}
+    for count in (1, 2):
+        entry = AC._prove(MM, None, ABOVE, 1e-4, None, {}, summary, None, "fp16", _entry(False), None, None, False, False, 16)
+        assert entry == {"kept": CONFIG} and summary == {"unit_owed": count}
+    AC._prove(MM, None, ABOVE, 1e-4, None, {}, summary, None, "fp16", None, None, None, False, False, 16)
+    assert summary == {"unit_owed": 2}

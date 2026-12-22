@@ -106,12 +106,15 @@ def missing_files(cache_path: Path, manifest: Dict[str, Any]) -> List[str]:
     return missing
 
 
-def _reinstall_command(cache_path: Path, manifest: Dict[str, Any]) -> str:
+def _reinstall_advice(cache_path: Path, manifest: Dict[str, Any]) -> str:
+    """The command that installs the model again, from the one name a recorded entry answers to or from what the
+    manifest states of itself; without either, what the manifest lacks."""
     from neurobrix.nbx.names import recorded_name
-    local = manifest.get("model_name") or Path(cache_path).name
-    recorded: Optional[str] = recorded_name(Path(cache_path))        # the one name a recorded entry answers to
-    hub = recorded or (manifest.get("origin") or {}).get("repository")
-    return f"neurobrix remove {recorded or local} && neurobrix import {hub or '<org>/' + local}"
+    recorded: Optional[str] = recorded_name(Path(cache_path))
+    local, hub = recorded or manifest.get("model_name"), recorded or (manifest.get("origin") or {}).get("repository")
+    if local and hub:
+        return f"Install it again: neurobrix remove {local} && neurobrix import {hub}"
+    return "Its manifest does not state the name and the repository (`model_name`, `origin.repository`) to install it from."
 
 
 def refuse_incomplete(cache_path: Path, manifest: Dict[str, Any]) -> None:
@@ -121,7 +124,7 @@ def refuse_incomplete(cache_path: Path, manifest: Dict[str, Any]) -> None:
         shown = ", ".join(missing[:12]) + (f" and {len(missing) - 12} more" if len(missing) > 12 else "")
         raise IncompleteContainer(
             f"the installed model at {cache_path} is incomplete: {len(missing)} file(s) its own records name are "
-            f"missing ({shown}). Install it again: {_reinstall_command(cache_path, manifest)}", missing)
+            f"missing ({shown}). {_reinstall_advice(cache_path, manifest)}", missing)
 
 
 def whole_manifest(container) -> Dict[str, Any]:
