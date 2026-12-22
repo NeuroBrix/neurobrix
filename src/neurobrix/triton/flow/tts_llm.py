@@ -179,19 +179,19 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         aux_weights_config = lm_stage.get("auxiliary_weights", {})
 
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-        # CLI sampling overrides (global.*) take precedence over embedded defaults
-        # (R30 mirror of core / dual_ar) - --temperature 0 ⇒ deterministic greedy.
+        # the request's sampling (global.*, --temperature 0 is greedy), else the container's, refused by name when
+        # absent (contract 2.7.3, min_p: the creator declares it)
+        from neurobrix.core.module.sampling_contract import sampling_value
         _ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(_ov, defaults))
-        temperature = _ov.get("global.temperature", defaults.get("temperature", 0.8))
+        temperature, top_p, min_p, repetition_penalty = (
+            sampling_value(_ov, defaults, k, "tts_llm (triton)")
+            for k in ("temperature", "top_p", "min_p", "repetition_penalty"))
         # contract 2.7.5 (amendment 4): the T3 speech vocabulary's own start and stop ids, facts of the T3 model and
         # not of its text tokenizer; each refused by name when absent
         from neurobrix.core.config.container_contract import read_fact
         eos_token_id = read_fact(defaults, "speech_stop_token_id", where="tts_llm runtime/defaults.json", kind=int)
         bos_token_id = read_fact(defaults, "speech_start_token_id", where="tts_llm runtime/defaults.json", kind=int)
-        top_p = _ov.get("global.top_p", defaults.get("top_p", 0.95))
-        min_p = _ov.get("global.min_p", defaults.get("min_p", 0.05))
-        repetition_penalty = _ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
 
 
         _log.debug(f"   [{lm_name}] Loading weights...")

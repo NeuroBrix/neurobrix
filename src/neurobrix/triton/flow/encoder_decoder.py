@@ -7,6 +7,7 @@ with cross-attention from encoder output.
 No torch imports in this file (except at audio preprocessing boundary).
 """
 
+from neurobrix.core.module.sampling_contract import sampling_value as _sampling_value
 import time
 
 from neurobrix.triton.flow.decoder_call import decoder_call   # the decoder call, once per branch
@@ -19,9 +20,8 @@ from neurobrix.core.flow.shared_steps import (
     run_head_executor, unload_encoder_decoder_components,
 )
 import numpy as np
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-import os
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory, transfer_tensor
@@ -208,7 +208,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         decoder_start_token_id = read_fact(defaults, "decoder_start_token_id",
                                            where="encoder_decoder runtime/defaults.json", kind=int)
         logits_source = decoder_stage.get("logits_source", "embed_weight_tied")
-        repetition_penalty = defaults.get("repetition_penalty", 1.0)
+        repetition_penalty = _sampling_value(self.ctx.variable_resolver.resolved, defaults, "repetition_penalty", "encoder_decoder")
 
         # Sampling-parameter contract: this path implements temperature
         # and the repetition penalty only. Anything else configured here
@@ -225,7 +225,7 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         # Forced decoder positions and the prompt length (mirror of the
         # compiled flow; long-form drops a forced <|notimestamps|>).
         from neurobrix.core.module.audio.stt_longform import (
-            whisper_begin_index, whisper_forced_map)
+            whisper_begin_index)
         forced_map = self._forced_map_for_window(defaults, ts_ids, seek_ctx is not None)
         begin = whisper_begin_index(forced_map)
 

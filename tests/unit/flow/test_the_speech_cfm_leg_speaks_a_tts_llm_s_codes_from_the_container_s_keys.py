@@ -363,6 +363,10 @@ def test_a_solver_step_moves_the_noise_by_the_cfg_combine_at_the_container_s_rat
 
 # ── the speech-token TTS flow, both branches ────────────────────────────────────────────────────────────────────
 
+#: the sampling a T3 container declares (contract 2.7.3, min_p 2.7.3 amendment 6); the flows read it, never a literal
+_SAMPLING = {"temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2}
+
+
 def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
     flow = {"type": "tts_llm", "stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
                                           {"component": "t3_cfg", "execution": "autoregressive",
@@ -372,7 +376,7 @@ def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):
     res = dict(resolved)
     return types.SimpleNamespace(
         pkg=types.SimpleNamespace(topology={"flow": flow}, cache_path=str(tmp_path),
-                                  defaults={"speech_stop_token_id": 6562, "speech_start_token_id": 6561, **(defaults or {})}),
+                                  defaults={"speech_stop_token_id": 6562, "speech_start_token_id": 6561, **_SAMPLING, **(defaults or {})}),
         variable_resolver=types.SimpleNamespace(resolved=res, resolve_all=lambda: dict(res)),
         persistent_mode=persistent, primary_device="cuda:0", modules={"tokenizer": object()},
         executors={"s3gen_flow_encoder": types.SimpleNamespace(_dag=_dag(ENCODER_INPUTS, 6561))})

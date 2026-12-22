@@ -28,8 +28,8 @@ def preprocess_phonemizer_input(engine, prompt: str, phoneme_vocab: Dict) -> Non
     # espeak-distilled lexicon embedded in the .nbx (modules/g2p/en_lexicon.txt.gz)
     # + a stdlib LTS fallback. NO `kokoro`/`phonemizer`/`espeak-ng` import at
     # runtime (R34); the embedded lexicon retains espeak's license.
-    klang = engine.ctx.pkg.defaults.get("phoneme_lang", "a")
-    from neurobrix.core.module.audio.g2p import phoneme_ids, request_voice
+    from neurobrix.core.module.audio.g2p import phoneme_ids, phoneme_lang_of, request_voice
+    klang = phoneme_lang_of(engine.ctx.pkg.defaults)
     # The voice and the lexicon must speak the same language - `phoneme_ids` refuses before
     # a single phoneme when the requested voice speaks a language the embedded lexicon does
     # not: the model would otherwise say other words, fluently (2026-09-16, `ff_siwis` on

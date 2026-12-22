@@ -552,8 +552,11 @@ def resolve_audio_llm_prompt_ids(
     Preserves the container's `stt_prefix_ids`/`stt_suffix_ids` when no custom prompt, language,
     or system prompt is requested. Refuses `--task` and refuses `--language` unless
     `audio_prompt_template` declares `{language}`."""
-    default_prefix = [int(x) for x in defaults.get("stt_prefix_ids", [1])]
-    default_suffix = [int(x) for x in defaults.get("stt_suffix_ids", [])]
+    from neurobrix.core.config.container_contract import read_fact
+    default_prefix = [int(x) for x in read_fact(defaults, "stt_prefix_ids", where="audio_llm runtime/defaults.json",
+                                                kind=list)]
+    default_suffix = [int(x) for x in read_fact(defaults, "stt_suffix_ids", where="audio_llm runtime/defaults.json",
+                                                kind=list)]
     task = str(resolved.get("global.task") or resolved.get("task") or "").strip().lower()
     if task:
         raise RuntimeError(

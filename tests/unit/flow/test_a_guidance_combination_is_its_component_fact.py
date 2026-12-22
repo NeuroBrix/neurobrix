@@ -86,7 +86,8 @@ def test_the_t3_reads_its_formula_when_it_guides(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, "_effective_sampling", lambda c, d: ({}, set()))
     monkeypatch.setattr(cfg.CFGEngine, "from_topology", classmethod(
         lambda cls, *a, **k: SimpleNamespace(is_enabled=True, guidance_scale=0.5)))
-    defaults = {"max_tokens": 8, "speech_start_token_id": 6561, "speech_stop_token_id": 6562}
+    defaults = {"max_tokens": 8, "speech_start_token_id": 6561, "speech_stop_token_id": 6562,
+                "temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2}
     engine = flow.TTSLLMEngine.__new__(flow.TTSLLMEngine)
     engine.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved={}),
                                  pkg=SimpleNamespace(cache_path=str(_profile(tmp_path, "t3_cfg", {}))))

@@ -76,7 +76,8 @@ def test_a_t3_without_its_speech_ids_is_refused_by_name(missing, monkeypatch):
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(flow, "_effective_sampling", lambda c, d: ({}, set()))
     defaults = {"max_tokens": 8, "bos_token_id": 255, "eos_token_id": 0,
-                "speech_start_token_id": 6561, "speech_stop_token_id": 6562}
+                "speech_start_token_id": 6561, "speech_stop_token_id": 6562,
+                "temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2}
     del defaults[missing]
     engine = flow.TTSLLMEngine.__new__(flow.TTSLLMEngine)
     engine.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved={}))

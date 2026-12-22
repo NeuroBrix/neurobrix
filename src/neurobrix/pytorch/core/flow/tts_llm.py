@@ -273,14 +273,11 @@ class TTSLLMEngine(ComponentFlowHandler):
         from neurobrix.pytorch.core.cfg.engine import CFGEngine
         ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(ov, defaults))
-        # CLI sampling overrides (global.*) take precedence over embedded
-        # defaults, mirroring dual_ar / the autoregressive flow - --temperature 0
-        # ⇒ deterministic greedy (the cross-mode-reconciling floor; stochastic
-        # temp 0.8 is intelligible-but-not-token-identical across engines).
-        temp = ov.get("global.temperature", defaults.get("temperature", 0.8))
-        top_p = ov.get("global.top_p", defaults.get("top_p", 0.95))
-        min_p = ov.get("global.min_p", defaults.get("min_p", 0.05))
-        rep = ov.get("global.repetition_penalty", defaults.get("repetition_penalty", 1.2))
+        # the request's sampling (global.*, --temperature 0 is greedy), else the container's, refused by name when
+        # absent (contract 2.7.3, min_p: the creator declares it)
+        from neurobrix.core.module.sampling_contract import sampling_value
+        temp, top_p, min_p, rep = (sampling_value(ov, defaults, k, "tts_llm (compiled)")
+                                   for k in ("temperature", "top_p", "min_p", "repetition_penalty"))
         # Sampling-parameter contract: this path implements temperature,
         # top-p, min-p and the repetition penalty - but NOT top-k. A
         # configured top_k would be silently dropped, so refuse when it

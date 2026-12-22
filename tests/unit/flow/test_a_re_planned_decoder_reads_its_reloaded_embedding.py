@@ -139,7 +139,7 @@ def test_the_encoder_decoder_decoder_reads_the_reloaded_embedding(branch, monkey
     monkeypatch.setattr(longform, "whisper_forced_map", lambda *a, **k: {})
     monkeypatch.setattr(longform, "whisper_begin_index", lambda m: 1)
     tokens = [None, 1, 0]                 # after the start token: one token, then the end
-    defaults = {"max_tokens": 4, "temperature": 0.0, "decoder_start_token_id": 5}
+    defaults = {"max_tokens": 4, "temperature": 0.0, "repetition_penalty": 1.0, "decoder_start_token_id": 5}
     stage = {"component": "dec", "execution": "autoregressive", "logits_source": "embed_weight_tied"}
     ctx = _ctx([stage], defaults)
     old, new = SimpleNamespace(name="old", shape=(8, 4)), SimpleNamespace(name="new", shape=(8, 4))

@@ -123,7 +123,7 @@ _WARNED = set()
 # samplers.CombinedSampler, triton/samplers.CombinedSampler): text, vlm and audio_llm decodes of both branches.
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
 #: each key's type in contract 2.7.3 (`runtime/defaults.json`), the cast of a request's value
-_CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float}
+_CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float, "min_p": float}
 #: What the sampler implements - the contract enforce_sampling_support checks every other configured key against.
 SAMPLER_IMPLEMENTS = SAMPLING_KEYS
 
@@ -139,16 +139,20 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
     A key the request leaves out is read with the contract's reader (`container_contract.read_fact`): absent, null or
     of the wrong type, it is refused by name - never a literal, never a family file (red line 23).
     """
-    from neurobrix.core.config.container_contract import read_fact
     resolved = getattr(resolver, "resolved", None) or {}
-    container = container_defaults or {}
-    out = {}
-    for key in SAMPLING_KEYS:
-        value = resolved.get(f"global.{key}")
-        if value is None:
-            value = read_fact(container, key, where=f"sampling: {site} runtime/defaults.json", kind=_CASTS[key])
-        out[key] = _CASTS[key](value)
-    return out
+    return {key: sampling_value(resolved, container_defaults, key, site) for key in SAMPLING_KEYS}
+
+
+def sampling_value(resolved, container_defaults, key: str, site: str):
+    """One sampling parameter: the request's `global.<key>`, else the container's `runtime/defaults.json` value read
+    with the contract's reader (contract 2.7.3; absent, null or of the wrong type: refused by name). The one reading
+    `resolve_sampling` and the decodes that sample with another set of keys (the T3 speech decode's min_p) share."""
+    from neurobrix.core.config.container_contract import read_fact
+    value = (resolved or {}).get(f"global.{key}")
+    if value is None:
+        value = read_fact(container_defaults or {}, key, where=f"sampling: {site} runtime/defaults.json",
+                          kind=_CASTS[key])
+    return _CASTS[key](value)
 
 
 def sampler_config(resolver, container_defaults, site: str) -> dict:
