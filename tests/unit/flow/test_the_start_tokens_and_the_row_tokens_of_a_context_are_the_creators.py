@@ -87,6 +87,16 @@ def test_the_speech_starts_with_one_token_per_position_the_container_gives(side,
 
 
 @SIDES
+def test_a_speech_model_without_learned_positions_writes_as_many_start_tokens(side, tmp_path, monkeypatch):
+    """With a position table, one start row would spread over the two positions; without one it would stay alone."""
+    declared = {role: key for role, key in AUX.items() if role != "speech_pos_emb"}
+    embeds, places = _run_to_the_language_model(
+        _speech_flow(Side(side, monkeypatch), tmp_path, monkeypatch, [0, 0], declared, tuple(declared.values())), monkeypatch)
+    assert embeds[0, :, 0].tolist() == [-1, 2, 103, 70, 70]
+    assert places.tolist() == [[0, 1, 2, 3, 4]]
+
+
+@SIDES
 def test_a_speech_model_that_does_not_say_where_it_starts_is_refused(side, tmp_path, monkeypatch):
     with pytest.raises(ContractRefusal, match="speech_start_positions"):
         _refused(_speech_flow(Side(side, monkeypatch), tmp_path, monkeypatch, None))

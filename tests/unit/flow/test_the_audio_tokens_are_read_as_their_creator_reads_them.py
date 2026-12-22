@@ -141,7 +141,7 @@ def test_the_codec_is_the_container_s_own_and_exactly_one():
 
 def handler(branch, pkg, monkeypatch):
     """A flow handler over a codec that writes, in ONE reused buffer, its window's number and each sample's place."""
-    seen, rv = [], {}
+    seen, rv, loaded = [], {}, []
     if branch == "pytorch":
         torch = pytest.importorskip("torch")
         from neurobrix.pytorch.core.flow import autoregressive as ar
@@ -155,6 +155,7 @@ def handler(branch, pkg, monkeypatch):
 
     def execute(name, phase, _):
         assert name == "codec.decoder"
+        assert branch == "pytorch" or loaded == ["codec.decoder"], "this branch loads a component before it runs it"
         assert all(rv[k] is rv[f"codec.decoder.{k}"] for k in ("c0", "c1", "c2"))
         seen.append({k: np.asarray(rv[k]) for k in ("c0", "c1", "c2")})
         buffer[:] = np.arange(8192) + 10000 * len(seen)
@@ -162,7 +163,7 @@ def handler(branch, pkg, monkeypatch):
 
     h.ctx = SimpleNamespace(pkg=pkg, executors={"model": object(), "codec.decoder": object()},
                             variable_resolver=SimpleNamespace(resolved=rv))
-    h._ensure_weights_loaded = lambda name: None
+    h._ensure_weights_loaded = loaded.append
     h._execute_component = execute
     return h, seen
 
