@@ -1,0 +1,44 @@
+name: CodeQL
+
+# Code scanning as a workflow of the repository, in place of GitHub's default setup. The default setup's
+# dynamic run was not created when a pull request opened with many commits and files (#518, #519): the merge
+# door then waited on checks that never came until a second push. A pull_request workflow runs at the opening
+# like every other workflow here. Languages and query suite are the default setup's own: python and actions,
+# the default suite (no `queries` input), weekly beside the pull request and main pushes.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
