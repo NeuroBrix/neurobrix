@@ -1,334 +1,73 @@
-"""
-NeuroBrix Universal Scheduler System.
+"""What the two branches' steppers share without a tensor: the solver they apply, its schedule and its position.
 
-Provides unified interfaces for all scheduler types:
-- DiffusionSchedulerBase: Image/Video/Audio diffusion models
-- FlowSchedulerBase: Flow matching models (Flux, SD3)
-- SamplerBase: LLM token sampling
-
-Enterprise Grade: ZERO DIFFUSERS DEPENDENCY at runtime.
-"""
+Each branch has one stepper (`neurobrix.pytorch.core.module.scheduler.stepper`, `neurobrix.triton.scheduler.stepper`):
+it applies the solver's `StepPlan` to its own tensors and keeps the few a multistep solver reads again."""
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional, Union
-from enum import Enum
+from typing import Any, List, Mapping, Optional, Tuple
+
+from neurobrix.core.module.scheduler.solver import Solver, StepPlan
 
 
-class PredictionType(Enum):
-    """Model output prediction type."""
-    EPSILON = "epsilon"           # Predicts noise
-    V_PREDICTION = "v_prediction" # Predicts velocity
-    SAMPLE = "sample"             # Predicts clean sample (x0)
-    FLOW = "flow"                 # Predicts flow vector (for flow matching)
-    FLOW_PREDICTION = "flow_prediction"  # Flow prediction (Sana, newer flow models)
+class StepperBase:
 
+    def __init__(self, solver: Solver):
+        self.solver = solver
+        self._forget()
 
-# =============================================================================
-# LEGACY INTERFACE (for backward compatibility)
-# =============================================================================
-
-class Scheduler(ABC):
-    """
-    Abstract base class for all schedulers (legacy interface).
-    """
-
-    def __init__(self, config: Dict[str, Any]):
-        """
-        Initialize scheduler with config.
-
-        Args:
-            config: Configuration dictionary (from scheduler_config.json)
-        """
-        self.config = config
-        self.timesteps = None
-        self.sigmas = None
-        self.num_inference_steps = None
-
-    @abstractmethod
-    def set_timesteps(
-        self,
-        num_inference_steps: int,
-        device: Optional[Union[str, Any]] = None
-    ):
-        """
-        Sets the discrete timesteps used for the diffusion chain.
-
-        Args:
-            num_inference_steps: Number of diffusion steps used to generate samples.
-            device: Device to place timesteps on.
-        """
-        pass
-
-    @abstractmethod
-    def step(
-        self,
-        model_output: Any,
-        timestep: Union[float, Any],
-        sample: Any,
-        return_dict: bool = True
-    ) -> Union[Any, Dict[str, Any]]:
-        """
-        Predict the sample at the previous timestep by reversing the SDE.
-
-        Args:
-            model_output: Direct output from learned diffusion model.
-            timestep: Current discrete timestep in the diffusion chain.
-            sample: Current instance of sample being created by diffusion process.
-            return_dict: Whether to return a dict or tuple.
-
-        Returns:
-            The predicted sample at the previous timestep (x_t-1).
-        """
-        pass
-
-
-    @abstractmethod
-    def scale_model_input(
-        self,
-        sample: Any,
-        timestep: Optional[Union[float, Any]] = None
-    ) -> Any:
-        """
-        Ensures interchangeability with schedulers that need to scale the denoising model input.
-        """
-        pass
-
-
-# =============================================================================
-# DIFFUSION SCHEDULER BASE
-# =============================================================================
-
-def validate_begin_index(timesteps, begin_index: int) -> int:
-    if timesteps is None or len(timesteps) == 0:
-        raise RuntimeError("ZERO FALLBACK: set_timesteps() must be called before set_begin_index().")
-    idx = int(begin_index)
-    if idx < 0 or idx >= len(timesteps):
-        raise ValueError(
-            f"ZERO FALLBACK: begin_index {idx} out of range for {len(timesteps)} timesteps."
-        )
-    return idx
-
-
-class ScheduleBeginMixin:
-    """Shared `set_begin_index` mixin for PyTorch and Triton schedulers (operates on `self` only)."""
-
-    def set_begin_index(self, begin_index: int = 0) -> None:
-        idx = validate_begin_index(self.timesteps, begin_index)
-        self.timesteps = self.timesteps[idx:]
-        if getattr(self, "_ts_np", None) is not None:
-            self._ts_np = self._ts_np[idx:]
-        if getattr(self, "sigmas", None) is not None:
-            self.sigmas = self.sigmas[idx:]
-        self._step_index = 0
-        if hasattr(self, "solver_order") and hasattr(self, "model_outputs"):
-            self.model_outputs = [None] * self.solver_order
-            self.lower_order_nums = 0
-            if hasattr(self, "timestep_list"):
-                self.timestep_list = [None] * self.solver_order
-            if hasattr(self, "last_sample"):
-                self.last_sample = None
-            if hasattr(self, "this_order"):
-                self.this_order = 0
-
-
-class DiffusionSchedulerBase(ScheduleBeginMixin, ABC):
-    """
-    Base class for diffusion schedulers.
-
-    Used by: Image diffusion, Video diffusion, Audio diffusion
-    Models: SD, SDXL, PixArt, Kandinsky, SVD, AnimateDiff, AudioLDM, etc.
-    """
-
-    # Configuration
-    num_train_timesteps: int
-    prediction_type: PredictionType
-
-    # State
-    timesteps: Optional[Any]
-    num_inference_steps: Optional[int]
-
-    # ------------------------------------------------------------------
-    # Resumable renders - see core/runtime/render_checkpoint.py
-    # ------------------------------------------------------------------
-    #
-    # A render checkpoint can only resume correctly if the scheduler's
-    # per-step state is carried with the latent. Multistep solvers (UniPC,
-    # DPM++) keep a history of previous model outputs, so a resume that
-    # restored only the latent would silently produce a DIFFERENT image
-    # from the uninterrupted run - the exact class of silent-wrong result
-    # this engine refuses.
-    #
-    # The default is therefore "cannot be resumed". A scheduler opts in by
-    # returning its state; one that does not is refused by the checkpoint,
-    # loudly, and the render restarts from step 0.
-
-    def checkpoint_state(self) -> Optional[Dict[str, Any]]:
-        """Per-step state to carry across a resume, or None if not resumable.
-
-        Returns plain, serialisable values only (ints, lists, numpy arrays)
-        - the triton engine has the same need and R33 keeps torch out of
-        that tree, so the state crosses as data, not as tensors.
-
-        An empty dict means "resumable, and I carry nothing"; None means
-        "do not resume me".
-        """
-        return None
-
-    def restore_state(self, state: Dict[str, Any]) -> None:
-        """Restore what `checkpoint_state` returned. Never called when that
-        returned None."""
-        raise NotImplementedError(
-            f"{type(self).__name__} declared itself resumable but did not "
-            f"implement restore_state()"
-        )
-
-    @abstractmethod
-    def set_timesteps(
-        self,
-        num_inference_steps: int,
-        device: Any,
-        **kwargs
-    ) -> None:
-        """Configure the timestep schedule."""
-        pass
-
-    @abstractmethod
-    def step(
-        self,
-        model_output: Any,
-        timestep: Union[int, Any],
-        sample: Any,
-        return_dict: bool = True,
-        **kwargs
-    ) -> Union[Dict[str, Any], Any]:
-        """Compute one denoising step."""
-        pass
-
-
-    @abstractmethod
-    def scale_model_input(
-        self,
-        sample: Any,
-        timestep: Union[int, Any],
-    ) -> Any:
-        """Scale the model input if required."""
-        pass
+    def _forget(self) -> None:
+        self._history: List[Any] = []             # the converted predictions of the steps before, newest first
+        self._last_sample: Any = None
 
     @property
-    @abstractmethod
+    def num_train_timesteps(self) -> int:
+        return self.solver.num_train_timesteps
+
+    @property
+    def noise_dtype(self) -> str:
+        """The dtype the creator draws the starting noise in."""
+        return self.solver.facts["noise_dtype"]
+
+    @property
+    def latents_dtype(self) -> str:
+        """The dtype the creator holds the latents in, from the starting noise to the last step."""
+        return self.solver.facts["latents_dtype"]
+
+    @property
+    def shift_frames_pointer(self) -> Optional[str]:
+        return self.solver.shift_frames_pointer
+
+    @property
+    def timesteps(self) -> List[float]:
+        return self.solver.timesteps
+
+    @property
     def init_noise_sigma(self) -> float:
-        """Initial noise sigma for sampling."""
-        pass
+        return self.solver.init_noise_sigma
 
-    @classmethod
-    @abstractmethod
-    def from_config(cls, config: Dict[str, Any]) -> "DiffusionSchedulerBase":
-        """Create scheduler from NBX config."""
-        pass
+    def set_timesteps(self, num_steps: int, *, image_seq_len: Optional[int] = None,
+                      frames: Optional[int] = None) -> None:
+        self.solver.set_timesteps(num_steps, image_seq_len=image_seq_len, frames=frames)
+        self._forget()
 
+    def set_begin_index(self, index: int) -> None:
+        self.solver.set_begin_index(index)
+        self._forget()
 
-# =============================================================================
-# FLOW SCHEDULER BASE
-# =============================================================================
+    def _keep(self, plan: StepPlan, terms: Mapping[str, Any]) -> None:
+        """What the next steps read of this one: its converted prediction, and the latents its prediction was made for
+        (the corrected ones when the solver corrects them)."""
+        if self.solver.history and plan.converted is not None:
+            self._history = [terms["m0"], *self._history][:self.solver.history]
+        if self.solver.keeps_last_sample:
+            self._last_sample = terms["sample"]
+        self.solver.advance()
 
-class FlowSchedulerBase(ScheduleBeginMixin, ABC):
-    """
-    Base class for flow matching schedulers.
+    def _terms(self, sample: Any, output: Any) -> Mapping[str, Any]:
+        """The tensors the plan of the current step names."""
+        terms = {"sample": sample, "output": output, "last_sample": self._last_sample}
+        terms.update({f"m{k}": m for k, m in enumerate(self._history, start=1)})
+        return terms
 
-    Used by: Flux, Stable Diffusion 3, Rectified Flow models
-    """
-
-    num_train_timesteps: int
-    timesteps: Any
-
-    # ------------------------------------------------------------------
-    # Resumable renders - see core/runtime/render_checkpoint.py
-    # ------------------------------------------------------------------
-    #
-    # A render checkpoint can only resume correctly if the scheduler's
-    # per-step state is carried with the latent. Multistep solvers (UniPC,
-    # DPM++) keep a history of previous model outputs, so a resume that
-    # restored only the latent would silently produce a DIFFERENT image
-    # from the uninterrupted run - the exact class of silent-wrong result
-    # this engine refuses.
-    #
-    # The default is therefore "cannot be resumed". A scheduler opts in by
-    # returning its state; one that does not is refused by the checkpoint,
-    # loudly, and the render restarts from step 0.
-
-    def checkpoint_state(self) -> Optional[Dict[str, Any]]:
-        """Per-step state to carry across a resume, or None if not resumable.
-
-        Returns plain, serialisable values only (ints, lists, numpy arrays)
-        - the triton engine has the same need and R33 keeps torch out of
-        that tree, so the state crosses as data, not as tensors.
-
-        An empty dict means "resumable, and I carry nothing"; None means
-        "do not resume me".
-        """
-        return None
-
-    def restore_state(self, state: Dict[str, Any]) -> None:
-        """Restore what `checkpoint_state` returned. Never called when that
-        returned None."""
-        raise NotImplementedError(
-            f"{type(self).__name__} declared itself resumable but did not "
-            f"implement restore_state()"
-        )
-
-    @abstractmethod
-    def set_timesteps(
-        self,
-        num_inference_steps: int,
-        device: Any,
-        **kwargs
-    ) -> None:
-        """Configure timestep schedule (typically 0->1 for flow)."""
-        pass
-
-    @abstractmethod
-    def step(
-        self,
-        model_output: Any,
-        timestep: Union[float, Any],
-        sample: Any,
-        return_dict: bool = True,
-        **kwargs
-    ) -> Union[Dict[str, Any], Any]:
-        """Compute one flow step."""
-        pass
-
-    @abstractmethod
-    def scale_model_input(
-        self,
-        sample: Any,
-        timestep: Union[float, Any],
-    ) -> Any:
-        """Scale input for flow models."""
-        pass
-
-    @classmethod
-    @abstractmethod
-    def from_config(cls, config: Dict[str, Any]) -> "FlowSchedulerBase":
-        """Create scheduler from NBX config."""
-        pass
-
-
-# =============================================================================
-# LLM SAMPLER BASE (imported from autoregressive module)
-# =============================================================================
-# SamplerBase is semantically for LLM token sampling, not diffusion scheduling.
-# The canonical definition lives in core.module.autoregressive.samplers.
-# Re-exported here for backward compatibility only.
-
-def __getattr__(name):
-    # Resolved on request, never at import: the samplers module is part of
-    # the ATen branch (R33) and the scheduler base is loaded by both engines.
-    if name == "SamplerConfig":
-        from neurobrix.core.module.autoregressive.samplers import SamplerConfig
-        return SamplerConfig
-    if name == "SamplerBase":
-        from neurobrix import branch_door
-        return branch_door.module("core", "module.autoregressive.samplers", mode="compiled").SamplerBase
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    def noise_blend(self) -> Tuple[float, float]:
+        return self.solver.noise_blend()

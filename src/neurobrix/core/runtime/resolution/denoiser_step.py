@@ -3,7 +3,8 @@
 guidance passes combine.
 
 Every scheduler emits its raw timestep `t` in `[0, num_train_timesteps]` (a flow-matching scheduler emits
-`sigma * num_train_timesteps` and keeps `sigma` for its own step). The denoiser receives:
+`sigma * num_train_timesteps` and keeps `sigma` for its own step). The creator casts it to `timestep_dtype` (int64
+drops the fraction of a flow-matching step); the denoiser then receives:
 - `timestep_convention: identity`: `t * timestep_scale` (Flux declares 0.001, the creator's `timestep / 1000`);
 - `timestep_convention: one_minus_t_over_1000`: `(1000 - t) / 1000`, which the contract allows only with
   `timestep_scale == 1.0` (Z-Image's creator pipeline).
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import math
 import struct
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 #: contract 2.2 `config.timestep_convention` (closed set)
 TIMESTEP_CONVENTIONS = ("identity", "one_minus_t_over_1000")
@@ -27,13 +28,6 @@ OUTPUT_SIGNS = (-1, 1)
 
 #: contract 2.2 `config.timestep_dtype` (closed set)
 TIMESTEP_DTYPES = ("float32", "bfloat16", "float16", "int64")
-
-
-def declared_timestep_dtype(cache_path: Any, component: str) -> str:
-    """The dtype the creator gives the timestep it feeds `component` (contract 2.2), refused by name when absent."""
-    from neurobrix.core.config.container_contract import component_config, read_fact
-    config, where = component_config(cache_path, component)
-    return read_fact(config, "timestep_dtype", where=where, kind=str, allowed=TIMESTEP_DTYPES)
 
 
 def timestep_in(dtype: str, timestep: float) -> float:
@@ -49,8 +43,8 @@ def timestep_in(dtype: str, timestep: float) -> float:
 
 
 def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
-    """The step convention `component` declares: `timestep_scale`, `timestep_convention`, `output_sign`,
-    `cfg_formula`, each refused by name when absent, mistyped or outside its closed set."""
+    """The step convention `component` declares: `timestep_dtype`, `timestep_scale`, `timestep_convention`,
+    `output_sign`, `cfg_formula`, each refused by name when absent, mistyped or outside its closed set."""
     from neurobrix.core.cfg_steps import cfg_formula_of
     from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
     config, where = component_config(cache_path, component)
@@ -63,6 +57,7 @@ def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares timestep_convention "
                               f"one_minus_t_over_1000 with timestep_scale {scale!r}; the contract requires 1.0 with it.")
     return {
+        "timestep_dtype": read_fact(config, "timestep_dtype", where=where, kind=str, allowed=TIMESTEP_DTYPES),
         "timestep_scale": scale,
         "timestep_convention": convention,
         "output_sign": read_fact(config, "output_sign", where=where, kind=int, allowed=OUTPUT_SIGNS),
@@ -70,12 +65,18 @@ def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
     }
 
 
-def model_timestep(timestep: Any, convention: Dict[str, Any]) -> Any:
-    """The denoiser's timestep input from the scheduler's raw `timestep` (a number or a tensor)."""
-    if convention["timestep_convention"] == "one_minus_t_over_1000":
-        return (1000.0 - timestep) / 1000.0
-    scale = convention["timestep_scale"]
-    return timestep if scale == 1.0 else timestep * scale
+def model_timestep(timestep: float, convention: Dict[str, Any]) -> Tuple[float, str]:
+    """(value, dtype) of the denoiser's timestep input from the scheduler's raw `timestep`: cast to the creator's
+    dtype, then scaled in it. An int64 step the creator feeds unscaled enters as an integer; every other one enters as
+    a float32 holding the creator's value, whatever dtype the card computes in."""
+    dtype = convention["timestep_dtype"]
+    value = timestep_in(dtype, float(timestep))
+    inverted, scale = convention["timestep_convention"] == "one_minus_t_over_1000", convention["timestep_scale"]
+    if dtype == "int64" and not inverted and scale == 1.0:
+        return value, "int64"
+    width = "float32" if dtype == "int64" else dtype          # an integer divided or scaled is a float32
+    value = timestep_in(width, 1000.0 - value) / 1000.0 if inverted else value * scale
+    return timestep_in(width, value), "float32"
 
 
 def signed_prediction(model_output: Any, convention: Dict[str, Any]) -> Any:

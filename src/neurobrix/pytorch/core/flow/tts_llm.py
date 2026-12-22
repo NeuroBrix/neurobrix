@@ -19,6 +19,7 @@ ZERO SEMANTIC: No knowledge of specific models.
 ZERO HARDCODE: All parameters from NBX container.
 """
 from neurobrix.pytorch.neurotax import SynonymRegistry
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.memory.manager import release_flow_memory
 import time
 from neurobrix import decode_stop
@@ -403,12 +404,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         defaults, device = self.ctx.pkg.defaults, self.ctx.primary_device
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
         # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
-        from neurobrix.pytorch.core.runtime.executor import RuntimeExecutor
-        seed = RuntimeExecutor.run_seed(self.ctx.variable_resolver.resolved, defaults)
-        if seed is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
-                               "re-import a current build or pass --seed.")
-        seed = int(seed)
+        seed = seed_of(self.ctx.variable_resolver.resolved)
         # Separate stages by role
         ve_stage, lm_stage = self._resolve_tts_stages(stages)
         dtype = self.ctx.compute_dtype(lm_stage["component"])   # the speech LM's context

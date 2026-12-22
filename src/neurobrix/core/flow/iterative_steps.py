@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from neurobrix.core.runtime.debug import DEBUG
 import logging
 _log = logging.getLogger(__name__)
 
@@ -114,39 +113,29 @@ class IterativeSteps:
         return comp_name in loop_def.get("components", [])
 
     def _setup_dual_denoiser(self, components: List[str], driver: Any) -> Optional[dict]:
-        """Dual-denoiser (Wan2.2-A14B MoE-of-experts) boundary switch.
+        """The two experts of a model that switches denoiser along its schedule (Wan2.2-A14B): {high, low, boundary},
+        None for a model of one denoiser.
 
-        Returns {high, low, boundary} or None for single-denoiser models.
-        R30 mirror of core/flow/iterative_process.py._setup_dual_denoiser -
-        pure metadata reads (defaults / topology roles / driver), zero torch.
-
-        boundary_ratio (defaults.json, from the registry dual-expert config)
-        gives boundary_timestep = ratio * num_train_timesteps. The HIGH-noise
-        expert runs for timesteps >= boundary, the LOW-noise expert for
-        timesteps < boundary. Expert ordering prefers the component role
-        (denoiser = high-noise, denoiser_low_noise = low-noise); falls back to
-        topology loop order. GATED: None unless boundary_ratio is set AND
-        >= 2 loop denoisers exist -> inert for every single-denoiser model.
-        """
-        br = self.ctx.pkg.defaults.get("boundary_ratio")
-        if not br:
+        The container says which it is (`boundary_ratio` of runtime/defaults.json, null for one denoiser) and which
+        expert is which (their topology roles): `denoiser` runs the timesteps from `boundary_ratio *
+        num_train_timesteps` up, `denoiser_low_noise` the ones below."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+        ratio = read_fact(self.ctx.pkg.defaults, "boundary_ratio", where="runtime/defaults.json", kind=float,
+                          nullable=True)
+        if ratio is None:
             return None
-        loop_denoisers = [c for c in components if self._is_loop_component(c)]
-        if len(loop_denoisers) < 2:
-            return None
-        comp_meta = self.ctx.pkg.topology.get("components", {})
-        roles = {c: comp_meta.get(c, {}).get("role") for c in loop_denoisers}
-        high = next((c for c in loop_denoisers if roles.get(c) == "denoiser"), None)
-        low = next((c for c in loop_denoisers
-                    if roles.get(c) in ("denoiser_low_noise", "denoiser_2")), None)
-        if high is None or low is None:
-            high, low = loop_denoisers[0], loop_denoisers[1]
-        num_train = float(getattr(driver, "num_train_timesteps", 1000) or 1000)
-        boundary = float(br) * num_train
-        if DEBUG:
-            _log.debug(f"[DualDenoiser] high={high} low={low} "
-                       f"boundary={boundary:.1f} (ratio={br} x {num_train})")
-        return {"high": high, "low": low, "boundary": boundary}
+        meta = self.ctx.pkg.topology.get("components", {})
+        of_role: Dict[Any, List[str]] = {}
+        for comp in components:
+            if self._is_loop_component(comp):
+                of_role.setdefault(meta.get(comp, {}).get("role"), []).append(comp)
+        experts = [of_role.get(role, []) for role in ("denoiser", "denoiser_low_noise")]
+        if any(len(found) != 1 for found in experts):
+            raise ContractRefusal(
+                f"ZERO FALLBACK (red line 23): runtime/defaults.json declares boundary_ratio = {ratio}, a model of two "
+                f"denoisers; its loop must hold one component of role 'denoiser' and one of role "
+                f"'denoiser_low_noise', and it holds {of_role}.")
+        return {"high": experts[0][0], "low": experts[1][0], "boundary": ratio * driver.num_train_timesteps}
 
     @staticmethod
     def _pack_latents(latents):
@@ -289,9 +278,9 @@ class IterativeSteps:
         )
 
 
-    def _step_timestep_and_convention(self, comp_name: str, timestep):
-        """The denoiser's timestep input from the scheduler's raw `timestep` (its declared convention and scale);
-        returns (model_timestep, list_spec, flow_conv)."""
+    def _step_timestep_and_convention(self, comp_name: str, timestep: float):
+        """The denoiser's timestep input from the scheduler's raw `timestep` (its declared dtype, convention and
+        scale); returns ((value, dtype), list_spec, flow_conv)."""
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
         list_spec, flow_conv = self._flow_component_convention(comp_name)
         return model_timestep(timestep, flow_conv), list_spec, flow_conv
@@ -299,7 +288,7 @@ class IterativeSteps:
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
         do_cfg: bool, guidance_scale: float, list_spec, flow_conv,
-        i2v_apply_fn, tensor_cls,
+        i2v_apply_fn,
     ):
         """Run one loop component (list-batched, CFG, or standard non-CFG)."""
         if list_spec is not None:
@@ -314,8 +303,24 @@ class IterativeSteps:
             self.ctx.variable_resolver.set(
                 state_key, i2v_apply_fn(scaled_state, self._i2v_condition, self._i2v_channel_dim),
             )
-        ts_arg = scaled_timestep if isinstance(scaled_timestep, tensor_cls) else None
-        return self._execute_component(comp_name, "loop", ts_arg)
+        return self._execute_component(comp_name, "loop", scaled_timestep)
+
+    def _kept_prediction(self, comp_name: str, model_output, state):
+        """The half of the denoiser's prediction the scheduler steps on: a denoiser that declares twice the channels of
+        the latents (`config.out_channels`) predicts a variance after its noise, which no solver here reads."""
+        from neurobrix.core.config.container_contract import ContractRefusal, component_config, read_fact
+        cache = self.__dict__.setdefault("_out_channels", {})
+        if comp_name not in cache:
+            config, where = component_config(self.ctx.pkg.cache_path, comp_name)
+            cache[comp_name] = read_fact(config, "out_channels", where=where, kind=int)
+        axis = 2 if state.dim() == 3 else 1                    # packed latents carry their channels last
+        declared, channels, given = cache[comp_name], int(state.shape[axis]), int(model_output.shape[axis])
+        if given != declared or declared not in (channels, 2 * channels):
+            raise ContractRefusal(
+                f"ZERO FALLBACK (red line 23): '{comp_name}' declares out_channels = {declared} and returns {given} "
+                f"channel(s) for latents of {channels}; the scheduler steps on as many channels as the latents have, "
+                f"or on the first half of twice as many.")
+        return model_output if declared == channels else model_output.narrow(axis, 0, channels)
 
     @staticmethod
     def _signed_prediction(model_output, flow_conv):

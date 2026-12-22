@@ -1,10 +1,11 @@
-"""The loops that step a denoiser, run in both branches without a card: the unified image leg, the speech diffusion
-head and the diffusion loop feed the declared timestep, sign the declared prediction and combine the two passes by the
-declared formula; the image leg reads each of its values where the contract places it, the request first.
+"""The legs that step a denoiser on their own, run in both branches without a card: the unified image leg and the speech
+diffusion head draw their noise from the run's stream in the declared dtype, feed the declared timestep, sign the
+declared prediction and combine the two passes by the declared formula; the image leg reads each of its values where the
+contract places it, the request first. The diffusion loop's cells are in
+`test_the_denoising_loop_steps_on_what_its_container_declares`.
 
-The Triton files reach their tensors through operators and a few methods, so a numpy array carrying those methods
-(`Host`) stands for the library's tensor. Every expected value is computed here in plain numpy from the convention, never
-through the brick under test, and one expectation serves both branches."""
+Every expected value is computed here in plain numpy from the convention, never through the brick under test, and one
+expectation serves both branches (their tensors: `tests.unit.flow.denoising_loop`)."""
 import json
 from types import SimpleNamespace
 
@@ -13,80 +14,36 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow import image_gen as IG
+from tests.unit.flow.denoising_loop import (
+    BRANCHES, FLOW, NEGATED, PLAIN, dtype_of, flow_sigmas, guided, model_t, numbers, put_under_the_triton_flows, tensor)
+from tests.unit.run_draws import Stream, unarmed  # noqa: F401
+from tests.unit.scheduler.scheduler_configs import config
 
-NEGATED = {"timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
-           "cfg_formula": "pos_plus_scale_diff"}
-PLAIN = {"timestep_scale": 0.001, "timestep_convention": "identity", "output_sign": 1,
-         "cfg_formula": "uncond_plus_scale_diff"}
 CONVENTIONS = pytest.mark.parametrize("conv", [NEGATED, PLAIN], ids=["negated", "plain"])
-SIDES = pytest.mark.parametrize("side", ["pytorch", "triton"])
+SIDES = pytest.mark.parametrize("side", BRANCHES)
 
 
-class Host(np.ndarray):
-    """A numpy array with the tensor methods the Triton loops call."""
-
-    @classmethod
-    def from_numpy(cls, arr, device=None, dtype=None):
-        return np.array(arr).view(cls)
-
-    device = SimpleNamespace(index=0, type="cpu")
-    nbx_dtype = "a host array"
-
-    def to(self, *_a, **_k):
-        return self
-
-    def dim(self):
-        return self.ndim
-
-    def contiguous(self):
-        return self.copy()
-
-    def numpy(self):
-        return np.asarray(self)
-
-    def narrow(self, dim, start, length):
-        return self[(slice(None),) * dim + (slice(start, start + length),)]
-
-    def unsqueeze(self, dim):
-        return np.expand_dims(self, dim).view(Host)
-
-    def squeeze(self, dim):
-        return np.squeeze(np.asarray(self), axis=dim).view(Host)
-
-
-def _cat(parts, dim=0):
-    return np.concatenate([np.asarray(p) for p in parts], axis=dim).view(Host)
-
-
-def _np(x):
-    return np.asarray(x.detach().numpy() if hasattr(x, "detach") else x, dtype=np.float64)
-
-
-def _model_t(raw, conv):
-    return (1000.0 - raw) / 1000.0 if conv is NEGATED else raw / 1000.0
-
-
-def _guided(neg, pos, scale, conv):
-    return -(pos + scale * (pos - neg)) if conv is NEGATED else neg + scale * (pos - neg)
+@pytest.fixture(autouse=True)
+def _host_tensors(monkeypatch, unarmed):  # noqa: F811
+    put_under_the_triton_flows(monkeypatch)
 
 
 # ── the unified image leg ─────────────────────────────────────────────────────────────────────────────────────────
 
 VAE = {"vae_scale_factor": 8, "latent_channels": 4, "scaling_factor": 0.5, "shift_factor": 0.25}
-DEFAULTS = {"num_inference_steps": 3, "guidance_scale": 5.0, "height": 16, "width": 32, "seed": 7}
-SCHEDULER = {"_class_name": "FlowMatchEulerDiscreteScheduler", "num_train_timesteps": 1000, "shift": 3.0}
+DEFAULTS = {"num_inference_steps": 3, "guidance_scale": 5.0, "height": 16, "width": 32}
 
 
-def _leg_ctx(root, conv=NEGATED, vae=VAE, defaults=DEFAULTS, scheduler=SCHEDULER,
-             components=("connector", "denoiser", "vae"), resolved=None):
-    for name, config in (("the_denoiser", conv), ("the_vae", vae)):
+def _leg_ctx(root, conv=NEGATED, vae=VAE, defaults=DEFAULTS, scheduler=FLOW,
+             components=("connector", "denoiser", "vae"), resolved=None, seed=7):
+    for name, declared in (("the_denoiser", conv), ("the_vae", vae)):
         (root / "components" / name).mkdir(parents=True)
-        (root / "components" / name / "profile.json").write_text(json.dumps({"config": config}))
+        (root / "components" / name / "profile.json").write_text(json.dumps({"config": declared}))
     (root / "modules" / "scheduler").mkdir(parents=True)
     (root / "modules" / "scheduler" / "scheduler_config.json").write_text(json.dumps(scheduler))
     topology = {"flow": {"image_gen": {"components": {role: f"the_{role}" for role in components}}}}
     pkg = SimpleNamespace(cache_path=root, topology=topology, defaults=dict(defaults), manifest={"model_name": "M"})
-    return SimpleNamespace(pkg=pkg, variable_resolver=SimpleNamespace(resolved=dict(resolved or {})))
+    return SimpleNamespace(pkg=pkg, variable_resolver=SimpleNamespace(resolved={"global.seed": seed, **(resolved or {})}))
 
 
 def _facts(ctx):
@@ -96,7 +53,13 @@ def _facts(ctx):
 def test_the_image_leg_reads_each_value_at_its_contract_place(tmp_path):
     assert _facts(_leg_ctx(tmp_path)) == {
         "connector": "the_connector", "denoiser": "the_denoiser", "vae": "the_vae", "steps": 3, "guidance_scale": 5.0,
-        "height": 16, "width": 32, "seed": 7, "scheduler_config": SCHEDULER, "convention": NEGATED, **VAE}
+        "height": 16, "width": 32, "seed": 7, "scheduler": (FLOW, "M modules/scheduler/scheduler_config.json"),
+        "convention": NEGATED, **VAE}
+
+
+def test_an_image_run_with_no_seed_is_refused(tmp_path):
+    with pytest.raises(ContractRefusal, match="seed"):
+        _facts(_leg_ctx(tmp_path, seed=None))
 
 
 def test_the_request_wins_over_the_container_s_defaults(tmp_path):
@@ -140,10 +103,8 @@ def test_a_component_role_the_topology_does_not_name_is_refused(tmp_path, role):
         _facts(_leg_ctx(tmp_path, components=[r for r in ("connector", "denoiser", "vae") if r != role]))
 
 
-def test_a_container_without_the_leg_or_without_its_scheduler_class_is_refused(tmp_path):
-    ctx = _leg_ctx(tmp_path, scheduler={"shift": 3.0})
-    with pytest.raises(ContractRefusal, match="_class_name"):
-        _facts(ctx)
+def test_a_container_without_the_leg_is_refused(tmp_path):
+    ctx = _leg_ctx(tmp_path)
     ctx.pkg.topology = {"flow": {}}
     with pytest.raises(RuntimeError, match="image_gen"):
         _facts(ctx)
@@ -157,26 +118,22 @@ def test_the_two_passes_combine_by_the_declared_formula_and_sign():
     np.testing.assert_allclose(got, [11.0, -26.0])               # neg + 5 (pos - neg)
 
 
+DTYPES = pytest.mark.parametrize("noise, latents", [("float32", "float32"), ("bfloat16", "float32")])
+
+
 @SIDES
 @CONVENTIONS
-def test_the_image_leg_denoises_as_its_denoiser_declares(monkeypatch, tmp_path, side, conv):
-    ctx = _leg_ctx(tmp_path, conv=conv)
+@DTYPES
+def test_the_image_leg_denoises_as_its_container_declares(monkeypatch, tmp_path, side, conv, noise, latents):
+    ctx = _leg_ctx(tmp_path, conv=conv, scheduler={**FLOW, "noise_dtype": noise, "latents_dtype": latents})
     hidden = np.full((1, 4, 6), 2.0, dtype=np.float32)
+    state = {"gen_hidden": tensor(side, hidden), "device": "cpu"}
     if side == "pytorch":
         torch = pytest.importorskip("torch")
         from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
-        from neurobrix.pytorch.seeded_draw import seeded_gaussian
-        state = {"gen_hidden": torch.from_numpy(hidden), "device": "cpu"}
         ctx.compute_dtype = {"the_denoiser": torch.float32}.__getitem__
     else:
-        import neurobrix.triton.flow.image_gen as leg_module
-        import neurobrix.triton.scheduler.flow_euler as FE
-        from nbxtensor.random import seeded_gaussian
-        ImageGenLeg = leg_module.ImageGenLeg
-        monkeypatch.setattr(leg_module, "Tensor", Host)
-        monkeypatch.setattr(leg_module, "nbxtensor", SimpleNamespace(cat=_cat))
-        monkeypatch.setattr(FE, "Tensor", Host)
-        state = {"gen_hidden": Host.from_numpy(hidden)}
+        from neurobrix.triton.flow.image_gen import ImageGenLeg
     timesteps = []
 
     def run(self, comp, **inputs):
@@ -184,157 +141,79 @@ def test_the_image_leg_denoises_as_its_denoiser_declares(monkeypatch, tmp_path, 
             return inputs["hidden_states"] * 1.5                  # the positive condition is 3, the negative 0
         if comp == "the_vae":
             return inputs["sample"]
-        timesteps.append(_np(inputs["timestep"]).tolist())
-        rows = inputs["encoder_hidden_states"][:, :1, :1]
-        return inputs["hidden_states"] * 0.5 + rows.reshape(2, 1, 1, 1) + inputs["timestep"].reshape(2, 1, 1, 1)
+        t = numbers(inputs["timestep"])
+        timesteps.append(t.tolist())
+        rows = numbers(inputs["encoder_hidden_states"])[:, :1, :1]
+        predicted = numbers(inputs["hidden_states"]) * 0.5 + rows.reshape(2, 1, 1, 1) + t.reshape(2, 1, 1, 1)
+        return tensor(side, predicted.astype(np.float32))
 
     monkeypatch.setattr(ImageGenLeg, "_run", run)
     leg = ImageGenLeg(SimpleNamespace(ctx=ctx))
+    Stream(side).arm(7)
     leg.run(state)
 
-    base = np.linspace(1.0, 0.0, 4)[:-1]
-    sigmas = np.append(3.0 * base / (1.0 + 2.0 * base), 0.0)
-    latent = np.asarray(seeded_gaussian(7, (1, 4, 2, 4)), dtype=np.float64)
+    sigmas, latent = flow_sigmas(3), _vendor_draw((1, 4, 2, 4), 7, noise)
     for i in range(3):
-        t = _model_t(1000.0 * sigmas[i], conv)
+        t = model_t(1000.0 * sigmas[i], conv)
         np.testing.assert_allclose(timesteps[i], [t, t], atol=1e-6)
-        latent = latent + _guided(0.5 * latent + t, 0.5 * latent + 3.0 + t, 5.0, conv) * (sigmas[i + 1] - sigmas[i])
+        latent = latent + guided(0.5 * latent + t, 0.5 * latent + 3.0 + t, 5.0, conv) * (sigmas[i + 1] - sigmas[i])
     assert len(timesteps) == 3
-    np.testing.assert_allclose(_np(leg.resolved["global.output_image"]), latent / 0.5 + 0.25, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(numbers(leg.resolved["global.output_image"]), latent / 0.5 + 0.25, rtol=1e-4, atol=1e-4)
+
+
+def _vendor_draw(shape, seed, dtype="float32", skipped=()):
+    """The creator's next draw from its one CPU generator, after the shapes `skipped`."""
+    import torch
+    generator = torch.Generator().manual_seed(seed)
+    for before in skipped:
+        torch.randn(before, generator=generator, dtype=getattr(torch, dtype))
+    return torch.randn(shape, generator=generator, dtype=getattr(torch, dtype)).double().numpy()
 
 
 # ── the speech diffusion head ─────────────────────────────────────────────────────────────────────────────────────
 
 @SIDES
 @CONVENTIONS
-def test_the_speech_head_samples_as_it_declares(monkeypatch, tmp_path, side, conv):
-    head = tmp_path / "components" / "model.prediction_head"
-    head.mkdir(parents=True)
-    (head / "profile.json").write_text(json.dumps({"config": {**conv, "timestep_dtype": "bfloat16"}}))
-    (tmp_path / "modules" / "scheduler").mkdir(parents=True)
-    (tmp_path / "modules" / "scheduler" / "scheduler_config.json").write_text(json.dumps({"_class_name": "S"}))
-    raw, seen = [999.0, 400.0], []
-
-    class Scheduler:
-        _ts_np = np.array(raw)
-
-        def set_timesteps(self, steps, device=None):
-            assert steps == len(raw)
-
-        def step(self, prediction, t, sample):
-            return {"prev_sample": sample - prediction * 0.1}
-
+@DTYPES
+def test_the_speech_head_samples_as_its_container_declares(tmp_path, side, conv, noise, latents):
+    """Two tokens in a row: each takes the stream's next draw, of its two rows. The scheduler is a flow one, whose
+    second timestep (750 at shift 3 over 2 steps) has a value bfloat16 rounds."""
+    member = tmp_path / "components" / "model.prediction_head" / "profile.json"
+    member.parent.mkdir(parents=True)
+    member.write_text(json.dumps({"config": {**conv, "timestep_dtype": "bfloat16"}}))
+    member = tmp_path / "modules" / "scheduler" / "scheduler_config.json"
+    member.parent.mkdir(parents=True)
+    member.write_text(json.dumps(config("FlowMatchEulerDiscreteScheduler", shift=2.0, noise_dtype=noise,
+                                        latents_dtype=latents)))
     if side == "pytorch":
         torch = pytest.importorskip("torch")
         from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine as Engine
-        from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory as Factory
-        up = torch.from_numpy
-        Scheduler.timesteps = torch.tensor(raw)
     else:
-        import neurobrix.triton.flow.next_token_diffusion as NTD
-        Engine, Factory, up = NTD.TritonNextTokenDiffusionEngine, NTD.TritonSchedulerFactory, Host.from_numpy
-        monkeypatch.setattr(NTD, "Tensor", Host)
-        monkeypatch.setattr(NTD, "nbxtensor", SimpleNamespace(cat=_cat))
-        Scheduler.timesteps = raw
-    monkeypatch.setattr(Factory, "create", staticmethod(lambda config: Scheduler()))
-    flow = Engine.__new__(Engine)
+        from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine as Engine
+    flow, seen = Engine.__new__(Engine), []
     flow.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=tmp_path, manifest={}))
 
     def head_forward(noisy, timesteps, condition):
-        seen.append(_np(timesteps).tolist())
-        return noisy * 0.5 + condition + timesteps.reshape(2, 1)
+        assert dtype_of(noisy) == "float32"
+        t = numbers(timesteps)
+        seen.append(t.tolist())
+        return tensor(side, (numbers(noisy) * 0.5 + numbers(condition) + t.reshape(2, 1)).astype(np.float32))
 
     flow._head_forward = head_forward
-    pos, neg = up(np.full((1, 4), 3.0, dtype=np.float32)), up(np.full((1, 4), 1.0, dtype=np.float32))
+    pos, neg = (tensor(side, np.full((1, 4), value, dtype=np.float32)) for value in (3.0, 1.0))
+    where = ()
     if side == "pytorch":
         flow.ctx.compute_dtype = {"model.prediction_head": torch.float32}.__getitem__
-        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, "cpu", gen=np.random.RandomState(5))
-    else:
-        flow._rng = np.random.RandomState(5)
-        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4)
-
-    x = np.random.RandomState(5).standard_normal((2, 4)).astype(np.float32)[:1].astype(np.float64)
-    for i, t in enumerate(_model_t(r, conv) for r in (1000.0, 400.0)):      # 999 in bfloat16 is 1000
-        np.testing.assert_allclose(seen[i], [t, t], atol=1e-6)
-        x = x - 0.1 * _guided(0.5 * x + 1.0 + t, 0.5 * x + 3.0 + t, 2.0, conv)
-    np.testing.assert_allclose(_np(got), x, rtol=1e-5, atol=1e-5)
-
-
-# ── the Triton diffusion loop (its PyTorch twin: test_list_batched_nextdit_flow) ──────────────────────────────────
-
-@CONVENTIONS
-def test_the_triton_diffusion_loop_steps_as_its_denoiser_declares(monkeypatch, tmp_path, conv):
-    import nbxtensor
-    from neurobrix import branch_door
-    import neurobrix.triton.flow.iterative_process as IP
-    import neurobrix.triton.scheduler.flow_euler as FE
-    from neurobrix.core.flow.base import FlowContext
-    monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
-    monkeypatch.setattr(nbxtensor, "Tensor", Host)                # what the list-batched twin asks for at its calls
-    for module in (IP, FE, IP._torch_interop):
-        monkeypatch.setattr(module, "Tensor", Host)
-    (tmp_path / "components" / "transformer").mkdir(parents=True)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": conv}))
-    names = ["x.0", "x.1", "cap_feats.0", "cap_feats.1", "t"]
-    shapes = [[4, 1, 2, 2]] * 2 + [[3, 8]] * 2 + [[2]]
-    dag = {"tensors": {**{f"input::{n}": {"input_name": n, "shape": s} for n, s in zip(names, shapes)},
-                       "o0": {"output_name": "output_0", "shape": shapes[0]},
-                       "o1": {"output_name": "output_1", "shape": shapes[0]}},
-           "input_tensor_ids": [f"input::{n}" for n in names], "output_tensor_ids": ["o0", "o1"]}
-    topology = {
-        "components": {"text_encoder": {"type": "neural", "interface": {"outputs": ["last_hidden_state"]}},
-                       "transformer": {"type": "neural", "interface": {"inputs": ["t"], "outputs": ["output_0"]},
-                                       "shapes": {"t": [2]}}},
-        "connections": [{"from": "global.t", "to": "transformer.t"}],
-        "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "post_loop": [],
-                 "loop": {"driver": "scheduler", "components": ["transformer"], "state_variable": "global.x",
-                          "state_input": "x", "index_variable": "global.t"}},
-        "extracted_values": {}}
-    start = np.arange(16, dtype=np.float32).reshape(1, 4, 2, 2) / 8.0
-    caption = np.arange(48, dtype=np.float32).reshape(1, 6, 8)
-
-    class Resolver:
-        def __init__(self):
-            self.mode, self.loop_state = "triton", {}
-            self.resolved = {
-                "global.latents": Host.from_numpy(start), "global.x": Host.from_numpy(start),
-                "global.num_inference_steps": 4, "text_encoder.last_hidden_state": Host.from_numpy(caption),
-                "global.attention_mask": Host.from_numpy(np.array([[1, 1, 1, 0, 0, 0]]))}
-
-        def get(self, key, default=None):
-            return self.resolved.get(key, default)
-
-        def set(self, key, value):
-            self.resolved[key] = value
-
-    vr = Resolver()
-    driver = FE.TritonFlowEulerScheduler({"num_train_timesteps": 1000, "shift": 3.0})
-    ctx = FlowContext(
-        pkg=SimpleNamespace(topology=topology, manifest={"family": "image", "model_name": "M"}, defaults={},
-                            cache_path=tmp_path, variables={}),
-        plan=SimpleNamespace(components={}), strategy=None, modules={"scheduler": driver},
-        executors={"transformer": SimpleNamespace(_dag=dag)}, variable_resolver=vr, connections_index={},
-        loop_id="primary_loop", primary_device="cpu", nbx_path_str="")
-    seen = []
-
-    def execute(comp, phase, timestep=None):
-        x, t = vr.resolved["transformer.x.0"], vr.resolved["transformer.t"]
-        seen.append((_np(t).tolist(), tuple(vr.resolved["transformer.cap_feats.0"].shape)))
-        return {"output_0": x * 2.0, "output_1": x * 2.0}
-
-    handler = IP.TritonIterativeProcessHandler(
-        ctx, execute, lambda comp, out: out["output_0"] if isinstance(out, dict) else out,
-        unload_weights_fn=lambda *a, **k: None)
-    monkeypatch.setattr(handler, "_open_checkpoint", lambda steps: None)
-    handler._execute_main_loop("scheduler", ["transformer"], do_cfg=False, guidance_scale=0.0)
-
-    base = np.linspace(1.0, 0.0, 5)[:-1]
-    sigmas = np.append(3.0 * base / (1.0 + 2.0 * base), 0.0)
-    latent = start.astype(np.float64)
-    assert len(seen) == 4
-    for i in range(4):
-        t = _model_t(1000.0 * sigmas[i], conv)
-        np.testing.assert_allclose(seen[i][0], [t, t], atol=1e-6)
-        assert seen[i][1] == (3, 8)
-        latent = latent + conv["output_sign"] * 2.0 * latent * (sigmas[i + 1] - sigmas[i])
-    np.testing.assert_allclose(_np(vr.get("global.x")), latent, rtol=1e-5)
+        where = ("cpu",)
+    Stream(side).arm(5)
+    sigmas = flow_sigmas(2, shift=2.0)                       # 1, 2/3
+    raw = [1000.0, 668.0]                                    # 666.67 in bfloat16 is 668
+    for token in range(2):
+        seen.clear()
+        got = flow._sample_speech_tokens(pos, neg, 2.0, 2, 4, *where)
+        x = _vendor_draw((2, 4), 5, noise, skipped=[(2, 4)] * token)[:1]
+        for i, t in enumerate(model_t(r, conv) for r in raw):
+            np.testing.assert_allclose(seen[i], [t, t], atol=2e-3)
+            t = seen[i][0]
+            x = x + guided(0.5 * x + 1.0 + t, 0.5 * x + 3.0 + t, 2.0, conv) * (sigmas[i + 1] - sigmas[i])
+        np.testing.assert_allclose(numbers(got), x, rtol=1e-5, atol=1e-5)

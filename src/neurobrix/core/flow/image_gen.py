@@ -29,8 +29,8 @@ from modules/scheduler/scheduler_config.json, the denoiser's step convention
 and the VAE's factors from their profile configs, the step count, guidance
 and size from the request or runtime/defaults.json (amendment 14). No model
 names, no literals, a missing value refused by name.
-The RNG is the generation.seed chain (CLI global.seed override >
-defaults.seed > raise), driving latent init deterministically.
+The initial latents are the next draw of the run's seeded stream, in the
+scheduler's declared `noise_dtype`.
 """
 
 import functools
@@ -61,6 +61,7 @@ def image_gen_facts(ctx, resolved) -> dict:
     from neurobrix.core.config.container_contract import component_config, read_fact
     from neurobrix.core.flow.shared_steps import declared_scheduler_config
     from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
+    from neurobrix.core.runtime.run_seed import seed_of
     ig = (ctx.pkg.topology.get("flow") or {}).get("image_gen")
     if not ig:
         raise RuntimeError("ZERO FALLBACK: image-gen leg invoked without topology.flow.image_gen.")
@@ -68,14 +69,6 @@ def image_gen_facts(ctx, resolved) -> dict:
     model = ctx.pkg.manifest.get("model_name") or ""
     vae = require(comps, "vae", "image_gen components")
     vae_config, where = component_config(ctx.pkg.cache_path, vae, model)
-    # Registry-driven seed (generation.seed -> defaults.json); CLI global.seed overrides. `is None` checks - seed 0
-    # is legal.
-    seed = resolved.get("global.seed")
-    if seed is None:
-        seed = (ctx.pkg.defaults or {}).get("seed")
-    if seed is None:
-        raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json; "
-                           "re-import a current build or pass --set global.seed.")
     denoiser = require(comps, "denoiser", "image_gen components")
     return {
         "connector": require(comps, "connector", "image_gen components"),
@@ -85,8 +78,8 @@ def image_gen_facts(ctx, resolved) -> dict:
         "guidance_scale": _request_or_default(ctx, resolved, "guidance_scale", "guidance_scale", float),
         "height": _request_or_default(ctx, resolved, "height", "height", int),
         "width": _request_or_default(ctx, resolved, "width", "width", int),
-        "seed": int(seed),
-        "scheduler_config": declared_scheduler_config(ctx.pkg.cache_path, model),
+        "seed": seed_of(resolved),
+        "scheduler": declared_scheduler_config(ctx.pkg.cache_path, model),
         "convention": denoiser_step_convention(ctx.pkg.cache_path, denoiser),
         "vae_scale_factor": read_fact(vae_config, "vae_scale_factor", kind=int, where=where),
         "latent_channels": read_fact(vae_config, "latent_channels", kind=int, where=where),

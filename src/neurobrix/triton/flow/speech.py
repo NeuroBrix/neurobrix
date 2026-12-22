@@ -35,6 +35,7 @@ import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.random import SeededDrawStream
 from nbxtensor.memory import needs_move, transfer_tensor
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -120,18 +121,7 @@ class SpeechLeg(FlowLeg):
                 f"ZERO FALLBACK: unknown speaker '{req_speaker}' - "
                 f"declared speakers: {sorted(speakers)}.")
         speaker_id = int({k.lower(): v for k, v in speakers.items()}[req_speaker])
-        # Registry-driven seed (generation.seed → defaults.json at build);
-        # CLI `--set global.seed` overrides per request. `is None` checks -
-        # seed 0 is a legitimate value, never a missing one.
-        _seed_v = self.resolved.get("global.seed")
-        if _seed_v is None:
-            _seed_v = self.ctx.pkg.defaults.get("seed")
-        if _seed_v is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: no RNG seed - the build must emit "
-                "generation.seed into defaults.json (registry-driven); "
-                "re-import a current build or pass --set global.seed.")
-        seed = int(_seed_v)
+        seed = seed_of(self.resolved)
         max_frames = int(self.resolved.get("global.max_audio_frames")
                          or _require(talker_s, "max_new_tokens",
                                      "talker sampling contract"))

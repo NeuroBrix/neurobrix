@@ -1,5 +1,5 @@
-"""Unit tests for list-batched NextDiT denoiser I/O, the declared step convention in the loop,
-VAE shift_factor, FlowEuler linspace_inclusive sigmas, and diffusion chat-template tokenization.
+"""Unit tests for list-batched NextDiT denoiser I/O, VAE shift_factor and diffusion chat-template tokenization
+(the loop over such a denoiser: `test_the_denoising_loop_steps_on_what_its_container_declares`).
 
 All tests run 100 % on CPU without GPU.
 """
@@ -18,11 +18,7 @@ torch = pytest.importorskip("torch")
 
 from neurobrix.core.components.base import ComponentConfig
 from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler
-from neurobrix.core.flow.base import FlowContext
-from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
-from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import (  # noqa: E402
     trim_caption_embedding as _triton_trim_caption_embedding,
@@ -266,159 +262,6 @@ def test_build_and_unpack_list_batched_all_modes(slots, do_cfg):
         # pos + 5 * (pos - neg) = 3 + 5 * 2 = 13
         assert tuple(out.shape) == (1, 4, 8, 8)
         assert torch.allclose(out, torch.full((1, 4, 8, 8), 13.0))
-
-
-# ---------------------------------------------------------------------------
-# 5. End-to-end IterativeProcessHandler loop parity with ZImagePipeline math
-# ---------------------------------------------------------------------------
-
-def test_iterative_process_handler_nextdit_loop_matches_zimage_math(tmp_path):
-    dag = _make_nextdit_dag(slots=2)
-    sched_cfg = {
-        "num_train_timesteps": 1000,
-        "shift": 3.0,
-        "sigma_schedule": {"family": "linspace_inclusive"},
-    }
-    driver = FlowEulerScheduler(sched_cfg)
-
-    topology = {
-        "components": {
-            "text_encoder": {"type": "neural", "interface": {"inputs": ["input_ids"], "outputs": ["last_hidden_state"]}},
-            "transformer": {
-                "type": "neural",
-                "interface": {"inputs": ["t"], "outputs": ["output_0"]},
-                "shapes": {"t": [2]},
-            },
-        },
-        "connections": [{"from": "global.t", "to": "transformer.t"}],
-        "flow": {
-            "type": "iterative_process",
-            "pre_loop": ["text_encoder"],
-            "loop": {
-                "driver": "scheduler",
-                "components": ["transformer"],
-                "state_variable": "global.x",
-                "state_input": "x",
-                "index_variable": "global.t",
-            },
-            "post_loop": [],
-        },
-        "extracted_values": {},
-    }
-
-    init_latent = torch.ones(1, 16, 4, 4, dtype=torch.float32)
-    pos_emb = torch.arange(1 * 6 * 8, dtype=torch.float32).reshape(1, 6, 8)
-    pos_mask = torch.tensor([[1, 1, 1, 0, 0, 0]], dtype=torch.int64)
-
-    class _MockVR:
-        mode = "compiled"
-        def __init__(self):
-            self.resolved = {
-                "global.latents": init_latent.clone(),
-                "global.num_inference_steps": 4,
-                "global.attention_mask": pos_mask,
-                "text_encoder.last_hidden_state": pos_emb,
-            }
-            self.loop_state = {}
-        def get(self, k, default=None):
-            if k in self.resolved:
-                return self.resolved[k]
-            return default
-        def set(self, k, v):
-            self.resolved[k] = v
-        def sampling_generator(self):
-            return None
-        def resolve_all(self):
-            return self.resolved
-
-    vr = _MockVR()
-    (tmp_path / "components" / "transformer").mkdir(parents=True)
-    # Z-Image's declared step convention (contract 2.2): (1000 - t) / 1000 on the raw timestep, the prediction
-    # negated, the guidance pos + s * (pos - neg) (Tongyi-MAI/Z-Image@26f23eda pipeline.py:223, :274, :253-268)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {
-        "timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
-        "cfg_formula": "pos_plus_scale_diff"}}))
-    pkg = SimpleNamespace(
-        topology=topology,
-        manifest={"family": "image", "model_name": "test-nextdit"},
-        defaults={},
-        cache_path=tmp_path,   # the denoiser's profile: no image conditioning declared (contract 2.2)
-        variables={"global.latents": {"type": "tensor", "role": "state_tensor"}},
-    )
-    exec_obj = SimpleNamespace(_dag=dag)
-    plan = SimpleNamespace(components={"text_encoder": SimpleNamespace(dtype=torch.float32)})
-    ctx = FlowContext(
-        pkg=pkg,
-        plan=plan,
-        strategy=None,
-        modules={"scheduler": driver},
-        executors={"transformer": exec_obj},
-        variable_resolver=vr,
-        connections_index={"transformer": {"t": ["global.t"]}},
-        loop_id="primary_loop",
-        primary_device="cpu",
-        nbx_path_str="",
-    )
-
-    ir = InputResolver(vr, {"transformer": {"t": ["global.t"]}}, topology, ctx.loop_id, ctx.executors)
-    seen_calls = []
-
-    def _mock_exec(comp_name, phase, loop_timestep=None):
-        if comp_name != "transformer":
-            return {}
-        if loop_timestep is not None:
-            vr.loop_state[ctx.loop_id] = loop_timestep
-        inp = ir.resolve_component_inputs(comp_name)
-        seen_calls.append({k: v.clone() for k, v in inp.items()})
-        # Deterministic velocity: returns +2.0 * x.0 (so negated velocity = -2.0 * x)
-        return {"output_0": inp["x.0"] * 2.0, "output_1": inp["x.1"] * 2.0}
-
-    handler = IterativeProcessHandler(
-        ctx=ctx,
-        execute_component_fn=_mock_exec,
-        extract_primary_output_fn=lambda c, o: o["output_0"] if isinstance(o, dict) else o,
-        unload_weights_fn=lambda *a, **kw: None,
-    )
-    handler._execute_main_loop("scheduler", ["transformer"], do_cfg=False, guidance_scale=0.0)
-
-    assert len(seen_calls) == 4
-    # Reference ZImagePipeline math: sigmas from linspace_inclusive(4) shifted by 3.0
-    ref_sched = FlowEulerScheduler(sched_cfg)
-    ref_sched.set_timesteps(4)
-    ref_state = init_latent.clone()
-    for step_idx, (sigma, t) in enumerate(zip(ref_sched.sigmas, ref_sched.timesteps)):
-        call = seen_calls[step_idx]
-        # The scheduler emits the raw t = sigma * 1000; the model received (1000 - t) / 1000 = 1 - sigma, shape [2]
-        assert torch.allclose(t, sigma * 1000.0)
-        assert torch.allclose(call["t"], torch.full((2,), 1.0 - float(sigma.item())), atol=1e-6)
-        # Model received x.0 [16, 1, 4, 4] and trimmed cap_feats.0 [3, 8]
-        assert tuple(call["x.0"].shape) == (16, 1, 4, 4)
-        assert tuple(call["cap_feats.0"].shape) == (3, 8)
-        assert torch.equal(call["cap_feats.0"], pos_emb[0, :3])
-        # Negated velocity fed to scheduler.step
-        noise_pred = -(ref_state * 2.0)
-        ref_state = ref_sched.step(noise_pred, t, ref_state)["prev_sample"]
-
-    assert torch.allclose(vr.get("global.x"), ref_state, atol=1e-6)
-
-
-# ---------------------------------------------------------------------------
-# 6. FlowEuler linspace_inclusive schedule matches diffusers Z-Image-Turbo
-# ---------------------------------------------------------------------------
-
-def test_flow_euler_linspace_inclusive_matches_zimage_turbo_sigmas():
-    cfg = {
-        "num_train_timesteps": 1000,
-        "shift": 3.0,
-        "sigma_schedule": {"family": "linspace_inclusive"},
-    }
-    s = FlowEulerScheduler(cfg)
-    s.set_timesteps(9)
-    # Exact diffusers FlowMatchEulerDiscreteScheduler(shift=3.0, sigma_min=0.0).set_timesteps(9)
-    raw = np.linspace(1.0, 0.0, 9)
-    expected = 3.0 * raw / (1.0 + 2.0 * raw)
-    np.testing.assert_allclose(s.sigmas.numpy(), expected, atol=1e-6)
-    assert float(s.sigmas[-1].item()) == 0.0
 
 
 # ---------------------------------------------------------------------------

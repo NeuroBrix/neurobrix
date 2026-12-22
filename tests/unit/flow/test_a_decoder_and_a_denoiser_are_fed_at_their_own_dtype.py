@@ -34,9 +34,7 @@ def _guided_step(side, tmp_path, plan, denoiser, latent):
     """The state `denoiser` is handed by one guided step of the loop both branches share, over `latent`."""
     if side.name == "pytorch":
         from neurobrix.pytorch.core.cfg.engine import CFGEngine as Engine
-        tensor_class = side.torch.Tensor
     else:
-        from nbxtensor import Tensor as tensor_class
         from neurobrix.triton.cfg.engine import TritonCFGEngine as Engine
     from neurobrix.core.flow.iterative_steps import IterativeSteps
     text = np.ones((1, 2, 4), F32)
@@ -60,8 +58,7 @@ def _guided_step(side, tmp_path, plan, denoiser, latent):
     flow = SimpleNamespace(ctx=ctx, _cfg_engine=engine, _is_loop_component=lambda c: True)
     with pytest.raises(Reached):
         IterativeSteps._run_loop_step_component(
-            flow, denoiser, STATE, side.tensor(latent), side.tensor(np.array([1.0], F32)), True, 4.5, None, None, None,
-            tensor_class)
+            flow, denoiser, STATE, side.tensor(latent), side.tensor(np.array([1.0], F32)), True, 4.5, None, None, None)
     return handed[0]
 
 
@@ -290,7 +287,7 @@ def test_the_compiled_speech_model_s_context_is_made_at_the_speech_model_s_dtype
     side = Side("pytorch", monkeypatch)
     plan, asked = only_wide(wide, ["speech_lm", "cond_enc"]), []
     flow = object.__new__(module.TTSLLMEngine)
-    flow.ctx = side.context(tmp_path, plan, {"flow": {"audio": {"stages": []}}}, {}, {}, {"seed": 0})
+    flow.ctx = side.context(tmp_path, plan, {"flow": {"audio": {"stages": []}}}, {}, {"global.seed": 0}, {})
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
     flow._resolve_tts_stages = lambda stages: ({"component": "cond_enc"}, {"component": "speech_lm"})
     flow._tokenize_tts_prompt = lambda defaults, device: side.tensor(np.array([[5]]))

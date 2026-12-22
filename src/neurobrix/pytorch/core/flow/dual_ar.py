@@ -7,6 +7,7 @@ Handles DualAR architecture: backbone generates semantic tokens from
 ZERO SEMANTIC: No knowledge of "Fish-Speech" or "OpenAudio".
 ZERO HARDCODE: All parameters from NBX container.
 """
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.memory.manager import release_flow_memory
 import time
 import torch
@@ -18,7 +19,7 @@ from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, dual_ar_sampling, ends_turn,
                                               creator_penalty_window)
-from neurobrix.core.flow.dual_ar import DUALAR_SEED, log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.dual_ar import log  # this file's pure names: one object, shared state
 
 
 @register_flow("dual_ar")
@@ -152,8 +153,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # algorithm as the triton dual_ar path, so the 4 modes draw identical
         # randoms and (at fp16-close logits) sample identical tokens. Greedy
         # (--temperature 0) remains the deterministic floor.
-        _seed = _ov.get("global.seed")
-        sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else DUALAR_SEED)
+        sampler_rng = np.random.RandomState(seed_of(_ov))
         # Constrained decoding: the slow head may only emit semantic tokens or the
         # stop token (vendor masks non-semantic logits): the semantic codebook_size ids (contract 2.7.5).
         sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]

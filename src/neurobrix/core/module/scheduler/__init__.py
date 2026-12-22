@@ -1,22 +1,3 @@
-# core/module/scheduler/__init__.py
-"""
-Diffusion Scheduler Module.
-
-Iterative denoising schedulers for diffusion models ONLY.
-NOT for autoregressive generation.
-
-Branch Implementations:
-- PyTorch branch (`neurobrix.pytorch.core.module.scheduler`): `diffusion/`, `consistency/`, `flow/`, `utils/`
-- Triton branch: `neurobrix.triton.scheduler`
-- Shared base/config in `core`: `base.py`, `config.py`
-"""
-
-from neurobrix.core.module.scheduler.base import Scheduler, DiffusionSchedulerBase, FlowSchedulerBase
-from neurobrix.core.module.scheduler.config import SchedulerConfig
-
-__all__ = [
-    "Scheduler",
-    "DiffusionSchedulerBase",
-    "FlowSchedulerBase",
-    "SchedulerConfig",
-]
+"""The solvers of the diffusion loops, shared by the two branches without a tensor: `config` reads what a container
+declares of its scheduler, `solver` draws the schedule and the weights of each step, `base` holds what the branches'
+steppers have in common."""

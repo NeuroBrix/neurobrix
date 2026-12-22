@@ -7,6 +7,7 @@ then embeds tokens for codec decoder -> waveform.
 No torch imports in hot path.
 """
 
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
                                               dual_ar_sampling, creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
@@ -28,12 +29,6 @@ from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_c
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
-
-
-# Shared default sampler seed (R27/R28). The pytorch dual_ar path
-# (core/flow/dual_ar.py) MUST use this same literal so the two separate code
-# paths draw identical randoms when --seed is not passed.
-_DUALAR_SEED = 1234
 
 
 class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
@@ -120,8 +115,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # numpy sampling algorithm as the pytorch dual_ar path ⇒ all 4 modes draw
         # the same randoms, so equal (fp16-close) logits sample equal tokens →
         # reproducible 4/4 under sampling (greedy --temperature 0 is the floor).
-        _seed = _ov.get("global.seed")
-        sampler_rng = np.random.RandomState(int(_seed) if _seed is not None else _DUALAR_SEED)
+        sampler_rng = np.random.RandomState(seed_of(_ov))
 
         start = time.perf_counter()
 

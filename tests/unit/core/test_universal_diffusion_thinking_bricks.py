@@ -1,6 +1,7 @@
 """Unit tests for Universal Engine Bricks Lot A (#3424):
 - Brick A1: --negative-prompt CLI/HTTP/serving + ZERO FALLBACK CFG honesty gate
-- Brick A2: vae_encoder latent conditioning (PyTorch + Triton parity), --strength, honest inpainting refusal
+- Brick A2: --strength, the VAE latent facts, honest inpainting refusal (the conditioning itself, in both branches:
+  `tests/unit/flow/test_a_clip_or_an_image_conditions_the_starting_latents`)
 - Brick A3: --thinking / --no-thinking CLI + top-level enable_thinking on serve + multimodal.yml
 """
 from __future__ import annotations
@@ -8,11 +9,9 @@ from __future__ import annotations
 import json
 import numpy as np
 
-import math
 from types import SimpleNamespace
 
 import pytest
-import torch
 import yaml
 from pathlib import Path
 
@@ -29,9 +28,6 @@ from neurobrix.core.flow.latent_conditioning import (
     validate_strength,
 )
 from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
-from neurobrix.pytorch.core.flow.latent_conditioning import (
-    condition_latents_from_vae_encoder as pt_condition_latents,
-)
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.openai_api import errors as api_errors
 from neurobrix.serving.openai_api.routes import _parse_chat_template_kwargs, images_generations
@@ -216,109 +212,6 @@ def test_read_vae_latent_spec_from_component_profiles_and_refusal(tmp_path):
         read_vae_latent_spec(None, {})
 
 
-def test_pytorch_all_schedulers_set_begin_index_add_noise_and_step():
-    from neurobrix.pytorch.core.module.scheduler.consistency.lcm import LCMScheduler
-    from neurobrix.pytorch.core.module.scheduler.diffusion.ddim import DDIMScheduler
-    from neurobrix.pytorch.core.module.scheduler.diffusion.dpm_solver_pp import DPMSolverPPScheduler
-    from neurobrix.pytorch.core.module.scheduler.diffusion.euler import (
-        EulerAncestralDiscreteScheduler,
-        EulerDiscreteScheduler,
-    )
-    from neurobrix.pytorch.core.module.scheduler.diffusion.unipc_multistep import UniPCMultistepScheduler
-    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import (
-        FlowEulerScheduler,
-        RectifiedFlowScheduler,
-    )
-
-    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 4}
-    clean = torch.full((1, 4, 4, 4), 2.0, dtype=torch.float32)
-    noise = torch.full((1, 4, 4, 4), -1.0, dtype=torch.float32)
-
-    # 1. FlowEuler (normal + inverted) and RectifiedFlow (3424-1: must step cleanly!)
-    for cls, cfg in (
-        (FlowEulerScheduler, {"num_train_timesteps": 1000, "shift": 1.0, "invert_sigmas": False}),
-        (FlowEulerScheduler, {"num_train_timesteps": 1000, "shift": 1.0, "invert_sigmas": True}),
-        (RectifiedFlowScheduler, {"num_train_timesteps": 1000, "shift": 1.0}),
-    ):
-        sched = cls(cfg)
-        sched.set_timesteps(10)
-        out = pt_condition_latents(clean, noise, sched, 0.6, vae_spec=spec)
-        assert len(sched.timesteps) == 6
-        sigma = float((sched.sigmas[0] if getattr(sched, "sigmas", None) is not None else sched.timesteps[0]).item())
-        exp = (2.0 * sigma + (-1.0) * (1.0 - sigma)) if cfg.get("invert_sigmas") else (2.0 * (1.0 - sigma) + (-1.0) * sigma)
-        assert torch.allclose(out, torch.full_like(out, exp), atol=1e-5)
-        res = sched.step(noise, sched.timesteps[0], out)
-        assert res["prev_sample"].shape == out.shape
-
-    # 2. EulerDiscrete & EulerAncestralDiscrete -> EDM x + sigma*n (3424-2)
-    for cls in (EulerDiscreteScheduler, EulerAncestralDiscreteScheduler):
-        sched = cls({"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"})
-        sched.set_timesteps(10)
-        out = pt_condition_latents(clean, noise, sched, 0.5, vae_spec=spec)
-        assert len(sched.timesteps) == 5
-        sigma = float(sched.sigmas[0].item())
-        assert torch.allclose(out, torch.full_like(out, 2.0 + (-1.0) * sigma), atol=1e-4)
-        res = sched.step(noise, sched.timesteps[0], out)
-        assert res["prev_sample"].shape == out.shape
-
-    # 3. DDIM, LCM, DPMSolverPP (VP + flow), UniPC (VP + flow) (3424-2, M15)
-    for cls, cfg in (
-        (DDIMScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"}),
-        (LCMScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "original_inference_steps": 50, "prediction_type": "epsilon", "timestep_spacing": "linspace"}),
-        (DPMSolverPPScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint"}),
-        (DPMSolverPPScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "flow_prediction", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "midpoint", "use_flow_sigmas": True, "flow_shift": 3.0}),
-        (UniPCMultistepScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "epsilon", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "bh2"}),
-        (UniPCMultistepScheduler, {"num_train_timesteps": 1000, "beta_start": 0.00085, "beta_end": 0.012, "beta_schedule": "scaled_linear", "prediction_type": "flow_prediction", "timestep_spacing": "linspace", "solver_order": 2, "lower_order_final": True, "solver_type": "bh2", "use_flow_sigmas": True, "flow_shift": 3.0, "_diffusers_version": "0.37.0"}),
-    ):
-        sched = cls(cfg)
-        sched.set_timesteps(10)
-        out = pt_condition_latents(clean, noise, sched, 0.6, vae_spec=spec)
-        assert len(sched.timesteps) == 6
-        if cfg.get("use_flow_sigmas"):
-            sigma = float(sched.sigmas[0].item())
-            exp = 2.0 * (1.0 - sigma) + (-1.0) * sigma
-        else:
-            t_idx = int(round(float(sched.timesteps[0].item())))
-            ab = float(sched.alphas_cumprod[t_idx].item())
-            exp = 2.0 * math.sqrt(ab) + (-1.0) * math.sqrt(1.0 - ab)
-        assert torch.allclose(out, torch.full_like(out, exp), atol=1e-4)
-        res = sched.step(noise, sched.timesteps[0], out)
-        assert res["prev_sample"].shape == out.shape
-
-
-def test_pytorch_triton_latent_conditioning_parity(monkeypatch):
-    from nbxtensor import Tensor
-    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
-    from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder as tr_condition_latents
-    from neurobrix.triton.scheduler.flow_euler import TritonFlowEulerScheduler
-
-    torch.manual_seed(42)
-    clean_pt = torch.randn((1, 4, 4, 4), dtype=torch.float32)
-    noise_pt = torch.randn((1, 4, 4, 4), dtype=torch.float32)
-    spec = {"mode": "scale_shift", "scaling_factor": 0.18215, "shift_factor": 0.1, "latent_channels": 4}
-
-    drv_pt = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    drv_pt.set_timesteps(8)
-    out_pt = pt_condition_latents(clean_pt, noise_pt, drv_pt, 0.75, vae_spec=spec)
-
-    from tests.unit.triton.test_triton_latent_conditioning import _CpuArrayTensor
-    import neurobrix.triton.scheduler.flow_euler as s_flow
-    monkeypatch.setattr(Tensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)))
-    monkeypatch.setattr(s_flow, "Tensor", _CpuArrayTensor)
-    monkeypatch.setattr(_CpuArrayTensor, "from_numpy", staticmethod(lambda arr, *a, **kw: _CpuArrayTensor(arr)), raising=False)
-    drv_tr = TritonFlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    drv_tr.set_timesteps(8)
-    out_tr = tr_condition_latents(
-        Tensor.from_numpy(clean_pt.numpy()),
-        Tensor.from_numpy(noise_pt.numpy()),
-        drv_tr,
-        0.75,
-        vae_spec=spec,
-    )
-    assert len(drv_pt.timesteps) == len(drv_tr.timesteps) == 6
-    np.testing.assert_allclose(out_pt.numpy(), out_tr.numpy(), atol=1e-5)
-
-
 def test_validate_thinking_toggle_and_serve_enable_thinking():
     tpl_with = "{% for m in messages %}{{ m.content }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
     tpl_without = "{% for m in messages %}{{ m.content }}{% endfor %}"
@@ -410,50 +303,6 @@ def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
     # Also refused when chat_mode=False
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         prompt_token_ids(tok_yes, "hi", {}, False, False, enable_thinking=True)
-
-
-def test_pytorch_latent_conditioning_5d_axis_swap_and_batch_slice():
-    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
-    drv = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    drv.set_timesteps(6)
-    # Unambiguous frames_first [B=2, T=5, C=16, 2, 2] -> sliced to B=1 and permuted to [1, 16, 5, 2, 2]
-    clean = torch.ones((2, 5, 16, 2, 2), dtype=torch.float32)
-    noise = torch.zeros((1, 16, 5, 2, 2), dtype=torch.float32)
-    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 16}
-    out = pt_condition_latents(clean, noise, drv, 0.5, vae_spec=spec)
-    assert tuple(out.shape) == (1, 16, 5, 2, 2)
-    assert len(drv.timesteps) == 3
-
-
-def test_pytorch_layout_ambiguity_shape_guard_and_missing_latent_refusal():
-    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler
-
-    spec = {"mode": "scale_shift", "scaling_factor": 1.0, "shift_factor": 0.0, "latent_channels": 4}
-    sched = FlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    sched.set_timesteps(4)
-    # 3424-3: T == C == 4 without output_layout refused
-    x5 = torch.zeros((1, 4, 4, 2, 2))
-    n5 = torch.ones((1, 4, 4, 2, 2))
-    with pytest.raises(RuntimeError, match="ambiguous 5D"):
-        pt_condition_latents(x5, n5, sched, 0.5, vae_spec=spec)
-    # M12: shape mismatch refused
-    bad = torch.zeros((1, 4, 8, 8))
-    n4 = torch.ones((1, 4, 4, 4))
-    with pytest.raises(RuntimeError, match="does not match"):
-        pt_condition_latents(bad, n4, sched, 0.5, vae_spec=spec)
-    # 3424-1: scheduler without set_begin_index refused
-    with pytest.raises(RuntimeError, match="set_begin_index"):
-        pt_condition_latents(n4, n4, SimpleNamespace(timesteps=[1, 2]), 0.5, vae_spec=spec)
-    # M18: PyTorch IterativeProcessHandler._maybe_condition_vae_latents refuses missing vae_encoder latent
-    h = object.__new__(IterativeProcessHandler)
-    vr = SimpleNamespace(resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default)
-    h.ctx = SimpleNamespace(
-        variable_resolver=vr,
-        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}, cache_path=None),
-    )
-    with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
-        h._maybe_condition_vae_latents(n4, "global.latents", sched, 4)
 
 
 def test_plan_gates_m6_m20_upfront_thinking_and_vace_strength_refusal(tmp_path, monkeypatch):

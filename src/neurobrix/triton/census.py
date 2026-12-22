@@ -223,26 +223,6 @@ def install(hardware: Optional[str] = None) -> None:
     # branch started before the shadow was asked for)
     _nbxtensor_host.install()
 
-    # A diffusion scheduler binds its step index to the TIMESTEP'S VALUE (`_init_step_index`
-    # reads `timestep.item()` and takes the nearest table entry); with every value read at
-    # zero it would bind to the last entry and run off the table at the next step (Sana:
-    # "index 21 is out of bounds for axis 0 with size 21"). In a shape-only pass the loop
-    # counter IS the step index: the first bind answers 0 and the scheduler's own `+= 1`
-    # walks the table from there.
-    import importlib as _il
-    import pkgutil as _pu
-    from neurobrix.triton import scheduler as _sched_pkg
-
-    def _init_step_index_shadow(self, timestep):
-        self._step_index = 0
-
-    for _mi in _pu.iter_modules(_sched_pkg.__path__):
-        _mod = _il.import_module(f"{_sched_pkg.__name__}.{_mi.name}")
-        for _name in dir(_mod):
-            _cls = getattr(_mod, _name)
-            if isinstance(_cls, type) and "_init_step_index" in vars(_cls):
-                _cls._init_step_index = _init_step_index_shadow
-
     # Weights: shapes and dtypes from the graph, nothing opened.
     from neurobrix.core.runtime import graph_executor as _ge
     GE = _ge.GraphExecutor if hasattr(_ge, "GraphExecutor") else None
