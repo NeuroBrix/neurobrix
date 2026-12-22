@@ -161,7 +161,6 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     ex.keep_host_tier = False
     ex._strategy_name = "single_gpu"
     ex._get_primary_device = lambda: 0
-    ex._arm_random_streams = lambda *a, **k: None
     ex._prepare_defaults = lambda _i: {}
     ex._init_variable_resolver = lambda *a, **k: None
     ex._set_runtime_resolution_on_executors = lambda *a, **k: None

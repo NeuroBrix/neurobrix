@@ -4,11 +4,14 @@ null as its creator does; the executor of each branch arms its stream with it an
 What this file does if the code is wrong: a request that names no seed (the CLI writes `global.seed: None`) no longer
 runs under the declared one; a null seed becomes a constant, or is drawn and not recorded, so the run cannot be asked
 for again; a container with no seed key gets one from the engine; a flow that draws runs without any."""
+import importlib
+from types import MethodType, SimpleNamespace
+
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime import run_seed as RS
-from tests.unit.run_draws import BRANCHES, armed_executor
+from tests.unit.run_draws import BRANCHES, Stream, armed_executor, disarm, resolver
 
 
 @pytest.mark.parametrize("asked", [{}, {"global.seed": None}])
@@ -57,3 +60,27 @@ def test_the_executor_arms_nothing_and_records_nothing_without_a_seed(branch):
     assert stream.active()
     executor, stream = armed_executor(branch, {}, {})
     assert not stream.active() and "global.seed" not in executor.variable_resolver.resolved
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_request_is_armed_before_its_flow_runs(branch):
+    disarm()
+    executor_class = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    seen = []
+
+    def execute():
+        seen.append((Stream(branch).active(), me.variable_resolver.resolved.get("global.seed")))
+        return {}
+    nothing = lambda *_a, **_k: None                                                              # noqa: E731
+    me = SimpleNamespace(
+        mode={"pytorch": "compiled", "triton": "triton"}[branch], variable_resolver=resolver(branch, {}, {"seed": 5}),
+        strategy=object(), speculative=None, _binned_request=None, _prepare_defaults=lambda _i: {"seed": 5},
+        _init_variable_resolver=nothing, _set_runtime_resolution_on_executors=nothing, _init_helpers=nothing,
+        _detect_flow_type=lambda: "toy", _flow_context=nothing, _end_of_request=nothing,
+        _create_flow_handler=lambda *_a: SimpleNamespace(execute=execute))
+    me._arm_random_stream = MethodType(executor_class._arm_random_stream, me)
+    units = executor_class._request_units(me, None, {}, None, None, *([{}] if branch == "triton" else []))
+    with pytest.raises(StopIteration):
+        next(units)
+    disarm()
+    assert seen == [(True, 5)]
