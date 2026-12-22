@@ -389,8 +389,8 @@ def tts_template(speech: Dict[str, Any], mode: Optional[str], span_kind: Optiona
 
 #: The request input each modality tower of a VLM flow reads (the `flow.vlm` keys `resident_together` names): a
 #: request that carries none of a tower's inputs never runs it, in either engine's VLM handler (core/flow/vlm.py and
-#: triton/flow/vlm.py load a tower on demand, under `has_visual` / `audio_path`; a request with neither is the
-#: text-only form, `shared_steps.VLMSteps._text_only_request`).
+#: triton/flow/vlm.py run a tower on the request's images, video or sound alone, `placed_prompt.read_request`; a
+#: request with none is the text alone).
 TOWER_INPUTS = {
     "vision_component": ("image", "video"),
     "vision_projection_component": ("image", "video"),

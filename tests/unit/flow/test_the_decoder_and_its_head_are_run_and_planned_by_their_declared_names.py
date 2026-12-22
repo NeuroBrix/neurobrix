@@ -40,7 +40,7 @@ def _runtime(branch, topology, **resolved):
 @BRANCHES
 def test_a_text_request_takes_the_text_flow_unless_the_decoder_needs_the_vlm_s(branch):
     def flow_of(**facts):
-        topology = decoding("vlm", "lm", components=("vision",), vlm={"input": {}}, **facts)
+        topology = decoding("vlm", "lm", components=("vision",), vlm={"image_variable": "global.image"}, **facts)
         topology["connections"] = connections
         return _runtime(branch, topology)._detect_flow_type()
     connections = [{"from": "vision.output_0", "to": "vision.vision_hidden_states"}]

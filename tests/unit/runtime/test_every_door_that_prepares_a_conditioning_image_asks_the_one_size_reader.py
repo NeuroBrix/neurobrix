@@ -1,6 +1,6 @@
 """Every door that prepares a conditioning image asks the one size reader (`core/runtime/size_policy.py`): cli run's
 plan (`_request_image_hw`) and its image fit (handed the size cmd_run resolved, not the raw --height/--width), the
-daemon and the plan's VLM pricing (both through `prepare_image_inputs`), and the executor. Read from the source, as the
+daemon (through `prepare_image_inputs`), and the executor. Read from the source, as the
 neighbouring door tests do.
 
 What would turn it red: a door that fits the image at the raw request size again, B4's `declared_condition_size` or
@@ -42,10 +42,8 @@ def test_the_image_door_reads_the_size_and_the_fit_from_the_container():
     assert "resolve_size(" in ip.split("def conditioning_image_size(", 1)[1].split("\ndef ", 1)[0]
 
 
-def test_the_daemon_and_the_plan_go_through_the_same_door():
+def test_the_daemon_goes_through_the_same_door():
     assert "prepare_image_inputs(" in _read("serving/engine.py")
-    for branch in ("pytorch", "triton"):                      # Prism's flow bindings, one twin per branch
-        assert "prepare_image_inputs(" in _read(f"{branch}/prism/flow_bindings.py"), branch
 
 
 def test_the_executor_no_longer_reads_the_run_size_off_the_image():

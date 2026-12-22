@@ -5,7 +5,7 @@ Devstral-Small-2-24B-Instruct-2512 (a vlm container: a Pixtral-style vision towe
 model), a text-only coding request on the Dell's four-card pool (2026-11-17): the plan walked the vision tower's
 activations and refused - "MissingRuntimeValue: the plan's request names no height for symbol s1 (height)" - though
 neither engine's VLM handler loads a tower on a request without its modality (core/flow/vlm.py, triton/flow/vlm.py:
-`_ensure_weights_loaded(vision_name)` under `has_visual`; the text-only form, `VLMSteps._text_only_request`).
+the towers' runs are the request's own senses).
 """
 from __future__ import annotations
 

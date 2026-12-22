@@ -436,10 +436,9 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
     the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
-    context (`request_image_positions` of the plan's `flow`). None - the package's declared max_tokens - when the request
-    names no --max-tokens, decodes something other than text (runtime/defaults.json `type`), or carries a video or audio
-    input, or an image whose positions the flow does not count: their positions (Ming's apple, 243) are no request
-    fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
+    context, or its --input-video (`request_visual_positions` of the plan's `flow`). None - the package's declared
+    max_tokens - when the request names no --max-tokens, decodes something other than text (runtime/defaults.json
+    `type`), or carries a sound, whose positions are no request fact here (nor an image's with no `flow` to read it). Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
     275-position request; a 9B VLM planned 640 positions (512 declared + the margin) for a 256-token answer after
     424 context positions, 294 of them its image's."""
     asked = getattr(args, 'max_tokens', None)
@@ -450,37 +449,18 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     _mode = mode if mode is not None else getattr(args, 'mode', None)
     if _gt != 'autoregressive_text' and not (_gt == 'autoregressive_image' and _vlm and _mode in ('text', 'chat')):
         return None
-    if not asked or any(getattr(args, a, None) for a in ('input_video', 'audio', 'reference_audio')):
+    unread = ('audio', 'reference_audio') + (('input_image', 'input_video') if flow is None else ())
+    if not asked or any(getattr(args, a, None) for a in unread):
         return None
-    image_positions = request_image_positions(flow) if getattr(args, 'input_image', None) else None
-    if getattr(args, 'input_image', None) and image_positions is None:
-        return None
-    return (int(asked) + int(image_positions or 0)
+    return (int(asked) + request_visual_positions(flow)
             + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system')))
 
 
-def request_image_positions(flow) -> Optional[int]:
-    """The language model positions the request's image takes (`prompt_length.image_positions`) for a VLM flow whose
-    vision tower is fed a grid: the grid the plan's own read of the build's processor gives
-    (`FlowBindings.vision_inputs`) and the merge the container declares (topology `flow.vlm.spatial_merge_size`).
-    None for another flow, a request without an image, or a tower fed no grid (the staged contract)."""
-    from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
-    vlm = (getattr(flow, "flow", None) or {}).get("vlm") or {}
-    comp, merge = vlm.get("vision_component"), vlm.get("spatial_merge_size")
-    if not comp:
-        return None
-    if is_fixed_square_vlm(vlm):
-        n_toks = vlm.get("num_image_tokens")
-        return int(n_toks) if (n_toks and flow.vision_inputs(comp)) else None
-    if not merge:
-        return None
-    fed = flow.vision_inputs(comp)
-    if not fed or fed.get("grid_thw") is None:
-        return None
-    import numpy as np
-    from neurobrix.core.runtime.prompt_length import image_positions, is_longest_edge_vlm
-    return image_positions(np.asarray(fed["grid_thw"]).reshape(-1, 3).tolist(), int(merge),
-                           row_tokens=is_longest_edge_vlm(vlm))
+def request_visual_positions(flow) -> int:
+    """The language model positions the request's image or video takes at most (`visual.Visual.positions`), as the plan's
+    own read of it gives them (`FlowBindings.request_visual`); 0 for a request with neither."""
+    visual = flow.request_visual() if flow is not None else None
+    return 0 if visual is None else visual.positions
 
 
 def binning_asked(args) -> Optional[bool]:
@@ -681,7 +661,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
     # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
     elif (_prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
-          and not getattr(args, "input_image", None) and not getattr(args, "audio", None)):
+          and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
         seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None))
 
@@ -690,7 +670,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # and the derived census.
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
-                          image_path=getattr(args, "input_image", None))
+                          image_path=getattr(args, "input_image", None),
+                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None))
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
@@ -1320,28 +1301,12 @@ def cmd_run(args):
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
     if getattr(args, 'input_video', None):
-        # Video understanding input - the video variant of the build's
-        # declared image preprocessing (native_patch_grid →
-        # native_patch_grid_video). Emits the vendor model_input_names
-        # (pixel_values_videos / video_grid_thw) plus the per-video
-        # M-RoPE temporal scale (video_second_per_grid). --fps overrides
-        # the vendor sampling default when given.
-        from neurobrix.core.module.vision.input_processor import (
-            ImageInputProcessor as _VIP,
-        )
-        _vlm_blk = pkg.topology.get("flow", {}).get("vlm") or {}
-        _vlm_in = _vlm_blk.get("input", {})
-        if not _vlm_in.get("preprocessing"):
-            raise RuntimeError(
-                "ZERO FALLBACK: --input-video needs a build whose "
-                "topology.flow.vlm declares an image preprocessing type "
-                "(video understanding rides the vision tower).")
-        _vid = _VIP.process(
-            f"{_vlm_in['preprocessing']}_video", args.input_video,
-            preprocessor_config=(_vlm_blk.get("preprocessing") or {}),
-            fps=(float(args.fps) if getattr(args, 'fps', None) else None))
-        for _k, _v in _vid.items():
-            inputs[f"global.{_k}"] = _v
+        if getattr(args, 'input_image', None):
+            raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
+                               "not both.")
+        from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+        inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
+                                           fps=getattr(args, "fps", None)))
 
     _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
 

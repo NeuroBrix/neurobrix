@@ -4413,22 +4413,13 @@ class PrismSolver:
         return extract_max_context(getattr(self, "_input_config", None))
 
     def _effective_prompt_margin(self, container, defaults: Dict[str, Any]) -> int:
-        """Single authority for prompt margin: container default plus VLM soft-token budget from processor_config.json."""
+        """Single authority for prompt margin: the container's default, plus the places of an image of a model that
+        answers about images (`visual_facts.image_places`)."""
         from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
         prompt_margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
-        if container is not None and getattr(container, "cache_path", None):
-            _pc_path = container.cache_path / "modules" / "processor" / "processor_config.json"
-            if _pc_path.exists():
-                try:
-                    _pc = json.loads(_pc_path.read_text(encoding="utf-8"))
-                    _ip = _pc.get("image_processor") or {}
-                    _soft = int(_ip.get("max_soft_tokens") or _pc.get("image_seq_length") or 0)
-                except (OSError, ValueError, TypeError) as exc:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: failed to read VLM soft-token budget from {_pc_path}: {exc}"
-                    ) from exc
-                if _soft > 0:
-                    prompt_margin += _soft
+        if container is not None and ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
+            from neurobrix.core.module.vision.visual_facts import image_places
+            prompt_margin += image_places(container.cache_path)
         return prompt_margin
 
     def _kv_dtype(self, declared) -> str:

@@ -1,104 +1,336 @@
-"""The prompt of a model that reads the vectors of an image or of a sound at places of its own prompt, for both
-branches: which token holds each vector, where the text goes, and the ids the rows of the text are read at.
+"""The prompt of a model that reads the vectors of an image, of a video or of a sound at places of its own prompt, for
+both branches: which token holds each vector, where the text goes, and the ids the rows of the text are read at.
 
-The user's turn is rendered by the creator's chat template from its parts (contract 2.6 `flow.vlm.prompt_order`), so
-the template writes one mark per image and per sound. Each mark then becomes its opening token, one place per vector
-and its closing token, as the creator's processor writes them. What the
-sound's component is handed and which of its vectors are kept are read here too. Host values only: no tensor of a branch.
+The prompt is made as text, the way the creators' processors make it: the user's turn is rendered with one mark per
+image, video and sound - by the creator's chat template from its parts (contract 2.6 `flow.vlm.prompt_order`), or by the
+container's `prompt_template` (2.7.4) - each mark becomes what its creator writes for it (opening token, one place per
+vector, closing token; a row, a slice or a group of frames at a time), and the whole is encoded once. What the sound's
+component is handed and which of its vectors are kept are read here too. Host values only: no tensor of a branch.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
-from neurobrix.core.module.audio.vlm_sound import read_sound, sound_facts
+from neurobrix.core.module.audio.vlm_sound import FRAMES, read_sound, sound_facts
 from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
 from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_texts, read_tokenizer_config
+from neurobrix.core.module.vision.visual import Visual
+from neurobrix.core.module.vision.visual_facts import MEMBER, front_end
 
-LM_CONFIG = "runtime/defaults.json lm_config"
+DEFAULTS = "runtime/defaults.json"
+LM_CONFIG = f"{DEFAULTS} lm_config"
 ORDER_WHERE = "topology.json flow.vlm"
 SENSES = ("image", "audio")
+#: the mark of the container's `prompt_template` that stands for each sense
+TEMPLATE_MARKS = {"image": "modality", "video": "modality", "audio": "audio"}
+
+
+class PlacedRun(NamedTuple):
+    """An unbroken run of places [start, end): the vectors `at`, `at + end - start` of `sense`; `cells`, the
+    (time, height, width) they are laid on when the model counts positions on three planes."""
+    sense: str
+    start: int
+    end: int
+    at: int
+    cells: Optional[Tuple[int, int, int]]
 
 
 class PlacedPrompt(NamedTuple):
-    """`ids`, the whole prompt; `row_ids`, the same with the pad id at every place, which a per-layer table is read at
-    (a creator's `per_layer_inputs`); `spans`, the places [start, end) of each sense."""
+    """`ids`, the whole prompt, and the `runs` of places in it, in order."""
     ids: List[int]
-    row_ids: List[int]
-    spans: Dict[str, Tuple[int, int]]
+    runs: Tuple[PlacedRun, ...]
+
+    def row_ids(self, pad: int) -> List[int]:
+        """The ids with `pad` at every place, which a per-layer table is read at (a creator's `per_layer_inputs`)."""
+        rows = list(self.ids)
+        for run in self.runs:
+            rows[run.start:run.end] = [pad] * (run.end - run.start)
+        return rows
 
     def pieces(self) -> List[Tuple[str, int, int]]:
-        """The prompt in order: ("text", start, end) and (sense, start, end)."""
+        """The prompt in order: ("text", start, end) of its ids and (sense, start, end) of that sense's vectors."""
         out, at = [], 0
-        for sense, (start, end) in sorted(self.spans.items(), key=lambda item: item[1]):
-            out += [("text", at, start), (sense, start, end)]
-            at = end
-        return out + [("text", at, len(self.ids))]
+        for run in self.runs:
+            out += [("text", at, run.start), (run.sense, run.at, run.at + run.end - run.start)]
+            at = run.end
+        return [piece for piece in (*out, ("text", at, len(self.ids))) if piece[2] > piece[1]]
+
+    def spans(self, *senses: str) -> Tuple[Tuple[int, int], ...]:
+        """The places [start, end) of `senses`."""
+        return tuple((run.start, run.end) for run in self.runs if run.sense in senses)
+
+    def segments(self, time_scale: float) -> List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]]:
+        """The prompt in order for positions on three planes: text (a sound counts as text) and grids of cells, whose
+        steps in time are `time_scale` positions apart."""
+        out, at = [], 0
+        for run in self.runs:
+            if run.start > at:
+                out.append(("text", run.start - at, None))
+            out.append(("text", run.end - run.start, None) if run.cells is None
+                       else ("visual", run.end - run.start, (*run.cells, time_scale)))
+            at = run.end
+        return out + ([("text", len(self.ids) - at, None)] if at < len(self.ids) else [])
+
+
+class VLMRequest(NamedTuple):
+    """What a request asks a model that answers about images and sounds."""
+    prompt: str
+    visuals: Tuple[Visual, ...]
+    audio_path: Optional[str]
+
+
+def read_request(ctx, vlm: Mapping[str, Any]) -> VLMRequest:
+    """The request, from the variables the container names (contract 2.6)."""
+    resolved = ctx.variable_resolver.resolved
+    prompt = resolved.get(read_fact(vlm, "prompt_variable", where=ORDER_WHERE, kind=str))
+    if not prompt:
+        raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
+    name = read_fact(vlm, "image_variable", where=ORDER_WHERE, kind=str)
+    visuals = resolved.get(name)
+    visuals = () if visuals is None else (visuals,) if isinstance(visuals, Visual) else visuals
+    if not isinstance(visuals, (tuple, list)) or not all(isinstance(v, Visual) for v in visuals):
+        raise RuntimeError(f"ZERO FALLBACK: '{name}' carries an image or a video as the container prepares it "
+                           f"(--input-image, --input-video), not {type(visuals).__name__}.")
+    if len({v.sense for v in visuals}) > 1:
+        raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
+                           "not both.")
+    return VLMRequest(str(prompt), tuple(visuals), resolved.get("global.audio_path"))
+
+
+def time_scale(ctx, visuals: Sequence[Visual]) -> float:
+    """The positions between two cells in time of an image or a video: one, or for a model that counts seconds
+    (`lm_config.position_id_per_seconds`) that many a second, a video's groups `second_per_grid` seconds apart."""
+    config = read_fact(ctx.pkg.defaults, "lm_config", where=DEFAULTS, kind=dict)
+    if not visuals or "position_id_per_seconds" not in config:
+        return 1.0
+    a_second = float(read_fact(config, "position_id_per_seconds", where=LM_CONFIG, kind=int))
+    if visuals[0].sense == "image" or visuals[0].facts["frame_layout"] is not None:
+        return a_second
+    return a_second * read_fact(visuals[0].facts, "second_per_grid", where=f"{MEMBER} video", kind=float)
 
 
 def places_patches_and_sounds(cache_path) -> bool:
     """Whether this container's images are patches at stated positions (contract 2.5 `type: patch_pos_grid`), whose
     vectors, and those of its sounds, are read at places of the prompt."""
-    member = read_member(Path(cache_path) / "modules" / "processor" / "preprocessor_config.json")
-    return read_fact(member, "type", where="modules/processor/preprocessor_config.json", kind=str) == "patch_pos_grid"
+    return front_end(cache_path) == "patch_pos_grid"
 
 
-def prompt_parts(vlm: Mapping[str, Any], prompt: str, senses) -> List[Dict[str, str]]:
-    """The parts of the user's turn, in the order the creator asks for (`flow.vlm.prompt_order`)."""
+def prompt_parts(vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -> List[Dict[str, str]]:
+    """The parts of the user's turn, in the order the creator asks for (`flow.vlm.prompt_order`): the text and one part
+    per item of `senses`. A video stands where an image does."""
     order = read_fact(vlm, "prompt_order", where=ORDER_WHERE, kind=list)
-    if len(set(order)) != len(order) or not set(order) <= {*SENSES, "text"} or not {*senses, "text"} <= set(order):
+    spots = ["image" if sense == "video" else sense for sense in senses]
+    if len(set(order)) != len(order) or not set(order) <= {*SENSES, "text"} or not {*spots, "text"} <= set(order):
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {ORDER_WHERE} 'prompt_order' = {order}; it names the text "
-                              f"and each sense the model reads once, {sorted(senses)} among them for this request.")
-    return [{"type": "text", "text": prompt} if part == "text" else {"type": part}
-            for part in order if part == "text" or part in senses]
+                              f"and each sense the model reads once, {sorted(set(spots))} among them for this request.")
+    return [part for name in order for part in
+            ([{"type": "text", "text": prompt}] if name == "text" else
+             [{"type": sense} for sense, spot in zip(senses, spots) if spot == name])]
 
 
-def placed_prompt(ctx, vlm: Mapping[str, Any], prompt: str, vectors: Mapping[str, int]) -> PlacedPrompt:
-    """The prompt whose turn holds `vectors[sense]` places for each sense of the request; a request with none is the
-    text alone, and asks the container for no fact of an image or of a sound."""
+class _Written(NamedTuple):
+    """What stands in the prompt for one image, video or sound: its text, the id at each place, its runs of places with
+    their cells, and the tokens it opens and closes with."""
+    text: str
+    place: int
+    runs: Tuple[Tuple[int, Optional[Tuple[int, int, int]]], ...]
+    bounds: Tuple[str, str]
+
+
+class _Tokens:
+    """The tokens a container names by id (contract 2.7.2 `lm_config`), as text."""
+
+    def __init__(self, ctx, tokenizer):
+        self.cache_path, self._tokenizer = Path(ctx.pkg.cache_path), tokenizer
+        self._config = read_fact(ctx.pkg.defaults, "lm_config", where=DEFAULTS, kind=dict)
+
+    def id(self, name: str) -> int:
+        return read_fact(self._config, f"{name}_token_id", where=LM_CONFIG, kind=int)
+
+    def text(self, name: str) -> str:
+        token = self.id(name)
+        text = self._tokenizer.decode([token], skip_special_tokens=False)
+        if not text or [int(i) for i in self._tokenizer.encode(text, padding=False, add_special_tokens=False)] != [token]:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {LM_CONFIG} '{name}_token_id' = {token} is no token of "
+                                  f"this container's tokenizer (it reads {text!r}).")
+        return text
+
+    def bounds(self, visual: Visual) -> Tuple[str, str]:
+        """What opens and closes one picture: the texts of the tokenizer for a model that names no such id, else two ids
+        of the container - a video written as one run has its own when its creator gives it some."""
+        if visual.facts["type"] == "patch_pos_grid":
+            return image_prompt_texts(read_tokenizer_config(self.cache_path / "modules" / "tokenizer"),
+                                      "vlm prompt tokenizer_config.json")
+        own = visual.sense == "video" and visual.facts["frame_layout"] is None and "video_start_token_id" in self._config
+        return tuple(self.text(f"{'video' if own else 'image'}_{end}") for end in ("start", "end"))
+
+
+def _visual_written(tokens: _Tokens, visual: Visual, index: int) -> _Written:
+    """An image, or a video's groups of frames, as its creator writes it; `index`: its rank among the request's."""
+    facts, kind = visual.facts, visual.facts["type"]
+    name = "image" if visual.sense == "image" else facts["placeholder"]
+    place = tokens.text(name)
+    if kind == "longest_edge_patch_grid":                  # each row is closed by a token, the last one by another
+        rows = visual.groups[0].runs
+        breaks = [tokens.text("image_break")] * (len(rows) - 1) + [tokens.text("image_end")]
+        return _Written("".join(place * n + end for n, end in zip(rows, breaks)), tokens.id(name),
+                        tuple((n, None) for n in rows), ("", ""))
+    opening, closing = tokens.bounds(visual)
+
+    def picture(group) -> str:
+        text = opening + place * group.runs[0] + closing
+        if facts.get("use_image_id"):
+            text = f"{tokens.text('image_id_start')}{index}{tokens.text('image_id_end')}{text}"
+        if group.slices is not None:
+            columns, rows = group.slices
+            one = tokens.text("slice_start") + place * group.runs[1] + tokens.text("slice_end")
+            text += "\n".join([one * columns] * rows)
+        return text
+
+    layout = facts.get("frame_layout")
+    if layout is None:
+        text = picture(visual.groups[0])
+    else:
+        text = facts["frame_separator"].join(layout.format(frame=picture(g), **_instant(g.seconds)) for g in visual.groups)
+    return _Written(text + facts.get("text_after", ""), tokens.id(name),
+                    tuple((n, group.cells) for group in visual.groups for n in group.runs), (opening, closing))
+
+
+def _instant(seconds: Optional[float]) -> Dict[str, Any]:
+    if seconds is None:
+        return {}
+    whole = int(seconds)
+    return {"seconds": seconds, "whole_seconds": whole, "mm": f"{whole // 60:02d}", "ss": f"{whole % 60:02d}"}
+
+
+def _sound_written(tokens: _Tokens, count: int, block: Mapping[str, Any]) -> _Written:
+    """A sound of `count` vectors: one run between its two tokens, then the text its creator adds."""
+    opening, closing = tokens.text("audio_start"), tokens.text("audio_end")
+    after = read_fact(block, "text_after", where=f"{MEMBER} audio", kind=str) if "text_after" in block else ""
+    return _Written(opening + tokens.text("audio") * count + closing + after, tokens.id("audio"), ((count, None),),
+                    (opening, closing))
+
+
+def placed_prompt(ctx, vlm: Mapping[str, Any], prompt: str, visuals: Sequence[Visual] = (),
+                  sounds: Sequence[int] = ()) -> PlacedPrompt:
+    """The prompt whose turn holds a place for each vector of `visuals` and of `sounds` (their counts of vectors); a
+    request with none is the text alone, and asks the container for no fact of an image or of a sound."""
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:
         raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-    content = prompt_parts(vlm, prompt, tuple(vectors)) if vectors else prompt
-    ids = [int(i) for i in tokenizer.apply_chat_template(
-        [{"role": "user", "content": content}], tokenize=True, add_generation_prompt=True,
-        **vlm_thinking_template_kwargs(ctx, tokenizer))]
-    if not vectors:
-        return PlacedPrompt(ids, ids, {})
-    pad = facts_of(tokenizer, "vlm prompt").require_one("pad_token_id")
-    marks = {}                                                     # place id -> (sense, opening ids, closing ids)
-    for sense in vectors:
-        place, opening, closing = _writes(ctx, tokenizer, sense)
-        if ids.count(place) != 1:
-            raise RuntimeError(f"ZERO FALLBACK: the chat template wrote {ids.count(place)} mark(s) of token {place} for "
-                               f"one {sense}; its places cannot be told from the prompt's own text.")
-        marks[place] = (sense, opening, closing)
-    out, rows, spans = [], [], {}
-    for token in ids:
-        if token not in marks:
-            out.append(token)
-            rows.append(token)
-            continue
-        sense, opening, closing = marks[token]
-        start, count = len(out) + len(opening), vectors[sense]
-        spans[sense] = (start, start + count)
-        out += [*opening, *[token] * count, *closing]
-        rows += [*opening, *[pad] * count, *closing]
-    return PlacedPrompt(out, rows, spans)
+    items: List[Tuple[str, _Written]] = []
+    if visuals or sounds:
+        if min((*sounds, *(v.count for v in visuals))) <= 0:
+            raise RuntimeError("ZERO FALLBACK: an image, a video or a sound of this request made no vector.")
+        tokens, member = _Tokens(ctx, tokenizer), read_member(Path(ctx.pkg.cache_path) / MEMBER)
+        items = [(v.sense, _visual_written(tokens, v, i)) for i, v in enumerate(visuals)]
+        items += [("audio", _sound_written(tokens, n, member["audio"])) for n in sounds]
+    senses = [sense for sense, _ in items]
+    text, marks = _rendered(ctx, vlm, prompt, senses)
+    text, written = _with_marks_written(text, marks, items)
+    ids = [int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)]
+    if _template_of(ctx) is not None and facts_of(tokenizer, "vlm prompt").add_bos_token:
+        ids = [facts_of(tokenizer, "vlm prompt").require_one("bos_token_id"), *ids]      # a chat template writes its own
+    return PlacedPrompt(ids, _runs(ids, written))
 
 
-def _writes(ctx, tokenizer, sense: str) -> Tuple[int, List[int], List[int]]:
-    """(the id at each place, the ids that open them, the ids that close them) of `sense`: a sound's three are ids of
-    the container's `lm_config`, an image is opened and closed by the texts of its tokenizer."""
-    lm = read_fact(ctx.pkg.defaults, "lm_config", where="runtime/defaults.json", kind=dict)
-    place = read_fact(lm, f"{sense}_token_id", where=LM_CONFIG, kind=int)
-    if sense == "audio":
-        return place, *([read_fact(lm, f"audio_{end}_token_id", where=LM_CONFIG, kind=int)] for end in ("start", "end"))
-    opening, closing = image_prompt_texts(
-        read_tokenizer_config(Path(ctx.pkg.cache_path) / "modules" / "tokenizer"), "vlm prompt tokenizer_config.json")
-    return place, *([int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)]
-                    for text in (opening, closing))
+def _template_of(ctx) -> Optional[str]:
+    """The text the turn is written in: the request's own, else the container's `prompt_template` (null: its
+    tokenizer's chat template writes the turn)."""
+    asked = ctx.variable_resolver.resolved.get("global.prompt_template")
+    return asked if asked else read_fact(ctx.pkg.defaults, "prompt_template", where=DEFAULTS, kind=str, nullable=True)
+
+
+def _own_mark(sense: str, index: int) -> str:
+    return f"<|nbx {sense} {index}|>"
+
+
+def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -> Tuple[str, List[str]]:
+    """(the turn as text, the mark that stands in it for each of `senses`)."""
+    tokenizer, template = ctx.modules.get("tokenizer"), _template_of(ctx)
+    own = [_own_mark(sense, i) for i, sense in enumerate(senses)]
+    if template is not None:
+        return _filled(template, prompt, senses, own), own
+    content: Any = prompt
+    marks = own
+    if senses:
+        parts = prompt_parts(vlm, prompt, senses)
+        member = read_member(Path(ctx.pkg.cache_path) / MEMBER)
+        if "part_separator" in member:                 # a creator who joins the parts itself: its template takes a text
+            waiting = {sense: [m for s, m in zip(senses, own) if s == sense] for sense in senses}
+            content = read_fact(member, "part_separator", where=MEMBER, kind=str).join(
+                part["text"] if part["type"] == "text" else waiting[part["type"]].pop(0) for part in parts)
+        else:
+            tokens = _Tokens(ctx, tokenizer)
+            content, marks = parts, [tokens.text(sense) for sense in senses]
+    return tokenizer.apply_chat_template([{"role": "user", "content": content}], tokenize=False,
+                                         add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), marks
+
+
+def _filled(template: str, prompt: str, senses: Sequence[str], own: Sequence[str]) -> str:
+    """`template` with `{text}` the prompt and `{modality}`, `{audio}` the marks of the request's images and sounds; a
+    mark the request has nothing for disappears, with the line break that parts it from the text."""
+    held = {name: "".join(m for s, m in zip(senses, own) if TEMPLATE_MARKS[s] == name) for name in ("modality", "audio")}
+    for name in ("text", *(name for name, marks in held.items() if marks)):
+        if template.count(f"{{{name}}}") != 1:
+            raise RuntimeError(f"ZERO FALLBACK: the prompt template writes {{{name}}} {template.count(f'{{{name}}}')} "
+                               f"times, and this request needs it once: {template[:120]!r}")
+    return re.sub(r"\{(text|modality|audio)\}(\n?)",
+                  lambda m: prompt + m[2] if m[1] == "text" else held[m[1]] + m[2] if held[m[1]] else "", template)
+
+
+def _with_marks_written(text: str, marks: Sequence[str], items: Sequence[Tuple[str, _Written]]):
+    """(`text` with each mark replaced by what stands for its item, the items in the order of the text). Opening and
+    closing tokens the template already wrote around a mark are not written twice."""
+    if not items:
+        return text, []
+    waiting: Dict[str, List[Tuple[str, _Written]]] = {}
+    for mark, item in zip(marks, items):
+        waiting.setdefault(mark, []).append(item)
+    out, order, at = [], [], 0
+    found = list(re.finditer("|".join(re.escape(mark) for mark in waiting), text))
+    for mark, held in waiting.items():
+        if (count := sum(m[0] == mark for m in found)) != len(held):
+            raise RuntimeError(f"ZERO FALLBACK: the chat template wrote {count} mark(s) {mark!r} for {len(held)} "
+                               f"{held[0][0]}(s); its places cannot be told from the prompt's own text.")
+    for m in found:
+        item = waiting[m[0]].pop(0)
+        opening, closing = item[1].bounds
+        start, end = m.span()
+        if opening and text[at:start].endswith(opening) and text.startswith(closing, end):
+            start, end = start - len(opening), end + len(closing)
+        out += [text[at:start], item[1].text]
+        order.append(item)
+        at = end
+    return "".join(out) + text[at:], order
+
+
+def _runs(ids: Sequence[int], written: Sequence[Tuple[str, _Written]]) -> Tuple[PlacedRun, ...]:
+    """The runs of places in the encoded prompt, checked against what was written: a tokenizer that does not give the
+    places back, or a prompt that writes some of its own, is refused."""
+    places = {item.place for _, item in written}
+    found, start = [], None
+    for i, token in enumerate((*ids, None)):
+        if start is not None and token != ids[start]:
+            found.append((ids[start], start, i))
+            start = None
+        if start is None and token in places:
+            start = i
+    wanted = [(item.place, n) for _, item in written for n, _ in item.runs]
+    if [(token, end - start) for token, start, end in found] != wanted:
+        raise RuntimeError(f"ZERO FALLBACK: the encoded prompt holds {len(found)} run(s) of places, "
+                           f"{sum(end - start for _, start, end in found)} in all, for {len(wanted)} written, "
+                           f"{sum(n for _, n in wanted)} in all; its places cannot be told from the prompt's own text.")
+    out, at, spots = [], {}, iter(found)
+    for sense, item in written:
+        for n, cells in item.runs:
+            _, start, end = next(spots)
+            out.append(PlacedRun(sense, start, end, at.get(sense, 0), cells))
+            at[sense] = at.get(sense, 0) + n
+    return tuple(out)
 
 
 def sole_input(cache_path, component: str) -> str:
@@ -114,8 +346,7 @@ def sole_input(cache_path, component: str) -> str:
 def sound_inputs(ctx, vlm: Mapping[str, Any], audio_path) -> Dict[str, Any]:
     """What the component that reads the sound (`flow.vlm.audio_component`) is handed, by input name, as host arrays."""
     component = read_fact(vlm, "audio_component", where=ORDER_WHERE, kind=str)
-    facts = sound_facts(ctx.pkg.cache_path)
-    sound = read_sound(audio_path, facts)
+    sound = read_sound(audio_path, sound_facts(ctx.pkg.cache_path, FRAMES))
     if sound.real is None:
         return {sole_input(ctx.pkg.cache_path, component): sound.frames}
     return {"input_features": sound.frames, "input_features_mask": sound.real}

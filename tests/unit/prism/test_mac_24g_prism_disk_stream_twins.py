@@ -159,28 +159,24 @@ def test_a_disk_stream_embed_ref_has_the_shape_of_its_table_twin_branches():
         assert ple_ref.shape == (262144, 10752)
 
 
-def test_effective_prompt_margin_refuses_corrupt_processor_config_and_kv_min_bounded(tmp_path: Path):
-    from neurobrix.pytorch.prism.solver import PrismSolver as PTSolver
-    from neurobrix.triton.prism.solver import PrismSolver as TRSolver
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_prompt_margin_holds_the_places_of_an_image_and_the_window_bounds_it(branch, tmp_path: Path):
+    import importlib
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from tests.unit.vlm_container import front_end
+    solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver()
+    answers = SimpleNamespace(cache_path=tmp_path, topology={"flow": {"vlm": {"image_variable": "global.image"}}})
+    with pytest.raises(ContractRefusal, match="preprocessor_config.json"):
+        solver._effective_prompt_margin(answers, {})
+    front_end(tmp_path, "gemma", max_soft_tokens=1120)
+    assert solver._effective_prompt_margin(answers, {"prompt_margin": 64}) == 64 + 1120
+    text = SimpleNamespace(cache_path=tmp_path, topology={"flow": {}})
+    assert solver._effective_prompt_margin(text, {"prompt_margin": 64}) == 64, "a model that reads no image"
 
-    proc_dir = tmp_path / "modules" / "processor"
-    proc_dir.mkdir(parents=True)
-    (proc_dir / "processor_config.json").write_text("{corrupt json", encoding="utf-8")
-    ctr = SimpleNamespace(cache_path=tmp_path)
-    for cls in (PTSolver, TRSolver):
-        s = cls()
-        with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-            s._effective_prompt_margin(ctr, {})
-
-    (proc_dir / "processor_config.json").write_text(
-        json.dumps({"image_processor": {"max_soft_tokens": 1120}}), encoding="utf-8"
-    )
-    for cls in (PTSolver, TRSolver):
-        s = cls()
-        s._serve_mode = True
-        s._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}
-        s._kv_declared = lambda _c: ("model.language_model", {"window": 1024})
-        assert s._kv_min_tokens(ctr) == 1024
+    solver._serve_mode = True
+    solver._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}
+    solver._kv_declared = lambda _c: ("model.language_model", {"window": 1024})
+    assert solver._kv_min_tokens(answers) == 1024
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])

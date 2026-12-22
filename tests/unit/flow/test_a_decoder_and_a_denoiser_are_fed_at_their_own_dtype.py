@@ -16,7 +16,6 @@ import pytest
 from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.flow import test_every_decoding_flow_opens_the_one_cache as one_cache
 from tests.unit.flow._component_dtypes import MODES, NARROW, SIDES, WIDE, Reached, Side, only_wide
-from tests.unit.tokenizer_facts import runner
 
 F32 = np.float32
 BF16 = "bfloat16"
@@ -165,18 +164,9 @@ def test_the_compiled_session_of_a_model_the_plan_does_not_place_is_refused(monk
 
 # -- the decoder's context -------------------------------------------------------------------------------------------
 
-LM, VISION = "lm", "vision"
+LM = "lm"
 H = 4
-CONTEXTS = {
-    "one row per position": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
-    "images spliced by a mask": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
-    "patches at stated positions": {"inputs_embeds": ["B", "S", H], "position_ids": ["B", "S"]},
-    "sections of positions spliced by a mask": {
-        "inputs_embeds": ["B", "S", H], "position_ids": [3, "B", "S"], "image_pos_masks": ["B", "S", H],
-        "image_embeds": ["N", H], "audio_pos_masks": ["B", "S", H], "audio_embeds": ["N", H]}}
-TOWERS = {"images spliced by a mask": {"all_pixel_values": [1, "N", H], "patch_attention_mask": [1, 1, "N"], "tgt_sizes": [1, 2]},
-          "patches at stated positions": {"pixel_values": [1, "N", H], "pixel_position_ids": [1, "N", 2]}}
-SAMPLED = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0, "lm_config": {}}
+SAMPLED = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "repetition_penalty": 1.0}
 
 
 def _rows_asked_at(side, flow, monkeypatch, run):
@@ -195,29 +185,6 @@ def _rows_asked_at(side, flow, monkeypatch, run):
     with pytest.raises(Reached):
         run()
     return _named(asked[0])
-
-
-@SIDES
-@pytest.mark.parametrize("wide", [LM, VISION])
-@pytest.mark.parametrize("kind", CONTEXTS)
-def test_a_vision_language_model_s_context_is_made_at_the_language_model_s_dtype(side, kind, wide, tmp_path, monkeypatch):
-    side = Side(side, monkeypatch)
-    if side.name == "pytorch":
-        import neurobrix.pytorch.core.flow.vlm as module
-        flow = object.__new__(module.VLMEngine)
-    else:
-        import neurobrix.triton.flow.vlm as module
-        flow = object.__new__(module.TritonVLMEngine)
-    plan = only_wide(wide, [LM, VISION])
-    vlm = {"vision_component": VISION, "image_token_id": 9, "spatial_merge_size": 1,
-           "prompt_template": "{modality}{text}"}
-    graphs = {LM: CONTEXTS[kind], VISION: TOWERS.get(kind, {"hidden_states": ["N", H], "grid_thw": [1, 3]})}
-    flow.ctx = side.context(tmp_path, plan, decoding("vlm", LM, vlm=vlm), graphs, {"global.prompt": "hi"}, SAMPLED,
-                            {LM: {TABLE: side.tensor(np.zeros((16, H), F32))}})
-    flow.ctx.modules["tokenizer"] = runner(eos_token_id=0, pad_token_id=0, bos_token_id=1)
-    flow.ctx.modules["tokenizer"].apply_chat_template = lambda *a, **k: [5, 6]
-    flow.ctx.modules["tokenizer"].encode = lambda *a, **k: [5, 6]
-    assert _rows_asked_at(side, flow, monkeypatch, flow.execute) == plan[LM]
 
 
 @SIDES

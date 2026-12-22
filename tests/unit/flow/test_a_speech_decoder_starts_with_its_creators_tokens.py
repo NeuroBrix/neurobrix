@@ -1,11 +1,8 @@
-"""What a decoder reads around the vectors of a request is what its creator writes there.
+"""A speech decoder starts with the tokens its creator writes, at the positions its creator gives them.
 
 chatterbox starts its speech with two start tokens, both at position 0 of the speech positions (`t3.py` L259, L307 and
-L313): `speech_start_positions` gives one position per start token. Devstral closes each row of an image's vectors with
-a token, `image_break_token_id` after every row but the last and `image_end_token_id` after that one, and counts its
-positions one by one (`processing_pixtral.py`). A weight a stage declares and its component does not hold, and a sound
-given with an image to a flow that reads one of them, are refused by name. Both branches, walked on the host up to the
-language model. No card."""
+L313): `speech_start_positions` gives one position per start token. A weight a stage declares and its component does not
+hold is refused by name. Both branches, walked on the host up to the language model. No card."""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,10 +12,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.audio_utils import auxiliary_weights, speech_start_positions
-from neurobrix.core.runtime.prompt_length import image_row_tokens
-from tests.unit.decoder_facts import TABLE, decoding
 from tests.unit.flow._component_dtypes import SIDES, WIDE, Reached, Side
-from tests.unit.tokenizer_facts import runner
 
 F32 = np.float32
 LM = "lm"
@@ -45,8 +39,6 @@ def _run_to_the_language_model(flow, monkeypatch):
         flow.execute()
     return passes[0]
 
-
-# -- the speech start tokens -----------------------------------------------------------------------------------------
 
 START, AUX = 7, {"text_emb": "t.weight", "speech_emb": "s.weight", "text_pos_emb": "tp.weight", "speech_pos_emb": "sp.weight",
                  "speech_head": "h.weight"}
@@ -128,82 +120,6 @@ def test_a_weight_is_read_under_the_very_key_its_stage_declares():
 def test_positions_that_are_not_positions_are_refused(positions):
     with pytest.raises(RuntimeError, match="speech_start_positions"):
         speech_start_positions({"speech_start_positions": positions}, "defaults")
-
-
-# -- the tokens that close an image's rows ---------------------------------------------------------------------------
-
-VISION, BREAK, END = "vision", 12, 13
-LM_CONFIG = {"image_break_token_id": BREAK, "image_end_token_id": END}
-
-
-def _image_flow(side, tmp_path, monkeypatch, position_rank=2, lm_config=LM_CONFIG, resolved=None):
-    """A vision-language flow over an image of 2 rows of 3 merged patches (vectors 100 to 105) between the text
-    tokens [5, 6] and [8]; a token's row of the table holds its id."""
-    if side.name == "pytorch":
-        import neurobrix.pytorch.core.flow.vlm as module
-        flow = object.__new__(module.VLMEngine)
-    else:
-        import neurobrix.triton.flow.vlm as module
-        flow = object.__new__(module.TritonVLMEngine)
-
-        class Whole:      # the context in one piece: writing into a slice of it needs a card
-            def __init__(self, initial, max_tokens):
-                self.view = lambda: initial
-                self.last = lambda: initial[:, -1:]
-        monkeypatch.setattr(module, "_ContextEmbedsBuffer", Whole)
-    vlm = {"vision_component": VISION, "image_token_id": 9, "spatial_merge_size": 2,
-           "input": {"image_variable": "global.pixel_values", "prompt_variable": "global.prompt"},
-           "preprocessing": {"type": "longest_edge_patch_grid", "patch_size": 2}}
-    places = {2: ["B", "S"], 3: [3, "B", "S"]}[position_rank]
-    flow.ctx = side.context(
-        tmp_path, {LM: WIDE, VISION: WIDE}, decoding("vlm", LM, vlm=vlm),
-        {LM: {"inputs_embeds": ["B", "S", 2], "position_ids": places}, VISION: {"pixel_values": [1, 3, "h", "w"]}},
-        {"global.prompt": "hi", "global.pixel_values": side.tensor(np.zeros((1, 3, 8, 12), F32)),
-         "global.image_sizes": side.tensor(np.array([[8, 12]])), **(resolved or {})}, {**SAMPLED, "lm_config": lm_config})
-    flow.ctx.modules["tokenizer"] = runner(eos_token_id=0, pad_token_id=0, bos_token_id=1)
-    flow.ctx.executors[LM]._weights = {TABLE: side.tensor(_table(16, 1))}
-    flow._tokenize_around_span = lambda *a: ([5, 6], [8])
-    flow._get_component_output = lambda name: side.tensor(_table(6, 1)[None] + 100)
-    return flow
-
-
-@SIDES
-@pytest.mark.parametrize("position_rank", [2, 3])
-def test_each_row_of_an_image_is_closed_by_its_token_and_counted_one_by_one(side, position_rank, tmp_path, monkeypatch):
-    embeds, places = _run_to_the_language_model(
-        _image_flow(Side(side, monkeypatch), tmp_path, monkeypatch, position_rank), monkeypatch)
-    assert embeds[0, :, 0].tolist() == [5, 6, 100, 101, 102, BREAK, 103, 104, 105, END, 8]
-    planes = places.reshape(-1, 11)
-    assert len(planes) == (1 if position_rank == 2 else 3)
-    assert all(p.tolist() == list(range(11)) for p in planes)
-
-
-@SIDES
-@pytest.mark.parametrize("missing", sorted(LM_CONFIG))
-def test_an_image_without_a_token_that_closes_its_rows_is_refused_by_name(side, missing, tmp_path, monkeypatch):
-    kept = {k: v for k, v in LM_CONFIG.items() if k != missing}
-    flow = _image_flow(Side(side, monkeypatch), tmp_path, monkeypatch, lm_config=kept)
-    flow._execute_component = lambda *a: None
-    with pytest.raises(ContractRefusal, match=missing):
-        _refused(flow)
-
-
-def test_an_image_of_one_row_has_only_the_closing_token():
-    assert image_row_tokens(LM_CONFIG, 1, "lm_config") == [END]
-    assert image_row_tokens(LM_CONFIG, 3, "lm_config") == [BREAK, BREAK, END]
-
-
-# -- one modality per request ----------------------------------------------------------------------------------------
-
-@SIDES
-@pytest.mark.parametrize("seen", ["global.pixel_values", "global.pixel_values_videos"])
-def test_a_sound_given_with_what_is_seen_is_refused_and_not_left_unread(side, seen, tmp_path, monkeypatch):
-    side = Side(side, monkeypatch)
-    flow = _image_flow(side, tmp_path, monkeypatch, resolved={"global.audio_path": "clip.wav"})
-    resolved = flow.ctx.variable_resolver.resolved
-    resolved[seen] = resolved.pop("global.pixel_values")
-    with pytest.raises(RuntimeError, match="would leave the sound unread"):
-        _refused(flow)
 
 
 @pytest.mark.parametrize("places", [[0, 0], [0]])

@@ -7,13 +7,12 @@ text.
 
 All compute is Tensor + kernel wrappers; ZERO torch on the compute
 path. Boundary notes (same doctrine as triton/flow/audio_llm.py):
-- The CLI feeds pixel_values / image_grid_thw as host tensors; the
-  executor's component-input boundary converts them for the Triton
-  arena exactly as it does for any CLI input. This flow only aliases
-  resolver slots (no compute).
-- Reading the 3 grid integers and the sampled token id are
-  decode-control boundary reads (the `.item()` class); the compute
-  that produced every tensor stays on the Triton path.
+- The request's image or video arrives prepared in numpy
+  (core/module/vision/visual.py), the sound as its path; vlm_placed.py
+  turns them into Tensors and runs their towers.
+- Reading the sampled token id is a decode-control boundary read (the
+  `.item()` class); the compute that produced every tensor stays on
+  the Triton path.
 - The tokenizer (ctx.modules) is pure text/ids - no tensors.
 
 M-RoPE position_ids [3, 1, S] are built in numpy (allowed CPU glue)
@@ -54,17 +53,15 @@ from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sa
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
-from neurobrix.core.flow.placed_prompt import places_patches_and_sounds, placed_prompt
-from neurobrix.core.runtime.prompt_length import image_positions, image_row_tokens   # the merged patch count Prism prices too
+from neurobrix.core.config.container_contract import read_fact, read_member
+from neurobrix.core.flow.placed_prompt import LM_CONFIG, ORDER_WHERE, placed_prompt, places_patches_and_sounds, read_request, time_scale
+from neurobrix.core.flow.sound_passes import chunked_attention_passes, strided_projection_pass, windowed_stem_pass
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
 from .table_gather import TokenRows
-from .vlm_placed import placed_vectors
-from .vlm_longest_edge import run_longest_edge_vision, validate_visual_inputs, with_row_tokens
-from neurobrix.core.flow.vlm_fixed_square import is_fixed_square_vlm
-from .vlm_fixed_square import run_fixed_square_vision
+from .vlm_placed import placed_vectors, sound_vectors, visual_vectors
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -94,64 +91,6 @@ def _maybe_log_topk(logits, step: int) -> None:
     with open(path, "a", encoding="utf-8") as f:
         json.dump(rec, f)
         f.write("\n")
-
-
-def _read_small_ints(t: Any, count: int) -> List[int]:
-    """Boundary metadata read: first `count` ints of a tiny tensor -
-    Tensor (.numpy()), numpy array, or any host object exposing
-    __array__ / flatten. Decode-control class, not compute."""
-    if isinstance(t, Tensor):
-        flat = t.numpy().reshape(-1)
-    else:
-        flat = np.asarray(t).reshape(-1)
-    return [int(x) for x in flat[:count]]
-
-
-def _read_small_float(t: Any) -> float:
-    """Boundary metadata read: first element of a tiny float tensor
-    (same class as _read_small_ints - decode-control, not compute)."""
-    if isinstance(t, Tensor):
-        return float(t.numpy().reshape(-1)[0])
-    return float(np.asarray(t).reshape(-1)[0])
-
-
-def tokenize_around_span(tokenizer, prompt: str, span_token_id: int,
-                         content_type: str,
-                         template_kwargs: Optional[Dict[str, Any]] = None) -> Tuple[List[int], List[int]]:
-    """The chat-templated prompt around ONE contiguous modality placeholder span: (the ids
-    before it, the ids after it). The flow splices the modality embeddings between them; the
-    derived census keys the LM context from the same lengths."""
-    messages = [{
-        "role": "user",
-        "content": [
-            {"type": content_type},
-            {"type": "text", "text": prompt},
-        ],
-    }]
-    try:
-        ids = tokenizer.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True, **(template_kwargs or {}))
-    except Exception as e:
-        raise RuntimeError(
-            "ZERO FALLBACK: the embedded tokenizer could not apply its "
-            f"chat template to a {content_type}+text message; the vlm "
-            "flow requires a multimodal chat template.") from e
-    if hasattr(ids, "input_ids"):
-        ids = ids.input_ids
-    ids = list(ids[0] if ids and isinstance(ids[0], (list, tuple))
-               else ids)
-    positions = [i for i, tid in enumerate(ids) if tid == span_token_id]
-    if not positions:
-        raise RuntimeError(
-            f"ZERO FALLBACK: chat template produced no {content_type} "
-            f"placeholder (token id {span_token_id}) - cannot merge "
-            f"modality embeddings.")
-    first, last = positions[0], positions[-1]
-    if positions != list(range(first, last + 1)):
-        raise RuntimeError(
-            f"ZERO FALLBACK: {content_type} placeholder span is not "
-            "contiguous - concat-merge equivalence does not hold.")
-    return ids[:first], ids[last + 1:]
 
 
 def _joined_tap(rows, cat):
@@ -211,24 +150,26 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
     # ─── main ────────────────────────────────────────────────────────
 
-    def _dispatch_alt_vlm_contract(self, vlm: Dict[str, Any], vision_name, lm_name):
-        _vis_tensors = {}
-        if vision_name:
-            vp = Path(self.ctx.pkg.cache_path) / "components" / vision_name / "graph.json"
-            if vp.exists():
-                _vis_tensors = json.loads(vp.read_text(encoding="utf-8")).get("tensors", {})
-            if "input::all_pixel_values" in _vis_tensors:
-                return self._execute_staged_splice(vlm), _vis_tensors
-        _lm_tensors = {}
-        if lm_name:
-            lp = Path(self.ctx.pkg.cache_path) / "components" / lm_name / "graph.json"
-            if lp.exists():
-                _lm_tensors = json.loads(lp.read_text(encoding="utf-8")).get("tensors", {})
-                if "input::image_pos_masks" in _lm_tensors:
-                    return self._execute_mrope_masked_splice(vlm, _lm_tensors), _vis_tensors
+    def _dispatch_alt_vlm_contract(self, vlm: Dict[str, Any], lm_name: str) -> Optional[Dict[str, Any]]:
+        """The outputs of the flow whose graphs splice the vectors themselves, or read them at stated patches; None for
+        a language model handed its whole context."""
+        def tensors(component: str) -> Dict[str, Any]:
+            return read_member(Path(self.ctx.pkg.cache_path) / "components" / component / "graph.json")["tensors"]
+        if "input::all_pixel_values" in tensors(read_fact(vlm, "vision_component", where=ORDER_WHERE, kind=str)):
+            return self._execute_staged_splice(vlm)
+        lm_tensors = tensors(lm_name)
+        if "input::image_pos_masks" in lm_tensors:
+            return self._execute_mrope_masked_splice(vlm, lm_tensors)
         if places_patches_and_sounds(self.ctx.pkg.cache_path):
-            return self._execute_patch_pos_ple_vlm(vlm, _lm_tensors), _vis_tensors
-        return None, _vis_tensors
+            return self._execute_patch_pos_ple_vlm(vlm, lm_tensors)
+        return None
+
+    def _context_of(self, turn, token_rows, vectors: Dict[str, Tensor], dtype) -> Tensor:
+        """The context [1, S, width] of `turn`: the row of each token of the text, and at the places of a sense the
+        `vectors` [1, N, width] of that sense."""
+        parts = [token_rows([turn.ids[start:end]], dtype=dtype) if sense == "text"
+                 else vectors[sense][:, start:end].to(dtype) for sense, start, end in turn.pieces()]
+        return nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
 
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -239,63 +180,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
 
-        vision_name = vlm.get("vision_component")
         lm_name, token_rows, logits_of = self._decoder()
-
-        # ── Staged-splice contract detection (R30 mirror of the compiled
-        # flow) - data-driven from the vision graph's declared inputs: a
-        # MiniCPM-o-class vpm graph declares input::all_pixel_values; the
-        # omni contract (hidden_states + grid_thw) never does and keeps
-        # the legacy path below bit-for-bit. ──
-        alt, _vis_tensors = self._dispatch_alt_vlm_contract(vlm, vision_name, lm_name)
+        alt = self._dispatch_alt_vlm_contract(vlm, lm_name)
         if alt is not None:
             return alt
 
-        _fs = is_fixed_square_vlm(vlm)
-        image_token_id = vlm.get("image_token_id")
-        merge = vlm.get("spatial_merge_size")
-        if not vision_name or image_token_id is None or (not merge and not _fs):
-            raise RuntimeError(
-                "ZERO FALLBACK: topology.flow.vlm must declare "
-                "vision_component, image_token_id and "
-                "spatial_merge_size.")
-
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
-        # ── Step 1: request modality (image XOR audio, plus text) ──
-        # R30 mirror of the compiled flow's modality dispatch.
-        in_cfg = vlm.get("input", {})
-        pixel_values = resolved.get(
-            in_cfg.get("image_variable", "global.pixel_values"))
-        grid_thw = resolved.get(
-            in_cfg.get("grid_variable", "global.image_grid_thw"))
-        pixel_values_videos = resolved.get("global.pixel_values_videos")
-        video_grid_thw = resolved.get("global.video_grid_thw")
-        video_spg = resolved.get("global.video_second_per_grid")
-        audio_path = resolved.get("global.audio_path")
-        audio_name = vlm.get("audio_component")
-        prompt = resolved.get(
-            in_cfg.get("prompt_variable", "global.prompt"))
-        if not prompt:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires a text prompt.")
-        has_image = pixel_values is not None
-        has_video = pixel_values_videos is not None
-        _le = validate_visual_inputs(vlm, resolved, has_image, has_video, grid_thw, video_grid_thw, audio_path)
-        has_visual = has_image or has_video
-        # Text-only→speech form (deepstack class) - R30 mirror of
-        # pytorch/core/flow/vlm.py: a --mode audio request on a build declaring
-        # the generative-speech contract needs NO modality INPUT; the
-        # LM runs the empty-stub deepstack form and the speech leg
-        # consumes the generated ids + hidden tap as usual.
-        # The same form serves a plain text request (the LM alone over
-        # the chat-templated prompt): shared_steps.VLMSteps.
-        text_only = self._text_only_request(has_visual, audio_path)
-        if not has_visual and not text_only and not audio_name:
-            raise RuntimeError(
-                "ZERO FALLBACK: this build declares no audio_component - "
-                "audio understanding needs a container built with the audio "
-                "tower.")
+        # ── Step 1: the request (one image or video, or a sound, plus text; or the text alone) ──
+        request = read_request(self.ctx, vlm)
+        if request.visuals and request.audio_path is not None:
+            raise RuntimeError("ZERO FALLBACK: one modality per request - this flow reads the image or video and would "
+                               "leave the sound unread; provide --audio or --input-image / --input-video, not both.")
 
         # ── DeepStack detection (data-driven from the LM graph spec) ──
         # R30 mirror of pytorch/core/flow/vlm.py: a Qwen3-VL/omni-lineage LM graph
@@ -316,167 +212,17 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
                 "deepstack_visual_embeds.N inputs - inconsistent container graph.")
 
+        # ── Step 2: the vectors of the image, the video or the sound, and the prompt that holds their places ──
+        vectors: Dict[str, Tensor] = {}
         deepstack_embeds: List[Tensor] = []
-        if text_only:
-            # ── Step 2 (text-only→speech): no modality tower runs; the
-            # deepstack injection rides the empty-stub form built in
-            # the decode loop below. R30 mirror. ──
-            _log.debug("   [vlm] text-only\u2192speech form engaged - "
-                       "no modality input; deepstack rides the empty stubs")
-            n_modal = 0
-            modal_embeds = None
-            span_token_id = None
-            span_content_type = None
-        elif has_image and _le:
-            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
-            modal_embeds, n_modal, (t, h, wgrid) = run_longest_edge_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, resolved.get("global.image_sizes"), dtype, merge, _read_small_ints)
-            span_token_id, span_content_type = image_token_id, "image"
-        elif has_image and _fs:
-            _ops = (self._ensure_weights_loaded, self._execute_component, self._get_component_output, self._unload_component_weights)
-            modal_embeds, n_modal, (t, h, wgrid) = run_fixed_square_vision(self.ctx, _ops, vlm, vision_name, _vis_tensors, pixel_values, dtype)
-            span_token_id, span_content_type = image_token_id, "image"
-        elif has_visual:
-            # ── Step 2 (visual): vision encoder forward - the video path
-            # rides the SAME tower with its own patch stream and grid
-            # (temporal dim > 1); only the placeholder token and the
-            # M-RoPE temporal scale differ downstream. R30 mirror. ──
-            vis_pixels = pixel_values if has_image else pixel_values_videos
-            vis_grid = grid_thw if has_image else video_grid_thw
-            _log.debug(f"   [{vision_name}] Running vision forward...")
-            start = time.perf_counter()
-            self._ensure_weights_loaded(vision_name)
-            resolved[f"{vision_name}.hidden_states"] = vis_pixels
-            resolved["global.hidden_states"] = vis_pixels
-            resolved[f"{vision_name}.grid_thw"] = vis_grid
-            resolved["global.grid_thw"] = vis_grid
-            self._execute_component(vision_name, "forward", None)
-            modal_embeds = self._get_component_output(vision_name)
-            if modal_embeds is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: vision component '{vision_name}' "
-                    f"produced no output.")
-            if modal_embeds.ndim == 2:
-                n, h = modal_embeds.shape
-                modal_embeds = modal_embeds.reshape(1, n, h)
-            modal_embeds = modal_embeds.to(dtype)
-            n_modal = modal_embeds.shape[1]
-            if has_deepstack:
-                # The builder names the vision tuple's flattened extras
-                # output_1..N ((hidden, [deepstack x3]) return).
-                for k in range(1, len(ds_input_names) + 1):
-                    t = resolved.get(f"{vision_name}.output_{k}")
-                    if not isinstance(t, Tensor):
-                        raise RuntimeError(
-                            f"ZERO FALLBACK: LM graph declares "
-                            f"{len(ds_input_names)} deepstack inputs but vision "
-                            f"component '{vision_name}' produced no output_{k}.")
-                    deepstack_embeds.append(t.to(dtype))
-            _log.debug("%s", f"   [{vision_name}] {n_modal} vision tokens in "
-                             f"{(time.perf_counter() - start) * 1000:.0f}ms"
-                             + (f" (+{len(deepstack_embeds)} deepstack levels)"
-                                if deepstack_embeds else ""))
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(vision_name)
-                release_flow_memory(self.ctx.primary_device)
-            t, h, wgrid = _read_small_ints(vis_grid, 3)
-            expected = image_positions([(t, h, wgrid)], merge)
-            if n_modal != expected and not has_deepstack:
-                # Vision towers returning BaseModelOutputWithPooling(last_hidden_state, pooler_output)
-                # emit unmerged patch tokens on output_0 and merged LM-dim tokens on output_1.
-                alt = resolved.get(f"{vision_name}.output_1")
-                if isinstance(alt, Tensor) and alt.ndim in (2, 3):
-                    alt_n = alt.shape[0] if alt.ndim == 2 else alt.shape[1]
-                    if alt_n == expected:
-                        if alt.ndim == 2:
-                            n_a, h_a = alt.shape
-                            alt = alt.reshape(1, n_a, h_a)
-                        modal_embeds = alt.to(dtype)
-                        n_modal = modal_embeds.shape[1]
-            if n_modal != expected:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: vision output has {n_modal} tokens but "
-                    f"grid {t}x{h}x{wgrid} / merge {merge} expects {expected}.")
-            if has_image:
-                span_token_id = image_token_id
-                span_content_type = "image"
-            else:
-                span_token_id = vlm.get("video_token_id")
-                if span_token_id is None:
-                    raise RuntimeError(
-                        "ZERO FALLBACK: topology.flow.vlm carries no "
-                        "video_token_id - video understanding needs it.")
-                span_content_type = "video"
-        else:
-            # ── Step 2 (audio): mel features → audio tower forward ──
-            # R30 mirror of the compiled audio branch: the mel DSP is the
-            # SHARED numpy core (R34 boundary I/O), features cross into
-            # the arena as Tensor.
-            _log.debug(f"   [{audio_name}] Running audio forward...")
-            start = time.perf_counter()
-            self._ensure_weights_loaded(audio_name)
-            _ap = vlm.get("audio_preprocessing") or {}
-            from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), _ap, "topology.json flow.vlm.audio_preprocessing")
-            L = int(feats_np.shape[1])
-            lm_cfg_a = self.ctx.pkg.defaults.get("lm_config", {})
-            _n_window = lm_cfg_a.get("audio_n_window")
-            if _n_window is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio_n_window missing from lm_config "
-                    "- the registry must map it for audio understanding.")
-            _W = 2 * int(_n_window)
-
-            def _aftercnn(x: int) -> int:
-                return (((x + 1) // 2 + 1) // 2 + 1) // 2
-
-            _nc = (L + _W - 1) // _W
-            _tail = L - (_nc - 1) * _W
-            n_modal = _aftercnn(_W) * (_nc - 1) + _aftercnn(_tail)
-            feats = Tensor.from_numpy(
-                np.ascontiguousarray(feats_np)).to(self.ctx.compute_dtype(audio_name))
-            resolved[f"{audio_name}.input_features"] = feats
-            resolved["global.input_features"] = feats
-            _flens = Tensor.from_numpy(np.array([L], dtype=np.int64))
-            resolved[f"{audio_name}.feature_lens"] = _flens
-            resolved["global.feature_lens"] = _flens
-            _alens = Tensor.from_numpy(np.array([n_modal], dtype=np.int64))
-            resolved[f"{audio_name}.aftercnn_lens"] = _alens
-            resolved["global.aftercnn_lens"] = _alens
-            self._execute_component(audio_name, "forward", None)
-            modal_embeds = self._get_component_output(audio_name)
-            if modal_embeds is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio component '{audio_name}' "
-                    f"produced no output.")
-            if modal_embeds.ndim == 2:
-                n, h = modal_embeds.shape
-                modal_embeds = modal_embeds.reshape(1, n, h)
-            modal_embeds = modal_embeds.to(dtype)
-            if modal_embeds.shape[1] != n_modal:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio output has "
-                    f"{modal_embeds.shape[1]} tokens but aftercnn({L}) "
-                    f"expects {n_modal}.")
-            _log.debug(f"   [{audio_name}] {n_modal} audio tokens "
-                       f"(L={L} mel frames) in "
-                       f"{(time.perf_counter() - start) * 1000:.0f}ms")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(audio_name)
-                release_flow_memory(self.ctx.primary_device)
-            span_token_id = vlm.get("audio_token_id")
-            if span_token_id is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: topology.flow.vlm carries no "
-                    "audio_token_id - audio understanding needs it.")
-            span_content_type = "audio"
-
-        # ── Step 3: tokenize prompt around the modality span ──
-        if text_only:
-            prefix_ids = self._tokenize_text_only(str(prompt))
-            suffix_ids = []
-        else:
-            prefix_ids, suffix_ids = self._tokenize_around_span(
-                str(prompt), span_token_id, span_content_type)
+        if request.visuals:
+            seen = visual_vectors(self, vlm, request.visuals, len(ds_input_names))
+            vectors[request.visuals[0].sense] = seen.main
+            deepstack_embeds = [level.to(dtype) for level in seen.levels]
+        elif request.audio_path is not None:
+            vectors["audio"] = sound_vectors(self, vlm, request.audio_path, windowed_stem_pass)
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
+                             [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
@@ -506,60 +252,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # experts off the FUSED graph - Qwen3-Omni on unified memory, 2026-10-14).
         self._ensure_weights_loaded(lm_name)
 
-        parts: List[Tensor] = []
-        if prefix_ids:
-            parts.append(token_rows([prefix_ids], dtype=dtype))
-        if modal_embeds is not None:
-            if has_image and _le:
-                _rows = image_row_tokens(lm_cfg, h // merge, "runtime/defaults.json lm_config")
-                modal_embeds = with_row_tokens(modal_embeds, len(_rows), token_rows([_rows], dtype=dtype))
-                n_modal = int(modal_embeds.shape[1])
-            parts.append(modal_embeds)
-        if suffix_ids:
-            parts.append(token_rows([suffix_ids], dtype=dtype))
-        if not parts:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow assembled an empty context "
-                "(no prompt tokens and no modality embeds).")
-        context_embeds = (nbxtensor.cat(parts, dim=1)
-                          if len(parts) > 1 else parts[0])
+        context_embeds = self._context_of(turn, token_rows, vectors, dtype)
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids))))
 
-        # Visual spans get the 3-D grid planes with a temporal scale;
-        # audio spans use 1-D text-style positions (vendor audio-only
-        # branch). Temporal scale - R30 mirror of the compiled flow:
-        # position_id_per_seconds present → image ×pids, video
-        # ×(second_per_grid × pids); absent (legacy mrope) → plain +1.
-        _t_scale = 1.0
-        if has_visual:
-            _pids = lm_cfg.get("position_id_per_seconds")
-            if _pids is not None:
-                _spg = 1.0
-                if has_video:
-                    if video_spg is None:
-                        raise RuntimeError(
-                            "ZERO FALLBACK: video request missing "
-                            "global.video_second_per_grid.")
-                    _spg = _read_small_float(video_spg)
-                _t_scale = _spg * float(_pids)
-        segments: List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]] = []
-        if prefix_ids:
-            segments.append(("text", len(prefix_ids), None))
-        if has_visual and merge is not None and not _le:
-            segments.append(("visual", n_modal,
-                             (t, h // merge, wgrid // merge, _t_scale)))
-        elif n_modal:
-            segments.append(("text", n_modal, None))
-        if suffix_ids:
-            segments.append(("text", len(suffix_ids), None))
         # Positions in the form the LM graph declares - R30 mirror of the
         # compiled flow (rank 2: one index per token; rank 3: M-RoPE planes).
         _pos_rank = self._lm_position_rank(_lm_dag_tensors)
         if _pos_rank == 3:
-            base_positions_np, next_pos = self._build_mrope_positions_np(segments)
+            base_positions_np, next_pos = self._build_mrope_positions_np(
+                turn.segments(time_scale(self.ctx, request.visuals)))
         else:
             next_pos = int(context_embeds.shape[1])
             base_positions_np = np.arange(next_pos, dtype=np.int64).reshape(1, -1)
@@ -569,8 +273,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         start = time.perf_counter()
         generated_ids: List[int] = []
 
-        img_span_start = len(prefix_ids)
-        if has_deepstack and not has_visual:
+        if has_deepstack and not request.visuals:
             # Audio requests on a DeepStack graph feed the empty-stub
             # form (all-False mask + zero-length embeds) - R30 mirror.
             _h_ds = context_embeds.shape[2]
@@ -621,14 +324,13 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 # of the compiled flow): expanded [B,S,H] for the omni
                 # masked_scatter contract, flat [B,S] where the text model
                 # indexes with the mask directly.
-                _mask_rank = len(
-                    (_lm_dag_tensors.get("input::visual_pos_masks") or {})
-                    .get("shape") or [1, 1, 1])
+                _mask_rank = len(_lm_dag_tensors["input::visual_pos_masks"]["shape"])
                 _mask_np = (np.zeros((1, _s), dtype=bool) if _mask_rank == 2
                             else np.zeros((1, _s, context_embeds.shape[2]),
                                           dtype=bool))
-                if has_visual and not _steps.one_token:
-                    _mask_np[0, img_span_start:img_span_start + n_modal] = True
+                if not _steps.one_token:
+                    for _lo, _hi in turn.spans("image", "video"):
+                        _mask_np[0, _lo:_hi] = True
                 _mask = Tensor.from_numpy(_mask_np)
                 resolved["visual_pos_masks"] = _mask
                 resolved["global.visual_pos_masks"] = _mask
@@ -698,10 +400,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _tap = _joined_tap(_tap_rows, nbxtensor.cat)
             from neurobrix.triton.flow.speech import SpeechLeg
             SpeechLeg(self).run({
-                "input_ids": (list(prefix_ids)
-                              + ([int(span_token_id)] * int(n_modal)
-                                 if n_modal else [])
-                              + list(suffix_ids)),
+                "input_ids": list(turn.ids),
                 "generated_ids": generated_ids,
                 "context_embeds": context_embeds,
                 "hidden_tap": _tap,
@@ -716,11 +415,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             postprocess_text_output_np as postprocess_text_output,
         )
         postprocess_text_output(self.ctx)
-        out_var = vlm.get("output", {}).get("variable",
-                                            "global.generated_text")
-        if out_var and resolved.get("global.transcription") is not None:
-            resolved[out_var] = resolved["global.transcription"]
-        return self._resolved_with_the_prefilled_ids(prefix_ids + [span_token_id] * n_modal + suffix_ids)
+        return self._resolved_with_the_prefilled_ids(turn.ids)
 
     # ─── staged-splice contract (MiniCPM-o class; R30 mirror) ─────────
 
@@ -768,13 +463,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
 
-        vision_name = vlm.get("vision_component")
-        proj_name = vlm.get("vision_projection_component")
         lm_name, token_rows, logits_of = self._decoder()
-        audio_name = vlm.get("audio_component")
-        aproj_name = vlm.get("audio_projection_component")
-        pre = vlm.get("preprocessing") or {}
-        apre = vlm.get("audio_preprocessing") or {}
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         # Positions discriminator (R30 mirror): plain [B, S] positions
@@ -793,169 +482,21 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"{_pos_rank} - an M-RoPE staged variant needs its own "
                 "position builder.")
 
-        in_cfg = vlm.get("input", {})
-        prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))
-        if not prompt:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires a text prompt.")
-        all_pixel_values = resolved.get("global.all_pixel_values")
-        patch_mask = resolved.get("global.patch_attention_mask")
-        tgt_sizes = resolved.get("global.tgt_sizes")
-        audio_path = resolved.get("global.audio_path")
-        has_image = all_pixel_values is not None
-        has_audio = audio_path is not None
-        if has_image and has_audio:
-            raise RuntimeError(
-                "ZERO FALLBACK: staged vlm v1 accepts one modality per "
-                "request - image XOR audio (mixed-modality lands with a "
-                "multi-span splice extension).")
-        if has_image and (patch_mask is None or tgt_sizes is None):
-            raise RuntimeError(
-                "ZERO FALLBACK: image request missing patch_attention_mask "
-                "/ tgt_sizes - the declared image preprocessing emits all "
-                "three vision inputs.")
-
-        # ── Stage 1 (image): vision tower → projection ──
-        modal_embeds: Optional[Tensor] = None      # [n_modal, H]
-        span_ids: Tuple[Optional[int], Optional[int]] = (None, None)
-        span_kind: Optional[str] = None
-        if has_image:
-            if not proj_name:
-                raise RuntimeError(
-                    "ZERO FALLBACK: staged vision chain requires "
-                    "vision_projection_component in topology.flow.vlm.")
-            _log.debug(f"   [{vision_name}] Running vision forward...")
-            start = time.perf_counter()
-            self._ensure_weights_loaded(vision_name)
-            # CLI host tensors alias into the resolver; the executor's
-            # component-input boundary converts them for the arena.
-            # BOTH the component-scoped and the global slots are written
-            # (the topology connections route global.* - omni precedent).
-            resolved[f"{vision_name}.all_pixel_values"] = all_pixel_values
-            resolved["global.all_pixel_values"] = all_pixel_values
-            resolved[f"{vision_name}.patch_attention_mask"] = patch_mask
-            resolved["global.patch_attention_mask"] = patch_mask
-            resolved[f"{vision_name}.tgt_sizes"] = tgt_sizes
-            resolved["global.tgt_sizes"] = tgt_sizes
-            self._execute_component(vision_name, "forward", None)
-            vis_hidden = self._get_component_output(vision_name)
-            if vis_hidden is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: vision component '{vision_name}' "
-                    f"produced no output.")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(vision_name)
-                release_flow_memory(self.ctx.primary_device)
-
-            self._ensure_weights_loaded(proj_name)
-            resolved[f"{proj_name}.x"] = vis_hidden.to(self.ctx.compute_dtype(proj_name))
-            resolved["global.x"] = resolved[f"{proj_name}.x"]
-            resolved[f"{proj_name}.tgt_sizes"] = tgt_sizes
-            self._execute_component(proj_name, "forward", None)
-            proj_out = self._get_component_output(proj_name)
-            if proj_out is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: projection component '{proj_name}' "
-                    f"produced no output.")
-            modal_embeds = proj_out.reshape(
-                -1, proj_out.shape[-1]).to(dtype)
-            _log.debug(f"   [{vision_name}->{proj_name}] "
-                       f"{modal_embeds.shape[0]} vision tokens in "
-                       f"{(time.perf_counter() - start) * 1000:.0f}ms")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(proj_name)
-                release_flow_memory(self.ctx.primary_device)
-            span_ids = (pre.get("image_start_token_id"),
-                        pre.get("image_end_token_id"))
-            span_kind = "image"
-
-        # ── Stage 1 (audio): mel → audio tower → projection(+pool) ──
-        elif has_audio:
-            if not audio_name or not aproj_name:
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio request needs audio_component + "
-                    "audio_projection_component in topology.flow.vlm.")
-            _log.debug(f"   [{audio_name}] Running audio forward...")
-            start = time.perf_counter()
-            from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")
-            L = int(feats_np.shape[1])
-            s_cnn = (L - 1) // 2 + 1     # stride-2 conv stem length
-            # Chunked additive encoder mask - R30 mirror of the compiled
-            # branch (vendor get_audio_embedding: all-False padding at
-            # batch 1, chunk mask allowed[i, j] = j < ((i//chunk)+1)*chunk
-            # filled to -inf; chunk = audio_chunk_length seconds of
-            # post-stem frames).
-            _lm_cfg_a = defaults.get("lm_config", {})
-            chunk_len = _lm_cfg_a.get("audio_chunk_length")
-            sr_a = apre.get("sample_rate")
-            hop_a = apre.get("hop_length")
-            pool_k = _lm_cfg_a.get("audio_pool_step")
-            if (chunk_len is None or sr_a is None or hop_a is None
-                    or pool_k is None):
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio chain needs "
-                    "lm_config.audio_chunk_length + audio_pool_step and "
-                    "audio_preprocessing.sample_rate/hop_length - "
-                    "registry-emitted, missing from this build.")
-            chunk = int(float(chunk_len) * ((int(sr_a) // int(hop_a)) // 2))
-            idx = np.arange(s_cnn)
-            allowed = idx[None, :] < ((idx[:, None] // chunk) + 1) * chunk
-            attn_np = np.where(allowed, np.float32(0.0),
-                               np.float32(-np.inf)).astype(np.float32)
-            attn = Tensor.from_numpy(np.ascontiguousarray(
-                attn_np.reshape(1, 1, s_cnn, s_cnn))).to(self.ctx.compute_dtype(audio_name))
-            feats = Tensor.from_numpy(np.ascontiguousarray(
-                feats_np[None])).to(self.ctx.compute_dtype(audio_name))
-            self._ensure_weights_loaded(audio_name)
-            resolved[f"{audio_name}.input_features"] = feats
-            resolved["global.input_features"] = feats
-            resolved[f"{audio_name}.attention_mask"] = attn
-            resolved["global.attention_mask"] = attn
-            self._execute_component(audio_name, "forward", None)
-            aud_hidden = self._get_component_output(audio_name)
-            if aud_hidden is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio component '{audio_name}' "
-                    f"produced no output.")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(audio_name)
-                release_flow_memory(self.ctx.primary_device)
-
-            self._ensure_weights_loaded(aproj_name)
-            resolved[f"{aproj_name}.audio_features"] = aud_hidden.to(self.ctx.compute_dtype(aproj_name))
-            resolved["global.audio_features"] = \
-                resolved[f"{aproj_name}.audio_features"]
-            self._execute_component(aproj_name, "forward", None)
-            aproj_out = self._get_component_output(aproj_name)
-            if aproj_out is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio projection component "
-                    f"'{aproj_name}' produced no output.")
-            n_expected = (s_cnn - int(pool_k)) // int(pool_k) + 1
-            if aproj_out.shape[1] != n_expected:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio projection produced "
-                    f"{aproj_out.shape[1]} tokens but the pooling "
-                    f"arithmetic ((({L}-1)//2+1 - {pool_k})//{pool_k}+1) "
-                    f"expects {n_expected}.")
-            modal_embeds = aproj_out.reshape(
-                -1, aproj_out.shape[-1]).to(dtype)
-            _log.debug(f"   [{audio_name}->{aproj_name}] "
-                       f"{modal_embeds.shape[0]} audio tokens (L={L} mel "
-                       f"frames) in {(time.perf_counter() - start) * 1000:.0f}ms")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(aproj_name)
-                release_flow_memory(self.ctx.primary_device)
-            span_ids = (apre.get("audio_start_token_id"),
-                        apre.get("audio_end_token_id"))
-            span_kind = "audio"
-
-        # ── Stage 2: token ids with the placeholder run ──
-        ids, span_lo, span_hi = self._tokenize_with_placeholder_run(
-            str(prompt), span_kind, span_ids,
-            facts_of(self.ctx.modules.get("tokenizer"), "vlm staged splice (triton)").unk_token_id,
-            0 if modal_embeds is None else int(modal_embeds.shape[0]))
+        # ── Stage 1: the vectors of the image, the video or the sound; stage 2: the prompt that holds their places ──
+        request = read_request(self.ctx, vlm)
+        if request.visuals and request.audio_path is not None:
+            raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
+                               "--input-video, not both.")
+        vis_src = aud_src = None                     # [n, width], as the graph's masked_scatter reads them
+        if request.visuals:
+            vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
+            vis_src = vis_src.reshape(-1, vis_src.shape[-1])
+        elif request.audio_path is not None:
+            aud_src = sound_vectors(self, vlm, request.audio_path, chunked_attention_passes).to(dtype)
+            aud_src = aud_src.reshape(-1, aud_src.shape[-1])
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
+                             () if aud_src is None else [int(aud_src.shape[0])])
+        ids = list(turn.ids)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -990,18 +531,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The speech contract's tts template (`core.flow.base.tts_template`): the tts-bos marker ends the assistant
         # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
         _tts_tail, _tts_stops = tts_template(self.ctx.pkg.topology.get("flow", {}).get("speech") or {},
-                                             resolved.get("global.mode"), span_kind)
-        ids = list(ids) + _tts_tail
+                                             resolved.get("global.mode"), None if aud_src is None else "audio")
+        ids = ids + _tts_tail
         eos_ids |= _tts_stops
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
-        # the context embeds the full ids, unk placeholders included.
+        # the context embeds the full ids, placeholders included.
         context_embeds = token_rows([ids], dtype=dtype)
         hidden_size = context_embeds.shape[2]
         _zero_stub = Tensor.from_numpy(
             np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
-        vis_src = modal_embeds if span_kind == "image" else _zero_stub
-        aud_src = modal_embeds if span_kind == "audio" else _zero_stub
+        vis_src = _zero_stub if vis_src is None else vis_src
+        aud_src = _zero_stub if aud_src is None else aud_src
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
                    f"context={context_embeds.shape[1]})...")
@@ -1024,10 +565,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             vis_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             if not _steps.one_token:
-                if span_kind == "image":
-                    vis_mask_np[0, span_lo:span_hi, :] = True
-                elif span_kind == "audio":
-                    aud_mask_np[0, span_lo:span_hi, :] = True
+                for _lo, _hi in turn.spans("image", "video"):
+                    vis_mask_np[0, _lo:_hi, :] = True
+                for _lo, _hi in turn.spans("audio"):
+                    aud_mask_np[0, _lo:_hi, :] = True
             position_ids = Tensor.from_numpy(
                 np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
             for _key, _value in (
@@ -1088,75 +629,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             postprocess_text_output_np as postprocess_text_output,
         )
         postprocess_text_output(self.ctx)
-        out_var = vlm.get("output", {}).get("variable",
-                                            "global.generated_text")
-        if out_var and resolved.get("global.transcription") is not None:
-            resolved[out_var] = resolved["global.transcription"]
         return self._resolved_with_the_prefilled_ids(ids)
-
-    def _tokenize_with_placeholder_run(
-            self, prompt: str, span_kind: Optional[str],
-            span_ids: Tuple[Optional[int], Optional[int]],
-            unk_id: Optional[int], n_modal: int
-    ) -> Tuple[List[int], int, int]:
-        """Vendor placeholder-run id assembly - text-only boundary,
-        byte-mirror of core VLMEngine._tokenize_with_placeholder_run
-        (see its docstring for the vendor _convert_omni_to_inputs
-        grounding). Returns (ids, span_lo, span_hi); (ids, 0, 0) for
-        text-only requests."""
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        if span_kind is None:
-            content = prompt
-        else:
-            if unk_id is None or span_ids[0] is None or span_ids[1] is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: staged splice needs the tokenizer's "
-                    f"unk_token_id fact + the {span_kind} start/end token ids "
-                    "(registry-emitted).")
-            if n_modal <= 0:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: {span_kind} chain produced no tokens.")
-            # skip_special_tokens=False is MANDATORY - R30 mirror of the
-            # compiled flow: the engine-internal tokenizer runner defaults
-            # to skipping special ids on decode, and the placeholder
-            # markers ARE special ids (they would decode to "").
-            s_start = tokenizer.decode([int(span_ids[0])],
-                                       skip_special_tokens=False)
-            s_unk = tokenizer.decode([int(unk_id)],
-                                     skip_special_tokens=False)
-            s_end = tokenizer.decode([int(span_ids[1])],
-                                     skip_special_tokens=False)
-            content = s_start + s_unk * n_modal + s_end + "\n" + prompt
-        messages = [{"role": "user", "content": content}]
-        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
-        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
-        try:
-            ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True, **_tk)
-        except Exception as e:
-            raise RuntimeError(
-                "ZERO FALLBACK: the embedded tokenizer could not apply its "
-                "chat template - the staged vlm flow requires a text chat "
-                "template.") from e
-        if hasattr(ids, "input_ids"):
-            ids = ids.input_ids
-        ids = list(ids[0] if ids and isinstance(ids[0], (list, tuple))
-                   else ids)
-        if span_kind is None:
-            return ids, 0, 0
-        positions = [i for i, tid in enumerate(ids) if tid == int(unk_id)]
-        first, last = (positions[0], positions[-1]) if positions else (0, -1)
-        if (len(positions) != n_modal
-                or positions != list(range(first, last + 1))):
-            raise RuntimeError(
-                "ZERO FALLBACK: placeholder run not recovered after "
-                f"templating ({len(positions)} unk positions, expected a "
-                f"contiguous run of {n_modal}) - the embedded tokenizer "
-                "did not round-trip the placeholder tokens.")
-        return ids, first, last + 1
 
     # ─── M-RoPE masked-splice contract (bailingmm class; R30 mirror) ──
 
@@ -1176,18 +649,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
 
-        vision_name = vlm.get("vision_component")
-        vproj_name = vlm.get("vision_projection_component")
-        audio_name = vlm.get("audio_component")
-        aproj_name = vlm.get("audio_projection_component")
         lm_name, token_rows, logits_of = self._decoder()
-        pre = vlm.get("preprocessing") or {}
-        apre = vlm.get("audio_preprocessing") or {}
-        merge = vlm.get("spatial_merge_size")
-        if not merge:
-            raise RuntimeError(
-                "ZERO FALLBACK: the M-RoPE masked-splice contract requires "
-                "topology.flow.vlm.spatial_merge_size.")
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
         _missing = [n for n in ("inputs_embeds", "position_ids",
@@ -1205,161 +667,18 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 f"(position_ids rank 3 [3, B, S]); the graph declares rank "
                 f"{_pos_rank}.")
 
-        in_cfg = vlm.get("input", {})
-        prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))
-        if not prompt:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires a text prompt.")
-        pixel_values = resolved.get(
-            in_cfg.get("image_variable", "global.pixel_values"))
-        grid_thw = resolved.get(
-            in_cfg.get("grid_variable", "global.image_grid_thw"))
-        pixel_values_videos = resolved.get("global.pixel_values_videos")
-        video_grid_thw = resolved.get("global.video_grid_thw")
-        audio_path = resolved.get("global.audio_path")
-        has_image = pixel_values is not None
-        has_video = pixel_values_videos is not None
-        has_audio = audio_path is not None
-        if has_image and has_video:
-            raise RuntimeError(
-                "ZERO FALLBACK: one visual modality per request - provide "
-                "--input-image or --input-video, not both.")
-        if has_image and grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: image request missing the grid input "
-                f"({in_cfg.get('grid_variable')}).")
-        if has_video and video_grid_thw is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: video request missing the grid input "
-                "(global.video_grid_thw).")
-        has_visual = has_image or has_video
-
-        img_embeds: Optional[Tensor] = None
-        aud_embeds: Optional[Tensor] = None
-        vis_grid_llm: Optional[Tuple[int, int, int]] = None
-
-        # ── Stage 1 (visual): vision tower → projection ──
-        if has_visual:
-            if not vision_name or not vproj_name:
-                raise RuntimeError(
-                    "ZERO FALLBACK: the visual chain needs vision_component "
-                    "+ vision_projection_component in topology.flow.vlm.")
-            vis_pixels = pixel_values if has_image else pixel_values_videos
-            vis_grid = grid_thw if has_image else video_grid_thw
-            _log.debug(f"   [{vision_name}] Running vision forward...")
-            start = time.perf_counter()
-            self._ensure_weights_loaded(vision_name)
-            # CLI host tensors alias into the resolver; the executor's
-            # component-input boundary converts them for the arena.
-            resolved[f"{vision_name}.hidden_states"] = vis_pixels
-            resolved["global.hidden_states"] = vis_pixels
-            resolved[f"{vision_name}.grid_thw"] = vis_grid
-            resolved["global.grid_thw"] = vis_grid
-            self._execute_component(vision_name, "forward", None)
-            vis_out = self._get_component_output(vision_name)
-            if vis_out is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: vision component '{vision_name}' "
-                    f"produced no output.")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(vision_name)
-                release_flow_memory(self.ctx.primary_device)
-
-            self._ensure_weights_loaded(vproj_name)
-            # NOTE: `global.image_embeds` is the topology's connection
-            # source for BOTH the projection input (raw tower output) and
-            # the LM input (projected rows); the decode loop rewrites it
-            # with the projected rows before every LM forward.
-            _vin = vis_out.reshape(-1, vis_out.shape[-1]).to(self.ctx.compute_dtype(vproj_name))
-            resolved[f"{vproj_name}.image_embeds"] = _vin
-            resolved["global.image_embeds"] = _vin
-            self._execute_component(vproj_name, "forward", None)
-            proj_out = self._get_component_output(vproj_name)
-            if proj_out is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: vision projection component "
-                    f"'{vproj_name}' produced no output.")
-            img_embeds = proj_out.reshape(-1, proj_out.shape[-1]).to(dtype)
-            t, h, wg = _read_small_ints(vis_grid, 3)
-            vis_grid_llm = (t, h // merge, wg // merge)
-            expected = image_positions([(t, h, wg)], merge)
-            if int(img_embeds.shape[0]) != expected:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: the visual chain produced "
-                    f"{int(img_embeds.shape[0])} tokens but grid "
-                    f"{t}x{h}x{wg} / merge {merge} expects {expected}.")
-            _log.debug(f"   [{vision_name}->{vproj_name}] {expected} vision "
-                       f"tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(vproj_name)
-                release_flow_memory(self.ctx.primary_device)
-
-        # ── Stage 1 (audio): mel → audio tower → projection ──
-        if has_audio:
-            if not audio_name or not aproj_name:
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio request needs audio_component + "
-                    "audio_projection_component in topology.flow.vlm.")
-            _log.debug(f"   [{audio_name}] Running audio forward...")
-            start = time.perf_counter()
-            from neurobrix.core.module.audio import mel_dsp
-            feats_np = mel_dsp.vlm_audio_mel(str(audio_path), apre, "topology.json flow.vlm.audio_preprocessing")
-            L = int(feats_np.shape[1])
-            _lm_cfg_a = defaults.get("lm_config", {})
-            _k = _lm_cfg_a.get("audio_ds_kernel_size")
-            _s = _lm_cfg_a.get("audio_ds_stride")
-            if _k is None or _s is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: audio_ds_kernel_size / audio_ds_stride "
-                    "missing from lm_config - the registry must map them "
-                    "for audio understanding.")
-            _l1 = (L - 1) // 2 + 1
-            _l2 = (_l1 - int(_k) + 2 * (int(_k) // 2)) // int(_s) + 1
-            self._ensure_weights_loaded(audio_name)
-            _x = Tensor.from_numpy(
-                np.ascontiguousarray(feats_np.T[None])).to(self.ctx.compute_dtype(audio_name))  # [1,L,mel]
-            resolved[f"{audio_name}.x"] = _x
-            resolved["global.x"] = _x
-            self._execute_component(audio_name, "forward", None)
-            aud_hidden = self._get_component_output(audio_name)
-            if aud_hidden is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio component '{audio_name}' "
-                    f"produced no output.")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(audio_name)
-                release_flow_memory(self.ctx.primary_device)
-
-            self._ensure_weights_loaded(aproj_name)
-            _ain = aud_hidden.to(self.ctx.compute_dtype(aproj_name))
-            resolved[f"{aproj_name}.audio_feats"] = _ain
-            resolved["global.audio_feats"] = _ain
-            self._execute_component(aproj_name, "forward", None)
-            aproj_out = self._get_component_output(aproj_name)
-            if aproj_out is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: audio projection component "
-                    f"'{aproj_name}' produced no output.")
-            aud_embeds = aproj_out.reshape(-1, aproj_out.shape[-1]).to(dtype)
-            if int(aud_embeds.shape[0]) != _l2:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: the audio chain produced "
-                    f"{int(aud_embeds.shape[0])} tokens but the vendor "
-                    f"length arithmetic on {L} mel frames "
-                    f"(({L}-1)//2+1 then k={_k} s={_s}) expects {_l2}.")
-            _log.debug(f"   [{audio_name}->{aproj_name}] {_l2} audio tokens "
-                       f"(L={L} mel frames) in "
-                       f"{(time.perf_counter() - start) * 1000:.0f}ms")
-            if not self.ctx.persistent_mode:
-                self._unload_component_weights(aproj_name)
-                release_flow_memory(self.ctx.primary_device)
-
-        # ── Stage 2: prompt ids with both placeholder runs ──
-        ids, img_span, aud_span = self._build_masked_splice_ids(
-            str(prompt), vlm, pre, apre,
-            0 if img_embeds is None else int(img_embeds.shape[0]),
-            0 if aud_embeds is None else int(aud_embeds.shape[0]),
-            is_video=has_video)
+        # ── Stage 1: the vectors of the image or video and of the sound; stage 2: the prompt that holds their places ──
+        request = read_request(self.ctx, vlm)
+        img_embeds = aud_embeds = None               # [n, width], as the graph's masked_scatter reads them
+        if request.visuals:
+            img_embeds = visual_vectors(self, vlm, request.visuals).main.to(dtype)
+            img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
+        if request.audio_path is not None:
+            aud_embeds = sound_vectors(self, vlm, request.audio_path, strided_projection_pass).to(dtype)
+            aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
+                             () if aud_embeds is None else [int(aud_embeds.shape[0])])
+        ids = turn.ids
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -1415,15 +734,15 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
+            if request.visuals or request.audio_path is not None:
+                raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this request also "
+                                   "carries an image, a video or a sound.")
             from neurobrix.triton.flow.image_gen import ImageGenLeg
             from neurobrix.triton.flow.image_gen import _require as _ig_req
             _scales = [int(s) for s in
                        _ig_req(ig_c, "img_gen_scales", "condition layout")]
-            _ptok = int(_ig_req(ig_c, "patch_token_id", "condition layout"))
-            _stok = int(_ig_req(ig_c, "gen_start_token_id",
-                                "condition layout"))
-            _etok = int(_ig_req(ig_c, "gen_end_token_id",
-                                "condition layout"))
+            _ptok, _stok, _etok = (read_fact(lm_cfg, f"image{_name}_token_id", where=LM_CONFIG, kind=int)
+                                   for _name in ("", "_start", "_end"))
             _qtp = str(_ig_req(ig_c, "query_tokens_constant",
                                "query tokens"))
             _gen_ids = list(ids)
@@ -1486,7 +805,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
         base_positions_np, next_pos = self._build_mrope_positions_np(
-            self._mrope_segments(len(ids), img_span, aud_span, vis_grid_llm))
+            turn.segments(time_scale(self.ctx, request.visuals)))
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
                    f"context={context_embeds.shape[1]})...")
@@ -1512,10 +831,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             img_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             aud_mask_np = np.zeros((1, _s, hidden_size), dtype=bool)
             if not _steps.one_token:
-                if img_span[1] > img_span[0]:
-                    img_mask_np[0, img_span[0]:img_span[1], :] = True
-                if aud_span[1] > aud_span[0]:
-                    aud_mask_np[0, aud_span[0]:aud_span[1], :] = True
+                for _lo, _hi in turn.spans("image", "video"):
+                    img_mask_np[0, _lo:_hi, :] = True
+                for _lo, _hi in turn.spans("audio"):
+                    aud_mask_np[0, _lo:_hi, :] = True
             for _key, _value in (
                     ("inputs_embeds", feed_embeds),
                     ("position_ids", position_ids),
@@ -1561,112 +880,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             postprocess_text_output_np as postprocess_text_output,
         )
         postprocess_text_output(self.ctx)
-        out_var = vlm.get("output", {}).get("variable",
-                                            "global.generated_text")
-        if out_var and resolved.get("global.transcription") is not None:
-            resolved[out_var] = resolved["global.transcription"]
         return self._resolved_with_the_prefilled_ids(ids)
-
-    def _build_masked_splice_ids(
-            self, prompt: str, vlm: Dict[str, Any], pre: Dict[str, Any],
-            apre: Dict[str, Any], n_img: int, n_aud: int, is_video: bool
-    ) -> Tuple[List[int], Tuple[int, int], Tuple[int, int]]:
-        """Prompt id assembly with both placeholder runs - text-only
-        boundary, byte-mirror of core
-        VLMEngine._build_masked_splice_ids (see its docstring for the
-        vendor renderer grounding and the template cascade)."""
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        resolved = self.ctx.variable_resolver.resolved
-
-        def _tok_str(tid: Optional[int], what: str) -> str:
-            if tid is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: {what} missing from the topology "
-                    "preprocessing block - the registry must emit it.")
-            return tokenizer.decode([int(tid)], skip_special_tokens=False)
-
-        blocks = ""
-        if n_img > 0:
-            if is_video:
-                _start = pre.get("video_start_token_id")
-                _end = pre.get("video_end_token_id")
-                _patch = vlm.get("video_token_id")
-                _what = "video start/end/patch token id"
-            else:
-                _start = pre.get("image_start_token_id")
-                _end = pre.get("image_end_token_id")
-                _patch = vlm.get("image_token_id")
-                _what = "image start/end/patch token id"
-            blocks += (_tok_str(_start, _what)
-                       + _tok_str(_patch, _what) * n_img
-                       + _tok_str(_end, _what) + "\n")
-        if n_aud > 0:
-            _a_start = apre.get("audio_start_token_id")
-            _a_end = apre.get("audio_end_token_id")
-            _a_patch = vlm.get("audio_token_id")
-            _what_a = "audio start/end/patch token id"
-            blocks += (_tok_str(_a_start, _what_a)
-                       + _tok_str(_a_patch, _what_a) * n_aud
-                       + _tok_str(_a_end, _what_a))
-
-        template = resolved.get("global.prompt_template")
-        if not template:
-            template = vlm.get("prompt_template")
-        if not template:
-            raise RuntimeError(
-                "ZERO FALLBACK: this build declares no prompt template and "
-                "its tokenizer embeds no chat template - the masked-splice "
-                "contract cannot invent role markers. Provide "
-                "topology.flow.vlm.prompt_template (registry-emitted) or "
-                "the request input global.prompt_template "
-                "(--set global.prompt_template='...'), carrying the "
-                "{modality} and {text} markers.")
-        template = str(template)
-        if "{modality}" not in template or "{text}" not in template:
-            raise RuntimeError(
-                "ZERO FALLBACK: the prompt template must carry both the "
-                "{modality} and the {text} marker; got: "
-                f"{template[:120]!r}")
-        text = template.replace("{modality}", blocks).replace("{text}", prompt)
-        ids = tokenizer.encode(text, padding=False, add_special_tokens=False)
-        if hasattr(ids, "input_ids"):
-            ids = ids.input_ids
-        ids = [int(i) for i in (ids[0] if ids and isinstance(ids[0], (list, tuple))
-                                else ids)]
-
-        def _span(patch_id: Optional[int], n: int, kind: str
-                  ) -> Tuple[int, int]:
-            if n <= 0:
-                return (0, 0)
-            positions = [i for i, tid in enumerate(ids)
-                         if tid == int(patch_id)]
-            first = positions[0] if positions else 0
-            last = positions[-1] if positions else -1
-            if (len(positions) != n
-                    or positions != list(range(first, last + 1))):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: the {kind} placeholder run was not "
-                    f"recovered after templating ({len(positions)} "
-                    f"positions, expected a contiguous run of {n}) - the "
-                    "embedded tokenizer did not round-trip the placeholder "
-                    "token.")
-            return (first, last + 1)
-
-        img_span = _span(vlm.get("video_token_id") if is_video
-                         else vlm.get("image_token_id"), n_img,
-                         "video" if is_video else "image")
-        aud_span = _span(vlm.get("audio_token_id"), n_aud, "audio")
-        if (img_span[1] > img_span[0] and aud_span[1] > aud_span[0]
-                and not (img_span[1] <= aud_span[0]
-                         or aud_span[1] <= img_span[0])):
-            raise RuntimeError(
-                "ZERO FALLBACK: the image and audio placeholder runs "
-                f"overlap ({img_span} vs {aud_span}) - the two masks must "
-                "be disjoint (the vendor asserts the same).")
-        return ids, img_span, aud_span
 
     # ─── mrope positions (numpy; mirror of core VLMEngine) ────────────
 
@@ -1695,61 +909,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         positions = np.concatenate(planes, axis=1).reshape(3, 1, -1)
         return positions, offset
 
-    # ─── tokenization around the image span (text-only boundary) ──────
-
-    def _tokenize_around_span(self, prompt: str, span_token_id: int,
-                              content_type: str
-                              ) -> Tuple[List[int], List[int]]:
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
-        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
-            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
-            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=True,
-                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))
-        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
-        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
-        return tokenize_around_span(tokenizer, prompt, span_token_id, content_type, template_kwargs=_tk)
-
-    def _tokenize_text_only(self, prompt: str) -> List[int]:
-        """Chat-template a PLAIN-TEXT prompt (no modality span) - the
-        text-only→speech form of the deepstack class. R30 mirror of
-        pytorch/core/flow/vlm.py._tokenize_text_only."""
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is None:
-            raise RuntimeError(
-                "ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
-        vlm = (self.ctx.pkg.topology.get("flow") or {}).get("vlm") or {}
-        if isinstance(vlm.get("prompt_template"), str) and vlm["prompt_template"]:
-            from neurobrix.core.flow.vlm_fixed_square import tokenize_fixed_square
-            return tokenize_fixed_square(tokenizer, prompt, vlm, self.ctx.pkg.defaults, has_visual=False,
-                                         messages=self.ctx.variable_resolver.resolved.get("global.messages"))[0]
-        messages = [{
-            "role": "user",
-            "content": [{"type": "text", "text": prompt}],
-        }]
-        from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
-        _tk = vlm_thinking_template_kwargs(self.ctx, tokenizer)
-        try:
-            ids = tokenizer.apply_chat_template(
-                messages, tokenize=True, add_generation_prompt=True, **_tk)
-        except Exception:
-            try:
-                ids = tokenizer.apply_chat_template(
-                    [{"role": "user", "content": prompt}],
-                    tokenize=True, add_generation_prompt=True, **_tk)
-            except Exception as e:
-                raise RuntimeError(
-                    "ZERO FALLBACK: the embedded tokenizer could not "
-                    "apply its chat template to a text-only message."
-                ) from e
-        if hasattr(ids, "input_ids"):
-            ids = ids.input_ids
-        return list(ids[0] if ids and isinstance(ids[0], (list, tuple))
-                    else ids)
-
     # ─── helpers (Tensor mirrors) ───────────────────────────────────
 
     _get_component_output = TritonAudioLLMEngine._get_component_output
@@ -1775,23 +934,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         lm_name, token_rows, logits_of = self._decoder()
         dtype = self.ctx.compute_dtype(lm_name)
 
-        in_cfg = vlm.get("input", {})
-        prompt = resolved.get(in_cfg.get("prompt_variable", "global.prompt"))
-        if not prompt:
-            raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
-        pixel_values = resolved.get(in_cfg.get("image_variable", "global.pixel_values"))
-        image = None
-        if pixel_values is not None:
-            image = {"pixel_values": pixel_values, "pixel_position_ids": resolved.get("global.pixel_position_ids")}
-            if image["pixel_position_ids"] is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: vision graph declares pixel_position_ids but preprocessing emitted none."
-                )
-        if resolved.get("global.pixel_values_videos") is not None:
-            raise RuntimeError("ZERO FALLBACK: this flow reads images and sounds; a video request is refused.")
-        placed = placed_vectors(self, vlm, image, resolved.get("global.audio_path"))
-        ids, row_ids, spans = turn = placed_prompt(
-            self.ctx, vlm, prompt, {sense: int(vectors.shape[1]) for sense, vectors in placed.items()})
+        request = read_request(self.ctx, vlm)
+        placed = placed_vectors(self, vlm, request.visuals, request.audio_path)
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
+                             [int(placed["audio"].shape[1])] if "audio" in placed else ())
+        ids = turn.ids
 
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
@@ -1808,20 +955,19 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)       # the rows every layer reads, or None
         if ple_table is not None:
             ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
+            ple_pad = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require_one("pad_token_id")
             ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
 
         def _embed_ple(tok_ids: List[int]) -> Tensor:
             return ple_rows([tok_ids], dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
 
-        parts = [token_rows([ids[start:end]], dtype=dtype) if sense == "text" else placed[sense].to(dtype)
-                 for sense, start, end in turn.pieces()]
-        context_embeds = nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
-        ple_hist: Optional[List[Tensor]] = None if ple_table is None else [_embed_ple(row_ids)]
+        context_embeds = self._context_of(turn, token_rows, placed, dtype)
+        ple_hist: Optional[List[Tensor]] = None if ple_table is None else [_embed_ple(turn.row_ids(ple_pad))]
 
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens,
-                                                image_spans=(spans["image"],) if image else ()))
+                                                image_spans=turn.spans("image", "video")))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):
@@ -1866,7 +1012,4 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
         postprocess_text_output(self.ctx)
-        out_var = vlm.get("output", {}).get("variable", "global.generated_text")
-        if out_var and resolved.get("global.transcription") is not None:
-            resolved[out_var] = resolved["global.transcription"]
         return self._resolved_with_the_prefilled_ids(ids)

@@ -62,46 +62,6 @@ class VLMSteps:
                 + ("no input::position_ids" if decl is None else f"position_ids of rank {rank}") + ".")
         return rank
 
-    @staticmethod
-    def _text_only_request(has_visual: bool, audio_path: Any) -> bool:
-        """A request with no image, video or audio is the text-only form: no modality tower runs and the language
-        model reads the chat-templated prompt alone (the vendor's own processor does the same with text and no
-        image). Whether its output is text or speech is the request mode's business, checked where the speech leg
-        runs."""
-        return not has_visual and audio_path is None
-
-    @staticmethod
-    def _mrope_segments(seq_len: int, img_span: Tuple[int, int],
-                        aud_span: Tuple[int, int],
-                        vis_grid_llm: Optional[Tuple[int, int, int]]):
-        """Segment layout for the M-RoPE builder (R30 mirror): text runs
-        between the modality spans, the visual span as a t/h/w grid, the
-        audio span text-like on the three planes."""
-        spans = []
-        if img_span[1] > img_span[0]:
-            if vis_grid_llm is None:
-                raise RuntimeError(
-                    "ZERO FALLBACK: a visual span needs its llm grid "
-                    "(t, h/merge, w/merge) for the M-RoPE builder.")
-            spans.append((img_span[0], img_span[1], "visual", vis_grid_llm))
-        if aud_span[1] > aud_span[0]:
-            spans.append((aud_span[0], aud_span[1], "text", None))
-        spans.sort(key=lambda s: s[0])
-        segments: List[Tuple[str, int, Optional[Tuple[int, int, int, float]]]] = []
-        cursor = 0
-        for lo, hi, kind, grid in spans:
-            if lo > cursor:
-                segments.append(("text", lo - cursor, None))
-            if kind == "visual":
-                gt, gh, gw = grid
-                segments.append(("visual", hi - lo, (gt, gh, gw, 1.0)))
-            else:
-                segments.append(("text", hi - lo, None))
-            cursor = hi
-        if cursor < seq_len:
-            segments.append(("text", seq_len - cursor, None))
-        return segments
-
 
 # The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
 # Named by the running branch's NeuroTax twin AT THE CALL, never bound at import: the branch is chosen after the imports.

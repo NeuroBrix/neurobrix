@@ -82,7 +82,8 @@ neurobrix run --model zai-org/GLM-4.1V-9B-Thinking \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` | yes | Question / instruction |
-| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone |
+| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone. An image or a video, not both; a model that takes no video, or no sound, refuses one by name |
+| `--fps` | no | Frames a second read from `--input-video`, instead of the rate the model's creator reads; refused for a model whose creator does not choose frames by rate |
 | `--system`, `--chat` | no | Chat-style framing |
 
 Output: `.txt`.

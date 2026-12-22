@@ -6,9 +6,9 @@ the container's preprocessor_config.json named none of them; the Granite conform
 the raw waveform loaded at 16000; and the extractor was chosen, and its mel count overridden, from the shape of the
 first stage's graph input. Now the container's `type` names the front end, every fact that type needs is read at its
 contract type, and a missing, mistyped or impossible fact is refused by name; the graph's shape only fits the time
-axis. A vlm's audio block gives its whisper mel the same way and keeps the clip's own length.
+axis.
 Mutations (each seen red): a default put back in the whisper facts, the n_samples identity dropped, the zero guard
-dropped, the type read with a fallback word, the vlm mel cut to a window.
+dropped, the type read with a fallback word.
 """
 from __future__ import annotations
 
@@ -108,17 +108,6 @@ def test_the_conformer_stacks_by_its_container_s_facts(tmp_path):
 
 def test_the_type_is_never_read_off_the_graph():
     assert not hasattr(mel_dsp, "resolve_preprocessing")
-
-
-def test_a_vlm_audio_block_gives_its_mel_over_the_whole_clip(tmp_path):
-    block = {"type": "whisper_mel", "sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 128}
-    for seconds in (3.0, 41.0):
-        mel = mel_dsp.vlm_audio_mel(_clip(tmp_path, seconds), block, "vlm block")
-        assert mel.shape == (128, int(seconds * 16000) // 160), "the clip keeps its own length, no 30 s window"
-    with pytest.raises(ContractRefusal, match="vlm block has no 'n_mels'"):
-        mel_dsp.vlm_audio_mel(_clip(tmp_path, 1.0), {k: v for k, v in block.items() if k != "n_mels"}, "vlm block")
-    with pytest.raises(ContractRefusal, match="vlm block has no 'type'"):
-        mel_dsp.vlm_audio_mel(_clip(tmp_path, 1.0), {k: v for k, v in block.items() if k != "type"}, "vlm block")
 
 
 #: what the front ends used to carry or read; none may come back

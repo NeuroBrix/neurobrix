@@ -103,7 +103,8 @@ def test_kv_dtype_and_work_use_decoder_component_dtype(tmp_path):
     solver._kv_token_bytes = lambda _c, dt: 1024 if dt == "float16" else 2048
 
     container = MagicMock()
-    container.cache_path = tmp_path                  # a package with no processor: no soft-token margin
+    container.cache_path = tmp_path
+    container.topology = {"flow": {}}                # a model that reads no image: no places in the margin
     container.get_manifest.return_value = {"model_name": "m", "family": "llm", "components": {"decoder": {}}}
     solver._read_lm_config = lambda _c: {
         "component_name": "decoder", "layers": 1, "kv_heads": 1, "k_dim": 64, "v_dim": 64,

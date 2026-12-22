@@ -17,6 +17,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional, Sequence
 from neurobrix.core.runtime.lm_facts import lm_component, reads_rows_at_every_layer
+from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
@@ -194,12 +195,10 @@ class RuntimeExecutor:
                     return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = lm_component(self.pkg.topology)
-                _img_var = (flow.get("vlm", {}).get("input", {})
-                            .get("image_variable", "global.pixel_values"))
+                _img_var = read_fact(flow.get("vlm"), "image_variable", where="topology.json flow.vlm", kind=str)
                 _resolved = self.variable_resolver.resolved
                 _has_modal = (
                     _resolved.get(_img_var) is not None
-                    or _resolved.get("global.pixel_values_videos") is not None
                     or _resolved.get("global.audio_path") is not None)
                 # In-graph-splice builds never take the AR shortcut: their
                 # LM graph's FIRST op is a mandatory bool-mask
