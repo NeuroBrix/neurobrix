@@ -138,7 +138,7 @@ def test_tts_voices_kokoro_voicepack_orpheus_refusal_and_dual_ar_speaker_tag():
         def encode(self, text, add_special_tokens=False):
             return [ord(c) for c in text]
 
-    ids = dual_ar_prompt_ids([1, 2, 3], bos_id=1, interleave_id=99, tokenizer=_FakeTok(), voice="2", defaults={"speaker_tag_template": "<|speaker:{voice}|>"})
+    ids = dual_ar_prompt_ids([1, 2, 3], bos_id=1, modality_id=99, tokenizer=_FakeTok(), voice="2", defaults={"speaker_tag_template": "<|speaker:{voice}|>"})
     assert ids[0] == 99 and ids[-2:] == [2, 3]
 
 

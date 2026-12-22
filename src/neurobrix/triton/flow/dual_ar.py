@@ -7,7 +7,7 @@ then embeds tokens for codec decoder -> waveform.
 No torch imports in hot path.
 """
 
-from neurobrix.core.flow.audio_utils import (dual_ar_prompt_ids, request_voice_from_resolved, dual_ar_sampling,
+from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, request_voice_from_resolved, dual_ar_sampling,
                                               creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
@@ -51,13 +51,13 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     """
 
     @staticmethod
-    def _draw_slow_token(slow_logits: np.ndarray, sem_lo: int, sem_hi: int, im_end_id: int, temperature: float,
+    def _draw_slow_token(slow_logits: np.ndarray, sem_lo: int, sem_hi: int, stop_ids: tuple, temperature: float,
                          top_p: float, sampling: Dict[str, Any], slow_history: List[int], sampler_rng) -> int:
-        """The slow head's draw: only semantic ids or the turn end (the creator masks the rest), penalized on the
+        """The slow head's draw: only semantic ids or a stop id (the creator masks the rest), penalized on the
         creator's window of the semantic history. R30 mirror of the PyTorch twin."""
         masked = np.full_like(slow_logits, -np.inf)
         masked[sem_lo:sem_hi] = slow_logits[sem_lo:sem_hi]
-        masked[im_end_id] = slow_logits[im_end_id]
+        masked[list(stop_ids)] = slow_logits[list(stop_ids)]
         return _sample_token_np(masked, temperature, top_p=top_p, repetition_penalty=sampling["repetition_penalty"],
                                 seen_ids=creator_penalty_window(slow_history, sampling["repetition_window"]),
                                 rng=sampler_rng)
@@ -158,27 +158,18 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
         # Tensors (R33 - the flow handler may use numpy, never torch).
-        import json as _json
-        from pathlib import Path as _Path
         n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
         num_codebooks = n_rows - 1           # acoustic codebooks (codec quantizer)
 
-        st_path = _Path(self.ctx.nbx_path_str) / "modules" / "tokenizer" / "special_tokens.json"
-        special = _json.load(open(st_path, encoding="utf-8")) if st_path.exists() else {}
-        semantic_begin_id = special.get("<|semantic:0|>")
-        if semantic_begin_id is None:
-            raise RuntimeError("ZERO FALLBACK: '<|semantic:0|>' missing from tokenizer special_tokens.")
-        im_end_id = special.get("<|im_end|>")        # the turn end the slow model stops on (fish_speech)
-        if im_end_id is None:
-            raise RuntimeError("ZERO FALLBACK: '<|im_end|>' missing from tokenizer special_tokens; "
-                               "the dual-AR slow model has no turn end to stop on.")
+        # The control ids: creator facts the container declares (contract 2.6 and 2.7.3, amendment 15).
+        semantic_begin_id, modality_id, stop_ids = dual_ar_ids(self.ctx.pkg.topology, defaults, "dual_ar (triton)")
 
         fast_exec = self.ctx.executors.get("model.fast")
         if fast_exec is None:
             raise RuntimeError("ZERO FALLBACK: DualAR requires 'model.fast' (rebuild its container with the fast split).")
         self._ensure_weights_loaded("model.fast")
 
-        prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (triton)").bos_token_id, special.get("<|interleave|>"), self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
+        prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (triton)").bos_token_id, modality_id, self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
         _log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
         # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
@@ -186,7 +177,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                                                 open_bound=lambda: window_bound(defaults, len(prompt_ids))))
         _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
 
-        # the slow head emits only the semantic codebook_size ids or the stop token (contract 2.7.5)
+        # the slow head emits only the semantic codebook_size ids or a stop id (contract 2.7.5)
         sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
 
         import os as _os_dbg
@@ -231,11 +222,11 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 _dsl = _os_dbg.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
                 if _dsl and len(slow_history) == 0:
                     np.save(_dsl, slow_logits)
-                slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, im_end_id, temperature, top_p,
+                slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p,
                                                    sampling, slow_history, sampler_rng)
                 if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                     _log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-                if slow_token == im_end_id:
+                if slow_token in stop_ids:
                     break
                 slow_history.append(slow_token)
 

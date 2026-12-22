@@ -1844,17 +1844,19 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         # [1, rows, P] (P the prompt column count, the flows' own `dual_ar_prompt_ids` over
         # `tts_llm_token_ids`), then one column per generated position against the cache.
         if "model" in comps:
-            from neurobrix.core.flow.audio_utils import (apply_tts_template, dual_ar_prompt_ids,
+            from neurobrix.core.flow.audio_utils import (apply_tts_template, dual_ar_ids, dual_ar_prompt_ids,
                                                          tts_llm_token_ids)
+            from neurobrix.core.module.tokenizer.contract import facts_of
             from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
             root = CACHE / model
             tok = load_tokenizer_from_path(root / "modules" / "tokenizer", None)
-            special_p = root / "modules" / "tokenizer" / "special_tokens.json"
-            special = json.loads(special_p.read_text()) if special_p.exists() else {}
+            # the flows' own reads: the modality id the container declares (`dual_ar_ids`), the BOS of the
+            # tokenizer's contract facts (contract 2.3), never a token name nor a runtime default
+            modality_id = dual_ar_ids(json.loads((root / "topology.json").read_text()), defaults, model)[1]
             tpl = defaults.get("tts_prompt_template")
             text_ids = tts_llm_token_ids(tok, apply_tts_template(prompt, tpl), templated=tpl is not None)
-            P = len(dual_ar_prompt_ids(text_ids, defaults.get("bos_token_id"),
-                                       special.get("<|interleave|>"), tok))
+            P = len(dual_ar_prompt_ids(text_ids, facts_of(tok, f"{model} census").bos_token_id, modality_id, tok,
+                                       voice=None, defaults=defaults))
             gm = json.loads((root / "components" / "model" / "graph.json").read_text())
             rows = gm["tensors"]["input::inp"]["shape"][1]
 
