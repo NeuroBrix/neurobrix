@@ -5,6 +5,10 @@ the op at its graph shape, while a real 16 GB run never forms that key because P
 decode long before it. Reported beside genuine failures it buries both: the run says
 "failed: 1" and nobody learns that the one is impossible by arithmetic.
 
+Whether a model forms the key is READ in the census table, never presumed: the line said "a run of this class never
+forms this key" of the 16 777 216 x 128 RMS norm Sana 4K forms on an 18 GB Mac (2026-12-22), and its missing
+certificate went unseen.
+
 What this test would do if the code were wrong: a malloc failure asking LESS than the card
 holds - the ordinary out-of-memory of a key that is merely tight - would be swallowed as
 "too large for this class" and never counted as a failure; the second case pins that it is
@@ -16,7 +20,8 @@ succeeded on an emptier card and is therefore a real failure.
 """
 from __future__ import annotations
 
-from neurobrix.triton.kernels.autotune_certify import after_key_failure, oversize_for_class
+from neurobrix.kernels import census_table as T
+from neurobrix.triton.kernels.autotune_certify import after_key_failure, models_forming, oversize_for_class
 
 REAL = ("GPU malloc failed (error 2) for 28789986816 bytes [device cuda:0 live_tracked=0MB "
         "pool_cached=0MB (0 blocks) driver_free=15842MB / driver_total=16151MB]")
@@ -52,3 +57,30 @@ def test_a_poisoned_context_still_stops_the_run():
     summary = {}
     assert after_key_failure(RuntimeError(POISONED), summary, "mm::x", lambda _m: None) is True
     assert summary["failed"] == 1 and summary["aborted"]["key"] == "mm::x"
+
+
+def _said(formed_by):
+    said, summary = [], {}
+    assert after_key_failure(RuntimeError(REAL), summary, "k", said.append, formed_by) is False
+    return said[0], summary
+
+
+def test_the_models_that_form_the_key_are_named_and_the_key_stays_owed():
+    line, summary = _said(["Sana_1600M_4Kpx_BF16"])
+    assert "Sana_1600M_4Kpx_BF16 form it" in line and "WITHOUT a certified setting" in line, line
+    assert summary["owed_oversize"] == [{"key": "k", "models": ["Sana_1600M_4Kpx_BF16"]}]
+
+
+def test_a_key_no_model_forms_is_owed_nothing_and_a_missing_table_is_said():
+    line, summary = _said([])
+    assert "No model of this class's census table forms it" in line and "owed_oversize" not in summary, line
+    line, summary = _said(None)
+    assert "no census table" in line and "owed_oversize" not in summary, line
+
+
+def test_the_models_are_read_in_the_class_s_own_table():
+    key = "(16777216, 128, True, False, 'fp32', 'fp32', 'fp32')"
+    assert models_forming("rmsnorm.forward", key, "apple", "apple_m4_pro", 18) == ["Sana_1600M_4Kpx_BF16"]
+    assert models_forming("rmsnorm.forward", "(3, 5)", "apple", "apple_m4_pro", 18) == []
+    assert not T.table_path("apple", "apple_m4_pro", 999).exists()
+    assert models_forming("rmsnorm.forward", key, "apple", "apple_m4_pro", 999) is None
