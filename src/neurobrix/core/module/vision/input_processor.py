@@ -236,15 +236,12 @@ def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrig
 
 
 def load_upscale_image(image_path: str, cache_path: Path) -> Tuple[np.ndarray, UpscaleOrigin]:
-    """PIL load, then `upscale_array` by the container's facts (`upscale_facts`). Returns the NCHW float32 array and
+    """PIL load, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
+    forward_pass flow (`upscale_patches.py`). Returns the NCHW float32 array and
     where the image sits in it; the executor puts the array in the engine's container (R33: no torch here). Shared by
     `nbx upscale`, `run` and the serving warm path: one preprocessing, every entry point."""
     from PIL import Image
     facts = upscale_facts(cache_path)
-    if facts["patches"] is not None:
-        raise RuntimeError("ZERO FALLBACK: this container's creator runs the network over patches "
-                           f"({facts['patches']}); the engine does not run them yet, and never runs the whole image "
-                           "in their place.")
     return upscale_array(np.asarray(Image.open(image_path).convert("RGB")), facts)
 
 

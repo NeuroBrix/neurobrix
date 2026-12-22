@@ -127,11 +127,3 @@ def test_a_fact_only_its_condition_needs_is_not_asked_for(tmp_path):
 def test_a_fact_outside_its_contract_is_refused(tmp_path, over):
     with pytest.raises(ContractRefusal):
         _facts(tmp_path, {**_SWINIR, **over})
-
-
-def test_a_creator_that_runs_patches_is_never_run_whole(tmp_path):
-    from PIL import Image
-    _facts(tmp_path, {**_AIF, "patches": {"size": 192, "padding": 24, "pad_mode": "edge"}})
-    Image.fromarray(_rgb(8, 8)).save(tmp_path / "in.png")
-    with pytest.raises(RuntimeError, match="patches"):
-        IP.load_upscale_image(str(tmp_path / "in.png"), tmp_path)
