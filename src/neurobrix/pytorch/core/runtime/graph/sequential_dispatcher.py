@@ -20,6 +20,7 @@ from typing import List, Any, Dict, Optional
 from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
+from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 logger = logging.getLogger(__name__)
 
@@ -429,24 +430,13 @@ class NativeATenDispatcher:
                     if new_l > 0:
                         inputs[1] = [new_l]
 
-        # [MULTI-RESOLUTION FIX] Expand ops may have hardcoded spatial dimensions
-        # When the tensor has non-singleton dimensions that don't match the expand size,
-        # we should use the actual tensor dimensions (expand can only broadcast from 1).
-        if base_name == "expand":
-            if len(inputs) >= 2 and isinstance(inputs[0], torch.Tensor):
-                input_tensor = inputs[0]
-                expand_size = inputs[1]
-                if isinstance(expand_size, (list, tuple)) and len(expand_size) == len(input_tensor.shape):
-                    new_size = list(expand_size)
-                    fixed = False
-                    for i, (actual, target) in enumerate(zip(input_tensor.shape, expand_size)):
-                        # expand can only broadcast from size 1
-                        # If actual != 1 and actual != target, use actual
-                        if actual != 1 and actual != target and target != -1:
-                            new_size[i] = actual
-                            fixed = True
-                    if fixed:
-                        inputs[1] = new_size
+        # An expand size that does not broadcast its input is a dimension frozen in the container: refused by
+        # name (core/runtime/expand_size.py), never repaired with the input's own extent.
+        if base_name == "expand" and len(inputs) >= 2 and isinstance(inputs[0], torch.Tensor) \
+                and isinstance(inputs[1], (list, tuple)):
+            refusal = expand_refusal(inputs[0].shape, inputs[1])
+            if refusal is not None:
+                raise RuntimeError(refusal)
 
         try:
             # 2. Find the operator

@@ -11,7 +11,6 @@ Architecture (decomposed):
   door with the executor's mode (`_torch_side`), its TensorResolver included
 - Op dispatch delegated to kernels/ infrastructure:
   - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
-  - kernels/metadata_ops.py: execute_metadata_op() for PyTorch native
   - pytorch/core/runtime/graph/sequential_dispatcher.py: NativeATenDispatcher for ATen ops
 
 Execution Modes:

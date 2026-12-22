@@ -4087,6 +4087,9 @@ logic behind it INVENT a numel-preserving shape, which is how a baked literal be
 downstream of where it happened. Making it refuse is a catalogue-wide change that cannot ship
 unmeasured - its docstring says it is load-bearing for CFG batch 2 -> 1 - so it is filed here
 with its evidence rather than changed quietly.
+**Closed 2026-12-22 (#3701):** no run reached `metadata_ops` any more (its one export had no caller); the file, its
+report instrument and the cell that measured the instrument are deleted. The runs reshape through the dispatchers they
+already used (`sequential_dispatcher.py`, `compiled_ops.py`); whether those invent a shape is their own lot's question.
 
 ### 2026-09-23 - Sana closes by YOUR rebuild; PixArt is a sibling class your detector does not scan
 

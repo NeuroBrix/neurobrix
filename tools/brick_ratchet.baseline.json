@@ -370,10 +370,6 @@
     33,
     5
    ],
-   "src/neurobrix/pytorch/kernels/metadata_ops.py::_reshape": [
-    160,
-    4
-   ],
    "src/neurobrix/pytorch/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
     79,
     3

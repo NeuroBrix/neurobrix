@@ -16,13 +16,11 @@ argv:
 # read as unset. A unit that reads any other variable names it as an assumption.
 env_unset: [NBX_CENSUS]
 
-# The registries the launcher dispatches ops through (source: kernels/dispatch.py, kernels/metadata_ops.py).
+# The registries the launcher dispatches ops through (source: kernels/dispatch.py).
 op_maps:
   - builder: "nbxtensor.ops.dispatch:_build_op_map"
     key: "neurobrix.kernels.classification:canonical_aten"
     guard: wrapper                              # the wrapper's guard is evaluated over each op's signatures
-  - table: "neurobrix.pytorch.kernels.metadata_ops:METADATA_OPS_IMPL"
-    guard: none                                 # keyed by the full op type
 
 # The rack the gate runs on: the probe answers the vendor reader with this rack's brand and architecture,
 # loads the class's hardware profile and runs the setup every cell's launcher runs (cli/commands/run.py).

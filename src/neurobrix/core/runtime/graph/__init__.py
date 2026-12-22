@@ -11,7 +11,6 @@ The tensor resolver of the PyTorch run is the PyTorch branch's (pytorch/core/run
 
 Op dispatch:
 - kernels/dispatch.py: Triton kernel dispatch (--triton mode)
-- kernels/metadata_ops.py: execute_metadata_op() for PyTorch native
 - pytorch/core/runtime/graph/sequential_dispatcher.py: NativeATenDispatcher (native mode debug)
 """
 
