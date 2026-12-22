@@ -767,7 +767,9 @@ class TritonAutoregressiveHandler:
         if not use_paged_kv:
             return None
         kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
-        return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types)
+        from neurobrix.core.runtime.kv_mask_facts import layer_masks
+        masks = layer_masks(lm_config, kv_cache.num_layers, "runtime/defaults.json 'lm_config'")
+        return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types, masks)
 
     def _restore_prefix(
         self, kv_session, session, prompt_ids, batch_size: int,
@@ -948,12 +950,12 @@ class TritonAutoregressiveHandler:
 
         return kv_cache
 
-    def _register_kv_interceptors(self, executor, kv_cache, num_heads, uses_abs_pos, sdpa_types):
+    def _register_kv_interceptors(self, executor, kv_cache, num_heads, uses_abs_pos, sdpa_types, masks):
         """Create TritonAttentionInterceptor and register SDPA/RoPE interceptors on executor."""
         from neurobrix.triton.kv_cache import TritonAttentionInterceptor
         if getattr(kv_cache, "kv_quant", "none") != "none":
             _log.info("[KVQuant] PagedKVCache active: mode=%s", kv_cache.kv_quant)
-        kv_interceptor = TritonAttentionInterceptor(cache=kv_cache, num_heads=num_heads)
+        kv_interceptor = TritonAttentionInterceptor(cache=kv_cache, num_heads=num_heads, masks=masks)
 
         # Register interceptor on executor (applied when triton sequence compiles).
         # Per-variant: the efficient/cudnn/flash ATen ops have shifted positional

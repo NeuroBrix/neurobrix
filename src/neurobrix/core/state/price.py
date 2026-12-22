@@ -209,11 +209,12 @@ def session_prefill_rows(defaults: Mapping[str, Any]) -> int:
 
 
 def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: str,
-                                  itemsize: Callable[[str], int]) -> int:
+                                  itemsize: Callable[[str], int], *, masks: int) -> int:
     """The ONE reserve a serving session's prefill chunk has for its attention over the cached keys, read by Prism
     (which prices it into the decoder's activations, pytorch/prism/served_prefill.py) and by both engines' KV wrappers
-    (which spend it): rows x keys at the item size of the chunk's dense additive mask - the cache's dtype on the
-    compiled engine (`engine` "compiled"), float32 on the Triton engine. A plain chunk holds that mask; a chunk over
+    (which spend it): `masks` times rows x keys at the item size of the chunk's dense additive mask - the cache's dtype
+    on the compiled engine (`engine` "compiled"), float32 on the Triton engine. A plain chunk holds one such mask per
+    read pattern of the decoder's layers (`kv_mask_facts.mask_patterns`: 2 when some slide and some do not); a chunk over
     positions spilled to host memory holds no such mask and cuts its query rows so its scores fit the same bytes.
     `rows` and `keys` are the plan's own: `KVCachePlan.prefill_chunk` and `max_cache_len`; `itemsize` is the calling
     branch's width reader.
@@ -221,9 +222,9 @@ def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: s
     Unpriced, both ran a card out of memory once the plan stopped over-pricing the head (2026-11-10, Qwen3-Coder-30B-A3B
     on two V100-32GB, a 79 931-token turn): the 480 MiB mask of a 4 096-row chunk at 61 440 keys, then the 3.2 GB of
     scores a spilled chunk wrote at one page of rows."""
-    if int(rows) <= 0 or int(keys) <= 0:
-        raise ValueError(f"session_chunk_attention_bytes: rows {rows}, keys {keys}")
-    return int(rows) * int(keys) * itemsize("float32" if engine == "triton" else kv_dtype)
+    if int(rows) <= 0 or int(keys) <= 0 or int(masks) <= 0:
+        raise ValueError(f"session_chunk_attention_bytes: rows {rows}, keys {keys}, masks {masks}")
+    return int(masks) * int(rows) * int(keys) * itemsize("float32" if engine == "triton" else kv_dtype)
 
 
 def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:

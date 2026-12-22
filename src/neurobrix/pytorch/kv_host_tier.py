@@ -317,8 +317,9 @@ class HostSpill:
             arrs[layer][:, self.held[layer]:end] = flat
         self.held[layer] = end
 
-    def partial(self, layer: int, q: np.ndarray, groups: int, scale: float):
-        """Return `(acc, m, l)` attention partial over `layer`'s spilled positions."""
+    def partial(self, layer: int, q: np.ndarray, groups: int, scale: float, first: int = 0):
+        """Return `(acc, m, l)` attention partial over `layer`'s spilled positions from `first` on (none at or past it:
+        the merge's neutral partial)."""
         if self.k[layer] is None:
             return _host_decode_partial(
                 q,
@@ -328,11 +329,12 @@ class HostSpill:
                 groups,
                 scale,
             )
+        a = min(max(int(first), 0), self.held[layer])
         return _host_decode_partial(
             q,
-            self.k[layer],
-            self.v[layer],
-            self.held[layer],
+            self.k[layer][:, a:],
+            self.v[layer][:, a:],
+            self.held[layer] - a,
             groups,
             scale,
             max(0, self.budget_bytes - self.nbytes()),
