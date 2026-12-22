@@ -28,10 +28,11 @@ def claim_for_uid_hooks(ctx) -> None:
         ctx.scope.demand_alone("a decoder cache hooks the executor's ops by uid for the whole decode")
 
 
-def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
+def open_decoder_cache(ctx, dec_name: str, max_tokens: int, image_spans=()):
     """Build (once per executor) and reset the decoder's KV cache, interceptors registered on its
     self-attentions and positional ops; None when the recompute oracle is requested, when the graph
-    has no self-attention, or when nothing could place a decoded token at its position."""
+    has no self-attention, or when nothing could place a decoded token at its position. `image_spans`: the request's
+    images as position ranges (first, past_last), for a decoder whose layers read an image both ways."""
     if os.environ.get("NBX_KV_RECOMPUTE") == "1":
         return None
     executor = ctx.executors.get(dec_name)
@@ -53,7 +54,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     wrapper = getattr(executor, "_decoder_kv_wrapper", None)
     if wrapper is None:
         dtype = getattr(executor, "dtype", None) or "float16"
-        from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan
+        from neurobrix.core.runtime.lm_facts import decoder_cache_facts, decoder_cache_from_plan, decoder_masks
         kv = decoder_cache_from_plan(getattr(ctx.plan, "kv_cache_plan", None),
                                      decoder_cache_facts(dag), max_tokens, dec_name)
         from neurobrix import branch_door
@@ -67,7 +68,8 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
             k_head_dim=kv.k_head_dim, v_head_dim=kv.v_head_dim,
             max_cache_len=int(kv.max_cache_len), dtype=str(dtype),
             page_tokens=page_tokens, async_release=async_release)
-        wrapper = KVCacheAttentionWrapper(config, num_heads=plan["num_heads"])
+        wrapper = KVCacheAttentionWrapper(config, num_heads=plan["num_heads"],
+                                          masks=decoder_masks(ctx.pkg, dec_name, kv.num_layers))
         by_type = wrapper.get_interceptors()
         per_uid = {}
         for uid in plan["self_attn_uids"]:
@@ -100,6 +102,7 @@ def open_decoder_cache(ctx, dec_name: str, max_tokens: int):
     if rec is not None:
         rec.reset()
     wrapper.reset_for_new_sequence()
+    wrapper.image_spans = tuple(image_spans)
     return wrapper
 
 

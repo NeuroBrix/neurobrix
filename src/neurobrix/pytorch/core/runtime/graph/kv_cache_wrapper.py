@@ -18,13 +18,16 @@ ZERO FALLBACK: Missing layer_idx annotation = explicit error.
 
 from dataclasses import dataclass
 import math
+import weakref
 from typing import Callable, Dict, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
 from neurobrix.core.runtime.decode_rows import DecodeRows
-from neurobrix.pytorch.core.runtime.graph.attention_mask import causal_at_end, require_causal_frozen_mask
+from neurobrix.core.runtime.kv_mask_facts import DecoderMasks, reads_every_key, refuse_a_missing_mask
+from neurobrix.pytorch.core.runtime.graph.attention_mask import (
+    causal_at_end, readable_keys, require_causal_frozen_mask, require_declared_mask, whole_spans)
 
 #: the op types the wrapper runs itself, each by its method (`KVCacheAttentionWrapper.get_interceptors`): the attention
 #: that reads and grows the cache, and the positions. The planner reads the same table for the ops a captured decode
@@ -107,7 +110,7 @@ def _merge_partials(a, b):
     return acc * c1[..., None] + acc2 * c2[..., None], mn, s1 * c1 + s2 * c2
 
 
-class KVCacheAttentionWrapper(DecodeRows):
+class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
     """
     Intercepts scaled_dot_product_attention for KV cache injection.
 
@@ -129,7 +132,7 @@ class KVCacheAttentionWrapper(DecodeRows):
     _chunk_real = None
     _whole_pages = False
 
-    def __init__(self, config: KVCacheConfig, num_heads: int = 0):
+    def __init__(self, config: KVCacheConfig, num_heads: int = 0, masks=()):
         """
         Initialize wrapper with distributed cache.
 
@@ -137,8 +140,10 @@ class KVCacheAttentionWrapper(DecodeRows):
             config: KVCacheConfig (no device - determined lazily per-layer)
             num_heads: Total number of query heads (for GQA un-expand/re-expand).
                        If 0, auto-detected from first Q tensor.
+            masks: each layer's read pattern (`kv_mask_facts.layer_masks`); none: every layer causal over every key.
         """
         self.config = config
+        self.masks = tuple(masks)
         self.cache = self._new_cache()
         self._is_prefill = True
         self._call_count = 0
@@ -177,6 +182,7 @@ class KVCacheAttentionWrapper(DecodeRows):
     def end_request(self) -> None:
         """The request ends and its positions stay in the cache (a serving session's, core/state/kv_session.py): the
         per-request state resets, the cache is kept."""
+        self.image_spans = ()
         self._is_prefill = True
         self._call_count = 0
         self._position_offset = 0
@@ -334,15 +340,17 @@ class KVCacheAttentionWrapper(DecodeRows):
         if not self._is_prefill:
             # The paged cache: append at the layer's length, attend over the sequence's positions (the Triton
             # twin's decode branch, triton/kv_cache.py). The graph's own decode mask, cut above to the step's keys,
-            # covers only the new positions: every query row reads every cached position before it, which the cache's
-            # decode does - so the mask is read by its content and only the causal pattern passes (a padding row, a
-            # window, a bias would constrain the cache and cannot be honoured: refused by name, never dropped).
+            # covers only the new positions: what each row reads of the cached ones is the layer's declared window,
+            # which the cache's decode applies - so the mask is read by its content and only the causal pattern passes
+            # (a padding row, a shorter window, a bias would constrain the cache and cannot be honoured: refused by
+            # name, never dropped). An image read both ways is all before the step, so it opens nothing here.
             if attn_mask is not None:
                 require_causal_frozen_mask(attn_mask, int(q.shape[2]), self.cache.lens.get(layer_idx, 0) + int(k.shape[2]),
                                            f"KV interceptor (layer {layer_idx}, decode)", align_lengths=False)
             sc = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
             step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
-            return step(layer_idx, q, k, v, sc, q_round=get_torch_dtype(self.config.dtype))
+            return step(layer_idx, q, k, v, sc, q_round=get_torch_dtype(self.config.dtype),
+                        window=self.mask_of(layer_idx)[0])
 
         # Update cache (lazy allocation on k's device)
         k_full, v_full = self.cache.update(layer_idx, k, v)
@@ -352,9 +360,18 @@ class KVCacheAttentionWrapper(DecodeRows):
         # the mask's static dimensions. The wrapper handles causal
         # masking via is_causal.
         mask_dropped = False
+        kv_seq = int(k_full.shape[2])
+        rows = int(q.shape[2])
+        window, spans = self.mask_of(layer_idx)
+        covers = attn_mask is not None and int(attn_mask.shape[-1]) == kv_seq
+        if not reads_every_key(window, spans, kv_seq) and not covers:
+            refuse_a_missing_mask(f"KV interceptor (layer {layer_idx}, prefill)", window, spans, kv_seq)
+        if covers:
+            # the graph's own mask over the whole prompt, handed on as it is: the steps after it apply the declared
+            # pattern, so it must be that pattern
+            self._require_declared(attn_mask, rows, layer_idx, "prefill", window, whole_spans(spans, 0, rows), 0)
         if attn_mask is not None:
-            kv_seq = k_full.shape[2]
-            if attn_mask.shape[-1] != kv_seq:
+            if not covers:
                 # The mask's content decides, never its shape alone: only the
                 # exact causal pattern has a defined extension (prefill: the
                 # causal flag with equal query and key lengths; decode: every
@@ -407,6 +424,14 @@ class KVCacheAttentionWrapper(DecodeRows):
             **({"enable_gqa": True} if k_full.shape[1] != q.shape[1] else {}),
         )
 
+    def _require_declared(self, mask, rows: int, layer_idx: int, phase: str, window, spans, start: int) -> None:
+        """`require_declared_mask`, read once for a mask object several layers share in one prefill."""
+        held = self._chunk_masks.get(("graph_mask", id(mask), window, spans))
+        if held is not None and held() is mask:
+            return
+        require_declared_mask(mask, rows, f"KV interceptor (layer {layer_idx}, {phase})", window, spans, start)
+        self._chunk_masks[("graph_mask", id(mask), window, spans)] = weakref.ref(mask)
+
     def _prefill_over_pages(self, q, k, v, attn_mask, dropout_p, scale, layer_idx: int) -> torch.Tensor:
         """A prefill chunk's attention over the session's keys gathered as WHOLE PAGES (R30 mirror of the Triton
         interceptor's): the chunk's K/V (its KV heads) appended to the pages, every cached key read back from them in
@@ -414,20 +439,21 @@ class KVCacheAttentionWrapper(DecodeRows):
         length, the keys past the true end masked). A graph mask is replaced only when it is the causal pattern."""
         start = self.cache.lens.get(layer_idx, 0)    # the positions this layer holds before the chunk appends
         rows = int(q.shape[2])
-        if attn_mask is not None and ("graph_mask", id(attn_mask)) not in self._chunk_masks:
-            # read once per chunk's mask, as the Triton interceptor does (every layer reads the graph's one mask)
-            require_causal_frozen_mask(attn_mask, rows, rows, f"KV interceptor (layer {layer_idx}, prefill chunk)",
-                                       align_lengths=True)
-            self._chunk_masks[("graph_mask", id(attn_mask))] = True
+        window, spans = self.mask_of(layer_idx)
+        spans = whole_spans(spans, start, rows)
+        if attn_mask is not None:
+            self._require_declared(attn_mask, rows, layer_idx, "prefill chunk", window, spans, start)
         self.cache.update(layer_idx, k, v, real=self._chunk_real)
         if self.cache.spilled:
-            return self._prefill_over_spill(q, layer_idx, start, rows, scale)
+            return self._prefill_over_spill(q, layer_idx, start, rows, scale, window, spans)
         tpp = self.cache.page_tokens
         k_full, v_full = self.cache.whole_pages(layer_idx, -(-(start + rows) // tpp) * tpp)
-        return self._attend_per_query_group(q.to(k_full.dtype), k_full, v_full, start, dropout_p, scale)
+        return self._attend_per_query_group(q.to(k_full.dtype), k_full, v_full, start, dropout_p, scale, window, spans)
 
-    def _attend_per_query_group(self, q, k_full, v_full, start: int, dropout_p, scale) -> torch.Tensor:
-        """q [1, H, rows, D] at cached position `start` over k_full / v_full [1, H_kv, keys, D], causal: ONE attention
+    def _attend_per_query_group(self, q, k_full, v_full, start: int, dropout_p, scale, window=None,
+                                spans=()) -> torch.Tensor:
+        """q [1, H, rows, D] at cached position `start` over k_full / v_full [1, H_kv, keys, D], causal (under the
+        layer's `window` and two-way `spans` when it declares them): ONE attention
         per query group of a KV head over the chunk's whole rows, K / V as the KV heads - never repeated for every
         query head (groups x the cached keys, about 1 GB at a V100's reach, was copied at every layer of every pass).
         Its dense [rows, keys] mask is the session chunk's priced reserve (`price.session_chunk_attention_bytes`).
@@ -435,31 +461,39 @@ class KVCacheAttentionWrapper(DecodeRows):
         19 931-token turn of Qwen3-Coder-30B-A3B on two V100-32GB (2026-11-10) - the calls cost, the rows stay whole."""
         rows, heads, kv_heads = int(q.shape[2]), int(q.shape[1]), int(k_full.shape[1])
         groups = heads // kv_heads
-        mask = self._chunk_mask(q.device, q.dtype, start, rows, int(k_full.shape[2]))
+        mask = self._chunk_mask(q.device, q.dtype, start, rows, int(k_full.shape[2]), window, spans)
         qg = q.reshape(1, kv_heads, groups, rows, int(q.shape[3]))          # query head h = kv head * groups + g
         got = [F.scaled_dot_product_attention(qg[:, :, g], k_full, v_full, attn_mask=mask, dropout_p=dropout_p,
                                               is_causal=False, scale=scale) for g in range(groups)]
         return torch.stack(got, dim=2).reshape(1, heads, rows, -1)
 
-    def _chunk_mask(self, device, dtype, start: int, rows: int, keys: int) -> torch.Tensor:
+    def _chunk_mask(self, device, dtype, start: int, rows: int, keys: int, window=None, spans=()) -> torch.Tensor:
         """The chunk's additive mask [rows, keys]: 0 where key j <= start + i (causal, bottom-right at the cached
         length - torch's `is_causal` aligns top-left when the query is shorter than the keys), -inf elsewhere, which
-        also masks the whole pages' keys past the true end. One per device and chunk, written in place: zeros, the
-        triangle over the chunk's own columns, -inf past them (no boolean rows x keys beside it)."""
-        key = (str(device), dtype)
+        also masks the whole pages' keys past the true end. One per device, pattern and chunk, written in place: zeros,
+        the triangle over the chunk's own columns, -inf past them (no boolean rows x keys beside it). A `window` or a
+        two-way span is written by bands of rows whose boolean never exceeds the mask's own row bytes."""
+        key = (str(device), dtype, window, tuple(spans))
         m = self._chunk_masks.get(key)
         if m is None:
             m = self._chunk_masks[key] = torch.zeros((rows, keys), dtype=dtype, device=device)
             m[:, start:].fill_(float("-inf"))
             m[:, start:start + rows].triu_(1)                                # row i keeps -inf strictly after its own key
+            if window is not None or spans:
+                at, held = torch.arange(keys, device=device), self.cache.page_tokens
+                for r in range(0, rows, held):
+                    band = m[r:r + held]
+                    read = readable_keys(torch.arange(start + r, start + r + len(band), device=device), at, window, spans)
+                    band.zero_().masked_fill_(~read, float("-inf"))
         return m
 
-    def _prefill_over_spill(self, q, layer_idx: int, start: int, rows: int, scale) -> torch.Tensor:
+    def _prefill_over_spill(self, q, layer_idx: int, start: int, rows: int, scale, window=None, spans=()) -> torch.Tensor:
         """A prefill chunk of a sequence whose first positions spilled to host memory (R30 mirror of the Triton
         engine's spilled chunk attention): the card's keys and the spilled ones (the host spill's blocks), read in
         key blocks by spans of query rows, each (span, block) one fp32 partial, merged by log-sum-exp in a fixed
         order - exact. (The host partial is the decode step's, one row.) What it holds at once is cut to the session
-        chunk's reserve (`spill_scores_bytes`, `_spill_cut`): ONE score matrix and one fp32 key block."""
+        chunk's reserve (`spill_scores_bytes`, `_spill_cut`): ONE score matrix and one fp32 key block. A key block no
+        row of the span reads under the layer's `window` is not read; a two-way span's rows read its later keys too."""
         cache = self.cache
         card_start = start - cache.spilled
         keys = card_start + rows                                             # the card's keys the chunk may read
@@ -473,18 +507,35 @@ class KVCacheAttentionWrapper(DecodeRows):
         for a in range(0, rows, span):
             b = min(a + span, rows)
             qg, got = qr[:, :, a:b].reshape(kv_heads, groups * (b - a), d), None
-            row_key = card_start + torch.arange(a, b, device=q.device)       # the last card key each row may read
-            for c in range(0, card_start + b, block):                        # the card's keys, block by block
-                e = min(c + block, card_start + b)
-                allowed = None if e <= card_start + a + 1 else (
-                    torch.arange(c, e, device=q.device)[None, :] <= row_key[:, None]).repeat(groups, 1)
-                got = _merge_partials(got, _partial(qg, k_card[0, :, c:e].float(), v_card[0, :, c:e].float(), sc, allowed))
+            at = torch.arange(start + a, start + b, device=q.device)         # the rows' positions in the sequence
+            last = max([start + b, *(hi for lo, hi in spans if lo < start + b and hi > start + a)]) - cache.spilled
+            for c in range(0, last, block):                                  # the card's keys, block by block
+                e = min(c + block, last)
+                read = self._block_reads(at, start + a, start + b, cache.spilled + c, cache.spilled + e, window, spans)
+                if read is not False:
+                    got = _merge_partials(got, _partial(qg, k_card[0, :, c:e].float(), v_card[0, :, c:e].float(), sc,
+                                                        None if read is None else read.repeat(groups, 1)))
+            c = 0
             for kb, vb in cache.host_spill.blocks(layer_idx, block):          # every spilled position precedes the chunk
-                got = _merge_partials(got, _partial(qg, torch.from_numpy(kb).to(q.device),
-                                                    torch.from_numpy(vb).to(q.device), sc, None))
+                read = self._block_reads(at, start + a, start + b, c, c + int(kb.shape[1]), window, ())
+                c += int(kb.shape[1])
+                if read is not False:
+                    got = _merge_partials(got, _partial(qg, torch.from_numpy(kb).to(q.device),
+                                                        torch.from_numpy(vb).to(q.device), sc,
+                                                        None if read is None else read.repeat(groups, 1)))
             acc, _m, total = got
             out.append((acc / torch.where(total > 0, total, torch.ones_like(total))[..., None]).reshape(heads, b - a, -1))
         return torch.cat(out, dim=1)[None].to(cache_dtype)
+
+    @staticmethod
+    def _block_reads(at, first: int, past: int, c: int, e: int, window, spans):
+        """What the query rows at positions `at` (`first` .. `past - 1`) read of the keys at positions `c` .. `e - 1`: None
+        for every key, False for none, else the boolean [rows, keys] (`readable_keys`)."""
+        if window is not None and e <= first - window + 1:
+            return False
+        if e <= first + 1 and (window is None or c > past - 1 - window):
+            return None
+        return readable_keys(at, torch.arange(c, e, device=at.device), window, spans)
 
     def _spill_cut(self, heads: int, kv_heads: int, kv_dims: int, keys: int) -> Tuple[int, int]:
         """(key positions a block, query rows a span) of a spilled chunk under `spill_scores_bytes`: a quarter of it at
@@ -513,6 +564,7 @@ class KVCacheAttentionWrapper(DecodeRows):
     def reset_for_new_sequence(self) -> None:
         """Reset cache for a new generation sequence."""
         self.cache.clear()
+        self.image_spans = ()
         self._is_prefill = True
         self._call_count = 0
         self._position_offset = 0

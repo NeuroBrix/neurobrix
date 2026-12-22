@@ -21,6 +21,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from neurobrix.pytorch.core.dtype.config import get_torch_dtype
+from neurobrix.pytorch.core.runtime.graph.attention_mask import readable_keys
 from neurobrix.pytorch.kv_pages import PagePool, PageTable
 
 #: the most new positions one `decode_rows` step may bring when the config names none: the Triton twin's library bound
@@ -196,11 +197,11 @@ class PagedKVCache:
             self._slots_on_device[device] = held
         return held[1], held[2]
 
-    def _read(self, layer_idx: int, end: int, out_dtype: torch.dtype) -> Tuple[torch.Tensor, torch.Tensor]:
-        """The layer's K / V `[B, H_kv, end, D]` of the card's first `end` positions: one indexed read of every
-        sequence's slots (`pool[page, :, slot]` is `[B, end, H_kv, D]`), handed on as its `[B, H_kv, end, D]` view."""
+    def _read(self, layer_idx: int, end: int, out_dtype: torch.dtype, first: int = 0) -> Tuple[torch.Tensor, torch.Tensor]:
+        """The layer's K / V `[B, H_kv, end - first, D]` of the card's positions `first` .. `end - 1`: one indexed read of
+        every sequence's slots (`pool[page, :, slot]` is `[B, L, H_kv, D]`), handed on as its `[B, H_kv, L, D]` view."""
         kp, vp = self.k_pools[layer_idx], self.v_pools[layer_idx]
-        p_idx, s_idx = self._slots(kp.device, end)
+        p_idx, s_idx = (idx[:, first:] for idx in self._slots(kp.device, end))
         kq = kp[p_idx, :, s_idx].transpose(1, 2)
         vq = vp[p_idx, :, s_idx].transpose(1, 2)
         if self.kv_quant == "none":
@@ -313,31 +314,33 @@ class PagedKVCache:
         return self._read(layer_idx, end, get_torch_dtype(self.config.dtype))
 
     def decode(self, layer_idx: int, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float,
-               q_round: Optional[torch.dtype] = None) -> torch.Tensor:
+               q_round: Optional[torch.dtype] = None, window: Optional[int] = None) -> torch.Tensor:
         """One decode step of one layer: append its new K / V `[B, H_kv, 1, D]` at the layer's length and attend
-        `q [B, H, 1, D]` over the sequence's positions (the key-value heads grouped, never repeated). Returns
+        `q [B, H, 1, D]` over the sequence's positions (the key-value heads grouped, never repeated); under a `window`,
+        over its last `window` ones. Returns
         `[B, H, 1, D_v]` in the cache's dtype. A sequence whose oldest positions spilled to the host merges the card's
         partial and the host's (`_decode_over_spill`)."""
         if int(k.shape[2]) != 1:
             raise RuntimeError(f"PagedKVCache.decode: {int(k.shape[2])} new positions - a decode step brings one")
         end = self._append(layer_idx, k, v)
         out_dtype = get_torch_dtype(self.config.dtype)
-        k_card, v_card = self._read(layer_idx, end, out_dtype)
+        first = 0 if window is None else max(end + self.spilled - int(window), 0)    # the first position the step reads
+        k_card, v_card = self._read(layer_idx, end, out_dtype, max(first - self.spilled, 0))
         q = q.to(q_round) if q_round is not None and q.dtype != q_round else q
         if self.spilled:
-            return self._decode_over_spill(layer_idx, q, k_card, v_card, scale)
+            return self._decode_over_spill(layer_idx, q, k_card, v_card, scale, first)
         return F.scaled_dot_product_attention(q, k_card, v_card, attn_mask=None, is_causal=False, scale=scale,
                                               enable_gqa=int(k_card.shape[1]) != int(q.shape[1]))
 
     def decode_rows(self, layer_idx: int, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float,
-                    q_round: Optional[torch.dtype] = None) -> torch.Tensor:
+                    q_round: Optional[torch.dtype] = None, window: Optional[int] = None) -> torch.Tensor:
         """A multi-row decode step of one layer (a speculative verify pass): append its `n` new K / V `[B, H_kv, n, D]`
         at the layer's length and attend `q [B, H, n, D]` so that row i reads the keys `[0, len0 + i]` (causal inside
-        the n rows, the whole cache before them). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged. Refused by
+        the n rows, the whole cache before them; under a `window`, its last `window` keys). Returns `[B, H, n, D_v]`. One row is `decode`, unchanged. Refused by
         name: one sequence only, no host spill, no quantized KV, `n` above `max_decode_rows`."""
         n = int(k.shape[2])
         if n == 1:
-            return self.decode(layer_idx, q, k, v, scale, q_round=q_round)
+            return self.decode(layer_idx, q, k, v, scale, q_round=q_round, window=window)
         if n < 1 or n > self.max_decode_rows:
             raise RuntimeError(f"PagedKVCache.decode_rows: {n} new positions - this cache declares at most "
                                f"{self.max_decode_rows}")
@@ -352,20 +355,21 @@ class PagedKVCache:
         if self.kv_quant != "none":
             raise RuntimeError(f"PagedKVCache.decode_rows: kv_quant {self.kv_quant!r} - several rows need the fp cache")
         end = self._append(layer_idx, k, v)
-        k_full, v_full = self._read(layer_idx, end, get_torch_dtype(self.config.dtype))
+        first = 0 if window is None else max(end - n + 1 - int(window), 0)      # the first key row 0 reads
+        k_full, v_full = self._read(layer_idx, end, get_torch_dtype(self.config.dtype), first)
         q = q.to(q_round) if q_round is not None and q.dtype != q_round else q
         # row i of the n new positions keeps the keys 0 .. end - n + i (bottom-right: torch's `is_causal` aligns
         # top-left when the query is shorter than the keys)
-        keep = (torch.arange(end, device=q.device)[None, :]
-                <= torch.arange(end - n, end, device=q.device)[:, None])
+        keep = readable_keys(torch.arange(end - n, end, device=q.device), torch.arange(first, end, device=q.device),
+                             window)
         return F.scaled_dot_product_attention(q, k_full, v_full, attn_mask=keep, is_causal=False, scale=scale,
                                               enable_gqa=int(k_full.shape[1]) != int(q.shape[1]))
 
-    def _decode_over_spill(self, layer_idx: int, q, k_card, v_card, scale: float) -> torch.Tensor:
+    def _decode_over_spill(self, layer_idx: int, q, k_card, v_card, scale: float, first: int = 0) -> torch.Tensor:
         """A decode step of a sequence whose oldest positions spilled to host memory: the card's partial over its
         positions (unnormalised acc, max m, sum l, fp32, as the Triton split kernel's) and the host's over the spilled
         ones (pytorch/kv_host_tier's host decode partial, the same op as the Triton engine's), merged by log-sum-exp -
-        exact.
+        exact. `first`: the first position of the sequence the step reads (a window's), spilled or not.
         q [1, H, 1, D] (as the card reads it) and k_card / v_card [1, H_kv, T_card, D] (the KV heads, never
         expanded) -> [1, H, 1, D_v]."""
         cache_dtype = k_card.dtype
@@ -379,7 +383,7 @@ class PagedKVCache:
         p = torch.exp(s - m[..., None])
         acc, card_l = torch.matmul(p, v_card[0].float()), p.sum(dim=2)
         h_acc, h_m, h_l = (torch.from_numpy(x).to(q.device) for x in self.host_spill.partial(
-            layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, scale))
+            layer_idx, qr.reshape(heads, d).cpu().numpy(), groups, scale, first=first))
         h_acc, h_m, h_l = h_acc.reshape(kv_heads, groups, -1), h_m.reshape(kv_heads, groups), h_l.reshape(kv_heads, groups)
         mn = torch.maximum(m, h_m)
         c1 = torch.where(torch.isneginf(m), torch.zeros_like(m), torch.exp(m - mn))

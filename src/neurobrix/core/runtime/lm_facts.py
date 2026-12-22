@@ -139,6 +139,16 @@ def decoder_cache_facts(dag: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
             "v_head_dim": int(plan["v_head_dim"]), "plan": plan}
 
 
+def decoder_masks(pkg, dec_name: str, num_layers: int):
+    """Each self-attention's read pattern of the decoder a flow opens a cache on (`kv_mask_facts.layer_masks`), from the
+    package's `lm_config`. Those facts are the decode LM's (`decode_lm_component`): another decoder the flow opens has
+    causal layers, and its graph's own mask is checked against that at the prefill."""
+    from neurobrix.core.runtime.kv_mask_facts import CAUSAL, layer_masks
+    if decode_lm_component(pkg.topology, pkg.topology.get("components") or {}) != dec_name:
+        return (CAUSAL,) * int(num_layers)
+    return layer_masks(lm_config_of(pkg.defaults, dec_name), num_layers, "runtime/defaults.json 'lm_config'")
+
+
 def cross_attention_uids(dag: Mapping[str, Any]) -> frozenset:
     """The attentions of a decoder graph that read no KV cache - its cross-attentions over the encoder's states, by the
     flows' own reader (`core.flow.decoder_kv.attention_kinds`): Prism prices a served chunk's cached keys at every other

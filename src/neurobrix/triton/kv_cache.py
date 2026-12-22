@@ -7,6 +7,7 @@ replay_advance, replay_restore, replay_position_diag). Zero torch dependency.
 """
 
 from neurobrix.core.runtime.decode_rows import DecodeRows
+from neurobrix.core.runtime.kv_mask_facts import DecoderMasks, reads_every_key, refuse_a_missing_mask
 
 
 class KVBranch:
@@ -21,7 +22,7 @@ class KVBranch:
         self.position_offset = position_offset
 
 
-class TritonAttentionInterceptor(DecodeRows):
+class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
     """Intercepts SDPA for KV cache + calls Triton Flash Attention."""
 
     # no prefill chunk under way until `begin_chunk` (an instance built without __init__ reads these)
@@ -29,8 +30,12 @@ class TritonAttentionInterceptor(DecodeRows):
     _chunk_real = None
     _whole_pages = False
 
-    def __init__(self, cache, num_heads: int = 0):
+    def __init__(self, cache, num_heads: int = 0, masks=()):
+        """`masks`: each layer's read pattern (`kv_mask_facts.layer_masks`); none: every layer causal over every key."""
         self.cache = cache
+        self.masks = tuple(masks)
+        # the (layer, rows, mask shape) of the decode steps whose own graph mask was read (`_require_step_mask`)
+        self._step_masks = set()
         self._is_prefill = True
         self._call_count = 0
         self._num_heads = num_heads
@@ -62,14 +67,40 @@ class TritonAttentionInterceptor(DecodeRows):
     def _prefill_over_pages(self, q, k, v, k_for_cache, v_for_cache, expanded: bool, layer_idx: int,
                             dropout_p, scale, attn_mask=None, contract_half: bool = False):
         """A prefill chunk's attention over the session's keys gathered as WHOLE PAGES (`nbxtensor.memory.paged_kv`:
-        the graph's mask checked causal, the chunk's K/V appended, the masked attention over every cached key)."""
+        the graph's mask checked to be the layer's declared pattern, the chunk's K/V appended, the masked attention over
+        the cached keys that pattern reads)."""
         from nbxtensor.memory import paged_kv as PK
         start = self.cache.get_cache_len()          # the host length moves at the chunk's last layer
-        PK.require_causal_mask(attn_mask, int(q.shape[2]), self._chunk_masks, f"layer {layer_idx}")
+        window, spans = self.mask_of(layer_idx)
+        PK.require_causal_mask(attn_mask, int(q.shape[2]), f"layer {layer_idx}", window=window,
+                               spans=spans, start=start)
         self.cache.prefill(layer_idx, k_for_cache, v_for_cache, real=self._chunk_real)
         heads = int(q.shape[1]) if expanded else self._num_kv_heads
         return PK.chunk_attention(self.cache, layer_idx, q, start, heads, scale, dropout_p, self._chunk_masks,
-                                  contract_half=contract_half)
+                                  contract_half=contract_half, window=window, spans=spans)
+
+    def _whole_prefill_mask(self, attn_mask, rows: int, layer_idx: int):
+        """The mask a whole prefill's attention applies: None when the layer reads every key before the row (the causal
+        flag alone), else the graph's own - in both cases once its content is the layer's declared pattern, which the
+        steps after it apply. A mask of another content is refused by name, never dropped."""
+        window, spans = self.mask_of(layer_idx)
+        where = f"KV interceptor (layer {layer_idx}, prefill)"
+        every_key = reads_every_key(window, spans, rows)
+        if attn_mask is None:
+            return None if every_key else refuse_a_missing_mask(where, window, spans, rows)
+        from nbxtensor.memory import paged_kv as PK
+        PK.require_causal_mask(attn_mask, rows, where, window=window, spans=spans)
+        return None if every_key else attn_mask
+
+    def _require_step_mask(self, attn_mask, rows: int, layer_idx: int) -> None:
+        """A decode step's own graph mask covers the step's keys only, and is causal over them: what each row reads of
+        the cached ones is the layer's window, applied by the cache. Its content is read at the first step of each
+        shape (the graph computes it from the shape; a host read at every step would keep the step from replaying)."""
+        from nbxtensor.memory import paged_kv as PK
+        key = (layer_idx, rows, tuple(attn_mask.shape))
+        if key not in self._step_masks:
+            PK.require_causal_mask(attn_mask, rows, f"KV interceptor (layer {layer_idx}, decode)")
+            self._step_masks.add(key)
 
     # ── decode branches ─────────────────────────────────────────────────
     # The interceptor is registered once per executor; a flow that keeps
@@ -137,8 +168,7 @@ class TritonAttentionInterceptor(DecodeRows):
         # shape decides only without a record, and the square case is refused rather than guessed.
         k = keys_seq_major(q, k, k_pre_transposed)
 
-        # PREFILL: Use standard SDPA with is_causal=True (drop explicit mask).
-        # Also populate the KV cache so decode steps have context.
+        # PREFILL: the whole prompt's attention, its K/V stored so the decode steps have their context.
         if self._is_prefill:
             # GQA: un-expand to KV heads for cache storage
             k_for_cache, v_for_cache = k, v
@@ -151,13 +181,13 @@ class TritonAttentionInterceptor(DecodeRows):
                                                 k_for_cache is not k, layer_idx, dropout_p, scale, attn_mask,
                                                 contract_half=contract_half)
 
+            mask = self._whole_prefill_mask(attn_mask, int(q.shape[2]), layer_idx)
             # Store in cache for decode: into the paged cache's pages, granted for the request
             self.cache.prefill(layer_idx, k_for_cache, v_for_cache)
 
             # Run SDPA with full Q/K/V (graph-expanded, not cache), aligned to cache dtype
             # (mirrors pytorch/core/runtime/graph/kv_cache_wrapper.py:375-379 and the
-            # docstring above: Flash Attention works in fp16/bf16, not fp32; prefill
-            # uses is_causal=True with attn_mask=None so no mask cast is needed).
+            # docstring above: Flash Attention works in fp16/bf16, not fp32).
             target_dtype = self.cache.dtype
             if q.nbx_dtype != target_dtype:
                 q = q.to(target_dtype)
@@ -166,8 +196,8 @@ class TritonAttentionInterceptor(DecodeRows):
             if v.nbx_dtype != target_dtype:
                 v = v.to(target_dtype)
             return scaled_dot_product_attention(
-                q, k, v, attn_mask=None, dropout_p=dropout_p,
-                is_causal=True, scale=scale, contract_half=contract_half)
+                q, k, v, attn_mask=mask, dropout_p=dropout_p,
+                is_causal=mask is None, scale=scale, contract_half=contract_half)
 
         # GQA: un-expand K/V if needed
         if self._expanded_heads(q, k):
@@ -176,17 +206,15 @@ class TritonAttentionInterceptor(DecodeRows):
 
         # The paged cache: append at the device length, read through the block table (state engine step 2).
         # Each sequence reads its own length, so no pad mask exists. The graph's own decode mask covers only the
-        # step's keys (the built causal mask over the new position, [.., 1, 1] for one token): one query at the
-        # last position sees every cached position, which the paged read does. A mask over MORE keys than the step
-        # brought would constrain the cache and cannot be honoured: refused by name, never dropped.
-        if attn_mask is not None and int(attn_mask.shape[-1]) != int(k.shape[2]):
-            raise RuntimeError(
-                "ZERO FALLBACK: a decode step's attention carries a mask over the cache the paged KV read does not "
-                f"apply ({tuple(attn_mask.shape)}); the paged cache reads each sequence's own length")
+        # step's keys ([.., 1, 1] for one token) and is causal over them; what a row reads of the cached keys is the
+        # layer's window, given to the paged read. Any other mask would constrain the cache and cannot be honoured:
+        # refused by name, never dropped.
+        if attn_mask is not None:
+            self._require_step_mask(attn_mask, int(k.shape[2]), layer_idx)
         import math
         s = float(scale) if scale is not None else 1.0 / math.sqrt(int(q.shape[-1]))
         step = self.cache.decode_rows if self._rows > 1 else self.cache.decode
-        return step(layer_idx, q, k, v, s, q_round=self.cache.dtype)
+        return step(layer_idx, q, k, v, s, q_round=self.cache.dtype, window=self.mask_of(layer_idx)[0])
 
     def intercept_efficient(self, q, k, v, attn_bias=None, compute_log_sumexp=False,
                             dropout_p=0.0, is_causal=False, scale=None,
@@ -217,6 +245,7 @@ class TritonAttentionInterceptor(DecodeRows):
 
     def reset(self):
         self.cache.clear()
+        self.image_spans = ()
         self._is_prefill = True
         self._call_count = 0
         self._chunk_start, self._chunk_real, self._whole_pages, self._chunk_masks = 0, None, False, {}
@@ -224,6 +253,7 @@ class TritonAttentionInterceptor(DecodeRows):
     def end_request(self) -> None:
         """The request ends and its positions stay in the cache (a serving session's, core/state/kv_session.py): the
         per-request state resets, the cache is kept."""
+        self.image_spans = ()
         self._is_prefill = True
         self._call_count = 0
         self._chunk_start, self._chunk_real, self._whole_pages, self._chunk_masks = 0, None, False, {}

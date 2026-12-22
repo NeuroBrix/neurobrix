@@ -212,7 +212,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
 
     def _fake_paged_kv_cache(kv_params, *_a, **_kw):
         seen_kv_params.update(kv_params)
-        return SimpleNamespace(num_kv_heads=2, dtype=DType.float16, kv_quant=kv_params["kv_quant"], holder=None, clear=lambda: None)
+        return SimpleNamespace(num_layers=1, num_kv_heads=2, dtype=DType.float16, kv_quant=kv_params["kv_quant"], holder=None, clear=lambda: None)
 
     monkeypatch.setattr(ar_mod, "paged_kv_cache", _fake_paged_kv_cache)
     monkeypatch.setattr(ar_mod, "max_tokens_of", lambda *a, **k: 16)
