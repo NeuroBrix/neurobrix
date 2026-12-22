@@ -61,9 +61,9 @@ def _solve_upscale_plan(args, execution_mode: str, cli_ops):
     log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
 
     log.debug("[3/4] Preprocessing input image...")
-    pixel_values, (orig_h, orig_w) = load_and_preprocess_image(args.input, cache_path)
+    pixel_values, origin = load_and_preprocess_image(args.input, cache_path)
     _, _, in_h, in_w = pixel_values.shape
-    log.debug(f"   Input tensor: {tuple(pixel_values.shape)} (original {orig_h}×{orig_w}, padded {in_h}×{in_w})")
+    log.debug(f"   Input tensor: {tuple(pixel_values.shape)} (original {origin.h}×{origin.w}, border {origin.border}, padded {in_h}×{in_w})")
 
     execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w, dtype="float32"), mode=execution_mode)
     log.debug(f"   Strategy: {execution_plan.strategy}")
@@ -78,7 +78,7 @@ def _solve_upscale_plan(args, execution_mode: str, cli_ops):
     if getattr(execution_plan, "host_footprint", None):
         _host_summary = _branch_door.names("prism", "host_footprint", "summary")[0]
         log.debug(f"   Host:     {_host_summary(execution_plan.host_footprint)}")
-    return nbx_path, family, hw_profile, execution_plan, input_var, pixel_values, (orig_h, orig_w)
+    return nbx_path, family, hw_profile, execution_plan, input_var, pixel_values, origin
 
 
 def cmd_upscale(args, execution_mode: str, cli_ops):
@@ -88,7 +88,7 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
     from neurobrix.triton.core.runtime.output_dispatch import save_image
 
-    nbx_path, family, hw_profile, execution_plan, input_var, pixel_values, (orig_h, orig_w) = _solve_upscale_plan(args, execution_mode, cli_ops)
+    nbx_path, family, hw_profile, execution_plan, input_var, pixel_values, origin = _solve_upscale_plan(args, execution_mode, cli_ops)
     pkg = NBXRuntimeLoader().load(str(nbx_path))
     from neurobrix.triton.dtype import declare_hardware_profile
     declare_hardware_profile(hw_profile)        # the Triton branch's declaration only where a Triton kernel runs
@@ -109,6 +109,6 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     # crop live in save_image - ONE point of truth for both entry
     # points (D-UPSCALE-SERVING-CROP); this caller only passes the
     # original size it owns.
-    saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=(orig_h, orig_w))
+    saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=origin)
     print(f"SAVED: {saved}")
     return 0

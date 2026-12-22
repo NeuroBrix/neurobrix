@@ -16,7 +16,7 @@ wrong-modality file (e.g. .png from STT).
 from typing import Any, Dict, Optional
 from pathlib import Path
 from neurobrix.core.config import get_output_processing
-from neurobrix.core.runtime.output_dispatch import container_upscale_factor, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
+from neurobrix.core.runtime.output_dispatch import container_upscale_factor, upscale_crop, dump_decoded_frames, extract_text, extract_token_count, write_video_h264, default_extension_for_mode, embedding_declaration, get_output_format, png_save_kwargs, save_text, say_frames_delivered  # this file's pure names: one object, shared state
 
 
 def save_audio(
@@ -118,12 +118,8 @@ def save_image(
 
     processor = OutputProcessor.from_package(pkg)
     tensor = final_as_array(final, batch_axis)
-    if orig_hw is not None and tensor.ndim == 3:
-        _scale = container_upscale_factor(pkg)
-        if _scale:
-            _ch, _cw = int(orig_hw[0]) * _scale, int(orig_hw[1]) * _scale
-            if tensor.shape[-2] >= _ch and tensor.shape[-1] >= _cw:
-                tensor = tensor[..., :_ch, :_cw]
+    if orig_hw is not None:
+        tensor = upscale_crop(tensor, orig_hw, container_upscale_factor(pkg))
     tensor = processor.process_array(tensor)
 
     # save_image only fires when we've already picked image as the output
