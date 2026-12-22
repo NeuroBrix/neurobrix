@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `ceea0389`; its native module is unchanged.
 - A graphics card given back and used again keeps every live tensor's memory: a tensor left from before the release could free the block of a new one at the same address, and that memory was handed out twice.
 - A tuned setting kept from an earlier version and too wide for the device's launch counters is thrown away and measured again, with a warning, instead of refusing every launch of that shape.
 - A replay is measured with the memory the library keeps parked given back first, so its plan is sized on what the step needs.
