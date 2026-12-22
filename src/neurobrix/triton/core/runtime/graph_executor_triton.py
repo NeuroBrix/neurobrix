@@ -14,7 +14,7 @@ import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection, memory as _nbx_memory, zeros
 from nbxtensor.dtype import bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
-from nbxtensor.io import archived_storage, constant_array, read_stored_constants
+from nbxtensor.io import constant_array, read_stored_constants
 from nbxtensor.memory import StackedSlabPromotion, join_weights, needs_move, parse_device_idx, transfer_tensor
 from nbxtensor.nn import functional as _nbx_F
 from nbxtensor.quant import STORAGE_LEAVES, assemble_quantized
@@ -24,6 +24,7 @@ from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.core.runtime.host_held import decoded_constant
+from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.triton.core.runtime.runtime_quant import load_triton_weights_entry, triton_tensor_nbytes
 
 _log = logging.getLogger("neurobrix.core.runtime.graph_executor")
@@ -525,6 +526,7 @@ def _run_triton(self, inputs: Dict[str, Any],
     value = val = None              # the loops' last input, held by this frame otherwise
     self._drop_handed_inputs()
     self._parked_inputs = parked
+    refuse_other_extents(self._dag, {**input_map, **parked})
 
     if self.mode == "triton_sequential":
         raw_outputs = self._run_triton_sequential(
