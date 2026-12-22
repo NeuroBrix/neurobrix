@@ -49,23 +49,49 @@ def _dump_final_latent(tensor, to_numpy):
 class IterativeSteps:
     """The steps of the iterative process both branches share; each handler inherits them."""
 
-    def _tokenizer_config_with_flags(self, encoder_name: str, tokenizer_name: str) -> Dict[str, Any]:
-        """Tokenizer extracted_values augmented with runtime text-conditioning
-        flags from the registry. Currently `zero_pad_embeddings` (T5/UMT5
-        encoders emit non-zero pad embeddings; a DiT that cross-attends to the
-        full sequence must have them zeroed - the vendor pipelines trim+zero-pad).
-        Read at runtime via registry_flags (no .nbx rebuild); inert for encoders
-        without the flag, so image models are untouched (R23). Mirror of the
-        compiled handler (R30) so triton zeroes the UMT5 padding identically."""
-        cfg = dict(self.ctx.pkg.topology.get("extracted_values", {}).get(tokenizer_name, {}) or {})
-        try:
-            from neurobrix.core.runtime.registry_flags import get_component_flag
-            model_name = self.ctx.pkg.manifest.get("model_name")
-            if get_component_flag(model_name, encoder_name, "zero_pad_embeddings", default=False):
-                cfg["zero_pad_embeddings"] = True
-        except Exception:
-            pass
-        return cfg
+    def _prompt_facts_of(self, encoder_name: str):
+        """The diffusion prompt facts of a text encoder's tokenizer (modules/<tok>/tokenizer_config.json, contract
+        2.3), the one source both branches finalize its embeddings with; None for a component that is no text
+        encoder. A text encoder without its tokenizer module is refused by name."""
+        from neurobrix.core.module.tokenizer.contract import facts_of, tokenizer_of_text_encoder
+        tokenizer_name = tokenizer_of_text_encoder(encoder_name)
+        if tokenizer_name is None:
+            return None
+        model = self.ctx.pkg.manifest.get("model_name")
+        return facts_of(self.ctx.modules.get(tokenizer_name),
+                        f"{model} text encoder '{encoder_name}' (modules/{tokenizer_name})").diffusion_prompt()
+
+    @staticmethod
+    def _text_vars(encoder_name: str):
+        """(tokenizer module, input ids variable, attention mask variable) of a text encoder: `text_encoder` reads
+        `tokenizer`, `global.input_ids`, `global.attention_mask`; `text_encoder_2` the `_2` of each (contract 2.3,
+        one tokenizer per encoder). A component that is no text encoder is refused by name."""
+        from neurobrix.core.module.tokenizer.contract import tokenizer_of_text_encoder
+        tokenizer_name = tokenizer_of_text_encoder(encoder_name)
+        if tokenizer_name is None:
+            raise RuntimeError(f"ZERO FALLBACK: '{encoder_name}' is no text encoder (contract 2.3 names "
+                               f"text_encoder, text_encoder_<n>): it has no tokenizer and no prompt variables.")
+        suffix = tokenizer_name[len("tokenizer"):]
+        return tokenizer_name, f"global.input_ids{suffix}", f"global.attention_mask{suffix}"
+
+    def _positive_text_facts(self, encoder_name: str):
+        """(prompt facts, mask variable, mask) a text encoder's conditional embedding is finalized with; the mask
+        only when the model passes one (`use_attention_mask`). (None, None, None) for a component that is no text
+        encoder: nothing of a prompt to finalize."""
+        facts = self._prompt_facts_of(encoder_name)
+        if facts is None:
+            return None, None, None
+        mask_var = self._text_vars(encoder_name)[2]
+        return facts, mask_var, (self.ctx.variable_resolver.get(mask_var) if facts.use_attention_mask else None)
+
+    def _swap_vars(self, values: Dict[str, Any]) -> Dict[str, Any]:
+        """Set each variable of `values`; return what they held, for the same call to put back. The negative
+        prompt runs the encoder this way; a model that passes no mask has no mask variable in `values`."""
+        resolver = self.ctx.variable_resolver
+        held = {name: resolver.get(name) for name in values}
+        for name, value in values.items():
+            resolver.set(name, value)
+        return held
 
     def _progress_label(self) -> str:
         """Name the run in its heartbeat, so a terminal with several renders in

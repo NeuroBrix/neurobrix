@@ -126,12 +126,14 @@ def test_the_flow_records_the_negative_pooled_vector_and_restores_the_prompts(mo
     handler_cls = getattr(flow, class_name)
     neg_ids, neg_mask = torch.zeros(1, 77, dtype=torch.int64), torch.ones(1, 77, dtype=torch.int64)
 
+    tokenizer_2 = object()
+
     class _TextProcessor:
         def __init__(self, **kwargs):
-            pass
+            # the negative is tokenized by the second encoder's own tokenizer (contract 2.3: one per encoder)
+            assert kwargs["tokenizer"] is tokenizer_2 and kwargs["tokenizer_name"] == "tokenizer_2"
 
-        def tokenize_negative(self, device, encoder_name="text_encoder", negative_prompt=""):
-            assert encoder_name == "text_encoder_2"
+        def tokenize_negative(self, device, negative_prompt=""):
             return neg_ids, neg_mask
 
     side = module_name.split(".")[1]                  # the branch of the flow this parameter runs
@@ -146,10 +148,10 @@ def test_the_flow_records_the_negative_pooled_vector_and_restores_the_prompts(mo
         resolver.set("text_encoder_2.pooler_output", NEG_POOLED)
 
     handler = handler_cls.__new__(handler_cls)
-    handler.ctx = SimpleNamespace(variable_resolver=resolver, modules={"tokenizer_2": object()},
+    handler.ctx = SimpleNamespace(variable_resolver=resolver, modules={"tokenizer_2": tokenizer_2},
                                   primary_device="cpu", pkg=SimpleNamespace(defaults={}, topology=OPEN_SORA),
                                   executors={})
-    handler._tokenizer_config_with_flags = lambda encoder, tokenizer: {}
+    handler._prompt_facts_of = lambda encoder: None    # hidden=False: no embedding is finalized
     handler._execute_component = _encode
     handler._execute_negative_encoding("text_encoder_2", ["pooler_output"], hidden=False)
     assert resolver.get("text_encoder_2.negative_pooler_output") is NEG_POOLED

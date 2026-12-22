@@ -11,18 +11,19 @@ Consolidates tokenization from:
 Usage:
     tp = TextProcessor(tokenizer, defaults, topology, variable_resolver)
     input_ids = tp.tokenize(prompt, device)
-    neg_ids = tp.tokenize_negative(device, encoder_name="text_encoder")
+    neg_ids, neg_mask = tp.tokenize_negative(device, negative_prompt="")
 """
 from __future__ import annotations
 
+from neurobrix.core.module.tokenizer.contract import DiffusionPromptFacts
 
-def diffusion_max_length(topology: dict, encoder_name: str, tokenizer_vals: dict):
-    """The length a text prompt is tokenized to for `encoder_name` (TextProcessor's cascade): the
-    encoder's declared `shapes.input_ids` in the topology, then the tokenizer's
-    `max_sequence_length`; None when neither is declared (the caller refuses). The derived census
-    binds the encoder with it."""
-    shapes = (topology.get("components", {}).get(encoder_name, {}).get("shapes", {}))
-    if "input_ids" in shapes:
-        return int(shapes["input_ids"][1])
-    n = (tokenizer_vals or {}).get("max_sequence_length")
-    return int(n) if n is not None else None
+
+def diffusion_max_length(prompt: DiffusionPromptFacts) -> int:
+    """The length a diffusion prompt is tokenized to, the length its encoder runs at: the tokenizer's declared
+    `prefix_inclusive_sequence_length` behind a complex human instruction, else its `max_sequence_length`
+    (contract 2.3): behind an instruction the creator tokenizes the instruction and the prompt together, and the
+    handler cuts back to `max_sequence_length` after encoding. TextProcessor tokenizes with it and the derived
+    census binds the encoder with it."""
+    if prompt.prefix_inclusive_sequence_length is not None:
+        return prompt.prefix_inclusive_sequence_length
+    return prompt.max_sequence_length
