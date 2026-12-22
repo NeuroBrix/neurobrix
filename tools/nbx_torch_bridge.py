@@ -100,7 +100,7 @@ def nbx_to_torch(tensor: 'Any'):
     # of the hub runs in. `torch.frombuffer` knows bfloat16, so the bytes
     # are typed once, correctly, by the same table that named the device.
     torch_dtype = nbx_dtype_to_torch(tensor.nbx_dtype)
-    if tensor.nbytes == 0:
+    if tensor.nbytes() == 0:
         return torch.empty(tuple(tensor.shape), dtype=torch_dtype,
                            device=device)
     flat = torch.frombuffer(host_bytes(tensor), dtype=torch_dtype)

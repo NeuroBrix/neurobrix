@@ -57,21 +57,20 @@ CASES = [
      "import neurobrix; from nbxtensor.memory.allocator import DeviceAllocator\n"
      "assert DeviceAllocator.get_device() is not None"),
 
-    ("allocate + H2D + D2H through NBXTensor",
+    ("allocate + H2D + D2H through nbxtensor",
      "import numpy as np\n"
-     "import neurobrix; from nbxtensor.tensor import NBXTensor\n"
+     "import neurobrix.triton, nbxtensor\n"
      "a = np.arange(1024, dtype=np.float32)\n"
-     "t = NBXTensor.from_numpy(a)\n"
+     "t = nbxtensor.from_numpy(a)\n"
      "assert np.array_equal(t.numpy(), a)"),
 
-    ("import kernels.ops.matmul FIRST (asks the driver at import)",
-     "import neurobrix; import nbxtensor.ops.matmul"),
-
-    ("import the whole wrappers module",
-     "import neurobrix; import nbxtensor.ops.wrappers"),
+    ("load a kernel by its op name FIRST (asks the driver)",
+     "import neurobrix.triton; from nbxtensor import tuning\n"
+     "assert tuning.autotuner('matmul') is not None"),
 
     ("import the launcher contract + Metal driver",
-     "from nbxtensor.backend import launcher_contract; from neurobrix.triton import metal_driver"),
+     "from nbxtensor.backend import launcher_contract, triton_ext_driver",
+     "darwin"),
 
     ("install the launcher (its registry resolves the driver)",
      "import neurobrix; from nbxtensor.backend import launcher\n"
@@ -80,41 +79,17 @@ CASES = [
      "assert drv is not None and drv.artifact_kind\n"
      "assert launcher.target().backend"),
 
-    ("COLD compile a kernel to MSL (our driver)",
-     "from neurobrix.triton.metal_driver import compile_to_msl\n"
-     "from nbxtensor.ops.rmsnorm import rms_norm_forward_kernel as k\n"
-     "# rms_norm is wrapped in @triton.heuristics. The launcher never\n"
-     "# unwraps - it patches JITFunction.run so Triton's own decorators do\n"
-     "# their work - but compile_to_msl takes the JITFunction directly, so\n"
-     "# this diagnostic peels it here.\n"
-     "from triton.runtime.jit import JITFunction\n"
-     "while not isinstance(k, JITFunction) and hasattr(k, 'fn'):\n"
-     "    k = k.fn\n"
-     "signature = {'input_ptr':'*fp32','weight_ptr':'*fp32',\n"
-     "  'output_ptr':'*fp32','batch_dim':'i32','feat_dim':'i32',\n"
-     "  'input_batch_stride':'i32','input_feat_stride':'i32',\n"
-     "  'output_batch_stride':'i32','output_feat_stride':'i32',\n"
-     "  'eps':'fp32','scale_by_weight':'constexpr',\n"
-     "  'BLOCK_SIZE_BATCH':'constexpr','BLOCK_SIZE_FEAT':'constexpr'}\n"
-     "constexprs = {'scale_by_weight': True, 'BLOCK_SIZE_BATCH': 4,\n"
-     "              'BLOCK_SIZE_FEAT': 128}\n"
-     "msl, meta = compile_to_msl(k, signature, constexprs)\n"
-     "assert 'kernel void' in msl, msl[:200]",
-     "darwin"),
-
-    ("COLD compile + LAUNCH a real wrapper through the launcher",
-     "# The whole path the engine actually takes: a wrapper from\n"
-     "# wrappers.py, its kernel[grid] intercepted by the launcher, the\n"
-     "# launcher's binder and Triton's compiler, our driver, our dispatch -\n"
-     "# and the result checked.\n"
+    ("COLD compile + LAUNCH a real op through the launcher",
+     "# The whole path the engine actually takes: a public op, its\n"
+     "# kernel[grid] intercepted by the launcher, the launcher's binder\n"
+     "# and Triton's compiler, our driver, our dispatch - and the result\n"
+     "# checked.\n"
      "import numpy as np\n"
-     "import neurobrix; from nbxtensor.backend import launcher; from nbxtensor.ops import elementwise_wrappers\n"
-     "from nbxtensor.tensor import NBXTensor\n"
+     "import neurobrix.triton, nbxtensor; from nbxtensor.backend import launcher\n"
      "assert launcher.install() is True\n"
      "x = np.arange(4096, dtype=np.float32)\n"
      "y = np.ones(4096, dtype=np.float32) * 3.0\n"
-     "out = elementwise_wrappers.add(NBXTensor.from_numpy(x), NBXTensor.from_numpy(y))\n"
-     "got = out.numpy()\n"
+     "got = nbxtensor.add(nbxtensor.from_numpy(x), nbxtensor.from_numpy(y)).numpy()\n"
      "assert np.array_equal(got, x + y), (got[:8], (x + y)[:8])"),
 
     ("the FULL launcher contract checker, cold",
@@ -159,7 +134,8 @@ def run_case(label: str, body: str, cache_root: Path) -> tuple[bool, str]:
     cache.mkdir(parents=True)
 
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC)
+    # this tree first, then the caller's own entries: a library reached through PYTHONPATH stays the one measured
+    env["PYTHONPATH"] = os.pathsep.join([str(SRC), *filter(None, [os.environ.get("PYTHONPATH")])])
     env["TRITON_CACHE_DIR"] = str(cache / "triton")
     env["NBX_METAL_CACHE_DIR"] = str(cache / "metal")
     env["XDG_CACHE_HOME"] = str(cache / "xdg")
