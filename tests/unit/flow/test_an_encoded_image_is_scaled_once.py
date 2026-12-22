@@ -35,10 +35,11 @@ class _Ctx:
 
 
 def _ctx(tmp_path, invert):
-    d = tmp_path / "components" / "vae"
+    d = tmp_path / "components" / "vae_encoder"      # the condition_component the spec names carries the stats
     d.mkdir(parents=True, exist_ok=True)
     (d / "profile.json").write_text(json.dumps({"config": {
-        "latent_channels": 16, "scaling_factor": 0.7, "invert_scale_latents": invert}}))
+        "latent_channels": 16, "latents_mean": None, "latents_std": None, "temporal_compression_ratio": 4,
+        "scaling_factor": 0.7, "invert_scale_latents": invert}}))
     return _Ctx(tmp_path)
 
 

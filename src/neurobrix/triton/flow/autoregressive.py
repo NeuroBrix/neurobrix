@@ -646,7 +646,7 @@ class TritonAutoregressiveHandler:
                                f"Available: {list(self.ctx.executors.keys())}")
 
         # Get LM config for KV cache setup
-        lm_config = session_lm_config(self.ctx.pkg.defaults, self.ctx.pkg.topology, lm_name)
+        lm_config = session_lm_config(self.ctx.pkg.defaults, lm_name)
 
         # MoE config - propagate norm_topk_prob to the executor BEFORE the
         # TritonSequence compiles. Mirror of core/flow/autoregressive.py:667-676.

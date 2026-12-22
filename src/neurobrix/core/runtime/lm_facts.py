@@ -2,57 +2,22 @@
 
 Pure Python (no torch, no Triton): Prism reads it to price the decode cache, and the decode
 sessions of both engines (`core/flow/autoregressive.py`, `triton/flow/autoregressive.py`) read
-it to build that cache. Written once because it was written three times and disagreed: Prism
-read the LM facts from the package's `lm_config` only, the two sessions fell back to the LM
-component's extracted values, so a flow whose package carries no `lm_config` (VibeVoice's
-next-token diffusion) ran a KV-cached decoder the plan had not priced (2026-09-29).
+it to build that cache. Written once because it was written three times and disagreed (2026-09-29); the one source is the
+package's `lm_config` (contract 2.7.2).
 """
 from __future__ import annotations
 
 from typing import Any, Dict, Iterable, Mapping, Optional
 
 
-def lm_config_of(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]],
-                 lm_name: Optional[str]) -> Dict[str, Any]:
-    """The LM facts a decode cache is sized from: the package's `lm_config`, else the LM
-    component's extracted values (the build records them per component), else the KV state the
-    build declares for that decoder (topology `state`, read from its graph: layers, key-value heads,
-    head dims, window - the record a staged decoder whose vendor config names no architecture
-    carries; canary-qwen's llm and chatterbox's t3_cfg, 2026-10-18). Query heads and hidden size
-    are then the extracted values' or None: a reader that needs them refuses by name."""
-    lm_config = dict((defaults or {}).get("lm_config") or {})
-    if lm_config:
-        return lm_config
-    extracted = (((topology or {}).get("extracted_values") or {}).get(lm_name) or {}) if lm_name else {}
-    missing = [k for k, alts in (("num_layers", ("num_hidden_layers", "num_layers")),
-                                 ("num_heads", ("num_attention_heads", "num_heads")),
-                                 ("hidden_size", ("hidden_size",)))
-               if not any(extracted.get(a) for a in alts)]
-    if missing:
-        kv = next((e for e in (((topology or {}).get("state") or {}).get(lm_name) or []) if e.get("kind") == "kv"), None)
-        if kv is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: the decoder '{lm_name}' has no lm_config, its extracted values lack "
-                f"{', '.join(missing)} and the container declares no KV state for it - its decode cache cannot "
-                f"be sized; the build must record them.")
-        return {
-            "num_layers": int(kv["layers"]),
-            "num_heads": extracted.get("num_attention_heads") or extracted.get("num_heads"),
-            "hidden_size": extracted.get("hidden_size"),
-            "num_kv_heads": int(kv["kv_heads"]),
-            "head_dim": int(kv["k_dim"]),
-            "max_position_embeddings": kv.get("window") or extracted.get("max_position_embeddings"),
-            "source": "state",
-        }
-    return {
-        "num_layers": extracted.get("num_hidden_layers") or extracted.get("num_layers"),
-        "num_heads": extracted.get("num_attention_heads") or extracted.get("num_heads"),
-        "hidden_size": extracted.get("hidden_size"),
-        "num_kv_heads": extracted.get("num_key_value_heads") or extracted.get("num_kv_heads"),
-        "head_dim": extracted.get("head_dim"),
-        # the window is load-bearing for the prompt-aware KV ceiling
-        "max_position_embeddings": extracted.get("max_position_embeddings"),
-    }
+def lm_config_of(defaults: Optional[Mapping[str, Any]], lm_name: Optional[str]) -> Dict[str, Any]:
+    """The LM facts a decode cache is sized from: `runtime/defaults.json` `lm_config` (contract 2.7.2), the one place
+    the decoder's geometry lives. A decoder whose package carries none is refused by name: the component's extracted
+    values and the topology state's `layers` / `kv_heads` / `k_dim` aliases stood here as fallbacks, and the contract
+    removes both."""
+    from neurobrix.core.config.container_contract import read_fact
+    return dict(read_fact(defaults or {}, "lm_config", kind=dict,
+                          where=f"runtime/defaults.json (the decode cache of '{lm_name}')"))
 
 
 def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[Mapping[str, Any]],
@@ -63,7 +28,7 @@ def declared_context(defaults: Optional[Mapping[str, Any]], topology: Optional[M
     lm = decode_lm_component(topology or {}, component_names)
     if lm is None:
         return None
-    window = lm_config_of(defaults, topology, lm).get("max_position_embeddings")
+    window = lm_config_of(defaults, lm).get("max_position_embeddings")
     return int(window) if window else None
 
 

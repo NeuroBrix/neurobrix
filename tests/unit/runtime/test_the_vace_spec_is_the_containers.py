@@ -1,9 +1,11 @@
 """The VACE conditioning spec is the container's, in both engines - never a model's constants.
 
-`conditioning_spec` filled a bare `vace_control_conditioning` flag with Wan2.1-VACE-1.3B's own
-numbers (15 control layers, 64 mask channels, z_dim 16, "vae_encoder"); the rebuilt container
-carries the whole spec, and a container that does not is refused by name. Injection: the
-refusal removed from either engine -> RED."""
+`conditioning_spec` once filled a bare `vace_control_conditioning` flag with Wan2.1-VACE-1.3B's own numbers (15
+control layers, 64 mask channels, z_dim 16, "vae_encoder"). The contract (2.2, amendment 18) places the whole spec on
+the denoiser's profile: `config.vace_control_conditioning` {condition_component, z_dim, mask_channels,
+items_per_pass} and `config.vace_layers`, the creator's list of control layers. A spec missing a key, or a bare flag,
+is refused by name. Injection: the refusal removed from either engine -> RED."""
+import json
 import types
 
 import pytest
@@ -11,30 +13,45 @@ import pytest
 import neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning as CV
 import neurobrix.core.runtime.resolution.vace_spec as SPEC
 import neurobrix.triton.vace_control_conditioning as TV
+from neurobrix.core.config.container_contract import ContractRefusal
+
+FULL = {"condition_component": "enc", "z_dim": 48, "mask_channels": 16, "items_per_pass": 1}
+LAYERS = [0, 5, 10, 15]
 
 
-def _ctx():
-    return types.SimpleNamespace(pkg=types.SimpleNamespace(manifest={"model_name": "m"}))
-
-
-@pytest.mark.parametrize("mod", [CV, TV], ids=["compiled", "triton"])
-def test_a_full_spec_is_read_as_declared(mod, monkeypatch):
-    spec = {"condition_component": "enc", "mask_channels": 16, "vace_layers": 8, "z_dim": 48}
-    monkeypatch.setattr(SPEC, "get_component_flag", lambda *a, **k: dict(spec))
-    assert mod.conditioning_spec(_ctx(), "transformer") == spec
-
-
-@pytest.mark.parametrize("mod", [CV, TV], ids=["compiled", "triton"])
-def test_a_bare_flag_is_refused_by_name(mod, monkeypatch):
-    monkeypatch.setattr(SPEC, "get_component_flag", lambda *a, **k: True)
-    with pytest.raises(RuntimeError, match="lacks condition_component, mask_channels, vace_layers, z_dim"):
-        mod.conditioning_spec(_ctx(), "transformer")
+def _ctx(tmp_path, config):
+    comp = tmp_path / "components" / "transformer"
+    comp.mkdir(parents=True)
+    (comp / "profile.json").write_text(json.dumps({"config": config}))
+    return types.SimpleNamespace(pkg=types.SimpleNamespace(manifest={"model_name": "m"}, cache_path=tmp_path))
 
 
 @pytest.mark.parametrize("mod", [CV, TV], ids=["compiled", "triton"])
-def test_no_flag_is_inert(mod, monkeypatch):
-    monkeypatch.setattr(SPEC, "get_component_flag", lambda *a, **k: None)
-    assert mod.conditioning_spec(_ctx(), "transformer") is None
+def test_a_full_spec_is_read_as_declared(mod, tmp_path):
+    ctx = _ctx(tmp_path, {"vace_control_conditioning": dict(FULL), "vace_layers": LAYERS})
+    assert mod.conditioning_spec(ctx, "transformer") == {**FULL, "vace_layers": LAYERS}
+
+
+@pytest.mark.parametrize("mod", [CV, TV], ids=["compiled", "triton"])
+@pytest.mark.parametrize("config,named", [
+    ({"vace_control_conditioning": True, "vace_layers": LAYERS}, "'vace_control_conditioning' = True"),
+    ({"vace_control_conditioning": {k: v for k, v in FULL.items() if k != "mask_channels"}, "vace_layers": LAYERS},
+     "has no 'mask_channels'"),
+    ({"vace_control_conditioning": dict(FULL)}, "has no 'vace_layers'"),
+])
+def test_an_incomplete_spec_is_refused_by_name(mod, tmp_path, config, named):
+    with pytest.raises(ContractRefusal, match=named):
+        mod.conditioning_spec(_ctx(tmp_path, config), "transformer")
+
+
+@pytest.mark.parametrize("mod", [CV, TV], ids=["compiled", "triton"])
+def test_no_declaration_is_inert(mod, tmp_path):
+    assert mod.conditioning_spec(_ctx(tmp_path, {}), "transformer") is None
+
+
+def test_a_component_without_its_profile_is_refused_by_name(tmp_path):
+    with pytest.raises(ContractRefusal, match="profile.json does not exist"):
+        SPEC.spec_of(tmp_path, "transformer", "m")
 
 
 def test_both_engines_read_the_one_spec():

@@ -859,20 +859,8 @@ class RuntimeExecutor:
             config = mod_data.get("config", {})
 
             if mod_type == "scheduler":
-                # The PIPELINE's sigma schedule, when the container declares one
-                # (a value the build emits on the scheduler component - e.g.
-                # MochiPipeline's linear_quadratic schedule, which lives in the
-                # pipeline's code, not in scheduler_config.json). Carried into
-                # the scheduler's config for both engines; absent = the
-                # scheduler's own schedule.
-                from neurobrix.core.runtime.registry_flags import get_component_flag
-                # Same for the LENGTH its dynamic shift reads (Open-Sora v2: one
-                # frame's tokens times sqrt(frames), not the total token count).
-                for _flag in ("sigma_schedule", "dynamic_shift_length"):
-                    _val = get_component_flag(self.pkg.manifest.get("model_name"), mod_name,
-                                              _flag, default=None)
-                    if _val is not None:
-                        config = dict(config, **{_flag: _val})
+                # The pipeline's sigma schedule and the length its dynamic shift reads are the scheduler's own
+                # keys (contract 2.4 `sigma_schedule`, `dynamic_shift_length`), in the config this factory reads.
                 # The Triton branch's own zero-torch scheduler (the PyTorch branch's executor builds the torch one).
                 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
                 self.modules[mod_name] = TritonSchedulerFactory.create(config)

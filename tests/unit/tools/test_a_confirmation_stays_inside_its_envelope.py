@@ -2,7 +2,8 @@
 
 The supervisor, 2026-09-29 15:20 (reading (b)): the half size is kept when it is inside the
 model's documented envelope; under the stated minimum it moves to that minimum; a vendor that
-states none keeps the half size. The envelope is a registry value the container carries.
+states none keeps the half size. The envelope is a registry value the container carries (manifest.json
+validation.envelope).
 
 What would this file do if the code were wrong? The envelope ignored -> the 160x352 case keeps
 its size, RED; the minimum applied above it too -> the inside case moves, RED; a `min: null`
@@ -20,7 +21,8 @@ with the_workshop_configuration():
 
 
 def _topo(env):
-    return {"extracted_values": {"_global": {"envelope": env} if env is not None else {}}}
+    """manifest.json with its validation block (contract 2.8, amendment 16), the envelope declared or not."""
+    return {"validation": {"envelope": env} if env is not None else {}}
 
 
 def test_a_half_size_under_the_stated_minimum_moves_up_to_it():

@@ -6,9 +6,11 @@ Covers:
    single-run and served mode, while keeping `codec.decoder` (Orpheus SNAC) loaded.
 2. True `flow.type == "vlm"` containers in `serve_mode=True` whose vision tower declares `pixel_values`
    with symbolic `height`/`width`:
-   - binds `height`/`width` from container-declared `vision_image_size` or `preprocessor_config.json`
-     via `FlowBindings` on BOTH PyTorch and Triton without `MissingRuntimeValue`;
-   - still raises `MissingRuntimeValue` when neither is declared (strict ZERO FALLBACK);
+   - binds `height`/`width` from the container's one preprocessor, `modules/processor/preprocessor_config.json`
+     (contract 2.5, amendment 17: the `vision_image_size` copy is gone), via `FlowBindings` on BOTH PyTorch and
+     Triton without `MissingRuntimeValue`;
+   - still raises `MissingRuntimeValue` when it declares no extent, and refuses a missing file by name (strict
+     ZERO FALLBACK);
    - non-VLM spatial graphs with missing `height`/`width` still raise `MissingRuntimeValue`.
 3. Real `Devstral-Small-2-24B-Instruct-2512` container metadata CPU-only `solve_served` on both PyTorch
    (`mode="compiled"`) and Triton (`mode="triton"`), skipped cleanly if container is absent.
@@ -51,10 +53,7 @@ def _vision_dag(comp: str = "model.vision_tower") -> dict:
     }
 
 
-def _vlm_topology(*, vision_image_size: int | None = None) -> dict:
-    ev = {"model.language_model": {"hidden_size": 5120}}
-    if vision_image_size is not None:
-        ev["model.language_model"]["vision_image_size"] = vision_image_size
+def _vlm_topology() -> dict:
     return {
         "flow": {
             "type": "vlm",
@@ -69,7 +68,6 @@ def _vlm_topology(*, vision_image_size: int | None = None) -> dict:
         "connections": [
             {"from": "global.pixel_values", "to": "model.vision_tower.pixel_values"},
         ],
-        "extracted_values": ev,
     }
 
 
@@ -113,31 +111,15 @@ def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
-def test_vlm_serve_binds_declared_vision_image_size(branch, tmp_path):
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    topo = _vlm_topology(vision_image_size=1540)
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
-
-    smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
-    assert smap["s0"] == 1
-    assert smap["s1"] == 1540
-    assert smap["s2"] == 1540
-
-
-@pytest.mark.parametrize("branch", ("pytorch", "triton"))
 def test_vlm_serve_binds_declared_preprocessor_config(branch, tmp_path):
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    proc_dir = tmp_path / "modules" / "image_processor"
+    proc_dir = tmp_path / "modules" / "processor"
     proc_dir.mkdir(parents=True)
     (proc_dir / "preprocessor_config.json").write_text(json.dumps({"size": {"shortest_edge": 384}, "crop_size": 384}))
 
-    topo = _vlm_topology(vision_image_size=None)
+    topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
@@ -148,16 +130,17 @@ def test_vlm_serve_binds_declared_preprocessor_config(branch, tmp_path):
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
-def test_vlm_serve_without_declared_vision_size_still_refuses_zero_fallback(branch, tmp_path):
+def test_vlm_serve_without_its_preprocessor_is_refused_by_name(branch, tmp_path):
+    from neurobrix.core.config.container_contract import ContractRefusal
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    topo = _vlm_topology(vision_image_size=None)
+    topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-undeclared-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
 
-    with pytest.raises(MissingRuntimeValue, match="height"):
+    with pytest.raises(ContractRefusal, match="preprocessor_config.json does not exist"):
         profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
 
 
@@ -175,11 +158,11 @@ def test_vlm_serve_binds_preprocessor_size_variants(branch, pc_payload, expected
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    proc_dir = tmp_path / "modules" / "image_processor"
+    proc_dir = tmp_path / "modules" / "processor"
     proc_dir.mkdir(parents=True)
     (proc_dir / "preprocessor_config.json").write_text(json.dumps(pc_payload))
 
-    topo = _vlm_topology(vision_image_size=None)
+    topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-variant-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
@@ -194,11 +177,11 @@ def test_vlm_serve_undeclared_preprocessor_config_refuses_zero_fallback(branch, 
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    proc_dir = tmp_path / "modules" / "image_processor"
+    proc_dir = tmp_path / "modules" / "processor"
     proc_dir.mkdir(parents=True)
     (proc_dir / "preprocessor_config.json").write_text(json.dumps(pc_payload))
 
-    topo = _vlm_topology(vision_image_size=None)
+    topo = _vlm_topology()
     dag = _vision_dag()
     fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-empty-proc-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
@@ -208,30 +191,13 @@ def test_vlm_serve_undeclared_preprocessor_config_refuses_zero_fallback(branch, 
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
-def test_vlm_serve_empty_preprocessor_config_uses_vision_image_size(branch, tmp_path):
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    proc_dir = tmp_path / "modules" / "image_processor"
-    proc_dir.mkdir(parents=True)
-    (proc_dir / "preprocessor_config.json").write_text(json.dumps({}))
-
-    topo = _vlm_topology(vision_image_size=1540)
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-empty-proc-ev-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)
-
-    smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
-    assert smap["s1"] == 1540
-    assert smap["s2"] == 1540
-
-
-@pytest.mark.parametrize("branch", ("pytorch", "triton"))
 def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
     topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}, "connections": []}
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     dag = _vision_dag("transformer")
     fb = fb_mod.FlowBindings(topo, tmp_path, "diff-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, dtype="bfloat16", flow=fb)

@@ -36,7 +36,8 @@ def test_run_plans_a_conditioning_image_through_the_reader():
 def test_the_image_door_reads_the_size_and_the_fit_from_the_container():
     ip = _read("core/module/vision/input_processor.py")
     door = ip.split("def prepare_image_inputs(", 1)[1].split("\ndef ", 1)[0]
-    assert "conditioning_image_size(cache_path, image_path, height, width)" in door and "image_fit(fit" in door
+    assert "conditioning_image_size(cache_path, image_path, height, width)" in door
+    assert "condition_image_fit_of(topology" in door          # the fit, from its contract place (2.6)
     assert "declared_condition_size" not in ip
     assert "resolve_size(" in ip.split("def conditioning_image_size(", 1)[1].split("\ndef ", 1)[0]
 

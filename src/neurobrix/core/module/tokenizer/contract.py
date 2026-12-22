@@ -4,11 +4,12 @@ none keeps a default (red line 23)."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.module.text.normalization import text_normalization
 
 #: contract 2.3 `tokenizer_class`: the engine's five tokenizer runners
 TOKENIZER_CLASSES = ("HFTokenizer", "SentencePiece", "TiktokenTokenizer", "BPETokenizer", "Tekken")
@@ -18,12 +19,17 @@ SIDES = ("left", "right")
 ADDED_TOKEN_FLAGS = ("lstrip", "rstrip", "normalized", "single_word", "special")
 #: contract 2.3 (amendment 4): the texts a VLM prompt writes an image with, in the order the prompt spells them
 IMAGE_PROMPT_TEXTS = ("image_token", "boi_token", "eoi_token")
+#: contract 2.3 `text_embedding_padding_policy` (K4): how a diffusion text encoder's sequence is padded, closed set
+TEXT_EMBEDDING_PADDING_POLICIES = ("none", "pad_to_max", "trim_then_zero_pad")
 
 
 @dataclass(frozen=True)
 class TokenizerFacts:
-    """Contract 2.3, the keys every tokenizer carries (the diffusion-only ones are read by the text encoder)."""
+    """Contract 2.3, the keys every tokenizer carries. The diffusion-only keys stay in `config` (the parsed file) and
+    are read by `diffusion_prompt()` when a diffusion text path asks for them: a chat model's tokenizer never carries
+    them, so reading them here would refuse every LLM."""
     where: str
+    config: Mapping[str, Any] = field(repr=False, compare=False)
     tokenizer_class: str
     model_max_length: int
     bos_token: Optional[str]
@@ -61,6 +67,74 @@ class TokenizerFacts:
                                   f"stop ids; this use takes ONE id. The container must say which.")
         return value
 
+    def diffusion_prompt(self) -> "DiffusionPromptFacts":
+        """This tokenizer's diffusion prompt-encoding facts, each refused by name when absent."""
+        return diffusion_prompt_facts(self.config, self.where)
+
+
+@dataclass(frozen=True)
+class DiffusionPromptFacts:
+    """Contract 2.3, the keys a diffusion (image, video) text encoder's prompt is encoded with: the one place the
+    engine learns its lengths, its cleaning, its padding and whether its mask is passed."""
+    where: str
+    max_sequence_length: int
+    prefix_inclusive_sequence_length: Optional[int]
+    complex_human_instruction: Optional[List[str]]
+    text_normalization: str
+    text_embedding_padding_policy: str
+    use_attention_mask: bool
+    use_chat_template: bool
+    chat_template_kwargs: Optional[Dict[str, Any]]
+
+
+def diffusion_prompt_facts(config: Mapping[str, Any], where: str) -> DiffusionPromptFacts:
+    """The diffusion prompt-encoding facts of one parsed tokenizer_config.json (contract 2.3), each at its contract
+    type, or a refusal naming the key. An instruction without its prefix-inclusive length (or the reverse) is refused:
+    the encoder would run at a length nobody declared."""
+    def r(key, kind, **kw):
+        return read_fact(config, key, where=where, kind=kind, **kw)
+
+    msl = r("max_sequence_length", int)
+    if msl < 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_sequence_length' = {msl} is not a token "
+                              f"count (>= 1).")
+    chi = r("complex_human_instruction", list, nullable=True)
+    if chi is not None and not all(isinstance(line, str) for line in chi):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'complex_human_instruction' = {chi!r} is not a "
+                              f"list of str.")
+    prefix = r("prefix_inclusive_sequence_length", int, nullable=True)
+    if (chi is None) != (prefix is None):
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): {where} declares 'complex_human_instruction' "
+            f"{'null' if chi is None else 'set'} and 'prefix_inclusive_sequence_length' "
+            f"{'null' if prefix is None else prefix}; the contract sets both for an instruction model, neither "
+            f"otherwise.")
+    if prefix is not None and prefix <= msl:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'prefix_inclusive_sequence_length' = {prefix} "
+                              f"does not exceed 'max_sequence_length' = {msl}; the instruction holds tokens too.")
+    return DiffusionPromptFacts(
+        where=where,
+        max_sequence_length=msl,
+        prefix_inclusive_sequence_length=prefix,
+        complex_human_instruction=chi,
+        text_normalization=text_normalization(config, where),
+        text_embedding_padding_policy=r("text_embedding_padding_policy", str,
+                                        allowed=TEXT_EMBEDDING_PADDING_POLICIES),
+        use_attention_mask=r("use_attention_mask", bool),
+        use_chat_template=r("use_chat_template", bool),
+        chat_template_kwargs=r("chat_template_kwargs", dict, nullable=True),
+    )
+
+
+def tokenizer_of_text_encoder(component: str) -> Optional[str]:
+    """The tokenizer module of a text encoder component (contract 2.3, one per encoder: `text_encoder` reads
+    `tokenizer`, `text_encoder_2` reads `tokenizer_2`), or None for a component that is no text encoder."""
+    if component == "text_encoder":
+        return "tokenizer"
+    if component.startswith("text_encoder_"):
+        return "tokenizer_" + component[len("text_encoder_"):]
+    return None
+
 
 def facts_of(tokenizer: Any, where: str) -> TokenizerFacts:
     """The contract facts of a flow's tokenizer runner (its `facts`), or a refusal naming `where`: a flow reads its
@@ -90,6 +164,7 @@ def tokenizer_facts(config: Mapping[str, Any], where: str) -> TokenizerFacts:
                               f"ints.")
     return TokenizerFacts(
         where=where,
+        config=config,
         tokenizer_class=r("tokenizer_class", str, allowed=TOKENIZER_CLASSES),
         model_max_length=max_len,
         bos_token=r("bos_token", str, nullable=True),

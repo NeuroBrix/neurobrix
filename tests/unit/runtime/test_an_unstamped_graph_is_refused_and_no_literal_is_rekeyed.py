@@ -13,7 +13,7 @@ single write leaves at the symbolic fixed point it could only corrupt literals (
 
 The pass is deleted (owner, 2026-10-04: no compensation, fix at the source, zero fallback) and
 the loader refuses, by name, a container whose graphs do not declare the fixed point
-(`symbolic_fixed_point` in extracted_values, written by the single write).
+(`topology.json components.<c>.symbolic_fixed_point`, contract 2.6, amendment 16).
 
 What would this file do if the code were wrong? With the pass still in `compile()`, the two
 literal cells fail on the exact expressions above (measured on the base tree, 1a6a7544). With
@@ -131,9 +131,8 @@ def _container(tmp_path, graphs, others=(), stamped=()):
         (d / "components" / name / "graph.json").write_text("{}")
     for name in others:
         (d / "components" / name).mkdir(parents=True)
-    values = {name: {FIXED_POINT_FLAG: "671cafd"} for name in stamped}
-    values["_global"] = {}
-    (d / "topology.json").write_text(json.dumps({"extracted_values": values}))
+    components = {name: {FIXED_POINT_FLAG: "671cafd"} for name in stamped}
+    (d / "topology.json").write_text(json.dumps({"components": components}))
     for rel in ("runtime/variables.json", "runtime/defaults.json"):
         (d / rel).write_text("{}")
     return d
@@ -156,3 +155,13 @@ def test_each_graph_answers_for_itself_and_a_component_without_a_graph_needs_not
         assert "SYMBOLIC FIXED POINT" not in str(e)
     except Exception:
         pass  # the empty fixture fails further on; only the door is under test
+
+
+def test_the_declaration_is_read_at_its_contract_place_only(tmp_path):
+    """Amendment 16: the stamp lives at topology.json components.<c>; the deleted extracted_values place is not
+    read, and an empty revision is no declaration."""
+    d = _container(tmp_path, graphs=("model",))
+    old = {"extracted_values": {"model": {FIXED_POINT_FLAG: "671cafd"}}}
+    assert unstamped_components(d, old) == ["model"]
+    assert unstamped_components(d, {"components": {"model": {FIXED_POINT_FLAG: ""}}}) == ["model"]
+    assert unstamped_components(d, {"components": {"model": {FIXED_POINT_FLAG: "671cafd"}}}) == []

@@ -811,11 +811,11 @@ def decode_graph_of(container: Container, component: str, family: str, lm_config
 
 
 def lm_config_for(container: Container, component: str) -> Dict[str, Any]:
-    """The decoder's `lm_config` as the engine's flows read it (`lm_facts.lm_config_of`: the container's defaults,
-    else the component's recorded values, else its declared key/value state)."""
+    """The decoder's `lm_config` as the engine's flows read it (`lm_facts.lm_config_of`: the container's
+    runtime/defaults.json `lm_config`, contract 2.7.2, refused by name when absent)."""
     from neurobrix.core.runtime.lm_facts import lm_config_of
     defaults = container.json("runtime/defaults.json") if container.has("runtime/defaults.json") else None
-    return lm_config_of(defaults, container.json("topology.json"), component)
+    return lm_config_of(defaults, component)
 
 
 def census_of(path: Path, activation_dtype: Optional[str] = None) -> Dict[str, Any]:

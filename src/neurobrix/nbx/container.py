@@ -10,9 +10,8 @@ Category is derived from config.json (_class_name or architectures).
 import json
 import os
 import zipfile
-import hashlib
 from pathlib import Path
-from typing import Dict, List, Any, Optional, BinaryIO, Union
+from typing import Dict, List, Any, Optional
 from datetime import datetime
 from io import BytesIO
 from dataclasses import dataclass, field
@@ -20,9 +19,7 @@ from dataclasses import dataclass, field
 from .cache import ensure_extracted
 
 try:
-    import safetensors
     from safetensors.numpy import save_file as save_safetensors
-    from safetensors.numpy import load_file as load_safetensors
     SAFETENSORS_AVAILABLE = True
 except ImportError:
     SAFETENSORS_AVAILABLE = False
@@ -35,7 +32,6 @@ except ImportError:
 
 from .spec import (
     NBX_VERSION,
-    NBX_MAGIC,
     REQUIRED_NBX_CONTAINER_VERSION,
     refuse_unsupported_nbx_container_version,
 )
@@ -375,18 +371,6 @@ class NBXContainer:
             with open(config_path, encoding="utf-8") as f:
                 container._config = json.load(f)
 
-        # The flags the container carries per component (topology.json's
-        # extracted_values) are recorded here, the one door every open
-        # container passes through - Prism plans and the flows read them by
-        # model name, before a RuntimePackage exists (nbx/component_flags.py).
-        topology_path = cache_path / "topology.json"
-        if topology_path.exists() and container._manifest:
-            from neurobrix.nbx import component_flags
-            with open(topology_path, encoding="utf-8") as f:
-                _topology = json.load(f)
-            component_flags.register(container._manifest.get("model_name"),
-                                     _topology.get("extracted_values"))
-
         # Index weight file paths (lazy loading - weights loaded by executor)
         components_dir = cache_path / "components"
         if components_dir.exists():
@@ -424,6 +408,7 @@ class NBXContainer:
         # Load components from cache
         container._load_components_from_cache(cache_path)
 
+        topology_path = cache_path / "topology.json"
         # The inputs each repeated component reads unchanged (topology.json `state`, kind `invariant`) stamped on its
         # graph: what Prism prices as the state kept through a run (state engine step 4).
         if topology_path.exists():

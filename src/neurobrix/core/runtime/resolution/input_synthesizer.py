@@ -69,6 +69,16 @@ class InputSynthesizer:
         self._modules = modules
         self._executors = executors
 
+    def _plan_dtype(self, comp_name: str) -> Any:
+        """The dtype the plan runs `comp_name` in when no input tensor gives one (the DtypeEngine's decision, by
+        name), never a model value read from the topology; a component the plan does not allocate is refused."""
+        comp_alloc = getattr(self._plan, 'components', {}).get(comp_name)
+        if comp_alloc is None:
+            raise RuntimeError(
+                f"ZERO FALLBACK: cannot synthesize the inputs of '{comp_name}' with no tensor to take a dtype "
+                f"from: the plan allocates no such component, so no dtype is decided for it.")
+        return comp_alloc.dtype
+
     def synthesize_missing_inputs(
         self,
         comp_name: str,
@@ -155,8 +165,7 @@ class InputSynthesizer:
                 device_index = 0
             device = f"{device_prefix}:{device_index}"
 
-        # No tensor given: the topology's dominant dtype, by name (the PyTorch branch reads it as a torch dtype)
-        dominant_dtype = self._topology.get("extracted_values", {}).get("_global", {}).get("dominant_dtype", "float16")
+        dominant_dtype = None if dtype is not None else self._plan_dtype(comp_name)
 
         # The two constructions of the rule table below: the Triton branch's in its own module
         # (`neurobrix.triton.core.runtime.resolution.input_synthesizer`), the PyTorch branch's in
@@ -459,11 +468,6 @@ class InputSynthesizer:
         UNIVERSAL: Checks topology.components[comp].shapes for expected dimensions.
         If input tensor is longer in a sequence dimension, slices to expected length.
 
-        This handles cases like Sana where:
-        - text_encoder outputs [B, 506, 2304]
-        - transformer expects [B, 300, 2304]
-        - Pipeline normally slices, but we need to do it here
-
         PADDING_SIDE AWARE: For LEFT padding (Gemma/Sana), slices from END [-n:]
         because content is at the end of the sequence. For RIGHT padding, slices
         from START [:n] because content is at the beginning.
@@ -546,17 +550,9 @@ class InputSynthesizer:
                     _log.debug(f"[InputSynthesizer] {comp_name}.{input_name}: {actual_shape} cut to the build-time "
                                f"{expected_shape} - the graph carries this extent as a literal (a frozen dimension, "
                                f"a container defect to fix at the source)")
-                    # Check for Sana-style complex_human_instruction pattern
-                    tokenizer_vals = self._topology.get("extracted_values", {}).get("tokenizer", {})
-                    complex_human_instruction = tokenizer_vals.get("complex_human_instruction")
-
-                    if complex_human_instruction and "encoder_hidden_states" in input_name:
-                        # SANA PATTERN: select_index = [0] + list(range(-max_length + 1, 0))
-                        # This takes token 0 (BOS) + last (n-1) tokens which includes the actual content
-                        # when using left-padding (Gemma tokenizer)
-                        select_index = [0] + list(range(-expected_seq + 1, 0))
-                        sliced = tensor[:, select_index]
-                    elif padding_side == "left":
+                    # (an instruction prefix is cut by the text encoder handler's finalization, before the
+                    # denoiser reads the sequence: nothing of it reaches here)
+                    if padding_side == "left":
                         # LEFT padding: content at end, take LAST n tokens
                         sliced = tensor[:, -expected_seq:]
                     else:
@@ -570,11 +566,7 @@ class InputSynthesizer:
                         mask = inputs[mask_name]
                         if _synth_t.is_torch_input(mask) and len(mask.shape) >= 2:
                             if mask.shape[1] > expected_seq:
-                                if complex_human_instruction and "encoder" in mask_name:
-                                    # Use same select_index pattern as hidden_states
-                                    select_index = [0] + list(range(-expected_seq + 1, 0))
-                                    inputs[mask_name] = mask[:, select_index]
-                                elif padding_side == "left":
+                                if padding_side == "left":
                                     inputs[mask_name] = mask[:, -expected_seq:]
                                 else:
                                     inputs[mask_name] = mask[:, :expected_seq]

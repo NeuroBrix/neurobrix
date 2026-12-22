@@ -11,18 +11,15 @@ Six flags are read that way (`zero_pad_embeddings`, `i2v_latent_conditioning`,
 `fp16_conv_cascade_safe`); each is a container that behaves differently for
 its author and for its users until the flag rides in the `.nbx`.
 
-The build writes each declared flag into the container's `extracted_values`
-under the component it is declared on (topology.json, an existing free-form
-per-component dict of build-time values - no new field, R18). This module is
-the table those values land in when a container is opened, and the place the
-flag reader (`core.runtime.registry_flags`) consults after the developer's
-registry and before the documented default. It imports nothing from the
-engine so the container format stays the lower layer.
+The container contract (2.8) removes topology.json `extracted_values`, where these flags rode: the engine no
+longer registers anything here when a container is opened, and each flag moved to its contract place
+(`condition_image_fit` and the conditioning specs to the component profiles, the scheduler keys to
+`scheduler_config.json`). What remains is the table the flag reader (`core.runtime.registry_flags`) consults
+for the two dtype flags, which leave the container with the DtypeEngine's own decision; this module goes with
+them. It imports nothing from the engine so the container format stays the lower layer.
 """
 from __future__ import annotations
 
-import contextlib
-import contextvars
 from typing import Any, Dict, Optional
 
 # Flag names the engine reads per component. A registry annotation outside
@@ -39,26 +36,11 @@ RUNTIME_COMPONENT_FLAGS = (
     "condition_image_fit",     # the vendor's own fit of an I2V conditioning image (vae_encoder component)
 )
 
-_ABSENT = object()
 _TABLE: Dict[str, Dict[str, Dict[str, Any]]] = {}
-_LOCAL_TABLE: contextvars.ContextVar[Optional[Dict[str, Dict[str, Dict[str, Any]]]]] = contextvars.ContextVar(
-    "nbx_component_flags_local", default=None
-)
 
 
 def _active_table() -> Dict[str, Dict[str, Dict[str, Any]]]:
-    local = _LOCAL_TABLE.get()
-    return local if local is not None else _TABLE
-
-
-@contextlib.contextmanager
-def isolated_scope():
-    """Isolate `register`/`get`/`registered` calls to the active context without mutating global `_TABLE`."""
-    token = _LOCAL_TABLE.set({})
-    try:
-        yield
-    finally:
-        _LOCAL_TABLE.reset(token)
+    return _TABLE
 
 
 def register(model_name: Optional[str], extracted_values: Optional[Dict[str, Any]]) -> int:

@@ -28,7 +28,8 @@ from typing import Any, Optional
 import numpy as np
 
 from nbxtensor import DType, Tensor
-from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, _vae_latent_stats, conditioning_spec  # noqa: F401
+from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, conditioning_spec  # noqa: F401
+from neurobrix.core.runtime.resolution.i2v_spec import vae_latent_stats
 from neurobrix.triton.i2v_conditioning import _to_channels_first
 import logging
 _log = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
     if pixel_mask is None:
         raise RuntimeError(f"ZERO FALLBACK: VACE control needs {MASK_VAR}, the pixel mask the CLI builds")
 
-    mean, std, latent_channels = _vae_latent_stats(ctx)
+    mean, std, latent_channels = vae_latent_stats(ctx, spec["condition_component"])
     latent = _to_channels_first(latent, latent_channels).float()
     if latent.shape[0] != 2:
         raise RuntimeError(
@@ -111,8 +112,8 @@ def build_scale(spec: dict, dev_idx: int) -> Tensor:
     if _os.environ.get("NBX_VACE_SCALE_ZERO") == "1":
         _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) - "
                    "vace injection disabled (pure-T2V differential)")
-        return Tensor.from_numpy(np.zeros((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
-    return Tensor.from_numpy(np.ones((int(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
+        return Tensor.from_numpy(np.zeros((len(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
+    return Tensor.from_numpy(np.ones((len(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
 
 
 def batch_for_cfg(control: Tensor) -> Tensor:

@@ -221,19 +221,17 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                         hidden_key = candidate
                         hidden_state = self.ctx.variable_resolver.resolved[candidate]
                         break
-                if hidden_state is not None and hidden_key is not None:
-                    tokenizer_vals = self._tokenizer_config_with_flags(comp_name, "tokenizer")
-                    pos_mask = self.ctx.variable_resolver.get("global.attention_mask")
-
+                prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
+                if hidden_state is not None and hidden_key is not None and prompt_facts is not None:
                     finalized = handler.finalize_embeddings(
                         hidden_state=hidden_state,
                         attention_mask=pos_mask,
-                        tokenizer_config=tokenizer_vals, has_chi_prefix=True
+                        prompt=prompt_facts, has_chi_prefix=True
                     )
                     # Update the stored embedding with finalized version
                     self.ctx.variable_resolver.set(hidden_key, finalized["hidden_state"])
                     if finalized.get("attention_mask") is not None:
-                        self.ctx.variable_resolver.set("global.attention_mask", finalized["attention_mask"])
+                        self.ctx.variable_resolver.set(mask_var, finalized["attention_mask"])
 
             # CFG: If produces encoder hidden states, run negative encoding
             if do_cfg and self._output_extractor:
@@ -301,13 +299,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         except KeyError:
             negative_prompt = ""
 
-        # Determine per-encoder tokenizer and variable names (DATA-DRIVEN)
-        suffix = ""
-        if text_encoder_name != "text_encoder" and text_encoder_name.startswith("text_encoder_"):
-            suffix = "_" + text_encoder_name.split("text_encoder_")[1]
-        tokenizer_name = f"tokenizer{suffix}"
-        input_ids_var = f"global.input_ids{suffix}"
-        attention_mask_var = f"global.attention_mask{suffix}"
+        tokenizer_name, input_ids_var, attention_mask_var = self._text_vars(text_encoder_name)
 
         tokenizer = self.ctx.modules.get(tokenizer_name)
         if tokenizer is None:
@@ -325,20 +317,17 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             tokenizer_name=tokenizer_name,
         )
         device = self.ctx.primary_device
-        neg_input_ids, neg_attention_mask = tp.tokenize_negative(
-            device, encoder_name=text_encoder_name, negative_prompt=negative_prompt
-        )
-        tokenizer_vals = self._tokenizer_config_with_flags(text_encoder_name, tokenizer_name)
+        neg_input_ids, neg_attention_mask = tp.tokenize_negative(device, negative_prompt=negative_prompt)
+        prompt_facts = self._prompt_facts_of(text_encoder_name)
 
-        # Save original inputs AND positive embeddings (per-encoder variables)
-        orig_input_ids = self.ctx.variable_resolver.get(input_ids_var)
-        orig_attention_mask = self.ctx.variable_resolver.get(attention_mask_var)
+        # Save the positive embeddings (per-encoder variables)
         pos_hidden_state = self.ctx.variable_resolver.get(self._resolve_encoder_hidden_key(text_encoder_name)) if hidden else None
         pos_pooled = {o: self.ctx.variable_resolver.get(f"{text_encoder_name}.{o}") for o in pooled_outputs}
 
-        # Set negative inputs temporarily
-        self.ctx.variable_resolver.set(input_ids_var, neg_input_ids)
-        self.ctx.variable_resolver.set(attention_mask_var, neg_attention_mask)
+        # The negative in the encoder's inputs, the prompt's held to put back; a model that passes no text mask
+        # (`use_attention_mask` false) has none to swap
+        held_inputs = self._swap_vars({input_ids_var: neg_input_ids, **(
+            {attention_mask_var: neg_attention_mask} if neg_attention_mask is not None else {})})
 
         # Execute text encoder for negative
         self._execute_component(text_encoder_name, "cfg_negative", None)
@@ -348,8 +337,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                                            self.ctx.variable_resolver.get(f"{text_encoder_name}.{o}"))
             self.ctx.variable_resolver.set(f"{text_encoder_name}.{o}", pos_pooled[o])
         if not hidden:
-            self.ctx.variable_resolver.set(input_ids_var, orig_input_ids)
-            self.ctx.variable_resolver.set(attention_mask_var, orig_attention_mask)
+            self._swap_vars(held_inputs)
             return
 
         # Get negative embedding
@@ -361,8 +349,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if handler and hasattr(handler, 'finalize_embeddings'):
             finalized = handler.finalize_embeddings(
                 hidden_state=neg_hidden_state,
-                attention_mask=neg_attention_mask,  # REQUIRED for zero_pad_embeddings
-                tokenizer_config=tokenizer_vals, has_chi_prefix=False,
+                attention_mask=neg_attention_mask,  # trim_then_zero_pad trims by it
+                prompt=prompt_facts, has_chi_prefix=False,
             )
             neg_hidden_state = finalized["hidden_state"]
             # The mask goes with the embedding it masks: a finalization that changes the
@@ -377,8 +365,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         self.ctx.variable_resolver.set(f"{text_encoder_name}.negative_attention_mask", neg_attention_mask)
 
         # Restore original inputs
-        self.ctx.variable_resolver.set(input_ids_var, orig_input_ids)
-        self.ctx.variable_resolver.set(attention_mask_var, orig_attention_mask)
+        self._swap_vars(held_inputs)
         self.ctx.variable_resolver.set(self._resolve_encoder_hidden_key(text_encoder_name), pos_hidden_state)
 
 
@@ -397,7 +384,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         )
         from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
-        if has_vace_control(model_name, self.ctx.pkg.topology):
+        if has_vace_control(self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name):
             if hasattr(driver, "init_noise_sigma"):
                 current_state = current_state * driver.init_noise_sigma
                 self.ctx.variable_resolver.set(state_key, current_state)

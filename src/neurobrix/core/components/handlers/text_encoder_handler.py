@@ -5,7 +5,8 @@ Handles T5, CLIP, Gemma, and other text encoder variants.
 
 Responsibilities:
 - Provide max sequence length from config
-- Handle output routing for CFG negative encoding
+- Prepare a diffusion prompt and finalize its embeddings under the tokenizer's prompt facts
+  (modules/<tok>/tokenizer_config.json, container contract 2.3)
 - Support pooled output extraction (for CLIP)
 
 ZERO HARDCODE: All values from config, none hardcoded.
@@ -17,32 +18,21 @@ from typing import Dict, Any, Optional
 from ..base import ComponentHandler
 from ..registry import register_handler
 from neurobrix import branch_door
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.text.normalization import normalize_prompt
+from neurobrix.core.module.tokenizer.contract import DiffusionPromptFacts
 
 
-def finalized_text_length(tokenizer_config: Optional[Dict[str, Any]], encoded: int) -> int:
-    """The sequence length `finalize_embeddings` hands the denoiser for an encoder output of
-    `encoded` positions - the ONE rule, which the handler asserts and the derived census binds
-    the denoiser's text axis with: a complex-human-instruction prefix is sliced down to
-    `max_sequence_length` (Sana), `zero_pad_embeddings` pads up to it (Wan); otherwise the
-    encoder's length. A flag without the length it needs is refused by name."""
-    if not tokenizer_config:
-        return encoded
-    chi = tokenizer_config.get("complex_human_instruction")
-    pad = tokenizer_config.get("zero_pad_embeddings")
-    if not (chi or pad):
-        return encoded
-    msl = tokenizer_config.get("max_sequence_length")
-    if msl is None:
-        raise RuntimeError(
-            "ZERO FALLBACK: the tokenizer config declares "
-            + ("complex_human_instruction" if chi else "zero_pad_embeddings")
-            + " but no max_sequence_length, the length that flag finalizes the text "
-            "embeddings to. Model data incomplete: re-import the container.")
-    msl = int(msl)
-    if chi and encoded > msl:
-        encoded = msl
-    if pad and encoded < msl:
-        encoded = msl
+def finalized_text_length(prompt: DiffusionPromptFacts, encoded: int) -> int:
+    """The sequence length `finalize_embeddings` hands the denoiser for an encoder output of `encoded` positions:
+    the ONE rule, which the handler asserts and the derived census binds the denoiser's text axis with. A complex
+    human instruction prefix is cut back to `max_sequence_length` (Sana); `trim_then_zero_pad` pads up to it (Wan);
+    otherwise the encoder's length."""
+    msl = prompt.max_sequence_length
+    if prompt.complex_human_instruction is not None and encoded > msl:
+        return msl
+    if prompt.text_embedding_padding_policy == "trim_then_zero_pad" and encoded < msl:
+        return msl
     return encoded
 
 
@@ -127,147 +117,72 @@ class TextEncoderComponentHandler(ComponentHandler):
 
 
     @staticmethod
-    def preprocess_prompt(
-        prompt: str,
-        tokenizer_config: Optional[Dict[str, Any]] = None
-    ) -> str:
-        """
-        Preprocess prompt with model-specific modifications.
-
-        UNIVERSAL: Handles model-specific prompt preprocessing centrally.
-        - Sana with CHI: Prepends complex_human_instruction to prompt
-        - PixArt/other: Returns prompt unchanged
-
-        This method is the SINGLE SOURCE OF TRUTH for prompt preprocessing.
-        IterativeProcessHandler calls this before tokenization.
-
-        Args:
-            prompt: User's input prompt
-            tokenizer_config: Tokenizer configuration (extracted_values)
-
-        Returns:
-            Preprocessed prompt (possibly with CHI prefix)
-        """
-        if tokenizer_config is None:
-            return prompt
-
-        complex_human_instruction = tokenizer_config.get("complex_human_instruction")
-
-        if complex_human_instruction and isinstance(complex_human_instruction, list):
-            chi_prompt = "\n".join(complex_human_instruction)
-            processed = chi_prompt + prompt.lower().strip()
-            return processed
-
-        return prompt
+    def preprocess_prompt(prompt: str, facts: DiffusionPromptFacts) -> str:
+        """The prompt as the creator hands it to its tokenizer: cleaned under the declared `text_normalization`,
+        then behind the complex human instruction when the model declares one (Sana: the instruction lines joined
+        by newlines, the prompt appended). The ONE place both engines prepare a diffusion prompt."""
+        text = normalize_prompt(prompt, facts.text_normalization)
+        if facts.complex_human_instruction is not None:
+            return "\n".join(facts.complex_human_instruction) + text
+        return text
 
     def finalize_embeddings(
         self,
         hidden_state: Any,
-        attention_mask: Optional[Any] = None,
-        tokenizer_config: Optional[Dict[str, Any]] = None,
+        attention_mask: Optional[Any],
+        prompt: DiffusionPromptFacts,
         *,
         has_chi_prefix: bool = True,
     ) -> Dict[str, Any]:
-        """
-        Finalize embeddings after encoding.
+        """The encoder output as the denoiser reads it, under the tokenizer's declared prompt facts; the ONE place
+        both engines finalize a text embedding, for the conditional and the unconditional prompt.
 
-        UNIVERSAL: Handles model-specific slicing logic centrally.
-        - Sana with CHI: 506 tokens -> [0] + last 299 = 300 tokens (BOS + user content)
-        - PixArt/other: No modification needed
+        - complex human instruction: the encoder ran at `prefix_inclusive_sequence_length`; keep the BOS and the
+          last `max_sequence_length - 1` positions (the prompt), the instruction between them dropped (Sana). An
+          unconditional prompt carries no instruction (`has_chi_prefix=False`): its first positions are kept.
+        - `trim_then_zero_pad`: the positions past the prompt's own tokens are zeroed by the mask, then the
+          sequence is extended with zeros to `max_sequence_length` (Wan's `_get_t5_prompt_embeds`: its DiT
+          cross-attends the full length unmasked, so the zero count is part of the conditioning).
+        - `none`, `pad_to_max`: the encoder output as it is.
 
-        This method is the SINGLE SOURCE OF TRUTH for embedding finalization.
-        Called for BOTH positive and negative embeddings during CFG.
+        Returns 'hidden_state' and, when one was given, its 'attention_mask', cut or padded the same way."""
+        door = branch_door.module("core", "components.handlers.text_encoder_handler")
+        target_len = finalized_text_length(prompt, hidden_state.shape[1])
+        msl = prompt.max_sequence_length
 
-        Args:
-            hidden_state: Output hidden states [batch, seq_len, dim]
-            attention_mask: Optional attention mask [batch, seq_len]
-            tokenizer_config: Tokenizer configuration (extracted_values)
+        if prompt.complex_human_instruction is not None and hidden_state.shape[1] > msl:
+            # narrow + cat, not fancy indexing by a Python list: the library tensor has no list indexing, and both
+            # branches' tensors answer narrow and cat.
+            keep_rest = msl - 1
+            slice_start = (hidden_state.shape[1] - keep_rest) if has_chi_prefix else 1
+            hidden_state = door.cat([hidden_state.narrow(1, 0, 1), hidden_state.narrow(1, slice_start, keep_rest)],
+                                    dim=1)
+            if attention_mask is not None and attention_mask.shape[1] > msl:
+                attention_mask = door.cat([attention_mask.narrow(1, 0, 1),
+                                           attention_mask.narrow(1, slice_start, keep_rest)], dim=1)
 
-        Returns:
-            Dict containing 'hidden_state' and 'attention_mask' (potentially modified)
-        """
-        result: Dict[str, Any] = {}
-        if tokenizer_config is None:
-            result["hidden_state"] = hidden_state
-            if attention_mask is not None:
-                result["attention_mask"] = attention_mask
-            return result
-
-        complex_human_instruction = tokenizer_config.get("complex_human_instruction")
-        # The length this finalization produces - the pure rule, read by the derived census too.
-        target_len = finalized_text_length(tokenizer_config, hidden_state.shape[1])
-        max_sequence_length = tokenizer_config.get("max_sequence_length")
-
-        # Check if slicing is needed (Sana-style CHI handling)
-        if complex_human_instruction and hidden_state.shape[1] > max_sequence_length:
-            # Sana CHI slicing: keep [BOS token at index 0] + [last (N-1)
-            # tokens] which contain the user prompt. The CHI prefix in the
-            # middle is discarded. Matches the HuggingFace
-            # Sana_1600M_1024px_MultiLing pipeline behavior.
-            #
-            # Implemented via narrow + cat instead of fancy indexing
-            # (hidden_state[:, list_of_indices]) because NBXTensor in
-            # --triton mode does not support fancy indexing by Python list.
-            # narrow + cat is universally compatible with both torch.Tensor
-            # and NBXTensor and produces a single contiguous output ready
-            # for downstream ops.
-            orig_seq_len = hidden_state.shape[1]
-            keep_rest = max_sequence_length - 1
-            slice_start = (orig_seq_len - keep_rest) if has_chi_prefix else 1
-            first_token = hidden_state.narrow(1, 0, 1)
-            rest_chunk = hidden_state.narrow(1, slice_start, keep_rest)
-            hidden_state = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
-                [first_token, rest_chunk], dim=1)
-
-            # Apply same slicing to attention_mask if present
-            if attention_mask is not None and attention_mask.shape[1] > max_sequence_length:
-                mask_first = attention_mask.narrow(1, 0, 1)
-                mask_rest = attention_mask.narrow(1, slice_start, keep_rest)
-                attention_mask = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
-                    [mask_first, mask_rest], dim=1)
-
-        # Zero the padded text embeddings (data-driven via tokenizer_config flag).
-        # T5/UMT5 encoders emit NON-ZERO embeddings for pad tokens; a DiT that
-        # cross-attends to the full sequence without masking would attend to that
-        # padding and dilute the conditioning. The vendor pipelines trim each
-        # prompt to its real length and re-pad with ZEROS (diffusers Wan
-        # `_get_t5_prompt_embeds`). Reproduce that by masking the embedding with
-        # the attention_mask. Gated by `zero_pad_embeddings` so models whose DiT
-        # already masks (or that slice via CHI) are untouched (R23).
-        if (tokenizer_config.get("zero_pad_embeddings")
-                and attention_mask is not None
-                and attention_mask.shape[1] == hidden_state.shape[1]):
-            _m = attention_mask.to(hidden_state.dtype).unsqueeze(-1)
-            hidden_state = hidden_state * _m
-
-        # Extend the (zeroed) sequence up to max_sequence_length with zeros, to
-        # match the vendor's trim+re-pad-to-max contract. The Wan I2V/T2V DiTs
-        # cross-attend to the FULL max_sequence_length UNMASKED (no attention_mask
-        # reaches the transformer blocks), so the COUNT of trailing zero-pad
-        # tokens is part of the trained conditioning - diffusers Wan
-        # `_get_t5_prompt_embeds` pads every prompt to max_sequence_length. The
-        # text-encoder graph was built at a shorter stimulus length (e.g. 226),
-        # so the runtime output is shorter than the model's design length; pad it
-        # up. Safe because the DiT's encoder_hidden_states seq dim is symbolic
-        # (verified in the Wan transformer graph). Gated by `zero_pad_embeddings`
-        # (R23 inert for every other model); `.new_zeros` works for both
-        # torch.Tensor and NBXTensor, so this holds in compiled AND triton (R30).
-        if (tokenizer_config.get("zero_pad_embeddings")
-                and hidden_state.shape[1] < max_sequence_length):
-            pad_len = max_sequence_length - hidden_state.shape[1]
-            b, _seq, d = hidden_state.shape
-            hidden_state = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
-                [hidden_state, hidden_state.new_zeros((b, pad_len, d))], dim=1)
-            if (attention_mask is not None
-                    and attention_mask.shape[1] < max_sequence_length):
-                attention_mask = branch_door.module("core", "components.handlers.text_encoder_handler").cat(
-                    [attention_mask, attention_mask.new_zeros((b, pad_len))], dim=1)
+        if prompt.text_embedding_padding_policy == "trim_then_zero_pad":
+            # T5/UMT5 emit non-zero embeddings at pad positions; the creator trims each prompt to its own tokens
+            # and re-pads with zeros. The mask says which positions are the prompt's: without it, the trim has
+            # nothing to trim by.
+            if attention_mask is None or attention_mask.shape[1] != hidden_state.shape[1]:
+                raise ContractRefusal(
+                    f"ZERO FALLBACK (red line 23): {prompt.where} 'text_embedding_padding_policy' = "
+                    f"'trim_then_zero_pad' trims by the attention mask, and this sequence of "
+                    f"{hidden_state.shape[1]} positions has "
+                    f"{'none' if attention_mask is None else f'one of {attention_mask.shape[1]}'}.")
+            hidden_state = hidden_state * attention_mask.to(hidden_state.dtype).unsqueeze(-1)
+            if hidden_state.shape[1] < msl:
+                # `.new_zeros` answers on both branches' tensors.
+                b, seq, d = hidden_state.shape
+                hidden_state = door.cat([hidden_state, hidden_state.new_zeros((b, msl - seq, d))], dim=1)
+                attention_mask = door.cat([attention_mask, attention_mask.new_zeros((b, msl - seq))], dim=1)
 
         if hidden_state.shape[1] != target_len:
             raise RuntimeError(
                 f"finalize_embeddings produced {hidden_state.shape[1]} positions where "
                 f"finalized_text_length says {target_len}: the rule and the handler disagree")
-        result["hidden_state"] = hidden_state
+        result: Dict[str, Any] = {"hidden_state": hidden_state}
         if attention_mask is not None:
             result["attention_mask"] = attention_mask
         return result

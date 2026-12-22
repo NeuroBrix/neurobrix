@@ -18,7 +18,10 @@ from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
 import numpy as np
 if TYPE_CHECKING:  # R33: the ATen branch imports it; this brick serves both engines
     import torch
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.text.normalization import normalize_prompt
 from neurobrix.core.module.text.processor import diffusion_max_length  # this file's pure names: one object, shared state
+from neurobrix.core.module.tokenizer.contract import DiffusionPromptFacts, facts_of
 
 
 class TextProcessor:
@@ -30,7 +33,10 @@ class TextProcessor:
     - SFT format (Janus-style image generation)
     - Basic tokenization (base models, diffusion)
     - Negative/unconditional tokenization (CFG)
-    - Max length cascade (tokenizer config > graph shape)
+
+    A diffusion prompt is encoded under its tokenizer's prompt facts (modules/<tok>/tokenizer_config.json,
+    container contract 2.3) and nothing else. `topology` is accepted for the flows that construct this brick and
+    is not read: no prompt fact lives there.
     """
 
     def __init__(
@@ -43,12 +49,8 @@ class TextProcessor:
     ):
         self._tokenizer = tokenizer
         self._defaults = defaults
-        self._topology = topology
         self._resolver = variable_resolver
         self._tokenizer_name = tokenizer_name
-
-        # Pre-compute extracted values
-        self._tokenizer_vals = topology.get("extracted_values", {}).get(tokenizer_name, {})
 
     def _place(self, ids, device: str):
         """int64 [1, L] from a list/array of ids, a torch tensor on ``device``."""
@@ -61,35 +63,6 @@ class TextProcessor:
     # =========================================================================
     # PUBLIC API
     # =========================================================================
-
-    def get_max_sequence_length(self, encoder_name: str = "text_encoder") -> int:
-        """
-        Get max tokenization length from config cascade.
-
-        Priority:
-        1. Graph shape from topology (build-time stimulus length - the size the
-           encoder graph actually expects). For models with CHI (Sana), the graph
-           was built with input_ids shape [1, 506] (CHI prefix + user prompt).
-           Tokenization MUST match the graph's expected input shape.
-        2. max_sequence_length from tokenizer config (model design intent)
-        3. ZERO FALLBACK crash
-
-        Args:
-            encoder_name: Text encoder component name (for graph shape lookup)
-
-        Returns:
-            Max sequence length
-        """
-        n = diffusion_max_length(self._topology, encoder_name, self._tokenizer_vals)
-        if n is not None:
-            return n
-
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine max_sequence_length for tokenization. "
-            f"Missing 'input_ids' in topology.components.{encoder_name}.shapes "
-            f"and 'max_sequence_length' in topology.extracted_values.{self._tokenizer_name}. "
-            "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-        )
 
     def tokenize(
         self,
@@ -149,16 +122,12 @@ class TextProcessor:
             input_ids = self._place(token_ids, device)
             return input_ids
 
-        # Priority 3: Basic tokenization
+        # Priority 3: Basic tokenization, bounded by the tokenizer's own model_max_length (a diffusion prompt's
+        # length is a diffusion fact, read by tokenize_for_diffusion only)
         if hasattr(self._tokenizer, 'encode_with_mask'):
-            # Use config cascade for max_length (ZERO HARDCODE)
-            try:
-                basic_max_length = self.get_max_sequence_length()
-            except RuntimeError:
-                basic_max_length = None  # No encoder shape available - let tokenizer decide
             token_result = self._tokenizer.encode_with_mask(
                 prompt,
-                max_length=basic_max_length,
+                max_length=None,
                 padding=False,
                 add_special_tokens=True
             )
@@ -168,144 +137,57 @@ class TextProcessor:
             input_ids = self._place(token_ids, device)
         return input_ids
 
+    def _prompt_facts(self) -> DiffusionPromptFacts:
+        """The diffusion prompt facts of this brick's tokenizer, each refused by name when absent."""
+        return facts_of(self._tokenizer, f"diffusion text tokenizer '{self._tokenizer_name}'").diffusion_prompt()
+
+    def _chat_formatted(self, text: str, facts: DiffusionPromptFacts) -> str:
+        """`text` as the user turn of the tokenizer's chat template, with the declared `chat_template_kwargs`
+        (Z-Image's Qwen3 encoder reads its prompt that way)."""
+        has_template = getattr(self._tokenizer, "has_chat_template", None)
+        if not hasattr(self._tokenizer, "apply_chat_template") or (has_template is not None and not has_template()):
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {facts.where} declares 'use_chat_template' true and "
+                                  f"the tokenizer has no chat_template to format the prompt with.")
+        # The creator's call arguments are the container's (`chat_template_kwargs`, add_generation_prompt among
+        # them): the engine adds none, it only asks for the formatted text it then encodes.
+        ct_kwargs = {**(facts.chat_template_kwargs or {}), "tokenize": False}
+        return self._tokenizer.apply_chat_template([{"role": "user", "content": text}], **ct_kwargs)
+
+    def _encode_for_diffusion(self, text: str, facts: DiffusionPromptFacts, device: str
+                              ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """(input_ids, attention_mask) of a prepared diffusion prompt: truncated to the encoder's length, padded to
+        it unless the padding policy is `none`; the mask only when the model passes it (`use_attention_mask`)."""
+        if facts.use_chat_template:
+            text = self._chat_formatted(text, facts)
+        tokens = self._tokenizer.encode_with_mask(
+            text,
+            max_length=diffusion_max_length(facts),
+            padding=facts.text_embedding_padding_policy != "none",
+            add_special_tokens=True,
+        )
+        input_ids = self._place(tokens["input_ids"], device)
+        if not facts.use_attention_mask:
+            return input_ids, None
+        return input_ids, self._place(tokens["attention_mask"], device)
+
     def tokenize_for_diffusion(
         self,
         prompt: str,
         device: str,
-        encoder_name: str = "text_encoder",
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        """
-        Tokenize prompt for diffusion models (iterative_process flow).
-
-        Applies model-specific preprocessing:
-        - Chat template formatting for chat-based text encoders (e.g. Mistral)
-        - CHI prefix for Sana
-        - Basic tokenization for other models
-
-        Args:
-            prompt: Text prompt
-            device: Target device
-            encoder_name: Text encoder component name
-
-        Returns:
-            (input_ids, attention_mask) tuple
-        """
+        """(input_ids, attention_mask) of a diffusion prompt: cleaned and put behind its instruction by the text
+        encoder handler, formatted by the chat template when declared, then tokenized (`_encode_for_diffusion`)."""
         from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler as TEHandler
-
-        # Apply model-specific preprocessing (CHI for Sana, etc.)
-        if hasattr(TEHandler, 'preprocess_prompt'):
-            prompt = TEHandler.preprocess_prompt(prompt, self._tokenizer_vals)
-
-        max_length = self.get_max_sequence_length(encoder_name)
-
-        # Data-driven chat-template formatting for LLM text encoders (e.g. Qwen3/NextDiT)
-        # when declared by topology.extracted_values.<tokenizer>.use_chat_template or chat_template_kwargs.
-        chat_tpl_kwargs = self._tokenizer_vals.get("chat_template_kwargs")
-        use_chat_tpl = bool(self._tokenizer_vals.get("use_chat_template")) or isinstance(chat_tpl_kwargs, dict)
-        if (use_chat_tpl
-            and hasattr(self._tokenizer, "apply_chat_template")
-            and (not hasattr(self._tokenizer, "has_chat_template") or self._tokenizer.has_chat_template())):
-            ct_kwargs = {"tokenize": False, "add_generation_prompt": True}
-            if isinstance(chat_tpl_kwargs, dict):
-                ct_kwargs.update(chat_tpl_kwargs)
-            ct_kwargs["tokenize"] = False
-            prompt = self._tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}],
-                **ct_kwargs,
-            )
-
-        # Fallback: basic tokenization (non-chat models)
-
-        tokens = self._tokenizer(
-            prompt,
-            max_length=max_length,
-            padding="max_length",
-            truncation=True
-        )
-
-        if isinstance(tokens, dict):
-            input_ids = tokens.get("input_ids")
-            attention_mask = tokens.get("attention_mask")
-        else:
-            input_ids = getattr(tokens, "input_ids", None)
-            attention_mask = getattr(tokens, "attention_mask", None)
-
-        if input_ids is None:
-            raise RuntimeError(f"ZERO FALLBACK: Tokenizer returned no input_ids: {type(tokens)}")
-
-        input_ids = self._place(input_ids, device)
-        if attention_mask is not None:
-            attention_mask = self._place(attention_mask, device)
-
-        return input_ids, attention_mask
+        facts = self._prompt_facts()
+        return self._encode_for_diffusion(TEHandler.preprocess_prompt(prompt, facts), facts, device)
 
     def tokenize_negative(
         self,
         device: str,
-        encoder_name: str = "text_encoder",
         negative_prompt: str = "",
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """
-        Tokenize negative/unconditional prompt for CFG.
-
-        Args:
-            device: Target device
-            encoder_name: Text encoder for shape lookup
-            negative_prompt: Negative prompt (default: empty string)
-
-        Returns:
-            (neg_input_ids, neg_attention_mask) tuple
-        """
-        # Determine tokenizer for this encoder
-        suffix = ""
-        if encoder_name != "text_encoder" and encoder_name.startswith("text_encoder_"):
-            suffix = "_" + encoder_name.split("text_encoder_")[1]
-        tokenizer_name = f"tokenizer{suffix}"
-
-        # Get max_length from graph input shape (DATA-DRIVEN).
-        # CRITICAL: Use the text_encoder graph's input_ids shape, NOT max_sequence_length.
-        # max_sequence_length is the POST-finalization output length (e.g. 300 for Sana),
-        # but the graph was built with longer inputs (e.g. 506 for Sana with CHI prefix).
-        # Tokenizing to the wrong length causes shape mismatch → NaN cascade.
-        text_encoder_shapes = (
-            self._topology.get("components", {})
-            .get(encoder_name, {})
-            .get("shapes", {})
-        )
-        neg_max_length = None
-        if "input_ids" in text_encoder_shapes:
-            neg_max_length = text_encoder_shapes["input_ids"][1]
-
-        if neg_max_length is None:
-            tokenizer_vals = self._topology.get("extracted_values", {}).get(tokenizer_name, {})
-            neg_max_length = tokenizer_vals.get("max_sequence_length")
-
-        if neg_max_length is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Cannot determine max_sequence_length for CFG negative encoding "
-                f"of {encoder_name}. "
-                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-            )
-
-        neg_tok_vals = self._topology.get("extracted_values", {}).get(tokenizer_name, {})
-        neg_chat_kw = neg_tok_vals.get("chat_template_kwargs")
-        neg_use_chat = bool(neg_tok_vals.get("use_chat_template")) or isinstance(neg_chat_kw, dict)
-        if (neg_use_chat
-            and hasattr(self._tokenizer, "apply_chat_template")
-            and (not hasattr(self._tokenizer, "has_chat_template") or self._tokenizer.has_chat_template())):
-            ct_kwargs = {"tokenize": False, "add_generation_prompt": True}
-            if isinstance(neg_chat_kw, dict):
-                ct_kwargs.update(neg_chat_kw)
-            ct_kwargs["tokenize"] = False
-            negative_prompt = self._tokenizer.apply_chat_template(
-                [{"role": "user", "content": negative_prompt}],
-                **ct_kwargs,
-            )
-        neg_chi = neg_tok_vals.get("complex_human_instruction")
-        if neg_chi and isinstance(neg_chi, list) and not neg_use_chat:
-            negative_prompt = negative_prompt.lower().strip()
-        neg_tokens = self._tokenizer(text=negative_prompt, max_length=neg_max_length)
-        neg_input_ids = self._place(neg_tokens["input_ids"], device)
-        neg_attention_mask = self._place(neg_tokens["attention_mask"], device)
-
-        return neg_input_ids, neg_attention_mask
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """(input_ids, attention_mask) of the negative prompt for CFG: cleaned, formatted and tokenized as the prompt
+        is, never behind the instruction (the creator encodes its negative bare); at the encoder's length, the
+        handler keeping its first positions (`has_chi_prefix=False`)."""
+        facts = self._prompt_facts()
+        return self._encode_for_diffusion(normalize_prompt(negative_prompt, facts.text_normalization), facts, device)

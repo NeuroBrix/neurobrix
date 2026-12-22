@@ -16,7 +16,7 @@ from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch tw
 from neurobrix.pytorch.core.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
-from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, dual_ar_sampling,
+from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, dual_ar_sampling, ends_turn,
                                               creator_penalty_window)
 from neurobrix.core.flow.dual_ar import DUALAR_SEED, log  # this file's pure names: one object, shared state
 
@@ -190,7 +190,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                                                slow_history, sampler_rng)
             if _os_diag.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
                 log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-            if slow_token in stop_ids:
+            if ends_turn(slow_token, stop_ids):
                 break
             slow_history.append(slow_token)
             ctx = self._run_fast_codebooks(fast_exec, hidden[:, pos, :], slow_token, semantic_begin_id,

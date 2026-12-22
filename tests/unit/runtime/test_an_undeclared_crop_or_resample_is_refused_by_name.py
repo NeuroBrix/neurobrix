@@ -1,6 +1,6 @@
 """The conditioning image's fit is its container's: the vae_encoder's condition_image_fit declares crop (none|center)
 and resample (lanczos|bicubic|linear), in the vendor's order of operations. An undeclared fit, crop or resample is
-refused by name (the key and topology.json named); the hidden LANCZOS stretch the DSP applied when nothing was declared
+refused by name (the key and its contract place, topology.json components.<vae encoder>, named); the hidden LANCZOS stretch the DSP applied when nothing was declared
 is gone, and the library refuses what it does not reproduce (a resample declared before a centre crop).
 
 What would turn it red: a container declaring no fit, or no resample, running anyway (the old LANCZOS stretch), a
@@ -15,7 +15,7 @@ from neurobrix.core.runtime.size_policy import image_fit
 @pytest.mark.parametrize("fit", [None, {}, "lanczos", {"source": "x"}])
 def test_an_undeclared_fit_is_refused_naming_the_flag_and_the_file(fit):
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: condition_image_fit\S* .*vae_encoder of Wan2.1-VACE-1.3B "
-                                           r"\(topology.json extracted_values.vae_encoder.condition_image_fit\)"):
+                                           r"\(topology.json components.<vae encoder>.condition_image_fit\)"):
         image_fit(fit, "Wan2.1-VACE-1.3B")
 
 

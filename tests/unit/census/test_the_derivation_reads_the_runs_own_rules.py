@@ -9,6 +9,7 @@ cases fail; `sdpa_operand_dtypes` returning its inputs unchanged -> the mixed ca
 import pytest
 
 from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
+from tests.unit.tokenizer_facts import prompt_facts
 from nbxtensor.ops import launch_keys as LK
 from nbxtensor import DType
 
@@ -37,16 +38,14 @@ def volta_profile(monkeypatch):
 
 
 def test_the_text_axis_is_finalized_as_the_handler_finalizes_it():
-    wan = {"max_sequence_length": 512, "zero_pad_embeddings": True}
-    sana = {"max_sequence_length": 300, "complex_human_instruction": ["..."]}
+    wan = prompt_facts(max_sequence_length=512, text_embedding_padding_policy="trim_then_zero_pad")
+    sana = prompt_facts(max_sequence_length=300, complex_human_instruction=["..."],
+                        prefix_inclusive_sequence_length=507)
     assert finalized_text_length(wan, 226) == 512          # padded up to the design length
-    assert finalized_text_length(wan, 600) == 600          # never cut by the pad flag
-    assert finalized_text_length(sana, 506) == 300         # the CHI prefix sliced away
+    assert finalized_text_length(wan, 600) == 600          # never cut by the pad policy
+    assert finalized_text_length(sana, 507) == 300         # the CHI prefix sliced away
     assert finalized_text_length(sana, 120) == 120
-    assert finalized_text_length({"max_sequence_length": 77}, 120) == 120   # no flag: as encoded
-    assert finalized_text_length(None, 23) == 23
-    with pytest.raises(RuntimeError, match="max_sequence_length"):
-        finalized_text_length({"zero_pad_embeddings": True}, 226)
+    assert finalized_text_length(prompt_facts(max_sequence_length=77), 120) == 120   # pad_to_max: as encoded
 
 
 @pytest.mark.branch_side("pytorch")
@@ -62,8 +61,8 @@ def test_the_handler_produces_the_length_the_rule_names():
     h = TextEncoderComponentHandler.__new__(TextEncoderComponentHandler)
     out = h.finalize_embeddings(hidden_state=torch.ones(1, 226, 8),
                                 attention_mask=torch.ones(1, 226, dtype=torch.long),
-                                tokenizer_config={"max_sequence_length": 512,
-                                                  "zero_pad_embeddings": True})
+                                prompt=prompt_facts(max_sequence_length=512,
+                                                    text_embedding_padding_policy="trim_then_zero_pad"))
     assert out["hidden_state"].shape[1] == 512 and out["attention_mask"].shape[1] == 512
 
 
@@ -227,13 +226,12 @@ def test_the_denoisers_packed_inputs_are_the_flows_own_shapes():
 
 
 def test_a_diffusion_prompt_is_tokenized_to_the_encoders_declared_length():
-    """`diffusion_max_length` (TextProcessor's cascade): the encoder's declared input shape, then the
-    tokenizer's max - Open-Sora's T5 runs at 512 where its graph was built at 31."""
+    """`diffusion_max_length`: the tokenizer's declared length, never the build's stimulus - Open-Sora's T5 runs
+    at 512 where its graph was built at 31; behind an instruction, the prefix-inclusive length (Sana 507)."""
     from neurobrix.core.module.text.processor import diffusion_max_length
-    topo = {"components": {"text_encoder": {"shapes": {"input_ids": [1, 512]}}, "t2": {}}}
-    assert diffusion_max_length(topo, "text_encoder", {}) == 512
-    assert diffusion_max_length(topo, "t2", {"max_sequence_length": 77}) == 77
-    assert diffusion_max_length(topo, "t2", {}) is None
+    assert diffusion_max_length(prompt_facts(max_sequence_length=512)) == 512
+    assert diffusion_max_length(prompt_facts(max_sequence_length=300, complex_human_instruction=["..."],
+                                             prefix_inclusive_sequence_length=507)) == 507
 
 
 def test_a_guidance_embedding_denoiser_runs_no_cfg_batch():
@@ -297,22 +295,22 @@ def test_the_speech_prompt_is_the_flows_own_context():
 
 def test_the_decode_cache_is_the_sessions_own_choice():
     """`session_kv_params`: the plan's cache, and nothing else - a decoding flow's plan always
-    carries one (`core.runtime.lm_facts`); the LM facts from `session_lm_config` (extracted values
-    when the package has no `lm_config`). The derived census keys the decode from the same.
+    carries one (`core.runtime.lm_facts`); the LM facts from `session_lm_config` (runtime/defaults.json
+    `lm_config`, contract 2.7.2). The derived census keys the decode from the same.
     Injection: the plan branch ignored -> RED; a plan without a cache accepted -> RED."""
     import pytest
     from types import SimpleNamespace
     from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
-    lmc = session_lm_config({}, {"extracted_values": {"lm": {"num_layers": 28, "num_heads": 12,
-                                                             "hidden_size": 1536}}}, "lm")
-    assert (lmc["num_layers"], lmc["num_heads"], lmc["num_kv_heads"]) == (28, 12, None)
+    lmc = session_lm_config({"lm_config": {"num_layers": 28, "num_heads": 12, "hidden_size": 1536}}, "lm")
+    assert (lmc["num_layers"], lmc["num_heads"]) == (28, 12)
     plan = SimpleNamespace(num_layers=28, num_kv_heads=2, k_head_dim=128, v_head_dim=128,
                            max_cache_len=4096, dtype="bfloat16")
     p = session_kv_params(plan, 0, 2048)
     assert (p["num_kv_heads"], p["dtype"], p["max_cache_len"]) == (2, DType.bfloat16, 4096)
     with pytest.raises(RuntimeError, match="no KV cache"):
         session_kv_params(None, 0, 2048)
-    assert session_lm_config({"lm_config": {"num_layers": 3}}, {}, "lm") == {"num_layers": 3}
+    with pytest.raises(RuntimeError, match="has no 'lm_config'"):
+        session_lm_config({}, "lm")
 
 
 def test_a_prefill_through_the_kv_interceptor_sees_no_mask():

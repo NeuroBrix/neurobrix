@@ -450,7 +450,7 @@ def test_pytorch_layout_ambiguity_shape_guard_and_missing_latent_refusal():
     vr = SimpleNamespace(resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default)
     h.ctx = SimpleNamespace(
         variable_resolver=vr,
-        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}),
+        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}, cache_path=None),
     )
     with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
         h._maybe_condition_vae_latents(n4, "global.latents", sched, 4)
@@ -491,10 +491,14 @@ def test_plan_gates_m6_m20_upfront_thinking_and_vace_strength_refusal(tmp_path, 
         _validate_plan_bricks(tmp_path, "llm", "chat", args_th, {"model_name": "m"})
 
     # 3424-5 / M16: --strength on VACE-declared container refused upfront
-    monkeypatch.setattr(
-        "neurobrix.core.runtime.registry_flags.get_component_flag",
-        lambda model, comp, flag, default=None: {"z_dim": 16} if flag == "vace_control_conditioning" else default,
-    )
+    (tmp_path / "topology.json").write_text(json.dumps({
+        "flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}},
+        "components": {"vae_encoder": {}, "transformer": {}}}), encoding="utf-8")
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {
+        "vace_control_conditioning": {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64,
+                                      "items_per_pass": 1},
+        "vace_layers": [0, 2]}}), encoding="utf-8")
     args_vace = SimpleNamespace(negative_prompt=None, cfg=None, set_var=[], mask_image=None, strength=0.6, thinking=None)
     with pytest.raises(RuntimeError, match="VACE control containers"):
         _validate_plan_bricks(tmp_path, "video", "v2v", args_vace, {"model_name": "wan-vace"})

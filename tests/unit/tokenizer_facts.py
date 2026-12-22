@@ -18,6 +18,19 @@ BASE = {
 }
 
 
+#: the diffusion prompt-encoding keys (contract 2.3, image and video families), the way the registry writes them
+DIFFUSION = {
+    "max_sequence_length": 8,
+    "prefix_inclusive_sequence_length": None,
+    "complex_human_instruction": None,
+    "text_normalization": "none",
+    "text_embedding_padding_policy": "pad_to_max",
+    "use_attention_mask": True,
+    "use_chat_template": False,
+    "chat_template_kwargs": None,
+}
+
+
 def config(**overrides) -> dict:
     out = dict(BASE)
     out.update(overrides)
@@ -32,3 +45,13 @@ def runner(**overrides):
     """A flow test's tokenizer stand-in: an object carrying only its contract facts (what `contract.facts_of` asks)."""
     from types import SimpleNamespace
     return SimpleNamespace(facts=facts(**overrides))
+
+
+def diffusion_config(**overrides) -> dict:
+    """A diffusion text encoder's tokenizer_config.json: every key of the tokenizer, and of its prompt encoding."""
+    return config(**{**DIFFUSION, **overrides})
+
+
+def prompt_facts(**overrides):
+    """The diffusion prompt facts of `diffusion_config(**overrides)`, read by the container contract."""
+    return facts(**{**DIFFUSION, **overrides}).diffusion_prompt()

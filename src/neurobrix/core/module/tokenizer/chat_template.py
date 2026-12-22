@@ -154,28 +154,15 @@ def vlm_thinking_template_kwargs(ctx, tokenizer) -> dict[str, bool]:
 
 
 def validate_container_thinking_upfront(cache_path, thinking: bool | None, defaults: dict | None = None) -> None:
-    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights)."""
+    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights), against the
+    chat template the tokenizer declares: `modules/tokenizer/tokenizer_config.json` `chat_template` (contract 2.3, its
+    one place; null for a model that is no chat model). A tokenizer file that is absent is refused by name."""
     if thinking is None:
         return
-    import json as _json
     from pathlib import Path as _Path
-    root = _Path(cache_path)
-    tpl = None
-    for cand in (
-        root / "modules" / "tokenizer" / "chat_template.jinja",
-        root / "tokenizer" / "chat_template.jinja",
-    ):
-        if cand.is_file():
-            tpl = cand.read_text(encoding="utf-8")
-            break
-    if tpl is None:
-        for cand in (
-            root / "modules" / "tokenizer" / "tokenizer_config.json",
-            root / "tokenizer" / "tokenizer_config.json",
-        ):
-            if cand.is_file():
-                cfg = _json.loads(cand.read_text(encoding="utf-8"))
-                if isinstance(cfg.get("chat_template"), str) and cfg["chat_template"]:
-                    tpl = cfg["chat_template"]
-                    break
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.module.tokenizer.contract import read_tokenizer_config
+    tok_dir = _Path(cache_path) / "modules" / "tokenizer"
+    tpl = read_fact(read_tokenizer_config(tok_dir), "chat_template", kind=str, nullable=True,
+                    where=f"{tok_dir / 'tokenizer_config.json'}")
     validate_thinking_toggle(thinking, tpl, defaults=defaults)

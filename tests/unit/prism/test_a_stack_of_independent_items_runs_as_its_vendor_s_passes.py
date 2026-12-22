@@ -8,7 +8,7 @@ The container declares the vendor's passes (`vace_control_conditioning.items_per
 source); the bindings price the component at that batch (`FlowBindings.pass_batch`), the plan records the split
 (`ExecutionPlan.batch_split_components`), and the executor runs the items group by group (`Executor._run_in_item_passes`).
 
-What each test would do if the code were wrong: a declaration ignored prices the pair (red at pass_batch); a plan that
+What each test would do if the code were wrong: a declaration ignored prices the pair (red at pass_batch); an undeclared pass size given a default (red); a plan that
 does not record the split has an empty field (red); an executor that feeds the whole stack to one pass, or joins the
 outputs in another order, returns the wrong rows (red); a declared size that does not divide the stack, taken anyway,
 passes the refusal test's `raises` no more (red).
@@ -16,27 +16,35 @@ passes the refusal test's `raises` no more (red).
 from __future__ import annotations
 
 import dataclasses
+import json
 import types
 
 import pytest
 import torch
 
+from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.pytorch.prism.flow_bindings import FlowBindings
 
-PAIR = {"condition_component": "vae_encoder", "vace_layers": 15, "mask_channels": 64, "z_dim": 16}
+PAIR = {"condition_component": "vae_encoder", "mask_channels": 64, "z_dim": 16}
 
 
-def _topology(items_per_pass=None):
-    flag = dict(PAIR)
-    if items_per_pass is not None:
-        flag["items_per_pass"] = items_per_pass
+def _topology():
     return {"flow": {"loop": {"components": ["transformer"], "state_variable": "transformer.hidden_states"}},
-            "connections": [{"from": "global.image", "to": "vae_encoder.x"}, {"from": "vae_encoder.output_0", "to": "transformer.control"}],
-            "extracted_values": {"transformer": {"vace_control_conditioning": flag}, "vae_encoder": {}, "vae": {}}}
+            "connections": [{"from": "global.image", "to": "vae_encoder.x"},
+                            {"from": "vae_encoder.output_0", "to": "transformer.control"}],
+            "components": {"transformer": {}, "vae_encoder": {}, "vae": {}}}
 
 
 def _bindings(tmp_path, items_per_pass=None, name="a-test-container"):
-    return FlowBindings(_topology(items_per_pass), tmp_path, name)
+    """The denoiser's profile declares the VACE spec (contract 2.2, amendment 18): its four keys and vace_layers."""
+    spec = dict(PAIR)
+    if items_per_pass is not None:
+        spec["items_per_pass"] = items_per_pass
+    comp = tmp_path / "components" / "transformer"
+    comp.mkdir(parents=True)
+    (comp / "profile.json").write_text(json.dumps({"config": {"vace_control_conditioning": spec,
+                                                              "vace_layers": list(range(0, 30, 2))}}))
+    return FlowBindings(_topology(), tmp_path, name)
 
 
 def test_the_declared_passes_set_the_batch_the_component_is_priced_at(tmp_path):
@@ -48,10 +56,17 @@ def test_the_declared_passes_set_the_batch_the_component_is_priced_at(tmp_path):
     assert fb.overrides(dag, ic).get("s0") == 1, "the pair's batch symbol must be the pass's"
 
 
-def test_without_a_declaration_the_stack_runs_in_one_pass_as_before(tmp_path):
-    fb = _bindings(tmp_path, name="a-test-container-whole")
+def test_a_declared_pass_of_the_whole_stack_runs_in_one_pass(tmp_path):
+    fb = _bindings(tmp_path, items_per_pass=2, name="a-test-container-whole")
     assert fb.pass_batch("vae_encoder") == 2 and fb.split_batches(["vae_encoder"]) == {}
     assert fb.pass_batch("vae") is None
+
+
+def test_an_undeclared_pass_size_is_refused_by_name(tmp_path):
+    """items_per_pass is required (amendment 18): the whole stack in one pass stood here as the default."""
+    fb = _bindings(tmp_path, name="a-test-container-undeclared")
+    with pytest.raises(ContractRefusal, match="has no 'items_per_pass'"):
+        fb.pass_batch("vae_encoder")
 
 
 def test_a_pass_size_that_does_not_divide_the_stack_is_refused_by_name(tmp_path):
@@ -111,7 +126,6 @@ def test_the_plan_records_the_split_and_prices_the_encoder_per_pass(monkeypatch)
     from neurobrix.pytorch.prism.solver import plan_record, explain_plan
     from neurobrix.nbx.container import NBXContainer
     from tests.unit.prism._pinned_machine import APPLE_M4_PRO, container_root, impose_rung, pin_host, profile
-    import json
     root = container_root("Wan2.1-VACE-1.3B")
     if not (root / "topology.json").exists():
         pytest.skip("Wan2.1-VACE-1.3B is not in this machine's cache")

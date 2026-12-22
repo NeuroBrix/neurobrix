@@ -5,7 +5,7 @@ agreement, not quality; a video model's gate request is the smallest that exerci
 resolution at the model's floor). Quality is judged once per model and branch at the real request. On the mq25
 landing gate Allegro-TI2V took 1.2-1.6 h per run; fourteen cells above ten minutes have been carried by record since.
 
-The model's gate values are carried by its container (`extracted_values._global.gate`, written by the container builder from the
+The model's gate values are carried by its container (manifest.json `validation.gate`, written by the container builder from the
 registry with their source), read by `container_request.gate_request` over the judging request; the harness's cells run
 it and the census covers it beside the judging request.
 
@@ -42,7 +42,7 @@ def _topo(gate=None, conf=None):
         g["confirmation"] = conf
     if gate is not None:
         g["gate"] = gate
-    return {"extracted_values": {"_global": g},
+    return {"validation": g,
             "components": {"transformer": {"shapes": {"hidden_states": [2, 4, 22, 90, 160]}}}}
 
 
@@ -53,10 +53,9 @@ def cache(tmp_path, monkeypatch):
     d = tmp_path / "cache" / MODEL
     (d / "runtime").mkdir(parents=True)
     (d / "components" / "transformer").mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({
-        "model_name": MODEL, "family": "video", "vae_scale_factor": 8,
-        "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
-        "neurotax_version": NEUROTAX_VERSION}))
+    manifest = {"model_name": MODEL, "family": "video", "vae_scale_factor": 8,
+                "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION,
+                "neurotax_version": NEUROTAX_VERSION}
     (d / "runtime" / "variables.json").write_text("{}")
     (d / "runtime" / "defaults.json").write_text("{}")
     (d / "components" / "transformer" / "graph.json").write_text("{}")
@@ -66,7 +65,9 @@ def cache(tmp_path, monkeypatch):
     def write(topology):
         from neurobrix.nbx.fixed_point import FIXED_POINT_FLAG
         topology = json.loads(json.dumps(topology))
-        topology.setdefault("extracted_values", {})["transformer"] = {FIXED_POINT_FLAG: "fixture"}
+        # the validation values live in manifest.json `validation` (contract 2.8, amendment 16)
+        (d / "manifest.json").write_text(json.dumps({**manifest, "validation": topology.pop("validation")}))
+        topology["components"]["transformer"][FIXED_POINT_FLAG] = "fixture"
         (d / "topology.json").write_text(json.dumps(topology))
     return write
 

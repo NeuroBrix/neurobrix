@@ -4760,10 +4760,10 @@ class PrismSolver:
 
     def _read_lm_config(self, container) -> Optional[Dict]:
         """The LM facts of the decoder this container's flow runs, or None when it runs none: the
-        package's `lm_config`, else - for a flow that opens a decode session - the facts that
-        session builds its cache from (`core.runtime.lm_facts`, one reader for the plan and both
-        engines). A next-token-diffusion package carries no `lm_config`, and its KV-cached decoder
-        ran unplanned (VibeVoice, 2026-09-29: 714 MiB)."""
+        package's `lm_config` (contract 2.7.2). A flow that opens a decode session on a package
+        carrying none is refused by name (`core.runtime.lm_facts.lm_config_of`, one reader for the
+        plan and both engines): its KV-cached decoder once ran unplanned (VibeVoice, 2026-09-29:
+        714 MiB)."""
         from neurobrix.core.runtime.lm_facts import decode_lm_component, lm_config_of
         defaults = self._read_defaults(container)
         if not defaults:
@@ -4774,7 +4774,7 @@ class PrismSolver:
         lm = decode_lm_component(topology, list((topology.get("components") or {}).keys()))
         if lm is None:
             return None
-        return {**lm_config_of(defaults, topology, lm), "component_name": lm}
+        return {**lm_config_of(defaults, lm), "component_name": lm}
 
     def _kv_sequences(self, container) -> int:
         """How many sequences the decode cache holds at once (`lm_facts.decode_sequences`): the

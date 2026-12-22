@@ -138,6 +138,10 @@ def _container(path: Path, layers: int = 2, state: bool = True) -> Path:
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("manifest.json", json.dumps({"family": "llm"}))
         z.writestr("topology.json", json.dumps(topology))
+        # the decoder's geometry, where the contract places it (runtime/defaults.json `lm_config`, 2.7.2)
+        z.writestr("runtime/defaults.json", json.dumps({"lm_config": {
+            "num_layers": layers, "num_heads": HEADS, "num_kv_heads": KV_HEADS, "hidden_size": HIDDEN,
+            "head_dim": HEAD_DIM}}))
         z.writestr("components/model/graph.json", json.dumps(_decoder(layers)))
     return path
 
