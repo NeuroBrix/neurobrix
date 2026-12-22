@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.runtime.graph.op_arguments import asks_only_a_dtype, graph_argument
 
 _log = logging.getLogger(__name__)
 

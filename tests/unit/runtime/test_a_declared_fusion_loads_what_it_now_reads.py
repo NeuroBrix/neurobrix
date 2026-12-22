@@ -37,7 +37,7 @@ def _executor(tmp_path, monkeypatch, mode):
                "ops": {"op0": {"input_tensor_ids": ["param::block.0.attn.key.weight",
                                                     "param::block.0.ffn.expert.0.down.weight"]},
                        "topk0": {"op_type": "aten::topk", "input_tensor_ids": [],
-                                 "attributes": {"args": [{"type": "scalar", "value": 2}]}}},
+                                 "attributes": {"args": [{"type": "tensor", "tensor_id": "scores"}, {"type": "scalar", "value": 2}]}}},
                "execution_order": ["op0", "topk0"]}
     comp = tmp_path / "components" / "c"; comp.mkdir(parents=True)
     (comp / "weights_index.json").write_text(json.dumps({"tensors": {k: {} for k in PARAMS}}))

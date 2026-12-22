@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.graph.op_arguments import graph_argument
 
 
 @dataclass(frozen=True)

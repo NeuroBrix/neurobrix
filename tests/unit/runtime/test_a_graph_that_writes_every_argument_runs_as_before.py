@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.runtime.graph.op_arguments import asks_only_a_dtype, graph_argument
 
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 MB = 1024 * 1024

@@ -43,7 +43,7 @@ live post-fusion op state):
 
 from __future__ import annotations
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.graph.op_arguments import graph_argument
 
 PLAN_KEY = "_optim_fusion_vertical"
 PASS_NAME = "fusion_vertical"

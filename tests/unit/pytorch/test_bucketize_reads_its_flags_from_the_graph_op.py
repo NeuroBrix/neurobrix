@@ -4,7 +4,7 @@ whichever form the build recorded them, and equals `torch.bucketize`.
 The schema makes `out_int32` and `right` keyword-only: a build that records them positionally used to be refused by
 torch ("takes 2 positional argument(s) but 4 were given"), and one carried only as the op's named attribute was dropped
 silently (the generic path reads only `kwargs`), so `right=True` answered `right=False`'s index at every exact boundary
-hit. The flags are read once per op by `neurobrix.core.runtime.op_arguments` (schema position, then kwargs, then named
+hit. The flags are read once per op by `neurobrix.core.runtime.graph.op_arguments` (schema position, then kwargs, then named
 attribute). The output keeps its index dtype (int64, int32 under out_int32) under a half compute dtype.
 
 The graph is invented (values on both sides of the boundaries and on each boundary), never a vendor's output.
@@ -18,7 +18,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.runtime.op_arguments import bucketize_flags, graph_argument  # noqa: E402
+from neurobrix.core.runtime.graph.op_arguments import bucketize_flags, graph_argument  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher  # noqa: E402
 

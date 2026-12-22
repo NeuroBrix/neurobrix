@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.graph.op_arguments import graph_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 

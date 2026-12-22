@@ -24,7 +24,7 @@ from nbxtensor.shape import numel as _shape_numel
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.graph.op_arguments import graph_argument
 
 
 def fused_moe_live_bytes(tokens: int, top_k: int, experts: int, hidden: int, inter: int, width: int,

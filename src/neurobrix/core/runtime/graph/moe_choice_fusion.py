@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Dict, List, NamedTuple, Optional, Set
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from .op_arguments import graph_argument
 
 _log = logging.getLogger(__name__)
 

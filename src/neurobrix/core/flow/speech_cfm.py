@@ -50,7 +50,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from neurobrix.core.flow.shared_steps import require_contract
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.graph.op_arguments import graph_argument
 import logging
 log = logging.getLogger(__name__)
 

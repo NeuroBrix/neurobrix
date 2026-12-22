@@ -1,7 +1,7 @@
 """The compiled and sequential engines' ops whose flags are bound from the graph op, not passed at the call.
 
 `bound_op(name, attrs)` answers the callable for an op listed here, its flags read once from the op's graph attributes
-(`neurobrix.core.runtime.op_arguments`), or None for any other op (the caller resolves it by name). The callable takes
+(`neurobrix.core.runtime.graph.op_arguments`), or None for any other op (the caller resolves it by name). The callable takes
 the op's tensors as the graph passes them and ignores the flags the call also carries: they were read already, in
 whichever form the graph recorded them.
 
@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Optional
 
 import torch
 
-from neurobrix.core.runtime.op_arguments import bucketize_flags
+from neurobrix.core.runtime.graph.op_arguments import bucketize_flags
 
 
 def _bucketize(attrs: Dict[str, Any]) -> Callable:
