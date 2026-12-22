@@ -89,10 +89,10 @@ EXPERTS = {"b_low": "denoiser_low_noise", "a_high": "denoiser"}
 
 
 def test_each_step_runs_the_expert_of_its_side_of_the_boundary(branch, tmp_path):
-    at_the_boundary = round(float(flow_sigmas(4)[1]), 6)             # the second step falls on it: the high one's
+    above_the_boundary = round(float(flow_sigmas(4)[1]), 6)          # the second step falls just above it
     loop = Loop(branch, tmp_path, lambda name, x, t: {"output_0": x * (0.5 if name == "a_high" else -0.25)},
                 start=tensor(branch, START), profile=_profile(), experts=EXPERTS,
-                defaults={"boundary_ratio": at_the_boundary - 1e-6})
+                defaults={"boundary_ratio": above_the_boundary - 1e-6})
     got = loop.run()
     assert [name for name, _, _ in loop.calls] == ["a_high", "a_high", "b_low", "b_low"]
     assert loop.unloaded == ["a_high"]
@@ -100,6 +100,14 @@ def test_each_step_runs_the_expert_of_its_side_of_the_boundary(branch, tmp_path)
     for i, factor in enumerate([0.5, 0.5, -0.25, -0.25]):
         latent = latent + factor * latent * (sigmas[i + 1] - sigmas[i])
     np.testing.assert_allclose(numbers(got), latent, rtol=1e-5)
+
+
+def test_a_step_that_falls_on_the_boundary_is_the_high_noise_expert_s(branch, tmp_path):
+    loop = Loop(branch, tmp_path, _half, start=tensor(branch, START), profile=_profile(), experts=EXPERTS,
+                defaults={"boundary_ratio": 0.75})                  # the third of the four timesteps is 750 exactly
+    assert flow_sigmas(4)[2] == 0.75
+    loop.run()
+    assert [name for name, _, _ in loop.calls] == ["a_high", "a_high", "a_high", "b_low"]
 
 
 @pytest.mark.parametrize("experts", [
