@@ -6,7 +6,8 @@ Measured 2026-10-08 on the M4 Pro, canary-qwen-2.5b native greedy (f6529de4): wh
 "tigner</act</act</act". The last piece's graph names one parameter, `head.weight`
 [151936, 2048]; the index holds no such key (the head is tied: the audio-LLM flow puts the token
 embedding on the base under that name). Bound over the piece's own one-name set, the bare suffix
-`weight` is unique, so pass 1 of `bind_weight_keys` bound the head to the last key it walked,
+`weight` is unique, so pass 1 of the suffix binding (removed 2026-12-22: a name binds
+exactly or by the container's declared tie) bound the head to the last key it walked,
 `model.block.9.attn.value.weight` [1024, 2048], and the piece's "logits" came out 1 024 wide.
 Over the whole component's set the suffix is ambiguous and the head stays unbound, as in the
 whole run - the rule `consumed_in_loader_space` states ("`graph_params` is every parameter the

@@ -31,10 +31,10 @@ from test_a_streamed_component_returns_what_it_would_whole import _graph as grap
 
 def _loaded():
     torch.manual_seed(0)
-    # The loader's key space is NOT the graph's: every key carries a wrapper prefix the
-    # reconcile strips - the case where it rebinds `self._weights` (SANA-Video's transformer).
-    return {"model.layers.0.w": torch.randn(D), "model.layers.1.w": torch.randn(D),
-            "model.head.weight": torch.randn(8, D)}
+    # The graph binds every weight by its exact name (the reconcile that rebound
+    # `self._weights` to stripped keys is removed); the run must still leave nothing alive.
+    return {"layers.0.w": torch.randn(D), "layers.1.w": torch.randn(D),
+            "head.weight": torch.randn(8, D)}
 
 
 class _CpuExecutor(GraphExecutor):
@@ -52,8 +52,6 @@ def test_no_weight_of_the_last_run_survives_the_unload(mode):
     refs = [weakref.ref(t) for t in ex._weights.values()]
     out = ex.run({"inputs_embeds": torch.randn(B, T_BUILD, D)})
     assert out, "the run returned nothing"
-    assert set(ex._weights) == {"layers.0.w", "layers.1.w", "head.weight"}, \
-        f"the reconcile did not rebind the loader's keys: {sorted(ex._weights)}"
     del out
     ex.unload_weights()
     gc.collect()

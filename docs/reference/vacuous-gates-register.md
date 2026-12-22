@@ -1012,6 +1012,12 @@ never outside one), and a storage triplet is wanted through its stem. Gate:
 seen red three of five on the old code; the regression cells are the proof by
 run.
 
+**Closed 2026-12-22**: the suffix and prefix reconcile is removed (red lines 22 and 23).
+A loaded weight binds to the graph by its exact name, or by the tie its container declares
+(`topology.json` `tied_weights`, read by `core/runtime/tied_weights.py`); the consumed set
+joins the tie's stored weight, and any other name is refused at the weight bind. Gate:
+`tests/unit/runtime/test_a_weight_binds_by_its_name_or_its_declared_tie.py`.
+
 ### 51 - an empty set read as no answer
 
 `neurobrix upscale` under `CUDA_VISIBLE_DEVICES=""` - the cell the regression

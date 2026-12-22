@@ -203,8 +203,8 @@ def refuse_unbound_weights(component, unbound: list, tensors: dict) -> None:
     lines = []
     for tid, uid in unbound[:_SHOWN]:
         name = (tensors.get(tid) or {}).get("weight_name") or tid.split("::", 1)[-1]
-        lines.append(f"  {tid} (read by {uid}): no loaded tensor under '{name}' nor under "
-                     f"any trailing suffix of it")
+        lines.append(f"  {tid} (read by {uid}): no loaded tensor under '{name}', and the container "
+                     f"declares no tie for it (topology.json tied_weights)")
     more = f"\n  ... and {len(unbound) - _SHOWN} more" if len(unbound) > _SHOWN else ""
     raise AbsentWeightError(
         f"component '{component}': {len(unbound)} weight(s) the graph binds are absent at the "
