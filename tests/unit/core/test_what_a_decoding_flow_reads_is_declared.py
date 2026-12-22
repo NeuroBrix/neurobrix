@@ -152,6 +152,25 @@ def test_a_table_and_a_one_matrix_head_are_read_from_disk_piece_by_piece():
     assert disk_role({"components": {}}, STORED.get, "lm", "tokens", (8, 4)) is None
 
 
+def test_the_weights_an_audio_stage_reads_are_held_whole():
+    stages = [{"component": "vision", "execution": "forward"},
+              {"component": "speech_lm", "auxiliary_weights": {"text_emb": "tokens", "speech_head": "head.weight"}}]
+    topology = decoding("tts_llm", "lm", rows=table("speech_lm", "tokens"), components=("vision", "speech_lm"),
+                        audio={"stages": stages})
+    stored = {**STORED, "speech_lm": ["tokens", "head.weight", "other"]}
+    assert components_read_by_the_flow(topology, stored.get) == {"speech_lm"}
+    assert disk_role(topology, stored.get, "speech_lm", "tokens", (8, 4)) is None, "the stage reads the whole table"
+    del stages[1]["auxiliary_weights"]
+    assert disk_role(topology, stored.get, "speech_lm", "tokens", (8, 4)) == "embed"
+
+
+def test_a_table_another_graph_is_tied_to_is_held_whole():
+    tied = _with(SPLIT, [{"param": "weight", "source_component": "lm", "source_weight": "tokens"}],
+                 "components", "lm_head", "tied_weights")
+    assert disk_role(tied, {**STORED, "lm_head": []}.get, "lm", "tokens", (8, 4)) is None
+    assert disk_role(tied, STORED.get, "lm", "tokens", (8, 4)) == "embed", "the head stores its own copy"
+
+
 def test_an_index_is_read_once_and_a_component_that_stores_none_has_an_empty_one(tmp_path):
     index = tmp_path / "components" / "lm" / "weights_index.json"
     index.parent.mkdir(parents=True)

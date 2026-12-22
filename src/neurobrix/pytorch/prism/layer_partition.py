@@ -259,7 +259,7 @@ class LayerPartitioner:
             raise ValueError(f"a streamed window holds at least the piece computing, not {prefetch_depth}")
         self._depth = int(prefetch_depth)
         if intercepted_op_types is None:
-            if cached_keys or flow_embeds_into(graph):
+            if cached_keys:
                 from neurobrix.pytorch.prism.chunked_region import SDPA_OP_TYPES
                 self._intercepted_op_types: FrozenSet[str] = SDPA_OP_TYPES
             else:
@@ -1307,17 +1307,6 @@ def rewire_arg(arg: Any, rewire: Dict[str, str]) -> Any:
             arg = dict(arg)
             arg["value"] = new_items
     return arg
-
-
-def flow_embeds_into(graph: Optional[Dict[str, Any]]) -> bool:
-    """Whether the FLOW supplies this component's embeddings - its graph takes `inputs_embeds`,
-    the convention both autoregressive flows read (`uses_embeds`) - and so reads the token
-    embedding BY NAME from the component's executor, outside the graph. Such a component,
-    streamed, keeps its non-block weights resident on its base executor
-    (`LayerStreamingStrategy._ensure_flow_reads`) and Prism reserves them; any other component
-    (a VAE, a DiT, an encoder fed token ids) is read by no flow and its pieces load exactly what
-    they consume."""
-    return "input::inputs_embeds" in ((graph or {}).get("input_tensor_ids") or [])
 
 
 def is_seam_tensor(meta: Optional[Dict[str, Any]]) -> bool:

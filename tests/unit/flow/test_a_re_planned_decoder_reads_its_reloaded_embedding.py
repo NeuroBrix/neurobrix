@@ -27,8 +27,8 @@ class T:
         return T((1, length, 4))
 
     def __getitem__(self, cut):
-        """The first positions of the sequence, `[:, :n]`."""
-        return T((1, cut[1].stop, 4))
+        """A range of positions of the sequence, `[:, a:b]`."""
+        return T((1, len(range(self.shape[1])[cut[1]]), 4))
 
     @classmethod
     def cat(cls, parts, dim=1):
@@ -62,7 +62,7 @@ class Run:
 def _ctx(kind, lm, stages, defaults, dtype=None):
     """A `kind` flow's ctx with the stages and defaults given, its decoder `lm` planned in `dtype`, persistent so the flow keeps its components."""
     return SimpleNamespace(
-        pkg=SimpleNamespace(topology=decoding(kind, lm, audio={"stages": stages}), defaults=defaults),
+        pkg=SimpleNamespace(topology=decoding(kind, lm, head="lm_head", components=("proj",), audio={"stages": stages}), defaults=defaults),
         plan=SimpleNamespace(strategy="first"), executors={}, modules={"tokenizer": runner(eos_token_id=0)}, persistent_mode=True,
         primary_device="cpu", variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
         compute_dtype={lm: dtype}.__getitem__)
@@ -75,6 +75,14 @@ def _sampling(monkeypatch, samplers, tokens):
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: None)
     monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids: tokens[len(ids)])
+
+
+def _record_head(monkeypatch, flow):
+    """The flow's logits: what its head is, and the positions handed to it at each token."""
+    seen = []
+    monkeypatch.setattr(flow, "LogitsHead", lambda ctx, load, component: (
+        lambda hidden: seen.append((component, hidden.shape[1])) or hidden))
+    return seen
 
 
 AUDIO_STAGES = [{"component": "proj", "execution": "forward", "length_output": None},
@@ -101,12 +109,14 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     ctx = _ctx("audio_llm", "lm", AUDIO_STAGES, AUDIO_DEFAULTS)
     ctx.variable_resolver.resolved["proj.output_0"] = T((1, 2, 4))
     old, new = SimpleNamespace(name="old"), SimpleNamespace(name="new")
-    run = Run(ctx, "lm", old, new, T())
+    run = Run(ctx, "lm", old, new, T((1, 3, 4)))
     engine = flow.TritonAudioLLMEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
     engine._get_component_output = lambda name: ctx.variable_resolver.resolved.get(f"{name}.output_0")
-    monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, dtype: (run.read.append(w.name), T())[1])
+    monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, dtype: (run.read.append((w.name, ids)), T())[1])
+    heads = _record_head(monkeypatch, flow)
     engine.execute()
-    assert run.calls == 2 and run.read == ["old", "new"], run.read
+    assert run.calls == 2 and run.read == [("old", [[7]]), ("new", [[1]])], run.read
+    assert heads == [("lm_head", 1)] * 2, "the last position alone, through the head the container names"
 
 
 def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
@@ -127,10 +137,12 @@ def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch
     ctx.variable_resolver.resolved["proj.output_0"] = torch.zeros(1, 2, 4)
     old, new = torch.zeros(8, 4), torch.ones(8, 4)
     names = {id(old): "old", id(new): "new"}
-    run = Run(ctx, "lm", old, new, torch.zeros(1, 1, 4))
+    run = Run(ctx, "lm", old, new, torch.zeros(1, 3, 4))
     monkeypatch.setattr(table_gather, "gather_rows", lambda w, ids, device, dtype: (
-        run.read.append(names[id(w)]), torch.zeros(1, len(ids[0]), 4))[1])
+        run.read.append((names[id(w)], ids)), torch.zeros(1, len(ids[0]), 4))[1])
+    heads = _record_head(monkeypatch, flow)
     engine = flow.AudioLLMEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
     engine._get_component_output = lambda name: ctx.variable_resolver.resolved.get(f"{name}.output_0")
     engine.execute()
-    assert run.calls == 2 and run.read == ["old", "new"], run.read
+    assert run.calls == 2 and run.read == [("old", [[7]]), ("new", [[1]])], run.read
+    assert heads == [("lm_head", 1)] * 2, "the last position alone, through the head the container names"

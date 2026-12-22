@@ -32,10 +32,10 @@ class _Array(np.ndarray):
         self.place = getattr(source, "place", 0)
 
     def to(self, dtype):
-        return self.astype(dtype)
+        return self.astype(dtype, copy=False)
 
     def contiguous(self):
-        return self
+        return _array(np.ascontiguousarray(self), self.dtype, self.place)
 
 
 def _array(values, dtype=np.float32, place=0):
@@ -197,6 +197,23 @@ def test_a_head_the_plan_streams_is_multiplied_slice_by_slice(branch):
     logits = branch.head(_context({"lm_head": executor}, lm_head=branch.dtype("float32")), lambda n: None, "lm_head")(hidden)
     assert asked == [("lm_head", (6, 4), executor.device, "float16")] and not executor.fed
     assert np.array_equal(branch.back(logits), branch.back(hidden @ weight.T))
+
+
+def test_a_head_that_holds_a_table_the_plan_streams_still_runs_its_graph(branch):
+    executor = _head(branch, branch.tensor(_value(16, 4)), disk_stream_specs={TABLE: {"kind": "embed"}})
+    branch.head(_context({"lm_head": executor}, lm_head=branch.dtype("float32")), lambda n: None, "lm_head")(
+        branch.tensor(_value(1, 4)[None]))
+    assert len(executor.fed) == 1
+
+
+def test_the_triton_head_receives_the_last_row_of_several_sequences_packed(branch):
+    if branch.name == "pytorch":
+        pytest.skip("torch's kernels take a strided view")
+    executor = _head(branch, branch.tensor(_value(16, 4)))
+    hidden = branch.tensor(_value(6, 4).reshape(2, 3, 4))
+    branch.head(_context({"lm_head": executor}, lm_head=np.dtype("float32")), lambda n: None, "lm_head")(hidden[:, -1:, :])
+    (given,) = executor.fed
+    assert not hidden[:, -1:, :].flags.c_contiguous and given["hidden"].flags.c_contiguous
 
 
 def test_the_triton_head_receives_the_row_on_its_own_card(branch):

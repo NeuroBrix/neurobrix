@@ -359,14 +359,13 @@ class LayerStreamingStrategy(ExecutionStrategy):
 
     def _ensure_flow_reads(self, component_name: str, base: Any) -> None:
         """Hold the component's non-block weights on its BASE executor, once, when the flow reads a table, a tied
-        weight or its head there (`flow_reads.components_read_by_the_flow`, the plan's own reader) or embeds into it -
+        weight or its head there (`flow_reads.components_read_by_the_flow`, the plan's own reader) -
         what a whole executor holds and a streamed base did not: Apple silicon's 30 "requires
         embed_tokens weight" refusals. Prism budgets these bytes as resident beside the pieces. Idempotent (a held
         key is not reloaded), and called on every entry, so a base unloaded between phases gets
         them back."""
-        from neurobrix.pytorch.prism.layer_partition import flow_embeds_into
         nbx_path = self._nbx_path(component_name)
-        if component_name not in self._flow_read(nbx_path) and not flow_embeds_into(getattr(base, "_dag", None)):
+        if component_name not in self._flow_read(nbx_path):
             return                    # the flow reads nothing of this component: nothing to hold
         streamed_keys = self._wire_disk_stream_sources(component_name, base)
         if component_name not in self._non_block:            # read once, not per step

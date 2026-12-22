@@ -55,7 +55,7 @@ def _leg(side, tmp_path, monkeypatch, plan, embedding):
         import neurobrix.triton.flow.speech as module
         from neurobrix.triton.flow.speech import SpeechLeg
         monkeypatch.setattr(module, "needs_move", lambda tensor, device: False)          # one host, nothing to move
-    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, decoding("vlm", "lm", speech=SPEECH), {}, {"global.seed": 0}, {},
+    engine = SimpleNamespace(ctx=side.context(tmp_path, plan, decoding("vlm", "lm", components=("vision",), speech=SPEECH), {}, {"global.seed": 0}, {},
                                               {"lm": {TABLE: side.tensor(np.full((16, WIDTH), embedding, F32))}}))
     engine._ensure_weights_loaded = lambda component: None
     leg = SpeechLeg(engine)
@@ -73,6 +73,27 @@ def test_the_special_text_embeddings_reach_the_text_projection_as_its_dtype_hold
     assert walk(side, engine, run, {}, text) == {text: {"hidden_state": WIDE}}
     handed = engine.ctx.variable_resolver.resolved[f"{text}.hidden_state"].numpy()
     assert (handed == F32(1.0 + FINE)).all()
+
+
+@SIDES
+@pytest.mark.parametrize("persistent", [False, True])
+def test_the_decoder_leaves_before_the_talker_loads(side, persistent, tmp_path, monkeypatch):
+    """The decoder's rows are read, then its weights go, unless the session keeps them."""
+    side = Side(side, monkeypatch)
+    if side.name == "pytorch":
+        import neurobrix.core.memory.manager as memory
+    else:
+        import nbxtensor.memory as memory
+    monkeypatch.setattr(memory, "release_flow_memory", lambda device: None)
+    text = SLOTS["text_projection"]
+    engine, run = _leg(side, tmp_path, monkeypatch, only_wide(text, LEG), embedding=0.0)
+    engine.ctx.persistent_mode, unloaded = persistent, []
+
+    def recorded():
+        engine._unload_component_weights = unloaded.append
+        run()
+    walk(side, engine, recorded, {}, text)
+    assert unloaded == ([] if persistent else ["lm"])
 
 
 @SIDES
@@ -182,7 +203,7 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
     monkeypatch.setattr(module, "speech_diffusion_prompt_ids", lambda *a: [5, 6, START])
 
     flow = object.__new__(module.NextTokenDiffusionEngine)
-    flow.ctx = side.context(tmp_path, plan, decoding("next_token_diffusion", DIFFUSION_PARTS[0]), {}, {"global.prompt": "hi", "global.max_tokens": 4},
+    flow.ctx = side.context(tmp_path, plan, decoding("next_token_diffusion", DIFFUSION_PARTS[0], components=("model.prediction_head",)), {}, {"global.prompt": "hi", "global.max_tokens": 4},
                             {"num_inference_steps": 1, "guidance_scale": 2.0, "max_length_times": 1})
     flow.ctx.modules["tokenizer"] = runner(eos_token_id=EOS)
     fed, flow.ctx.executors = _diffusion_model(side.torch, plan, flow)

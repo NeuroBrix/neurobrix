@@ -4,8 +4,8 @@ Measured 2026-10-08 on the M4 Pro, GLM-4.1V-9B-Thinking native (a7858de7, the Ma
 layer_streaming at the 4 096 MB rung, 'model.language_model' 7 segments, 'lm_head' 1 segment):
 the output was " avoidance//-----", byte-identical before and after the KV and piece-binding
 fixes; MiniCPM-o the same. Both VLM handlers then computed the logits OUTSIDE the graph, from the
-2-D weight their head's executor held. Streamed, that base held nothing: the one rule saying which
-components a flow reads (`flow_embeds_into`: the graph takes `inputs_embeds`) does not see a head,
+2-D weight their head's executor held. Streamed, that base held nothing: the one rule that said which
+components a flow reads (the graph takes `inputs_embeds`) did not see a head,
 whose graph takes hidden states. The handlers fell through to the token EMBEDDING - GLM's head is not
 tied - and decoded 151 552-wide garbage (`stream_defect_2026_10_08/glm.probe.log`: "head weights {}").
 Every flow runs the head's own graph since (`logits_head.py`), on the weight its base executor holds.

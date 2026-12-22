@@ -8832,16 +8832,14 @@ class PrismSolver:
             # are sized without them below. Stored bytes, as the partitioner sizes the pieces.
             # Before, the base held none (Apple silicon's 30 "requires embed_tokens weight") and every
             # piece loaded all of them, in no budget.
-            # Only for a component whose table, tied weight or head the flow reads (`flow_reads.
-            # components_read_by_the_flow`) or one a flow embeds into (`flow_embeds_into`: its graph
-            # takes `inputs_embeds`) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
+            # Only for a component the container declares the flow reads (`flow_reads.
+            # components_read_by_the_flow`: its table, tied weight, head or stage weights) - a VAE, a DiT, an encoder fed token ids is read by no flow, and
             # holding their non-block weights (most of a VAE: `mid_block.resnets.N` is not a block
             # key) would pin the component the rung exists to stream (SANA-Video's VAE, 4 663 MB).
             from neurobrix.core.runtime.flow_reads import components_read_by_the_flow
-            from neurobrix.triton.prism.layer_partition import flow_embeds_into
             from neurobrix.nbx.weight_presence import is_block_key   # torch-free
             _held = components_read_by_the_flow(self._flow_topology(container), lambda name: sizes_by_comp.get(name) or {})
-            _read = [name for name in streamed if name in _held or flow_embeds_into(graphs.get(name))]
+            _read = [name for name in streamed if name in _held]
             _unsized = [name for name in _read if not sizes_by_comp.get(name)]
             if _unsized:
                 return _no(
@@ -8897,6 +8895,7 @@ class PrismSolver:
                     f"constants {constant_bytes / _mb:.0f} MB, flow-read weights "
                     f"{flow_read_bytes / _mb:.0f} MB, KV reserve {kv_bytes / _mb:.0f} MB", crowded=True)
             partitions, fingerprints, moe_declared = {}, {}, {}
+            _decoder = self._kv_declared(container)     # its attention reads the cache: no stretch slices across it
             for comp_name, mem in sorted_comps:
                 if comp_name not in streamed or is_fully_disk_streamed(comp_name, sizes_by_comp, self._layer_stream_disk_tensors, is_block_key):
                     continue
@@ -8970,7 +8969,7 @@ class PrismSolver:
                                 _extra[_uid] = _extra.get(_uid, 0) + int(_b)
                 _cutter = LayerPartitioner(graph, _piece_sizes, symbol_map=_sizing[0],
                                            compute_dtype_bytes=_sizing[1], widths=_sizing[2],
-                                           op_extra=_extra or None, cached_keys=(self._cached_keys(container, comp_name, self._input_config) is not None),
+                                           op_extra=_extra or None, cached_keys=_decoder is not None and _decoder[0] == comp_name,
                                            # the allocator's hold over the walked activations, the device's measured
                                            # fact, as a component held whole is priced (`_live_activation_mb`)
                                            activation_factor=(self._triton_arena_factor(target)
