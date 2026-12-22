@@ -137,58 +137,96 @@ def handed_inputs(dag: Dict[str, Any]) -> frozenset:
     return frozenset(t for t in dag.get("input_tensor_ids", []) if str(t).startswith("input::"))
 
 
+def stream_input(decl: Dict[str, Any]) -> str:
+    """The name the chunk graphs give the one input the stream cuts."""
+    return decl["dags"]["first"]["tensors"][decl["input"]]["input_name"]
+
+
+class Stream:
+    """One open stream of a component: each chunk is run with the states the chunk before it left, whoever cuts the
+    chunks - a whole input's schedule (`run_stream`), or a flow that makes one chunk a step (a speech decoder, one
+    latent a step). `run_first` / `run_next` run the two chunk graphs; `release(kind)`, when given, is called once a
+    chunk's outputs are copied out: the executor that ran it ("first" or "next") drops what its run left behind."""
+
+    def __init__(self, decl: Dict[str, Any], run_first: Callable[[Dict[str, Any]], Dict[str, Any]],
+                 run_next: Callable[[Dict[str, Any]], Dict[str, Any]], input_name: str,
+                 release: Callable[[str], None] = None):
+        self._decl, self._runs, self._release = decl, {"first": run_first, "next": run_next}, release
+        self.input_name = input_name
+        self._states: Dict[str, Any] = {}
+        self._kind = "first"
+
+    def restart(self) -> None:
+        """The next chunk opens a new sequence: the first chunk's graph, no state."""
+        self._states, self._kind = {}, "first"
+
+    def width(self, kind: str, frames: int) -> int:
+        """The output's extent on its time axis the `kind` graph gives at a chunk of `frames`."""
+        decl = self._decl
+        return _out_frames(decl["dags"][kind], decl["output"], int(decl["output_axis"]), decl["symbol"], frames)
+
+    def step(self, inputs: Dict[str, Any], keep: Callable[[Any], Any] = _copy) -> Any:
+        """The next chunk's output, as `keep` takes it out of the run's memory (a copy; `run_stream` writes it into
+        the clip's output, with no second buffer beside the run's). `inputs` is `{input_name: the chunk}`: the chunk and the states are HANDED to the
+        run (no other reference here), and an engine that takes them over (`GraphExecutor._consumed_input_tids`)
+        frees each at its last use, as the plan prices them."""
+        decl, kind = self._decl, self._kind
+        frames, axis = int(inputs[self.input_name].shape[2]), int(decl["output_axis"])
+        inputs.update(self._states)
+        self._states, self._kind = {}, "next"
+        result = self._runs[kind](inputs)
+        inputs.clear()
+        out_key = _key(decl["dags"][kind]["tensors"].get(decl["output"]), decl["output"])
+        y = result.get(out_key)
+        if y is None:
+            raise KeyError(f"temporal stream: a {kind} chunk returned no output {out_key!r} (it returned "
+                           f"{sorted(result)})")
+        width = self.width(kind, frames)
+        if int(y.shape[axis]) != width:
+            raise ValueError(f"temporal stream: a {kind} chunk of {frames} frames gave {int(y.shape[axis])} output "
+                             f"frames on axis {axis}, its graph's dims give {width}")
+        missing = [s["name"] for s in decl["states"] if s["name"] not in result]
+        if missing:
+            raise KeyError(f"temporal stream: a {kind} chunk returned no state {missing[0]!r}")
+        # a parked state is already on the host, out of the run's memory; a state on the card is copied out of it
+        self._states = {s["name"]: (result[s["name"]] if isinstance(result[s["name"]], ParkedTensor)
+                                    else _copy(result[s["name"]])) for s in decl["states"]}
+        kept = keep(y)
+        del result, y
+        if self._release is not None:
+            self._release(kind)
+        return kept
+
+
 def run_stream(decl: Dict[str, Any], schedule: List[int], x: Any, input_name: str,
                run_first: Callable[[Dict[str, Any]], Dict[str, Any]],
                run_next: Callable[[Dict[str, Any]], Dict[str, Any]],
                release: Callable[[str], None] = None) -> Any:
-    """The component's output over the whole input `x` ([B, C, T, ...], time on axis 2), computed chunk by chunk.
-    `release(kind)`, when given, is called once a chunk's outputs are copied out: the executor that ran it ("first"
-    or "next") drops what its run left behind."""
+    """The component's output over the whole input `x` ([B, C, T, ...], time on axis 2), computed chunk by chunk
+    (`Stream`, whose `release` this is)."""
     total = int(x.shape[2])
     if sum(schedule) != total:
         raise ValueError(f"temporal stream: the schedule {schedule} covers {sum(schedule)} frames of an input of "
                          f"{total}")
-    first, nxt = decl["dags"]["first"], decl["dags"]["next"]
-    out_tid, axis, symbol = decl["output"], int(decl["output_axis"]), decl["symbol"]
-    out_key = {"first": _key(first["tensors"].get(out_tid), out_tid), "next": _key(nxt["tensors"].get(out_tid), out_tid)}
-    widths = [_out_frames(first if i == 0 else nxt, out_tid, axis, symbol, n) for i, n in enumerate(schedule)]
+    stream = Stream(decl, run_first, run_next, input_name, release)
+    axis = int(decl["output_axis"])
+    widths = [stream.width("first" if i == 0 else "next", n) for i, n in enumerate(schedule)]
     out = None
     pos = place = 0
-    states: Dict[str, Any] = {}
-    for i, n in enumerate(schedule):
-        sl = [slice(None)] * len(x.shape)
-        sl[2] = slice(pos, pos + n)
-        pos += n
-        # The chunk and the states are HANDED to the run (no other reference here): an engine that takes them over
-        # (`GraphExecutor._consumed_input_tids`) frees each at its last use, as the plan prices them.
-        inputs = {input_name: x[tuple(sl)].contiguous()}
-        inputs.update(states)
-        states = {}
-        result = run_first(inputs) if i == 0 else run_next(inputs)
-        del inputs
-        kind = "first" if i == 0 else "next"
-        y = result.get(out_key[kind])
-        if y is None:
-            raise KeyError(f"temporal stream: chunk {i} returned no output {out_key[kind]!r} "
-                           f"(it returned {sorted(result)})")
-        if int(y.shape[axis]) != widths[i]:
-            raise ValueError(f"temporal stream: chunk {i} of {n} frames gave {int(y.shape[axis])} output frames on "
-                             f"axis {axis}, its graph's dims give {widths[i]}")
+
+    def place_in_the_clip(y):
+        nonlocal out
         if out is None:
             shape = list(y.shape)
             shape[axis] = sum(widths)
             out = empty_like_shape(y, shape)
         osl = [slice(None)] * len(y.shape)
-        osl[axis] = slice(place, place + widths[i])
+        osl[axis] = slice(place, place + width)
         out[tuple(osl)] = y
-        place += widths[i]
-        missing = [s["name"] for s in decl["states"] if s["name"] not in result]
-        if missing:
-            raise KeyError(f"temporal stream: chunk {i} returned no state {missing[0]!r}")
-        # a parked state is already on the host, out of the run's memory; a state on the card is copied out of it
-        states = {s["name"]: (result[s["name"]] if isinstance(result[s["name"]], ParkedTensor)
-                              else _copy(result[s["name"]])) for s in decl["states"]}
-        del result, y
-        if release is not None:
-            release(kind)
+
+    for n, width in zip(schedule, widths):
+        sl = [slice(None)] * len(x.shape)
+        sl[2] = slice(pos, pos + n)
+        stream.step({input_name: x[tuple(sl)].contiguous()}, place_in_the_clip)
+        pos, place = pos + n, place + width
     return out
