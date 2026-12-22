@@ -6,8 +6,7 @@
 What it replaces, each a guess the engine made: a timestep scale of 1.0 unless the topology attributes said
 otherwise, num_train_timesteps for a video flow-matching denoiser unless a scalar near 1000 multiplied a 'timestep'
 tensor in its graph, a NextDiT inversion and negated velocity inferred from a list-batched graph and the scheduler's
-class, a 'standard' guidance formula by default. A flow-matching scheduler emitted sigma in [0, 1] as its timestep;
-it now emits sigma * num_train_timesteps and steps on sigma, as every other scheduler emits its raw timestep.
+class, a 'standard' guidance formula by default, the timestep in the dtype the card computes in.
 """
 import json
 from types import SimpleNamespace
@@ -18,9 +17,9 @@ import pytest
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.resolution import denoiser_step as DS
 
-FLUX = {"timestep_scale": 0.001, "timestep_convention": "identity", "output_sign": 1,
+FLUX = {"timestep_dtype": "float32", "timestep_scale": 0.001, "timestep_convention": "identity", "output_sign": 1,
         "cfg_formula": "uncond_plus_scale_diff"}
-ZIMAGE = {"timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
+ZIMAGE = {"timestep_dtype": "float32", "timestep_scale": 1.0, "timestep_convention": "one_minus_t_over_1000", "output_sign": -1,
           "cfg_formula": "pos_plus_scale_diff"}
 
 
@@ -36,7 +35,7 @@ def test_the_convention_is_read_as_declared(tmp_path, config):
     assert DS.denoiser_step_convention(_container(tmp_path, config), "transformer") == config
 
 
-@pytest.mark.parametrize("key", ["timestep_scale", "timestep_convention", "output_sign", "cfg_formula"])
+@pytest.mark.parametrize("key", ["timestep_dtype", "timestep_scale", "timestep_convention", "output_sign", "cfg_formula"])
 def test_each_missing_key_is_refused_by_name(tmp_path, key):
     config = {k: v for k, v in FLUX.items() if k != key}
     with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
@@ -45,6 +44,7 @@ def test_each_missing_key_is_refused_by_name(tmp_path, key):
 
 @pytest.mark.parametrize("override, named", [
     ({"timestep_convention": "one_minus_sigma"}, "timestep_convention"),
+    ({"timestep_dtype": "double"}, "timestep_dtype"),
     ({"output_sign": 0}, "output_sign"),
     ({"output_sign": True}, "output_sign"),
     ({"cfg_formula": "standard"}, "cfg_formula"),
@@ -70,12 +70,31 @@ def test_a_component_without_its_profile_or_container_is_refused(tmp_path):
 
 
 def test_the_model_timestep_is_the_declared_arithmetic_on_the_raw_timestep():
-    assert DS.model_timestep(750.0, FLUX) == pytest.approx(0.75)                 # Flux: timestep / 1000
-    assert DS.model_timestep(750.0, ZIMAGE) == pytest.approx(0.25)               # Z-Image: (1000 - t) / 1000
-    assert DS.model_timestep(750.0, {**FLUX, "timestep_scale": 1.0}) == 750.0    # the raw t as it is
-    t = np.array([1000.0, 500.0], dtype=np.float32)
-    np.testing.assert_allclose(DS.model_timestep(t, ZIMAGE), [0.0, 0.5])
-    np.testing.assert_allclose(DS.model_timestep(t, FLUX), [1.0, 0.5])
+    for raw, convention, fed in ((750.0, FLUX, 0.75),                             # Flux: timestep / 1000
+                                 (750.0, ZIMAGE, 0.25),                           # Z-Image: (1000 - t) / 1000
+                                 (750.0, {**FLUX, "timestep_scale": 1.0}, 750.0)):
+        value, dtype = DS.model_timestep(raw, convention)
+        assert value == pytest.approx(fed) and dtype == "float32"
+
+
+@pytest.mark.parametrize("dtype", ["float32", "bfloat16", "float16"])
+@pytest.mark.parametrize("convention", [FLUX, ZIMAGE], ids=["scaled", "inverted"])
+def test_the_model_timestep_is_scaled_in_the_creator_s_dtype_as_torch_does(dtype, convention):
+    torch = pytest.importorskip("torch")
+    raw = torch.linspace(0, 1000, 997)
+    cast = raw.to(getattr(torch, dtype))
+    want = (1000 - cast) / 1000 if convention is ZIMAGE else cast / 1000          # Flux: `timestep / 1000`
+    got = [DS.model_timestep(float(t), {**convention, "timestep_dtype": dtype}) for t in raw]
+    assert [value for value, _ in got] == want.double().tolist() and {fed for _, fed in got} == {"float32"}
+
+
+def test_an_integer_timestep_is_fed_as_one_unless_the_creator_divides_it():
+    whole = {**FLUX, "timestep_dtype": "int64", "timestep_scale": 1.0}
+    assert DS.model_timestep(937.5, whole) == (937.0, "int64")
+    value, dtype = DS.model_timestep(937.5, {**whole, "timestep_scale": 0.001})
+    assert value == pytest.approx(0.937) and dtype == "float32"
+    value, dtype = DS.model_timestep(937.5, {**ZIMAGE, "timestep_dtype": "int64"})
+    assert value == pytest.approx(0.063) and dtype == "float32"
 
 
 @pytest.mark.parametrize("dtype, raw, fed", [
@@ -94,14 +113,6 @@ def test_the_timestep_s_cast_is_torch_s():
         assert [DS.timestep_in(name, float(t)) for t in raw] == want, name
 
 
-def test_the_timestep_s_dtype_is_declared_or_refused_by_name(tmp_path):
-    assert DS.declared_timestep_dtype(_container(tmp_path, {"timestep_dtype": "bfloat16"}), "transformer") == "bfloat16"
-    with pytest.raises(ContractRefusal, match="has no 'timestep_dtype'"):
-        DS.declared_timestep_dtype(_container(tmp_path, FLUX), "transformer")
-    with pytest.raises(ContractRefusal, match="timestep_dtype"):
-        DS.declared_timestep_dtype(_container(tmp_path, {"timestep_dtype": "double"}), "transformer")
-
-
 def test_the_prediction_is_signed_as_declared():
     v = np.array([1.0, -2.5])
     np.testing.assert_array_equal(DS.signed_prediction(v, FLUX), v)
@@ -112,88 +123,8 @@ def test_the_loop_reads_the_convention_from_the_denoiser_s_profile(tmp_path):
     from neurobrix.core.flow.iterative_steps import IterativeSteps
     steps = IterativeSteps.__new__(IterativeSteps)
     steps.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=_container(tmp_path, FLUX), topology={}))
-    t_model, list_spec, conv = steps._step_timestep_and_convention("transformer", 250.0)
-    assert (t_model, list_spec, conv) == (pytest.approx(0.25), None, FLUX)
-
-
-@pytest.mark.parametrize("side", ["pytorch", "triton"])
-def test_a_flow_scheduler_emits_the_raw_timestep_and_steps_on_sigma(side):
-    if side == "pytorch":
-        torch = pytest.importorskip("torch")
-        from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler as S
-    else:
-        from neurobrix.triton.scheduler.flow_euler import TritonFlowEulerScheduler as S
-    s = S({"num_train_timesteps": 1000, "shift": 1.0})
-    s.set_timesteps(4)
-    sigmas = np.asarray(s.sigmas.tolist() if hasattr(s.sigmas, "tolist") else s.sigmas, dtype=np.float64)
-    np.testing.assert_allclose(sigmas, [1.0, 0.75, 0.5, 0.25])
-    raw = [float(t.item()) if hasattr(t, "item") else float(t) for t in s.timesteps]
-    np.testing.assert_allclose(raw, [1000.0, 750.0, 500.0, 250.0])
-    if side == "pytorch":
-        x = torch.zeros(1)
-        out = s.step(torch.ones(1), s.timesteps[0], x)["prev_sample"]
-        assert float(out) == pytest.approx(-0.25)                                 # dt = sigma_1 - sigma_0
-    else:
-        from nbxtensor import Tensor
-        x = Tensor.from_numpy(np.zeros(1, dtype=np.float32))
-        out = s.step(Tensor.from_numpy(np.ones(1, dtype=np.float32)), s.timesteps[0], x)["prev_sample"]
-        assert float(out.numpy()[0]) == pytest.approx(-0.25)
-
-
-def test_the_triton_scheduler_s_raw_timesteps_are_its_sigmas_times_the_train_steps_card_less(monkeypatch):
-    """The Triton twin's schedule arithmetic without a card: its exposed timesteps are only wrapped as tensors, so the
-    wrapping is replaced by the plain number and the raw values are read."""
-    import neurobrix.triton.scheduler.flow_euler as FE
-    monkeypatch.setattr(FE, "Tensor", SimpleNamespace(from_numpy=lambda a: float(a[0])))
-    s = FE.TritonFlowEulerScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    s.set_timesteps(4)
-    np.testing.assert_allclose(np.asarray(s.sigmas, dtype=np.float64), [1.0, 0.75, 0.5, 0.25])
-    np.testing.assert_allclose(s.timesteps, [1000.0, 750.0, 500.0, 250.0])
-
-
-@pytest.mark.parametrize("side", ["pytorch", "triton"])
-@pytest.mark.parametrize("inverted, terminal", [(False, 0.0), (True, 1.0)], ids=["flow", "inverted flow"])
-def test_every_step_advances_by_its_own_two_sigmas_card_less(monkeypatch, inverted, terminal, side):
-    """The whole trajectory of both twins without a card: every step moves the latent by the difference of two
-    consecutive sigmas, the last one to the terminal sigma. A shifted schedule gives each step its own width, so a step
-    taken at another index, or on the raw timesteps, moves the latent by another amount. The Triton step reads its
-    latent and its prediction through their operators alone, so numpy arrays stand for them."""
-    if side == "pytorch":
-        torch = pytest.importorskip("torch")
-        from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import FlowEulerScheduler as S
-        up = lambda a: torch.tensor(a, dtype=torch.float64)
-    else:
-        import neurobrix.triton.scheduler.flow_euler as FE
-        monkeypatch.setattr(FE, "Tensor", SimpleNamespace(from_numpy=lambda a: float(a[0])))
-        S, up = FE.TritonFlowEulerScheduler, np.array
-    s = S({"num_train_timesteps": 1000, "shift": 3.0, "invert_sigmas": inverted})
-    s.set_timesteps(4)
-    base = np.linspace(1.0, 0.0, 5)[:-1]
-    sigmas = 3.0 * base / (1.0 + 2.0 * base)
-    widths = np.diff(np.append(1.0 - sigmas if inverted else sigmas, terminal))
-    assert len({round(float(w), 4) for w in widths}) == 4
-    latent = np.array([2.0, -1.0])
-    for i, t in enumerate(s.timesteps):
-        velocity = np.array([1.0, -3.0]) * (i + 1)
-        moved = np.asarray(s.step(up(velocity), t, up(latent))["prev_sample"])
-        np.testing.assert_allclose(moved, latent + velocity * widths[i], rtol=1e-5)
-        latent = moved
-    assert s._step_index == 4
-
-
-def test_the_rectified_flow_step_advances_by_its_own_two_sigmas():
-    """Its schedule is even, so each step moves the latent by the same width; a step that reads the first sigma every
-    time, or the raw timesteps, moves it by more."""
-    torch = pytest.importorskip("torch")
-    from neurobrix.pytorch.core.module.scheduler.flow.flow_euler import RectifiedFlowScheduler
-    s = RectifiedFlowScheduler({"num_train_timesteps": 1000, "shift": 1.0})
-    s.set_timesteps(4)
-    np.testing.assert_allclose(s.timesteps.tolist(), [1000.0, 750.0, 500.0, 250.0])
-    latent = torch.zeros(1, dtype=torch.float64)
-    for i, t in enumerate(s.timesteps):
-        moved = s.step(torch.full((1,), float(i + 1), dtype=torch.float64), t, latent)["prev_sample"]
-        assert float(moved - latent) == pytest.approx(-0.25 * (i + 1))
-        latent = moved
+    (value, dtype), list_spec, conv = steps._step_timestep_and_convention("transformer", 250.0)
+    assert (value, dtype, list_spec, conv) == (pytest.approx(0.25), "float32", None, FLUX)
 
 
 def test_the_vae_decodes_the_latents_scaled_and_shifted_as_declared():

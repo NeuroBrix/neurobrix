@@ -348,37 +348,19 @@ class RuntimeExecutor:
             self._init_strategy()
             self._is_setup = True
 
-    def _arm_random_streams(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
-        """Arm the run's random streams, once per request.
+    def _arm_random_stream(self, inputs: Dict[str, Any], merged_defaults: Dict[str, Any]) -> None:
+        """Arm the run's one random stream, once per request and in every mode, with the seed of the run
+        (`core.runtime.run_seed`), and record that seed as `global.seed`.
 
-        The branch's run stream (`neurobrix.pytorch.run_stream`, torch's CPU generator) carries the request's seed
-        (`global.seed`, else the merged defaults'): THE ONE DRAW (owner 2026-10-13) - every seeded `init: randn`
-        variable is the vendor's CPU draw from it, and the graph's random ops and the scheduler noise continue the same
-        stream, as the vendor's single generator does (a compiled run once drew its initial noise unseeded because the
-        stream was armed for the Triton branch only: Wan2.1-I2V, 2026-10-13). The graph's random ops of a run with no
-        stream draw from the run's sampling generator (`graph/run_generator`); a seedless request draws unseeded."""
+        THE ONE DRAW (owner 2026-10-13): the initial noise, the random ops of the graphs and the noise of the
+        scheduler's steps are the next values of this stream, the creator's one CPU generator for the seed, the same
+        bytes in both branches."""
         from neurobrix.pytorch import run_stream
-        run_stream.set_run_seed(self.run_seed(inputs, merged_defaults))
-        from neurobrix.pytorch.core.runtime.graph import run_generator
-        run_generator.arm(self.variable_resolver.sampling_generator)
-
-    @staticmethod
-    def run_seed(inputs: Dict[str, Any], merged_defaults: Dict[str, Any]):
-        """The seed a request runs under: the request's `global.seed` when it
-        carries one, else the merged defaults' (family, generation type, then
-        the container - the same source the ATen branch's sampling generator
-        reads, R30). Two holes this closes, found by the CogVideoX-2b
-        fingerprint walk (2026-09-16: the first differing op between two
-        runs was the initial latent's view): the CLI puts `global.seed` in the
-        request as None when no --seed is given, and `dict.get(key, default)`
-        returns that None instead of the default; and the default read was
-        the container's alone, which declares no seed, while the family
-        declares 42 - so the Triton stream ran unseeded on every seedless
-        request and the ATen branch did not."""
-        seed = inputs.get("global.seed")
-        if seed is None:
-            seed = merged_defaults.get("seed")
-        return seed
+        from neurobrix.core.runtime.run_seed import run_seed
+        seed = run_seed(inputs, merged_defaults)
+        if seed is not None:
+            self.variable_resolver.set("global.seed", seed)
+        run_stream.set_run_seed(seed)
 
     def execute(self, inputs: Dict[str, Any], kv_session: Any = None, constraint: Any = None) -> Dict[str, Any]:
         """A request run to its end: `execute_steps` drained, the same operations in the same order."""
@@ -418,11 +400,10 @@ class RuntimeExecutor:
         return identity
 
     def _process_wide_slots(self):
-        """The branch's process-wide request state: the run stream and the graph's random-op generator."""
+        """The branch's process-wide request state: the run stream."""
         from neurobrix.core.serving.request_scope import Slot
         from neurobrix.pytorch import run_stream
-        from neurobrix.pytorch.core.runtime.graph import run_generator
-        return [Slot("run_stream", run_stream.held, run_stream.hold), Slot("run_generator", run_generator.armed, run_generator.arm)]
+        return [Slot("run_stream", run_stream.held, run_stream.hold)]
 
     def _request_state(self):
         """The slots this executor's requests hold per request, built once."""
@@ -498,7 +479,7 @@ class RuntimeExecutor:
 
         ctx = self._flow_context(kv_session, constraint, scope)
 
-        self._arm_random_streams(inputs, merged_defaults)
+        self._arm_random_stream(inputs, merged_defaults)
         self._flow_ctx = ctx
         self._completed, self._replanned, self._oom_strategies, self._oom_observed = set(), set(), set(), {}
         # Get and execute flow handler
@@ -530,8 +511,6 @@ class RuntimeExecutor:
         from neurobrix.core.dtype import calibration as _cal
         if alone and _cal.measuring():
             self._write_measured_records(completed)
-        from neurobrix.pytorch.core.runtime.graph import run_generator
-        run_generator.arm(None)
 
     def _write_measured_records(self, completed: Optional[Dict[str, Any]]) -> None:
         """The precision records this request still measures at its end (`precision_contract.resolve(measure=True)`
@@ -825,7 +804,8 @@ class RuntimeExecutor:
                 # The pipeline's sigma schedule and the length its dynamic shift reads are the scheduler's own
                 # keys (contract 2.4 `sigma_schedule`, `dynamic_shift_length`), in the config this factory reads.
                 from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
-                self.modules[mod_name] = SchedulerFactory.create(config)
+                self.modules[mod_name] = SchedulerFactory.create(
+                    config, f"{self.pkg.manifest.get('model_name') or ''} modules/{mod_name}/{mod_name}_config.json")
             elif mod_type == "tokenizer":
                 self._setup_tokenizer(mod_name, mod_data)
             else:

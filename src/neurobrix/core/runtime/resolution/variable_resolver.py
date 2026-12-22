@@ -88,35 +88,6 @@ class VariableResolver:
         self.device = device
         self.resolved: Dict[str, Any] = {}
         self.module_handlers: Dict[str, Any] = {}
-        self._sampling_generator: Any = None
-
-    def sampling_generator(self):
-        """Run-scoped sampling RNG stream (vendor semantics), or None if seedless.
-
-        Diffusers pipelines thread ONE `torch.Generator(device).manual_seed(seed)`
-        from `prepare_latents` (init draw) through every `scheduler.step()`
-        (ancestral / SDE / eta-variance draws). Creating a fresh generator per
-        draw - or letting scheduler noise fall back to the GLOBAL RNG seeded
-        with the SAME seed - re-emits the init sequence: the step-0 ancestral
-        noise comes out BIT-IDENTICAL to the init latent, a deterministic
-        correlated injection along the state's own direction instead of
-        independent noise (Allegro 20-step degeneracy / 100-step saturation
-        root cause). One lazily-created, run-scoped generator restores the
-        vendor stream exactly: init = draw 1, step-k ancestral = draw k+2.
-        The generator is the PyTorch branch's; the Triton branch draws from
-        its own run stream (`nbxtensor.random`) and is refused here by name.
-        """
-        if self._sampling_generator is None:
-            seed = self.defaults.get("seed")
-            if seed is None:
-                return None
-            if self.mode in branch_door.TRITON_MODES:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: the sampling generator is the PyTorch branch's torch.Generator; a {self.mode} "
-                    "run draws from its own run stream (nbxtensor.random)")
-            self._sampling_generator = branch_door.module(
-                "core", "runtime.resolution.variable_resolver", mode=self.mode).seeded_generator(self.device, int(seed))
-        return self._sampling_generator
 
     def to_engine_container(self, value: Any) -> Any:
         """Module outputs enter the executing engine's container (see the
@@ -127,7 +98,7 @@ class VariableResolver:
                       resolver_node: Dict[str, Any]):
         """Delegate Triton-branch tensor allocation and seeded draws to `triton.core.runtime.resolution.variable_resolver`."""
         return branch_door.module("core", "runtime.resolution.variable_resolver", mode="triton").allocate_nbx(
-            name, init_type, shape, dtype_str, self.device, self.defaults, dump_init_latent, resolver_node
+            name, init_type, shape, dtype_str, self.device, dump_init_latent, resolver_node
         )
 
     def register_module_handler(self, module_name: str, handler: Any):
@@ -175,6 +146,8 @@ class VariableResolver:
         - "runtime.batch_size" -> self.defaults["batch_size"]
         - "component.vae.config.latent_channels" -> components/vae/profile.json `config.latent_channels` (contract
           2.2; amendment 17: the runtime.json `attributes` copies are gone)
+        - "module.scheduler.config.noise_dtype" -> modules/scheduler/scheduler_config.json `noise_dtype` (contract
+          2.4, amendment 29)
         - Literal int/float -> returned as-is
         """
         # Literal numeric
@@ -208,6 +181,9 @@ class VariableResolver:
         if root == "component":
             return self._component_fact(pointer, parts)
 
+        if root == "module":
+            return self._scheduler_fact(pointer, parts)
+
         raise RuntimeError(f"Unknown pointer root '{root}' in: {pointer}")
 
     def _component_fact(self, pointer: str, parts: list) -> Any:
@@ -224,6 +200,33 @@ class VariableResolver:
         member = read_member(Path(str(self.cache_path)) / "components" / parts[1] / "profile.json")
         config = read_fact(member, "config", kind=dict, where=where)
         return read_fact(config, parts[3], kind=(int, float, str, list, bool), where=f"{where} config")
+
+    def _scheduler_fact(self, pointer: str, parts: list) -> Any:
+        """`module.scheduler.config.<key>`: the key of modules/scheduler/scheduler_config.json (contract 2.4), or a
+        refusal naming the file and the key."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+        if len(parts) != 4 or parts[1:3] != ["scheduler", "config"]:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): runtime/variables.json pointer '{pointer}' is not "
+                                  f"'module.scheduler.config.<key>', the one place a scheduler fact lives.")
+        if self.cache_path is None:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): pointer '{pointer}' is resolved with no container "
+                                  f"to read modules/scheduler/scheduler_config.json from.")
+        where = "modules/scheduler/scheduler_config.json"
+        return read_fact(read_member(Path(str(self.cache_path)) / where), parts[3],
+                         kind=(int, float, str, list, bool), where=where)
+
+    def _allocated_dtype(self, name: str, rule: Dict[str, Any]) -> str:
+        """The dtype an `allocate` rule declares (amendment 29), in exactly one of two places: `dtype`, or
+        `dtype_source`, the pointer of the fact that holds it."""
+        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+        where = f"runtime/variables.json '{name}' resolver"
+        declared = [key for key in ("dtype", "dtype_source") if key in rule]
+        if len(declared) != 1:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares {' and '.join(declared) or 'neither'}"
+                                  f" of 'dtype' and 'dtype_source'; an allocated variable carries its dtype in exactly "
+                                  f"one of them.")
+        value = read_fact(rule, declared[0], where=where, kind=str)
+        return value if declared[0] == "dtype" else self.resolve_pointer(value)
 
     def _resolve_value(self, val_spec: Any) -> Any:
         """Resolves a value reference ($global.*, $loop_state.*) or returns literal."""
@@ -295,12 +298,7 @@ class VariableResolver:
                     raise RuntimeError(f"Shape axis '{axis_key}' resolved to non-numeric: {val}")
                 shape.append(int(val))
 
-            # dtype from defaults (ZERO FALLBACK: must be declared)
-            dtype_str = self.defaults.get("dtype")
-            if dtype_str is None:
-                raise RuntimeError(
-                    f"Variable '{name}' requires dtype but 'dtype' not found in runtime/defaults.json"
-                )
+            dtype_str = self._allocated_dtype(name, resolver_node)
             shape_tuple = tuple(shape)
 
             # Get initialization type (ZERO FALLBACK: must be declared)

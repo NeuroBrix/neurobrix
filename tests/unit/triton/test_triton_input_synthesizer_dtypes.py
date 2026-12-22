@@ -72,7 +72,6 @@ def test_allocate_nbx_full_init_all_dtype_aliases(monkeypatch, dtype_spec, expec
         shape=(2, 3),
         dtype_str=dtype_spec,
         device="cpu",
-        defaults={},
         dump_fn=lambda _n, _fn: None,
         resolver_node={"fill_value": fill_val},
     )

@@ -36,6 +36,7 @@ from typing import Any, Dict, List
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
+from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech import log, require  # this file's pure names: one object, shared state
 
@@ -64,14 +65,6 @@ class SpeechLeg(FlowLeg):
         speaker_map = {k.lower(): v for k, v in speakers.items()}
         if req_speaker not in speaker_map:
             raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{req_speaker}' - declared speakers: {sorted(speakers)}.")
-        # Registry-driven seed (generation.seed → defaults.json at build);
-        # CLI `--set global.seed` overrides per request. `is None` checks -
-        # seed 0 is a legitimate value, never a missing one.
-        seed_v = self.resolved.get("global.seed")
-        if seed_v is None:
-            seed_v = self.ctx.pkg.defaults.get("seed")
-        if seed_v is None:
-            raise RuntimeError("ZERO FALLBACK: no RNG seed - the build must emit generation.seed into defaults.json (registry-driven); re-import a current build or pass --set global.seed.")
         max_frames = int(self.resolved.get("global.max_audio_frames") or require(talker_s, "max_new_tokens", "talker sampling contract"))
         tts_ids = [int(require(sp, k, "tts specials")) for k in ("tts_bos_token_id", "tts_eos_token_id", "tts_pad_token_id")]
         chatml_ids = tuple(int(require(sp, k, "chatml")) for k in ("im_start_token_id", "system_token_id", "user_token_id", "assistant_token_id"))
@@ -99,7 +92,7 @@ class SpeechLeg(FlowLeg):
             list(require(voc, "upsample_rates", "vocoder")) + list(require(voc, "upsampling_ratios", "vocoder")),
             int(require(voc, "sample_rate", "vocoder contract")),
         )
-        return req_speaker, int(speaker_map[req_speaker]), int(seed_v), max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg
+        return req_speaker, int(speaker_map[req_speaker]), seed_of(self.resolved), max_frames, tts_ids, chatml_ids, slots, num_groups, codec_eos, t_samp, p_samp, voc_cfg
 
     def _prepare_tts_special_embeds(self, c_tproj, tts_ids, state, device):
         """Extract thinker tts special embeddings, unload thinker LM if non-persistent, and project specials."""

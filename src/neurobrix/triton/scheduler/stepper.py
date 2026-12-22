@@ -1,0 +1,80 @@
+"""The Triton branch's diffusion stepper: the plan of the container's solver (`core.module.scheduler.solver`) applied
+to nbxtensor tensors. The PyTorch branch's twin is `neurobrix.pytorch.core.module.scheduler.stepper`."""
+from __future__ import annotations
+
+from typing import Any, Dict, Mapping, Optional, Sequence
+
+import nbxtensor
+from nbxtensor import DType, Tensor
+from nbxtensor.random import pinned_normal, pinned_seed
+
+from neurobrix.core.module.scheduler.base import StepperBase
+from neurobrix.core.module.scheduler.solver import Solver, Weights
+from neurobrix.triton import run_stream
+
+
+def _combined(weights: Weights, terms: Mapping[str, Tensor]) -> Tensor:
+    total = None
+    for name, weight in weights.items():
+        part = terms[name] if weight == 1.0 else terms[name] * weight
+        total = part if total is None else total + part
+    return total
+
+
+def _normal(shape: Sequence[int], dtype: DType, like: Tensor) -> Tensor:
+    """A step's noise, placed as `like`: the pinned stream both branches draw from (NBX_FORCE_RAND_SEED), else the next
+    draw of the run's stream (the creator's one generator, continued) in `dtype`, the latents' own."""
+    drawn = (Tensor.from_numpy(pinned_normal(shape), device=like.device) if pinned_seed() is not None
+             else run_stream.normal(shape, dtype, like.device))
+    return drawn.to(like.dtype)
+
+
+class TritonSchedulerStepper(StepperBase):
+
+    def __init__(self, solver: Solver):
+        super().__init__(solver)
+        self._dtype = getattr(DType, solver.dtype.name)
+
+    def scale_model_input(self, sample: Tensor) -> Tensor:
+        """The latents as the denoiser reads them at the current step."""
+        scale = self.solver.input_scale()
+        return sample if scale == 1.0 else (sample.to(self._dtype) * scale).to(sample.dtype)
+
+    def step(self, model_output: Tensor, sample: Tensor) -> Tensor:
+        """The latents of the next step, in the dtype of `sample`; the arithmetic runs in the solver's own dtype."""
+        plan = self.solver.plan()
+        terms: Dict[str, Any] = dict(self._terms(sample.to(self._dtype), model_output.to(self._dtype)))
+        if plan.converted is not None:
+            converted = _combined(plan.converted, terms)
+            if plan.clip is not None:
+                converted = nbxtensor.clamp(converted, -plan.clip, plan.clip)
+            # a prediction kept for later steps is the stepper's own: the denoiser may write over its output
+            terms["m0"] = converted.clone() if self.solver.history and converted is terms["output"] else converted
+        if plan.corrected is not None:
+            terms["sample"] = _combined(plan.corrected, terms)
+        for _ in range(plan.draws):
+            terms["noise"] = _normal(sample.shape, sample.dtype, terms["sample"])
+        following = _combined(plan.prev, terms).to(sample.dtype)
+        self._keep(plan, terms)
+        return following
+
+    def add_noise(self, clean: Tensor, noise: Tensor) -> Tensor:
+        """`clean` latents noised to the current step."""
+        kept, noised = self.noise_blend()
+        return (clean.to(self._dtype) * kept + noise.to(self._dtype) * noised).to(clean.dtype)
+
+    def checkpoint_state(self) -> Optional[Dict[str, Any]]:
+        """What a cut run needs to continue as if it had not been, as numbers and numpy arrays; None when it cannot."""
+        if not self.solver.resumable:
+            return None
+        held = {"history": [m.numpy() for m in self._history]}
+        if self._last_sample is not None:
+            held["last_sample"] = self._last_sample.numpy()
+        return {**self.solver.checkpoint(), **held}
+
+    def restore_state(self, state: Mapping[str, Any], like: Tensor) -> None:
+        """Continue from `checkpoint_state`'s numbers, the tensors on the device of the latents `like`."""
+        self.solver.restore(state)
+        self._history = [Tensor.from_numpy(m, device=like.device) for m in state["history"]]
+        last = state.get("last_sample")
+        self._last_sample = None if last is None else Tensor.from_numpy(last, device=like.device)

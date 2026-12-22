@@ -37,6 +37,7 @@ from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import (   # both branches
     _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
+from neurobrix.pytorch import run_stream
 from neurobrix.pytorch.core.flow.table_gather import gather_rows
 from neurobrix.core.memory.manager import release_flow_memory
 
@@ -120,17 +121,6 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             cfg_scale = float(_cfg_override)
         else:
             cfg_scale = float(_require_default(defaults, "guidance_scale"))
-        # One diffusion-noise generator for the whole run: advances across steps
-        # (fresh init noise per step) yet makes the run reproducible. SHARED with
-        # the triton next_token_diffusion handler: both draw init noise from the
-        # SAME numpy RandomState(seed) with the same per-step draw, so the two
-        # engines see identical noise and the first-K diffusion latents match -
-        # the cross-engine validation BEFORE the chaotic feedback loop amplifies
-        # fp16 differences (STT full-decode is too noisy for a chaotic model).
-        # R27/R28; numpy is CPU glue, the torch compute path is untouched.
-        import numpy as _np_vv
-        _seed = _ov.get("global.seed")
-        diffusion_gen = _np_vv.random.RandomState(int(_seed) if _seed is not None else 0)
         vae_dim, scaling, bias = speech_latent_facts(
             self.ctx.pkg.cache_path, self.ACOUSTIC_TOK, self.ctx.pkg.manifest.get("model_name") or "")
 
@@ -158,7 +148,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             emitted_tokens, audio_chunks, n_diffusion, step, start = self._generate_kv(
                 prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
                 valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias,
-                dtype, device, diffusion_gen, acoustic, semantic)
+                dtype, device, acoustic, semantic)
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{self.LM}] {step + 1} steps, {n_diffusion} speech_diffusion tokens "
                    f"in {elapsed:.0f}ms")
@@ -193,7 +183,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
     def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_token_ids, max_steps, ddpm_steps, cfg_scale, vae_dim,
-                     scaling, bias, dtype, device, diffusion_gen, acoustic, semantic):
+                     scaling, bias, dtype, device, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
         flow's session), one token per step per context; the CFG negative
         context is a second decode branch of the same attention wrapper
@@ -269,7 +259,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                         session.use_branch(pos_branch)
                     neg_reopens = False
                 speech_latent = self._sample_speech_tokens(
-                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, device, gen=diffusion_gen)  # [1,vae]
+                    pos_cond, neg_cond, cfg_scale, ddpm_steps, vae_dim, device)  # [1,vae]
                 scaled = (speech_latent / scaling - bias).unsqueeze(-1)                         # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: scaled.to(
                     device=device, dtype=self.ctx.compute_dtype(self.ACOUSTIC_TOK))})           # [1,1,samples]
@@ -290,7 +280,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         return emitted_tokens, audio_chunks, n_diffusion, step, start
 
     def _sample_speech_tokens(
-        self, condition, neg_condition, cfg_scale, ddpm_steps, vae_dim, device, gen=None
+        self, condition, neg_condition, cfg_scale, ddpm_steps, vae_dim, device
     ) -> torch.Tensor:
         # Lazy import: the CFG engine module would create a circular import at
         # module load (cfg.engine <-> flow). Imported here (cached after first
@@ -298,51 +288,34 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         from neurobrix.pytorch.core.cfg.engine import CFGEngine
         scheduler = self._build_scheduler()
         dtype = self.ctx.compute_dtype(self.HEAD)
-        scheduler.set_timesteps(ddpm_steps, device=device)
+        scheduler.set_timesteps(ddpm_steps)
 
         cond = torch.cat([condition, neg_condition], dim=0).to(device=device, dtype=dtype)  # [2, 1536]
-        # Diffusion init noise. The generator is created ONCE per run in
-        # execute() and threaded through here so its state advances naturally
-        # across steps (each step gets fresh, independent init noise - required
-        # for the diffusion feedback loop to keep drifting), while keeping the
-        # whole run reproducible (cfg=A run-1 ≡ cfg=A run-2). Reseeding per call
-        # would freeze the latent prior and collapse the loop into periodicity.
-        # Shared numpy-seeded init noise (see execute(): `diffusion_gen`). Same
-        # RandomState + same per-call draw as the triton handler → identical noise.
-        import numpy as _np_vv
-        speech = torch.from_numpy(
-            gen.standard_normal((cond.shape[0], vae_dim)).astype(_np_vv.float32)
-        ).to(device=device, dtype=dtype)                                    # [2, 64]
+        # The creator draws both rows of a token's noise from its one generator, token after token.
+        speech = run_stream.next_normal((cond.shape[0], vae_dim), getattr(torch, scheduler.noise_dtype)).to(
+            device=device, dtype=getattr(torch, scheduler.latents_dtype))                                # [2, 64]
 
-        timesteps = scheduler.timesteps
-        if timesteps is None:
-            raise RuntimeError("ZERO FALLBACK: scheduler produced no timesteps.")
-        from neurobrix.core.runtime.resolution.denoiser_step import (
-            declared_timestep_dtype, model_timestep, signed_prediction, timestep_in)
+        from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
         conv = self._step_convention()
-        t_dtype = declared_timestep_dtype(self.ctx.pkg.cache_path, self.HEAD)
-        for t in timesteps:
+        for t in scheduler.timesteps:
             half = speech[: speech.shape[0] // 2]
             combined = torch.cat([half, half], dim=0)                        # [2, 64]
-            # the creator casts the step to its own dtype before the head embeds it: rounded there, fed in float32
-            t_batch = torch.full((combined.shape[0],), model_timestep(timestep_in(t_dtype, float(t)), conv),
-                                 dtype=torch.float32, device=device)         # [2]
-            eps = self._head_forward(combined, t_batch, cond)                # [2, 64]
+            value, t_dtype = model_timestep(t, conv)
+            t_batch = torch.full((combined.shape[0],), value, dtype=getattr(torch, t_dtype), device=device)    # [2]
+            eps = self._head_forward(combined.to(dtype), t_batch, cond)      # [2, 64]
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
             # CFG guidance via the unified CFGEngine (single formula authority), signed as the head declares.
             half_eps = signed_prediction(
                 CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
             eps = torch.cat([half_eps, half_eps], dim=0)
-            out = scheduler.step(eps, t, speech)
-            speech = out["prev_sample"] if isinstance(out, dict) else out
-            speech = speech.to(dtype=dtype)
+            speech = scheduler.step(eps, speech)
         return speech[: speech.shape[0] // 2]                                # [1, 64]
 
     def _build_scheduler(self):
         """The diffusion head's scheduler, the class and configuration the container declares
         (`shared_steps.declared_scheduler_config`)."""
         from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory
-        return SchedulerFactory.create(declared_scheduler_config(
+        return SchedulerFactory.create(*declared_scheduler_config(
             self.ctx.pkg.cache_path, self.ctx.pkg.manifest.get("model_name") or ""))
 
     # ─── Component invocations (direct executor.run for full input control) ────

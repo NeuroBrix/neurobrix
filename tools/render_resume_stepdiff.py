@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """Which step does a resumed render first diverge at?
 
-`D-RENDER-RESUME-NOT-BIT-IDENTICAL`: a render resumed from its checkpoint
-produces an image differing from the uninterrupted run in 99.7 % of pixels.
-Four causes were eliminated by measurement (the save is byte-identical to not
-saving; the reference is bit-reproducible; the latent dtype was a real bug and
-fixing it changed nothing; `sigmas` placement was mine and was reverted). The
-registered next probe is this one, and it is the op-by-op differential this
-project uses for every numerical workstream: **dump the latent per step in both
-runs and name the first step that differs.**
+A render resumed from its checkpoint once produced an image differing from the uninterrupted run in 99.7 % of pixels: the
+loop went on from the new run's initial noise and not from the latents it had restored. That is corrected, and held
+without a card by `tests/unit/flow/test_the_denoising_loop_steps_on_what_its_container_declares.py`; this tool compares a
+real render: **it hashes the latents per step in both runs and names the first step that differs.**
 
 A whole-image diff says "wrong". The first differing STEP says which component
 owns it - if step N is the first divergence, whatever ran between the resume

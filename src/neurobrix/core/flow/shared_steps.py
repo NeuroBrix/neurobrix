@@ -396,14 +396,12 @@ def speech_latent_facts(cache_path: Any, acoustic: str, where: str) -> Tuple[int
             float(read_fact(config, "speech_bias_factor", kind=float, where=site)))
 
 
-def declared_scheduler_config(cache_path: Any, where: str) -> Dict[str, Any]:
-    """The scheduler class and its whole configuration as the container declares them
-    (`modules/scheduler/scheduler_config.json`, contract 2.4, amendment 17): the engine writes none of its keys
-    (the beta range, the solver order, the algorithm and the spacing stood here as literals)."""
-    from neurobrix.core.config.container_contract import read_fact, read_member
-    config = read_member(Path(str(cache_path)) / "modules" / "scheduler" / "scheduler_config.json")
-    read_fact(config, "_class_name", kind=str, where=f"{where} modules/scheduler/scheduler_config.json")
-    return dict(config)
+def declared_scheduler_config(cache_path: Any, model: str) -> Tuple[Dict[str, Any], str]:
+    """(the scheduler's whole configuration as the container declares it, its place for a refusal):
+    `modules/scheduler/scheduler_config.json`, contract 2.4, read key by key by `scheduler_facts`."""
+    from neurobrix.core.config.container_contract import read_member
+    member = "modules/scheduler/scheduler_config.json"
+    return read_member(Path(str(cache_path)) / member), f"{model} {member}"
 
 
 def encode_nopad(tok, text: str, add_special: bool = False) -> List[int]:

@@ -116,7 +116,7 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
     head = [[START], START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, 1.0, 0.0]
     if side == "pytorch":
         flow.ctx.compute_dtype = lambda _component: torch.float32
-        got = flow._generate_kv(*head, torch.float32, "cpu", None, acoustic, semantic)
+        got = flow._generate_kv(*head, torch.float32, "cpu", acoustic, semantic)
     else:
         head[5] = np.asarray(head[5])
         got = flow._generate_kv(*head, acoustic, semantic)

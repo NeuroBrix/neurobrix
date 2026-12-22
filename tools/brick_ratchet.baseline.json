@@ -278,18 +278,6 @@
     83,
     4
    ],
-   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_c_bh_update": [
-    79,
-    2
-   ],
-   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.multistep_uni_p_bh_update": [
-    75,
-    2
-   ],
-   "src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py::UniPCMultistepScheduler.set_timesteps": [
-    64,
-    2
-   ],
    "src/neurobrix/pytorch/core/runtime/graph/compiled_ops.py::CompiledOpResolver._make_attention": [
     74,
     1

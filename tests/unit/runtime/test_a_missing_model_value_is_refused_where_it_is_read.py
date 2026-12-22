@@ -55,14 +55,6 @@ def test_a_missing_speech_latent_fact_is_refused_by_name(tmp_path, key):
         speech_latent_facts(tmp_path, "acoustic", "m")
 
 
-# the scheduler
-def test_a_scheduler_config_that_names_no_class_is_refused_by_name(tmp_path):
-    from neurobrix.core.flow.shared_steps import declared_scheduler_config
-    _write(tmp_path, "modules/scheduler/scheduler_config.json", {"num_train_timesteps": 1000})
-    with pytest.raises(ContractRefusal, match="_class_name"):
-        declared_scheduler_config(tmp_path, "m")
-
-
 # the audio token span
 _AR = {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "language_model"}}}
 

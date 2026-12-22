@@ -14,6 +14,7 @@ Handles diffusion models with denoising loop:
 import os
 from typing import Any, Callable, Dict, List, Optional
 
+import numpy as np
 import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.memory import release_flow_memory
@@ -168,11 +169,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         Returns:
             Dict of resolved variables/outputs
         """
-        # Arm the run-scoped RNG stream for the Triton random wrappers from
-        # the same data-driven seed source the compiled engine reads
-        # (defaults.seed) - R30 mirror of VariableResolver.sampling_generator.
-        # Stochastic scheduler draws (EulerAncestral noise, DDIM eta>0) become
-        # reproducible per run; seedless runs keep the unseeded fallback.
         # The run's random stream is armed by RuntimeExecutor.execute() for every flow.
 
         # 0. Preprocess inputs (tokenization)
@@ -424,9 +420,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
         req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
         if req_mode not in ("img2img", "v2v"):
-            if hasattr(driver, "init_noise_sigma"):
-                current_state = current_state * driver.init_noise_sigma
-                self.ctx.variable_resolver.set(state_key, current_state)
+            current_state = current_state * driver.init_noise_sigma
+            self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
         from neurobrix.core.flow.latent_conditioning import (
             has_vace_control,
@@ -437,9 +432,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
         if has_vace_control(self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name):
-            if hasattr(driver, "init_noise_sigma"):
-                current_state = current_state * driver.init_noise_sigma
-                self.ctx.variable_resolver.set(state_key, current_state)
+            current_state = current_state * driver.init_noise_sigma
+            self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
         vae_enc, vae_latent = resolve_vae_encoder_latent(self.ctx.pkg.topology, self.ctx.variable_resolver.resolved)
         if vae_latent is None:
@@ -460,9 +454,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             vae_latent, current_state, driver, strength, vae_spec=vae_spec,
         )
         self.ctx.variable_resolver.set(state_key, current_state)
-        if hasattr(driver, "timesteps") and driver.timesteps is not None:
-            num_steps = len(driver.timesteps)
-        return current_state, num_steps
+        return current_state, len(driver.timesteps)
 
     def _execute_main_loop(
         self,
@@ -515,8 +507,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             if _st is None:
                 vr.set(state_key, vr.get("global.latents"))
 
+        # drawn in the creator's noise dtype, held in its latents dtype from here to the last step
         self._resolve_loop_state(state_key)
-        current_state = self._resolve_as_nbx(state_key)
+        current_state = self._resolve_as_nbx(state_key).to(getattr(DType, driver.latents_dtype))
+        self.ctx.variable_resolver.set(state_key, current_state)
 
         # DATA-DRIVEN: Detect if Flux-style packing is needed
         packing_shape = self._detect_packing(components)
@@ -564,23 +558,14 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 _log.debug(f"[FVD]   {_k} = {type(_v).__name__}"
                            f"{getattr(_v, 'shape', '') if _v is not None else ' (None)'}")
 
-        # Initialize driver - pass image_seq_len for dynamic shifting
-        if hasattr(driver, "set_timesteps"):
-            kwargs = {}
-            if current_state.dim() == 3:
-                # Packed 3D: [B, seq_len, D] - seq_len is the image sequence length
-                kwargs["image_seq_len"] = current_state.shape[1]
-            # The latent frame count, when the scheduler's declared dynamic-shift
-            # length reads one (dynamic_shift_length per_frame_sqrt_frames).
-            _frames_ptr = getattr(driver, "shift_frames_pointer", None)
-            if _frames_ptr is not None:
-                kwargs["frames"] = self.ctx.variable_resolver.resolve_pointer(_frames_ptr)
-            driver.set_timesteps(num_steps, **kwargs)
+        # What the scheduler's shift may read: the packed length of the latents, and the latent frame count when the
+        # container names the pointer that holds it (`dynamic_shift_length`).
+        frames = driver.shift_frames_pointer
+        driver.set_timesteps(
+            num_steps, image_seq_len=current_state.shape[1] if current_state.dim() == 3 else None,
+            frames=None if frames is None else self.ctx.variable_resolver.resolve_pointer(frames))
 
         current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
-
-        # Get iterator
-        iterator = driver.timesteps if hasattr(driver, "timesteps") else range(num_steps)
 
         # I2V latent channel-concat conditioning (triton brick, Tensor): build
         # the per-step-invariant 20ch condition once (VAE-encoded first frame +
@@ -647,27 +632,20 @@ class TritonIterativeProcessHandler(IterativeSteps):
         # inside means a render finishing in seconds never writes at all.
         _ckpt = self._open_checkpoint(num_steps)
         _resume_from = self._checkpoint_resume(_ckpt, state_key, driver)
-        for step_idx, timestep in enumerate(iterator):
+        if _resume_from:
+            current_state = self.ctx.variable_resolver.get(state_key)
+        for step_idx, timestep in enumerate(driver.timesteps):
             if step_idx < _resume_from:
                 continue          # already done in the interrupted run
             if DEBUG:
-                # timestep may be Tensor or Python scalar
-                ts_val = timestep.item() if isinstance(timestep, Tensor) else timestep
-                _log.debug(f"[Loop] Step {step_idx + 1}/{num_steps} (t={ts_val:.1f})")
-
-            # Store timestep in loop state
-            if isinstance(timestep, Tensor) and timestep.dim() == 0:
-                timestep = timestep.unsqueeze(0)
-            self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = timestep
+                _log.debug(f"[Loop] Step {step_idx + 1}/{num_steps} (t={timestep:.1f})")
 
             # Dual-denoiser: run ONLY the active expert this step (high-noise
             # for t >= boundary, low-noise for t < boundary); non-denoiser loop
             # components (if any) always run. Single-denoiser models: unchanged.
             step_components = components
             if dual is not None:
-                _t = (timestep.item() if isinstance(timestep, Tensor)
-                      else float(timestep))
-                _active = dual["high"] if _t >= dual["boundary"] else dual["low"]
+                _active = dual["high"] if timestep >= dual["boundary"] else dual["low"]
                 # Expert lifecycle (R30 mirror of core): the boundary
                 # transition is ONE-WAY, so evict the retired high-noise
                 # expert the moment the low expert takes over - the two 14B
@@ -692,22 +670,22 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
                     model_output = _sc.prev_pred
-                    step_result = driver.step(model_output, timestep, current_state)
-                    prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
-                    current_state = _torch_interop.torch_to_nbx(prev)
+                    current_state = driver.step(model_output, current_state)
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
                     self.ctx.variable_resolver.set(state_key, current_state)
                     continue
 
                 # Scale model input - triton scheduler is Tensor-native (zero torch).
-                scaled_state = _torch_interop.torch_to_nbx(driver.scale_model_input(current_state, timestep))
+                scaled_state = driver.scale_model_input(current_state)
                 self.ctx.variable_resolver.set(state_key, scaled_state)
 
-                scaled_timestep, _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
+                (_t, _t_dtype), _list_spec, _flow_conv = self._step_timestep_and_convention(comp_name, timestep)
+                scaled_timestep = Tensor.from_numpy(np.array([_t], dtype=_t_dtype))
+                self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
-                    _list_spec, _flow_conv, i2v_conditioning.apply, Tensor)
+                    _list_spec, _flow_conv, i2v_conditioning.apply)
 
                 # Update state via driver step
                 if output is not None:
@@ -763,25 +741,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                         _np_dit.savez(_dd if _dd.endswith(".npz") else _dd + ".npz", **_cap)
                         _log.debug(f"[DIT-DUMP-TRITON] keys={list(_cap.keys())} -> {_dd}")
 
-                    # Handle variance prediction split. Channels are axis 1 for
-                    # both 4D image [B,C,H,W] and 5D video [B,C,T,H,W]; only the
-                    # 3D packed (Flux) layout carries channels on axis 2. Branch
-                    # on tensor rank, never on model family (R34) - for 5D the
-                    # naive `dim()==4` path mistook axis 2 (T) for channels.
-                    # (R30 mirror of pytorch/core/flow/iterative_process.py.)
-                    if current_state.dim() in (4, 5):
-                        state_channels = current_state.shape[1]
-                        model_channels = model_output.shape[1]
-                    else:
-                        # 3D packed: dim=2 is the packed channel dim
-                        state_channels = current_state.shape[2]
-                        model_channels = model_output.shape[2] if model_output.dim() == 3 else model_output.shape[1]
-                    if model_channels == 2 * state_channels:
-                        split_dim = 2 if current_state.dim() == 3 else 1
-                        # chunk(2, dim) equivalent: split in half along dim
-                        half = model_output.shape[split_dim] // 2
-                        # Use narrow to take the first half
-                        model_output = model_output.narrow(split_dim, 0, half)
+                    model_output = self._kept_prediction(comp_name, model_output, current_state)
 
                     # Handle cross-device transfer
                     if self.ctx.strategy is not None and hasattr(self.ctx.strategy, 'transfer_model_output'):
@@ -798,9 +758,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                         _sc.observe(model_output)
 
                     # Driver step - triton scheduler is Tensor-native (zero torch).
-                    step_result = driver.step(model_output, timestep, current_state)
-                    prev = step_result["prev_sample"] if isinstance(step_result, dict) else step_result.prev_sample
-                    current_state = _torch_interop.torch_to_nbx(prev)
+                    current_state = driver.step(model_output, current_state)
 
                     # Always-on state-finiteness gate (one isfinite per
                     # step boundary; raises with step context). R30
@@ -874,24 +832,17 @@ class TritonIterativeProcessHandler(IterativeSteps):
         if ck is None:
             return 0
         if os.environ.get("NBX_RENDER_RESUME") != "1":
-            # SAVING is on by default and proven harmless: an uninterrupted
-            # render with checkpointing enabled is BYTE-IDENTICAL to one
-            # without it (measured 2026-09-04). So the state is on disk after
-            # a cut, which is the half that matters when the breaker trips.
+            # SAVING is on by default and proven harmless: an uninterrupted render with checkpointing enabled is
+            # byte-identical to one without it (measured 2026-09-04), so the state is on disk after a cut.
             #
-            # RESTORING is not on by default, because it is not yet proven
-            # bit-identical: resuming a 40-step PixArt render from step 27
-            # produced an image differing from the uninterrupted run in 99.7 %
-            # of pixels. The contract for this capability is "bit-identical or
-            # refused", and an image that is silently DIFFERENT is the worst
-            # outcome this engine admits - worse than losing the render, which
-            # the operator would at least know about.
-            #
-            # Opt in with NBX_RENDER_RESUME=1 if a possibly-different image is
-            # acceptable. Tracked as D-RENDER-RESUME-NOT-BIT-IDENTICAL.
+            # RESTORING is asked for with NBX_RENDER_RESUME=1. The contract of this capability is "bit-identical or
+            # refused": the loop and the solvers are bit-identical across a cut
+            # (tests/unit/flow/test_the_denoising_loop_steps_on_what_its_container_declares.py), a render resumed on a
+            # card has not been compared yet, and the loop once stepped the noise of the new run instead of the
+            # restored latents (99.7 % of the pixels of a PixArt render differed).
             if ck.path.exists():
                 _log.debug(f"   [checkpoint] a resume point exists ({ck.path.name}) "
-                           f"but resuming is not yet proven bit-identical, so this "
+                           f"but a resumed render has not been compared on a card, so this "
                            f"render starts from step 0. Set NBX_RENDER_RESUME=1 to "
                            f"resume anyway.")
             return 0
@@ -904,24 +855,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
         step, latent, sched = resumed
         try:
             cur = self.ctx.variable_resolver.get(state_key)
-            tensor = Tensor.from_numpy(latent)
-            idx = (cur.device.index if hasattr(cur, "device") and cur.device is not None else 0) or 0
-            tensor = tensor.to_device(idx)
+            tensor = Tensor.from_numpy(latent, device=cur.device).to(cur.dtype)          # one dtype all along the loop
             self.ctx.variable_resolver.set(state_key, tensor)
-            if sched and hasattr(driver, "restore_state"):
-                # The scheduler expects NUMPY - it does its own conversion, so
-                # converting here first would break it. But it infers the
-                # device from `self.sigmas`, which is built with
-                # `torch.from_numpy` and never moved off the host, so a
-                # multistep solver's restored history lands on CPU beside a
-                # CUDA latent and the second-order update raises "Expected all
-                # tensors to be on the same device".
-                #
-                # The scheduler cannot know the compute device; the flow
-                # handler holds the latent and does. So placement is repaired
-                # HERE, which is where placement decisions belong.
-                driver.restore_state(sched)
-                _place_scheduler_state(driver, tensor)
+            driver.restore_state(sched, like=tensor)
         except Exception as exc:                       # noqa: BLE001
             # A checkpoint that cannot be applied is worth nothing, and must
             # never be worth LESS than nothing. `restore_state` mutates the
@@ -952,9 +888,10 @@ class TritonIterativeProcessHandler(IterativeSteps):
             cur = self.ctx.variable_resolver.get(state_key)
             if not hasattr(cur, "numpy"):
                 return
-            sched = (driver.checkpoint_state()
-                     if hasattr(driver, "checkpoint_state") else None)
-            ck.save(step_idx, cur.numpy(), sched)
+            sched = driver.checkpoint_state()
+            if sched is None:              # a solver that draws noise at each step cannot be continued exactly
+                return
+            ck.save(step_idx, cur.to(DType.float32).numpy(), sched)                      # exact for every latents dtype
         except Exception as exc:                       # noqa: BLE001
             _log.warning(f"   [checkpoint] save skipped ({exc})")
 
@@ -973,7 +910,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         return StepCache.setup(self.ctx, num_steps)
 
     def _apply_latent_affine(self, state_key: str, decoder_name: str) -> None:
-        import numpy as np
         from neurobrix.core.runtime.resolution.latent_statistics import latent_affine, decoder_profile
         affine = latent_affine(decoder_profile(self.ctx.pkg, decoder_name))
         if affine is None:
@@ -1246,26 +1182,3 @@ class TritonIterativeProcessHandler(IterativeSteps):
         latents = latents.permute(0, 4, 1, 2, 5, 3, 6)  # b c t (h/2) ph (w/2) pw
         latents = latents.contiguous().reshape(b, channels, frames, height, width)
         return latents
-
-def _place_scheduler_state(driver, ref) -> None:
-    """Move a restored scheduler's tensors onto the latent's device.
-
-    Triton side: Tensor carries its own device and `to_device` is the move,
-    so there is no torch here (R33).
-    """
-    idx = (ref.device.index if hasattr(ref, "device") and ref.device is not None else 0) or 0
-    # NOT `sigmas`: an uninterrupted run leaves them exactly where the
-    # scheduler built them (on the host), so moving them here would make the
-    # resumed run compute somewhere the reference run did not - the resume
-    # must change nothing except WHERE it starts.
-    for attr in ("model_outputs", "last_sample"):
-        if not hasattr(driver, attr):
-            continue
-        value = getattr(driver, attr)
-        if hasattr(value, "to_device"):
-            setattr(driver, attr, value.to_device(idx))
-        elif isinstance(value, list):
-            setattr(driver, attr,
-                    [v.to_device(idx) if hasattr(v, "to_device") else v
-                     for v in value])
-

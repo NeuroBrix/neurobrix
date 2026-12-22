@@ -256,15 +256,6 @@ class TritonAutoregressiveHandler:
             raise RuntimeError(f"ZERO FALLBACK: a serving session keeps the KV cache of a text decode; this flow "
                                f"generates '{gen_info.get('type')}'")
 
-        # Arm the run-scoped RNG stream for the Triton random wrappers
-        # (Gumbel-max multinomial sampling draws one seed per step). Same
-        # data-driven cascade as the other triton flows (CLI global.seed
-        # override, else defaults.seed) - R30 mirror of the compiled
-        # engine's torch.manual_seed / sampling_generator. Without this the
-        # sampler fell back to the unseeded random.randint stream and
-        # --seed had NO effect on triton AR sampling (text or image):
-        # triton vs triton_sequential produced different tokens at the
-        # same seed. Seedless runs keep the unseeded fallback.
         # The run's random stream is armed by RuntimeExecutor.execute() for every flow.
 
         # Serve TTFT reconciliation instrument (NBX_PHASE_TRACE=1): one
