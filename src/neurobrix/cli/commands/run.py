@@ -1152,8 +1152,8 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         )
     if getattr(args, "video", None) and "global.image" not in inputs:
         from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-        from neurobrix.core.runtime.registry_flags import get_component_flag
-        fit = get_component_flag(pkg.manifest.get("model_name"), "vae_encoder", "condition_image_fit", default=None)
+        from neurobrix.core.runtime.size_policy import condition_image_fit_of
+        fit = condition_image_fit_of(pkg.topology, pkg.manifest.get("model_name"))
         inputs["global.image"] = v2v_vae_condition_np(
             args.video, height=height, width=width, num_frames=num_frames, fit=fit,
         )
@@ -1366,9 +1366,9 @@ def cmd_run(args):
     # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
     # (the all-generate path); an image: V is its padded clip and its frame is the kept one.
-    # Data-driven by the transformer's vace_control_conditioning flag.
-    from neurobrix.core.runtime.registry_flags import get_component_flag as _gcf
-    if _gcf(pkg.manifest.get("model_name"), "transformer", "vace_control_conditioning", default=None):
+    # Data-driven by the loop denoiser's declared vace_control_conditioning (contract 2.2).
+    from neurobrix.core.runtime.resolution.vace_spec import declaration as _vace_declaration
+    if _vace_declaration(pkg.cache_path, pkg.topology, pkg.manifest.get("model_name")) is not None:
         import numpy as _np
         from neurobrix.core.module.vision.image_dsp import vace_control_pair_np
         _clip = inputs.get("global.image")

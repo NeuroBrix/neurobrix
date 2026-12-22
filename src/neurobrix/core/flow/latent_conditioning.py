@@ -55,21 +55,15 @@ def has_inpaint_mask_input(topology: Optional[Mapping[str, Any]]) -> bool:
 
 
 def has_vace_control(
-    model_name: Optional[str],
+    cache_path: Optional[Path],
     topology: Optional[Mapping[str, Any]] = None,
+    model_name: Optional[str] = None,
 ) -> bool:
-    """Return True when the container declares `vace_control_conditioning` on any component."""
-    if not model_name:
+    """True when a denoiser of the loop declares `vace_control_conditioning` (contract 2.2, `vace_spec.declaration`)."""
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
+    if not ((((topology or {}).get("flow") or {}).get("loop") or {}).get("components")):
         return False
-    from neurobrix.core.runtime.registry_flags import get_component_flag
-
-    names = list((topology.get("components") or {}).keys()) if isinstance(topology, Mapping) else []
-    if "transformer" not in names:
-        names.append("transformer")
-    return any(
-        get_component_flag(model_name, cname, "vace_control_conditioning", default=None)
-        for cname in names
-    )
+    return declaration(cache_path, topology, model_name or "the container") is not None
 
 
 def is_cfg_iterative_diffusion(family: str, mode: Optional[str], topology: Optional[Mapping[str, Any]]) -> bool:
@@ -132,6 +126,7 @@ def validate_diffusion_conditioning_gates(
     topology: Optional[Mapping[str, Any]] = None,
     *,
     model_name: Optional[str] = None,
+    cache_path: Optional[Path] = None,
 ) -> None:
     """Honesty gates (ZERO FALLBACK) checked upfront before loading weights."""
     mask_image = getattr(args, "mask_image", None)
@@ -147,7 +142,7 @@ def validate_diffusion_conditioning_gates(
                 f"ZERO FALLBACK: mode '{mode}' requires a vae_encoder component in the container topology, "
                 f"but this container declares none."
             )
-        if strength is not None and has_vace_control(model_name, topology):
+        if strength is not None and has_vace_control(cache_path, topology, model_name):
             raise RuntimeError(
                 "ZERO FALLBACK: --strength (SDEdit partial-noise conditioning) is not supported on VACE control "
                 "containers, which condition via full-trajectory VACE context frames; omit --strength for VACE v2v."
@@ -246,7 +241,7 @@ def validate_plan_diffusion_gates(
         guidance_scale=eff_cfg,
     )
     validate_diffusion_conditioning_gates(
-        family, mode, args, topology=topo_obj, model_name=model_name,
+        family, mode, args, topology=topo_obj, model_name=model_name, cache_path=cache_path,
     )
 
 

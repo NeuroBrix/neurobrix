@@ -449,7 +449,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
         )
         from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
-        if has_vace_control(model_name, self.ctx.pkg.topology):
+        if has_vace_control(self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name):
             if hasattr(driver, "init_noise_sigma"):
                 current_state = current_state * driver.init_noise_sigma
                 self.ctx.variable_resolver.set(state_key, current_state)

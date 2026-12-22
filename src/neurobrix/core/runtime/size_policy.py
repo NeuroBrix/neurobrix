@@ -18,9 +18,10 @@ The container declares both; the engine reads, it never supplies (rulings of 202
   documents one size), `size_range` ({min, max, multiple}) are read and shown (`size_notice`) when the request's size
   is not the declared default; nothing is refused on them.
 
-  topology.json extracted_values.vae_encoder.condition_image_fit
+  topology.json components.<vae encoder>.condition_image_fit (contract 2.6)
       `crop` (none|center) and `resample` (lanczos|bicubic|linear), in the vendor's order of operations (the
-      key order); undeclared, refused by name. What the library reproduces of them is the library's own check
+      key order), with the linear resample's `antialias` and `align_corners`; read on the one component that
+      declares it (`condition_image_fit_of`); undeclared, refused by name. What the library reproduces of them is the library's own check
       (`core/module/vision/image_dsp`).
 
 Every door that prepares a conditioning image (`cli run`, the daemon, the plan, the executor) asks this module; the
@@ -36,7 +37,7 @@ _FORMS = {"default": ("height", "width"), "from_image": ("max_area", "size_multi
 _OTHER_FORM = {"default": ("max_area",), "from_image": ("height", "width")}
 FIT_KEYS = ("crop", "resample")
 DEFAULTS_FILE = "runtime/defaults.json"
-FIT_SITE = "topology.json extracted_values.vae_encoder.condition_image_fit"
+FIT_SITE = "topology.json components.<vae encoder>.condition_image_fit"
 
 
 def _refuse(message: str) -> None:
@@ -192,6 +193,21 @@ def size_notice(defaults: Optional[Mapping[str, Any]], asked_h: Optional[int],
     if all(a is None or (d is not None and int(a) == int(d)) for a, d in zip((asked_h, asked_w), declared)):
         return None
     return f"[size] {note}{_vendor_bounds(defaults)}"
+
+
+def condition_image_fit_of(topology: Mapping[str, Any], container: str = "the container") -> Mapping[str, Any]:
+    """The conditioning image's fit the container declares (contract 2.6 `components.<vae encoder>.
+    condition_image_fit`): read on the one component that carries it, never on a component chosen by its name;
+    none or two declaring it are refused by name."""
+    components = topology.get("components") if isinstance(topology, Mapping) else None
+    declared = {name: comp["condition_image_fit"] for name, comp in (components or {}).items()
+                if isinstance(comp, Mapping) and "condition_image_fit" in comp}
+    if len(declared) != 1:
+        _outdated(f"{container} declares condition_image_fit on {sorted(declared) or 'no component'} ({FIT_SITE}): "
+                  f"one vae encoder carries the conditioning image's fit")
+    fit = next(iter(declared.values()))
+    image_fit(fit, container)
+    return fit
 
 
 def image_fit(fit: Optional[Mapping[str, Any]], container: str = "the container") -> Tuple[str, str]:

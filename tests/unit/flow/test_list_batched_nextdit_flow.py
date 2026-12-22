@@ -325,7 +325,7 @@ def test_build_and_unpack_list_batched_all_modes(slots, do_cfg):
 # 5. End-to-end IterativeProcessHandler loop parity with ZImagePipeline math
 # ---------------------------------------------------------------------------
 
-def test_iterative_process_handler_nextdit_loop_matches_zimage_math():
+def test_iterative_process_handler_nextdit_loop_matches_zimage_math(tmp_path):
     dag = _make_nextdit_dag(slots=2)
     sched_cfg = {
         "num_train_timesteps": 1000,
@@ -385,11 +385,13 @@ def test_iterative_process_handler_nextdit_loop_matches_zimage_math():
             return self.resolved
 
     vr = _MockVR()
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     pkg = SimpleNamespace(
         topology=topology,
         manifest={"family": "image", "model_name": "test-nextdit"},
         defaults={},
-        cache_path=None,
+        cache_path=tmp_path,   # the denoiser's profile: no image conditioning declared (contract 2.2)
         variables={"global.latents": {"type": "tensor", "role": "state_tensor"}},
     )
     exec_obj = SimpleNamespace(_dag=dag)

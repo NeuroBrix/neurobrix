@@ -97,7 +97,7 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
         img = ctx.variable_resolver.get(f"{cond_comp}.output_0")
     if not isinstance(img, torch.Tensor):
         return None
-    _, _, latent_channels = vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx, cond_comp)
     img = to_channels_first(img, latent_channels)  # [B, C, F, H, W], F=1
     b, c, f, h, w = img.shape
     t_target = _target_latent_frames(ctx)
@@ -150,14 +150,14 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     if not isinstance(latent, torch.Tensor):
         return None
 
-    _, _, latent_channels = vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx, cond_comp)
     latent = to_channels_first(latent, latent_channels)  # [B, C, T, lh, lw]
     b, _c, _latent_t, lh, lw = latent.shape
     device, dtype = latent.device, latent.dtype
 
     # Pixel frames folded per latent frame; profile-driven, with the flag's
     # mask_channels as fallback (the fold width IS the temporal ratio).
-    ratio = vae_temporal_ratio(ctx) or int(spec.get("mask_channels") or 0)
+    ratio = vae_temporal_ratio(ctx, cond_comp)
     if not ratio:
         raise ValueError(
             "state_video_mask conditioning needs the vae temporal compression "
@@ -177,7 +177,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
             f"vae_temporal_ratio * latent_T ({num_frames} != "
             f"{ratio} * {latent_size_t})")
 
-    cond_indices = list(spec.get("cond_frame_indices") or [0])
+    cond_indices = list(spec["cond_frame_indices"])
 
     # Pixel-space inverted frame mask, built directly at the LATENT spatial
     # grid: the vendor F.interpolate(bilinear) (line 915) resizes per-frame
@@ -215,7 +215,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[torc
     if not isinstance(latent, torch.Tensor):
         return None
 
-    mean, std, latent_channels = vae_latent_stats(ctx)
+    mean, std, latent_channels = vae_latent_stats(ctx, cond_comp)
     latent = to_channels_first(latent, latent_channels)  # [B, C, T, H, W]
     device, dtype = latent.device, latent.dtype
 

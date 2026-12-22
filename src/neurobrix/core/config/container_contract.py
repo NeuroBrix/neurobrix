@@ -10,6 +10,8 @@ PRESENT (the registry wrote "absent at the creator" as null): only its value may
 Pure Python (no tensor): one copy, shared by both engine branches (owner rule 08/12, brick without tensors)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Tuple, Type, Union
 
 TypeSpec = Union[Type, Tuple[Type, ...]]
@@ -61,3 +63,17 @@ def read_fact(member: Mapping[str, Any], key: str, *, where: str, kind: TypeSpec
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value!r} is outside its closed "
                                   f"set {sorted(map(repr, closed))}.")
     return value
+
+
+def read_member(path: Union[str, Path]) -> dict:
+    """One container member (a JSON file the contract places values in), parsed, or a refusal naming the file: a
+    member the run needs is never replaced by an empty object."""
+    path = Path(path)
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} does not exist; the contract places the values "
+                              f"this run reads in it.")
+    with open(path, encoding="utf-8") as f:
+        member = json.load(f)
+    if not isinstance(member, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {path} is not a JSON object.")
+    return member

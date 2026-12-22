@@ -60,7 +60,7 @@ def test_the_brick_splits_the_pair_into_the_two_halves(monkeypatch):
     _pair, m = vace_control_pair_np(np.zeros((1, 3, 33, 32, 32), np.float32), 1, 33, 32, 32)
     resolved = {"vae_encoder.output_0": lat, "global.vace_pixel_mask": torch.from_numpy(m)}
     ctx = types.SimpleNamespace(variable_resolver=types.SimpleNamespace(resolved=resolved, get=resolved.get))
-    monkeypatch.setattr(B, "_vae_latent_stats", lambda _ctx: (None, None, 16))
+    monkeypatch.setattr(B, "vae_latent_stats", lambda _ctx, _component: (None, None, 16))
     ctrl = B.build_control(ctx, {"condition_component": "vae_encoder", "mask_channels": 64})
     assert tuple(ctrl.shape) == (1, 96, 9, 4, 4)
     assert torch.equal(ctrl[:, :16], lat[0:1]) and torch.equal(ctrl[:, 16:32], lat[1:2])

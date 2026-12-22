@@ -299,11 +299,11 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     2026-08-26). A ``topology.flow.vlm`` block declares its own
     preprocessing (dynamic-resolution VLM); otherwise the video
     contract applies: ``global.image`` = I2V VAE-conditioning clip
-    [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the model's
-    vae_encoder declares ``pad_image_to_num_frames`` - Wan-I2V
+    [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the topology's
+    flow declares ``pad_image_to_num_frames`` - Wan-I2V
     temporal-VAE class), and ``global.pixel_values`` = the CLIP view
-    of the SAME image when the build embeds
-    ``modules/image_processor/preprocessor_config.json``.
+    of the SAME image when the topology feeds an image encoder
+    ``global.pixel_values`` (``modules/processor/preprocessor_config.json``).
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
@@ -346,16 +346,18 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
             inputs[vlm_input.get("image_variable",
                                  "global.pixel_values")] = vis
     else:
-        from neurobrix.core.runtime.registry_flags import get_component_flag
+        # A clip zero-padded to the run's frames when the creator pads it (contract 2.6 flow.pad_image_to_num_frames,
+        # the I2V video models); a run without frames has no temporal axis to pad.
         pad_nf = 0
-        if get_component_flag(model_name, "vae_encoder",
-                              "pad_image_to_num_frames", default=False):
-            pad_nf = int(num_frames or 0)
+        if num_frames is not None:
+            from neurobrix.core.config.container_contract import read_fact
+            if read_fact(topology.get("flow") or {}, "pad_image_to_num_frames",
+                         where=f"{model_name or cache_path} topology.json flow", kind=bool):
+                pad_nf = int(num_frames)
         # The vendor's own fit of the conditioning image, the container's (crop none|center, resample
-        # lanczos|bicubic|linear, in the vendor's order), refused by name when undeclared (`size_policy.image_fit`).
-        from neurobrix.core.runtime.size_policy import image_fit
-        fit = get_component_flag(model_name, "vae_encoder", "condition_image_fit", default=None)
-        image_fit(fit, model_name or str(cache_path))
+        # lanczos|bicubic|linear, in the vendor's order), refused by name when undeclared (`size_policy`).
+        from neurobrix.core.runtime.size_policy import condition_image_fit_of
+        fit = condition_image_fit_of(topology, model_name or str(cache_path))
         # The size the run generates at, from the container's size policy (`size_policy.resolve_size`), never the
         # image's own: handed only the request's, a 512 image met 480x720 noise (CogVideoX-5b-I2V 'Expected size
         # 60 but got size 64', Wan2.1-VACE 'cannot broadcast 21504 against 32760', Allegro-TI2V). The resolved
@@ -365,10 +367,11 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         inputs["global.image"] = ImageInputProcessor.process(
             "i2v_vae_condition", image_path,
             height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
-        proc_cfg = (cache_path / "modules" / "image_processor"
-                    / "preprocessor_config.json")
-        if proc_cfg.exists():
+        # The image view of an image encoder the topology feeds (`global.pixel_values`), through the container's
+        # one preprocessor (contract 2.5, amendment 17); fed by the wiring, never by which files are present.
+        if any(c.get("from") == "global.pixel_values" for c in topology.get("connections") or []):
+            from neurobrix.core.config.container_contract import read_member
             inputs["global.pixel_values"] = ImageInputProcessor.process(
                 "clip_centercrop", image_path,
-                preprocessor_config=json.loads(proc_cfg.read_text(encoding="utf-8")))
+                preprocessor_config=read_member(cache_path / "modules" / "processor" / "preprocessor_config.json"))
     return inputs

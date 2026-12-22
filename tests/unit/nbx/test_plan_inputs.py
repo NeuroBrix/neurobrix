@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix import branch_door
-from neurobrix.nbx import component_flags
 from neurobrix.nbx.container import NBXContainer
 from neurobrix.nbx.plan_inputs import (
     MAX_GRAPH_MEMBER_BYTES,
@@ -433,20 +432,6 @@ def test_b7_loop_state_missing_graph_refused_in_both_twins(tmp_path):
             ls.refuse_a_state_the_loop_cannot_keep(topo, missing_graph, ic, "TestModel")
 
 
-def test_b4_component_flags_isolated_scope_preserves_global_table(tmp_path):
-    nbx_path = tmp_path / "Synthetic-Tiny-LLM.nbx"
-    _write_synthetic_llm_nbx(nbx_path, weight_bytes=200_000)
-    pi = extract_plan_inputs(nbx_path)
-
-    component_flags.clear()
-    component_flags.register("Synthetic-Tiny-LLM", {"model": {"requires_fp32_compute": True}})
-    with component_flags.isolated_scope():
-        materialize_plan_inputs(pi, tmp_path / "mat")
-        assert component_flags.get("Synthetic-Tiny-LLM", "model", "requires_fp32_compute") is False
-    assert component_flags.get("Synthetic-Tiny-LLM", "model", "requires_fp32_compute") is True
-    component_flags.clear()
-
-
 def test_plan_inputs_matches_full_container_in_both_twins(tmp_path, monkeypatch):
     from tests.unit.prism._pinned_machine import V100_16GB, pin_dedicated_card, pin_host, pin_no_calibration, profile
 
@@ -756,7 +741,7 @@ print(json.dumps({{"nbxtensor": loaded_nbxtensor, "shards": from_shards["key_dty
     res = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True)
     assert res.returncode == 0, f"R34: the PyTorch parse path failed with nbxtensor refused:\n{res.stderr}"
     data = json.loads(res.stdout)
-    assert data["nbxtensor"] == [], f"R34 violation: nbxtensor imported: {{data['nbxtensor']}}"
+    assert data["nbxtensor"] == [], "R34 violation: nbxtensor imported: {data['nbxtensor']}"
     assert data["shards"]["layers.0.bf16"] == data["idx"]["layers.0.bf16"] == "bfloat16"
     assert data["shards"]["layers.0.f16"] == data["idx"]["layers.0.f16"] == "float16"
 

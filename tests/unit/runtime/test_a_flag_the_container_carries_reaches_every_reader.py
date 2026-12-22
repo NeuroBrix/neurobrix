@@ -5,17 +5,15 @@ registry (a gitignored `.nbx_registry` pointer), so every worktree and every
 installed engine ran Wan2.1-T2V-1.3B with the flag at its default and rendered a
 lattice of 16-px cells; the developer's checkout rendered the sailboat. Six flags
 are read that way. The build now writes each into the container's extracted
-values and the container records them when opened; the reader consults them after
-the developer's registry and before the default.
+values; the reader consults them after the developer's registry and before the default.
 
 What would this file do if the code were wrong? With the container lookup absent,
 the first cell returns the default and fails; with the registry not winning, the
-second fails; with the env override not winning, the third fails; with the loader
-not registering, the fourth fails on a container written to disk with no registry.
+second fails; with the env override not winning, the third fails. (Opening a container
+registers nothing any more: contract 2.8 removes `extracted_values`, so the cell that
+checked the loader's registration is gone with it.)
 """
 from __future__ import annotations
-
-import json
 
 import pytest
 
@@ -68,24 +66,3 @@ def test_the_env_override_wins_over_the_container(monkeypatch):
     monkeypatch.setenv("NBX_FORCE_FP32_COMPUTE", "0")
     assert rf.get_component_flag("m", "vae", "requires_fp32_compute", default=False,
                                  env_override="NBX_FORCE_FP32_COMPUTE") is False
-
-
-def test_opening_a_container_records_what_it_carries(monkeypatch, tmp_path):
-    from neurobrix.nbx import container as container_mod
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    from neurobrix.nbx.spec import REQUIRED_NBX_CONTAINER_VERSION
-    (cache / "manifest.json").write_text(json.dumps({"model_name": "wan", "family": "video", "nbx_container_version": REQUIRED_NBX_CONTAINER_VERSION}))
-    (cache / "topology.json").write_text(json.dumps({
-        "components": {}, "flow": {},
-        "extracted_values": {"text_encoder": {"zero_pad_embeddings": True},
-                             "transformer": {"vace_control_conditioning": {"vace_layers": 15}}}}))
-    nbx = tmp_path / "wan.nbx"
-    nbx.write_bytes(b"")
-    monkeypatch.setattr(container_mod, "ensure_extracted", lambda _p: cache)
-    container_mod.NBXContainer.load(str(nbx))
-    assert component_flags.registered("wan") == {
-        "text_encoder": {"zero_pad_embeddings": True},
-        "transformer": {"vace_control_conditioning": {"vace_layers": 15}},
-    }
-    assert rf.get_component_flag("wan", "transformer", "vace_control_conditioning", default=None) == {"vace_layers": 15}

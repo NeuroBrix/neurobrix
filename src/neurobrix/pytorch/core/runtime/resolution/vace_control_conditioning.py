@@ -34,7 +34,8 @@ from typing import Any, Optional
 
 import torch
 
-from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, _vae_latent_stats, conditioning_spec  # noqa: F401
+from neurobrix.core.runtime.resolution.vace_spec import SPEC_KEYS, conditioning_spec  # noqa: F401
+from neurobrix.core.runtime.resolution.i2v_spec import vae_latent_stats
 from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import to_channels_first
 import logging
 
@@ -64,7 +65,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
     if pixel_mask is None:
         raise RuntimeError(f"ZERO FALLBACK: VACE control needs {MASK_VAR}, the pixel mask the CLI builds")
 
-    mean, std, latent_channels = _vae_latent_stats(ctx)
+    mean, std, latent_channels = vae_latent_stats(ctx, spec["condition_component"])
     latent = to_channels_first(latent, latent_channels)  # [2, C, T, H, W]
     if latent.shape[0] != 2:
         raise RuntimeError(
@@ -97,7 +98,7 @@ def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
 
 def build_scale(spec: dict, device, dtype) -> torch.Tensor:
     """control_hidden_states_scale = ones(len(vace_layers))."""
-    return torch.ones(int(spec["vace_layers"]), device=device, dtype=dtype)
+    return torch.ones(len(spec["vace_layers"]), device=device, dtype=dtype)
 
 
 def batch_for_cfg(control: torch.Tensor) -> torch.Tensor:

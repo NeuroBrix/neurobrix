@@ -148,7 +148,7 @@ def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[Tensor]:
         img = res.get(f"{cond_comp}.output")
     if not isinstance(img, Tensor):
         return None
-    _, _, latent_channels = vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx, cond_comp)
     img = _to_channels_first(img, latent_channels).float()  # [B, C, F, H, W]
     dev_idx = img.device.index
     b, c, f, h, w = img.shape
@@ -193,21 +193,21 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     if not isinstance(latent, Tensor):
         return None
 
-    _, _, latent_channels = vae_latent_stats(ctx)
+    _, _, latent_channels = vae_latent_stats(ctx, cond_comp)
     latent = _to_channels_first(latent, latent_channels)  # [B, C, T, lh, lw]
     dev_idx = latent.device.index
     b, _c, latent_t, lh, lw = latent.shape
 
     # Pixel frames folded per latent frame; profile-driven, with the flag's
     # mask_channels as fallback (the fold width IS the temporal ratio).
-    ratio = vae_temporal_ratio(ctx) or int(spec.get("mask_channels") or 0)
+    ratio = vae_temporal_ratio(ctx, cond_comp)
     if not ratio:
         raise ValueError(
             "state_video_mask conditioning needs the vae temporal compression "
             "ratio (vae profile temporal_compression_ratio / "
             "vae_scale_factor[0], or the flag's mask_channels)")
 
-    cond_indices = list(spec.get("cond_frame_indices") or [0])
+    cond_indices = list(spec["cond_frame_indices"])
     mask_np = _state_video_mask_np(b, num_frames, ratio, lh, lw, cond_indices)
 
     # Latent_T agreement between the encoded latent and the folded mask: the
@@ -240,7 +240,7 @@ def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[Tens
     if not isinstance(latent, Tensor):
         return None
 
-    mean, std, latent_channels = vae_latent_stats(ctx)
+    mean, std, latent_channels = vae_latent_stats(ctx, cond_comp)
     latent = _to_channels_first(latent, latent_channels).float()
     dev_idx = latent.device.index
     b, _c, latent_t, lh, lw = latent.shape

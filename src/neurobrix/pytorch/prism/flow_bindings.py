@@ -84,14 +84,6 @@ class FlowBindings:
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
         self.container_name = container_name
-        # The flags this flow reads (`vace_control_conditioning`, `zero_pad_embeddings`) are the
-        # CONTAINER's, registered in `nbx.component_flags` when a container is opened: the bindings
-        # register them from the topology they are built from, so a reader that never opens the
-        # container (the derived census) binds what the run binds - unregistered, every flag read
-        # here answered its default and the census priced VACE's control encoder at batch 1.
-        if container_name:
-            from neurobrix.nbx import component_flags
-            component_flags.register(container_name, self.topology.get("extracted_values"))
         # The loop components whose guidance branches run one pass each (`ExecutionPlan.
         # cfg_split_components`): their batch is ONE branch's, not the guidance batch.
         self.cfg_split_components = frozenset(cfg_split_components or ())
@@ -207,8 +199,9 @@ class FlowBindings:
 
     def _vlm_declared_pixel_view(self, comp: str) -> Optional[Dict[str, tuple]]:
         """{input name: shape} for a served VLM vision tower with no request image yet, read strictly from
-        the container's own declared vision size (`preprocessor_config.json` or `vision_image_size` in
-        `topology.extracted_values`). Returns None when nothing is declared (ZERO FALLBACK)."""
+        the container's own declared vision size (`modules/processor/preprocessor_config.json`, contract 2.5, the one
+        preprocessing - amendment 17; a missing file is refused by name). None when it declares no extent: the
+        profiler then refuses the unbound height by name (ZERO FALLBACK)."""
         vlm = self.flow.get("vlm") or {}
         if comp != vlm.get("vision_component") or self.image_path:
             return None
@@ -219,43 +212,31 @@ class FlowBindings:
                 names = ["pixel_values"]
         if not names:
             return None
-        if self.cache_path is not None:
-            for sub in ("image_processor", "processor"):
-                cfg = self.cache_path / "modules" / sub / "preprocessor_config.json"
-                if not cfg.exists():
-                    continue
-                try:
-                    shape = self._declared_preprocessor_shape(json.loads(cfg.read_text(encoding="utf-8")))
-                except Exception:
-                    shape = None
-                if shape is not None:
-                    return {n: shape for n in names}
-        ev = self.topology.get("extracted_values") or {}
-        for k in (comp, vlm.get("lm_component")):
-            sz = (ev.get(k) or {}).get("vision_image_size") if isinstance(ev.get(k), dict) else None
-            if isinstance(sz, int) and not isinstance(sz, bool) and sz > 0:
-                return {n: (1, 3, sz, sz) for n in names}
-        return None
+        if self.cache_path is None:
+            return None
+        from neurobrix.core.config.container_contract import read_member
+        shape = self._declared_preprocessor_shape(
+            read_member(self.cache_path / "modules" / "processor" / "preprocessor_config.json"))
+        return None if shape is None else {n: shape for n in names}
 
     def pixel_view(self, comp: str) -> Optional[Dict[str, tuple]]:
         """{input name: shape} of the image view the run feeds `comp` through `global.pixel_values`:
-        the CLIP view of the build's processor, when the build embeds one and the flow declares no
-        VLM preprocessing of its own (`input_processor.prepare_image_inputs`'s own branch), or the
+        the CLIP view of the container's processor, when the topology feeds `comp` the image view and the
+        flow declares no VLM preprocessing of its own (`input_processor.prepare_image_inputs`'s own branch), or the
         container-declared vision extent for a VLM vision tower planned without an image; None
         otherwise."""
         if self.flow.get("vlm"):
             return self._vlm_declared_pixel_view(comp)
         if self.cache_path is None:
             return None
-        cfg = self.cache_path / "modules" / "image_processor" / "preprocessor_config.json"
-        if not cfg.exists():
-            return None
         names = [c.get("to", "").partition(".")[2] for c in self.topology.get("connections") or []
                  if c.get("from") == "global.pixel_values" and c.get("to", "").partition(".")[0] == comp]
         if not names:
             return None
+        # the image view's preprocessing: the container's one preprocessor (contract 2.5, amendment 17)
+        from neurobrix.core.config.container_contract import read_member
         from neurobrix.core.module.vision.image_dsp import clip_view_shape
-        shape = clip_view_shape(json.loads(cfg.read_text(encoding="utf-8")))
+        shape = clip_view_shape(read_member(self.cache_path / "modules" / "processor" / "preprocessor_config.json"))
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:
@@ -409,13 +390,11 @@ class FlowBindings:
 
     def vace_control_batch(self, comp: str) -> Optional[int]:
         """The batch the run feeds `comp` when it is the VACE control encoder: the component the
-        image input reaches, under a loop component carrying `vace_control_conditioning` (the flag
-        the CLI builds the pair on). None for any other component."""
-        from neurobrix.core.runtime.registry_flags import get_component_flag
+        image input reaches, under a loop component declaring `vace_control_conditioning` (contract 2.2,
+        `vace_spec.declaration`). None for any other component."""
         from neurobrix.core.module.vision.image_dsp import VACE_CONTROL_CLIPS
-        loop = (self.flow.get("loop") or {}).get("components") or []
-        if not any(get_component_flag(self.container_name, c, "vace_control_conditioning", default=None)
-                   for c in loop):
+        from neurobrix.core.runtime.resolution.vace_spec import declaration
+        if declaration(self.cache_path, self.topology, self.container_name or "the container") is None:
             return None
         fed = {conn.get("to", "").partition(".")[0] for conn in self.topology.get("connections") or []
                if conn.get("from") == "global.image"}
@@ -423,22 +402,18 @@ class FlowBindings:
 
     def pass_batch(self, comp: str) -> Optional[int]:
         """The batch `comp` runs in ONE PASS when the flow feeds it a stack of independent items: the stack's size,
-        or fewer when the vendor's own reference runs them in separate passes and the container says so
-        (`vace_control_conditioning.items_per_pass`, written by the container builder from the registry with its source - diffusers'
+        or fewer when the vendor's own reference runs them in separate passes, as the container declares
+        (`vace_control_conditioning.items_per_pass`, required - diffusers'
         WanVACEPipeline.prepare_video_latents encodes `inactive` and `reactive` as two calls of one item). None for a
         component the flow does not feed such a stack. A declared value that is not a positive divisor of the stack is
         refused by name: the passes would not cover the stack."""
         fed = self.vace_control_batch(comp)
         if fed is None:
             return None
-        from neurobrix.core.runtime.registry_flags import get_component_flag
-        loop = (self.flow.get("loop") or {}).get("components") or []
-        decl = next((get_component_flag(self.container_name, c, "vace_control_conditioning", default=None)
-                     for c in loop if get_component_flag(self.container_name, c, "vace_control_conditioning", default=None)), None)
-        per = (decl or {}).get("items_per_pass") if isinstance(decl, dict) else None
-        if per is None:
-            return fed
-        if not isinstance(per, int) or per <= 0 or fed % per:
+        from neurobrix.core.runtime.resolution.vace_spec import declaration
+        _, spec = declaration(self.cache_path, self.topology, self.container_name or "the container")
+        per = spec["items_per_pass"]
+        if per <= 0 or fed % per:
             raise ValueError(f"ZERO FALLBACK: {comp}'s control pair declares items_per_pass={per!r}, which does not "
                              f"divide the {fed} items the flow feeds it")
         return per

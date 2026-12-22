@@ -18,7 +18,6 @@ from neurobrix import branch_door as _branch_door
 from neurobrix.cli.engine_choice import choose_engine
 from neurobrix.cli.json_out import emit, human_lines_to_stderr, wants_json
 from neurobrix.cli.utils import find_model, format_size, resolve_model_arg
-from neurobrix.nbx import component_flags
 from neurobrix.nbx.plan_inputs import (
     extract_plan_inputs,
     fetch_hub_plan_inputs,
@@ -251,7 +250,7 @@ def _run_shared_plan(
     total_weights_hint: Optional[int] = None,
     live: bool = False,
 ) -> Dict[str, Any]:
-    """Run the shared `plan_container` brick within the caller's `component_flags` scope. `live`: the plan is for this
+    """Run the shared `plan_container` brick. `live`: the plan is for this
     machine as it is now (the CLI's `neurobrix plan` without `--hardware`), re-planned on the memory free now as
     `neurobrix run` re-plans (`replan`), so both answer the same strategy on a busy machine; a plan for another
     profile (`--hardware`) or the daemon's read-only door stays the plan of the pool's facts."""
@@ -287,23 +286,22 @@ def _plan_materialized_in_scope(
     open_processors: bool = True,
     live: bool = False,
 ) -> Dict[str, Any]:
-    """Open ONE `component_flags.isolated_scope()` around plan-inputs materialization AND planning (`live`:
-    `_run_shared_plan`)."""
-    with component_flags.isolated_scope():
-        with tempfile.TemporaryDirectory() as td:
-            container, _ = materialize_plan_inputs(plan_inputs, Path(td))
-            return _run_shared_plan(
-                container,
-                source=source,
-                dl_size=dl_size,
-                execution_mode=execution_mode,
-                overrides=overrides,
-                hardware=hardware,
-                hw_profile=hw_profile,
-                open_processors=open_processors,
-                total_weights_hint=plan_inputs.get("total_weight_bytes"),
-                live=live,
-            )
+    """Materialize the plan inputs in a temporary container and plan it (`live`: `_run_shared_plan`). The
+    container's values are read from its own files, so no process-wide state is set or scoped here."""
+    with tempfile.TemporaryDirectory() as td:
+        container, _ = materialize_plan_inputs(plan_inputs, Path(td))
+        return _run_shared_plan(
+            container,
+            source=source,
+            dl_size=dl_size,
+            execution_mode=execution_mode,
+            overrides=overrides,
+            hardware=hardware,
+            hw_profile=hw_profile,
+            open_processors=open_processors,
+            total_weights_hint=plan_inputs.get("total_weight_bytes"),
+            live=live,
+        )
 
 
 def plan_hub_slug(
@@ -346,16 +344,15 @@ def plan_model(
     )
     live = hardware is None
     if isinstance(payload, Path):
-        with component_flags.isolated_scope():
-            return _run_shared_plan(
-                payload,
-                source=source,
-                dl_size=dl_size,
-                execution_mode=execution_mode,
-                overrides=overrides or {},
-                hardware=hardware,
-                live=live,
-            )
+        return _run_shared_plan(
+            payload,
+            source=source,
+            dl_size=dl_size,
+            execution_mode=execution_mode,
+            overrides=overrides or {},
+            hardware=hardware,
+            live=live,
+        )
     return _plan_materialized_in_scope(
         payload,
         source=source,
