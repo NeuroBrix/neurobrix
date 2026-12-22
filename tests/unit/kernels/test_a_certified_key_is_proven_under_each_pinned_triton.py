@@ -113,6 +113,31 @@ def test_a_key_filed_under_one_generator_is_reproven_under_the_other(tmp_path):
     assert keys == ["matmul::(1, 2)"]
 
 
+def test_the_card_is_given_back_before_the_reproof_that_needs_it(tmp_path, monkeypatch):
+    """The re-proof runs in a child on the same card: the pass gives its devices back first, and a device it could not
+    give back is said by name (the child then has what the driver has left). Nothing owed: nothing given back."""
+    if len(G.PINNED_GENERATORS) < 2:
+        pytest.skip("one pinned generator: nothing is owed")
+    from neurobrix.triton import cli_support
+    other, order, said = _python(tmp_path, "other"), [], []
+    monkeypatch.setattr(cli_support, "release_all_device_contexts", lambda: order.append("card back") or [
+        (0, "released", ""), (1, "refused", "the driver said no")])
+
+    class Run(_Run):
+        def __call__(self, cmd, **kw):
+            order.append("child" if cmd[1] == "-m" else "asked")
+            return super().__call__(cmd, **kw)
+    cover = G.GeneratorCover([other], run=Run({other: _B}))
+    cover.bind(_A)
+    cover.reprove_owed([], tmp_path / "owed", say=said.append)
+    assert order == ["asked"]
+    cover.note(C.entry_for_generator, "matmul", "(1, 2)", _entry(_A.split()[1]))
+    cover.reprove_owed([], tmp_path / "owed", say=said.append)
+    assert order == ["asked", "card back", "child"]
+    assert [line for line in said if "given back" in line] == [
+        "[certify] device 1 is not given back before the re-proof: the driver said no"]
+
+
 def test_nothing_owed_runs_nothing(tmp_path):
     other = _python(tmp_path, "other")
     run = _Run({other: _B})

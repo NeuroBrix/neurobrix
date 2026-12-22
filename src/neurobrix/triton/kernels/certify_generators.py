@@ -18,6 +18,7 @@ nothing here: the pins are the Linux wheels' triton lines.
 """
 from __future__ import annotations
 
+import gc
 import subprocess
 import time
 from pathlib import Path
@@ -51,6 +52,17 @@ def interpreter_generator(python: str, run: Callable = subprocess.run) -> str:
         raise RuntimeError(f"--generator-python {python}: it cannot name the generator it runs "
                            f"(rc {got.returncode}: {(got.stderr or '').strip()[-300:]})")
     return label[0]
+
+
+def give_the_cards_back(say=print) -> None:
+    """Every device this pass holds, given back whole before its child takes the card: the pass has measured its last
+    key and only reads files afterwards. A 32 GB class pass held 32 456 MiB while it waited, and each of the nine keys
+    of its child failed with no memory for a context (2026-12-22). A device not given back is said by name."""
+    from neurobrix.triton.cli_support import release_all_device_contexts
+    gc.collect()
+    for index, status, reason in release_all_device_contexts():
+        if status == "refused":
+            say(f"[certify] device {index} is not given back before the re-proof: {reason}")
 
 
 class GeneratorCover:
@@ -100,6 +112,7 @@ class GeneratorCover:
             cmd = [self.interpreters[gen], "-m", "neurobrix", "autotune", "certify", *argv, "--keys", str(f),
                    "--only-missing", "--reprove-generator", "--one-generator"]
             say(f"[certify] {len(keys)} key(s) filed are not served under {gen}: re-proven there ({f})")
+            give_the_cards_back(say)
             rcs[gen] = self.run(cmd).returncode
             say(f"[certify] the re-proof under {gen} ended rc {rcs[gen]}")
         return rcs
