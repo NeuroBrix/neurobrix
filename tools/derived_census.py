@@ -771,9 +771,9 @@ def first_full_binding(model: str, comp: str, lo: int, hi: int, inputs_of) -> in
 # An op whose OUTPUT extent is computed from its input's VALUES - `repeat_interleave` over
 # predicted repeats (a duration predictor's frames), the row count of `nonzero`, `masked_select`
 # or `unique` - leaves every dim downstream of it a literal at the build's draw: no symbol names
-# it, and the runtime lets the actual extent win (`_meta_expand`, `_resolve_view_shape`, a scaled
-# upsample recomputing its width). The derivation classes such an axis over its ENVELOPE, read
-# from the graph alone:
+# it. The library refuses an expand or a view whose literal disagrees with the actual extent, so
+# such a graph runs once its container is rebuilt with the axis named. The derivation classes such
+# an axis over its ENVELOPE, read from the graph alone:
 #   * the RANGE: `repeat_interleave`'s extent is the sum of its repeats, each repeat bounded by
 #     interval arithmetic over the ops that produce it (sigmoid in [0, 1], a sum over n elements
 #     n times its operand's range, a scalar division, round, clamp ...) - Kokoro's per-phoneme
