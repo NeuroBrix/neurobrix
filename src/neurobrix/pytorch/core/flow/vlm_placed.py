@@ -16,18 +16,13 @@ from neurobrix.core.memory.manager import release_flow_memory
 def _outputs_of(flow, component: str, inputs: Mapping[str, Any]) -> torch.Tensor:
     """`component` run once over `inputs`, each at the component's own dtype; its vectors [1, N, width]."""
     ctx = flow.ctx
-    resolved, dtype = ctx.variable_resolver.resolved, ctx.compute_dtype(component)
-    flow._ensure_weights_loaded(component)
+    dtype, made = ctx.compute_dtype(component), {}
     for name, value in inputs.items():
         value = torch.from_numpy(value) if isinstance(value, np.ndarray) else value
-        value = value.to(device=ctx.primary_device, dtype=dtype if value.is_floating_point() else None)
-        resolved[f"global.{name}"] = resolved[f"{component}.{name}"] = value
-    flow._execute_component(component, "forward", None)
-    vectors = flow._get_component_output(component)
-    if vectors is None:
-        raise RuntimeError(f"ZERO FALLBACK: '{component}' produced no output.")
+        made[name] = value.to(device=ctx.primary_device, dtype=dtype if value.is_floating_point() else None)
+    vectors = flow.run_component(component, made)
     if not ctx.persistent_mode:
-        flow._unload_component_weights(component)
+        flow.unload_component_weights(component)
         release_flow_memory(ctx.primary_device)
     return vectors.unsqueeze(0) if vectors.ndim == 2 else vectors
 

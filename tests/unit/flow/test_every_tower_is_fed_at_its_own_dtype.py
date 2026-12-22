@@ -320,15 +320,17 @@ def test_a_component_that_makes_nothing_or_no_mask_is_refused_by_name(side, tmp_
 
 @SIDES
 @pytest.mark.parametrize("held", [False, True], ids=["one request", "a server"])
-def test_a_run_component_is_unloaded_unless_the_next_request_needs_it(held, side, tmp_path, monkeypatch):
+def test_a_component_is_loaded_run_and_unloaded_unless_the_next_request_needs_it(held, side, tmp_path, monkeypatch):
     """Vectors [N, width] read as [1, N, width]."""
     side, unloaded = Side(side, monkeypatch), []
     flow = _component(side, tmp_path, monkeypatch, np.zeros((5, H), F32), unloaded)
     flow.ctx.persistent_mode = held
+    flow._ensure_weights_loaded = lambda name: unloaded.append(("loaded", name))
+    flow._execute_component = lambda name, *a: unloaded.append(("run", name))
     monkeypatch.setattr(_senses(side), "release_flow_memory", lambda *a: None)
     vectors = _senses(side).sense_vectors(flow, AUDIO, None, {"frames": np.zeros((1, 5, 640), F32)})
     assert tuple(vectors.shape) == (1, 5, H)
-    assert unloaded == ([] if held else [AUDIO])
+    assert unloaded == [("loaded", AUDIO), ("run", AUDIO)] + ([] if held else [AUDIO])
 
 
 @SIDES
