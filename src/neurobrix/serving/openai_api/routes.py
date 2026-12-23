@@ -701,10 +701,9 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
-    decoded_with = lambda forced_call: door.daemon._call_engine("generate", {**params, "grammar": forced_call})   # noqa: E731
-    again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens, decoded_with)
+    work = lambda **call: door.daemon._call_engine("generate", {**params, **call})   # noqa: E731
+    again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens, work)
     reader = _turn_reader(tokenizer, parser, marks, opens, hold_unparsed=again is not None) if tokenizer is not None else None
-    work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
     return spool, reader, work, tools, again
 
 
@@ -723,6 +722,22 @@ def _tools(body) -> Optional[list]:
     return tools
 
 
+def _tools_and_choice(body) -> Tuple[Optional[list], Any, Optional[str]]:
+    """(the request's `tools`, its `tool_choice`, the function that choice names), a choice no request can make refused."""
+    tools = _tools(body)
+    choice = body.get("tool_choice")
+    named = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
+    if isinstance(choice, dict) and (choice.get("type") != "function" or not isinstance(named, str)):
+        raise errors.ApiError(400, "tool_choice names a function as {type: function, function: {name}}", param="tool_choice")
+    if not isinstance(choice, dict) and choice not in (None, "auto", "none", "required"):
+        raise errors.ApiError(400, f"tool_choice {choice!r}: auto, none, required or a named function", param="tool_choice")
+    forced = choice == "required" or named is not None
+    if forced and not tools:
+        raise errors.ApiError(400, "tool_choice forces a call and the request declares no tools", param="tool_choice")
+    _decided(policy.single_call_needs_a_forced_call, body.get("parallel_tool_calls"), forced)
+    return tools, choice, named
+
+
 def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     _check_keys(body, _CHAT_KEYS, "/v1/chat/completions")
     model = _model(door, body)
@@ -739,18 +754,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     fps = _number(body, "fps", float, 0)
     if fps == 0:
         raise errors.ApiError(400, "`fps` is the rate a video's frames are read at: more than 0", param="fps")
-    tools = _tools(body)
-    choice = body.get("tool_choice")
-    named = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
-    if isinstance(choice, dict) and (choice.get("type") != "function" or not isinstance(named, str)):
-        raise errors.ApiError(400, "tool_choice names a function as {type: function, function: {name}}", param="tool_choice")
-    if not isinstance(choice, dict) and choice not in (None, "auto", "none", "required"):
-        raise errors.ApiError(400, f"tool_choice {choice!r}: auto, none, required or a named function", param="tool_choice")
+    tools, choice, named = _tools_and_choice(body)
     forced = choice == "required" or named is not None
-    if forced and not tools:
-        raise errors.ApiError(400, "tool_choice forces a call and the request declares no tools", param="tool_choice")
-    _decided(policy.single_call_needs_a_forced_call, body.get("parallel_tool_calls"), forced)
-
     stops = _parse_stop(body)
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
@@ -776,9 +781,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
             opens = opens_in_reasoning(prompt, marks)
         grammar = _constrained(body, tokenizer, forced, tools, parser, named, marks.reasoning if opens else None)
-        again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens,
-                          lambda forced_call: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None,
-                                                                   grammar=forced_call, **decode))
+        again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens, lambda **call: engine.complete_turn(
+            messages, tools=tools, chat_template_kwargs=ctk or None, **call, **decode))
         reader = _turn_reader(tokenizer, parser, marks, opens, hold_unparsed=again is not None)
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
@@ -813,9 +817,9 @@ def _agent_work(door, engine, messages, tools, ctk, extra, decode) -> Work:
     return Work(lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode), steps)
 
 
-def _retry_of(constrained, body, tokenizer, tools, parser, marks, opens, decoded_with):
+def _retry_of(constrained, body, tokenizer, tools, parser, marks, opens, decoded):
     """The one retry of a turn whose call block did not parse: the turn -> the reader and the work of the same request
-    decoded again with the call forced by the grammar (`decoded_with` runs it), or None (no retry for that turn); None for
+    decoded again with the call forced by the grammar (`decoded` runs it), or None (no retry for that turn); None for
     a request whose turn is never retried (constraint_policy.an_unparsed_call_is_retried)."""
     if not policy.an_unparsed_call_is_retried(constrained, tools, parser):
         return None
@@ -824,7 +828,7 @@ def _retry_of(constrained, body, tokenizer, tools, parser, marks, opens, decoded
         forced_call = _retried(body, tokenizer, tools, parser, marks.reasoning if opens else None, turn)
         if forced_call is None:
             return None
-        return _turn_reader(tokenizer, parser, marks, opens), lambda: decoded_with(forced_call)
+        return _turn_reader(tokenizer, parser, marks, opens), lambda: decoded(grammar=forced_call)
     return again
 
 

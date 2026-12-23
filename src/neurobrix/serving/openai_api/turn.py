@@ -147,20 +147,23 @@ class TurnReader:
             self.turn.reasoning += text
         (self._held if (self._holding and channel == "content") else out).append(Delta(channel, text=text))
 
+    def _reasoned(self, out: List[Delta], final: bool) -> bool:
+        """Release the reasoning read so far; whether its closing mark was read and the answer follows."""
+        end = self._reasoning[1]
+        i = self._pending.find(end)
+        closed = i >= 0
+        kept = i if closed else len(self._pending) - (0 if final else _partial_suffix(self._pending, end))
+        self._emit(out, "reasoning", self._pending[:kept])
+        self._pending = self._pending[kept + (len(end) if closed else 0):]
+        self._state = "content" if closed else "reasoning"
+        return closed
+
     def _consume(self, final: bool) -> List[Delta]:
         out: List[Delta] = []
         while self._pending:
             if self._state == "reasoning":
-                end = self._reasoning[1]
-                i = self._pending.find(end)
-                if i >= 0:
-                    self._emit(out, "reasoning", self._pending[:i])
-                    self._pending = self._pending[i + len(end):]
-                    self._state = "content"
+                if self._reasoned(out, final):
                     continue
-                hold = 0 if final else _partial_suffix(self._pending, end)
-                self._emit(out, "reasoning", self._pending[:len(self._pending) - hold])
-                self._pending = self._pending[len(self._pending) - hold:]
                 break
             if self._state == "content":
                 if self._reasoning is not None and not self._seen_content and not self.turn.reasoning:
