@@ -41,7 +41,7 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
     from neurobrix.core.flow.audio_utils import reference_audio_path
     imitated = reference_audio_path(dict(voice))
     passes = [] if imitated is None else _encoder_passes(topology, cache_path, comp, graph, imitated)
-    return _longest([*passes, *([] if not heard else _said_again(topology, comp, graph, heard))])
+    return _longest([*passes, *(one for sound in heard for one in _said_again(topology, comp, graph, sound))])
 
 
 def _recordings(topology, cache_path, comp, graph, voice) -> List[Mapping[str, np.ndarray]]:

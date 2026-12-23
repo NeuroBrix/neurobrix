@@ -118,3 +118,11 @@ def test_a_model_that_answers_no_text_is_refused(talk):
     with pytest.raises(SystemExit):
         talk(daemon)
     assert daemon.closed
+
+
+def test_a_new_conversation_forgets_the_files_that_waited(talk, tmp_path):
+    one = tmp_path / "one.png"
+    one.write_bytes(b"x")
+    daemon = Daemon()
+    talk(daemon, f"/image {one}", "/new", "hi")
+    assert daemon.asked[0][1]["messages"] == [{"role": "user", "content": "hi"}]

@@ -287,6 +287,26 @@ def test_the_plan_is_told_the_conversation_the_request_became(tmp_path):
     engine.reader._plan_for = told.append
     engine.generate("which?", image_path=[str(tmp_path / "a"), str(tmp_path / "b")])
     assert [part["type"] for part in told[0]["messages"][0]["content"]] == ["image", "image", "text"] and told[0]["prompt"] is None
+    assert "global.prompt" not in engine.runs[0][0], "the turns say it"
+
+
+def test_the_media_of_a_request_are_read_once_for_its_length_and_its_plan(tmp_path, monkeypatch):
+    from neurobrix.serving import request_plan
+    engine = Reads(tmp_path, _hears(tmp_path)).reader
+    engine._pkg.defaults = {"lm_config": {"max_position_embeddings": 64}, "max_tokens": 8}
+    engine._plan = None
+    flow = SimpleNamespace(prompt_rows=lambda inputs: 7)
+    monkeypatch.setattr(request_plan, "flow_of", lambda *a: flow)
+    asked = {"audio_path": "a.wav"}
+    engine._check_generate_context(None, asked, {})
+    assert asked[request_plan.READ] == (flow, 7)
+
+
+def test_two_images_are_no_single_question_whatever_the_order():
+    from neurobrix.serving.openai_api.routes import _one_question
+    image = {"type": "image", "path": "a"}
+    assert _one_question([{"role": "user", "content": [image, image]}]) is None
+    assert _one_question([{"role": "user", "content": [image]}]) == {"prompt": "", "image_path": "a"}
 
 
 def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):

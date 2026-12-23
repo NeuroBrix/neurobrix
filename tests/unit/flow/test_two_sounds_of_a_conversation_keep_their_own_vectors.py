@@ -77,3 +77,24 @@ def test_the_command_line_plans_the_conversation_it_was_given(tmp_path, monkeypa
     with pytest.raises(Stop):
         run.request_input_config(args, {"model_name": "m"}, "audio_llm", tmp_path)
     assert told["messages"] == args.messages
+
+
+def test_the_rows_planned_count_every_sound(tmp_path, monkeypatch):
+    from neurobrix.core.flow import audio_llm
+    from neurobrix.core.runtime import prompt_rows
+    monkeypatch.setattr(prompt_rows, "listened_stages", lambda t, c, g, sound: ({}, len(sound)))
+    monkeypatch.setattr(prompt_rows, "_context", lambda *a: None)
+    monkeypatch.setattr(audio_llm, "heard_prompt", lambda ctx, vectors: SimpleNamespace(ids=[0] * sum(vectors)))
+    assert prompt_rows._listened_rows({}, tmp_path, None, {}, ["ab", "cde"]) == 5
+
+
+@SIDES
+def test_the_rows_planned_are_those_of_the_turns(side, tmp_path, monkeypatch):
+    import importlib
+    if side == "pytorch":
+        pytest.importorskip("torch")
+    bindings, told = importlib.import_module(f"neurobrix.{side}.prism.flow_bindings"), []
+    monkeypatch.setattr(bindings, "prompt_rows", lambda *given: told.append(given) or 9)
+    turns = [{"role": "user", "content": [{"type": "audio", "path": "a"}, {"type": "audio", "path": "b"}]}]
+    assert bindings.FlowBindings({"flow": {"type": "audio_llm"}}, tmp_path, "m", messages=turns).prompt_rows({}) == 9
+    assert told[0][-2:] == (["a", "b"], turns)

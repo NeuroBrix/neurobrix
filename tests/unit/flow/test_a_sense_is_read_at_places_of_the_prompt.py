@@ -436,3 +436,11 @@ def test_the_json_of_the_tools_is_written_again_for_a_creator_that_does_so(rewri
     given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
     assert given[0][0] == ([*SAID, call('{"b": "é"}'), answer('{"a": 1}'), call("{}"), answer("{}"), call('{"c": 2}'), answer("22 degrees"),
                             {"role": "assistant", "content": '{"a":1}'}] if rewrites else turns)
+
+
+@pytest.mark.parametrize("counts", [(2,), (2, 1, 1), ()])
+def test_a_conversation_and_the_sounds_read_for_it_are_the_same_number(counts, tmp_path):
+    two = [{"role": "user", "content": [{"type": "audio", "path": "a"}, {"type": "audio", "path": "b"}]}]
+    held = Container(tmp_path, "qwen3_omni")
+    with pytest.raises(RuntimeError, match=r"0 image\(s\) or video\(s\) and 2 sound\(s\); 1 and"):
+        brick.placed_prompt(held.ctx, held.vlm, two, [held.seen("image", SQUARE)], counts)

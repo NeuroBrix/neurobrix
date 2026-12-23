@@ -199,7 +199,7 @@ HEARD, SOUND_TURN = _part("audio", "a.wav"), {"role": "user", "content": [_part(
 
 @pytest.mark.parametrize("asked,alone", [
     ({"global.messages": [SOUND_TURN]}, True), ({"global.messages": [{"role": "user", "content": [HEARD, {"type": "text", "text": " "}]}]}, True),
-    ({"global.messages": [SOUND_TURN], "global.tools": ["f"]}, False), ({"global.audio_path": "a.wav", "global.tools": ["f"]}, False),
+    ({"global.messages": [{"role": "user", "content": [HEARD, SAY]}]}, False), ({"global.messages": [SOUND_TURN], "global.tools": ["f"]}, False), ({"global.audio_path": "a.wav", "global.tools": ["f"]}, False),
     ({"global.messages": [SOUND_TURN, {"role": "user", "content": "x"}]}, False), ({"global.messages": [{"role": "system", "content": "x"}, SOUND_TURN]}, False),
     ({"global.messages": [{"role": "user", "content": [HEARD, HEARD]}]}, False), ({"global.messages": [{"role": "user", "content": "x"}]}, False)])
 def test_a_sound_alone_is_one_sound_with_nothing_beside_it(asked, alone):
