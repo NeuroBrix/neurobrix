@@ -172,9 +172,14 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
     from neurobrix.core.module.vision.video_frames import is_a_video, video_size
     p = Path(cache_path) / "runtime" / "defaults.json"
     defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    fit = condition_image_fit_of(read_member(Path(cache_path) / "topology.json"), str(cache_path))
+    topology = read_member(Path(cache_path) / "topology.json")
+    fit = condition_image_fit_of(topology, str(cache_path))
     turned = read_fact(fit, "exif_transpose", where=f"{cache_path} condition_image_fit", kind=bool)
-    image_hw = video_size(image_path) if is_a_video(image_path) else photo_size(image_path, turned)
+    if is_a_video(image_path):
+        clip = clip_conditioning(cache_path, topology, str(cache_path))
+        image_hw = video_size(image_path, turned=clip is None or clip["fit"]["exif_transpose"])
+    else:
+        image_hw = photo_size(image_path, turned)
     return resolve_size(defaults, image_hw, height, width, where=str(p))
 
 

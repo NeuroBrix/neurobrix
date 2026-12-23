@@ -22,7 +22,8 @@ from neurobrix.core.runtime.resolution import i2v_spec
 
 SPEC = {"style": "opensora_mask_video", "condition_component": "vae_encoder", "channel_dim": 1, "cond_frame_indices": [0, -1],
         "mask_channels": 1, "image_required": False, "restore_latents": True}
-FIT = {"crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False, "align_corners": False}
+FIT = {"exif_transpose": False, "crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False,
+       "align_corners": False}
 CLIP = {"places": [0, -1], "frames": [5, 9], "latent_frames": [2, 3], "restore_latents": False,
         "image_guidance_schedule": "opensora_oscillation_10", "fit": FIT}
 PICTURE = {"exif_transpose": False, "crop": "fill_center", "resample": "bicubic"}
@@ -52,7 +53,7 @@ def video(tmp_path, monkeypatch):
     """A file no picture reader opens, and the 12 frames of 20 x 30 it decodes to."""
     frames = np.random.default_rng(3).integers(0, 256, (12, 20, 30, 3), dtype=np.uint8)
 
-    def read(path):
+    def read(path, input_params=None):
         yield {"size": (30, 20), "fps": 8.0}
         yield from (frame.tobytes() for frame in frames)
     monkeypatch.setattr(video_frames, "ffmpeg_library", lambda: SimpleNamespace(
@@ -164,8 +165,25 @@ def test_an_image_given_by_a_video_is_its_first_or_its_last_frame(tmp_path, vide
 
 def test_the_size_of_a_video_answers_for_a_size_taken_from_the_image(tmp_path, video):
     root, _ = _container(tmp_path / "c", defaults={"size_policy": "from_image", "max_area": 600, "size_multiple": 2})
-    assert video_frames.video_size(video[0]) == (20, 30)
     assert conditioning_image_size(root, video[0], None, None) == (20, 30)
+
+
+def test_a_video_stored_on_its_side_is_read_as_it_is_stored(tmp_path):
+    """The creator's reader gives the frames as decoded; a file may ask to be shown turned (its pixels: a red left half)."""
+    import subprocess
+
+    import imageio_ffmpeg
+    plain, turned = tmp_path / "plain.mp4", tmp_path / "turned.mp4"
+    tool = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error"]
+    subprocess.run([*tool, "-f", "lavfi", "-i", "color=black:s=64x32:r=8:d=1,drawbox=0:0:32:32:red:fill", str(plain)], check=True)
+    subprocess.run([*tool, "-display_rotation", "90", "-i", str(plain), "-c", "copy", str(turned)], check=True)
+    assert video_frames.video_size(str(turned), turned=True) == (64, 32)
+    assert video_frames.video_size(str(turned), turned=False) == (32, 64)
+    clip = image_dsp.told_frames_np(str(turned), 0, 2, 32, 64, FIT)
+    assert clip[0, 0, :, :, :24].min() > 0.8 and clip[0, 0, :, :, 40:].max() < -0.8
+    size = {"size_policy": "from_image", "max_area": 2048, "size_multiple": 2}
+    assert conditioning_image_size(_container(tmp_path / "told", defaults=size)[0], str(turned), None, None) == (32, 64)
+    assert conditioning_image_size(_container(tmp_path / "whole", defaults=size, clip=None)[0], str(turned), None, None) == (64, 32)
 
 
 def test_a_model_told_no_part_starts_from_the_whole_video(tmp_path, video):

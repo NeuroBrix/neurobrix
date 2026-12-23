@@ -126,10 +126,12 @@ def frame_count(video_path: str) -> int:
     return int(ffmpeg_library().count_frames_and_secs(str(video_path))[0])
 
 
-def decode_frames(video_path: str, wanted=None):
+def decode_frames(video_path: str, wanted=None, turned: bool = True):
     """(what ffmpeg says of the file, then each frame as it is decoded): `(index, [H, W, 3] uint8)` for the indices
-    in `wanted`, all of them when None. A generator, so a long video is never held whole."""
-    stream = ffmpeg_library().read_frames(str(video_path))
+    in `wanted`, all of them when None; `turned`: as the file asks to be shown, else as its frames are stored. A generator,
+    so a long video is never held whole."""
+    as_stored = {} if turned else {"input_params": ["-noautorotate"]}
+    stream = ffmpeg_library().read_frames(str(video_path), **as_stored)
     try:
         meta = next(stream)
         yield meta
@@ -154,9 +156,9 @@ def is_a_video(path: str) -> bool:
         return True
 
 
-def video_size(video_path: str) -> Tuple[int, int]:
-    """The (height, width) of a video's frames, from what the file says of itself."""
-    stream = decode_frames(video_path)
+def video_size(video_path: str, turned: bool) -> Tuple[int, int]:
+    """The (height, width) of a video's frames as `decode_frames` gives them."""
+    stream = decode_frames(video_path, turned=turned)
     try:
         width, height = next(stream)["size"]
     except Exception as exc:
@@ -182,10 +184,10 @@ def video_facts_of(video_path: str) -> VideoFacts:
     return VideoFacts(count, rate, float(meta["duration"]) if meta.get("duration") else None)
 
 
-def read_frames(video_path: str, taken: Sequence[int]) -> List[np.ndarray]:
+def read_frames(video_path: str, taken: Sequence[int], turned: bool = True) -> List[np.ndarray]:
     """The frames at `taken` (repeats allowed), in order."""
     wanted = set(taken)
-    stream = decode_frames(video_path, wanted)
+    stream = decode_frames(video_path, wanted, turned)
     next(stream)
     held = {index: frame.copy() for index, frame in stream}
     if missing := sorted(wanted - set(held)):

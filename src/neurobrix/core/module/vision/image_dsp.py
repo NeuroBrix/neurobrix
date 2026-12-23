@@ -217,7 +217,8 @@ def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: 
 
 
 #: the one fit of a given video's frames this DSP reproduces (contract 2.2 `clip_latent_conditioning.fit`)
-CLIP_FIT = {"crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False, "align_corners": False}
+CLIP_FIT = {"exif_transpose": False, "crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False,
+            "align_corners": False}
 
 
 def _linear_ends(n_in: int, n_out: int):
@@ -254,7 +255,8 @@ def told_frames_np(video_path: str, place: int, count: int, height: int, width: 
         raise RuntimeError(f"ZERO FALLBACK: the video {str(video_path)!r} has {total} frames and {count} are read of it: "
                            f"give a video of at least {count} frames.")
     first = 0 if place == 0 else total - count
-    clip = [_fitted_frame(frame, int(height), int(width)) for frame in read_frames(video_path, range(first, first + count))]
+    clip = [_fitted_frame(frame, int(height), int(width)) 
+            for frame in read_frames(video_path, range(first, first + count), turned=False)]
     return np.ascontiguousarray(np.stack(clip).transpose(3, 0, 1, 2)[None])
 
 
