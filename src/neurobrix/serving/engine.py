@@ -763,7 +763,10 @@ class InferenceEngine:
             return
         _eff_rf = asked.get("rope_factor") if asked.get("rope_factor") is not None else getattr(self, "_rope_factor", None)
         if self.holds_decode_session():
-            refuse_past_window(seq_len, defaults, asked.get("max_tokens"), max_context=self.max_context, rope_factor=_eff_rf)
+            from neurobrix.core.runtime.prompt_length import decode_bound
+            _max_win = self._window(rope_factor=_eff_rf)
+            if _max_win:
+                decode_bound(seq_len, _max_win, "its context window; shorten the prompt or lower --max-tokens", None)
             reach, source = self._reach_for(asked.get("rope_factor"))
             _, active_window = self._ensure_yarn_for(seq_len, asked.get("max_tokens"), asked.get("rope_factor"))
             eff_reach = min(reach, active_window) if active_window is not None else reach
