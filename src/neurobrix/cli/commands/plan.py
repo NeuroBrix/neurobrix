@@ -102,6 +102,7 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         prompt=overrides.get("prompt"),
         max_tokens=overrides.get("max_tokens"),
         max_context=overrides.get("max_context"),
+        rope_factor=overrides.get("rope_factor"),
         batch_size=overrides.get("batch_size"),
         speaker=overrides.get("speaker"),
         mode=overrides.get("mode"),

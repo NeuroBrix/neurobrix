@@ -41,9 +41,9 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
-                    "repetition_penalty", "presence_penalty", "seed", "stop", "user"}
+                    "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
@@ -176,6 +176,12 @@ def _sampling(body) -> Dict[str, Any]:
         v = _number(body, key, kind, low, high)
         if v is not None:
             out[key] = v
+    if body.get("rope_factor") is not None:
+        from neurobrix.core.runtime.long_context import validate_rope_factor
+        try:
+            out["rope_factor"] = validate_rope_factor(body["rope_factor"])
+        except ValueError as exc:
+            raise errors.ApiError(400, str(exc), param="rope_factor") from exc
     return out
 
 

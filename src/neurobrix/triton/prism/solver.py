@@ -4629,8 +4629,8 @@ class PrismSolver:
         """(decoder, its declared KV state) - the container's `state` section (core/state/price.py) - or None when the
         flow decodes nothing. Refused by name when it decodes with a component the container declares no KV for."""
         from neurobrix.core.state.price import kv_declaration
-        topology = self._flow_topology(container)
-        return kv_declaration(topology)
+        from neurobrix.core.runtime.long_context import apply_long_context_kv
+        return apply_long_context_kv(kv_declaration(self._flow_topology(container)), container, serve_mode=bool(getattr(self, "_serve_mode", False)), input_config=getattr(self, "_input_config", None))
 
     def _kv_token_bytes(self, container, dtype_str: str) -> int:
         """Bytes one cached position costs across every sequence the cache holds (core/state/price.py), 0 when the flow

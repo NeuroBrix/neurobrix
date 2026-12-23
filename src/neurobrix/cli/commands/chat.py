@@ -42,7 +42,7 @@ def _ensure_chat_daemon(args) -> None:
                 resolve_model_arg(requested_model),
                 hardware_id=getattr(args, "hardware", None),
                 mode=explicit_engine_mode(args),
-                max_context=getattr(args, "max_context", None),
+                max_context=getattr(args, "max_context", None), rope_factor=getattr(args, "rope_factor", None),
                 accept_slow=bool(getattr(args, "accept_slow", False)),
                 ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0),
                 **kv_runtime_kwargs_from(args),
@@ -79,7 +79,7 @@ def _say_reply(result) -> None:
 
 
 def _chat_gen_kwargs(args) -> dict:
-    gen_kwargs = {k: getattr(args, k) for k in ("max_tokens", "temperature", "repetition_penalty", "presence_penalty")
+    gen_kwargs = {k: getattr(args, k) for k in ("max_tokens", "temperature", "repetition_penalty", "rope_factor", "presence_penalty")
                   if getattr(args, k, None) is not None}
     ctk = {}
     if getattr(args, "thinking", None) is not None:

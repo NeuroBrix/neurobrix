@@ -116,10 +116,10 @@ def state_the_open_bound(ctx, prompt_length):
     if resolved.get("global.score_mode"):                      # a text scored is never answered
         return
     if resolved.get("global.max_tokens") is None and "max_tokens" in defaults and defaults["max_tokens"] is None:
-        resolved["global.max_tokens"] = window_bound(defaults, prompt_length, plan=ctx.plan)
+        resolved["global.max_tokens"] = window_bound(defaults, prompt_length, plan=ctx.plan, active_window=resolved.get("global.active_window"))
 
 
-def window_bound(defaults, prompt_length, times=None, plan=None):
+def window_bound(defaults, prompt_length, times=None, plan=None, *, active_window=None):
     """The bound of a generation whose creator fixes no number (`max_tokens: null`, contract 2.7.3, amendment 7):
     the tokens the LM window `lm_config.max_position_embeddings` leaves after a prompt of `prompt_length` tokens,
     tightened to `times * prompt_length` when the creator also bounds it by the prompt (`max_length_times`,
@@ -129,7 +129,7 @@ def window_bound(defaults, prompt_length, times=None, plan=None):
     from neurobrix.core.config.container_contract import read_fact
     where = "runtime/defaults.json lm_config"
     lm_config = read_fact(defaults or {}, "lm_config", where="runtime/defaults.json", kind=dict)
-    window = read_fact(lm_config, "max_position_embeddings", where=where, kind=int)
+    window = int(active_window) if active_window is not None else read_fact(lm_config, "max_position_embeddings", where=where, kind=int)
     n = int(prompt_length)
     bound = window - n
     if times is not None:

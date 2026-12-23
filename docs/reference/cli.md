@@ -91,6 +91,7 @@ neurobrix run [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -371,6 +372,7 @@ neurobrix serve [options]
 | `--hardware` `HARDWARE` | - | Hardware profile ID. Auto-detected if omitted. |
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
 | `--max-concurrent` `MAX_CONCURRENT` | `1` | Requests whose decode steps interleave on the one model (default 1: one at a time). Above 1, greedy text requests that keep no session run side by side; every other request still runs alone, in its place in the queue |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
@@ -413,6 +415,7 @@ neurobrix chat [options]
 
 | argument | default | description |
 |---|---|---|
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--model` `MODEL` | - | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID when auto-starting or swapping the serving daemon |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
@@ -558,6 +561,7 @@ neurobrix plan [options] [target]
 | `--num-frames` `NUM_FRAMES` | - | Planned video frame count |
 | `--fps` `FPS` | - | Planned video fps |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
 | `--batch-size` `BATCH_SIZE` | - | Planned batch size |
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
@@ -649,6 +653,7 @@ neurobrix calibrate [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -857,6 +862,7 @@ neurobrix drift [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
