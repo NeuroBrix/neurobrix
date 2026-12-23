@@ -267,3 +267,19 @@ def test_a_length_the_algebra_does_not_admit_launches_nothing(low):
 def test_two_lengths_are_walked_in_every_pair():
     met = D.walked_lengths({"a": 3, "b": 2}, lambda at: {("op", "kernel", (at["a"], at["b"]))}, "m/c")
     assert met == {("op", "kernel", (a, b)) for a in (1, 2, 3) for b in (1, 2)}
+
+
+def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthetic):
+    """The predictor hands its frames over twice as many (`UP`), at a phoneme count (`s1`) the request states: each
+    reader's axis follows the producer's expression at every length, its other symbols stay as bound."""
+    g = synthetic(graph())
+    fed = {"s4": ("predictor", UP), "s5": ("predictor", {"type": "add", "left": S9, "right": S1, "trace": 57})}
+    seen = []
+
+    def derive(symbols):
+        seen.append(dict(symbols))
+        return {("op", "conv1d", (symbols["s4"],))}
+    keys = D.walked_fed_lengths(fed, {"predictor": {"s1": 3, "s9": 5}}, {"predictor": g}.__getitem__,
+                                {"s0": 1, "s4": 99, "s5": 99}, derive, "reader")
+    assert keys == {("op", "conv1d", (2 * n,)) for n in range(1, 6)}
+    assert sorted(seen, key=lambda one: one["s4"]) == [{"s0": 1, "s4": 2 * n, "s5": n + 3} for n in range(1, 6)]
