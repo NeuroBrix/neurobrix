@@ -868,11 +868,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         self.ctx.modules["scheduler"] = SchedulerStepper(solver_of(cfg_ov, where))
 
     @staticmethod
-    def _draw_seeded_batch_noise(seed: int, shape, like):
-        g = torch.Generator().manual_seed(int(seed))
-        return torch.randn(tuple(shape), generator=g, dtype=torch.float32).numpy()
-
-    @staticmethod
     def _draw_run_stream_f16(shape, like):
         from neurobrix.pytorch import run_stream
         return run_stream.next_normal(tuple(shape), torch.float16).detach().cpu().numpy()

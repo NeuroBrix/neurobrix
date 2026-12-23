@@ -338,13 +338,20 @@ def test_triton_stream_and_cfg_pag_text_mask():
     from neurobrix.triton.cfg.engine import TritonCFGEngine
     from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
 
-    # #19: Triton _draw_seeded_batch_noise uses nbxtensor.random.next_normal (exact parity with creator)
-    a = TritonIterativeProcessHandler._draw_seeded_batch_noise(42, (2, 4, 4, 4), None)
-    b = TritonIterativeProcessHandler._draw_seeded_batch_noise(42, (2, 4, 4, 4), None)
+    # #19: Triton _draw_run_stream_like uses nbxtensor.random.next_normal (exact parity with creator)
+    from nbxtensor.random import set_run_seed as tr_set_run_seed
+    like_tr = nt.Tensor.from_numpy(np.zeros((1, 4, 4, 4), dtype=np.float32), device="cpu")
+    tr_set_run_seed(42)
+    a = TritonIterativeProcessHandler._draw_run_stream_like((2, 4, 4, 4), like_tr).numpy()
+    tr_set_run_seed(42)
+    b = TritonIterativeProcessHandler._draw_run_stream_like((2, 4, 4, 4), like_tr).numpy()
     assert np.array_equal(a, b)
     if _HAS_TORCH:
+        import torch
+        from neurobrix.pytorch import run_stream as pt_run_stream
         from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
-        pt_a = IterativeProcessHandler._draw_seeded_batch_noise(42, (2, 4, 4, 4), None)
+        pt_run_stream.set_run_seed(42)
+        pt_a = IterativeProcessHandler._draw_run_stream_like((2, 4, 4, 4), torch.zeros(1, 4, 4, 4)).numpy()
         assert np.allclose(a, pt_a, atol=1e-6)
 
     # #4: PAG batching is [neg, pos, pos] and unguided_state is [unguided, guided]

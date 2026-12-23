@@ -867,13 +867,6 @@ class TritonIterativeProcessHandler(IterativeSteps):
         self.ctx.modules["scheduler"] = TritonSchedulerStepper(solver_of(cfg_ov, where))
 
     @staticmethod
-    def _draw_seeded_batch_noise(seed: int, shape, like):
-        from nbxtensor import DType
-        from nbxtensor.random import next_normal, set_run_seed
-        set_run_seed(int(seed))
-        return next_normal(tuple(shape), dtype=DType.float32)
-
-    @staticmethod
     def _draw_run_stream_f16(shape, like):
         from nbxtensor import DType
         from nbxtensor.random import next_normal

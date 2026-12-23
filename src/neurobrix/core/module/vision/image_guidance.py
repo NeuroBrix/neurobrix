@@ -192,19 +192,3 @@ def apply_prompt_style(
     style_neg = str(entry.get("negative_prompt") or "")
     return out_prompt, style_neg + user_neg
 
-
-def batch_noise_chunks(
-    num_images: int,
-    chunk_size: int,
-    draw_batch: Callable[[int], np.ndarray],
-) -> List[np.ndarray]:
-    """Draw ONE batch noise tensor `[num_images, ...]` from ONE seed (creator order: PixArt, Sana, Z-Image),
-    then split into memory-safe chunks of at most `chunk_size` so image `k` always keeps its exact creator noise."""
-    if num_images < 1:
-        raise ValueError(f"num_images must be >= 1, got {num_images}")
-    if chunk_size < 1:
-        raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
-    full = np.asarray(draw_batch(num_images))
-    if full.shape[0] != num_images:
-        raise RuntimeError(f"Expected batch noise with leading dim {num_images}, got {full.shape}")
-    return [np.ascontiguousarray(full[i : i + chunk_size]) for i in range(0, num_images, chunk_size)]

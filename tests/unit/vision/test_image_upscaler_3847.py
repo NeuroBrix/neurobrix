@@ -90,7 +90,7 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
 
 def test_c9_c10_c27_c28_c30_image_guidance_helpers():
     from neurobrix.core.module.vision.image_guidance import (
-        apply_prompt_style, apply_zimage_cfg, batch_noise_chunks,
+        apply_prompt_style, apply_zimage_cfg,
         build_skip_self_attention_mask, combine_pag_guidance,
         guidance_interval_active, parse_guidance_interval,
         resolve_flex_guidance, resolve_pag_config,
@@ -146,12 +146,6 @@ def test_c9_c10_c27_c28_c30_image_guidance_helpers():
     assert guidance_interval_active(0.2, (lo, hi), scheduler_name="flow_dpm_solver", supported_schedulers=["flow_dpm_solver"]) is False
     assert guidance_interval_active(0.8, (lo, hi), scheduler_name="flow_dpm_solver", supported_schedulers=["flow_dpm_solver"]) is False
 
-    # C27: Single-seed batch noise chunking & Amendment 54 list[dict] styles (style_neg + user_neg without separator)
-    rng = np.random.default_rng(42)
-    full = rng.standard_normal((3, 4, 8, 8)).astype(np.float32)
-    chunks = batch_noise_chunks(3, 1, lambda n: full[:n])
-    assert len(chunks) == 3
-    np.testing.assert_array_equal(np.concatenate(chunks, axis=0), full)
 
     styles = [{"name": "anime", "prompt": "{prompt}, anime style", "negative_prompt": "blurry, "}]
     p_out, n_out = apply_prompt_style("a cat", "ugly", "anime", styles)
