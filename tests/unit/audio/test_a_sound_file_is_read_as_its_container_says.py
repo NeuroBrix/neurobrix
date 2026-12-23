@@ -1,6 +1,5 @@
 """A sound file becomes a model's wave by the container's `sound_loading` (contract 2.5): who opens it, how its channels
 become one, who changes its rate and how long that comes out. The lengths and values are the creators' tools' own."""
-import json
 import math
 import subprocess
 import sys
