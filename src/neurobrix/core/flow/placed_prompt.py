@@ -301,8 +301,32 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str],
         else:
             tokens = _Tokens(ctx, tokenizer)
             content, marks = parts, [tokens.text(sense) for sense in senses]
+    from neurobrix.core.module.tokenizer.chat_template import (
+        apply_document_kwargs,
+        resolve_template_kwargs,
+        tokenizer_chat_template_text,
+    )
+    tpl_kwargs = dict(vlm_thinking_template_kwargs(ctx, tokenizer))
+    tpl_text = tokenizer_chat_template_text(tokenizer)
+    extra_ctk = ctx.variable_resolver.get("global.chat_template_kwargs", default=None)
+    notes = []
+    if extra_ctk:
+        res_ctk, ctk_notes = resolve_template_kwargs(extra_ctk, tpl_text, defaults=ctx.pkg.defaults)
+        tpl_kwargs.update(res_ctk)
+        notes.extend(ctk_notes)
+    notes.extend(apply_document_kwargs(
+        tpl_kwargs,
+        ctx.variable_resolver.get("global.documents", default=None),
+        ctx.variable_resolver.get("global.controls", default=None),
+        tpl_text,
+    ))
+    if notes:
+        import logging
+        _pp_log = logging.getLogger(__name__)
+        for _n in notes:
+            _pp_log.info(_n)
     return tokenizer.apply_chat_template(request_turns(content, system), tokenize=False,
-                                         add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), [*of_the_voice, *marks]
+                                         add_generation_prompt=True, **tpl_kwargs), [*of_the_voice, *marks]
 
 
 def behind_its_system_text(turn: str, system: Optional[str], defaults: Mapping[str, Any]) -> str:

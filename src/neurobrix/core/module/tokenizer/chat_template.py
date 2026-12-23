@@ -322,3 +322,97 @@ def validate_session_template_kwargs(ctk: dict, template: str | None) -> tuple:
             continue
         out[key] = val
     return out, notes
+
+
+def parse_template_args(pairs) -> dict:
+    """Parse repeatable `--template-arg KEY=VALUE` CLI pairs: JSON first, raw string fallback."""
+    if not pairs:
+        return {}
+    out: dict = {}
+    for item in pairs:
+        if not isinstance(item, str) or "=" not in item:
+            raise ValueError(f"--template-arg expects KEY=VALUE, got {item!r}")
+        key, raw_val = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError(f"--template-arg key must be non-empty, got {item!r}")
+        if key in out:
+            raise ValueError(f"--template-arg specifies '{key}' more than once")
+        try:
+            val = json.loads(raw_val)
+        except ValueError:
+            val = raw_val
+        out[key] = val
+    return out
+
+
+def check_template_arg_conflicts(
+    template_args: dict | None,
+    *,
+    thinking=None,
+    clear_thinking=None,
+    documents=None,
+    citations: bool = False,
+    hallucinations: bool = False,
+) -> None:
+    """Refuse when a dedicated CLI flag and `--template-arg` target the same chat template variable."""
+    if not template_args:
+        return
+    if thinking is not None and "enable_thinking" in template_args:
+        raise ValueError(
+            "Conflict: --thinking / --no-thinking and --template-arg enable_thinking=... both set 'enable_thinking'."
+        )
+    if clear_thinking is not None and "clear_thinking" in template_args:
+        raise ValueError(
+            "Conflict: --clear-thinking / --no-clear-thinking and --template-arg clear_thinking=... both set 'clear_thinking'."
+        )
+    if documents is not None and "documents" in template_args:
+        raise ValueError(
+            "Conflict: --documents and --template-arg documents=... both set 'documents'."
+        )
+    if (citations or hallucinations) and "controls" in template_args:
+        raise ValueError(
+            "Conflict: --citations / --hallucinations and --template-arg controls=... both set 'controls'."
+        )
+
+
+def resolve_template_kwargs(
+    asked: dict | None,
+    template_text: str | None,
+    *,
+    defaults: dict | None = None,
+) -> tuple[dict, list[str]]:
+    """Filter `asked` against variables declared by `template_text` (and `defaults.chat_template_options`).
+
+    Reserved built-ins (except `documents` when referenced by the template) raise ValueError.
+    Variables not read by this model's chat template are ignored with an info note.
+    """
+    if not asked:
+        return {}, []
+    declared = set(declared_kwargs(template_text, strict=True))
+    opts = (defaults or {}).get("chat_template_options") if isinstance(defaults, dict) else None
+    if isinstance(opts, dict):
+        declared.update(str(k) for k in opts)
+    if template_uses_documents(template_text):
+        declared.add("documents")
+    reserved = _BUILTIN_TEMPLATE_VARS - {"documents"}
+    cleaned: dict = {}
+    notes: list[str] = []
+    for k, v in asked.items():
+        if not isinstance(k, str) or not k:
+            raise ValueError("chat_template_kwargs keys must be non-empty strings")
+        if k in reserved:
+            raise ValueError(f"chat_template_kwargs cannot override reserved template parameter '{k}'")
+        if k not in declared:
+            notes.append(f"chat_template_kwargs '{k}' is not read by this model's chat template: ignored")
+            continue
+        cleaned[k] = v
+    return cleaned, notes
+
+
+def has_chat_template(cache_path) -> bool:
+    """Return True when the container declares a non-empty `chat_template`."""
+    try:
+        return bool(_template_of(cache_path)[1])
+    except Exception:
+        return False
