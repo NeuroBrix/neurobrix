@@ -111,13 +111,17 @@ def test_a_cut_is_never_an_op_too_large_for_the_card(branch):
 def test_a_state_of_a_stream_is_a_copy_and_holds_nothing_else(branch):
     """The slice a temporal stream keeps for its next chunk is copied where it is made
     (`temporal_stream_runner.materialize_state`): its 8 MB source dies at its last reader, the 4 MB state stays."""
-    graph = _graph(DOUBLED, ("neg", ["h"], [], {"z": WHOLE}), ("slice", ["h"], [1, 0, 1024], {"p": ROWS}), ("neg", ["z"], [], {"y": WHOLE}))
-    graph["output_tensor_ids"] = ["y", "p"]
-    assert _walks(branch)[1].LayerPartitioner(graph).live_activation_curve()[-1] == 16 * MB
-    graph["ops"]["stream.state_out::0"] = graph["ops"].pop("op2")
-    graph["execution_order"][2] = "stream.state_out::0"
-    assert _walks(branch)[1].LayerPartitioner(graph).live_activation_curve()[-1] == 12 * MB
-    assert _peak(branch, graph) == 20
+    def graph(state):
+        made = _graph(DOUBLED, ("neg", ["h"], [], {"z": WHOLE}), ("slice", ["h"], [1, 0, 1024], {"p": ROWS}),
+                      ("neg", ["z"], [], {"y": WHOLE}))
+        made["ops"][state] = made["ops"].pop("op2")
+        made["execution_order"][2] = state
+        return {**made, "output_tensor_ids": ["y", "p"]}
+
+    after = {state: _walks(branch)[1].LayerPartitioner(graph(state)).live_activation_curve()[-1] / MB
+             for state in ("a_slice", "stream.state_out::0")}
+    assert after == {"a_slice": 16, "stream.state_out::0": 12}
+    assert _peak(branch, graph("stream.state_out::0")) == 20
 
 
 def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
@@ -129,3 +133,15 @@ def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
         storage.made("cut", cut, part, live, lambda _: [2, 4])
     assert [storage.freed(t, live[t]) for t in "hpq"] == [0, 4, -4]
     assert log == [("alloc", ("held", "h"), 4), ("free", ("held", "h"), 0)]
+
+
+def test_a_view_of_a_part_cut_across_the_rows_is_copied_as_the_part_is():
+    """A stepped slice, or a part of the last dimension, does not lie in one run; a view of it does not either."""
+    storage, live = ViewStorage(), {"h": 8, "p": 4, "v": 4, "s": 4}
+    shape = lambda _: [1, 8]
+    storage.made("a", {"op_type": "aten::slice", "input_tensor_ids": ["h"], "attributes": {"args": [None, 1, 0, 8, 2]}}, "s", live, shape)
+    storage.made("b", {"op_type": "aten::chunk", "input_tensor_ids": ["h"], "attributes": {"args": [None, 2, 1]}}, "p", live, lambda _: [2, 4])
+    storage.made("c", {"op_type": "aten::unsqueeze", "input_tensor_ids": ["p"]}, "v", live, shape)
+    read = lambda *tids: storage.copied({"op_type": "aten::mul", "input_tensor_ids": list(tids)})
+    assert (read("h"), read("s"), read("p"), read("v"), read("s", "v")) == (0, 4, 4, 4, 8)
+    assert storage.copied({"op_type": "aten::view", "input_tensor_ids": ["p"]}) == 0
