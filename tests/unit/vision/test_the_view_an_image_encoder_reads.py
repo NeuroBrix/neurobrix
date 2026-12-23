@@ -84,3 +84,26 @@ def test_the_plan_prices_the_encoder_at_the_size_the_run_hands_it(tmp_path, phot
     bindings.topology = {"connections": [{"from": "global.pixel_values", "to": "image_encoder.pixels"}]}
     assert bindings.pixel_view("image_encoder") == {"pixels": clip_view_np(tmp_path, photo).shape}
     assert bindings.pixel_view("vae") is None
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_upscaler_is_planned_at_the_size_of_its_image(tmp_path, branch):
+    """An upscaler's network is fed `global.pixel_values` too: it was taken for a CLIP image encoder, priced at 224x224
+    whatever the image, then refused at every plan. The image here is neither square nor 224."""
+    from importlib import import_module
+    prism = f"neurobrix.{branch}.prism"
+    topology = {"connections": [{"from": "global.pixel_values", "to": "upscaler.pixels"}], "components": {"upscaler": {}}, "flow": {}}
+    held = import_module(f"{prism}.flow_bindings").FlowBindings(topology, _container(tmp_path, type="upscaler_image"), "a model")
+    symbols = {f"s{i}": {"name": name, "trace_value": built} for i, (name, built) in enumerate(
+        {"batch": 1, "height": 64, "width": 64}.items())}
+    dag = {"component_name": "upscaler", "ops": {}, "execution_order": [], "symbolic_context": {"symbols": symbols},
+           "tensors": {"input::pixels": {"input_name": "pixels", "is_input": True, "dtype": "float32", "shape": [
+               {"type": "symbol", "symbol_id": "s0", "trace_value": 1}, 3, {"type": "symbol", "symbol_id": "s1", "trace_value": 64},
+               {"type": "symbol", "symbol_id": "s2", "trace_value": 64}]}}}
+    held._graphs["upscaler"] = dag
+    profiler = import_module(f"{prism}.profiler")
+    asked = profiler.InputConfig(height=400, width=640, vae_scale=1)
+    assert held.pixel_view("upscaler") is None
+    bound = profiler.ActivationProfiler(dag).build_symbol_map(asked, placement_floor=False)
+    bound.update(held.overrides(dag, asked))
+    assert (bound["s1"], bound["s2"]) == (400, 640)

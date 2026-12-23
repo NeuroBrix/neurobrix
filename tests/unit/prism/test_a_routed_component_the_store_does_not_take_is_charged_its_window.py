@@ -81,7 +81,7 @@ def test_both_admissions_pass_the_room_and_the_grant_reads_the_one_predicate(bra
     assert "zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, " \
            f"real_weight, cost_mult), usable - {live}, real_weight)" in place
     z3 = inspect.getsource(mod.PrismSolver._try_zero3)
-    assert "self._usable_mb(largest) - mem.activation_mb, mem.weight_mb * _mult)" in z3
+    assert f"self._usable_mb(largest) - {live}, mem.weight_mb * _mult)" in z3
     # the grant's store budget is the library of the twin's expert topology (`expert_topology.expert_store_budget`)
     topo = importlib.import_module(f"neurobrix.{branch}.prism.expert_topology")
     assert "expert_store_budget(" in inspect.getsource(mod.PrismSolver._expert_store_budget)

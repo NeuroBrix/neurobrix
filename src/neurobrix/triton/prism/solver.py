@@ -8097,10 +8097,10 @@ class PrismSolver:
         # component an expert store serves holds only its dense part there for certain: its experts are
         # pinned up to the budget and the rest read from the files (`_pin_experts_to_host_budget`).
         for comp_name, mem in sorted_comps:
-            # Zero3: its activations and its window - or a routed component's expert-store floor where the grant
+            # Zero3: its activations as the grant holds them and its window - or a routed component's expert-store floor where it
             # serves it as a store in this room (`zero3_admission_mb`) - against the usable figure
             _mult = largest.get_cost_multiplier(self._get_component_dtype(container, comp_name))
-            if mem.activation_mb + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, mem.weight_mb * _mult, _mult), self._usable_mb(largest) - mem.activation_mb, mem.weight_mb * _mult) > self._usable_mb(largest):
+            if self._live_activation_mb(mem, largest) + zero3_admission_mb(self._zero3_window_mb(container, comp_name), self._expert_store_floor(comp_name, mem.weight_mb * _mult, _mult), self._usable_mb(largest) - self._live_activation_mb(mem, largest), mem.weight_mb * _mult) > self._usable_mb(largest):
                 return None
             shard_map = {s: "cpu" for s in shard_sizes.get(comp_name, {})}
             allocations[comp_name] = (f"zero3:{largest.device_string}", shard_map)
