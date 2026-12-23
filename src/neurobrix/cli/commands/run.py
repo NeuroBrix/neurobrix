@@ -587,14 +587,36 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     return height, width
 
 
-def _rows_seen_or_heard(args, flow) -> Optional[int]:
+def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, topology: dict,
+                        defaults: dict, voice: dict) -> Optional[int]:
+    """Token count of a text-only autoregressive/speech request, refused by name past the model context window."""
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
+    prompt = getattr(args, 'prompt', None)
+    if (prompt is None or "tokenizer" not in (manifest.get("modules") or {}) or not topo_path.exists()
+            or any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
+            or answers_in_words(topology, resolve_mode(family, args))):
+        return None
+    from neurobrix.core.runtime.prompt_length import run_prompt_tokens
+    return run_prompt_tokens(
+        cache_path, prompt, defaults, getattr(args, "max_tokens", None),
+        enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
+        chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
+    )
+
+
+def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional[int]:
     """The prompt rows of a request to a model that sees or hears: its text, and one per vector of the image, the video or
-    the sound beside it (`FlowBindings.prompt_rows`); None for any other model."""
+    the sound beside it (`FlowBindings.prompt_rows`); None for any other model. Refuses past the model context window."""
     if flow is None or not (flow.flow.get("vlm") or flow.sound_path):
         return None
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
-    return flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
+    rows = flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
+    if rows is not None and defaults is not None:
+        from neurobrix.core.runtime.prompt_length import refuse_past_window
+        refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
+                           max_context=getattr(args, "max_context", None))
+    return rows
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -633,20 +655,10 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
-    _prompt = getattr(args, 'prompt', None)
     _voice = {f"global.{name}": given for name in ("reference_audio", "reference_text", "speaker")
               if (given := getattr(args, name, None)) is not None}
-    # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
-    # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
-    # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
-    # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
-    # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
-    if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
-          and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
-          and not answers_in_words(_topology, resolve_mode(family, args))):       # counted as the flow that answers writes it
-        from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
-                                    system=getattr(args, "system", None), voice=_voice)
+    if seq_len is None:
+        seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
@@ -660,7 +672,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
              if _topo_path.exists() else None)
 
     if seq_len is None:
-        seq_len = _rows_seen_or_heard(args, _flow)
+        seq_len = _rows_seen_or_heard(args, _flow, cached_defaults)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.

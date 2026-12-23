@@ -74,7 +74,8 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
         topology, cache_path, getattr(planned.flow, "container_name", None), voice=voice)
     asked = dataclasses.replace(planned, flow=flow, decode_tokens=params.get("max_tokens") or planned.decode_tokens)
     if one_pass:
-        rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice)
+        rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
+                                 check_window=False)
         window = defaults["lm_config"]["max_position_embeddings"]
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again
         asked = dataclasses.replace(asked, seq_len=max(planned.seq_len or 0, min(causal_ar_bucket(rows), window)))

@@ -132,10 +132,7 @@ def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     """The token ids of a TTS prompt on the LLM tokenization path: a templated text carries its own
     special tokens, so the tokenizer adds none; a bare prompt takes the tokenizer's own. The
     derived census calls it."""
-    try:
-        ids = tokenizer.encode(text, add_special_tokens=not templated)
-    except TypeError:
-        ids = tokenizer.encode(text)
+    ids = tokenizer.encode(text, padding=False, add_special_tokens=not templated)
     ids = ids.get("input_ids", ids) if isinstance(ids, dict) else ids
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 

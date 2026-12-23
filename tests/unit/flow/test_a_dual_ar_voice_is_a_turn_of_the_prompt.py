@@ -29,7 +29,7 @@ CODES = np.array([[[3, 1, 2]] + [[10 * r, 10 * r + 1, 10 * r + 2] for r in range
 class _Tokenizer:
     facts = SimpleNamespace(bos_token_id=None)
 
-    def encode(self, text, add_special_tokens=False):
+    def encode(self, text, add_special_tokens=False, padding=False):
         tagged = text.startswith(TAG)
         return [70] * tagged + [ord(c) - 96 for c in text[len(TAG) * tagged:]]
 

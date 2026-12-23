@@ -70,7 +70,7 @@ def daemon(request, tmp_path, monkeypatch):
     ex.execute_steps = steps
 
     e = InferenceEngine.__new__(InferenceEngine)
-    e.mode, e.model_name, e._hw_profile, e._growth, e._family = mode, "org/m", None, None, "video"
+    e.mode, e.model_name, e._hw_profile, e._growth, e._family, e.max_context = mode, "org/m", None, None, "video", None
     e._is_loaded, e._warm_serving, e._device, e._executor, e._topo_path = True, True, "cuda:0", ex, None
     e._accept_slow, e._slow_consent_granted, e._slow_plan_assessment = False, False, None
     e._session, e._agent_kv, e._agent_folds, e.asked, e.log = None, None, [], [], log

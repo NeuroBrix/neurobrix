@@ -15,7 +15,10 @@ Functions:
 from typing import List, Optional, Dict, Any
 from pathlib import Path
 import json
+import logging
 import re
+
+_log = logging.getLogger(__name__)
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.module.tokenizer.contract import (
@@ -71,6 +74,11 @@ def frame_ids(content: List[int], facts: TokenizerFacts, max_length: Optional[in
         raise ContractRefusal(f"{facts.where}: max_length {max_length} leaves no room for the special tokens "
                               f"the creator adds ({len(head) + len(tail)}).")
     if len(content) > room:
+        full = len(head) + len(content) + len(tail)
+        _log.warning(
+            "Prompt truncated from %d to %d tokens (text encoder limit; %d tokens dropped on the %s).",
+            full, max_length, len(content) - room, facts.truncation_side,
+        )
         content = content[:room] if facts.truncation_side == "right" else content[len(content) - room:]
     ids = head + list(content) + tail
     mask = [1] * len(ids)
@@ -201,10 +209,11 @@ class SPTokenizer:
         self,
         text: str,
         max_length: Optional[int] = None,
-        padding: bool = True,
+        padding: bool = False,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        """Token ids of `text`, framed by the container's facts (`frame_ids`). No truncation or padding unless
+        `max_length` is given explicitly."""
         return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
@@ -215,9 +224,8 @@ class SPTokenizer:
         add_special_tokens: bool = True,
     ) -> dict:
         """Token ids of `text` and their attention mask, framed by the container's facts (`frame_ids`): the BOS and
-        EOS the creator adds, truncation on its side, padding on its side."""
-        return frame_ids(self._sp.encode(text), self._facts,
-                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
+        EOS the creator adds, truncation and padding ONLY when `max_length` is given explicitly (never `model_max_length`)."""
+        return frame_ids(self._sp.encode(text), self._facts, max_length, padding, add_special_tokens)
 
     def token_bytes(self, i: int) -> Optional[bytes]:
         """Token `i`'s bytes inside a text (constrained decoding's vocabulary); None for a special one."""
@@ -474,10 +482,11 @@ class BPETokenizer:
         self,
         text: str,
         max_length: Optional[int] = None,
-        padding: bool = True,
+        padding: bool = False,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        """Token ids of `text`, framed by the container's facts (`frame_ids`). No truncation or padding unless
+        `max_length` is given explicitly."""
         return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
@@ -487,9 +496,9 @@ class BPETokenizer:
         padding: bool = True,
         add_special_tokens: bool = True,
     ) -> dict:
-        """Token ids of `text` and their attention mask, framed by the container's facts (`frame_ids`)."""
-        return frame_ids(self._content_ids(text), self._facts,
-                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
+        """Token ids of `text` and their attention mask, framed by the container's facts (`frame_ids`). No truncation
+        or padding unless `max_length` is given explicitly (never `model_max_length`)."""
+        return frame_ids(self._content_ids(text), self._facts, max_length, padding, add_special_tokens)
 
     def decode(self, ids: List[int], skip_special_tokens: bool = True) -> str:
         """
@@ -638,10 +647,11 @@ class HFTokenizer:
         self,
         text: str,
         max_length: Optional[int] = None,
-        padding: bool = True,
+        padding: bool = False,
         add_special_tokens: bool = True,
     ) -> List[int]:
-        """Token ids of `text`, framed by the container's facts (`frame_ids`)."""
+        """Token ids of `text`, framed by the container's facts (`frame_ids`). No truncation or padding unless
+        `max_length` is given explicitly."""
         return self.encode_with_mask(text, max_length, padding, add_special_tokens)["input_ids"]
 
     def encode_with_mask(
@@ -652,11 +662,10 @@ class HFTokenizer:
         add_special_tokens: bool = True,
     ) -> dict:
         """Token ids of `text` and their attention mask: tokenizer.json's normalizers, pre-tokenizers and model on
-        the content (its post-processor left out), then the special tokens, truncation and padding the container's
-        facts declare (`frame_ids`; `add_bos_token` / `add_eos_token` are the creator's proven behaviour)."""
+        the content (its post-processor left out), then the special tokens, truncation and padding ONLY when
+        `max_length` is given explicitly (never `model_max_length`)."""
         content = self._tokenizer.encode(text, add_special_tokens=False).ids
-        return frame_ids(content, self._facts,
-                         self._max_length if max_length is None else max_length, padding, add_special_tokens)
+        return frame_ids(content, self._facts, max_length, padding, add_special_tokens)
 
     def __call__(
         self,

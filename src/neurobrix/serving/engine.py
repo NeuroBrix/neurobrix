@@ -549,6 +549,7 @@ class InferenceEngine:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
         asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
         inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+        self._check_generate_context(prompt, asked, inputs)
         self._plan_for(asked)
         if "global.seed" in inputs:
             device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
@@ -658,9 +659,50 @@ class InferenceEngine:
 
     def _window(self) -> int:
         """The model's effective context window (lm_config max_position_embeddings, capped by --max-context)."""
-        from neurobrix.core.state.price import effective_kv_window
-        raw = int(((self._pkg.defaults or {}).get("lm_config") or {}).get("max_position_embeddings") or 0)
-        return effective_kv_window(raw, self.max_context)
+        from neurobrix.core.runtime.prompt_length import model_context_window
+        return model_context_window(self._pkg.defaults, self.max_context) or 0
+
+    def _check_generate_context(self, prompt: str, asked: Dict[str, Any], inputs: Dict[str, Any]) -> None:
+        """Refuse a `generate` request whose full prompt (text, system, expanded image/video/audio positions, voice)
+        exceeds the model's context window (`lm_config.max_position_embeddings`), before planning or execution."""
+        from neurobrix.core.runtime.prompt_length import model_context_window, refuse_past_window, run_prompt_tokens
+        defaults = getattr(self._pkg, "defaults", None) or {}
+        if model_context_window(defaults, self.max_context) is None:
+            return
+        cache_path = getattr(getattr(self, "_container", None), "_cache_path", None)
+        topology = getattr(self._pkg, "topology", None) or {}
+        if cache_path is None or not topology:
+            raise RuntimeError(
+                "ZERO FALLBACK: cannot verify the model context window (lm_config.max_position_embeddings) "
+                "without the container cache_path and topology."
+            )
+        flow = topology.get("flow") or {}
+        seq_len: Optional[int] = None
+        if flow.get("vlm") or flow.get("type") == "audio_llm":
+            FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text")
+                     if asked.get(name) is not None}
+            fb = FlowBindings(topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"),
+                              image_path=asked.get("image_path"), video_path=asked.get("video_path"),
+                              fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
+            seq_len = fb.prompt_rows(inputs)
+        elif prompt:
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text")
+                     if asked.get(name) is not None}
+            tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
+            seq_len = run_prompt_tokens(
+                cache_path, prompt, defaults, inputs.get("global.max_tokens"),
+                enable_thinking=inputs.get("global.enable_thinking"), system=inputs.get("global.system"),
+                voice=voice, chat_mode=inputs.get("global.chat_mode"),
+                max_context=self.max_context, tokenizer=tok, check_window=False,
+            )
+        if seq_len is None:
+            return
+        if self.holds_decode_session():
+            reach, source = self.session_reach()
+            inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, reach, source)
+        else:
+            refuse_past_window(seq_len, defaults, inputs.get("global.max_tokens"), max_context=self.max_context)
 
     def holds_decode_session(self) -> bool:
         """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""
