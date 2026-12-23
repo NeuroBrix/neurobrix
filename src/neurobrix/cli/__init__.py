@@ -456,6 +456,56 @@ def _add_upscale_subparser(subparsers):
                                      '(auto-detected if omitted)')
 
 
+def _add_autotune_subparser(subparsers):
+    """The `autotune` command and its three actions: certify, check, status."""
+    autotune_parser = subparsers.add_parser(
+        'autotune',
+        help='The certified autotune directory: certify a profile, check the directory, show the status')
+    autotune_sub = autotune_parser.add_subparsers(dest='action')
+    certify_p = autotune_sub.add_parser('certify', help='run every candidate config on every shape the zoo met, against the fp64 oracle; write the files with their proofs')
+    certify_p.add_argument('--profile', required=True, help='the vendor profile this machine carries (its file stem, e.g. volta)')
+    certify_p.add_argument('--vendor', default=None, help='the vendor directory (default: the one in force)')
+    certify_p.add_argument('--census', default=None, help='REFUSED if given: the certifier reads the committed census '
+                                                        'table of the profile and the card\'s memory class, nothing else')
+    certify_p.add_argument('--out', default=None, help='write here instead of the engine directory (a contributor draft)')
+    certify_p.add_argument('--kernels', default=None, help='only these kernels (short or qualified names, comma-separated)')
+    certify_p.add_argument('--models', default=None, help='only the census rows of these containers (comma-separated '
+                                                        'catalogue names): a re-certification takes the keys it needs first')
+    certify_p.add_argument('--skip-proven-since', default=None, help='skip a key this card\'s class proved at or after '
+                                                                   'this ISO time (UTC, like the proofs): resume a stopped sweep')
+    certify_p.add_argument('--skip-keys', default=None, help='a file of "<kernel qualname> <key repr>" lines: keys a resumed sweep has done')
+    certify_p.add_argument('--keys', default=None, help='a file of "<kernel qualname>::<key repr>" lines (a coverage check\'s or a launch record\'s): certify exactly these keys, not the census table')
+    certify_p.add_argument('--limit', type=int, default=None, help='stop after this many shapes')
+    certify_p.add_argument('--only-missing', action='store_true', help='skip shapes the directory already certifies; '
+                           'with --out, the shipped tables are read too (same class, bits epoch and generator)')
+    certify_p.add_argument('--recertify-shipped', action='store_true',
+                           help='with --only-missing --out: certify again the shapes the shipped tables already cover')
+    certify_p.add_argument('--working-set-mb', type=int, default=None,
+                           help='the working-set budget of this run in MiB: every key is priced by its phases before any '
+                                'draw and refused by name over it; pass the figure the run\'s guard kills at '
+                                '(default: no price door, the operand bound alone)')
+    certify_p.add_argument('--allow-uncheckpointed', action='store_true',
+                           help='certify with no checkpointer holding the repository - the proofs '
+                                'then exist only where they are written, which three mains cuts have '
+                                'already cost; say it deliberately or start tools/certified_checkpoint.py')
+    certify_p.add_argument('--reprove-unclocked', action='store_true',
+                           help='skip only the shapes certified for this card\'s class AT A RECORDED CLOCK; a proof that '
+                                'does not say its clock is re-proven at the protocol clock')
+    certify_p.add_argument('--reprove-generator', action='store_true', help=_REPROVE_GENERATOR_HELP)
+    certify_p.add_argument('--reprove-only', action='store_true', help=_REPROVE_ONLY_HELP)
+    certify_p.add_argument('--reprove-epoch-from', default=None, metavar='CERTIFIED_TREE', help=_REPROVE_EPOCH_HELP)
+    certify_p.add_argument('--generator-python', action='append', default=None, metavar='PYTHON', help=_GENERATOR_PYTHON_HELP)
+    certify_p.add_argument('--one-generator', action='store_true', help=_ONE_GENERATOR_HELP)
+    certify_p.add_argument('--allow-off-protocol-clock', action='store_true', help=_OFF_PROTOCOL_CLOCK_HELP)
+    check_p = autotune_sub.add_parser('check', help='the directory gate, file by file')
+    check_p.add_argument('--dir', default=None)
+    check_p.add_argument('--restamp', action='store_true',
+                         help='repair a file whose format claim its entries do not satisfy (entries untouched)')
+    check_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+    status_p = autotune_sub.add_parser('status', help='the profile in force and what the directory holds for it')
+    status_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+
+
 def create_parser(show_dev: bool = False):
     """Create the main argument parser with subcommands. `show_dev`: the developer commands are listed in the help."""
     from neurobrix.cli.utils import REGISTRY_URL, IMPORT_EXAMPLES     # not at import: it resolves the paths
@@ -507,52 +557,7 @@ def create_parser(show_dev: bool = False):
                                        '"prefer conservative" for this hardware profile')
     _add_run_arguments(calibrate_parser)
 
-    autotune_parser = subparsers.add_parser(
-        'autotune',
-        help='The certified autotune directory: certify a profile, check the directory, show the status')
-    autotune_sub = autotune_parser.add_subparsers(dest='action')
-    certify_p = autotune_sub.add_parser('certify', help='run every candidate config on every shape the zoo met, against the fp64 oracle; write the files with their proofs')
-    certify_p.add_argument('--profile', required=True, help='the vendor profile this machine carries (its file stem, e.g. volta)')
-    certify_p.add_argument('--vendor', default=None, help='the vendor directory (default: the one in force)')
-    certify_p.add_argument('--census', default=None, help='REFUSED if given: the certifier reads the committed census '
-                                                        'table of the profile and the card\'s memory class, nothing else')
-    certify_p.add_argument('--out', default=None, help='write here instead of the engine directory (a contributor draft)')
-    certify_p.add_argument('--kernels', default=None, help='only these kernels (short or qualified names, comma-separated)')
-    certify_p.add_argument('--models', default=None, help='only the census rows of these containers (comma-separated '
-                                                        'catalogue names): a re-certification takes the keys it needs first')
-    certify_p.add_argument('--skip-proven-since', default=None, help='skip a key this card\'s class proved at or after '
-                                                                   'this ISO time (UTC, like the proofs): resume a stopped sweep')
-    certify_p.add_argument('--skip-keys', default=None, help='a file of "<kernel qualname> <key repr>" lines: keys a resumed sweep has done')
-    certify_p.add_argument('--keys', default=None, help='a file of "<kernel qualname>::<key repr>" lines (a coverage check\'s or a launch record\'s): certify exactly these keys, not the census table')
-    certify_p.add_argument('--limit', type=int, default=None, help='stop after this many shapes')
-    certify_p.add_argument('--only-missing', action='store_true', help='skip shapes the directory already certifies; '
-                           'with --out, the shipped tables are read too (same class, bits epoch and generator)')
-    certify_p.add_argument('--recertify-shipped', action='store_true',
-                           help='with --only-missing --out: certify again the shapes the shipped tables already cover')
-    certify_p.add_argument('--working-set-mb', type=int, default=None,
-                           help='the working-set budget of this run in MiB: every key is priced by its phases before any '
-                                'draw and refused by name over it; pass the figure the run\'s guard kills at '
-                                '(default: no price door, the operand bound alone)')
-    certify_p.add_argument('--allow-uncheckpointed', action='store_true',
-                           help='certify with no checkpointer holding the repository - the proofs '
-                                'then exist only where they are written, which three mains cuts have '
-                                'already cost; say it deliberately or start tools/certified_checkpoint.py')
-    certify_p.add_argument('--reprove-unclocked', action='store_true',
-                           help='skip only the shapes certified for this card\'s class AT A RECORDED CLOCK; a proof that '
-                                'does not say its clock is re-proven at the protocol clock')
-    certify_p.add_argument('--reprove-generator', action='store_true', help=_REPROVE_GENERATOR_HELP)
-    certify_p.add_argument('--reprove-only', action='store_true', help=_REPROVE_ONLY_HELP)
-    certify_p.add_argument('--reprove-epoch-from', default=None, metavar='CERTIFIED_TREE', help=_REPROVE_EPOCH_HELP)
-    certify_p.add_argument('--generator-python', action='append', default=None, metavar='PYTHON', help=_GENERATOR_PYTHON_HELP)
-    certify_p.add_argument('--one-generator', action='store_true', help=_ONE_GENERATOR_HELP)
-    certify_p.add_argument('--allow-off-protocol-clock', action='store_true', help=_OFF_PROTOCOL_CLOCK_HELP)
-    check_p = autotune_sub.add_parser('check', help='the directory gate, file by file')
-    check_p.add_argument('--dir', default=None)
-    check_p.add_argument('--restamp', action='store_true',
-                         help='repair a file whose format claim its entries do not satisfy (entries untouched)')
-    check_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
-    status_p = autotune_sub.add_parser('status', help='the profile in force and what the directory holds for it')
-    status_p.add_argument('--json', action='store_true', help='one JSON record on stdout, human lines on stderr (schema in neurobrix/cli/json_out.py)')
+    _add_autotune_subparser(subparsers)
 
     drift_parser = subparsers.add_parser(
         'drift',

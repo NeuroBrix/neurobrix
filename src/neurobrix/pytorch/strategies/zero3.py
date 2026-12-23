@@ -98,6 +98,17 @@ def _refuse_the_other_branch(is_triton: bool, what: str) -> None:
                            f"neurobrix.triton.strategies (this is the PyTorch engine's zero3)")
 
 
+def _two_largest_streamed_bytes(real_blocks: Dict[int, Dict[str, Any]], resident: Set[int],
+                                cpu_originals: Dict[str, Any]) -> int:
+    """The bytes the 2-block window holds at most: the two largest blocks that are streamed."""
+    return int(sum(sorted((
+        sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
+                else getattr(cpu_originals[t], "nbytes", 0))
+            for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
+        for b in real_blocks if b not in resident
+    ), reverse=True)[:2]))
+
+
 class Zero3Strategy(ExecutionStrategy):
     """CPU offload with block-wise GPU ratchet pipelining.
 
@@ -495,6 +506,17 @@ class Zero3Strategy(ExecutionStrategy):
         state['current_block'] = -1
         state['fresh_pass'] = True
 
+    def _say_ratchet_built(self, component_name: str, state: Dict[str, Any], n_blocks: int) -> None:
+        """Log what the ratchet keeps on the card and what it streams, beside what the plan granted."""
+        resident = state['resident']
+        n_res = len([b for b in resident if b >= 0])
+        logger.debug(f"[Zero3] {component_name}: ratchet built - {n_blocks} blocks, "
+            f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
+            f"{state['resident_bytes'] / 2**20:.0f} MB kept on the card (plan: "
+            f"{self._resident_budget_mb(component_name):.0f} MB), "
+            f"{len(state['streamed'])} streamed per pass through a 2-block window, "
+            f"path=native, stream={'async' if state['transfer_stream_torch'] else 'sync'}")
+
     def _build_ratchet_state(
         self, component_name: str, executor: Any
     ) -> Optional[Dict[str, Any]]:
@@ -613,12 +635,7 @@ class Zero3Strategy(ExecutionStrategy):
             'executor': executor,
             'resident': resident,
             'resident_bytes': int(resident_bytes),
-            'window_bytes': int(sum(sorted((
-                sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
-                        else getattr(cpu_originals[t], "nbytes", 0))
-                    for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
-                for b in real_blocks if b not in resident
-            ), reverse=True)[:2])),
+            'window_bytes': _two_largest_streamed_bytes(real_blocks, resident, cpu_originals),
             'streamed': [b for b in sorted(real_blocks) if b not in resident],
             'fresh_pass': False,
         }
@@ -629,13 +646,7 @@ class Zero3Strategy(ExecutionStrategy):
             self._prefetch_block(state, -1, is_triton)
             self._wait_for_block(state, -1, is_triton)
             self._install_block_on_arena(state, -1)
-        n_res = len([b for b in resident if b >= 0])
-        logger.debug(f"[Zero3] {component_name}: ratchet built - {len(real_blocks)} blocks, "
-            f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
-            f"{resident_bytes / 2**20:.0f} MB kept on the card (plan: "
-            f"{self._resident_budget_mb(component_name):.0f} MB), "
-            f"{len(state['streamed'])} streamed per pass through a 2-block window, "
-            f"path=native, stream={'async' if transfer_stream_torch else 'sync'}")
+        self._say_ratchet_built(component_name, state, len(real_blocks))
         return state
 
     def _resident_budget_mb(self, component_name: str) -> float:

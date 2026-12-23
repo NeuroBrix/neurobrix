@@ -1128,13 +1128,6 @@ class GraphExecutor:
                            f"{_dc_plan['retained_rng']} random draws "
                            f"({self._component_name})")
 
-        # algebraic (Phase 3, rung 3): OPT-IN (NBX_OPTIM_ALGEBRAIC=1)
-        # until its full-zoo byte gate passes. Removes operations whose
-        # output IS their input - full-range slices, views/expands to
-        # the shape the tensor already has. Emits the same alias-shaped
-        # plan as cse so both share one lowering. Floating-point
-        # "identities" (x*1, x/1, x+0) are counted and deliberately NOT
-        # removed: they belong to `cancellation` under a drift gate.
         # Precision contract of THIS component - resolved AFTER every pass
         # that rewrites the graph (attention rescale normalisation, expert
         # fusion, horizontal fusion, dead code): the calibration record is
@@ -1147,6 +1140,34 @@ class GraphExecutor:
             self._dtype_engine.set_precision_contract(
                 self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids)
 
+        self._plan_aliased_ops()
+
+        # Pre-compile dispatch table for Triton mode
+        # Only needed for Triton mode - native mode bypasses classification entirely
+        # _precompile_dispatch_table removed - old triton dispatch path eliminated
+
+        # DtypeEngine handles mixed precision at the op level.
+        # No DAG rewriting needed - graph annotations stay as-is (from build).
+        # Weights loaded at Prism dtype. DtypeEngine wraps each op at compile time:
+        # - Stability ops (softmax, rsqrt, layer_norm): upcast to fp32, recast after
+        # - Compute ops (mm, bmm, conv): ensure inputs in compute_dtype
+        # - All others: passthrough
+
+        # COMPILED MODE: Lazy compile on first execution.
+        # Interceptors (KV cache) and persistent tensors (hidden states) are registered
+        # after __init__. Compiling here wastes time - it gets recompiled on interceptor
+        # registration. Instead, _execute_compiled_graph() handles: _compiled_seq is None → compile.
+
+    def _plan_aliased_ops(self) -> None:
+        """Annotate the graph with the ops whose output another tensor already holds: identities (`algebraic`), then
+        repeated computations (`cse`), each behind its own switch."""
+        # algebraic (Phase 3, rung 3): OPT-IN (NBX_OPTIM_ALGEBRAIC=1)
+        # until its full-zoo byte gate passes. Removes operations whose
+        # output IS their input - full-range slices, views/expands to
+        # the shape the tensor already has. Emits the same alias-shaped
+        # plan as cse so both share one lowering. Floating-point
+        # "identities" (x*1, x/1, x+0) are counted and deliberately NOT
+        # removed: they belong to `cancellation` under a drift gate.
         if os.environ.get("NBX_OPTIM_ALGEBRAIC") == "1":
             from neurobrix.core.optim.passes.algebraic import (
                 PLAN_KEY as _ALG_KEY, plan_algebraic)
@@ -1177,23 +1198,6 @@ class GraphExecutor:
                            f"aliased onto their first computation, "
                            f"{_cse_plan['barriers']} mutation barriers "
                            f"({self._component_name})")
-
-
-        # Pre-compile dispatch table for Triton mode
-        # Only needed for Triton mode - native mode bypasses classification entirely
-        # _precompile_dispatch_table removed - old triton dispatch path eliminated
-
-        # DtypeEngine handles mixed precision at the op level.
-        # No DAG rewriting needed - graph annotations stay as-is (from build).
-        # Weights loaded at Prism dtype. DtypeEngine wraps each op at compile time:
-        # - Stability ops (softmax, rsqrt, layer_norm): upcast to fp32, recast after
-        # - Compute ops (mm, bmm, conv): ensure inputs in compute_dtype
-        # - All others: passthrough
-
-        # COMPILED MODE: Lazy compile on first execution.
-        # Interceptors (KV cache) and persistent tensors (hidden states) are registered
-        # after __init__. Compiling here wastes time - it gets recompiled on interceptor
-        # registration. Instead, _execute_compiled_graph() handles: _compiled_seq is None → compile.
 
     def _stamp_invariant_inputs(self) -> None:
         """dag[_state_invariant_inputs] = the input tensor ids the container declares invariant for this component

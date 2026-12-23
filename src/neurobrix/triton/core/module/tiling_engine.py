@@ -649,6 +649,45 @@ def make_tiled_rms(tile_factor: int) -> Callable:
     return _tiled
 
 
+def _natural_add(args, kwargs, reuse_index: Optional[int]) -> Any:
+    """The fork's own add, None when the call does not carry two operands. When this uid carries an in-place reuse
+    contract (`reuse_index`: the plan's in-place adds), the result is written INTO the dying input's buffer instead of
+    allocating, mirroring the standalone inplace-add interceptor exactly. alpha-guard: for reuse of input 1 the in-place
+    form computes b += alpha*a which only equals a + alpha*b when alpha == 1, so reuse index 1 requires alpha == 1."""
+    if len(args) < 2:
+        return None
+    alpha = kwargs.get("alpha", 1.0)
+    if len(args) > 2 and isinstance(args[2], (int, float)):
+        alpha = args[2]
+    if reuse_index is not None and (reuse_index == 0 or float(alpha) == 1.0):
+        target = args[0] if reuse_index == 0 else args[1]
+        other = args[1] if reuse_index == 0 else args[0]
+        from nbxtensor import Tensor as _NBXTensor
+        if isinstance(target, _NBXTensor) and float(alpha) == 1.0:
+            from nbxtensor.nn.functional import add_inplace
+            value = add_inplace(target, other)
+            if value is not None:
+                return value
+    return args[0] + args[1]
+
+
+def _chain_roles(plan: OpLevelTilingPlan) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """op_uid -> its roles in the plan's residual chains: the chains it forks, merges, and is an intermediate of
+    (each spec carrying its chain_id, `<component>::<fork>-><merge>`)."""
+    roles: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+
+    def _of(uid):
+        return roles.setdefault(uid, {"forks": [], "merges": [], "intermediate_for": []})
+    for spec in plan.residual_chains:
+        spec_with_cid = dict(spec)
+        spec_with_cid["chain_id"] = f"{plan.component_name}::{spec['fork_uid']}->{spec['merge_uid']}"
+        _of(spec["fork_uid"])["forks"].append(spec_with_cid)
+        _of(spec["merge_uid"])["merges"].append(spec_with_cid)
+        for uid in spec["chain_uids"]:
+            _of(uid)["intermediate_for"].append(spec_with_cid)
+    return roles
+
+
 class OpLevelTilingEngine:
     """Builds and registers per-op_uid interceptors on a GraphExecutor.
 
@@ -1419,21 +1458,7 @@ class OpLevelTilingEngine:
             # 3. for any chain that starts at this uid, run the band-
             #    streamed wrapper on the value and stash the result
             # 4. return the value
-            roles: Dict[str, Dict[str, List[Any]]] = {}
-            for spec in self.plan.residual_chains:
-                cid = f"{self.plan.component_name}::{spec['fork_uid']}->{spec['merge_uid']}"
-                spec_with_cid = dict(spec)
-                spec_with_cid["chain_id"] = cid
-                roles.setdefault(spec["fork_uid"], {
-                    "forks": [], "merges": [], "intermediate_for": []
-                })["forks"].append(spec_with_cid)
-                roles.setdefault(spec["merge_uid"], {
-                    "forks": [], "merges": [], "intermediate_for": []
-                })["merges"].append(spec_with_cid)
-                for uid in spec["chain_uids"]:
-                    roles.setdefault(uid, {
-                        "forks": [], "merges": [], "intermediate_for": []
-                    })["intermediate_for"].append(spec_with_cid)
+            roles = _chain_roles(self.plan)
 
             # In-place reuse map for chain nodes. A uid can be BOTH an
             # inplace-add candidate AND a chain node; the chain
@@ -1568,32 +1593,11 @@ class OpLevelTilingEngine:
                     # Step 3: if no chain provided the value AND this
                     # node is not a chain intermediate, run the natural
                     # add (this node is a fork-only of one or more
-                    # chains). When this uid carries an in-place reuse
-                    # contract (see _inplace_reuse above), write the
-                    # result INTO the dying input's buffer instead of
-                    # allocating - dual-backend, mirroring the standalone
-                    # inplace-add interceptor exactly. alpha-guard: for
-                    # reuse of input 1 the in-place form computes
-                    # b += alpha*a which only equals a + alpha*b when
-                    # alpha == 1, so reuse index 1 requires alpha == 1.
+                    # chains).
                     if value is None:
-                        if len(args) < 2:
-                            return None
-                        alpha = kwargs.get("alpha", 1.0)
-                        if len(args) > 2 and isinstance(args[2],
-                                (int, float)):
-                            alpha = args[2]
-                        _ridx = _inplace_reuse.get(_uid)
-                        if _ridx is not None and (_ridx == 0
-                                                  or float(alpha) == 1.0):
-                            _target = args[0] if _ridx == 0 else args[1]
-                            _other = args[1] if _ridx == 0 else args[0]
-                            from nbxtensor import Tensor as _NBXT_ia
-                            if isinstance(_target, _NBXT_ia) and float(alpha) == 1.0:
-                                from nbxtensor.nn.functional import add_inplace
-                                value = add_inplace(_target, _other)
+                        value = _natural_add(args, kwargs, _inplace_reuse.get(_uid))
                         if value is None:
-                            value = args[0] + args[1]
+                            return None
 
                     # Step 4: for each chain that STARTS here, stash
                     # the fork result for deferred compute at the first

@@ -257,6 +257,43 @@ class InferenceEngine:
             self._prewarm()
         return True
 
+    def _served_input_config(self, manifest: dict, cached_defaults: dict, cache_path: Path):
+        """The request the session's plan is solved for: one that names nothing, at the container's own output size and
+        frame count, with the facts of its flow and the session's own choices (context, weight width, speculation)."""
+        InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
+        # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
+        # the serving path plan for a request nobody sent - and it is the SAME
+        # InputConfig the CLI now fills from the request.
+        # The container's own output size, as the executor renders it (one authority).
+        _topo_path = self._topo_path
+        _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
+        # by the rule each request is sized with (serving/request_plan.py), of a request that names nothing
+        from neurobrix.cli.commands.run import planned_size
+        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
+        height, width = planned_size(None, cached_defaults, cache_path)
+        vae_scale = vae_scale_factor(cache_path)
+        num_frames, temporal_compression = _temporal_axis(cached_defaults, cache_path)
+
+        # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
+        # head's one row, the generating model's prompt rows
+        FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+        # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
+        # plans with
+        served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
+        return InputConfig(
+            **served_plan_fields(cached_defaults, _topology, cache_path),
+            height=height,
+            width=width,
+            vae_scale=vae_scale,
+            num_frames=num_frames,
+            temporal_compression=temporal_compression,
+            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
+                  if _topo_path.exists() else None),
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
+        )
+
     def load(self) -> None:
         """
         One-time setup: container -> Prism -> RuntimeExecutor.setup().
@@ -266,7 +303,6 @@ class InferenceEngine:
         weights persist across all subsequent requests.
         """
         from neurobrix.nbx import NBXContainer
-        PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
         RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
@@ -293,39 +329,9 @@ class InferenceEngine:
         defaults_path = cache_path / "runtime" / "defaults.json"
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
-        # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
-        # the serving path plan for a request nobody sent - and it is the SAME
-        # InputConfig the CLI now fills from the request.
-        # The container's own output size, as the executor renders it (one authority).
-        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
-        _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
-        # by the rule each request is sized with (serving/request_plan.py), of a request that names nothing
-        from neurobrix.cli.commands.run import planned_size
-        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
-        height, width = planned_size(None, cached_defaults, cache_path)
-        vae_scale = vae_scale_factor(cache_path)
-        num_frames, temporal_compression = _temporal_axis(cached_defaults, cache_path)
-
         self._hw_profile = hw_profile
-        # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
-        # head's one row, the generating model's prompt rows
-        FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-        # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
-        # plans with
-        served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
-        input_config = self._input_config = InputConfig(
-            **served_plan_fields(cached_defaults, _topology, cache_path),
-            height=height,
-            width=width,
-            vae_scale=vae_scale,
-            num_frames=num_frames,
-            temporal_compression=temporal_compression,
-            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
-                  if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
-            # captured decode steps a speculating session keeps
-            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
-        )
+        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
+        input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
         self._plan, self._input_config = self._plan_and_gate_slow(hw_profile, input_config)

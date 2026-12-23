@@ -549,9 +549,61 @@ def cmd_import(args):
         _import_body(args)
 
 
+def _accept_license(args, org: str, name: str, license_id: str, license_name: str, full_url: str) -> None:
+    """Show the model's license and record its acceptance, by flag, by environment or at the prompt; anything else ends
+    the import."""
+    from neurobrix.cli.json_out import wants_json
+
+    # Non-interactive acceptance: --accept-license flag or NBX_ACCEPT_LICENSE=1
+    accepted_via = None
+    if getattr(args, "accept_license", False):
+        accepted_via = "--accept-license"
+    elif os.environ.get("NBX_ACCEPT_LICENSE") == "1":
+        accepted_via = "NBX_ACCEPT_LICENSE=1"
+
+    # The notice is the question a person answers; accepted by flag, it is a developer line
+    _say = log.debug if accepted_via else print
+    _say("LICENSE NOTICE")
+    _say(f"   Vendor: {org}")
+    _say(f"   License: {license_name}")
+    if full_url:
+        _say(f"   Full text: {full_url}")
+    _say("   This model is distributed under the license above.")
+    _say("   NeuroBrix does not modify the original license terms.")
+    _say("   You are responsible for complying with the license.")
+    _say("   THIS LICENSE REQUIRES EXPLICIT ACCEPTANCE.")
+
+    if accepted_via:
+        _record_license_acceptance(org, name, license_id)
+        log.debug(f"   License accepted via {accepted_via}.")
+        _ev(args, "license", license=license_id, accepted_via=accepted_via)
+    else:
+        # A client never answers a prompt: under --json the licence is
+        # an explicit parameter (--accept-license) or a refusal that
+        # names it - the prompt is for a person at a terminal.
+        if wants_json(args) or not sys.stdin.isatty():
+            _print_noninteractive_license_help(args.model_ref, license_name, full_url)
+            _die(args, f"ERROR: license '{license_id}' requires explicit acceptance: "
+                 f"re-run with --accept-license (full text: {full_url or 'see the hub'})")
+
+        try:
+            reply = input("\n   Accept license terms? [yes/No]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            _print_noninteractive_license_help(args.model_ref, license_name, full_url)
+            sys.exit(1)
+
+        if reply != "yes":
+            print("   License declined. Download cancelled.")
+            sys.exit(1)
+
+        _record_license_acceptance(org, name, license_id)
+        print("   License accepted.\n")
+        _ev(args, "license", license=license_id, accepted_via="prompt")
+
+
 def _import_body(args):
     import requests
-    from neurobrix.cli.json_out import wants_json
 
     registry = args.registry or REGISTRY_URL
     model_ref = args.model_ref
@@ -679,53 +731,7 @@ def _import_body(args):
         full_url = ""
         if license_url:
             full_url = license_url if license_url.startswith("http") else f"{registry}{license_url}"
-
-        # Non-interactive acceptance: --accept-license flag or NBX_ACCEPT_LICENSE=1
-        accepted_via = None
-        if getattr(args, "accept_license", False):
-            accepted_via = "--accept-license"
-        elif os.environ.get("NBX_ACCEPT_LICENSE") == "1":
-            accepted_via = "NBX_ACCEPT_LICENSE=1"
-
-        # The notice is the question a person answers; accepted by flag, it is a developer line
-        _say = log.debug if accepted_via else print
-        _say("LICENSE NOTICE")
-        _say(f"   Vendor: {org}")
-        _say(f"   License: {license_name}")
-        if full_url:
-            _say(f"   Full text: {full_url}")
-        _say("   This model is distributed under the license above.")
-        _say("   NeuroBrix does not modify the original license terms.")
-        _say("   You are responsible for complying with the license.")
-        _say("   THIS LICENSE REQUIRES EXPLICIT ACCEPTANCE.")
-
-        if accepted_via:
-            _record_license_acceptance(org, name, license_id)
-            log.debug(f"   License accepted via {accepted_via}.")
-            _ev(args, "license", license=license_id, accepted_via=accepted_via)
-        else:
-            # A client never answers a prompt: under --json the licence is
-            # an explicit parameter (--accept-license) or a refusal that
-            # names it - the prompt is for a person at a terminal.
-            if wants_json(args) or not sys.stdin.isatty():
-                _print_noninteractive_license_help(model_ref, license_name, full_url)
-                _die(args, f"ERROR: license '{license_id}' requires explicit acceptance: "
-                     f"re-run with --accept-license (full text: {full_url or 'see the hub'})")
-
-            try:
-                reply = input("\n   Accept license terms? [yes/No]: ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                _print_noninteractive_license_help(model_ref, license_name, full_url)
-                sys.exit(1)
-
-            if reply != "yes":
-                print("   License declined. Download cancelled.")
-                sys.exit(1)
-
-            _record_license_acceptance(org, name, license_id)
-            print("   License accepted.\n")
-            _ev(args, "license", license=license_id, accepted_via="prompt")
+        _accept_license(args, org, name, license_id, license_name, full_url)
 
     if given is not None:                            # the container verified above stands for the download
         store_path, file_name = given, given.name

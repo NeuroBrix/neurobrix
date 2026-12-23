@@ -20,6 +20,7 @@ from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
     resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs, topk_k,
 )
+from .indexed_experts_fusion import fuse_indexed_bmm_pairs, gathers_stacked_experts
 import re
 import os
 
@@ -139,18 +140,14 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
     ops, execution_order, tensors = dag.get("ops", {}), dag.get("execution_order", []), dag.get("tensors", {})
 
     if family != "llm" and not declared:
-        if _fuse_indexed_bmm_pairs(ops, execution_order, tensors):
-            dag["ops"] = ops
-            dag["execution_order"] = execution_order
+        fuse_indexed_bmm_pairs(ops, execution_order, tensors, _build_consumer_map(ops, execution_order))
         return dag
 
     # Single O(N) pass: find all topk ops with k > 1
     moe_topk_uids = _wide_topks(ops, execution_order)
 
     if not moe_topk_uids:
-        if _fuse_indexed_bmm_pairs(ops, execution_order, tensors):
-            dag["ops"] = ops
-            dag["execution_order"] = execution_order
+        fuse_indexed_bmm_pairs(ops, execution_order, tensors, _build_consumer_map(ops, execution_order))
         return dag  # Not MoE - unchanged
 
     # Build maps ONCE, then update incrementally after each fusion
@@ -208,25 +205,10 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
             for out_tid in fused_op.get("output_tensor_ids", []):
                 producer_map[out_tid] = fused_uid
 
-    # A DECLARED MoE (the registry says num_experts > 1) with a router left
-    # unfused would run it as built: build-frozen routing, or every expert for
-    # every token - in silence. Refused by name instead, whichever matcher (or
-    # none) looked at it. A router is covered when its topk left the order (its
-    # layer was fused) or a fused op names it in its gate group (a multi-gate
-    # layer keeps its gates in the graph and binds their blend).
-    _fuse_indexed_bmm_pairs(ops, execution_order, tensors)
+    fuse_indexed_bmm_pairs(ops, execution_order, tensors, _build_consumer_map(ops, execution_order))
 
     if declared:
-        left = unfused_routers({"ops": ops, "execution_order": execution_order,
-                                "tensors": tensors})
-        if left:
-            named = "; ".join(
-                f"{u}: {declined.get(u, 'no matcher recognised an expert block behind it')}"
-                for u in left[:3])
-            raise RuntimeError(
-                f"ZERO FALLBACK: [MoE Fusion] {len(left)} router(s) of a declared MoE "
-                f"left unfused - {named}. Extend the matcher to this block rather "
-                "than letting the graph's unfused routing run.")
+        _refuse_unfused_routers({"ops": ops, "execution_order": execution_order, "tensors": tensors}, declined)
 
     # Update DAG
     dag["ops"] = ops
@@ -240,6 +222,25 @@ def detect_and_fuse_moe(dag: Dict[str, Any], family: str, norm_topk_prob: bool =
             f"output_sweep_removed={dead_outputs_total}")
 
     return dag
+
+
+def _refuse_unfused_routers(dag: Dict[str, Any], declined: Dict[str, str]) -> None:
+    """Refuse by name the routers of a declared MoE that no fusion covers, each with the reason its matcher gave."""
+    # A DECLARED MoE (the registry says num_experts > 1) with a router left
+    # unfused would run it as built: build-frozen routing, or every expert for
+    # every token - in silence. Refused by name instead, whichever matcher (or
+    # none) looked at it. A router is covered when its topk left the order (its
+    # layer was fused) or a fused op names it in its gate group (a multi-gate
+    # layer keeps its gates in the graph and binds their blend).
+    left = unfused_routers(dag)
+    if left:
+        named = "; ".join(
+            f"{u}: {declined.get(u, 'no matcher recognised an expert block behind it')}"
+            for u in left[:3])
+        raise RuntimeError(
+            f"ZERO FALLBACK: [MoE Fusion] {len(left)} router(s) of a declared MoE "
+            f"left unfused - {named}. Extend the matcher to this block rather "
+            "than letting the graph's unfused routing run.")
 
 
 def unfused_routers(dag: Dict[str, Any]) -> List[str]:
@@ -261,53 +262,8 @@ def unfused_routers(dag: Dict[str, Any]) -> List[str]:
     cons_map = _build_consumer_map(ops, order)
     return [
         uid for uid in wide
-        if uid not in covered and not _is_vectorized_index_moe_router(uid, ops, tensors, cons_map)
+        if uid not in covered and not gathers_stacked_experts(uid, ops, tensors, cons_map)
     ]
-
-
-def _is_vectorized_index_moe_router(
-    topk_uid: str, ops: Dict[str, Any], tensors: Dict[str, Any], consumer_map: Dict[str, List[str]]
-) -> bool:
-    """True when topk_uid dynamically gathers top-k experts from a 3D stacked expert parameter via aten::index."""
-    tk = ops.get(topk_uid) or {}
-    outs = tk.get("output_tensor_ids") or []
-    if len(outs) < 2:
-        return False
-    frontier = [outs[1]]
-    seen = set(frontier)
-    for _ in range(4):
-        nxt = []
-        for tid in frontier:
-            for cid in consumer_map.get(tid, ()):
-                cop = ops.get(cid) or {}
-                ot = cop.get("op_type")
-                if ot == "custom::indexed_bmm":
-                    in_tids = cop.get("input_tensor_ids") or []
-                    if in_tids and str(in_tids[0]).startswith("param::"):
-                        p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
-                        if len(p_shape) == 3:
-                            return True
-                elif ot == "aten::index":
-                    in_tids = cop.get("input_tensor_ids") or []
-                    if in_tids and str(in_tids[0]).startswith("param::"):
-                        p_shape = (tensors.get(in_tids[0]) or {}).get("shape") or []
-                        if len(p_shape) == 3:
-                            g_outs = cop.get("output_tensor_ids") or ()
-                            if any(
-                                (ops.get(gc) or {}).get("op_type") == "aten::bmm"
-                                for go in g_outs
-                                for gc in consumer_map.get(go, ())
-                            ):
-                                return True
-                elif ot in ("aten::view", "aten::reshape", "aten::clamp", "aten::flatten", "aten::_to_copy"):
-                    for otid in cop.get("output_tensor_ids") or ():
-                        if otid not in seen:
-                            seen.add(otid)
-                            nxt.append(otid)
-        frontier = nxt
-        if not frontier:
-            break
-    return False
 
 
 def _wide_topks(ops: Dict[str, Any], order: List[str]) -> List[str]:
@@ -2271,76 +2227,3 @@ def _unfused(dag: dict, family: str, declared: bool) -> dict:
             "built with. The fused routing is the only runnable form of this graph; its reference is the per-token "
             "oracle (nbxtensor tests/test_the_moe_route_prefill_on_a_device_is_each_token_routed_alone.py)")
     return dag
-
-
-def _fuse_indexed_bmm_pairs(
-    ops: Dict[str, Any], execution_order: List[str], tensors: Dict[str, Any]
-) -> int:
-    """Fuse single-consumer ``aten::index(W[E, M, K], [idx[N]]) -> aten::bmm(w_sel, x[N, K, P])``
-    into ``custom::indexed_bmm(W, idx, x)`` so prefill never materializes ``[N, M, K]``."""
-    cons = _build_consumer_map(ops, execution_order)
-    remove_uids: Set[str] = set()
-    fused = 0
-    for idx_uid in list(execution_order):
-        idx_op = ops.get(idx_uid)
-        if not idx_op or idx_op.get("op_type") != "aten::index":
-            continue
-        in_tids = idx_op.get("input_tensor_ids") or []
-        out_tids = idx_op.get("output_tensor_ids") or []
-        if len(in_tids) != 2 or len(out_tids) != 1:
-            continue
-        w_tid, i_tid = in_tids[0], in_tids[1]
-        w_shape = (tensors.get(w_tid) or {}).get("shape") or []
-        i_shape = (tensors.get(i_tid) or {}).get("shape") or []
-        if len(w_shape) != 3 or len(i_shape) != 1:
-            continue
-        idx_out = out_tids[0]
-        bmm_consumers = cons.get(idx_out) or []
-        if len(bmm_consumers) != 1:
-            continue
-        bmm_uid = bmm_consumers[0]
-        bmm_op = ops.get(bmm_uid)
-        if not bmm_op or bmm_op.get("op_type") != "aten::bmm":
-            continue
-        bmm_ins = bmm_op.get("input_tensor_ids") or []
-        if len(bmm_ins) != 2 or bmm_ins[0] != idx_out:
-            continue
-        x_tid = bmm_ins[1]
-        x_shape = (tensors.get(x_tid) or {}).get("shape") or (
-            (bmm_op.get("input_shapes") or [None, []])[1]
-        )
-        w_dtype = (tensors.get(w_tid) or {}).get("dtype") or (
-            (idx_op.get("input_dtypes") or [None, None])[0]
-        )
-        i_dtype = (tensors.get(i_tid) or {}).get("dtype") or (
-            (idx_op.get("input_dtypes") or [None, None])[1]
-        )
-        x_dtype = (tensors.get(x_tid) or {}).get("dtype") or (
-            (bmm_op.get("input_dtypes") or [None, None])[1]
-        )
-        bmm_op["op_type"] = "custom::indexed_bmm"
-        bmm_op["input_tensor_ids"] = [w_tid, i_tid, x_tid]
-        bmm_op["input_shapes"] = [list(w_shape), list(i_shape), list(x_shape)]
-        bmm_op["input_dtypes"] = [w_dtype, i_dtype, x_dtype]
-        bmm_op["attributes"] = {
-            "args": [
-                {"type": "tensor", "tensor_id": w_tid},
-                {"type": "tensor", "tensor_id": i_tid},
-                {"type": "tensor", "tensor_id": x_tid},
-            ],
-            "kwargs": {},
-        }
-        for t_ref in (w_tid, i_tid):
-            t_meta = tensors.get(t_ref)
-            if isinstance(t_meta, dict) and isinstance(t_meta.get("consumer_op_uids"), list):
-                t_meta["consumer_op_uids"] = [
-                    bmm_uid if c == idx_uid else c for c in t_meta["consumer_op_uids"]
-                ]
-        tensors.pop(idx_out, None)
-        remove_uids.add(idx_uid)
-        fused += 1
-    if remove_uids:
-        for u in remove_uids:
-            ops.pop(u, None)
-        execution_order[:] = [u for u in execution_order if u not in remove_uids]
-    return fused

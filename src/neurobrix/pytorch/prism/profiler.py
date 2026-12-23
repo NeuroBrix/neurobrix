@@ -721,6 +721,19 @@ class ActivationProfiler:
                 out.add(sid)
         return out
 
+    def _pixel_extent(self, name: str, input_config: InputConfig) -> Optional[int]:
+        """The extent the request gives a time, height or width axis counted in pixels; None for a time axis when the
+        request names no frame count."""
+        if name == "time" and input_config.chunk_frames is not None:
+            return int(input_config.chunk_frames)
+        if name == "time" and input_config.num_frames:
+            return input_config.num_frames
+        if name != "time":
+            if getattr(input_config, name) is None:
+                self._raise_missing_axis(name)
+            return getattr(input_config, name)
+        return None
+
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
         """{symbol id: extent} of THIS graph at the request: each symbol its table declares, bound by its NAME, then by
@@ -803,16 +816,9 @@ class ActivationProfiler:
             name = info.get("name")
             built = built_at[sid]
             if pixel_space and name in ("time", "height", "width"):
-                if name == "time" and input_config.chunk_frames is not None:
-                    symbol_map[sid] = int(input_config.chunk_frames)
-                    continue
-                if name == "time" and input_config.num_frames:
-                    symbol_map[sid] = input_config.num_frames
-                    continue
-                if name != "time":
-                    if getattr(input_config, name) is None:
-                        self._raise_missing_axis(name)
-                    symbol_map[sid] = getattr(input_config, name)
+                extent = self._pixel_extent(name, input_config)
+                if extent is not None:
+                    symbol_map[sid] = extent
                     continue
                 # "time" without a runtime num_frames: fall through to the
                 # standard binding below (build value).

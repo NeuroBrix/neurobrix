@@ -113,6 +113,17 @@ def _refuse_the_other_branch(is_triton: bool, what: str) -> None:
                            f"(the PyTorch engine's is pytorch/strategies/zero3.py)")
 
 
+def _two_largest_streamed_bytes(real_blocks: Dict[int, Dict[str, Any]], resident: Set[int],
+                                cpu_originals: Dict[str, Any]) -> int:
+    """The bytes the 2-block window holds at most: the two largest blocks that are streamed."""
+    return int(sum(sorted((
+        sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
+                else getattr(cpu_originals[t], "nbytes", 0))
+            for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
+        for b in real_blocks if b not in resident
+    ), reverse=True)[:2]))
+
+
 class Zero3Strategy(TritonStrategy):
     """CPU offload with block-wise GPU ratchet pipelining, on the Triton engine (NBXTensor, zero torch).
 
@@ -507,6 +518,17 @@ class Zero3Strategy(TritonStrategy):
         state['current_block'] = -1
         state['fresh_pass'] = True
 
+    def _say_ratchet_built(self, component_name: str, state: Dict[str, Any], n_blocks: int) -> None:
+        """Log what the ratchet keeps on the card and what it streams, beside what the plan granted."""
+        resident = state['resident']
+        n_res = len([b for b in resident if b >= 0])
+        logger.debug(f"[Zero3] {component_name}: ratchet built - {n_blocks} blocks, "
+            f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
+            f"{state['resident_bytes'] / 2**20:.0f} MB kept on the card (plan: "
+            f"{self._resident_budget_mb(component_name):.0f} MB), "
+            f"{len(state['streamed'])} streamed per pass through a 2-block window, "
+            f"path=triton, stream={'async' if state['transfer_stream'] else 'sync'}")
+
     def _build_ratchet_state(
         self, component_name: str, executor: Any
     ) -> Optional[Dict[str, Any]]:
@@ -583,22 +605,7 @@ class Zero3Strategy(TritonStrategy):
         nonblock = blocks.get(-1)
         if nonblock is not None and nonblock.get('weight_tensor_ids'):
             cpu_originals.update(self._snapshot_cpu_originals(executor, {-1: nonblock}))
-        # Flow-only non-block weights (e.g. token_embed, ple_token_embed) are loaded onto
-        # the GPU arena by weight_loader without appearing in graph op inputs, so `nonblock`
-        # misses them. Count every GPU-resident weight outside `real_blocks` against `budget`.
-        block_tids = {tid for entry in real_blocks.values() for tid in entry.get('weight_tensor_ids', ())}
-        nonblock_tids = set(nonblock.get('weight_tensor_ids', ())) if nonblock is not None else set()
-        seen_ids = {id(cpu_originals[tid]) for tid in nonblock_tids if tid in cpu_originals}
-        extra_on_card = 0
-        for wname, wt in (getattr(executor, "_weights", None) or getattr(executor, "weights", None) or {}).items():
-            if wname == "_arenas" or f"param::{wname}" in block_tids or wname in block_tids:
-                continue
-            dev = getattr(wt, "device", None)
-            if dev is not None and getattr(dev, "kind", None) != "cpu" and id(wt) not in seen_ids:
-                nbytes_fn = getattr(wt, "nbytes", None)
-                if callable(nbytes_fn):
-                    extra_on_card += int(nbytes_fn())
-                    seen_ids.add(id(wt))
+        extra_on_card = self._unlisted_card_bytes(executor, real_blocks, nonblock, cpu_originals)
         budget = int(self._resident_budget_mb(component_name) * 1024 * 1024)
         resident, resident_bytes = self._resident_blocks(
             nonblock, real_blocks, cpu_originals, budget, extra_on_card=extra_on_card
@@ -624,12 +631,7 @@ class Zero3Strategy(TritonStrategy):
             'executor': executor,
             'resident': resident,
             'resident_bytes': int(resident_bytes),
-            'window_bytes': int(sum(sorted((
-                sum(int(cpu_originals[t].nbytes() if callable(getattr(cpu_originals[t], "nbytes", None))
-                        else getattr(cpu_originals[t], "nbytes", 0))
-                    for t in real_blocks[b].get('weight_tensor_ids', ()) if t in cpu_originals)
-                for b in real_blocks if b not in resident
-            ), reverse=True)[:2])),
+            'window_bytes': _two_largest_streamed_bytes(real_blocks, resident, cpu_originals),
             'streamed': [b for b in sorted(real_blocks) if b not in resident],
             'fresh_pass': False,
         }
@@ -640,13 +642,7 @@ class Zero3Strategy(TritonStrategy):
             self._prefetch_block(state, -1, is_triton)
             self._wait_for_block(state, -1, is_triton)
             self._install_block_on_arena(state, -1)
-        n_res = len([b for b in resident if b >= 0])
-        logger.debug(f"[Zero3] {component_name}: ratchet built - {len(real_blocks)} blocks, "
-            f"{n_res} resident + {'non-block weights + ' if -1 in resident else ''}"
-            f"{resident_bytes / 2**20:.0f} MB kept on the card (plan: "
-            f"{self._resident_budget_mb(component_name):.0f} MB), "
-            f"{len(state['streamed'])} streamed per pass through a 2-block window, "
-            f"path=triton, stream={'async' if transfer_stream else 'sync'}")
+        self._say_ratchet_built(component_name, state, len(real_blocks))
         return state
 
     @staticmethod
@@ -693,6 +689,28 @@ class Zero3Strategy(TritonStrategy):
             elif bidx != -1:
                 break
         return resident, spent
+
+    @staticmethod
+    def _unlisted_card_bytes(executor: Any, real_blocks: Dict[int, Dict[str, Any]], nonblock: Optional[Dict[str, Any]],
+                             cpu_originals: Dict[str, Any]) -> int:
+        """The bytes of the weights the loader already placed on the card that no block of the graph lists."""
+        # Flow-only non-block weights (e.g. token_embed, ple_token_embed) are loaded onto
+        # the GPU arena by weight_loader without appearing in graph op inputs, so `nonblock`
+        # misses them. Count every GPU-resident weight outside `real_blocks` against `budget`.
+        block_tids = {tid for entry in real_blocks.values() for tid in entry.get('weight_tensor_ids', ())}
+        nonblock_tids = set(nonblock.get('weight_tensor_ids', ())) if nonblock is not None else set()
+        seen_ids = {id(cpu_originals[tid]) for tid in nonblock_tids if tid in cpu_originals}
+        extra_on_card = 0
+        for wname, wt in (getattr(executor, "_weights", None) or getattr(executor, "weights", None) or {}).items():
+            if wname == "_arenas" or f"param::{wname}" in block_tids or wname in block_tids:
+                continue
+            dev = getattr(wt, "device", None)
+            if dev is not None and getattr(dev, "kind", None) != "cpu" and id(wt) not in seen_ids:
+                nbytes_fn = getattr(wt, "nbytes", None)
+                if callable(nbytes_fn):
+                    extra_on_card += int(nbytes_fn())
+                    seen_ids.add(id(wt))
+        return extra_on_card
 
     @staticmethod
     def _host_bytes(entry: Dict[str, Any], cpu_originals: Dict[str, Any], on_card: bool = False) -> int:

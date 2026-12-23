@@ -37,7 +37,7 @@ import os
 import time
 import numpy as np
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.module.tokenizer.contract import facts_of   # every special id a decode reads (contract 2.3)
@@ -144,6 +144,25 @@ class _ContextEmbedsBuffer:
         self._len += step
 
 
+class _PerLayerRows:
+    """The per-layer embedding rows of the context, one entry a forward, kept so a forward over the whole context reads
+    them all again."""
+
+    def __init__(self, read: Callable[[List[int]], Tensor], pad_id: int) -> None:
+        self._read = read                       # token ids -> their rows, [1, S, *per-layer shape]
+        self.pad_id = pad_id
+        self._history: List[Tensor] = []
+
+    def append(self, tok_ids: List[int]) -> None:
+        self._history.append(self._read(tok_ids))
+
+    def feed(self, one_token: bool) -> Tensor:
+        """The rows of this forward: the last entry's when it runs one token, else every row so far."""
+        if one_token:
+            return self._history[-1]
+        return nbxtensor.cat(self._history, dim=1) if len(self._history) > 1 else self._history[0]
+
+
 class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     """Vision-conditioned LLM (R33): encode image → merge embeds →
     mrope decode. Mirror of pytorch/core/flow/vlm.py VLMEngine."""
@@ -228,9 +247,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
@@ -506,9 +523,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
@@ -688,9 +703,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
@@ -920,6 +933,44 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         return (lm_name, TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)),
                 LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(topology)))
 
+    def _request_sampler(self, defaults: Dict[str, Any]) -> CombinedSampler:
+        """The sampler of the request, its settings read from the request then the container; a setting this decode does not
+        implement is refused by name."""
+        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
+        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
+        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        return sampler
+
+    def _per_layer_rows(self, lm_name: str, lm_tensors: Dict[str, Any], dtype) -> Optional[_PerLayerRows]:
+        """The rows every layer of the decoder reads beside its embeddings, from the container's per-layer token table;
+        None when it declares none."""
+        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)
+        if ple_table is None:
+            return None
+        ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
+        ple_pad = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require_one("pad_token_id")
+        ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
+
+        def _embed_ple(tok_ids: List[int]) -> Tensor:
+            return ple_rows([tok_ids], dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
+
+        return _PerLayerRows(_embed_ple, ple_pad)
+
+    def _bind_step(self, feed_embeds: Tensor, seq_len: int, ple: Optional[_PerLayerRows], one_token: bool) -> None:
+        """Hand the decoder one forward's inputs: its embeddings, their positions at the end of the `seq_len` rows of the
+        context, and the per-layer rows when it reads them."""
+        resolved = self.ctx.variable_resolver.resolved
+        _s = int(feed_embeds.shape[1])
+        position_ids = Tensor.from_numpy(np.arange(seq_len - _s, seq_len, dtype=np.int64).reshape(1, -1))
+        resolved["inputs_embeds"] = feed_embeds
+        resolved["global.inputs_embeds"] = feed_embeds
+        resolved["position_ids"] = position_ids
+        resolved["global.position_ids"] = position_ids
+        if ple is not None:
+            feed_ple = ple.feed(one_token)
+            resolved["per_layer_inputs"] = feed_ple
+            resolved["global.per_layer_inputs"] = feed_ple
+
     def _execute_patch_pos_ple_vlm(
         self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
     ) -> Dict[str, Any]:
@@ -944,25 +995,16 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
         # contract deletes, and 128 was a number of the engine.
         max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (triton)"))
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("vlm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         self._ensure_weights_loaded(lm_name)
 
-        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)       # the rows every layer reads, or None
-        if ple_table is not None:
-            ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
-            ple_pad = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require_one("pad_token_id")
-            ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
-
-        def _embed_ple(tok_ids: List[int]) -> Tensor:
-            return ple_rows([tok_ids], dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
-
+        ple = self._per_layer_rows(lm_name, lm_tensors, dtype)
         context_embeds = self._context_of(turn, token_rows, placed, dtype)
-        ple_hist: Optional[List[Tensor]] = None if ple_table is None else [_embed_ple(turn.row_ids(ple_pad))]
+        if ple is not None:
+            ple.append(turn.row_ids(ple.pad_id))
 
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -971,20 +1013,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):
-            S = _ctx_buf.seq_len
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            _s = int(feed_embeds.shape[1])
-            position_ids = Tensor.from_numpy(np.arange(S - _s, S, dtype=np.int64).reshape(1, -1))
-            resolved["inputs_embeds"] = feed_embeds
-            resolved["global.inputs_embeds"] = feed_embeds
-            resolved["position_ids"] = position_ids
-            resolved["global.position_ids"] = position_ids
-            if ple_hist is not None:
-                feed_ple = ple_hist[-1] if _steps.one_token else (
-                    nbxtensor.cat(ple_hist, dim=1) if len(ple_hist) > 1 else ple_hist[0]
-                )
-                resolved["per_layer_inputs"] = feed_ple
-                resolved["global.per_layer_inputs"] = feed_ple
+            self._bind_step(feed_embeds, _ctx_buf.seq_len, ple, _steps.one_token)
 
             _steps.before_run()
             self._execute_component(lm_name, "forward", None)
@@ -1002,8 +1032,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             _ctx_buf.append(token_rows([[next_token]], dtype=dtype))
-            if ple_hist is not None:
-                ple_hist.append(_embed_ple([next_token]))
+            if ple is not None:
+                ple.append([next_token])
 
         resolved["global.generated_token_ids"] = generated_ids
         if not self.ctx.persistent_mode:
