@@ -362,6 +362,7 @@ def test_dual_expert_guidance_scale_resolution_and_passes(tmp_path):
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from tests.unit.flow.denoising_loop import Loop, put_under_the_triton_flows, tensor
     if branch == "triton":
         put_under_the_triton_flows(monkeypatch)
@@ -416,7 +417,7 @@ def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, 
 # ---------------------------------------------------------------------------
 
 def test_vace_control_scale_both_branches_and_zero_torch(tmp_path):
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.core.runtime.resolution.vace_spec import resolve_control_scale
     from neurobrix.pytorch.core.runtime.resolution import vace_control_conditioning as pt_vace
@@ -567,6 +568,7 @@ def test_c25_serving_engine_and_http_video_route(tmp_path):
 
 
 def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
+    pytest.importorskip("torch")
     from neurobrix.pytorch.core.cfg.engine import CFGEngine
     from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     from neurobrix.triton.cfg.engine import TritonCFGEngine
@@ -612,6 +614,7 @@ def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
 
 
 def test_carbon_audit_dual_expert_mixed_neutral_cfg_warm_media_and_torchvision_fit(tmp_path):
+    pytest.importorskip("torch")
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import _attach_optional_warm_kwargs
     from neurobrix.core.module.vision.vace_inputs import _fit_source_clip_frame

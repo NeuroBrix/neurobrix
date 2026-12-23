@@ -67,7 +67,6 @@ def _qwen25_coder_defaults() -> dict:
 
 def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     """Amendment 61 §4: bit-exact reproduction of all 6 table_sha256 hashes and float64 scales."""
-    import torch
     from neurobrix.core.runtime.long_context import yarn_inv_freq, yarn_scale
 
     assert math.isclose(yarn_scale(2.0), 1.0693147180559945, rel_tol=0.0, abs_tol=1e-15)
@@ -75,6 +74,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     assert math.isclose(yarn_scale(4.0), 1.138629436111989, rel_tol=0.0, abs_tol=1e-15)
     assert yarn_scale(4.0, attention_factor=1.25) == 1.25
 
+    torch = pytest.importorskip("torch")
     cases = [
         ("Qwen2.5-Coder", 128, 1_000_000.0, 32768, 4.0, "427ed49dc1d6e18683800eca336467c70fc6817bfdae8a61166cbc7e01b05cb1"),
         ("Qwen3-Coder", 128, 10_000_000.0, 262144, 4.0, "3d93ec356591e5333dcc6d9f07a981cc5fd6e7326083d6118c43b8e726252b95"),
@@ -189,7 +189,7 @@ def _make_rope_dag(base_inv_freq: np.ndarray) -> dict:
 
 def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     """QA sentences 1 & 4: DAG patch survives optimization passes on BOTH branches and matches transformers YaRN logits."""
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.runtime.graph_executor import GraphExecutor
 
@@ -492,7 +492,7 @@ def test_a15a_play_turn_conversation_crosses_native_without_compaction_and_repre
 def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     """QA sentences 1 & 4: (a) 4D rotate_half DAG triggers real custom::rope_fused carrying YaRN scale, fused == unfused,
     native untouched; (b) real transformers 5.2.0 Qwen2ForCausalLM final logits match PyTorch & Triton/NumPy patched YaRN."""
-    import torch
+    torch = pytest.importorskip("torch")
     from transformers import Qwen2Config, Qwen2ForCausalLM
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops

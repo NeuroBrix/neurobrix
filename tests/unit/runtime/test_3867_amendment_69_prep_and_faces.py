@@ -6,7 +6,11 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
-import cv2
+cv2 = None
+try:
+    import cv2  # type: ignore
+except ImportError:
+    pass
 import numpy as np
 import pytest
 
@@ -114,6 +118,7 @@ def test_contract_refusals_missing_keys_and_unknown_methods():
 
 
 def test_rounding_floor_vs_nearest_even_and_short_side_forward_filter():
+    pytest.importorskip("cv2")
     vals = np.array([0.5, 1.5, 2.5, 3.5, 2.9], dtype=np.float32)
     assert list(round_to_u8(vals, "floor")) == [0, 1, 2, 3, 2]
     assert list(round_to_u8(vals, "nearest_even")) == [0, 2, 2, 4, 3]
@@ -141,6 +146,7 @@ def test_rounding_floor_vs_nearest_even_and_short_side_forward_filter():
 
 
 def test_flow_wheel_keeps_padding_duplicates_first_and_refuses_single_frame():
+    pytest.importorskip("cv2")
     prep = _raft_prep()
     f0 = np.full((250, 436, 3), 50, dtype=np.uint8)
     f1 = np.full((250, 436, 3), 120, dtype=np.uint8)
@@ -164,6 +170,7 @@ def test_flow_wheel_keeps_padding_duplicates_first_and_refuses_single_frame():
 
 
 def test_opencv_bgr_to_grey_exact_rgb_weights():
+    pytest.importorskip("cv2")
     # Pure red [255, 0, 0] treated as BGR by cv2.COLOR_BGR2GRAY -> round(0.114 * 255) = 29
     # Pure blue [0, 0, 255] treated as BGR by cv2.COLOR_BGR2GRAY -> round(0.299 * 255) = 76
     img = np.zeros((2, 2, 3), dtype=np.uint8)
@@ -210,6 +217,7 @@ def test_face_detection_strict_score_threshold_at_097():
 
 
 def test_face_restoration_v3_fixes_noises_default_false_and_oom(caplog):
+    pytest.importorskip("cv2")
     spec = _face_spec()
     # 1. 15 noises in exact order, two faces -> two distinct draws
     rng = np.random.default_rng(42)
@@ -263,6 +271,7 @@ def test_face_restoration_v3_fixes_noises_default_false_and_oom(caplog):
 
 
 def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp_path):
+    pytest.importorskip("cv2")
     # Create a tiny VACE topology with prepared_by: pose -> [det, pose]
     cdir = tmp_path / "vace_model"
     (cdir / "components" / "transformer").mkdir(parents=True)
@@ -376,7 +385,8 @@ class _HostNBX:
 
 
 def test_real_picture_preparation_handlers_pytorch_and_triton_standalone_save(tmp_path, monkeypatch):
-    import torch
+    pytest.importorskip("cv2")
+    torch = pytest.importorskip("torch")
     from nbxtensor import DType
     import neurobrix.triton.flow.picture_preparation as tr_prep_mod
     monkeypatch.setattr(tr_prep_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
@@ -416,7 +426,8 @@ def test_real_picture_preparation_handlers_pytorch_and_triton_standalone_save(tm
 
 @pytest.mark.parametrize("outscale", [1.0, 2.0, 3.5])
 def test_real_face_restoration_handlers_pytorch_and_triton_parity_and_alpha(outscale, monkeypatch):
-    import torch
+    pytest.importorskip("cv2")
+    torch = pytest.importorskip("torch")
     from nbxtensor import DType
     import neurobrix.triton.flow.face_restoration as tr_face_mod
     monkeypatch.setattr(tr_face_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
