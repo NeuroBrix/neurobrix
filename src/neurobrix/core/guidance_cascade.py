@@ -30,6 +30,16 @@ def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         scale = defaults.get("guidance_scale")
     scale = None if scale is None else float(scale)
     if (topology.get("flow") or {}).get("type") == DIFFUSION_FLOW:
-        return scale, guidance_mode_of(cache_path, topology) == "cfg"
+        g_mode = guidance_mode_of(cache_path, topology)
+        guidances = defaults.get("guidances")
+        if g_mode == "embedded" and isinstance(guidances, Mapping) and isinstance(guidances.get("classifier_free"), Mapping):
+            from neurobrix.core.module.vision.image_guidance import resolve_flex_guidance
+            res = dict(resolved or {})
+            if res.get("_explicit_cfg") is False:
+                res.pop("global.guidance_scale", None)
+            flex = resolve_flex_guidance(defaults, res)
+            if flex["mode"] == "classifier_free":
+                return float(flex["guidance_scale"]), bool(flex["do_cfg"])
+        return scale, g_mode == "cfg"
     component = guided_decode_component(topology)
     return scale, component is not None and component_guides(cache_path, component, scale)

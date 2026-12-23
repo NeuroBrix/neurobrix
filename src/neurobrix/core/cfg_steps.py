@@ -253,7 +253,8 @@ class CFGSteps:
         return bh, bs
 
     def _batch_guidance_masks(self, neg_mask, pos_mask, n: int, pag_scale, cat_fn, ones_fn):
-        solver_tm = getattr(getattr(self._ctx.modules.get("scheduler"), "solver", None), "text_mask", None)
+        mods = getattr(self._ctx, "modules", None) or {}
+        solver_tm = getattr(getattr(mods.get("scheduler"), "solver", None), "text_mask", None)
         if solver_tm is False:
             return cat_fn([ones_fn(pos_mask)] * n, dim=0)
         if solver_tm is True:

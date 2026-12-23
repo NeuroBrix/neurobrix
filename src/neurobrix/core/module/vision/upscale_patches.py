@@ -66,11 +66,11 @@ def resolve_tile_spec(cache_path: Path, resolved: Optional[Mapping[str, Any]] = 
     mult = read_fact(tiling, "multiple_of", where=where, kind=int)
     if mult < 1:
         raise ValueError(f"{where} multiple_of must be >= 1, got {mult}")
-    if tile % mult != 0:
-        raise ValueError(f"tile ({tile}) must be a multiple of multiple_of ({mult}).")
     default_margin = read_fact(tiling, "margin", where=where, kind=int)
     pre_pad = read_fact(tiling, "pre_pad", where=where, kind=int, nullable=True)
     if join == "crop":
+        if tile % mult != 0:
+            raise ValueError(f"tile ({tile}) must be a multiple of multiple_of ({mult}).")
         pad = int(asked["global.tile_pad"]) if asked.get("global.tile_pad") is not None else default_margin
         if pad < 0:
             raise ValueError(f"tile_pad (margin) must be >= 0, got {pad}")

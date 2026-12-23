@@ -201,14 +201,14 @@ class SASolver(TrainSigmas):
     def _plan(self, i: int) -> StepPlan:
         n_steps = len(self.timesteps)
         corrected = None
-        if i > 0:
+        if i > 0 and self._lower_nums > 0:
             prev_c_ord = min(self._c_order, n_steps - (i - 1) + 1) if self.facts["lower_order_final"] else self._c_order
             prev_c_ord = min(prev_c_ord, max(1, self._lower_nums + 1))
             corrected = self._build_update(i, prev_c_ord, self._tau_at(i - 1), is_corrector=True)
         p_ord = min(self._p_order, n_steps - i) if self.facts["lower_order_final"] else self._p_order
         p_ord = min(p_ord, self._lower_nums + 1)
         prev = self._build_update(i, p_ord, self._tau_at(i), is_corrector=False)
-        return StepPlan(prev, converted=self._converted(i), corrected=corrected, draws=1)
+        return StepPlan(prev, converted=self._converted(i), corrected=corrected, draws=1 if "noise" in prev else 0)
 
     def noise_blend(self) -> Tuple[float, float]:
         self._drawn()

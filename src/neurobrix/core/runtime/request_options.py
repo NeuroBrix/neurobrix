@@ -360,6 +360,18 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "face_enhance": lambda m, g: isinstance((m.flow or {}).get("face_enhance"), Mapping)}
 
 
+def _has_masked_start(m: Model) -> bool:
+    from neurobrix.core.config.container_contract import ContractRefusal, component_config
+    for comp in ((m.flow or {}).get("loop") or {}).get("components") or ():
+        try:
+            cfg, _ = component_config(m.cache_path, comp)
+        except (ContractRefusal, FileNotFoundError, KeyError):
+            continue
+        if isinstance(cfg, Mapping) and isinstance(cfg.get("masked_start"), Mapping):
+            return True
+    return False
+
+
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
     """A strength is how far the latents of an image or a video are noised: a model told by a control reads none."""
     from neurobrix.core.flow.latent_conditioning import has_vace_control
@@ -385,7 +397,9 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]
-    if "strength" in kept and not _starts_from_noised_latents(model, mode):
+    if "strength" in kept and not _starts_from_noised_latents(model, mode) and not (
+        kept.get("reference_image") and _has_masked_start(model)
+    ):
         unread.append("strength")
     unread.sort(key=asked.index)
     said = []

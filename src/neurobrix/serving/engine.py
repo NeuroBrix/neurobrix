@@ -582,6 +582,14 @@ class InferenceEngine:
         if not src:
             return None
         opts = extract_upscale_options(asked)
+        adv_keys = ("outscale", "alpha_upsampler", "ext", "face_enhance", "input_video", "fps", "pre_pad", "pad_size")
+        needs_adv = any(opts.get(k) is not None for k in adv_keys)
+        if not needs_adv:
+            from PIL import Image
+            with Image.open(str(src)) as _im:
+                needs_adv = _im.mode not in ("RGB",)
+            if not needs_adv:
+                return None
         input_var = next((k for k in inputs if k.startswith("global.") and k not in ("global.mode",)), "global.pixel_values")
         def _run_arr(arr_nchw, tile_ov):
             res = self._executor.execute({input_var: arr_nchw, **tile_ov})

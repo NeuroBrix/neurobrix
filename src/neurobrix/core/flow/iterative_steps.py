@@ -396,7 +396,11 @@ class IterativeSteps:
         if explicit is not None:
             return key in explicit
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
-        return key in vr.resolved and vr.resolved.get(key) != defaults.get(default_key)
+        vr_defs = getattr(vr, "defaults", None) or {}
+        base_val = vr_defs.get(default_key, defaults.get(default_key))
+        if base_val is None:
+            return False
+        return key in vr.resolved and vr.resolved.get(key) != base_val
 
     def _prepare_run_overrides(self) -> None:
         """Apply C17/C18 scheduler choice, C10 Flex CFG switch, and C11 PixArt masked_start setup before pre_loop."""
@@ -437,7 +441,17 @@ class IterativeSteps:
                 if not exp_steps and flex.get("num_inference_steps") is not None:
                     vr.set("global.num_inference_steps", int(flex["num_inference_steps"]))
                 self._override_do_cfg = bool(flex["do_cfg"])
+                if getattr(self, "_cfg_engine", None) is not None and flex.get("guidance_scale") is not None:
+                    self._cfg_engine.guidance_scale = float(vr.resolved.get("global.guidance_scale", flex["guidance_scale"]))
         self._init_pixart_masked_start()
+
+    def _finish_main_loop(self, progress, ckpt, sc) -> None:
+        progress.done()
+        if ckpt is not None:
+            ckpt.clear()
+        if sc is not None:
+            sc.report()
+        self._restore_run_overrides()
 
     def _restore_run_overrides(self) -> None:
         """Restore per-request overrides so warm requests stay isolated (#10, #20)."""
@@ -488,7 +502,9 @@ class IterativeSteps:
         )
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
         br = getattr(self.ctx, "binned_request", None)
-        if br is not None and getattr(br, "requested", None) is not None:
+        if vr.resolved.get("global.requested_height") and vr.resolved.get("global.requested_width"):
+            h, w = int(vr.resolved["global.requested_height"]), int(vr.resolved["global.requested_width"])
+        elif br is not None and getattr(br, "requested", None) is not None:
             h, w = int(br.requested[0]), int(br.requested[1])
         else:
             h = int(vr.resolved.get("global.height") or defaults.get("height") or 1024)
@@ -515,8 +531,10 @@ class IterativeSteps:
     def _rebind_pixart_reference_size(self, vr, bhw) -> None:
         vr.set("global.height", bhw[0])
         vr.set("global.width", bhw[1])
-        if isinstance(getattr(vr, "runtime_defaults", None), dict):
-            vr.runtime_defaults.update(height=bhw[0], width=bhw[1], latent_height=bhw[0] // 8, latent_width=bhw[1] // 8)
+        for attr in ("defaults", "runtime_defaults"):
+            d = getattr(vr, attr, None)
+            if isinstance(d, dict):
+                d.update(height=bhw[0], width=bhw[1], latent_height=bhw[0] // 8, latent_width=bhw[1] // 8)
         state_key = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("state_variable")
         existing = vr.resolved.get(state_key) if state_key else None
         if existing is not None and hasattr(existing, "shape") and len(existing.shape) == 4 and (int(existing.shape[2]) != bhw[0] // 8 or int(existing.shape[3]) != bhw[1] // 8):

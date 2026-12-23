@@ -542,6 +542,10 @@ def route_generic_input(family: str, args) -> Optional[str]:
     args.input = None
     if not candidates:
         return None
-    _, attr = _select_file_flag(family, candidates, getattr(args, "mode", None))
+    if set(candidates) == {"--input-image", "--input-video"} or {c[1] for c in candidates if isinstance(c, tuple) and len(c) >= 2} == {"input_image", "input_video"}:
+        from neurobrix.core.module.vision.upscale_pipeline import VIDEO_EXTENSIONS
+        attr = "input_video" if Path(str(raw_input)).suffix.lower() in VIDEO_EXTENSIONS else "input_image"
+    else:
+        _, attr = _select_file_flag(family, candidates, getattr(args, "mode", None))
     setattr(args, attr, raw_input)
     return attr

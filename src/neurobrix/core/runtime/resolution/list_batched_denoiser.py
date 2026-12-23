@@ -326,8 +326,13 @@ def _clamp_norm_per_image(pos: Any, guided: Any, norm_cap: float, from_numpy_fn=
     if b <= 1:
         pos_f = pos.float()
         g_f = guided.float()
-        ori_norm = math.sqrt(float((pos_f * pos_f).sum().item()))
-        new_norm = math.sqrt(float((g_f * g_f).sum().item()))
+        if hasattr(pos_f, "sum"):
+            ori_norm = math.sqrt(float((pos_f * pos_f).sum().item()))
+            new_norm = math.sqrt(float((g_f * g_f).sum().item()))
+        else:
+            import numpy as np
+            ori_norm = float(np.linalg.norm(pos_f.numpy()))
+            new_norm = float(np.linalg.norm(g_f.numpy()))
         max_norm = ori_norm * float(norm_cap)
         if new_norm > max_norm and new_norm > 0.0:
             return guided * (max_norm / new_norm)

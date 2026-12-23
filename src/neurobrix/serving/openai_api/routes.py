@@ -1068,6 +1068,17 @@ def _spool_image_media(door, body: Dict[str, Any], params: Dict[str, Any], spool
     return spool
 
 
+def _parse_upscale_numbers(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    for k, kind, lo in (
+        ("outscale", float, 1e-9), ("fps", float, 1e-9),
+        ("tile", int, 1), ("tile_pad", int, 0), ("tile_overlap", int, 0),
+        ("pre_pad", int, 0), ("patches_size", int, 1), ("padding", int, 0), ("pad_size", int, 0),
+    ):
+        v = _number(body, k, kind, lo)
+        if v is not None:
+            params[k] = v
+
+
 def images_generations(door, handler, body) -> Dict[str, Any]:
     from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
     _check_keys({k: v for k, v in body.items() if k != "n"}, _IMAGE_KEYS, "/v1/images/generations")
@@ -1098,6 +1109,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
         if body.get(key) not in (None, ""):
             params[name] = body[key]
     _parse_size(body, params)
+    _parse_upscale_numbers(body, params)
     steps = _number(body, "steps", int, 1)
     if steps is not None:
         params["steps"] = steps

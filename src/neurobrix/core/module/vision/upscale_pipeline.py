@@ -150,10 +150,13 @@ def upscale_rgb_array(
         ps = int(options["pad_size"])
         if ps < 0:
             raise ValueError(f"pad_size must be >= 0, got {ps}")
-        facts["do_pad"] = ps > 0
-        facts["pad_size"] = ps
-        facts.setdefault("pad_when_aligned", False)
-        facts.setdefault("pad_mode", "reflect")
+        if facts.get("patches") is not None:
+            facts["border_pad"] = ps
+        else:
+            facts["do_pad"] = ps > 0
+            facts["pad_size"] = ps
+            facts.setdefault("pad_when_aligned", False)
+            facts.setdefault("pad_mode", "reflect")
     op = output_processor if output_processor is not None else _output_processor_of(cache_path)
     nchw, origin = upscale_array((np.clip(rgb_01, 0.0, 1.0) * 255.0).astype(np.float32), facts)
     if pre_pad > 0:
@@ -311,10 +314,17 @@ def make_face_callbacks(executor: Any, topology: Mapping[str, Any]):
         return None
     det_name, rest_name = face_components_of(topology)
 
+    def _port_of(comp_name: str) -> str:
+        for conn in topology.get("connections") or ():
+            to = str(conn.get("to") or "")
+            if to.startswith(f"{comp_name}."):
+                return to.split(".", 1)[1]
+        return "input"
+
     def _run_comp(comp_name: str, inp: np.ndarray) -> np.ndarray:
         execs = getattr(executor, "executors", None)
         if isinstance(execs, Mapping) and comp_name in execs:
-            out = execs[comp_name].run({"input": inp})
+            out = execs[comp_name].run({_port_of(comp_name): inp})
             val = next(iter(out.values())) if isinstance(out, Mapping) else out
             return tensor_to_numpy_f32(val)
         out = executor.execute({f"{comp_name}.input": inp})

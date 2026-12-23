@@ -82,12 +82,24 @@ class TritonCFGEngine(CFGSteps):
         contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
         triton/guidance_conditioning; `none`: one unguided pass).
         """
+        vr = ctx.variable_resolver
         try:
-            cli = ctx.variable_resolver.get("global.guidance_scale")
+            cli = vr.get("global.guidance_scale")
         except KeyError:
             cli = None
+        vr_res = getattr(vr, "resolved", None) or {}
+        vr_defs = getattr(vr, "defaults", None) or {}
+        exp_keys = getattr(vr, "explicit_keys", None)
+        base_gs = vr_defs.get("guidance_scale", (ctx.pkg.defaults or {}).get("guidance_scale"))
+        exp_cfg = ("global.guidance_scale" in exp_keys) if exp_keys is not None else (cli is not None and cli != base_gs)
+        res_cfg = {
+            "global.guidance_scale": cli,
+            "global.guidance_mode": vr_res.get("global.guidance_mode"),
+            "global.negative_prompt": vr_res.get("global.negative_prompt"),
+            "_explicit_cfg": exp_cfg,
+        }
         guidance_scale, do_cfg = guidance_cascade(
-            ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli}, ctx.pkg.cache_path)
+            ctx.pkg.topology, ctx.pkg.defaults, res_cfg, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(

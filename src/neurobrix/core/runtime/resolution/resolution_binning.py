@@ -235,4 +235,7 @@ def rebind_request_size(inputs: Mapping[str, Any], binned: BinnedRequest) -> Dic
     for key in ("width", "global.width"):
         if key in out:
             out[key] = binned.binned[1]
+    if "global.reference_image" in out:
+        out["global.requested_height"] = int(binned.requested[0])
+        out["global.requested_width"] = int(binned.requested[1])
     return out

@@ -705,13 +705,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                     self.ctx.variable_resolver.set(state_key, current_state)
             self._checkpoint_save(_ckpt, step_idx, num_steps, state_key, driver)
             _progress.step(step_idx)
-        _progress.done()
-        if _ckpt is not None:
-            _ckpt.clear()         # the render finished; the insurance expires
-
-        # F1 rates line (clause 4): activation + skip-rate proof.
-        if _sc is not None:
-            _sc.report()
+        self._finish_main_loop(_progress, _ckpt, _sc)
 
     # ------------------------------------------------------------------
     # F1 step cache - delayed-signal whole-output reuse (drift tier).

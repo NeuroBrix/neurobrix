@@ -39,7 +39,10 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     """The request's size facts, under the names a run's rules read them by."""
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), input_image=params.get("image_path"),
-                           last_image=params.get("last_image_path"), mode=params.get("mode"))
+                           last_image=params.get("last_image_path"), mode=params.get("mode"),
+                           tile=params.get("tile"), tile_pad=params.get("tile_pad"),
+                           tile_overlap=params.get("tile_overlap"),
+                           patches_size=params.get("patches_size"), padding=params.get("padding"))
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
