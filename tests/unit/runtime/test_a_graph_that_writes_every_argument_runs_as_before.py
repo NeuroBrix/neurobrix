@@ -120,9 +120,8 @@ def test_a_plain_cast_to_float32_is_recognised_with_its_null_arguments(branch):
     assert not plain(cast({**ASKS_NOTHING, "device": {"type": "device", "value": "cuda:0"}}))
 
 
-@BRANCHES
-def test_an_addition_s_factor_is_read_where_it_is_written(branch):
-    one = _store(branch)._add_alpha_is_one
+def test_an_addition_s_factor_is_read_where_it_is_written():
+    from neurobrix.core.runtime.op_arguments import adds_unscaled as one
     ab = [_t("a"), _t("b")]
     assert one(_op("aten::add", "ab", "c", ab)) and one(_op("aten::add", "ab", "c", [*ab, _s(1)]))
     assert not one(_op("aten::add", "ab", "c", [*ab, _s(2)]))
