@@ -1263,6 +1263,9 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
              "best_ms": state["best_ms"], "second_ms": state["second_ms"], "candidates": state["candidates"],
              "accepted": state["accepted"], "benched": state["benched"], "could_not_run": len(state["unrun"]),
              "seconds": {"oracle": state.get("t_oracle"), "runs": state.get("t_runs"), "bench": state.get("t_bench")},
+             # how the times were taken. A proof without it was timed with the host's submission inside: its result
+             # is right and it is served; its setting is the fastest only where the kernel is long
+             "timer": H.timer(),
              # The stability regime this sweep was measured under: the machine's
              # clock is in `machine.clocks_mhz` (a held lock, NVIDIA), and the
              # witness is here (a proven drift, Apple). One of the two is present
