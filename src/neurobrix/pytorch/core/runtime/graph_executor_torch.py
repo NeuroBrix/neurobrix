@@ -269,6 +269,26 @@ def entry(self, input_name: str, value):
     return _card_handoff.to_card(value, self.device)      # a tensor already there is returned as it is
 
 
+def holds_fp64(self) -> bool:
+    """Whether this executor's device holds float64 (`core.dtype.config.device_supports_fp64`)."""
+    return self._dtype_engine.device_has_fp64
+
+
+def _host_op(name: str, args, kwargs) -> np.ndarray:
+    """One ATen operation on numpy arrays, run by torch on the processor."""
+    def torched(v):
+        if isinstance(v, (np.ndarray, np.generic)):
+            return torch.from_numpy(np.array(v))
+        return [torched(x) for x in v] if isinstance(v, (list, tuple)) else v
+    kwargs = {k: getattr(torch, v) if k == "dtype" else torched(v) for k, v in kwargs.items()}
+    return getattr(torch.ops.aten, name)(*(torched(a) for a in args), **kwargs).numpy()
+
+
+def host_table_tools(self):
+    """(the ATen operations on numpy arrays, an array on this executor's device) for `core.runtime.position_table`."""
+    return _host_op, lambda table: torch.from_numpy(table).to(self.device)
+
+
 def on_card(self, value):
     """`value` on the executor's device, card to card through the host (`card_handoff.to_card`)."""
     return _card_handoff.to_card(value, self.device)

@@ -1824,12 +1824,8 @@ class TritonSequence(SequenceSteps):
             return DType.float16
         if parsed == DType.float16 and self._compute_dtype == DType.bfloat16:
             return DType.bfloat16
-        # fp64/complex128 as the branch holds them (`precision.kernels_carry_fp64.triton`):
-        # where the kernels are fp32-max (the elementwise/index kernels read at fp32
-        # stride) an explicit fp64 cast in the graph (e.g. the Wan rotary-embedding chain,
-        # which the vendor runs in float64/complex128 for precision) is honoured at fp32
-        # precision, numerically ample for RoPE; complex128 → complex64 keeps the
-        # interleaved-pair invariant the complex kernels rely on.
+        # fp64/complex128 as the branch holds them (`precision.stores_fp64.triton`): at their width on a
+        # chip that has float64, at float32/complex64 on one that has none (Metal), as MPS does.
         return self._dtype_engine.storage_dtype(parsed)
 
     # ========================================================================

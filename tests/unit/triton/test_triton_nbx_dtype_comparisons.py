@@ -56,23 +56,19 @@ def test_graph_executor_fp32_constant_binding_uses_nbx_dtype(monkeypatch):
     assert len(asked) == 1 and asked[0][0] is w and asked[0][1] == DType.float32
 
 
-def test_complex_ops_as_fp32_skips_float32_and_casts_float16(monkeypatch):
+def test_polar_computes_at_the_width_of_its_operands(monkeypatch):
+    """float64 operands make a complex128, any other a complex64; an operand at the width is not converted again."""
     from neurobrix.triton import complex_ops
-
-    t_f32 = Tensor.from_numpy(np.array([1.0, 2.0], dtype=np.float32), device="cpu")
-    t_f16 = Tensor.from_numpy(np.array([1.0, 2.0], dtype=np.float16), device="cpu")
-    casted = Tensor.from_numpy(np.array([1.0, 2.0], dtype=np.float32), device="cpu")
-    calls = []
-
-    def _fake_to(self, dt):
-        calls.append((self, dt))
-        return casted
-
-    monkeypatch.setattr(Tensor, "to", _fake_to)
-    assert complex_ops._as_fp32(t_f32) is t_f32
-    assert calls == []
-    assert complex_ops._as_fp32(t_f16) is casted
-    assert calls == [(t_f16, DType.float32)]
+    of = lambda dt: Tensor.from_numpy(np.array([1.0, 2.0], dtype=dt), device="cpu")          # noqa: E731
+    asked = []
+    for name in ("cos", "sin"):
+        monkeypatch.setattr(complex_ops.nt, name, lambda x: x)
+    monkeypatch.setattr(complex_ops.nt, "mul", lambda a, b: (asked.append((a.nbx_dtype.name, b.nbx_dtype.name)), a)[1])
+    monkeypatch.setattr(complex_ops.nt, "complex", lambda re, im: re.nbx_dtype.name)
+    for operands, width in (((np.float32, np.float32), "float32"), ((np.float16, np.float32), "float32"),
+                            ((np.float64, np.float64), "float64"), ((np.float32, np.float64), "float64")):
+        assert complex_ops.polar(*map(of, operands)) == width and set(asked) == {(width, width)}
+        asked.clear()
 
 
 def test_sequential_fix_index_dtypes_casts_float_and_skips_int64(monkeypatch):

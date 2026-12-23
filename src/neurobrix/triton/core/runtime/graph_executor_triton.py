@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
-from nbxtensor import DType, Tensor, device as _nbx_device, inspection, memory as _nbx_memory, zeros
+from nbxtensor import DType, Tensor, device as _nbx_device, host_ops, inspection, memory as _nbx_memory, zeros
 from nbxtensor.dtype import bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
 from nbxtensor.io import constant_array, read_stored_constants
 from nbxtensor.memory import StackedSlabPromotion, join_weights, needs_move, parse_device_idx, transfer_tensor
@@ -353,6 +353,11 @@ def _triton_stores_fp64(self) -> bool:
     (`triton.dtype.triton_stores_fp64`, the vendor profile's)."""
     from neurobrix.triton.dtype import triton_stores_fp64
     return triton_stores_fp64(self.vendor, self.arch)
+
+
+def _host_table_tools(self):
+    """(the ATen operations on numpy arrays, an array on this executor's card) for `core.runtime.position_table`."""
+    return host_ops.evaluate, lambda table: Tensor.from_numpy(table, device=parse_device_idx(self.device))
 
 
 def _load_constant_triton(self, b64_data: str, weight_name: str,
@@ -1297,7 +1302,8 @@ def _ensure_triton_compiled(self, device_idx: int):
 krsc_loader_keys = _krsc_loader_keys
 load_weights_triton = _load_weights_triton
 bind_fp32_constants = _bind_fp32_constants
-triton_stores_fp64 = _triton_stores_fp64
+triton_stores_fp64 = holds_fp64 = _triton_stores_fp64
+host_table_tools = _host_table_tools
 load_stored_constant = _load_stored_constant_triton
 load_embedded_constant = _load_constant_triton
 run_triton = _run_triton

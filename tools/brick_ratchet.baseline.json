@@ -118,10 +118,6 @@
     48,
     5
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    74,
-    2
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
     68,
     4
@@ -820,7 +816,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1513,
+   "src/neurobrix/core/runtime/graph_executor.py": 1512,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5144,
