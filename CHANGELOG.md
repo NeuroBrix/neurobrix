@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- NVIDIA V100: 6 051 kernel settings of the Triton branch are chosen again on the time of the card alone, 2 523 of them for sizes that had none.
 - VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
 - YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
 - Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
