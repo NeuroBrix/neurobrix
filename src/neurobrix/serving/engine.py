@@ -419,6 +419,7 @@ class InferenceEngine:
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
+                        "image_cfg": "global.image_guidance_scale",
                         "enable_thinking": "global.enable_thinking"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
@@ -446,15 +447,15 @@ class InferenceEngine:
         if "audio_path" in kwargs and kwargs["audio_path"]:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         _upscale_orig_hw = None
-        if "image_path" in kwargs and kwargs["image_path"]:
+        if kwargs.get("image_path") or kwargs.get("last_image_path"):
             # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
             # R30-agnostic: preprocessing is boundary I/O feeding both engines).
             from neurobrix.core.module.vision.input_processor import prepare_image_inputs
             inputs.update(prepare_image_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
-                kwargs.pop("image_path"), self._container._cache_path,
+                kwargs.pop("image_path", None), self._container._cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
-                num_frames=kwargs.get("num_frames")))
+                num_frames=kwargs.get("num_frames"), last_image_path=kwargs.pop("last_image_path", None)))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)

@@ -228,9 +228,9 @@ def test_the_triton_batched_site_takes_the_negative_for_the_unconditional_row():
     """The Triton batched forward needs device tensors; its one site is read instead (R30 mirror of the core test)."""
     tree = ast.parse((SRC / "triton/cfg/engine.py").read_text())
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_execute_batched_cfg")
-    cats = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "cat"
-            and any(isinstance(m, ast.Name) and m.id == "_negatives" for m in ast.walk(n))]
-    assert len(cats) == 1, "the extra-input batch no longer reads the recorded negatives"
-    first_row = cats[0].args[0].elts[0]
-    assert any(isinstance(m, ast.Name) and m.id == "_negatives" for m in ast.walk(first_row)), \
-        "the negative is not in the unconditional (first) row"
+    negative, = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and any(
+        isinstance(m, ast.Name) and m.id == "_negatives" for m in ast.walk(n.value)) and n.targets[0].id != "_negatives"]
+    batch, = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "cat"
+              and any(isinstance(m, ast.Name) and m.id == negative.targets[0].id for m in ast.walk(n))]
+    rows = [ast.unparse(row) for row in batch.args[0].elts]
+    assert rows == ["*_blank", negative.targets[0].id, "_v"], "the negative is not in the unconditional row"

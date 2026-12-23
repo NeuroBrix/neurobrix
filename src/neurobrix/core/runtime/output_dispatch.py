@@ -471,13 +471,14 @@ def write_video_h264(output_path: str, frames_uint8, fps: float) -> None:
             )
 
 
+#: the options `--input` may stand for; `--last-image` is given by its own name alone
 _WIRED_FILE_FLAGS = {
     "--audio": "audio",
     "--input-image": "input_image",
     "--input-video": "input_video",
     "--video": "video",
 }
-_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "input_video", "video", "reference_audio")
+_ALL_EXPLICIT_FILE_ATTRS = ("audio", "input_image", "last_image", "input_video", "video", "reference_audio")
 
 
 def _declared_file_flags(family: str) -> List[Tuple[str, str, Optional[str]]]:

@@ -113,6 +113,31 @@ def test_the_need_for_an_image_is_the_containers_word(tmp_path):
         refuse_a_missing_image(_video(tmp_path / "c", required=None), {"prompt": "waves"})
 
 
+TOLD = {"style": "opensora_mask_video", "cond_frame_indices": [0, -1], "mask_channels": 1, "restore_latents": True}
+
+
+def test_a_model_told_its_last_image_reads_it_and_starts_from_no_video(tmp_path):
+    asked = {"prompt": "waves", "last_image": "b.png"}
+    told = _video(tmp_path / "a", required=False, **TOLD)
+    assert settle(told, asked)[:2] == ("i2v", ())
+    assert settle(told, {"prompt": "waves", "last_image_path": "b.png"})[:2] == ("i2v", ())
+    assert settle(told, {"prompt": "waves", "video": "a.mp4"}).unread == ("video",)
+    first_alone = _video(tmp_path / "b", required=False)
+    assert settle(first_alone, asked).unread == ("last_image",)
+    assert settle(first_alone, {"prompt": "waves", "video": "a.mp4"}).unread == ()
+
+
+def test_the_pull_of_an_image_is_read_with_an_image_by_a_model_guided_by_it(tmp_path):
+    guided = _diffusion(tmp_path / "a", "video", components=("vae_encoder",), denoiser={
+        "i2v_latent_conditioning": {**WAN, **TOLD, "image_required": False},
+        "image_guidance_schedule": "opensora_oscillation_10_ramp"})
+    for given in ({"input_image": "a.png"}, {"last_image": "a.png"}):
+        assert settle(guided, {"prompt": "waves", "image_cfg": 2.0, **given}).unread == ()
+    assert settle(guided, {"prompt": "waves", "image_cfg": 2.0}).unread == ("image_cfg",)
+    plain = _video(tmp_path / "b", required=False, **TOLD)
+    assert settle(plain, {"prompt": "waves", "image_cfg": 2.0, "input_image": "a.png"}).unread == ("image_cfg",)
+
+
 def test_a_control_model_takes_an_image_and_does_without(tmp_path):
     vace = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1}
     model = _diffusion(tmp_path, "video", components=("vae_encoder",),
@@ -293,6 +318,39 @@ def test_the_video_route_asks_for_the_image_the_model_needs(monkeypatch, tmp_pat
     assert (refused.value.status, refused.value.param) == (400, "input_image")
     routes.videos_generations(door, None, {"model": "m", "prompt": "waves", "input_image": PNG})
     assert seen[0][0] == "i2v" and seen[0][1]["image_path"].endswith("input_image.png")
+
+
+def test_the_video_route_takes_the_last_image_and_the_pull_of_the_images(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import routes
+    model = _diffusion(tmp_path, "video", components=("vae_encoder",), denoiser={
+        "i2v_latent_conditioning": {**WAN, **TOLD, "image_required": False},
+        "image_guidance_schedule": "opensora_oscillation_10_ramp"})
+    door, seen = _http(monkeypatch, tmp_path, model)
+    body = {"model": "m", "prompt": "waves", "last_image": PNG, "image_guidance_scale": 2}
+    last = {"prompt": "waves", "mode": "i2v", "image_cfg": 2.0, "last_image_path": str(tmp_path / "last_image.png")}
+    routes.videos_generations(door, None, body)
+    routes.videos_generations(door, None, {**body, "input_image": PNG})
+    routes.videos_generations(door, None, {"model": "m", "prompt": "waves", "image_guidance_scale": 2})
+    assert seen == [("i2v", last), ("i2v", {**last, "image_path": str(tmp_path / "input_image.png")}),
+                    ("t2v", {"prompt": "waves", "mode": "t2v"})]
+
+
+def test_the_served_engine_prepares_the_last_image_alone(monkeypatch, tmp_path):
+    from neurobrix.core.module.vision import input_processor
+    from neurobrix.serving.engine import _ReadKeys
+    model = _diffusion(tmp_path, "video", components=("vae_encoder",), denoiser={
+        "i2v_latent_conditioning": {**WAN, **TOLD, "image_required": False},
+        "image_guidance_schedule": "opensora_oscillation_10_ramp"})
+    asked = []
+    monkeypatch.setattr(input_processor, "prepare_image_inputs",
+                        lambda topology, name, image, cache, **kw: asked.append((image, kw["last_image_path"])) or {})
+    engine = _engine(tmp_path, model)
+    inputs, _ = engine._request_inputs("waves", _ReadKeys({"last_image_path": "b.png", "image_cfg": 2.0}))
+    engine._request_inputs("waves", _ReadKeys({"image_path": "a.png", "last_image_path": "b.png"}))
+    engine._request_inputs("waves", _ReadKeys({"image_path": "a.png"}))
+    engine._request_inputs("waves", _ReadKeys({}))
+    assert asked == [(None, "b.png"), ("a.png", "b.png"), ("a.png", None)]
+    assert inputs["global.image_guidance_scale"] == 2.0
 
 
 def test_the_video_route_ignores_media_a_text_model_does_not_read(monkeypatch, tmp_path):

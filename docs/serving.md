@@ -459,6 +459,10 @@ An option of the engine that the loaded model, or the mode the request runs in, 
 so in one line that names the option and the model. An input the model cannot run without is refused (400, `param` names
 it): `input_image` for a model that makes its video from an image.
 
+`/v1/videos/generations` takes the image a video starts on as `input_image` and the image it ends on as `last_image`,
+together or alone, for a model its creator trained to take them (Open-Sora 2.0); `image_guidance_scale` says how strongly
+they pull the video and is the model's own value when left out.
+
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),
 `parallel_tool_calls: false` (with a forced call only; refused by name otherwise), `response_format` `json_schema`,

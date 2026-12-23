@@ -23,6 +23,7 @@ from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
+from neurobrix.triton import flux_video_conditioning as _fluxv
 from neurobrix.triton import i2v_conditioning as _i2v
 from neurobrix.triton import vace_control_conditioning as _vace
 import neurobrix.triton.kernels.torch_interop as _torch_interop
@@ -118,6 +119,7 @@ class TritonCFGEngine(CFGSteps):
         current_state,
         timestep,
         guidance_scale: float,
+        image_pull=None,
     ) -> Dict[str, Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
@@ -127,7 +129,7 @@ class TritonCFGEngine(CFGSteps):
         timestep = _torch_interop.torch_to_nbx(timestep)
 
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale
+            comp_name, current_state, timestep, guidance_scale, image_pull
         )
 
     # =========================================================================
@@ -144,20 +146,21 @@ class TritonCFGEngine(CFGSteps):
         branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again. R30 mirror
         of pytorch/core/cfg/engine.py."""
         def by_branch():
-            # Every input staged is the [uncond, cond] concatenation on axis 0, so its halves are the branches' own.
+            # Every input staged is the concatenation of the branches on axis 0, so its parts are the branches' own.
+            n = batched_timestep.shape[0]
             inputs = dict(batched)
             for _k in resolved:
                 inputs[_k] = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.resolved.get(_k))
             for _k in read:
                 inputs[_k] = _torch_interop.torch_to_nbx(self._ctx.variable_resolver.get(_k))
-            halves = []
-            for branch in range(2):
+            parts = []
+            for branch in range(n):
                 for _k, _t in inputs.items():
-                    self._ctx.variable_resolver.set(_k, _branch_half(_t, branch))
-                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = _branch_half(batched_timestep, branch)
-                output = self._execute_component(comp_name, ("cfg_uncond", "cfg_cond")[branch])
-                halves.append(self._extract_primary_output(comp_name, output))
-            return nt.cat(halves, dim=0)
+                    self._ctx.variable_resolver.set(_k, _branch_part(_t, branch, n))
+                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = _branch_part(batched_timestep, branch, n)
+                output = self._execute_component(comp_name, "cfg_cond" if branch == n - 1 else "cfg_uncond")
+                parts.append(self._extract_primary_output(comp_name, output))
+            return nt.cat(parts, dim=0)
 
         if comp_name in self._split_components():
             return by_branch()
@@ -174,8 +177,11 @@ class TritonCFGEngine(CFGSteps):
         current_state: Tensor,
         timestep: Tensor,
         guidance_scale: float,
+        image_pull=None,
     ) -> Dict[str, Tensor]:
-        """Batched CFG: [uncond, cond] in single batch=2 forward pass."""
+        """Batched CFG: [uncond, cond] in a single forward pass; with `image_pull` (a denoiser its creator guides by the
+        image too, `IterativeSteps._image_pull`) [blank, uncond, cond], blank being uncond told of no image."""
+        n = 2 if image_pull is None else 3
         encoder_key = self._get_encoder_hidden_states_key()
         if encoder_key is None:
             raise RuntimeError(
@@ -218,9 +224,9 @@ class TritonCFGEngine(CFGSteps):
         # Batch inputs: [uncond, cond] - align dtypes before cat
         if hasattr(neg_hidden, 'dtype') and hasattr(pos_hidden, 'dtype') and neg_hidden.dtype != pos_hidden.dtype:
             neg_hidden = neg_hidden.to(pos_hidden.dtype)
-        batched_hidden = nt.cat([neg_hidden, pos_hidden], dim=0)
+        batched_hidden = nt.cat([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
         if hasattr(current_state, 'dtype'):
-            batched_state = nt.cat([current_state, current_state], dim=0)
+            batched_state = nt.cat([current_state] * n, dim=0)
         else:
             batched_state = current_state  # scalar fallback
 
@@ -234,7 +240,7 @@ class TritonCFGEngine(CFGSteps):
                 neg_hidden, encoder_comp, mask_var)
             if neg_mask.dtype != pos_mask.dtype:
                 neg_mask = neg_mask.to(pos_mask.dtype)
-            batched_mask = nt.cat([neg_mask, pos_mask], dim=0)
+            batched_mask = nt.cat([neg_mask] * (n - 1) + [pos_mask], dim=0)
 
         # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
         # (`FlowContext.compute_dtype`). R30 mirror of pytorch/core/cfg/engine.py.
@@ -293,7 +299,9 @@ class TritonCFGEngine(CFGSteps):
             _v = _torch_interop.torch_to_nbx(_raw)
             if isinstance(_v, Tensor) and _v.dim() >= 1 and _v.shape[0] == 1:
                 extra_restore[from_port] = _v
-                self._ctx.variable_resolver.set(from_port, nt.cat([_torch_interop.torch_to_nbx(_negatives[from_port]) if from_port in _negatives else _v, _v], dim=0))
+                _neg = _torch_interop.torch_to_nbx(_negatives[from_port]) if from_port in _negatives else _v
+                _blank = [_fluxv.blank(_v) if from_port == _fluxv.COND_VAR else _neg] * (n - 2)
+                self._ctx.variable_resolver.set(from_port, nt.cat([*_blank, _neg, _v], dim=0))
 
         # Batch timestep
         if timestep.dim() == 0:
@@ -301,7 +309,7 @@ class TritonCFGEngine(CFGSteps):
         # The timestep keeps the scheduler's dtype: the TritonDtypeEngine decides its width at the
         # component's entry (`_target_dtype_for_input`); cast here to the state's dtype, a wide
         # timestep entered a bf16 component as bf16 (777 → 776, Allegro's halo, 2026-10-18).
-        batched_timestep = timestep.expand(2)
+        batched_timestep = timestep.expand(n)
 
         # Set batched inputs
         self._ctx.variable_resolver.set(encoder_key, batched_hidden)
@@ -335,14 +343,14 @@ class TritonCFGEngine(CFGSteps):
                                noise_pred_batched=_arr)
                 _log.debug(f"[CFG-BATCH-DUMP-TRITON] shape={tuple(noise_pred_batched.shape)} -> {_cfgb}")
 
-        # Split: chunk(2, dim=0) → narrow(0, 0, half) and narrow(0, half, half)
-        half = noise_pred_batched.shape[0] // 2
-        noise_pred_uncond = noise_pred_batched.narrow(0, 0, half)
-        noise_pred_cond = noise_pred_batched.narrow(0, half, half)
-
-        # the denoiser's declared CFG formula (contract 2.2)
-        noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
-                                         self._cfg_formula(comp_name))
+        *blank, noise_pred_uncond, noise_pred_cond = [_branch_part(noise_pred_batched, k, n) for k in range(n)]
+        if blank:
+            pull = Tensor.from_numpy(image_pull.reshape(1, -1, 1), device=noise_pred_cond.device.index)
+            noise_pred = self.apply_image_guidance(noise_pred_cond, noise_pred_uncond, blank[0], guidance_scale, pull)
+        else:
+            # the denoiser's declared CFG formula (contract 2.2)
+            noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
+                                             self._cfg_formula(comp_name))
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond mean (triton), "
@@ -438,7 +446,7 @@ class TritonCFGEngine(CFGSteps):
 # MODULE-LEVEL HELPERS
 # =============================================================================
 
-def _branch_half(t: Tensor, branch: int) -> Tensor:
-    """Branch `branch` (0 uncond, 1 cond) of a tensor holding [uncond, cond] on axis 0."""
-    half = t.shape[0] // 2
-    return t.narrow(0, branch * half, half)
+def _branch_part(t: Tensor, branch: int, n: int) -> Tensor:
+    """Branch `branch` of a tensor holding the `n` guidance branches on axis 0."""
+    part = t.shape[0] // n
+    return t.narrow(0, branch * part, part)

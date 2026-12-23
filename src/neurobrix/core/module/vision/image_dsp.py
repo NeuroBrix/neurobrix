@@ -14,7 +14,7 @@ Preprocessing type implemented here:
   i2v_vae_condition - the video I2V conditioning contract (vendor
       VideoProcessor.preprocess semantics): fitted to the run
       height/width the caller resolved, as the container declares
-      (`condition_image_fit`: crop none|center, then resample
+      (`condition_image_fit`: crop none|center|fill_center, then resample
       lanczos|bicubic in PIL or an antialiased linear in numpy),
       normalize to [-1, 1], single conditioning frame
       [1, 3, 1, H, W]; optionally zero-padded to [1, 3, T, H, W] for
@@ -57,7 +57,7 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
 
 #: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
 #: upright, the crop and the resample always, the two linear options with the linear resample only
-_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
@@ -82,17 +82,34 @@ def _check_fit(fit) -> None:
     if stray:
         raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.{stray} are options of the linear resample, not of "
                            f"{fit['resample']!r} (a PIL filter)")
-    if fit["crop"] != "none" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
+    if fit["crop"] == "fill_center" and linear:
+        raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
+                           f"({sorted(_PIL_FILTERS)}): no vendor this engine reproduces fills by the linear resample")
+    if fit["crop"] == "center" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
         raise RuntimeError("ZERO FALLBACK: condition_image_fit resamples before its centre crop (the key order is "
                            "the order of operations): no vendor this engine reproduces does; it crops, then resamples")
+
+
+def _filled(img, h: int, w: int, pil_filter: str):
+    """The image resampled until it fills h x w, then cut at its centre (hpcaitech/Open-Sora@7ad6a96a
+    `opensora/datasets/utils.py:275-291`; `round` is Python's, a half going to the even number)."""
+    from PIL import Image
+    rh, rw = h / img.height, w / img.width
+    high, wide = (h, round(img.width * rh)) if rh > rw else (round(img.height * rw), w)
+    img = img.resize((wide, high), getattr(Image, pil_filter))
+    top, left = round((high - h) / 2.0), round((wide - w) / 2.0)
+    return img.crop((left, top, left + w, top + h))
 
 
 def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
     """The conditioning image fitted as the vendor's own preprocessing declares (`fit`, the container's
     `condition_image_fit`), in its order: a centre crop to the target's aspect first when declared (Allegro-TI2V),
     then the declared resample to h x w - PIL's LANCZOS / BICUBIC (VaeImageProcessor's resize, CogVideoX / Wan), or
-    the antialiased linear in numpy (Allegro's `F.interpolate`). HWC float32 in [-1, 1]."""
+    the antialiased linear in numpy (Allegro's `F.interpolate`). `fill_center` resamples first, until the image fills
+    h x w, then cuts its centre (Open-Sora). HWC float32 in [-1, 1]."""
     _check_fit(fit)
+    if fit["crop"] == "fill_center":
+        img = _filled(img, h, w, _PIL_FILTERS[fit["resample"]])
     if fit["crop"] == "center":
         i, j, nh, nw = _center_crop_box(img.height, img.width, h, w)
         img = img.crop((j, i, j + nw, i + nh))
@@ -121,7 +138,7 @@ def i2v_vae_condition_np(
     contract, data-driven via the caller's registry flag). The image is
     fitted to the caller's height x width (the run's size, which the
     caller resolved: never the image's own) as the container declares
-    (`fit`, the vae_encoder's `condition_image_fit`: crop none|center,
+    (`fit`, the vae_encoder's `condition_image_fit`: crop none|center|fill_center,
     resample lanczos|bicubic|linear, in the vendor's order)."""
     if not height or not width:
         raise RuntimeError(f"ZERO FALLBACK: i2v_vae_condition needs the run's height and width (given {height!r} x "

@@ -16,8 +16,8 @@ model. Mirror: ``triton/flux_video_conditioning.py`` (NBXTensor, R33-pure).
 """
 
 import torch
-from typing import Any, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
+from typing import Any, Callable, Optional
+from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, image_places, is_flux_family  # noqa: F401
 
 IMG_IDS_VAR = "global.img_ids"
 TXT_IDS_VAR = "global.txt_ids"
@@ -39,12 +39,14 @@ def _resolve_txt(ctx: Any) -> Optional[torch.Tensor]:
     return None
 
 
-def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict) -> None:
-    """Synthesize img_ids / txt_ids / cond into the variable resolver (T2V).
+def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict, images: dict, pack: Callable) -> None:
+    """Synthesize img_ids / txt_ids / cond into the variable resolver.
 
     Args:
       packed_state: [B, num_tokens, C*p^2] (after the 5D pack).
       packing_info: {channels, frames, height, width, ndim:5} from the 5D pack.
+      images: {place: latents of the image told for it}, empty for a video of the text alone.
+      pack: the 5D pack of the state, which folds the cond alike.
     """
     device = packed_state.device
     dtype = packed_state.dtype
@@ -67,10 +69,32 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict) -> None:
     # txt_ids: zeros [B, txt_seq, 3] - txt_seq from the T5 embedding.
     txt_ids = torch.zeros(*shp["txt_ids"], device=device, dtype=dtype)
 
-    # cond: zeros [B, num_tokens, (C+1)*p^2] - T2V mask + masked-ref both empty.
-    cond = torch.zeros(*shp["cond"], device=device, dtype=dtype)
+    # cond [B, num_tokens, (C+1)*p^2]: the mask (1 at the places told by an image) then the images' latents, zeros
+    # elsewhere (hpcaitech/Open-Sora@7ad6a96a opensora/utils/sampling.py:187-189); all zeros with no image.
+    if images:
+        told = image_places(images, c, t, int(packing_info["height"]), int(packing_info["width"]))
+        whole = torch.zeros(b, c + 1, t, int(packing_info["height"]), int(packing_info["width"]), device=device, dtype=dtype)
+        for frame, latents in told.items():
+            whole[:, 0, frame] = 1
+            whole[:, 1:, frame] = latents[:, :, 0].to(device=device, dtype=dtype)
+        cond = pack(whole)
+    else:
+        cond = torch.zeros(*shp["cond"], device=device, dtype=dtype)
 
     vr = ctx.variable_resolver
     for name, val in ((IMG_IDS_VAR, img_ids), (TXT_IDS_VAR, txt_ids), (COND_VAR, cond)):
         vr.set(name, val)
         vr.resolved[name] = val
+
+
+def blank(cond: torch.Tensor) -> torch.Tensor:
+    """The cond of a pass told of no image."""
+    return torch.zeros_like(cond)
+
+
+def restored(latents: torch.Tensor, images: dict) -> torch.Tensor:
+    """The denoised latents [B, C, T, H, W] with the images' own back at their places."""
+    out = latents.clone()
+    for frame, given in image_places(images, *latents.shape[1:]).items():
+        out[:, :, frame] = given[:, :, 0].to(device=latents.device, dtype=latents.dtype)
+    return out

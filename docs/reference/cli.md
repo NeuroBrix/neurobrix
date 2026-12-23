@@ -96,6 +96,7 @@ neurobrix run [options]
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -112,6 +113,7 @@ neurobrix run [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
@@ -581,6 +583,7 @@ neurobrix calibrate [options]
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -597,6 +600,7 @@ neurobrix calibrate [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
@@ -735,6 +739,7 @@ neurobrix drift [options]
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -751,6 +756,7 @@ neurobrix drift [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |

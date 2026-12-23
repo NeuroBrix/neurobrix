@@ -43,6 +43,7 @@ _FLAG_TO_MODALITY = {
     "--prompt": "text",
     "--turns": "text",
     "--input-image": "image",
+    "--last-image": "image",
     "--audio": "audio",
     "--video": "video",
     "--input-video": "video",

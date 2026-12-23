@@ -101,6 +101,8 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "profile_kernels", None) is not None
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
+        or getattr(args, "last_image", None) is not None
+        or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
         or getattr(args, "mask_image", None) is not None
         or getattr(args, "video", None) is not None
@@ -500,7 +502,7 @@ def _request_image_hw(args, cache_path):
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
     read, REFUSE: planning on a declared default for a request of unknown size is how that plan came out."""
-    _img_path = getattr(args, 'input_image', None)
+    _img_path = getattr(args, 'input_image', None) or getattr(args, 'last_image', None)
     if not _img_path:
         return None
     from neurobrix.core.module.vision.input_processor import (
@@ -648,7 +650,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
         guidance_passes=guidance_passes,
         mode=resolve_mode(family, args),
         # the input modalities the request carries (the CLI's --input-image, --input-video, --audio)
-        inputs=frozenset(m for m, flag in (("image", "input_image"), ("video", "input_video"), ("audio", "audio"))
+        inputs=frozenset(m for m, flag in (("image", "input_image"), ("image", "last_image"), ("video", "input_video"),
+                                          ("audio", "audio"))
                          if getattr(args, flag, None)),
         vae_scale=vae_scale,
         num_frames=num_frames,
@@ -1259,7 +1262,7 @@ def cmd_run(args):
         inputs["global.num_frames"] = int(num_frames)
     if getattr(args, 'fps', None) is not None:
         inputs["global.fps"] = args.fps
-    if getattr(args, 'input_image', None):
+    if getattr(args, 'input_image', None) or getattr(args, 'last_image', None):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
@@ -1281,7 +1284,7 @@ def cmd_run(args):
             # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
             # refused the extent-1 clip outright; the others simply conditioned
             # on one frame.
-            num_frames=int(num_frames or 0)))
+            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
@@ -1325,6 +1328,8 @@ def cmd_run(args):
 
     if args.cfg is not None:
         inputs["global.guidance_scale"] = args.cfg
+    if getattr(args, "image_cfg", None) is not None:
+        inputs["global.image_guidance_scale"] = args.image_cfg
     if args.temperature is not None:
         inputs["global.temperature"] = args.temperature
     if args.repetition_penalty is not None:

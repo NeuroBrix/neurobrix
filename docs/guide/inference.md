@@ -57,6 +57,8 @@ neurobrix run \
 |------|---------|-------------|
 | `--prompt` | required | Text prompt |
 | `--input-image` | - | First frame (switches to image-to-video) |
+| `--last-image` | - | Last frame, alone or with `--input-image`, for a model its creator trained to take one (Open-Sora 2.0) |
+| `--image-cfg` | the container's value | How strongly the images given pull the video, for a model guided by its images |
 | `--video` | - | Input video (switches to video-to-video) |
 | `--num-frames` | the container's value | Number of frames to generate |
 | `--fps` | the container's value | Output frame rate |

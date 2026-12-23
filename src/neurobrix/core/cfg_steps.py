@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import math
 from enum import Enum, auto
-from typing import Any, Callable
+from typing import Any, Callable, Optional
+
+import numpy as np
 
 #: contract 2.2 `config.cfg_formula`: how a component's two guidance branches combine (closed set)
 CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
@@ -15,6 +17,8 @@ CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
 GUIDANCE_MODES = ("cfg", "embedded", "none")
 #: contract 2.2 `config.guidance_schedule`: what the guidance scale is at each step of the loop (closed set)
 GUIDANCE_SCHEDULES = ("constant", "cogvideox_cosine_pow5", "opensora_oscillation_10")
+#: contract 2.2 `config.image_guidance_schedule`: how strongly the image pulls at each step and frame (closed set)
+IMAGE_GUIDANCE_SCHEDULES = ("opensora_oscillation_10_ramp",)
 #: the flow whose loop components are the diffusion denoisers contract 2.2 gives a `guidance_mode`
 DIFFUSION_FLOW = "iterative_process"
 
@@ -51,6 +55,48 @@ def step_guidance_scale(schedule: str, scale: float, step: int, timestep: float,
         return scale if step < 10 or step % 2 == 0 else 1.0
     from neurobrix.core.config.container_contract import ContractRefusal
     raise ContractRefusal(f"ZERO FALLBACK (red line 23): guidance_schedule {schedule!r} is not in {GUIDANCE_SCHEDULES}.")
+
+
+def image_guidance_schedule_of(cache_path: Any, component: str) -> Optional[str]:
+    """Contract 2.2 `config.image_guidance_schedule` of `component`, None for a denoiser its creator guides by the
+    prompt alone."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    if "image_guidance_schedule" not in config:
+        return None
+    return read_fact(config, "image_guidance_schedule", where=where, kind=str, allowed=IMAGE_GUIDANCE_SCHEDULES)
+
+
+def guidance_passes_of(cache_path: Any, topology: dict, image: bool) -> int:
+    """The passes a guided diffusion step makes: [negative, prompt], and before them the negative one without the image
+    when an image is given to a denoiser its creator guides by the image too."""
+    denoisers = ((topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+    return 3 if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]) else 2
+
+
+def _linspace(start: float, end: float, count: int) -> np.ndarray:
+    """`torch.linspace(start, end, count)` in float32, as it computes it: from the start up to the middle, from the end
+    after it."""
+    start, end = np.float32(start), np.float32(end)
+    if count == 1:
+        return np.asarray([start], dtype=np.float32)
+    step, i = np.float32((end - start) / np.float32(count - 1)), np.arange(count, dtype=np.float32)
+    return np.where(i < count // 2, start + step * i, end - step * (np.float32(count - 1) - i)).astype(np.float32)
+
+
+def image_guidance_factors(schedule: str, scale: float, step: int, steps: int, frames: int) -> np.ndarray:
+    """How strongly the image pulls at `step` (from 0, over the `steps` of the request) on each of the `frames` latent
+    frames, float32, as the creator named by `schedule` computes it: at a step that guides above one, a ramp from 1.0 at
+    the first frame up to a bound that falls to 1.0 with the steps (hpcaitech/Open-Sora@7ad6a96a
+    `opensora/utils/sampling.py:120-133,206-216`)."""
+    if schedule != "opensora_oscillation_10_ramp":
+        from neurobrix.core.config.container_contract import ContractRefusal
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): image_guidance_schedule {schedule!r} is not in "
+                              f"{IMAGE_GUIDANCE_SCHEDULES}.")
+    factor = step_guidance_scale("opensora_oscillation_10", scale, step, 0.0, steps)
+    if factor > 1.0:
+        return _linspace(1.0, _linspace(factor, 1.0, steps + 1)[step], frames)
+    return np.full(frames, factor, dtype=np.float32)
 
 
 #: the scale at which each contract 2.2 `cfg_formula` gives back its conditioned branch alone, so one pass suffices
@@ -156,6 +202,14 @@ class CFGSteps:
         """The loop components the plan runs one guidance branch at a time - the plan's decision
         (`ExecutionPlan.cfg_split_components`), never this engine's."""
         return frozenset(getattr(self._ctx.plan, "cfg_split_components", None) or ())
+
+    @staticmethod
+    def apply_image_guidance(cond_output, uncond_output, blank_output, guidance_scale: float, image_scale):
+        """The three passes of a step guided by the prompt and by an image: `blank_output` is the negative prompt without
+        the image, `image_scale` the pull of the image on each position. blank + image_scale * (uncond - blank) +
+        guidance_scale * (cond - uncond) (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/sampling.py:219`)."""
+        return (blank_output + image_scale * (uncond_output - blank_output)
+                + guidance_scale * (cond_output - uncond_output))
 
     @staticmethod
     def apply_guidance(cond_output, uncond_output, guidance_scale: float, formula: str):

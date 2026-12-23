@@ -23,6 +23,7 @@ from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR as _I2V_CONDITION_VAR, condition_channel_dim as _i2v_channel_dim
+from neurobrix.pytorch.core.runtime.resolution import flux_video_conditioning as _fluxv
 from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import apply as _i2v_apply
 from neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning import (
     CONTROL_VAR as _VACE_CONTROL_VAR,
@@ -126,12 +127,13 @@ class CFGEngine(CFGSteps):
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
+        image_pull=None,
     ) -> Dict[str, torch.Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
         branch."""
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale
+            comp_name, current_state, timestep, guidance_scale, image_pull
         )
 
     # =========================================================================
@@ -147,20 +149,21 @@ class CFGEngine(CFGSteps):
         after a device out-of-memory in the single pass that splits this component's guidance stages the call again
         branch by branch (`replan.Restaged`): the batch the adopted plan does not price is never run again."""
         def by_branch():
-            # Every input staged is the [uncond, cond] concatenation on axis 0, so its halves are the branches' own.
+            # Every input staged is the concatenation of the branches on axis 0, so its parts are the branches' own.
+            n = batched_timestep.shape[0]
             inputs = dict(batched)
             for _k in resolved:
                 inputs[_k] = self._ctx.variable_resolver.resolved.get(_k)
             for _k in read:
                 inputs[_k] = self._ctx.variable_resolver.get(_k)
-            halves = []
-            for branch in range(2):
+            parts = []
+            for branch in range(n):
                 for _k, _t in inputs.items():
-                    self._ctx.variable_resolver.set(_k, _t.chunk(2, dim=0)[branch])
-                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep.chunk(2, dim=0)[branch]
-                output = self._execute_component(comp_name, ("cfg_uncond", "cfg_cond")[branch])
-                halves.append(self._extract_primary_output(comp_name, output))
-            return torch.cat(halves, dim=0)
+                    self._ctx.variable_resolver.set(_k, _t.chunk(n, dim=0)[branch])
+                self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep.chunk(n, dim=0)[branch]
+                output = self._execute_component(comp_name, "cfg_cond" if branch == n - 1 else "cfg_uncond")
+                parts.append(self._extract_primary_output(comp_name, output))
+            return torch.cat(parts, dim=0)
 
         if comp_name in self._split_components():
             return by_branch()
@@ -177,8 +180,11 @@ class CFGEngine(CFGSteps):
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
+        image_pull=None,
     ) -> Dict[str, torch.Tensor]:
-        """Batched CFG: [uncond, cond] in single batch=2 forward pass."""
+        """Batched CFG: [uncond, cond] in a single forward pass; with `image_pull` (a denoiser its creator guides by the
+        image too, `IterativeSteps._image_pull`) [blank, uncond, cond], blank being uncond told of no image."""
+        n = 2 if image_pull is None else 3
         encoder_key = self._get_encoder_hidden_states_key()
         if encoder_key is None:
             raise RuntimeError(
@@ -219,8 +225,8 @@ class CFGEngine(CFGSteps):
         orig_timestep = self._ctx.variable_resolver.loop_state.get(self._ctx.loop_id)
 
         # Batch inputs: [uncond, cond]
-        batched_hidden = torch.cat([neg_hidden, pos_hidden], dim=0)
-        batched_state = torch.cat([current_state, current_state], dim=0)
+        batched_hidden = torch.cat([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
+        batched_state = torch.cat([current_state] * n, dim=0)
 
         # Batch mask: [uncond, cond], each row its own embedding's, where the denoiser reads one (refused by name
         # otherwise; `negative_text_mask.guidance_masks`)
@@ -232,7 +238,7 @@ class CFGEngine(CFGSteps):
                 encoder_comp, mask_var)
             if neg_mask.dtype != pos_mask.dtype:
                 neg_mask = neg_mask.to(dtype=pos_mask.dtype)
-            batched_mask = torch.cat([neg_mask, pos_mask], dim=0)
+            batched_mask = torch.cat([neg_mask] * (n - 1) + [pos_mask], dim=0)
 
         # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
         # (`FlowContext.compute_dtype`).
@@ -244,7 +250,7 @@ class CFGEngine(CFGSteps):
         # The timestep keeps the scheduler's dtype: the DtypeEngine decides its width at the
         # component's entry (`tensor_resolver.get_input_dtype`); cast here to the state's dtype, a
         # float64 timestep entered a bf16 component as bf16 (777 → 776, Allegro's halo, 2026-10-18).
-        batched_timestep = timestep.expand(2)
+        batched_timestep = timestep.expand(n)
 
         # Set batched inputs
         self._ctx.variable_resolver.set(encoder_key, batched_hidden)
@@ -301,8 +307,9 @@ class CFGEngine(CFGSteps):
             _v = _resolve_optional_port(self._ctx.variable_resolver, from_port)
             if isinstance(_v, torch.Tensor) and _v.dim() >= 1 and _v.shape[0] == 1:
                 extra_restore[from_port] = _v
-                self._ctx.variable_resolver.set(
-                    from_port, torch.cat([_negatives.get(from_port, _v), _v], dim=0))
+                _neg = _negatives.get(from_port, _v)
+                _blank = [_fluxv.blank(_v) if from_port == _fluxv.COND_VAR else _neg] * (n - 2)
+                self._ctx.variable_resolver.set(from_port, torch.cat([*_blank, _neg, _v], dim=0))
 
         if batched_mask is not None:
             self._ctx.variable_resolver.set("global.encoder_attention_mask", batched_mask)
@@ -330,9 +337,13 @@ class CFGEngine(CFGSteps):
                        _cfgb if _cfgb.endswith(".pt") else _cfgb + ".pt")
             _log.debug(f"[CFG-BATCH-DUMP] shape={tuple(noise_pred_batched.shape)} -> {_cfgb}")
 
-        noise_pred_uncond, noise_pred_cond = noise_pred_batched.chunk(2)
-        noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
-                                         self._cfg_formula(comp_name))      # contract 2.2, the denoiser's own
+        *blank, noise_pred_uncond, noise_pred_cond = noise_pred_batched.chunk(n)
+        if blank:
+            pull = torch.from_numpy(image_pull).to(noise_pred_cond.device).view(1, -1, 1)
+            noise_pred = self.apply_image_guidance(noise_pred_cond, noise_pred_uncond, blank[0], guidance_scale, pull)
+        else:
+            noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
+                                             self._cfg_formula(comp_name))      # contract 2.2, the denoiser's own
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond={noise_pred_uncond.mean():.4f}, "

@@ -175,10 +175,11 @@ def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: 
 
 
 def prepare_image_inputs(topology: dict, model_name: Optional[str],
-                         image_path: str, cache_path: Path, *,
+                         image_path: Optional[str], cache_path: Path, *,
                          height: Optional[int] = None,
                          width: Optional[int] = None,
-                         num_frames: Optional[int] = None) -> dict:
+                         num_frames: Optional[int] = None,
+                         last_image_path: Optional[str] = None) -> dict:
     """Image file → the ``global.*`` inputs dict, data-driven from the build.
 
     Single source of truth shared by the CLI cold path
@@ -195,7 +196,9 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     2026-08-26). A container with a ``topology.flow.vlm`` block
     answers about the image: it travels whole (`visual.Visual`)
     under the variable the block names; otherwise the video
-    contract applies: ``global.image`` = I2V VAE-conditioning clip
+    contract applies: ``global.image`` (and ``global.last_image``,
+    `last_image_path`, for a model told the last image of its video;
+    `image_path` may then be None) = I2V VAE-conditioning clip
     [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the topology's
     flow declares ``pad_image_to_num_frames`` - Wan-I2V
     temporal-VAE class), and ``global.pixel_values`` = the CLIP view
@@ -235,10 +238,12 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # image's own: handed only the request's, a 512 image met 480x720 noise (CogVideoX-5b-I2V 'Expected size
         # 60 but got size 64', Wan2.1-VACE 'cannot broadcast 21504 against 32760', Allegro-TI2V). The resolved
         # size rides with the inputs, so the executor generates at the size the image was fitted to.
-        height, width = conditioning_image_size(cache_path, image_path, height, width)
+        height, width = conditioning_image_size(cache_path, image_path or last_image_path, height, width)
         inputs["global.height"], inputs["global.width"] = height, width
-        inputs["global.image"] = image_dsp.i2v_vae_condition_np(
-            image_path, height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
+        for name, path in (("global.image", image_path), ("global.last_image", last_image_path)):
+            if path:
+                inputs[name] = image_dsp.i2v_vae_condition_np(
+                    path, height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
         # The image view of an image encoder the topology feeds (`global.pixel_values`), through the container's
         # one preprocessor (contract 2.5, amendment 17); fed by the wiring, never by which files are present.
         if any(c.get("from") == "global.pixel_values" for c in topology.get("connections") or []):

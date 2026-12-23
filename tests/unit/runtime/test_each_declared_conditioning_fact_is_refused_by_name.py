@@ -14,7 +14,7 @@ from neurobrix.core.runtime import size_policy
 from neurobrix.core.runtime.resolution import i2v_spec, vace_spec
 
 SPEC = {"style": "wan", "condition_component": "vae_encoder", "channel_dim": 1, "cond_frame_indices": [0],
-        "mask_channels": 4}
+        "mask_channels": 4, "image_required": True, "restore_latents": False}
 VACE = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1}
 
 
@@ -34,10 +34,17 @@ def test_a_vae_without_its_latent_channels_is_refused(tmp_path):
     assert i2v_spec.vae_latent_stats(ctx, "vae") == (None, None, 48)
 
 
-@pytest.mark.parametrize("style", ["wan", "cogvideox", "state_video_mask"])
+@pytest.mark.parametrize("style", ["wan", "cogvideox", "state_video_mask", "opensora_mask_video"])
 def test_each_declared_style_is_read(tmp_path, style):
     ctx = _ctx(tmp_path, {"transformer": {"i2v_latent_conditioning": {**SPEC, "style": style}}})
     assert i2v_spec.conditioning_spec(ctx, "transformer")["style"] == style
+
+
+@pytest.mark.parametrize("key", i2v_spec.SPEC_KEYS)
+def test_a_conditioning_without_one_of_its_facts_is_refused(tmp_path, key):
+    ctx = _ctx(tmp_path, {"transformer": {"i2v_latent_conditioning": {k: v for k, v in SPEC.items() if k != key}}})
+    with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
+        i2v_spec.conditioning_spec(ctx, "transformer")
 
 
 def test_a_style_outside_its_closed_set_is_refused(tmp_path):

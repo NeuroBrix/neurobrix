@@ -50,13 +50,14 @@ class MissingInput(RuntimeError):
 FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_mode": "--chat/--no-chat",
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
          "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
-         "input_image": "--input-image", "input_video": "--input-video", "mask_image": "--mask-image",
+         "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength"}
 #: The names the served requests carry for the same options.
-SERVED = {"image_path": "input_image", "audio_path": "audio", "enable_thinking": "thinking"}
+SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",),
@@ -88,6 +89,22 @@ def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
         from neurobrix.core.runtime.resolution.i2v_spec import takes_an_image
         return takes_an_image(m.cache_path, m.topology, m.name)
     return _has_vae_encoder(m, given)
+
+
+def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.runtime.resolution.i2v_spec import takes_a_last_image
+    return takes_a_last_image(m.cache_path, m.topology, m.name)
+
+
+def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
+    """A scale of its own for the images: a denoiser guided by them, and a request that gives one."""
+    from neurobrix.core.cfg_steps import guidance_passes_of
+    return any(name in given for name in ("input_image", "last_image")) and guidance_passes_of(m.cache_path, m.topology, True) == 3
+
+
+def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
+    return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
 
 
 def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
@@ -200,7 +217,8 @@ def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
 #: What the container decides beyond its family's list.
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
-    "input_image": _takes_an_image, "mask_image": _takes_a_mask, "video": _has_vae_encoder,
+    "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
+    "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,

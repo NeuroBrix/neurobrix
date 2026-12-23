@@ -150,6 +150,8 @@ def _add_audio_speech_flags(p):
 def _add_diffusion_and_thinking_args(p):
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
+    p.add_argument('--image-cfg', type=float, default=None, dest='image_cfg',
+                   help='How strongly the images given pull the video (a video model guided by its images)')
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
                    help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--strength', type=float, default=None, dest='strength',
@@ -206,6 +208,8 @@ def _add_run_arguments(p):
     # ── 9-family inputs ──
     p.add_argument('--input-image', default=None, dest='input_image',
                             help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
+    p.add_argument('--last-image', default=None, dest='last_image',
+                            help='Image the video ends on, alone or with --input-image (a video model told its last image)')
     p.add_argument('--input-video', default=None, dest='input_video',
                             help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',

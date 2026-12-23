@@ -194,7 +194,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             do_cfg: Whether CFG is enabled
         """
         for comp_name in pre_loop:
-            self._execute_component(comp_name, "pre_loop", None)
+            if not self._encode_told_images(comp_name):
+                self._execute_component(comp_name, "pre_loop", None)
 
             # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.
             prompt_facts, mask_var, pos_mask = self._positive_text_facts(comp_name)
@@ -464,7 +465,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # the video synthesis would KeyError on the frameless packing_info.
         if (self._flux_family and self._packing_info is not None
                 and self._packing_info.get('ndim') == 5):
-            flux_video_conditioning.prepare(self.ctx, current_state, self._packing_info)
+            flux_video_conditioning.prepare(self.ctx, current_state, self._packing_info,
+                                            getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
 
         # I2V latent channel-concat conditioning (data-driven, R23-gated). When
         # the denoiser's in_channels exceed the latent channels (Wan-I2V: 36 vs
@@ -477,7 +479,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         loop_comp0 = components[0] if components else None
         _cond_spec = (i2v_conditioning.conditioning_spec(self.ctx, loop_comp0)
                       if loop_comp0 else None)
-        if _cond_spec is not None:
+        if _cond_spec is not None and self._told_by_images() is None:
             self._i2v_channel_dim = int(_cond_spec.get("channel_dim", 1))
             _nf = self.ctx.variable_resolver.get("global.num_frames")
             self._i2v_condition = i2v_conditioning.build_condition(
@@ -608,7 +610,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 output = self._run_loop_step_component(
                     comp_name, state_key, scaled_state, scaled_timestep, do_cfg,
                     self._step_guidance(_flow_conv, guidance_scale, step_idx, timestep, num_steps),
-                    _list_spec, _flow_conv, i2v_conditioning.apply)
+                    _list_spec, _flow_conv, i2v_conditioning.apply,
+                    self._image_pull(comp_name, step_idx, num_steps))
 
                 # Update state via driver step
                 if output is not None:
@@ -926,6 +929,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                         current_state, pi['frames'], pi['height'], pi['width'],
                         pi['channels']
                     )
+                    current_state = self._restored_images(current_state, flux_video_conditioning.restored)
                 else:
                     current_state = self._unpack_latents(
                         current_state, pi['height'], pi['width'], pi['channels']

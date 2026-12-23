@@ -4,13 +4,17 @@ tensor. Torch-free."""
 from typing import Any, Optional
 
 #: contract 2.2 `config.i2v_latent_conditioning`: every key declared, none supplied by the engine
-SPEC_KEYS = ("style", "condition_component", "channel_dim", "cond_frame_indices", "mask_channels")
-STYLES = ("wan", "cogvideox", "state_video_mask")
+SPEC_KEYS = ("style", "condition_component", "channel_dim", "cond_frame_indices", "mask_channels", "image_required",
+             "restore_latents")
+#: `opensora_mask_video`: the condition is an input of its own (`cond`), never joined onto the noise
+STYLES = ("wan", "cogvideox", "state_video_mask", "opensora_mask_video")
+#: the places an image can take in the time of the latents, and the input of the request that gives it
+PLACES = {0: "global.image", -1: "global.last_image"}
 
 
 def conditioning_spec(ctx: Any, loop_comp: str) -> Optional[dict]:
     """The denoiser's `config.i2v_latent_conditioning` (contract 2.2, `components/<denoiser>/profile.json`), or None
-    when it declares none: the key belongs to the image-to-video denoisers alone. A declared spec carries the five
+    when it declares none: the key belongs to the image-to-video denoisers alone. A declared spec carries the seven
     keys, the style in its closed set; a missing one is refused by name (the style "wan", the encoder name, the
     mask channels 4, the channel axis 1 or 2 and the first frame [0] stood here as defaults; the `layout` alias is
     gone with them)."""
@@ -25,6 +29,8 @@ def conditioning_spec(ctx: Any, loop_comp: str) -> Optional[dict]:
     read_fact(spec, "channel_dim", where=w, kind=int)
     read_fact(spec, "cond_frame_indices", where=w, kind=list)
     read_fact(spec, "mask_channels", where=w, kind=int)
+    read_fact(spec, "image_required", where=w, kind=bool)
+    read_fact(spec, "restore_latents", where=w, kind=bool)
     return dict(spec)
 
 
@@ -45,6 +51,21 @@ def image_required(cache_path: Any, topology: Any, model: str) -> bool:
     written wherever the block is)."""
     from neurobrix.core.config.container_contract import read_fact
     return any([read_fact(block, "image_required", where=where, kind=bool)
+                for block, where in _declared(cache_path, topology, model)])
+
+
+def takes_a_last_image(cache_path: Any, topology: Any, model: str) -> bool:
+    """Whether a denoiser of the loop can be told the last image of its video (`cond_frame_indices` holds -1)."""
+    from neurobrix.core.config.container_contract import read_fact
+    return any([-1 in read_fact(block, "cond_frame_indices", where=where, kind=list)
+                for block, where in _declared(cache_path, topology, model)])
+
+
+def told_apart_from_the_noise(cache_path: Any, topology: Any, model: str) -> bool:
+    """Whether a denoiser of the loop reads its images through an input of their own (style `opensora_mask_video`): a
+    noise made from a video is then no condition of it."""
+    from neurobrix.core.config.container_contract import read_fact
+    return any([read_fact(block, "style", where=where, kind=str, allowed=STYLES) == "opensora_mask_video"
                 for block, where in _declared(cache_path, topology, model)])
 
 

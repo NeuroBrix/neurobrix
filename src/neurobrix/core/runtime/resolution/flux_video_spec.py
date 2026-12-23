@@ -51,3 +51,17 @@ def conditioning_shapes(b: int, num_tokens: int, packed_dim: int, channels: int,
     lh, lw = height // p, width // p
     return {"img_ids": [b, frames * lh * lw, 3], "txt_ids": [b, txt_seq, 3],
             "cond": [b, num_tokens, (channels + 1) * p * p], "p": p, "lh": lh, "lw": lw}
+
+
+def image_places(images: dict, channels: int, frames: int, height: int, width: int) -> dict:
+    """{latent frame: the latents of the image told for it} of `images` ({place: latents [1, C, 1, H, W]}, -1 the last
+    frame). Refused by name: a video of one latent frame, which is a picture and takes no image, and latents of another
+    shape than a frame of the video."""
+    if images and frames == 1:
+        raise RuntimeError("ZERO FALLBACK: an image is given for a video of one latent frame, which is a picture: ask for "
+                           "more frames (--num-frames), or leave --input-image and --last-image out.")
+    for place, latents in images.items():
+        if tuple(latents.shape) != (1, channels, 1, height, width):
+            raise RuntimeError(f"ZERO FALLBACK: the encoder gives latents {tuple(latents.shape)} for the image at place "
+                               f"{place} and a frame of this video is {(1, channels, 1, height, width)}.")
+    return {place % frames: latents for place, latents in images.items()}

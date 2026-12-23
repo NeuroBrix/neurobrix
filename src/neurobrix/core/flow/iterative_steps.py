@@ -83,6 +83,67 @@ class IterativeSteps:
         mask_var = self._text_vars(encoder_name)[2]
         return facts, mask_var, (self.ctx.variable_resolver.get(mask_var) if facts.use_attention_mask else None)
 
+    def _told_by_images(self) -> Optional[Dict[str, Any]]:
+        """The image conditioning of a loop denoiser that is told its images apart from the noise, by their place in
+        the time of its latents (contract 2.2 `i2v_latent_conditioning`, style `opensora_mask_video`), else None."""
+        if "_images_spec" not in self.__dict__:
+            from neurobrix.core.runtime.resolution.i2v_spec import conditioning_spec
+            denoisers = ((self.ctx.pkg.topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+            spec = conditioning_spec(self.ctx, denoisers[0]) if denoisers else None
+            self._images_spec = spec if spec is not None and spec["style"] == "opensora_mask_video" else None
+        return self._images_spec
+
+    def _encode_told_images(self, comp_name: str) -> bool:
+        """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives, and
+        keep each latent under its place; with no image it does not run. False for any other component, left to run."""
+        spec = self._told_by_images()
+        if spec is None or comp_name != spec["condition_component"]:
+            return False
+        from neurobrix.core.runtime.resolution.i2v_spec import PLACES
+        resolver = self.ctx.variable_resolver
+        fed = PLACES[0]                                          # the variable the encoder's input is wired to
+        first = resolver.resolved.get(fed)
+        given = {place: resolver.resolved.get(PLACES[place]) for place in spec["cond_frame_indices"]}
+        self._image_latents = {}
+        for place, image in given.items():
+            if image is None:
+                continue
+            resolver.set(fed, image)
+            self._execute_component(comp_name, "pre_loop", None)
+            # its own copy: the encoder's next image is written over its output
+            self._image_latents[place] = resolver.get(f"{comp_name}.output_0").clone()
+        resolver.resolved.pop(fed, None)
+        if first is not None:
+            resolver.set(fed, first)
+        return True
+
+    def _restored_images(self, latents, restore):
+        """The denoised latents [B, C, T, H, W] with those of the request's images put back at their places by the
+        branch's `restore`, where the creator does before the decoder (`restore_latents`)."""
+        spec, given = self._told_by_images(), getattr(self, "_image_latents", None)
+        return restore(latents, given) if given and spec["restore_latents"] else latents
+
+    def _image_pull(self, comp_name: str, step: int, steps: int):
+        """How strongly the request's image pulls on each position of the packed latents at this step (float32), None
+        for a request with no image or a denoiser its creator guides by the prompt alone."""
+        if not getattr(self, "_image_latents", None):
+            return None
+        import numpy as np
+        from neurobrix.core.cfg_steps import image_guidance_factors, image_guidance_schedule_of
+        from neurobrix.core.config.container_contract import read_fact
+        if "_image_guidance" not in self.__dict__:
+            schedule = image_guidance_schedule_of(self.ctx.pkg.cache_path, comp_name)
+            scale = self.ctx.variable_resolver.get("global.image_guidance_scale", default=None)
+            if schedule is not None and scale is None:
+                scale = read_fact(self.ctx.pkg.defaults or {}, "image_guidance_scale", where="runtime/defaults.json", kind=float)
+            self._image_guidance = (schedule, scale)
+        schedule, scale = self._image_guidance
+        if schedule is None:
+            return None
+        packing = self._packing_info
+        factors = image_guidance_factors(schedule, float(scale), step, steps, packing["frames"])
+        return np.repeat(factors, (packing["height"] // 2) * (packing["width"] // 2))
+
     def _swap_vars(self, values: Dict[str, Any]) -> Dict[str, Any]:
         """Set each variable of `values`; return what they held, for the same call to put back. The negative
         prompt runs the encoder this way; a model that passes no mask has no mask variable in `values`."""
@@ -266,16 +327,16 @@ class IterativeSteps:
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
         do_cfg: bool, guidance_scale: float, list_spec, flow_conv,
-        i2v_apply_fn,
+        i2v_apply_fn, image_pull=None,
     ):
-        """Run one loop component (list-batched, CFG, or standard non-CFG)."""
+        """Run one loop component (list-batched, CFG, or standard non-CFG); `image_pull` is `_image_pull`'s."""
         if list_spec is not None:
             return self._execute_list_batched_step(
                 comp_name, scaled_state, scaled_timestep, do_cfg, guidance_scale, list_spec, flow_conv,
             )
         if do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
             return self._cfg_engine.execute_component_with_cfg(
-                comp_name, scaled_state, scaled_timestep, guidance_scale,
+                comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
             )
         if getattr(self, "_i2v_condition", None) is not None and self._is_loop_component(comp_name):
             self.ctx.variable_resolver.set(

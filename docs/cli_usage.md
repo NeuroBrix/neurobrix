@@ -267,6 +267,8 @@ neurobrix run --model Wan-AI/Wan2.2-I2V-A14B-Diffusers \
 |------|----------|-------|
 | `--prompt` | yes | Text prompt |
 | `--input-image` | for a model that makes its video from an image | Triggers `i2v` mode; without it such a model answers `pass --input-image <file>`, and a text-to-video model ignores it |
+| `--last-image` | no | The image the video ends on, alone or with `--input-image`, for a model its creator trained to take one (Open-Sora 2.0). Triggers `i2v` mode; another model ignores it |
+| `--image-cfg` | no | How strongly the images given pull the video, for a model guided by its images; the model's own value when left out |
 | `--video` | no | Triggers `v2v` mode |
 | `--num-frames`, `--fps` | no | Length / playback rate |
 | `--steps`, `--cfg`, `--height`, `--width` | no | Diffusion params |
