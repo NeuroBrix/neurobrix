@@ -237,7 +237,7 @@ def test_only_missing_keeps_a_record_its_runs_read(monkeypatch, tmp_path, only_m
         path.write_text("{}")
     monkeypatch.setattr(cal, "store_path", lambda *a: path)
     monkeypatch.setattr(cal.CalibrationRecord, "load", staticmethod(lambda p: SimpleNamespace(
-        observed_nothing=lambda: stored == "empty", matches=lambda d: d is dag and stored == "same")))
+        observed_nothing=lambda: stored == "empty", matches=lambda d: d is dag and stored != "other")))
     record = SimpleNamespace(save=saved.append, max_abs={}, passes=1, non_finite=[])
     monkeypatch.setattr(cal, "record_of", lambda *a, **k: record)
     monkeypatch.setattr(cal.CalibrationRecord, "build", staticmethod(lambda *a, **k: record))
