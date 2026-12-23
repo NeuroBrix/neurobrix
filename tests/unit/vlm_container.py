@@ -137,7 +137,7 @@ def graph_of(inputs) -> dict:
 
 class MarkTokenizer:
     """A tokenizer whose vocabulary is `marks` {text: id} and one id a character (its code + 1000). Its chat template
-    writes the user's turn between `<user>` and `<bot>`, each part of the turn as `parts` says."""
+    writes a system text between brackets, then the user's turn between `<user>` and `<bot>`, each part of the turn as `parts` says."""
     chat_template_text = ""
 
     def __init__(self, marks, parts=None, **config):
@@ -156,7 +156,8 @@ class MarkTokenizer:
 
     def apply_chat_template(self, messages, *, tokenize, add_generation_prompt):
         assert not tokenize and add_generation_prompt
-        ((content,),) = [[message["content"] for message in messages]]
+        *system, (role, content) = [(message["role"], message["content"]) for message in messages]
+        assert role == "user" and [role for role, _ in system] in ([], ["system"])
         self.turns.append(content)
         parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
-        return "<user>" + "".join(p["text"] if p["type"] == "text" else self.parts[p["type"]] for p in parts) + "<bot>"
+        return "".join(f"[{text}]" for _, text in system) + "<user>" + "".join(p["text"] if p["type"] == "text" else self.parts[p["type"]] for p in parts) + "<bot>"

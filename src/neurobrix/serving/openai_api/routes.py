@@ -566,13 +566,19 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
         if not isinstance(enable_thinking, bool):
             raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
     messages = body.get("messages")
-    if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
+    roles = [(m or {}).get("role") for m in messages] if isinstance(messages, list) else []
+    if roles not in (["user"], ["system", "user"], ["developer", "user"]):
         raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
-                                 "its media); it keeps no history")
-    text, media = _text_of(messages[0].get("content"))
+                                 "its media), after a system message when there is one; it keeps no history")
+    text, media = _text_of(messages[-1].get("content"))
+    system, of_system = _text_of(messages[0].get("content")) if len(messages) == 2 else ("", [])
+    if of_system:
+        raise errors.unsupported("messages", "a system message is a text; its media go in the user's")
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
+        if system:
+            params["system"] = system
         given = {}
         for part in media:
             flag, path = _media_part(part, spool)

@@ -14,8 +14,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.flow.reference_turn import ReferenceTurn
 from neurobrix.core.module.audio.vlm_sound import FRAMES, read_sound, sound_facts
-from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+from neurobrix.core.module.tokenizer.chat_template import (
+    refuse_an_unplaced_system, request_turns, vlm_thinking_template_kwargs,
+)
 from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_texts, read_tokenizer_config
 from neurobrix.core.module.vision.visual import Visual
 from neurobrix.core.module.vision.visual_facts import MEMBER, front_end
@@ -219,9 +222,10 @@ def _sound_written(tokens: _Tokens, count: int, block: Mapping[str, Any]) -> _Wr
 
 
 def placed_prompt(ctx, vlm: Mapping[str, Any], prompt: str, visuals: Sequence[Visual] = (),
-                  sounds: Sequence[int] = ()) -> PlacedPrompt:
-    """The prompt whose turn holds a place for each vector of `visuals` and of `sounds` (their counts of vectors); a
-    request with none is the text alone, and asks the container for no fact of an image or of a sound."""
+                  sounds: Sequence[int] = (), voice: Optional[ReferenceTurn] = None) -> PlacedPrompt:
+    """The prompt whose turn holds a place for each vector of `visuals` and of `sounds` (their counts of vectors), the
+    first of `sounds` in the turn before it when that is the sound of a `voice`; a request with none is the text alone,
+    and asks the container for no fact of an image or of a sound."""
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:
         raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
@@ -230,10 +234,11 @@ def placed_prompt(ctx, vlm: Mapping[str, Any], prompt: str, visuals: Sequence[Vi
         if min((*sounds, *(v.count for v in visuals))) <= 0:
             raise RuntimeError("ZERO FALLBACK: an image, a video or a sound of this request made no vector.")
         tokens, member = _Tokens(ctx, tokenizer), read_member(Path(ctx.pkg.cache_path) / MEMBER)
-        items = [(v.sense, _visual_written(tokens, v, i)) for i, v in enumerate(visuals)]
-        items += [("audio", _sound_written(tokens, n, member["audio"])) for n in sounds]
+        heard = [("audio", _sound_written(tokens, n, member["audio"])) for n in sounds]
+        first = 0 if voice is None else 1
+        items = [*heard[:first], *((v.sense, _visual_written(tokens, v, i)) for i, v in enumerate(visuals)), *heard[first:]]
     senses = [sense for sense, _ in items]
-    text, marks = _rendered(ctx, vlm, prompt, senses)
+    text, marks = _rendered(ctx, vlm, prompt, senses, voice)
     text, written = _with_marks_written(text, marks, items)
     ids = [int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)]
     if _template_of(ctx) is not None and facts_of(tokenizer, "vlm prompt").add_bos_token:
@@ -252,11 +257,23 @@ def _own_mark(sense: str, index: int) -> str:
     return f"<|nbx {sense} {index}|>"
 
 
-def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -> Tuple[str, List[str]]:
-    """(the turn as text, the mark that stands in it for each of `senses`)."""
+def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str],
+              voice: Optional[ReferenceTurn] = None) -> Tuple[str, List[str]]:
+    """(the turn as text, the mark that stands in it for each of `senses`, the first one in the `voice`'s turn)."""
     tokenizer, template = ctx.modules.get("tokenizer"), _template_of(ctx)
     own = [_own_mark(sense, i) for i, sense in enumerate(senses)]
+    system = ctx.variable_resolver.resolved.get("global.system")
+    if voice is not None:
+        if template is not None:
+            raise RuntimeError("ZERO FALLBACK: a request for speech opens with the turn its model hears the voice in, and "
+                               "--set global.prompt_template leaves it no place. Remove the setting.")
+        separator = read_fact(read_member(Path(ctx.pkg.cache_path) / MEMBER), "part_separator", where=MEMBER, kind=str)
+        system = separator.join((voice.before, own[0], voice.after))
+        of_the_voice, senses, own = own[:1], senses[1:], own[1:]
+    else:
+        of_the_voice = []
     if template is not None:
+        refuse_an_unplaced_system(system, "its prompt is written in the container's own template")
         return _filled(template, prompt, senses, own), own
     content: Any = prompt
     marks = own
@@ -270,8 +287,8 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -
         else:
             tokens = _Tokens(ctx, tokenizer)
             content, marks = parts, [tokens.text(sense) for sense in senses]
-    return tokenizer.apply_chat_template([{"role": "user", "content": content}], tokenize=False,
-                                         add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), marks
+    return tokenizer.apply_chat_template(request_turns(content, system), tokenize=False,
+                                         add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), [*of_the_voice, *marks]
 
 
 def _filled(template: str, prompt: str, senses: Sequence[str], own: Sequence[str]) -> str:

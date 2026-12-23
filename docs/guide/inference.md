@@ -89,7 +89,7 @@ neurobrix run \
 | `--temperature` | model default | Sampling temperature (0 = greedy) |
 | `--top-k` / `--top-p` | model default | Top-k and nucleus sampling |
 | `--repetition-penalty` | model default | Repetition penalty (1.0 = none) |
-| `--system` | - | System prompt for chat-style models |
+| `--system` | - | System text, read before the prompt by a model whose chat template has a place for one |
 | `--chat` / `--no-chat` | - | Force the chat template, or raw text completion |
 | `--turns FILE` | - | A JSON list of user messages played as one chat session |
 

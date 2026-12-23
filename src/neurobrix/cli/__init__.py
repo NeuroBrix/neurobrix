@@ -229,7 +229,7 @@ def _add_run_arguments(p):
     p.add_argument('--fps', type=int, default=None,
                             help='Output frame rate (video)')
     p.add_argument('--system', default=None,
-                            help='System prompt for chat-style models (llm, vlm, audio_llm)')
+                            help='System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm)')
     p.add_argument('--mode', default=None,
                             choices=['auto', 'text', 'chat', 'image', 'audio', 'video',
                                      't2i', 'img2img', 'inpainting', 't2v', 'i2v', 'v2v'],

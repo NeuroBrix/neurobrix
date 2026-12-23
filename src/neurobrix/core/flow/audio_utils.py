@@ -531,10 +531,9 @@ def _render_audio_chat_template(
     has_ct = bool(has_ct_fn()) if callable(has_ct_fn) else bool(getattr(tokenizer, "chat_template_text", None))
     if not (callable(getattr(tokenizer, "apply_chat_template", None)) and has_ct):
         return None
-    messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
+    from neurobrix.core.module.tokenizer.chat_template import request_turns
     content = f"{placeholder}\n{user_prompt}" if user_prompt else placeholder
-    messages.append({"role": "user", "content": content})
-    rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    rendered = tokenizer.apply_chat_template(request_turns(content, system_prompt), tokenize=False, add_generation_prompt=True)
     if placeholder not in rendered:
         return None
     pre_txt, post_txt = rendered.split(placeholder, 1)

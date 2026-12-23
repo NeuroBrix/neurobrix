@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a language model, and a served text cut into tokens follows the pattern the model's file carries.
 - An image or a video given to start from is made anew as far as `--strength` says, or as far as the model's file says; 0.75
   is no longer supposed when neither does: the run asks for `--strength`.
+- A plan sizes the tower of a language model that hears, and the encoders of the voice a speech model imitates, on the
+  sounds of the request, by the functions the run calls: windowed towers at the windows they receive, the others at the
+  longest sound.
+- **MiniCPM-o hears the voice it is asked to speak in**, as its creator has it: a request for speech opens with the sound
+  of the voice, the recording given with `--reference-audio` or the one its creator provides with the voice named by
+  `--speaker`, between the two sentences its creator writes around it; a `--system` text stands in the place of the
+  second. A container without these facts refuses the request, naming the one that is missing.
+- **`--system` is read by every model whose chat template has a place for it**: a language model and a model that sees or
+  hears read the text before the prompt, in a run of its own as through the daemon; `run` accepted it and left it unread
+  outside a `--turns` session. Over HTTP, a system message may stand before the one user message of a model that sees or
+  hears. A model whose template has no place for it (Phi-4-reasoning writes a text of its own) ignores it, with one line.
 - **Open-Sora 2.0 makes a video from an image.** `--input-image` gives the image the video starts on, `--last-image` the
   one it ends on (`last_image` over HTTP), together or alone. The image fills the frame and is cut at its centre, pulls
   the video more on its later frames than on its first and less at each step, and stands untouched in the result, as the

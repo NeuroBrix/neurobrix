@@ -31,6 +31,7 @@ inputs:
     - flag: "--height"
     - flag: "--width"
     - flag: "--negative-prompt"
+    - flag: "--system"
     - flag: "--thinking"
     - flag: "--no-thinking"
     - flag: "--chat"

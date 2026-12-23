@@ -54,8 +54,9 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact, read_member
-from neurobrix.core.flow.placed_prompt import LM_CONFIG, ORDER_WHERE, placed_prompt, places_patches_and_sounds, read_request, time_scale
-from neurobrix.core.flow.sound_passes import chunked_attention_passes, strided_projection_pass, windowed_stem_pass
+from neurobrix.core.flow.placed_prompt import LM_CONFIG, placed_prompt, read_request, time_scale
+from neurobrix.core.flow.reference_turn import reference_turn
+from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
@@ -174,14 +175,12 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         a language model handed its whole context."""
         def tensors(component: str) -> Dict[str, Any]:
             return read_member(Path(self.ctx.pkg.cache_path) / "components" / component / "graph.json")["tensors"]
-        if "input::all_pixel_values" in tensors(read_fact(vlm, "vision_component", where=ORDER_WHERE, kind=str)):
+        form = form_of(vlm, lm_name, tensors, self.ctx.pkg.cache_path)
+        if form == STAGED:
             return self._execute_staged_splice(vlm)
-        lm_tensors = tensors(lm_name)
-        if "input::image_pos_masks" in lm_tensors:
-            return self._execute_mrope_masked_splice(vlm, lm_tensors)
-        if places_patches_and_sounds(self.ctx.pkg.cache_path):
-            return self._execute_patch_pos_ple_vlm(vlm, lm_tensors)
-        return None
+        if form == MASKED:
+            return self._execute_mrope_masked_splice(vlm, tensors(lm_name))
+        return self._execute_patch_pos_ple_vlm(vlm, tensors(lm_name)) if form == POSED else None
 
     def _context_of(self, turn, token_rows, vectors: Dict[str, Tensor], dtype) -> Tensor:
         """The context [1, S, width] of `turn`: the row of each token of the text, and at the places of a sense the
@@ -239,7 +238,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(dtype) for level in seen.levels]
         elif request.audio_path is not None:
-            vectors["audio"] = sound_vectors(self, vlm, request.audio_path, windowed_stem_pass)
+            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], READERS[WHOLE])[0]
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
                              [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
 
@@ -504,22 +503,23 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals and request.audio_path is not None:
             raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
                                "--input-video, not both.")
+        # a request for speech opens with the voice it speaks in: its sound is the first the model hears
+        voice = reference_turn(self.ctx.pkg.topology, self.ctx.pkg.cache_path, resolved)
         vis_src = aud_src = None                     # [n, width], as the graph's masked_scatter reads them
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        elif request.audio_path is not None:
-            aud_src = sound_vectors(self, vlm, request.audio_path, chunked_attention_passes).to(dtype)
-            aud_src = aud_src.reshape(-1, aud_src.shape[-1])
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             () if aud_src is None else [int(aud_src.shape[0])])
-        ids = list(turn.ids)
+        sounds = [*([] if voice is None else [voice.sound]), *([] if request.audio_path is None else [request.audio_path])]
+        heard = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else []
+        if heard:
+            aud_src = nbxtensor.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(dtype)
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals, [int(one.shape[1]) for one in heard], voice)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -547,7 +547,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # prefix on a request for speech or carrying audio, and a text answer to audio ends at the tts-eos marker.
         _tts_tail, _tts_stops = tts_template(self.ctx.pkg.topology.get("flow", {}).get("speech") or {},
                                              resolved.get("global.mode"), None if aud_src is None else "audio")
-        ids = ids + _tts_tail
+        ids = [*turn.ids, *_tts_tail]
         eos_ids |= _tts_stops
 
         # Placeholder rows are overwritten IN-GRAPH by masked_scatter -
@@ -689,7 +689,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
         if request.audio_path is not None:
-            aud_embeds = sound_vectors(self, vlm, request.audio_path, strided_projection_pass).to(dtype)
+            aud_embeds = sound_vectors(self, vlm, [request.audio_path], READERS[MASKED])[0].to(dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
                              () if aud_embeds is None else [int(aud_embeds.shape[0])])

@@ -144,11 +144,15 @@ def test_the_plan_sizes_the_tower_at_the_request_s_own_sound(branch, tmp_path):
     if branch == "pytorch":
         pytest.importorskip("torch")
     Bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
-    topology = {"flow": {"type": "vlm", "vlm": {"audio_component": "ears", "vision_component": None}}}
+    topology = {"flow": {"type": "vlm", "vlm": {"audio_component": "ears", "vision_component": "eyes"},
+                         "generation": {"lm_component": "language_model", "head_component": None}}, "components": {"language_model": {}}}
     root, clip = _container(tmp_path, MEL), str(_clip(tmp_path))
-    member = root / "components" / "ears" / "graph.json"
-    member.parent.mkdir(parents=True)
-    member.write_text(json.dumps({"tensors": {"w": {"input_name": "samples", "is_input": True}}}))
+    facts = {"components/ears/graph.json": {"tensors": {"w": {"input_name": "samples", "is_input": True}}},
+             "components/eyes/graph.json": {"tensors": {}}, "components/language_model/graph.json": {"tensors": {}},
+             "runtime/defaults.json": {}}
+    for place, held in facts.items():
+        (root / place).parent.mkdir(parents=True, exist_ok=True)
+        (root / place).write_text(json.dumps(held))
     assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {
         "input_features": (1, 21, 128), "input_features_mask": (1, 21)}
     assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("language_model") == {}
