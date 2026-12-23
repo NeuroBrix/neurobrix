@@ -35,26 +35,13 @@ import logging
 from collections import defaultdict
 from typing import AbstractSet, Any, Dict, List, Optional, Tuple
 
+from neurobrix.core.optim.passes.dead_causal_mask import producers_and_consumers
+
 _log = logging.getLogger(__name__)
 
 FUSED_OP = "custom::rope_fused"
 #: the layout the fused op computes: [B, H, S, D]
 _RANK = 4
-
-
-def _index(ops: Dict[str, Any], order: List[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
-    """(producer of each tensor, consumers of each tensor) over the ops in `order`."""
-    producer: Dict[str, str] = {}
-    consumers: Dict[str, List[str]] = {}
-    for uid in order:
-        od = ops.get(uid)
-        if od is None:
-            continue
-        for t in od.get("output_tensor_ids", []):
-            producer[t] = uid
-        for t in od.get("input_tensor_ids", []):
-            consumers.setdefault(t, []).append(uid)
-    return producer, consumers
 
 
 def _scalar(arg: Any) -> Any:
@@ -210,7 +197,7 @@ def fuse_rope_ops(tensors: Dict[str, Any], ops: Dict[str, Any], order: List[str]
     """Fuse every Q/K rotate_half pair into one `custom::rope_fused` op, in place in `ops` and `order`; `blocked`
     names ops the caller runs otherwise than the chain (a pair touching one keeps its chain). Returns the number
     of pairs fused."""
-    producer, consumers = _index(ops, order)
+    producer, consumers = producers_and_consumers(ops, order)
     branches = [b for b in (_detect_branch(uid, ops, producer, tensors) for uid in order) if b is not None]
     if not branches:
         return 0

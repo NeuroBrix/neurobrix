@@ -83,39 +83,6 @@ class TextEncoderComponentHandler(ComponentHandler):
             "encoder" in class_lower
         )
 
-    def get_max_sequence_length(self) -> int:
-        """
-        Get maximum sequence length from config.
-
-        Uses max_position_embeddings from profile.json.
-        Falls back to common values based on class if not set.
-
-        Returns:
-            Maximum sequence length
-        """
-        # Try config first (DATA-DRIVEN)
-        if self.config.max_position_embeddings is not None:
-            return self.config.max_position_embeddings
-
-        # Try raw profile config
-        max_len = self.config.get("max_position_embeddings")
-        if max_len is not None:
-            return max_len
-
-        # Try n_positions for older model configs
-        max_len = self.config.get("n_positions")
-        if max_len is not None:
-            return max_len
-
-        # ZERO FALLBACK: Crash explicitly if we cannot determine max sequence length
-        # Do NOT guess based on class name - that breaks universality
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine max_sequence_length for {self.config.class_name}. "
-            "Missing 'max_position_embeddings' and 'n_positions' in profile.json. "
-            "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-        )
-
-
     @staticmethod
     def preprocess_prompt(prompt: str, facts: DiffusionPromptFacts) -> str:
         """The prompt as the creator hands it to its tokenizer: cleaned under the declared `text_normalization`,

@@ -414,11 +414,11 @@ def test_an_attention_s_queries_are_sliced_only_when_its_flags_allow_it(branch, 
 # ───────────────────────────── the routed experts and the speech graph ─────────────────────────────
 
 def test_the_router_s_choice_reads_its_count_and_its_order():
-    from neurobrix.core.runtime.graph import moe_choice_fusion as M, moe_fusion
+    from neurobrix.core.runtime.graph import moe_choice_fusion as M
     topk = _op("aten::topk", ["x"], ["v", "i"], [_t("x"), _s(6), _s(-1), _s(False), _s(True)])
-    assert (M._topk_k(topk), M._topk_largest(topk), moe_fusion._extract_topk_k(topk)) == (6, False, 6)
+    assert (M.topk_k(topk), M._topk_largest(topk)) == (6, False)
     bare = _op("aten::topk", ["x"], ["v", "i"], [_t("x"), _s(6)])
-    assert (M._topk_k(bare), M._topk_largest(bare)) == (6, True)
+    assert (M.topk_k(bare), M._topk_largest(bare)) == (6, True)
 
 
 @pytest.mark.parametrize("dim, keep, taken", [(_l(-1), True, True), (_l(-1), False, False), (_l(0), True, False)])

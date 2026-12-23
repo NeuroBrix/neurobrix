@@ -469,8 +469,8 @@ def held_tool_choices(engine, template: str) -> List[str]:
 
 
 #: why a `tool_choice` the model's tool format allows is not held: the one thing it lacks (held_tool_choices)
-_WITHOUT_GRAMMAR = ("the grammar engine is not installed on this machine: nbxgrammar, a dependency of neurobrix "
-                    "(pip install nbxgrammar), shapes this choice")
+_WITHOUT_GRAMMAR = ("the grammar engine cannot be imported on this machine (not installed, or installed and failing to "
+                    "import): nbxgrammar, a dependency of neurobrix (pip install nbxgrammar), shapes this choice")
 
 
 def withheld_tool_choices(held: Optional[List[str]]) -> Optional[Dict[str, str]]:

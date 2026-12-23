@@ -455,10 +455,10 @@ def test_a_record_kept_at_an_old_place_is_not_read(store):
 def test_a_routing_reuse_record_one_branch_measured_is_never_read_by_the_other(store, monkeypatch, writer):
     from neurobrix.core.runtime import routing_reuse as rr
     monkeypatch.setattr(rr, "_LIVE", [])
-    trace = rr.ExpertTrace(MODEL, COMPONENT, writer, top_k=2, n_experts=4)
+    record = rr.ExpertTrace(MODEL, COMPONENT, writer, top_k=2, n_experts=4)
     for routed in ([0, 1], [0, 2], [0, 1]):
-        trace.note("block.0", routed)
-    written = trace.write("test")
+        record.note("block.0", routed)
+    written = record.write("test")
     assert written == cal.STORE_ROOT / writer / "calibration" / MODEL / f"{COMPONENT}.routing_reuse.json"
     _runs(writer)
     assert rr.load(MODEL, COMPONENT)["frequency"] == {"block.0": [3, 2, 1, 0]}

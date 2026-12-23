@@ -272,7 +272,7 @@ def test_serving_foreground_command_and_sequential_refusal():
     from neurobrix.serving.server import ServingDaemon
 
     d = object.__new__(ServingDaemon)
-    d._engine = SimpleNamespace(hardware_id=None, mode="compiled", max_context=None)
+    d._engine = SimpleNamespace(model_name="TinyLlama/TinyLlama-1.1B-Chat-v1.0", hardware_id=None, mode="compiled", max_context=None)
     d._idle_timeout = 300
     d._max_concurrent = 1
     d._keep_alive = None

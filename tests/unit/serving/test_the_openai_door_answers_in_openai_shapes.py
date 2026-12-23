@@ -62,6 +62,12 @@ class FakeEngine:
     def slow_plan_consent_pending(self):
         return None
 
+    def one_name(self):
+        """The served name as the engine binds it (InferenceEngine.one_name): the entry's one name (nbx/names.py)."""
+        from neurobrix.core.paths import cache_dir
+        from neurobrix.nbx.names import name_of
+        return name_of(cache_dir(), self.model_name)
+
     def slow_plan_label(self):
         return None
 

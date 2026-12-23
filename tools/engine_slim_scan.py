@@ -60,7 +60,8 @@ to write a findings count above its header. The library read is the INSTALLED pa
 THE TWO BRANCHES (RED_LINES.md lines 16-22): a doubled brick lives at `src/neurobrix/pytorch/<brick>/` and
 `src/neurobrix/triton/<brick>/`. The scan reads that layout by PATH and NAME only, never from a maintained list:
   * a TWIN: a definition in `triton/<brick>/<rel>.py` is the twin of the definition of the same qualified name in
-    `pytorch/<brick>/<rel>.py`. A twin is not a duplicate of its original, a reference from the other side of its
+    `pytorch/<brick>/<rel>.py`, or, where the PyTorch side keeps that brick deeper, in `pytorch/core/<brick>/<rel>.py`
+    or `pytorch/core/module/<brick>/<rel>.py` (cfg, flow, scheduler). A twin is not a duplicate of its original, a reference from the other side of its
     brick does not keep a definition alive, and a twin's finding that its original carries too (same kind, same symbol,
     the side's name in an import read as `pytorch`) is the original's finding: it is folded into it, never counted
     twice. A twin finding its original lacks is its own finding;
@@ -432,45 +433,36 @@ def engine_lines_twin_aware(repo: Path = REPO) -> Tuple[int, List[Tuple[str, int
 
 #: the two branches of the engine, each a directory of src/neurobrix holding its side of every doubled brick
 SIDES = ("pytorch", "triton")
+#: where the PyTorch side keeps a doubled brick that the Triton side keeps at `triton/<brick>/`, the shallowest first
+ORIGINAL_ROOTS = ("pytorch", "pytorch/core", "pytorch/core/module")
 
 
 class Twins:
     """The engine's doubled bricks, read from its tree by path: a brick is doubled when a directory of the same name
-    stands under `pytorch/` and under `triton/`; a file `triton/<brick>/<rel>` is the twin of `pytorch/<brick>/<rel>`
-    when that file exists. No list: the layout is the relation."""
+    stands under `triton/` and under `pytorch/`, `pytorch/core/` or `pytorch/core/module/` (`ORIGINAL_ROOTS`); a file
+    `triton/<brick>/<rel>` is the twin of `<that root>/<brick>/<rel>` when that file exists, the first root that holds
+    it. No list: the layout is the relation."""
 
     def __init__(self, engine: Path, enabled: bool = True):
         self.engine = engine
-        here = [engine / s for s in SIDES]
-        self.bricks: Set[str] = set()      # disabled (the raw scan): no brick is doubled, no file is a twin
-        if enabled and all(d.is_dir() for d in here):
-            self.bricks = {d.name for d in here[0].iterdir() if d.is_dir() and d.name != "__pycache__"
-                           and (here[1] / d.name).is_dir()}
+        #: (the PyTorch directory, the Triton directory) of each doubled brick, the first root first. Disabled (the raw
+        #: scan): no brick is doubled, no file is a twin
+        self.bricks: List[Tuple[Path, Path]] = []
+        triton = engine / "triton"
+        if enabled and triton.is_dir():
+            for root in (engine / r for r in ORIGINAL_ROOTS):
+                self.bricks += [(d, triton / d.name) for d in (sorted(root.iterdir()) if root.is_dir() else ())
+                                if d.is_dir() and d.name != "__pycache__" and (triton / d.name).is_dir()]
 
-    def side_of(self, p: Path) -> Optional[Tuple[str, str]]:
-        """(side, brick) of a file inside a doubled brick, else None."""
-        if not p.is_relative_to(self.engine):
-            return None
-        parts = p.relative_to(self.engine).parts
-        if len(parts) >= 3 and parts[0] in SIDES and parts[1] in self.bricks:
-            return parts[0], parts[1]
-        return None
-
-    def other_side(self, p: Path) -> Optional[Path]:
-        """The directory of the other side of `p`'s brick (None outside a doubled brick)."""
-        sb = self.side_of(p)
-        if sb is None:
-            return None
-        return self.engine / SIDES[1 - SIDES.index(sb[0])] / sb[1]
+    def other_side(self, p: Path) -> List[Path]:
+        """The directories of the other side of `p`'s brick (none outside a doubled brick)."""
+        return [b for pair in self.bricks for a, b in (pair, pair[::-1]) if p.is_relative_to(a)]
 
     def original_of(self, p: Path) -> Optional[Path]:
         """For a file of a brick's Triton side, the PyTorch file it twins (same brick, same relative path), when it
         exists; else None."""
-        sb = self.side_of(p)
-        if sb is None or sb[0] != "triton":
-            return None
-        orig = self.engine / "pytorch" / p.relative_to(self.engine / "triton")
-        return orig if orig.is_file() else None
+        return next((o for pytorch, triton in self.bricks if p.is_relative_to(triton)
+                     for o in [pytorch / p.relative_to(triton)] if o.is_file()), None)
 
     def twin_pair(self, p: Path, q: Path) -> bool:
         """`p` and `q` are a twin and its original, in either order."""
@@ -1008,9 +1000,10 @@ def scan(repo: Path = REPO, library: Path = LIBRARY, twin_aware: bool = True, to
             continue
         for p, name, qual in members:
             if p.is_relative_to(ENGINE):
-                # a twin and its original (same qualified name, twin files) are one definition written per branch
+                # a twin and its original (same name in twin files, whatever each branch calls the class that holds it:
+                # `VLMEngine._decoder`, `TritonVLMEngine._decoder`) are one definition written per branch
                 others = [(q, m) for q, m, qq in members if (q, qq) != (p, qual)
-                          and not (qq == qual and twins.twin_pair(p, q))]
+                          and not (m == name and twins.twin_pair(p, q))]
                 # R34 TWIN: the PyTorch branch's own copy of a library rule, held equal by a drift test
                 if others and p.is_relative_to(ENGINE / "pytorch"):
                     drift = _drift_pairs(repo) if drift is None else drift
@@ -1130,7 +1123,7 @@ def _is_dead(p, t, node, owner, own, self_refs, naming, door, data_words, twins,
     # used elsewhere: another file names it (the other side of its brick is not a use); or this file names it
     # outside its own body
     other = twins.other_side(p)
-    if [q for q in naming.get(name, ()) if q != p and not (other and q.is_relative_to(other))]:
+    if [q for q in naming.get(name, ()) if q != p and not any(q.is_relative_to(d) for d in other)]:
         return False
     body_names = self_refs.get(id(node), set())
     return not (name in own.names and (name not in body_names or _count_name(t, name) > _count_name(node, name)))

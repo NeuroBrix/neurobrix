@@ -5257,6 +5257,50 @@ class PrismSolver:
         figure = min(r.free_mb, installed) if (r.measured and installed > 0) else (r.free_mb if r.measured else installed)
         return float(rung_down_mb(figure))
 
+    def _unified_capacity_mb(self, dev, profile: PrismProfile, recommended: float) -> float:
+        """The MB of a unified device a plan may be sized against: its declared pool less what the system and the engine
+        itself hold of it, under the rung `solve` imposed when there is one."""
+        # The reading is the machine's free memory itself: the memory law rounds it DOWN onto the
+        # ladder (memory_budget.budget_mb), and that rounding is the margin - the owner's rule, 13 GB
+        # free gives the 12 GB rung, never all of it. A safety factor taken BEFORE the rounding
+        # (dd9acdc1, 2026-09-10, written before the ladder law of 2026-09-20 and never removed when it
+        # came) reduced twice: 11 581 MB free became 11 002 and rounded to the 8 192 rung instead of
+        # 11 264 (Apple silicon, 2026-10-03 - granite, Janus, Flex cut against 7.5 GB windows).
+        # On a unified device the run's own host side lives in the same pool. What this process holds
+        # NOW is already out of the reading (it is taken inside the process); what the engine's device
+        # work adds once it starts - its modules, context, the libraries the first ops load: the
+        # profile's MEASURED cpu.runtime_base_mb for this engine - is not, and is taken off first. Read,
+        # not a factor (Apple silicon, 23:00: the 11 264 rung on 11 581 free left ~300 MB for it).
+        _base = ((getattr(profile.cpu, "runtime_base_mb", None) or {}).get(engine_of(self._mode))
+                 if profile.cpu and getattr(self, "_mode", None) else None) or 0
+        # The pool's FACTS size the plan (the owner, 2026-10-25 15:16): what the device recommends less the
+        # engine's measured base on this host; the moment's free reading is the execution door
+        # (`memory_budget.execution_door`), never the budget - a plan is reproducible from one run to the next.
+        # The pool is the declared working set within what the system leaves of the installed RAM
+        # (`_less_the_system_share`), the host pool's own figure.
+        _ram = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
+        _pool = min(recommended, self._less_the_system_share(profile, _ram)) if _ram > 0 else recommended
+        capacity = max(0.0, _pool - float(_base))
+        # What the compiled engine's backend holds OUTSIDE torch's allocations on this device (MPS: compiled
+        # graphs, kernel temporaries; "other allocations" in its OOM line), a vendor fact
+        # (memory.compiled_private_reserve_mb): never in a component's price, so it is taken off the room before
+        # any schedule is chosen. Absent = none declared (0).
+        # When the compiled engine's growth during a run is a FACT on this device (measured for this model, or the
+        # vendor's envelope - `_runtime_growth_fact`), that fact IS the reserve and is taken off the budget there:
+        # the private reserve is not taken a second time (mochi-1-preview on the M4 Pro, 2026-11-08: the MPS cache
+        # reached 9.2 GB beyond the live tensors where the declared reserve was 3 900 MB).
+        if getattr(self, "_mode", None) and not str(self._mode).startswith("triton") \
+                and self._runtime_growth_fact(dev) is None:
+            from neurobrix.core.config.loader import vendor_config_for_device
+            _res = ((vendor_config_for_device(dev.brand.value, dev.architecture, dev.compute_capability,
+                                              model=getattr(dev, "name", None)).get("memory") or {})
+                    .get("compiled_private_reserve_mb") or 0)
+            capacity = max(0.0, capacity - float(_res))
+        # A lower rung imposed by solve() when the plan's host side did not fit the reading.
+        if getattr(self, "_unified_rung_cap_mb", None):
+            capacity = min(capacity, float(self._unified_rung_cap_mb))
+        return capacity
+
     def _prepare_devices(self, profile: PrismProfile) -> List[DeviceState]:
         """Prepare GPUs sorted by capacity DESC.
 
@@ -5290,45 +5334,7 @@ class PrismSolver:
             # logged 8 659 MB in one shadow and 7 604 MB in the next, minutes apart
             # (Apple M4 Pro, 2026-09-22). A census that is not reproducible is not a census.
             if dev.has_unified_memory and host.measured and not _census_shadow_active():
-                # The reading is the machine's free memory itself: the memory law rounds it DOWN onto the
-                # ladder (memory_budget.budget_mb), and that rounding is the margin - the owner's rule, 13 GB
-                # free gives the 12 GB rung, never all of it. A safety factor taken BEFORE the rounding
-                # (dd9acdc1, 2026-09-10, written before the ladder law of 2026-09-20 and never removed when it
-                # came) reduced twice: 11 581 MB free became 11 002 and rounded to the 8 192 rung instead of
-                # 11 264 (Apple silicon, 2026-10-03 - granite, Janus, Flex cut against 7.5 GB windows).
-                # On a unified device the run's own host side lives in the same pool. What this process holds
-                # NOW is already out of the reading (it is taken inside the process); what the engine's device
-                # work adds once it starts - its modules, context, the libraries the first ops load: the
-                # profile's MEASURED cpu.runtime_base_mb for this engine - is not, and is taken off first. Read,
-                # not a factor (Apple silicon, 23:00: the 11 264 rung on 11 581 free left ~300 MB for it).
-                _base = ((getattr(profile.cpu, "runtime_base_mb", None) or {}).get(engine_of(self._mode))
-                         if profile.cpu and getattr(self, "_mode", None) else None) or 0
-                # The pool's FACTS size the plan (the owner, 2026-10-25 15:16): what the device recommends less the
-                # engine's measured base on this host; the moment's free reading is the execution door
-                # (`memory_budget.execution_door`), never the budget - a plan is reproducible from one run to the next.
-                # The pool is the declared working set within what the system leaves of the installed RAM
-                # (`_less_the_system_share`), the host pool's own figure.
-                _ram = float(getattr(getattr(profile, "cpu", None), "ram_mb", 0) or 0)
-                _pool = min(recommended, self._less_the_system_share(profile, _ram)) if _ram > 0 else recommended
-                capacity = max(0.0, _pool - float(_base))
-                # What the compiled engine's backend holds OUTSIDE torch's allocations on this device (MPS: compiled
-                # graphs, kernel temporaries; "other allocations" in its OOM line), a vendor fact
-                # (memory.compiled_private_reserve_mb): never in a component's price, so it is taken off the room before
-                # any schedule is chosen. Absent = none declared (0).
-                # When the compiled engine's growth during a run is a FACT on this device (measured for this model, or the
-                # vendor's envelope - `_runtime_growth_fact`), that fact IS the reserve and is taken off the budget there:
-                # the private reserve is not taken a second time (mochi-1-preview on the M4 Pro, 2026-11-08: the MPS cache
-                # reached 9.2 GB beyond the live tensors where the declared reserve was 3 900 MB).
-                if getattr(self, "_mode", None) and not str(self._mode).startswith("triton") \
-                        and self._runtime_growth_fact(dev) is None:
-                    from neurobrix.core.config.loader import vendor_config_for_device
-                    _res = ((vendor_config_for_device(dev.brand.value, dev.architecture, dev.compute_capability,
-                                                      model=getattr(dev, "name", None)).get("memory") or {})
-                            .get("compiled_private_reserve_mb") or 0)
-                    capacity = max(0.0, capacity - float(_res))
-                # A lower rung imposed by solve() when the plan's host side did not fit the reading.
-                if getattr(self, "_unified_rung_cap_mb", None):
-                    capacity = min(capacity, float(self._unified_rung_cap_mb))
+                capacity = self._unified_capacity_mb(dev, profile, recommended)
                 if capacity < recommended:
                     # the budget's note (every unified run): the busy re-plan is the warning a user reads
                     logging.getLogger(__name__).debug(

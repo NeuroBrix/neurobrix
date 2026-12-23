@@ -80,18 +80,6 @@ class _ReadKeys(dict):
             raise ValueError(f"params key {unread[0]!r} is not read by this engine; it reads: {reads}")
 
 
-def _container_extent(cached_defaults, cache_path):
-    """The container's own output height and width (runtime/defaults.json, contract 2.7.4) and VAE scale (the VAE
-    components' `config.vae_scale_factor`, `resolution.container_size`), as a run reads them
-    (`run.request_input_config`). A "from_image" container declares no size: it is planned with none until a
-    request brings its image."""
-    from neurobrix.core.runtime_values import resolve as _resolve_runtime
-    from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
-    height = _resolve_runtime("height", container=cached_defaults, default=None)
-    width = _resolve_runtime("width", container=cached_defaults, default=None)
-    return height, width, vae_scale_factor(cache_path)
-
-
 def _temporal_axis(cached_defaults, cache_path):
     """The temporal axis, from the container as a run reads it (`run.request_input_config`): the frame count from
     runtime/defaults.json, the compression from the VAE components' `config.temporal_compression_ratio`. Absent is
@@ -121,6 +109,7 @@ class InferenceEngine:
                  speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
+        self._one_name: Optional[str] = None     # the served name, bound to the artefact this engine loads (one_name)
         self.hardware_id = hardware_id
         self.mode = mode
         self.max_context = validate_max_context(max_context)
@@ -190,12 +179,17 @@ class InferenceEngine:
                 executor.drop_original_weights = True
         return executor
 
-    def _plan_and_gate_slow(self, hw_profile, input_config):
-        from neurobrix.core.slow_consent import SlowPlanConsentRequired
+    def _solve_served(self, hw_profile, input_config):
+        """(plan, input config) of this session at `input_config`, by the served planner: at the load, and for a request
+        whose axes are not the plan's (`_plan_for`)."""
         from neurobrix.core.state.price import require_ssd_stream_support
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         kw = require_ssd_stream_support(solve_served, self.mode, self.ssd_stream_budget_mb)
-        plan, resolved_cfg = solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)
+        return solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)
+
+    def _plan_and_gate_slow(self, hw_profile, input_config):
+        from neurobrix.core.slow_consent import SlowPlanConsentRequired
+        plan, resolved_cfg = self._solve_served(hw_profile, input_config)
         try:
             self._plan_loaded(self._gate_slow(plan, hw_profile))
         except SlowPlanConsentRequired as asked:
@@ -263,6 +257,43 @@ class InferenceEngine:
             self._prewarm()
         return True
 
+    def _served_input_config(self, manifest: dict, cached_defaults: dict, cache_path: Path):
+        """The request the session's plan is solved for: one that names nothing, at the container's own output size and
+        frame count, with the facts of its flow and the session's own choices (context, weight width, speculation)."""
+        InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
+        # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
+        # the serving path plan for a request nobody sent - and it is the SAME
+        # InputConfig the CLI now fills from the request.
+        # The container's own output size, as the executor renders it (one authority).
+        _topo_path = self._topo_path
+        _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
+        # by the rule each request is sized with (serving/request_plan.py), of a request that names nothing
+        from neurobrix.cli.commands.run import planned_size
+        from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
+        height, width = planned_size(None, cached_defaults, cache_path)
+        vae_scale = vae_scale_factor(cache_path)
+        num_frames, temporal_compression = _temporal_axis(cached_defaults, cache_path)
+
+        # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
+        # head's one row, the generating model's prompt rows
+        FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+        # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
+        # plans with
+        served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
+        return InputConfig(
+            **served_plan_fields(cached_defaults, _topology, cache_path),
+            height=height,
+            width=width,
+            vae_scale=vae_scale,
+            num_frames=num_frames,
+            temporal_compression=temporal_compression,
+            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
+                  if _topo_path.exists() else None),
+            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
+            # captured decode steps a speculating session keeps
+            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
+        )
+
     def load(self) -> None:
         """
         One-time setup: container -> Prism -> RuntimeExecutor.setup().
@@ -272,7 +303,6 @@ class InferenceEngine:
         weights persist across all subsequent requests.
         """
         from neurobrix.nbx import NBXContainer
-        PrismSolver, InputConfig = _branch_door.names("prism", "", "PrismSolver", "InputConfig")
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
         RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
@@ -299,35 +329,9 @@ class InferenceEngine:
         defaults_path = cache_path / "runtime" / "defaults.json"
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
-        # Same cascade as the CLI, same refusal. 1024/1024/8 stood here and made
-        # the serving path plan for a request nobody sent - and it is the SAME
-        # InputConfig the CLI now fills from the request.
-        # The container's own output size, as the executor renders it (one authority).
-        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
-        _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
-        height, width, vae_scale = _container_extent(cached_defaults, cache_path)
-        num_frames, temporal_compression = _temporal_axis(cached_defaults, cache_path)
-
         self._hw_profile = hw_profile
-        # the flow's per-component facts, as a run's plan reads them (`run.request_input_config`): the generation
-        # head's one row, the generating model's prompt rows
-        FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-        # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
-        # plans with
-        served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
-        input_config = self._input_config = InputConfig(
-            **served_plan_fields(cached_defaults, _topology, cache_path),
-            height=height,
-            width=width,
-            vae_scale=vae_scale,
-            num_frames=num_frames,
-            temporal_compression=temporal_compression,
-            flow=(FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"))
-                  if _topo_path.exists() else None),
-            # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
-            # captured decode steps a speculating session keeps
-            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
-        )
+        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
+        input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
 
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
         self._plan, self._input_config = self._plan_and_gate_slow(hw_profile, input_config)
@@ -377,6 +381,7 @@ class InferenceEngine:
         self._maybe_prewarm()
 
         t_load = time.time() - t_start
+        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
         self._is_loaded = True
         from neurobrix.core.workspace import weight_reader_said
         launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
@@ -501,17 +506,58 @@ class InferenceEngine:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
             inputs["global.seed"] = kwargs["seed"]
-            device_seed(self._device, kwargs["seed"])
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
+
+    def _plan_for(self, params: Dict[str, Any]) -> None:
+        """The plan of a request, before its first step: the one in force when the request's axes are its own, else the
+        one the served planner gives at the request's (`serving/request_plan`), or its refusal by name. Such a request
+        runs alone (`batchable`), so no other one reads the plan it replaces."""
+        from neurobrix.serving import request_plan
+        cache_path, topology = self._container._cache_path, self._pkg.topology
+        decodes = self.holds_decode_session()
+        asked = request_plan.input_config_of(params, self._input_config, self._pkg.defaults or {}, topology, cache_path,
+                                             decodes)
+        if asked is None:
+            return
+        if asked.flow is not None:
+            refuse_a_state = _branch_door.names("prism", "loop_state", "refuse_a_state_the_loop_cannot_keep")[0]
+            refuse_a_state(asked.flow.topology, asked.flow.graph, asked, self.model_name)
+        if decodes:                             # the histories kept beside the executors a new plan rebuilds
+            self.new_conversation()
+            self._agent_kv, self._agent_folds = None, []
+            self._executor.release_kept_kv_caches()
+        solved = {}
+
+        def solve():
+            try:
+                plan, solved["config"] = self._solve_served(self._hw_profile, asked)
+            except RuntimeError as refusal:
+                raise RuntimeError(f"this request ({request_plan.said(asked)}) is not the size the daemon planned "
+                                   f"({request_plan.said(self._input_config)}), and planned again no plan holds it; "
+                                   f"nothing ran:\n{refusal}") from refusal
+            if getattr(plan, "execution_door", None):
+                raise RuntimeError(f"this request ({request_plan.said(asked)}) does not fit; nothing ran:\n"
+                                   f"{plan.execution_door}")
+            self._gate_slow(plan, self._hw_profile)
+            return plan
+        changed = self._executor.replan_between_requests(
+            solve, persistent=lambda plan: self._resolve_warm_serving(plan, self._topo_path))
+        self._input_config = solved["config"]
+        _log.info(f"[NeuroBrix] planned again for this request: {request_plan.said(asked)}"
+                  + (f"; re-placed {', '.join(changed)}" if changed else "; every component stays as it was placed"))
+        self._adopt_plan(self._executor.plan)
 
     def generate_steps(self, prompt: str = "", **kwargs):
         """`generate` as the units of its request (a generator that returns the result dict): what a worker that
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        kwargs = _ReadKeys(kwargs)
+        asked, kwargs = dict(kwargs), _ReadKeys(kwargs)
         inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+        self._plan_for(asked)
+        if "global.seed" in inputs:
+            device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
 
         # Execute
         from neurobrix.core.runtime.phase_trace import mark as _phase_mark
@@ -731,14 +777,16 @@ class InferenceEngine:
         return residency is not None
 
     def _adopt_plan(self, plan) -> None:
-        """The plan a request re-planned to becomes the daemon's: its device, warm or cold serving (the executor's, decided
-        at the re-plan before it rebuilt a component), and its status."""
+        """The plan a request re-planned to becomes the daemon's (after a device out-of-memory, or for its size): its
+        device, warm or cold serving (the executor's, decided at the re-plan before it rebuilt a component), and its
+        status."""
         old, self._plan, self._device = self._plan.strategy, plan, plan.primary_device
         stamp_plan = _branch_door.names("prism", "slow_plan", "stamp_plan")[0]
         self._plan_loaded(stamp_plan(plan, self._hw_profile))   # the consent to the plan it replaces covered that plan
         self._warm_serving = bool(self._executor._persistent_mode)
-        _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
-                     f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
+        if plan.strategy != old:
+            _log.warning(f"[NeuroBrix] the daemon now serves {self.model_name} under the re-planned {plan.strategy} "
+                         f"(was {old}; {'warm' if self._warm_serving else 'cold'} serving)")
 
     def _release_cold_request(self) -> None:
         """Cold serving (`disk_stream`, `host_partial` / legacy lazy): at the end of a request every component's
@@ -1054,7 +1102,15 @@ class InferenceEngine:
         return status
 
     def one_name(self) -> str:
-        """The model's one name (its recorded hub name; nbx/names.py), the served cache entry's otherwise."""
+        """The model's one name (its recorded hub name; nbx/names.py), the served cache entry's otherwise. Read once
+        and bound to the engine (again when `load` loads the artefact): a later edit of the name on disk does not
+        rename a loaded model, so what the daemon advertises and what it admits stay the artefact it serves."""
+        if self._one_name is None:
+            self._one_name = self._name_on_disk()
+        return self._one_name
+
+    def _name_on_disk(self) -> str:
+        """The name the served cache entry has now."""
         from neurobrix.core.paths import cache_dir
         from neurobrix.nbx.names import name_of
         return name_of(cache_dir(), self.model_name)

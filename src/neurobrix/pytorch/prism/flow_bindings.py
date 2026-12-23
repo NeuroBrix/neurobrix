@@ -391,7 +391,7 @@ class FlowBindings:
                 or comp != audio["stages"][0]["component"]):
             return {}
         if self._sound is None:
-            from neurobrix.core.flow.audio_utils import first_input_dims
+            from neurobrix.core.runtime.input_extents import first_input_dims
             from neurobrix.core.module.audio.mel_dsp import audio_front_end, features_extent
             self._sound = features_extent(audio_front_end(self.cache_path / "modules" / "processor"),
                                           str(self.sound_path), first_input_dims(self.graph(comp)))
@@ -402,7 +402,7 @@ class FlowBindings:
         """Is `comp` a transducer's decoder or joint network, which the flow runs a token and a frame at a time?"""
         if self.flow.get("type") != "rnnt":
             return False
-        from neurobrix.core.flow.transducer import transducer_of
+        from neurobrix.core.runtime.transducer_facts import transducer_of
         parts = transducer_of(self.flow)
         return comp in (parts.decoder, parts.joint)
 

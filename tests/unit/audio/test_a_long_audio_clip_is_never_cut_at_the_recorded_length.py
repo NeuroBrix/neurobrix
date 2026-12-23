@@ -2,8 +2,8 @@
 dim the graph freezes is fitted, by zero padding a shorter input, and an input longer than a frozen dim is refused by
 name, never cut - on both engines.
 
-Why it is pinned. A speech encoder traced on a 700-frame clip carries its frame dim as a symbol (trace value 700).
-The input shape reader used to hand the trace value as if it were the graph's contract, and the feature fitting then
+Why it is pinned. A speech encoder built on a 700-frame clip carries its frame dim as a symbol (build-time value 700).
+The input shape reader used to hand that value as if it were the graph's contract, and the feature fitting then
 zero-padded every clip to 700 frames and silently dropped every frame past 700: a 22 s clip (1100 frames) lost its
 second half on both engines while the vendor transcribed all of it.
 
@@ -13,7 +13,7 @@ is frozen. One reader (`core/flow/audio_utils.get_component_input_shape`) serves
 
 What this test would do if the code were wrong: a symbolic dim read as frozen pads a short clip and cuts a long one
 (the length asserts go red); a frozen dim that cuts or keeps a longer input instead of refusing it lets the encoder
-run past its traced extent or lose audio in silence (the refusal assert goes red); a wrapped literal read as a symbol
+run past its frozen extent or lose audio in silence (the refusal assert goes red); a wrapped literal read as a symbol
 hides the mel layout and lets a feature axis of the wrong width through padded with zeros (the wrapped-literal asserts
 go red).
 """
@@ -23,8 +23,8 @@ import numpy as np
 import pytest
 
 
-def _sym(sid, trace):
-    return {"type": "symbol", "id": sid, "trace": trace}
+def _sym(sid, built):
+    return {"type": "symbol", "id": sid, "trace": built}
 
 
 def _ctx(dims):
@@ -35,7 +35,7 @@ def _ctx(dims):
     return SimpleNamespace(executors={"encoder": SimpleNamespace(_dag=dag)})
 
 
-SYMBOLIC_FRAMES = [_sym("s0", 1), _sym("s1", 700), 160]       # [batch, frames, feats]: frames traced at 700
+SYMBOLIC_FRAMES = [_sym("s0", 1), _sym("s1", 700), 160]       # [batch, frames, feats]: frames built at 700
 FROZEN_FRAMES = [_sym("s0", 1), 128, 3000]                    # [batch, mels, frames]: frames frozen at 3000
 WRAPPED_MELS = [_sym("s0", 1), {"type": "const", "value": 128}, 3000]   # the mel dim a literal wrapped in a dict
 # The front end each layout belongs to: the container's preprocessor_config `type`, never read off the graph.

@@ -449,8 +449,9 @@ def _req_dsp_int(cfg: dict, *keys: str, ctx: str) -> int:
     raise RuntimeError(f"ZERO FALLBACK: {ctx} DSP config missing required key {keys[0]!r}.")
 
 
-def _trim_silence_np(pcm: np.ndarray, top_db: float, frame_length: int = 2048, hop_length: int = 512) -> np.ndarray:
-    """Pure-numpy mirror of `librosa.effects.trim(wav, top_db=top_db)`."""
+def _trim_silence_np(pcm: np.ndarray, top_db: float) -> np.ndarray:
+    """Pure-numpy mirror of `librosa.effects.trim(wav, top_db=top_db)`, at that function's own frame and hop."""
+    frame_length, hop_length = 2048, 512
     if len(pcm) == 0 or top_db <= 0:
         return pcm
     pad = frame_length // 2

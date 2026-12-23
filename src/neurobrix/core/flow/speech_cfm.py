@@ -447,14 +447,14 @@ def _op_is_causal_softmax(op: Dict[str, Any], ops: Dict[str, Any], producer: Dic
 
 def _all_consumers_reach(
     start_uid: str, ops: Dict[str, Any], consumers: Dict[str, List[str]],
-    targets: set, bridge_ops: frozenset, max_depth: int = 6,
+    targets: set, bridge_ops: frozenset,
 ) -> bool:
     """True when `start_uid` has at least one consumer and every path through `bridge_ops` terminates in `targets`."""
     frontier = [(start_uid, 0)]
     reached_any = False
     while frontier:
         uid, depth = frontier.pop()
-        if depth > max_depth:
+        if depth > 6:
             return False
         outs = (ops.get(uid) or {}).get("output_tensor_ids") or []
         cids = [c for tid in outs for c in consumers.get(tid, ())]
@@ -472,11 +472,11 @@ def _all_consumers_reach(
 
 def _originates_from(
     tid: str, ops: Dict[str, Any], producer: Dict[str, str],
-    sources: set, bridge_ops: frozenset, max_depth: int = 4,
+    sources: set, bridge_ops: frozenset,
 ) -> bool:
-    """True when `tid` traces back through `bridge_ops` to a producer in `sources`."""
+    """True when `tid` leads back through `bridge_ops` to a producer in `sources`."""
     uid = producer.get(tid)
-    for _ in range(max_depth + 1):
+    for _ in range(5):
         if uid is None:
             return False
         if uid in sources:

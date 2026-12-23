@@ -136,7 +136,7 @@ def load_constant(self, b64_data: str, weight_name: str):
     """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
     raise RuntimeError(
         "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-        "rebuild via Forge two-tier constants.safetensors"
+        "rebuild the container, whose constants are in constants.safetensors"
     )
 
 
@@ -144,7 +144,7 @@ def load_embedded_constant(self, b64_data: str, weight_name: str, tdata: dict):
     """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
     raise RuntimeError(
         "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-        "rebuild via Forge two-tier constants.safetensors"
+        "rebuild the container, whose constants are in constants.safetensors"
     )
 
 

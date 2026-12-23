@@ -35,7 +35,7 @@ import os
 import time
 import os as _os_vlm
 import torch
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import register_flow, requests_speech, tts_template
@@ -139,6 +139,25 @@ class _ContextEmbedsBuffer:
             )
         self._buf.narrow(1, self._len, step).copy_(token_embed)
         self._len += step
+
+
+class _PerLayerRows:
+    """The per-layer embedding rows of the context, one entry a forward, kept so a forward over the whole context reads
+    them all again."""
+
+    def __init__(self, read: Callable[[List[int]], torch.Tensor], pad_id: int) -> None:
+        self._read = read                       # token ids -> their rows, [1, S, *per-layer shape]
+        self.pad_id = pad_id
+        self._history: List[torch.Tensor] = []
+
+    def append(self, tok_ids: List[int]) -> None:
+        self._history.append(self._read(tok_ids))
+
+    def feed(self, one_token: bool) -> torch.Tensor:
+        """The rows of this forward: the last entry's when it runs one token, else every row so far."""
+        if one_token:
+            return self._history[-1]
+        return torch.cat(self._history, dim=1) if len(self._history) > 1 else self._history[0]
 
 
 @register_flow("vlm")
@@ -989,6 +1008,48 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         return (lm_name, TokenRows(self.ctx, self._ensure_weights_loaded, token_table(topology, lm_name)),
                 LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(topology)))
 
+    def _request_sampler(self, defaults: Dict[str, Any]):
+        """The sampler of the request, its settings read from the request then the container; a setting this decode does not
+        implement is refused by name."""
+        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
+        from neurobrix.core.module.sampling_contract import (
+            sampler_config, enforce_sampling_support, SAMPLER_IMPLEMENTS,
+        )
+        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
+        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
+        enforce_sampling_support("vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        return sampler
+
+    def _per_layer_rows(self, lm_name: str, lm_tensors: Dict[str, Any], device, dtype) -> Optional[_PerLayerRows]:
+        """The rows every layer of the decoder reads beside its embeddings, from the container's per-layer token table;
+        None when it declares none."""
+        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)
+        if ple_table is None:
+            return None
+        ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
+        ple_pad = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require_one("pad_token_id")
+        ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
+
+        def _embed_ple(tok_ids: List[int]) -> torch.Tensor:
+            return ple_rows([tok_ids], device=device, dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
+
+        return _PerLayerRows(_embed_ple, ple_pad)
+
+    def _bind_step(self, feed_embeds: torch.Tensor, seq_len: int, ple: Optional[_PerLayerRows], one_token: bool) -> None:
+        """Hand the decoder one forward's inputs: its embeddings, their positions at the end of the `seq_len` rows of the
+        context, and the per-layer rows when it reads them."""
+        resolved = self.ctx.variable_resolver.resolved
+        _s = int(feed_embeds.shape[1])
+        position_ids = torch.arange(seq_len - _s, seq_len, dtype=torch.long, device=self.ctx.primary_device).unsqueeze(0)
+        resolved["inputs_embeds"] = feed_embeds
+        resolved["global.inputs_embeds"] = feed_embeds
+        resolved["position_ids"] = position_ids
+        resolved["global.position_ids"] = position_ids
+        if ple is not None:
+            feed_ple = ple.feed(one_token)
+            resolved["per_layer_inputs"] = feed_ple
+            resolved["global.per_layer_inputs"] = feed_ple
+
     def _execute_patch_pos_ple_vlm(
         self, vlm: Dict[str, Any], lm_tensors: Dict[str, Any]
     ) -> Dict[str, Any]:
@@ -997,7 +1058,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         PyTorch twin of TritonVLMEngine._execute_patch_pos_ple_vlm.
         """
-        from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         device = self.ctx.primary_device
@@ -1015,13 +1075,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
         # contract deletes, and 128 was a number of the engine.
         max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
-        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
-        from neurobrix.core.module.sampling_contract import (
-            sampler_config, enforce_sampling_support, SAMPLER_IMPLEMENTS,
-        )
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
+        from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
@@ -1030,17 +1085,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         def _embed(tok_ids: List[int]) -> torch.Tensor:
             return token_rows([tok_ids], device=device, dtype=dtype)
 
-        ple_table = per_layer_token_table(self.ctx.pkg.topology, lm_name)       # the rows every layer reads, or None
-        if ple_table is not None:
-            ple_rows = TokenRows(self.ctx, self._ensure_weights_loaded, ple_table)
-            ple_pad = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require_one("pad_token_id")
-            ple_shape = [int(extent) for extent in lm_tensors["input::per_layer_inputs"]["shape"][2:]]
-
-        def _embed_ple(tok_ids: List[int]) -> torch.Tensor:
-            return ple_rows([tok_ids], device=device, dtype=dtype).reshape(1, len(tok_ids), *ple_shape)
-
+        ple = self._per_layer_rows(lm_name, lm_tensors, device, dtype)
         context_embeds = self._context_of(turn, _embed, placed, device, dtype)
-        ple_hist: Optional[List[torch.Tensor]] = None if ple_table is None else [_embed_ple(turn.row_ids(ple_pad))]
+        if ple is not None:
+            ple.append(turn.row_ids(ple.pad_id))
 
         generated_ids: List[int] = []
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -1049,20 +1097,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
 
         for _step in range(max_tokens):
-            S = _ctx_buf.seq_len
             feed_embeds = _steps.feed(_ctx_buf.view(), _ctx_buf.last())
-            _s = int(feed_embeds.shape[1])
-            position_ids = torch.arange(S - _s, S, dtype=torch.long, device=device).unsqueeze(0)
-            resolved["inputs_embeds"] = feed_embeds
-            resolved["global.inputs_embeds"] = feed_embeds
-            resolved["position_ids"] = position_ids
-            resolved["global.position_ids"] = position_ids
-            if ple_hist is not None:
-                feed_ple = ple_hist[-1] if _steps.one_token else (
-                    torch.cat(ple_hist, dim=1) if len(ple_hist) > 1 else ple_hist[0]
-                )
-                resolved["per_layer_inputs"] = feed_ple
-                resolved["global.per_layer_inputs"] = feed_ple
+            self._bind_step(feed_embeds, _ctx_buf.seq_len, ple, _steps.one_token)
 
             _steps.before_run()
             self._execute_component(lm_name, "forward", None)
@@ -1080,8 +1116,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             if next_token in eos_ids or _stop:
                 break
             _ctx_buf.append(_embed([next_token]))
-            if ple_hist is not None:
-                ple_hist.append(_embed_ple([next_token]))
+            if ple is not None:
+                ple.append([next_token])
 
         resolved["global.generated_token_ids"] = generated_ids
         if not self.ctx.persistent_mode:

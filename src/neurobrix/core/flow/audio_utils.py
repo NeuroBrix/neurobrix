@@ -12,41 +12,19 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import logging
 
-from neurobrix.core.runtime import symexpr
+from neurobrix.core.runtime.input_extents import first_input_dims
 
 log = logging.getLogger(__name__)
 
 
-def _input_dim(dim) -> Optional[int]:
-    """One dim of a graph input in the symbolic vocabulary (`symexpr`): None for a symbol (a dict leaf, an
-    expression node or a bare string id), the int for a literal (a bare int, or one wrapped in a dict)."""
-    if isinstance(dim, str) or symexpr.is_symbolic(dim):
-        return None
-    return symexpr.evaluate(dim, _no_symbol, symexpr.SHAPE)
-
-
-def _no_symbol(sid, node):
-    raise symexpr.ExpressionError(f"a literal dim cannot name a symbol ({sid!r}): {node!r}")
-
-
-def declared_dims(spec: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
-    """The dims a graph declares for one tensor: an int where it freezes the axis, None where it leaves it open."""
-    return tuple(_input_dim(dim) for dim in (spec.get("symbolic_shape") or {}).get("dims") or spec["shape"])
-
-
 def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[Optional[int], ...]]:
     """First input tensor shape of the component's graph (DATA-DRIVEN, both branches read it): an int per dim
-    the graph freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
+    the graph freezes, None per dim it declares symbolic (a variable extent, whatever its build-time value)."""
     if comp_name is None:
         return None
     executor = ctx.executors.get(comp_name)
     dag = getattr(executor, "_dag", None) if executor is not None else None
     return None if dag is None else first_input_dims(dag)
-
-
-def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
-    """`declared_dims` of the graph's first input, the one a front end feeds."""
-    return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -193,14 +171,13 @@ def ends_turn(token: int, stop_ids: Tuple[int, ...]) -> bool:
     return int(token) in stop_ids
 
 
-def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults, where: str = "dual_ar runtime/defaults.json"
-                     ) -> Dict[str, Any]:
+def dual_ar_sampling(resolved: Optional[Dict[str, Any]], defaults) -> Dict[str, Any]:
     """What the dual-AR decode samples with, one reader for both branches: `temperature`, `top_p` and
     `repetition_penalty` the request's (`global.<key>`, a user choice) else the container's (contract 2.7.3); the
     penalty's `repetition_window`, the semantic `codebook_size` and the `residual_codebook_size` the container's
     (contract 2.7.5, amendment 7, fish-speech `inference.py:151,197`). Each refused by name when absent."""
     from neurobrix.core.config.container_contract import read_fact
-    d, req = defaults or {}, resolved or {}
+    d, req, where = defaults or {}, resolved or {}, "dual_ar runtime/defaults.json"
     out: Dict[str, Any] = {}
     for key in ("temperature", "top_p", "repetition_penalty"):
         asked = req.get(f"global.{key}")

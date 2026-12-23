@@ -123,7 +123,7 @@ def _reader_module(mode: str):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_traced_buffer_constant_key_batched_single_read(tmp_path: Path, monkeypatch, mode: str):
+def test_stored_buffer_constant_key_batched_single_read(tmp_path: Path, monkeypatch, mode: str):
     a1 = np.arange(24, dtype=np.float32).reshape(1, 6, 4) * 0.25
     a2 = np.linspace(-1.0, 1.0, 20, dtype=np.float32).reshape(1, 5, 4)
     _write_safetensors(tmp_path / "constants.safetensors", {"k_buf1": a1, "k_buf2": a2})
@@ -168,7 +168,7 @@ def test_traced_buffer_constant_key_batched_single_read(tmp_path: Path, monkeypa
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_traced_buffer_constant_inline_no_file_open(tmp_path: Path, monkeypatch, mode: str):
+def test_stored_buffer_constant_inline_no_file_open(tmp_path: Path, monkeypatch, mode: str):
     arr = np.array([[[1.5, -2.0, 3.25, 0.5], [4.0, 5.0, -6.5, 7.0]]], dtype=np.float32)  # 32 bytes <= 64B
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
     ex._computable_specs = {
@@ -185,7 +185,7 @@ def test_traced_buffer_constant_inline_no_file_open(tmp_path: Path, monkeypatch,
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_traced_buffer_legacy_traced_data_rl11(tmp_path: Path, monkeypatch, mode: str):
+def test_stored_buffer_legacy_data_rl11(tmp_path: Path, monkeypatch, mode: str):
     arr = np.arange(12, dtype=np.float32).reshape(1, 3, 4) + 1.0
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
     ex._computable_specs = {
@@ -279,7 +279,7 @@ def test_interpolate_preserves_all_zero_keyed_and_inline_constants(
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_zero_fallback_missing_file_never_falls_back_to_traced_data(tmp_path: Path, monkeypatch, mode: str):
+def test_zero_fallback_missing_file_never_falls_back_to_the_old_field(tmp_path: Path, monkeypatch, mode: str):
     arr = np.ones((1, 2, 4), dtype=np.float32)
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
     ex._computable_specs = {
@@ -295,7 +295,7 @@ def test_zero_fallback_missing_file_never_falls_back_to_traced_data(tmp_path: Pa
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_zero_fallback_missing_key_never_falls_back_to_traced_data(tmp_path: Path, monkeypatch, mode: str):
+def test_zero_fallback_missing_key_never_falls_back_to_the_old_field(tmp_path: Path, monkeypatch, mode: str):
     arr = np.ones((1, 2, 4), dtype=np.float32)
     _write_safetensors(tmp_path / "constants.safetensors", {"other_key": arr})
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)

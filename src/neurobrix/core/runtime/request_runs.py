@@ -46,7 +46,7 @@ def repeated_components(flow: Mapping[str, Any]) -> Tuple[str, Tuple[str, ...]]:
                       for role in ("head_component", "embed_component", "aligner_component")]
         return "token", tuple(dict.fromkeys(name for name in names if name))
     if flow.get("type") == "rnnt":
-        from neurobrix.core.flow.transducer import transducer_of
+        from neurobrix.core.runtime.transducer_facts import transducer_of
         parts = transducer_of(flow)
         return "token", (parts.decoder, parts.joint)
     return "once", ()

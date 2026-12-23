@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Iterator, Optional, Tuple
 
@@ -93,11 +94,15 @@ def _entries(cache: Path) -> Iterator[Path]:
             yield d
 
 
+#: a container's own name (manifest model_name) as the API serves it: one URL path segment that needs no escaping
+_SERVABLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
 def name_of(cache: Path, entry_name: str) -> str:
     """The one name of the entry `entry_name`: its recorded hub name, else (no record) its directory name. A model given
     as a directory path (`--model /some/dir`, an extracted container outside the cache) is named the same way, its
     record else the container's own name (its manifest's `model_name`): never the path, which says where this machine
-    keeps it, not what the model is (the API served `/mnt/.../Qwen2.5-Coder-7B-Instruct` as its model id, 2026-12-20)."""
+    keeps it, not what the model is (the API served a directory path as its model id, 2026-12-20)."""
     entry = Path(cache) / entry_name
     rec = recorded_name(entry) if entry.is_dir() else None
     if rec is not None:
@@ -107,6 +112,10 @@ def name_of(cache: Path, entry_name: str) -> str:
         if not isinstance(declared, str) or not declared:
             raise RuntimeError(f"ZERO FALLBACK: {entry / 'manifest.json'} declares no model_name: the container "
                                f"carries no name of its own.")
+        if not _SERVABLE_NAME.fullmatch(declared):
+            raise RuntimeError(f"ZERO FALLBACK: {entry / 'manifest.json'} declares model_name {declared!r}, not a name "
+                               f"the API can serve: letters, digits, '.', '_' and '-' only, so the id /v1/models lists "
+                               f"is the one /v1/models/<id> and a request's model field read back.")
         return declared
     return entry_name
 

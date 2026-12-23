@@ -10,7 +10,7 @@ and is raised, and the hot loop names the op, what it asked, what the queue held
 
 What these tests would do on the old code: the first one would PASS the retried malloc (the hook
 "frees" and the fake driver then grants) and fail on `pytest.raises`; the second would fail on the
-import of `_deferred_drain_context`, which did not exist.
+import of `deferred_drain_context`, which did not exist.
 
 CPU only: the driver is a fake that refuses the first malloc and grants every later one.
 """
@@ -74,18 +74,18 @@ def test_a_refused_malloc_raises_and_never_drains_the_deferred_queue(monkeypatch
 
 
 def test_the_hot_loops_oom_line_states_the_ask_the_queue_and_its_price():
-    from neurobrix.triton.sequence import _deferred_drain_context
+    from neurobrix.triton.deferred_drain import deferred_drain_context
 
     mb = 1024 * 1024
     oom = OutOfDeviceMemory("GPU malloc failed (error 2) for 536870912 bytes", requested=512 * mb)
-    inside = _deferred_drain_context(oom, 1605 * mb, 2_000_000_000)
+    inside = deferred_drain_context(oom, 1605 * mb, 2_000_000_000)
     assert "asked 512 MB" in inside
     assert "holding 1,605 MB" in inside and "1,907 MB priced for it (the profile's drain cliff)" in inside
     assert "under-priced this op's live set" in inside
-    over = _deferred_drain_context(oom, 2500 * mb, 2_000_000_000)
+    over = deferred_drain_context(oom, 2500 * mb, 2_000_000_000)
     assert "overran its price" in over
     # A run draining at the PLAN's cliff (Prism's room beside what it holds whole) names that one.
-    planned = _deferred_drain_context(oom, 700 * mb, 904 * mb, True)
+    planned = deferred_drain_context(oom, 700 * mb, 904 * mb, True)
     assert "of the 904 MB priced for it (the plan's drain cliff)" in planned
     # Any other failure is passed through untouched: it must not read as a memory problem.
-    assert _deferred_drain_context(RuntimeError("illegal memory access"), 1605 * mb, 2_000_000_000) == ""
+    assert deferred_drain_context(RuntimeError("illegal memory access"), 1605 * mb, 2_000_000_000) == ""
