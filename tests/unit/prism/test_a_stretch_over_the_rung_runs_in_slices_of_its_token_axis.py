@@ -41,7 +41,9 @@ from neurobrix.pytorch.prism.layer_partition import LayerPartitioner
 from neurobrix.core.runtime.graph_executor import GraphExecutor
 from tests._no_device import triton_device
 
-B, T_BUILD, D = 2, 6, 4
+pytestmark = pytest.mark.usefixtures("branch_side")   # the engine reads its vendor file on a chosen side
+
+B, T_BUILD, D = 2, 6, 8        # D over 4: a product of 4 rows or fewer is stored in 32 bits whatever the contract
 COMPONENT = "transformer"
 S0 = {"type": "symbol", "id": "s0", "trace": B}
 S1 = {"type": "symbol", "id": "s1", "trace": T_BUILD}
@@ -278,11 +280,11 @@ def test_drop_ops_removes_every_planned_entry_touching_the_stretch():
 
 @pytest.mark.parametrize("mode", ["sequential", "compiled"])
 def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, monkeypatch):
-    """K^T V computes in bf16 on the pass, as on a card. Its first partial comes at bf16, narrower than the
+    """K^T V computes in bf16 on the pass, as on a card. The engine would store its partial at bf16, narrower than the
     accumulator the pass executor's DtypeEngine names (`accumulation_dtype`: float32 for a half partial),
-    so its producer is pinned at that width (`GraphExecutor.pin_fp32_ops`) and the pass runs again: every
-    partial summed is unrounded float32, and the sum is stored once in the op's own bf16 - as the whole
-    op, accumulating inside and rounding once. A partial rounded at bf16 before the sum rounds once per
+    so its producer is pinned at that width (`GraphExecutor.pin_fp32_ops`) before the pass first launches: every
+    partial summed is unrounded float32, each slice runs once, and the sum is stored once in the op's own bf16 -
+    as the whole op, accumulating inside and rounding once. A partial rounded at bf16 before the sum rounds once per
     slice: one value of 200 off by 0.096 (one bf16 step at that magnitude) against the whole run.
 
     Injections (seen red, then restored green):
@@ -323,7 +325,12 @@ def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, mon
     whole.load_weights(None, COMPONENT)
     x = torch.randn(B, 4 * T_BUILD + 1, D).to(torch.bfloat16)
     want = whole.run({"hidden_states": x})
+    sums = []
+    real_run = GraphExecutor.run
+    monkeypatch.setattr(GraphExecutor, "run", lambda self, *a, **k: (
+        sums.append(self._plan_fp32_pins) if "aten.bmm::0" in self._dag["ops"] else None, real_run(self, *a, **k))[1])
     got = _streamed(mode, _chunk(2)).execute_component(COMPONENT, "loop", {"hidden_states": x})
+    assert sums == [{"aten.bmm::0"}] * 13, sums              # 25 rows in slices of 2: each launched once, and pinned
     assert seen["acc"], "the stitch summed no contraction"
     assert {p for p, _ in seen["acc"]} == {torch.float32}, seen["acc"]
     assert {d for _, d in seen["acc"]} == {torch.float32}, seen["acc"]
@@ -357,13 +364,15 @@ def _on_card(monkeypatch, half):
 
 
 @pytest.mark.skipif(not triton_device(), reason="the Triton modes live on a card")
+@pytest.mark.parametrize("safe", [False, True], ids=["fp32_stored", "half_stored"])
 @pytest.mark.parametrize("mode", ["triton", "triton_sequential"])
-def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype(mode, monkeypatch, declared_profile):
+def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype(mode, safe, monkeypatch, declared_profile):
     """The same stitch in the two Triton modes (R30), fp16 on the card: every partial summed is at the
     accumulator's width the TritonDtypeEngine names (`accumulation_dtype`, which reads the triton.language
     dtype a Tensor hands), the sum is stored once in the dtype the engine gave the op unpinned, and
-    the piece answers what the whole stretch answers. (On V100 fp16 this graph's K^T V comes fp32
-    already - the matmul store rule - so no pin is needed; the pin itself is held below.)
+    the piece answers what the whole stretch answers. On V100 fp16 this graph's K^T V comes fp32
+    already - the matmul store rule - and no pin is set; under a contract that stores half (`safe`) it is pinned
+    before its first launch, each slice launched once.
 
     Injection (seen red, then restored green, 2026-10-21): `accumulation_dtype` on `DType(dtype)`
     as on main -> "triton.language.float32 is not a valid DType" at the first partial, both modes."""
@@ -383,6 +392,8 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
         return out
     monkeypatch.setattr(CP, "accumulate", acc)
     monkeypatch.setattr(CP, "store", store)
+    from neurobrix.core.runtime import precision_contract
+    monkeypatch.setattr(precision_contract, "resolve", lambda *a, **k: (safe, frozenset(), frozenset()))
     ex, card = _on_card(monkeypatch, "float16")
     whole = ex(mode)
     whole.load_weights(None, COMPONENT)
@@ -390,9 +401,15 @@ def test_the_triton_stitch_sums_at_the_accumulator_and_stores_the_op_s_own_dtype
     kv = whole.tensors_of_last_run(["aten.bmm::0::out_0"]).get("aten.bmm::0::out_0")
     x = torch.randn(B, 4 * T_BUILD + 1, D)
     want = whole.run({"hidden_states": card(x)})["sample"].numpy().astype("float64")
+    sums = []
+    real_run = GraphExecutor.run
+    monkeypatch.setattr(GraphExecutor, "run", lambda self, *a, **k: (
+        sums.append(self._plan_fp32_pins) if "aten.bmm::0" in self._dag["ops"] else None, real_run(self, *a, **k))[1])
     got = _streamed(mode, _chunk(2)).execute_component(COMPONENT, "loop", {"hidden_states": card(x)})["sample"]
     assert seen["acc"], "the stitch summed no contraction"
     assert set(seen["acc"]) == {("float32", "float32")}, seen["acc"]     # the partial at the accumulator
+    assert sums == [{"aten.bmm::0"} if safe else set()] * 13, sums      # 25 rows in slices of 2, each launched once
+    assert {s for _, s in seen["store"]} == {"float16" if safe else "float32"}, seen["store"]
     if kv is not None:                                                  # stored in the op's own dtype
         assert {s for _, s in seen["store"]} == {name(kv.dtype)}, (seen["store"], kv.dtype)
     import numpy as np
@@ -457,7 +474,7 @@ def _linear_graph(name, make):
 
 @pytest.mark.parametrize("mode", ["sequential", "compiled"])
 def test_the_precision_pin_of_a_sliced_stretch_never_reaches_an_op_that_reads_a_weight(mode, monkeypatch):
-    """The pin a sliced stretch sets on its rerun (`ChunkedPiece._pins_of`) names the producers of the contractions
+    """The pin a sliced stretch sets (`ChunkedPiece._pins_of`) names the producers of the contractions
     it sums over the token slices. A contraction over the axis reads two operands that carry it
     (`chunked_region._rule_matmul`); a weight never does, so a linear over a weight is sliced, never summed, and
     never pinned. A quantized weight (`--quantize-weights`) therefore never receives the fp32 activation of that pin;
@@ -488,7 +505,7 @@ def test_the_precision_pin_of_a_sliced_stretch_never_reaches_an_op_that_reads_a_
     x = torch.randn(B, 4 * T_BUILD + 1, D).to(torch.bfloat16)
     want = whole.run({"hidden_states": x})
     got = _streamed(mode, _chunk(2)).execute_component(COMPONENT, "loop", {"hidden_states": x})
-    assert pinned == [{"aten.bmm::0"}], pinned                      # the rerun ran, and pinned the contraction alone
+    assert pinned == [{"aten.bmm::0"}], pinned                      # the contraction alone
     reads = set(_graph()["ops"]["aten.bmm::0"]["input_tensor_ids"])
     assert not any(_graph()["tensors"][t].get("is_parameter") for t in reads)
     torch.testing.assert_close(got["sample"].float(), want["sample"].float(), rtol=5e-2, atol=5e-2)

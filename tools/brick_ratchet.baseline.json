@@ -454,10 +454,6 @@
     69,
     2
    ],
-   "src/neurobrix/pytorch/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
-    53,
-    5
-   ],
    "src/neurobrix/pytorch/strategies/expert_store.py::build_expert_store_state": [
     98,
     3
@@ -796,10 +792,6 @@
    ],
    "src/neurobrix/triton/sequence.py::TritonSequence.compute_op_devices": [
     61,
-    5
-   ],
-   "src/neurobrix/triton/strategies/chunked_piece.py::ChunkedPiece._run_pass": [
-    53,
     5
    ],
    "src/neurobrix/triton/strategies/expert_store.py::build_expert_store_state": [

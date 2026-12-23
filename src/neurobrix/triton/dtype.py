@@ -10,7 +10,7 @@ Rules (from PyTorch AT_FORALL_FP32 / AT_FORALL_LOWER_PRECISION_FP):
   - Promote ops: promote to widest input dtype
 """
 
-from typing import Callable, FrozenSet, Optional
+from typing import Callable, Dict, FrozenSet, Optional
 
 from nbxtensor import DType, Tensor
 import nbxtensor.dtype.itemsize as _itemsize
@@ -530,6 +530,19 @@ class TritonDtypeEngine:
         twin of `DtypeEngine.accumulation_dtype` (R30). `dtype` is what the partial hands: an
         Tensor's `.dtype` is its triton.language dtype, parsed as the module parses any dtype."""
         return parse_dtype(contraction_accumulator_dtype(parse_dtype(dtype).name))
+
+    def stored_dtypes(self, dag, engine: str, shape_of, seams, attention_operands: str) -> Dict[str, DType]:
+        """{tensor id: the dtype this engine stores it in} for the graph `dag` run by `engine`, before anything runs: the
+        width pass Prism prices the plan with (`runtime_widths.runtime_dtypes`), asked under this engine's own contract.
+        `shape_of` / `seams`: the shapes of the run, and the dtypes its seam inputs arrive in. The twin of
+        `DtypeEngine.stored_dtypes` (R30)."""
+        from neurobrix.triton.prism.runtime_widths import PrecisionContract, runtime_dtypes
+        names = runtime_dtypes(
+            dag, self.compute_dtype.name, engine, has_native_bf16=self.has_native_bf16,
+            attention_operands=attention_operands,
+            contract=PrecisionContract(self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids),
+            stores_fp64=self.stores_fp64, shape_of=shape_of, seams=seams)
+        return {tid: parse_dtype(name) for tid, name in names.items()}
 
     def set_precision_contract(self, safe: bool, fp32_op_uids=(), narrow_op_uids=()) -> None:
         """The component's precision contract (core/runtime/precision_contract):

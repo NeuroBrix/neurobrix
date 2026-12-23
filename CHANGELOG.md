@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
   A product with a single tile has nothing to choose and asks for no certified setting.
 - **Far fewer settings to certify for matrix products**: their lengths are classed by a measured fraction of an octave. The
-  tables hold 5334 product keys where they held 13268 (V100) and 3541 product keys where they held 12528 (M4 Pro), each still certified for the lengths it answers.
+  tables hold 5334 product keys where they held 13268 (V100) and 3541 product keys where they held 12528 (M4 Pro).
+- **A setting proven on one card of a kind is proven for every card of that kind**, whatever its memory: `neurobrix autotune
+  certify` on a 16 GB V100 no longer searches again for what a 32 GB V100 has proven, also after a change of Triton
+  version, and says so when it starts.
+- A component run in slices sums what each slice contributes in 32 bits from its first launch: the first slice ran once in
+  half precision for nothing, under a setting no certificate covers.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves

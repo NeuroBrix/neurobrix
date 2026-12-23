@@ -1428,7 +1428,7 @@ def _covered_by_shipped(entries: Dict[str, Dict], qual: str, key: tuple, ktext: 
     if not C.coverage_asked(entries, ktext, cls, True, reprove_unclocked, reprove_generator, running):
         return False
     return not (measures_units and unit_owed(
-        qual, key, C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls), running)))
+        qual, key, C.served_for_memory_gb(entries.get(ktext), cls, running)))
 
 
 def _read_file(path: Path) -> Dict[str, Dict]:
@@ -1725,7 +1725,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     recertification. A draft key already held for this class is skipped (a resumed re-prove).
 
     `reprove_only` with `reprove_generator` and a draft `out`: the same promise for a change of generator. A key whose
-    stored configuration fails under the running generator, or that holds none for this class, is listed in the draft's
+    stored configuration fails under the running generator, or that holds none for this profile, is listed in the draft's
     ledger and never swept."""
     log = log or functools.partial(print, flush=True)   # a run of hours, read while it runs: never buffered
     if reprove_epoch_from is not None:
@@ -1758,7 +1758,8 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                            f"(device {certifying_device}): refused - a proof must say which card's memory it was made on")
     log(f"[certify] certifying on {certifying_device['name']} ordinal {certifying_device['ordinal']} "
         f"(CUDA_VISIBLE_DEVICES={certifying_device['visible_devices']}), "
-        f"{certifying_device['memory_mb']} MB = memory class {certifying_class} GB; entries serve that class only")
+        f"{certifying_device['memory_mb']} MB = memory class {certifying_class} GB; a proof serves every "
+        f"memory class of the profile")
     if census_path:
         raise RuntimeError(f"--census {census_path}: REFUSED - the certifier certifies the committed census table of "
                            f"the profile and the card's memory class, and nothing else (the owner's method, 2026-09-28)")
@@ -1958,15 +1959,21 @@ def _ledger_note(ledger, root, certifying_class, path, ktext, outcome, t0, reaso
 
 def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifying_class):
     """(the stored class head a key is re-proven from, its label) - of the stored tree for an epoch re-prove (labelled by
-    its bits epochs), of this class's entry under another generator for `--reprove-generator` - or (…, None)."""
+    its bits epochs), of the entry under another generator for `--reprove-generator` - or (…, None). There, a proof made on
+    any memory of the profile is the key's (one die at one clock): this card's own first, else the other's - a key
+    proven on the 32 GB card is re-proven, never swept again, on the 16 GB one."""
     if reprove_from is not None:
         stored = reprove_from.get((qual, ktext))
         label = ("bits epoch " + ", ".join(sorted("none" if e is None else str(e) for e in {
             p.get("bits_epoch") for c in C.class_certifications(stored) for p in C.certification_proofs(c)}))
             + f" ({C.reproof_source(stored, None) or 'no generator named'})") if stored else None
         return stored, label
-    stored = C.entry_for_memory_gb(entries.get(ktext), certifying_class) if reprove_generator else None
-    return stored, C.reproof_source(stored, C.proof_backend({"backend": _backend()}))
+    if not reprove_generator:
+        return None, None
+    running = C.proof_backend({"backend": _backend()})
+    heads = C.serving_heads(entries.get(ktext), certifying_class)
+    stored = next((h for h in heads if C.reproof_source(h, running)), heads[0] if heads else None)
+    return stored, C.reproof_source(stored, running)
 
 
 def _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary):
@@ -2038,7 +2045,7 @@ def _read_skip_keys(path: Optional[str]):
 
 def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unclocked, reprove_generator, measures_units,
               summary):
-    """(True, None) where this key is proven already for this card's memory class - in the engine's `shipped` entries
+    """(True, None) where this key is proven already, on any memory of the profile - in the engine's `shipped` entries
     (None: not asked) or in the draft's `entries`, under the running code generator (the one the runtime serves), and,
     with `--reprove-unclocked`, at a recorded clock. Else (False, owed): `owed` is the certificate whose configuration is
     kept, proven and timed once while the matrix unit's tiles are measured beside it (`unit_owed`), or None. A pass that
@@ -2050,7 +2057,7 @@ def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unc
     running = C.proof_backend({"backend": _backend()})
     if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running):
         return False, None
-    held = C.certification_for_generator(C.entry_for_memory_gb(entries.get(ktext), cls), running) if only_missing else None
+    held = C.served_for_memory_gb(entries.get(ktext), cls, running) if only_missing else None
     owed = held if measures_units and unit_owed(qual, key, held) else None
     return owed is None, owed
 
@@ -2067,7 +2074,7 @@ def _prove(qual, tuner, key, tol, rng, common, summary, log, dtype, owed, stored
         return entry
     if stored_only:
         if stored_label is None:
-            raise LookupError(f"no configuration is stored of class {certifying_class} GB for this key: "
+            raise LookupError(f"no configuration is stored for this key: "
                               f"nothing to re-prove, and --reprove-only sweeps nothing")
         return _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary)
     if stored_label is not None:
@@ -2075,7 +2082,7 @@ def _prove(qual, tuner, key, tol, rng, common, summary, log, dtype, owed, stored
     entry = certify_key(qual, tuner, key, tol, rng, **common)
     if reprove_generator:
         summary["swept"] = summary.get("swept", 0) + 1
-        why = "no entry for this class" if not stored else "no configuration in the stored entry"
+        why = "no entry for this profile" if not stored else "no configuration in the stored entry"
         summary.setdefault("swept_why", {})[why] = summary.get("swept_why", {}).get(why, 0) + 1
     return entry
 
@@ -2110,10 +2117,10 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             path = C.file_for(vendor, profile, qual, dtype, root=root)
             entries = _file_entries(per_dtype, dtype, path)
             ktext = C.key_repr(key)
-            # A resumed sweep: a key listed done by the caller (`--skip-keys`), or one this card's class re-proved at or
-            # after the given time (ISO, UTC like the proofs), is not swept again under this generator.
-            if (skip_keys and (qual, ktext) in skip_keys) or (skip_proven_since is not None and C.class_proven_since(
-                    C.entry_for_memory_gb(entries.get(ktext), certifying_class), skip_proven_since)):
+            # A resumed sweep: a key listed done by the caller (`--skip-keys`), or one a card of the profile re-proved at
+            # or after the given time (ISO, UTC like the proofs), is not swept again under this generator.
+            if (skip_keys and (qual, ktext) in skip_keys) or (skip_proven_since is not None and any(C.class_proven_since(
+                    head, skip_proven_since) for head in C.serving_heads(entries.get(ktext), certifying_class))):
                 writer.owe(qual, ktext, entries.get(ktext))
                 continue
             if reprove_from is not None and C.entry_for_memory_gb(entries.get(ktext), certifying_class) is not None:
@@ -2132,7 +2139,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
                 log(f"[certify] {qual} {ktext}: refused by size before, at this bound. {_who_forms_it(formed_by)}")
                 _keep_owed(summary, ktext, formed_by)
                 continue
-            # RE-PROVE, NOT RE-SWEEP (the owner, 2026-09-29 01:37): a certificate this class holds under
+            # RE-PROVE, NOT RE-SWEEP (the owner, 2026-09-29 01:37): a certificate this profile holds under
             # another code generator keeps its configuration - proven again here by the oracle and one
             # timing under the witness. A sweep only where that configuration fails the oracle, or where
             # there is no entry at all; the summary says how many of each and why.
