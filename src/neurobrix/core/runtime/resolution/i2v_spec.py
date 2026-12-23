@@ -55,10 +55,13 @@ def image_required(cache_path: Any, topology: Any, model: str) -> bool:
 
 
 def takes_a_last_image(cache_path: Any, topology: Any, model: str) -> bool:
-    """Whether a denoiser of the loop can be told the last image of its video (`cond_frame_indices` holds -1)."""
+    """Whether a denoiser of the loop can be told the last image of its video (`cond_frame_indices` holds -1,
+    or VACE control conditioning)."""
     from neurobrix.core.config.container_contract import read_fact
-    return any([-1 in read_fact(block, "cond_frame_indices", where=where, kind=list)
-                for block, where in _declared(cache_path, topology, model)])
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
+    return (any([-1 in read_fact(block, "cond_frame_indices", where=where, kind=list)
+                 for block, where in _declared(cache_path, topology, model)])
+            or declaration(cache_path, topology, model) is not None)
 
 
 def told_apart_from_the_noise(cache_path: Any, topology: Any, model: str) -> bool:

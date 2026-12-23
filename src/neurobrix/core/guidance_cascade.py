@@ -33,3 +33,25 @@ def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         return scale, guidance_mode_of(cache_path, topology) == "cfg"
     component = guided_decode_component(topology)
     return scale, component is not None and component_guides(cache_path, component, scale)
+
+
+def low_noise_guidance_scale(
+    topology: Mapping[str, Any],
+    defaults: Mapping[str, Any],
+    resolved: Optional[Mapping[str, Any]] = None,
+) -> Optional[float]:
+    """Guidance scale for the low-noise expert of a dual-denoiser model (Wan2.2, `t < boundary`), or None for a
+    single-denoiser model. Resolution order (creator `wan/image2video.py:257-258`, diffusers `pipeline_wan_i2v.py:640-641`):
+    request `global.guidance_scale_2` > request `global.guidance_scale` (given alone, applies to both experts) >
+    container `runtime/defaults.json` `guidance_scale_2` (refused by name if absent)."""
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.runtime.request_runs import denoiser_experts
+    loop = list(((topology.get("flow") or {}).get("loop") or {}).get("components") or ())
+    if len(loop) < 2 or denoiser_experts(topology, defaults, loop) is None:
+        return None
+    res = resolved or {}
+    if res.get("global.guidance_scale_2") is not None:
+        return float(res["global.guidance_scale_2"])
+    if res.get("global.guidance_scale") is not None:
+        return float(res["global.guidance_scale"])
+    return float(read_fact(defaults or {}, "guidance_scale_2", where="runtime/defaults.json", kind=float))
