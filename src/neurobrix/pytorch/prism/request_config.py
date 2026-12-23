@@ -60,11 +60,26 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
         guidance_passes = 2
         if flow.get("type") == DIFFUSION_FLOW:
             image = any(getattr(request, name, None) for name in ("input_image", "last_image"))
-            guidance_passes = guidance_passes_of(cache_path, topology, image)
+            scales = None
+            from neurobrix.core.guidance_cascade import low_noise_guidance_scale
+            resolved_cfg = {}
+            if request is not None:
+                if getattr(request, "cfg", getattr(request, "guidance_scale", None)) is not None:
+                    resolved_cfg["global.guidance_scale"] = getattr(request, "cfg", getattr(request, "guidance_scale", None))
+                if getattr(request, "cfg_2", None) is not None:
+                    resolved_cfg["global.guidance_scale_2"] = getattr(request, "cfg_2")
+            g2 = low_noise_guidance_scale(topology, cached_defaults, resolved_cfg)
+            if g2 is not None:
+                g1 = resolved_cfg.get("global.guidance_scale", cached_defaults.get("guidance_scale"))
+                scales = (g1, g2)
+            guidance_passes = guidance_passes_of(cache_path, topology, image, scales=scales)
             req_pag = getattr(request, "pag_scale", None)
             if req_pag is not None and float(req_pag) > 0.0:
                 guidance_passes = max(guidance_passes, 3)
-        batch_size *= guidance_passes
+            if guidance_passes == 1:
+                guidance_passes = None
+        if guidance_passes:
+            batch_size *= guidance_passes
     return batch_size, guidance_passes
 
 

@@ -160,13 +160,15 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     assert calls[-1][1]["num_frames"] == 17
     assert calls[-1][1]["fps"] == 16
 
-    # input_video (v2v) is refused 400 until a shared video-input reader exists (3427-3)
-    with pytest.raises(errors.ApiError) as exc_v2v:
-        routes.videos_generations(
-            door_v, h_v,
-            {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7},
-        )
-    assert exc_v2v.value.status == 400
+    # input_video (v2v) is now wired on HTTP serving (#3863 C25): spooled to video_path with strength
+    resp_v2v = routes.videos_generations(
+        door_v, h_v,
+        {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7},
+    )
+    assert resp_v2v["data"][0]["mime_type"] == "video/mp4"
+    assert calls[-1][1]["mode"] == "v2v"
+    assert calls[-1][1]["strength"] == 0.7
+    assert "video_path" in calls[-1][1]
 
     # A model that reads no video ignores it
     door_no, h_no, calls_no = _fake_door(
@@ -241,8 +243,8 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert inp_t["global.speaker"] == "af_bella"
     assert inp_t["global.reference_audio"] == "/tmp/r.wav"
 
-    # Unwired keys (video_path, chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs
-    for dead_key in ("video_path", "chat_template_kwargs", "reference_audio_path"):
+    # Unwired keys (chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs (video_path is now wired)
+    for dead_key in ("chat_template_kwargs", "reference_audio_path"):
         with pytest.raises(ValueError, match="not read"):
             eng_vid._request_inputs("waves", _ReadKeys({dead_key: "x"}))
 

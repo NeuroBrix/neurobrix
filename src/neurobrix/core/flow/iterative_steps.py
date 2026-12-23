@@ -731,10 +731,14 @@ class IterativeSteps:
                 comp_name, scaled_state, scaled_timestep, step_do_cfg, guidance_scale, list_spec, flow_conv,
             )
         if step_do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
+            unguided = getattr(self, "_pixart_unguided_state", None)
+            if pag_scale is None and pag_skip_spec is None and unguided is None:
+                return self._cfg_engine.execute_component_with_cfg(
+                    comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
+                )
             return self._cfg_engine.execute_component_with_cfg(
                 comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
-                pag_scale=pag_scale, pag_skip_spec=pag_skip_spec,
-                unguided_state=getattr(self, "_pixart_unguided_state", None),
+                pag_scale=pag_scale, pag_skip_spec=pag_skip_spec, unguided_state=unguided,
             )
         if getattr(self, "_i2v_condition", None) is not None and self._is_loop_component(comp_name):
             self.ctx.variable_resolver.set(

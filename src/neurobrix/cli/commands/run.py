@@ -172,7 +172,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
 
 def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
-    for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
+    for name, variable in (("cfg", "guidance_scale"), ("cfg_2", "guidance_scale_2"), ("image_cfg", "image_guidance_scale"), ("control_scale", "control_scale"), ("temperature", "temperature"),
                            ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
                            ("top_k", "top_k"), ("top_p", "top_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
@@ -260,6 +260,10 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
 
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
+    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path')):
+        val = getattr(args, attr, None)
+        if val is not None:
+            kwargs[key] = str(Path(val).resolve())
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
                       ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
@@ -425,9 +429,10 @@ def _try_warm_path(args) -> bool:
 
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
-    kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
-                                            "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
-              if getattr(args, k) is not None}
+    kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
+                                                  "image_cfg", "control_scale", "temperature", "repetition_penalty",
+                                                  "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+              if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here - the
@@ -739,6 +744,16 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
+def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, width, num_frames):
+    if getattr(args, "video", None) and topology:
+        from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
+        vg = vace_video_geometry(cache_path, topology, defaults, args.video,
+                                 getattr(args, "mask_image", None), manifest.get("model_name") or "the container")
+        if vg is not None:
+            return vg
+    return height, width, num_frames
+
+
 def planned_size(args, cached_defaults, cache_path) -> tuple:
     """(height, width) a request is planned at, None for a model with no spatial extent: one rule for a run, for a
     daemon at its load (a request that names nothing) and for each request a daemon serves (`serving/request_plan`)."""
@@ -751,6 +766,13 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     from neurobrix.core.module.vision.input_processor import is_upscaler, upscale_input_size
     if is_upscaler(cache_path):
         return upscale_input_size(cache_path, _request_image_hw(args, cache_path)) or (None, None)
+    topo_path = Path(cache_path) / "topology.json"
+    if getattr(args, "video", None) and topo_path.exists():
+        from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
+        _vg = vace_video_geometry(cache_path, json.loads(topo_path.read_text(encoding="utf-8")), cached_defaults,
+                                  args.video, getattr(args, "mask_image", None))
+        if _vg is not None:
+            return _vg[0], _vg[1]
     # The image request's size (`_request_image_hw`): a conditioning image's from the container's size policy,
     # any other image's own.
     _img_hw = _request_image_hw(args, cache_path)
@@ -834,6 +856,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # here: the run refuses by name, the container named, when neither the request nor the container declares it.
     # Any other family has no temporal axis, and absent is its answer for the frame count.
     num_frames = _require_container_values(args, manifest, family, cache_path, cached_defaults)
+    height, width, num_frames = _vace_video_dims(args, cache_path, _topology, cached_defaults, manifest, height, width, num_frames)
     temporal_compression = vae_temporal_ratio(cache_path)
 
     _single = 1 if (getattr(args, 'input_image', None)
@@ -1343,7 +1366,8 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         raise RuntimeError(
             "ZERO FALLBACK: --video and --input-image cannot be combined in the same run; pass one conditioning input."
         )
-    if getattr(args, "video", None) and "global.image" not in inputs:
+    from neurobrix.core.runtime.resolution.vace_spec import declaration as _vace_decl
+    if getattr(args, "video", None) and "global.image" not in inputs and _vace_decl(pkg.cache_path, pkg.topology, pkg.manifest.get("model_name")) is None:
         from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
         from neurobrix.core.runtime.size_policy import condition_image_fit_of
         fit = condition_image_fit_of(pkg.topology, pkg.manifest.get("model_name"))
@@ -1538,28 +1562,14 @@ def cmd_run(args):
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
     # (the all-generate path); an image: V is its padded clip and its frame is the kept one.
     # Data-driven by the loop denoiser's declared vace_control_conditioning (contract 2.2).
-    from neurobrix.core.runtime.resolution.vace_spec import declaration as _vace_declaration
-    if _vace_declaration(pkg.cache_path, pkg.topology, pkg.manifest.get("model_name")) is not None:
-        import numpy as _np
-        from neurobrix.core.module.vision.image_dsp import vace_control_pair_np
-        _clip = inputs.get("global.image")
-        if _clip is not None and not isinstance(_clip, _np.ndarray):
-            raise RuntimeError(
-                f"ZERO FALLBACK: the VACE control clip must reach the CLI as an array, got {type(_clip)}")
-        if _clip is None and None in (height, width, num_frames):
-            raise RuntimeError(
-                "ZERO FALLBACK: the VACE all-generate control needs a resolved height, width and "
-                f"frame count (got {height}, {width}, {num_frames})")
-        _pair, _mask = vace_control_pair_np(
-            _clip, 0 if _clip is None else (int(_clip.shape[2]) if getattr(args, "video", None) else 1), int(num_frames or 0), int(height or 0), int(width or 0))
-        # Arrays, like every CLI input: the resolver puts them in the engine's container. The pair is built at the
-        # run's resolved size, which rides with it: the executor no longer reads a size off the image (an
-        # all-generate run has no conditioning image, and its size is the one cmd_run resolved, as before).
-        inputs.update({"global.image": _pair, "global.vace_pixel_mask": _mask,
-                       "global.height": int(height), "global.width": int(width)})
-        _vace_desc = ("video frames kept" if getattr(args, "video", None) else "image frame kept") if _clip is not None else "all-generate"
-        log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
-                  f"-> vae_encoder, pixel mask {list(_mask.shape)}")
+    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs as _prepare_vace
+    _vace_desc = _prepare_vace(
+        pkg.cache_path, pkg.topology, cached_defaults, pkg.manifest.get("model_name") or "the container", inputs,
+        height=height, width=width, num_frames=num_frames,
+        video_path=getattr(args, "video", None), mask_path=getattr(args, "mask_image", None))
+    if _vace_desc is not None:
+        log.debug(f"   VACE control: pair {list(inputs['global.image'].shape)} ({_vace_desc}) "
+                  f"-> vae_encoder, pixel mask {list(inputs['global.vace_pixel_mask'].shape)}")
 
     _bind_draws(args, inputs)
     # Resolved output mode travels to the flow handlers (the speech leg
