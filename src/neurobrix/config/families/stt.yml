@@ -42,6 +42,11 @@ inputs:
     - flag: "--segment-gap-threshold"
     - flag: "--ngram-lm-model"
     - flag: "--ngram-lm-alpha"
+    - flag: "--temperature-increment-on-fallback"
+    - flag: "--max-line-width"
+    - flag: "--max-line-count"
+    - flag: "--max-words-per-line"
+    - flag: "--highlight-words"
 
 modes:
   supported: ["text"]

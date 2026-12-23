@@ -1143,3 +1143,20 @@ def test_empty_window_resets_prompt_above_temperature_threshold(monkeypatch):
     assert seen_before[0] != []
     assert seen_before[1] == []
     assert seen_before[2] == []
+
+
+def test_request_options_settle_keeps_all_five_stt_flags_on_whisper(tmp_path):
+    from neurobrix.core.runtime import request_options as ro
+    topo = {"flow": {"type": "encoder_decoder", "encoder": "encoder", "decoder": "decoder"}, "components": {"encoder": {}, "decoder": {}}}
+    model = ro.model_of(tmp_path, {"model_name": "whisper-test", "family": "stt"}, topo, {})
+    given = {
+        "audio": "clip.wav",
+        "temperature_increment_on_fallback": 0.2,
+        "max_line_width": 42,
+        "max_line_count": 2,
+        "max_words_per_line": 8,
+        "highlight_words": True,
+    }
+    settled = ro.settle(model, given)
+    for k in ("temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"):
+        assert k not in settled.unread, f"{k} was dropped by settle(): {settled.unread}"
