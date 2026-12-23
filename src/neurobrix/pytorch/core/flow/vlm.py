@@ -47,7 +47,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.flow.placed_prompt import (
-    LM_CONFIG, placed_prompt, read_request, time_scale)
+    LM_CONFIG, placed_prompt, read_request)
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
@@ -55,7 +55,7 @@ from neurobrix.core.module.sampling_contract import NoRepeatedRun
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
-from .vlm_placed import placed_vectors, sound_vectors, visual_vectors
+from .vlm_placed import joined, placed_vectors, sound_vectors, visual_vectors
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 import logging
 _log = logging.getLogger(__name__)
@@ -208,9 +208,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
         device = self.ctx.primary_device
 
-        # ── Step 1: the request (one image or video, or a sound, plus text; or the text alone) ──
+        # ── Step 1: the request (its images or videos, or its sounds, in its turns; or the text alone) ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.audio_path is not None:
+        if request.visuals and request.sounds:
             raise RuntimeError("ZERO FALLBACK: one modality per request - this flow reads the image or video and would "
                                "leave the sound unread; provide --audio or --input-image / --input-video, not both.")
 
@@ -233,17 +233,17 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
                 "deepstack_visual_embeds.N inputs - inconsistent container graph.")
 
-        # ── Step 2: the vectors of the image, the video or the sound, and the prompt that holds their places ──
+        # ── Step 2: the vectors of the images, the videos or the sounds, and the prompt that holds their places ──
         vectors: Dict[str, torch.Tensor] = {}
         deepstack_embeds: List[torch.Tensor] = []
         if request.visuals:
             seen = visual_vectors(self, vlm, request.visuals, len(ds_input_names))
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(device=device, dtype=dtype) for level in seen.levels]
-        elif request.audio_path is not None:
-            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], READERS[WHOLE])[0]
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
+        heard = sound_vectors(self, vlm, request.sounds, READERS[WHOLE]) if request.sounds else []
+        if heard:
+            vectors["audio"] = joined(heard, 1)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard])
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
@@ -294,7 +294,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         _pos_rank = self._lm_position_rank(_dag_tensors)
         if _pos_rank == 3:
             base_positions, next_pos = self._build_mrope_positions(
-                turn.segments(time_scale(self.ctx, request.visuals)), device)
+                turn.segments(), device)
         else:
             next_pos = int(context_embeds.shape[1])
             base_positions = torch.arange(next_pos, dtype=torch.long, device=device).view(1, -1)
@@ -528,7 +528,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
 
         # ── Stage 1: the vectors of the image, the video or the sound; stage 2: the prompt that holds their places ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.audio_path is not None:
+        if request.visuals and request.sounds:
             raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
                                "--input-video, not both.")
         # a request for speech opens with the voice it speaks in: its sound is the first the model hears
@@ -537,11 +537,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(device=device, dtype=dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        sounds = [*([] if voice is None else [voice.sound]), *([] if request.audio_path is None else [request.audio_path])]
+        sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
         heard = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else []
         if heard:
             aud_src = torch.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(device=device, dtype=dtype)
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals, [int(one.shape[1]) for one in heard], voice)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard], voice)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -761,12 +761,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         if request.visuals:
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(device=device, dtype=dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
-        if request.audio_path is not None:
-            aud_embeds = sound_vectors(self, vlm, [request.audio_path], READERS[MASKED])[0].to(
-                device=device, dtype=dtype)
+        heard = sound_vectors(self, vlm, request.sounds, READERS[MASKED]) if request.sounds else []
+        if heard:
+            aud_embeds = joined(heard, 1).to(device=device, dtype=dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             () if aud_embeds is None else [int(aud_embeds.shape[0])])
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard])
         ids = turn.ids
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
@@ -894,7 +893,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
         base_positions, next_pos = self._build_mrope_positions(
-            turn.segments(time_scale(self.ctx, request.visuals)),
+            turn.segments(),
             device)
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
@@ -1073,9 +1072,8 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         dtype = self.ctx.compute_dtype(lm_name)
 
         request = read_request(self.ctx, vlm)
-        placed = placed_vectors(self, vlm, request.visuals, request.audio_path)
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             [int(placed["audio"].shape[1])] if "audio" in placed else ())
+        placed, heard = placed_vectors(self, vlm, request.visuals, request.sounds)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, heard)
         ids = turn.ids
 
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no

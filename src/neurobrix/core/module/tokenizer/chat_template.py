@@ -160,6 +160,30 @@ def request_turns(content, system: str | None = None) -> list:
     return [*head, {"role": "user", "content": content}]
 
 
+def with_its_json_rewritten(message: dict) -> dict:
+    """`message` as a creator that rewrites the JSON of its tools reads it (contract 2.3 `normalizes_tool_json`): the
+    arguments of a call and the result of a tool that read as JSON are written again, an empty text is an empty object, any
+    other text stays."""
+    import json
+
+    def rewritten(text):
+        if not isinstance(text, str):
+            return json.dumps(text, ensure_ascii=False)
+        if not text:
+            return "{}"
+        try:
+            return json.dumps(json.loads(text), ensure_ascii=False)
+        except json.JSONDecodeError:
+            return text
+    out = dict(message)
+    if message.get("tool_calls"):
+        out["tool_calls"] = [{**call, "function": {**call["function"], "arguments": rewritten(call["function"]["arguments"])}}
+                             for call in message["tool_calls"]]
+    if message.get("role") == "tool":
+        out["content"] = rewritten(message["content"])
+    return out
+
+
 def refuse_an_unplaced_system(system: str | None, why: str) -> None:
     """A system text that would reach no place of the prompt is refused, never left out without a word."""
     if system:

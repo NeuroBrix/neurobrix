@@ -78,7 +78,7 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
         import neurobrix.pytorch.core.flow.audio_utils as front
         cls, wrap, unwrap, names = flow.AudioLLMEngine, torch.from_numpy, lambda t: t.numpy(), (
             "preprocess_audio_input", "postprocess_text_output")
-        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, vectors, *_: (heard.append(vectors), ("lm", []))[1])
+        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, vectors, *_: (heard.extend(vectors), ("lm", []))[1])
     else:
         import neurobrix.triton.audio_frontend as front
         import neurobrix.triton.flow.audio_llm as flow

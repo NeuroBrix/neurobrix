@@ -47,8 +47,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
+from neurobrix.core.flow.conversation import MESSAGES, SEEN, media_of
 from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
 
 
@@ -92,14 +93,19 @@ class FlowBindings:
     def __init__(self, topology: Dict[str, Any], cache_path, container_name: Optional[str] = None,
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
                  fps: Optional[float] = None, sound_path: Optional[str] = None,
-                 voice: Optional[Dict[str, Any]] = None):
+                 voice: Optional[Dict[str, Any]] = None, messages: Optional[Sequence[Dict[str, Any]]] = None):
         self.topology = topology or {}
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
-        self.image_path, self.video_path, self.fps = image_path, video_path, fps
-        # the sound the request gives to listen to (`--audio`), and what it says of the voice to
+        self.fps, self.messages = fps, messages
+        # a request that is a conversation (`core/flow/conversation.py`) holds its images, videos and sounds in its turns
+        self.seen = ([(part["type"], part["path"]) for part in media_of(messages, *SEEN)] if messages else
+                     [(sense, str(path)) for sense, path in (("image", image_path), ("video", video_path)) if path])
+        # the sounds the request gives to listen to (`--audio`), and what it says of the voice to
         # speak in, by the run's variables (`global.mode`, `global.reference_audio`, `global.speaker`)
-        self.sound_path, self.voice = sound_path, voice or {}
-        self._visual, self._sounds = None, {}
+        self.heard = ([part["path"] for part in media_of(messages, "audio")] if messages else
+                      [str(sound_path)] if sound_path else [])
+        self.voice = voice or {}
+        self._visuals, self._sounds = None, {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -152,8 +158,9 @@ class FlowBindings:
         """The rows the language model of a model that sees or hears reads in its prompt pass at the request, `asked` its
         text variables (`core/runtime/prompt_rows`); None for any other model."""
         from neurobrix.core.runtime.prompt_rows import prompt_rows
-        return prompt_rows(self.topology, self.cache_path, self.graph, {**self.voice, **asked}, self.request_visual(),
-                           self.sound_path)
+        said = {MESSAGES: self.messages} if self.messages else {}
+        return prompt_rows(self.topology, self.cache_path, self.graph, {**self.voice, **asked, **said},
+                           self.request_visuals(), self.heard)
 
     def head_rows(self, comp: str, input_config=None) -> Optional[int]:
         """The rows the flow feeds its generation HEAD in one pass: 1 - both engines project the last position only
@@ -217,7 +224,7 @@ class FlowBindings:
         fact is refused by name). None for a preparation whose size is the image's own: the profiler then refuses the
         unbound height by name (ZERO FALLBACK)."""
         vlm = self.flow.get("vlm") or {}
-        if comp != vlm.get("vision_component") or self.image_path or self.video_path or self.cache_path is None:
+        if comp != vlm.get("vision_component") or self.seen or self.cache_path is None:
             return None
         from neurobrix.core.module.vision.visual import input_kinds
         from neurobrix.core.module.vision.visual_facts import front_end, visual_facts
@@ -257,29 +264,30 @@ class FlowBindings:
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:
         """{input name: shape or values} the VLM flow feeds its vision tower, or the projection after it, for the
-        request's image or video (`core/runtime/seen_visuals`). None for any other component, or a request with
-        neither."""
+        request's images or videos (`core/runtime/seen_visuals`), at the largest one: it is fed one at a time. None for
+        any other component, or a request with neither."""
         vlm = self.flow.get("vlm") or {}
         if comp not in (vlm.get("vision_component"), vlm.get("vision_projection_component")):
             return None
-        visual = self.request_visual()
-        if visual is None:
+        visuals = self.request_visuals()
+        if not visuals:
             return None
         from neurobrix.core.runtime.seen_visuals import visual_shapes
-        return visual_shapes(self.topology, comp, self.graph, visual)
+        return visual_shapes(self.topology, comp, self.graph, visuals)
 
-    def request_visual(self):
-        """The request's image or video as the container's preparation makes it (`visual.Visual`), read once, its pixels
-        kept as their shape alone; None for a request with neither, or a model that answers about no image."""
-        path = self.image_path or self.video_path
-        if self._visual is None and path and self.flow.get("vlm") and self.cache_path is not None:
+    def request_visuals(self) -> tuple:
+        """The request's images and videos as the container's preparation makes them (`visual.Visual`), in order, read
+        once, their pixels kept as their shape alone; none for a model that answers about no image."""
+        if self._visuals is None:
             import numpy as np
             from neurobrix.core.module.vision.visual import read_visual
-            read = read_visual(self.cache_path, "image" if self.image_path else "video", str(path),
-                               None if self.image_path else self.fps)
-            self._visual = read._replace(passes=tuple(
-                one._replace(pixels=np.broadcast_to(np.float32(0), one.pixels.shape)) for one in read.passes))
-        return self._visual
+            read = ()
+            if self.flow.get("vlm") and self.cache_path is not None:
+                read = (read_visual(self.cache_path, sense, path, None if sense == "image" else self.fps)
+                        for sense, path in self.seen)
+            self._visuals = tuple(one._replace(passes=tuple(
+                run._replace(pixels=np.broadcast_to(np.float32(0), run.pixels.shape)) for run in one.passes)) for one in read)
+        return self._visuals
 
     def text_axes(self, input_config) -> Dict[tuple, int]:
         """{(loop component, input name): finalized length} - each pre-loop encoder's SEQUENCE feeding a loop input,
@@ -409,11 +417,11 @@ class FlowBindings:
         return out
 
     def sound_inputs(self, comp: str) -> Dict[str, Any]:
-        """{input name: shape, or the array of a length} of the request's sound, or of its voice, as `comp` receives it
+        """{input name: shape, or the array of a length} of the request's longest sound, or of its voice, as `comp` receives it
         (`core/runtime/heard_sounds`); empty for a component that reads neither."""
         if comp not in self._sounds and self.cache_path is not None:
             from neurobrix.core.runtime.heard_sounds import sound_shapes
-            self._sounds[comp] = sound_shapes(self.topology, self.cache_path, comp, self.graph, self.sound_path,
+            self._sounds[comp] = sound_shapes(self.topology, self.cache_path, comp, self.graph, self.heard,
                                               self.voice)
         return self._sounds.get(comp, {})
 
@@ -449,7 +457,7 @@ class FlowBindings:
         from neurobrix.core.runtime.prompt_rows import spliced_vectors
         from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
         out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
-                                                         self.request_visual(), self.sound_path, self.voice)))
+                                                         self.request_visuals(), self.heard, self.voice)))
         out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
                                                        getattr(input_config, "decode_tokens", None),
                                                        self.prompt_prefill_length(decode_lm_component(self.topology), input_config))))

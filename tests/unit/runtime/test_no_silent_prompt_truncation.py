@@ -326,6 +326,7 @@ def test_door_turns_counts_system_and_history_against_window(tmp_path, case, mml
 def test_door_image_vlm_expanded_tokens_checked_against_window(tmp_path, case, mml, window):
     """VLM `placed_prompt` expands image placeholders without truncating to model_max_length, and
     `refuse_past_window` judges the full expanded sequence (system + image tokens + text)."""
+    from neurobrix.core.flow.conversation import one_turn
     from neurobrix.core.flow.placed_prompt import placed_prompt
     from neurobrix.core.module.vision.visual import Visual, VisualGroup
 
@@ -352,15 +353,16 @@ def test_door_image_vlm_expanded_tokens_checked_against_window(tmp_path, case, m
     )
     # Visual with 10 image tokens + 2 bounds (<img_s>, <img_e>) = 12 tokens; system "ssss\n\n" = 6 tokens
     vis = Visual(sense="image", facts={"type": "fixed", "placeholder": "image"}, groups=(VisualGroup(runs=(10,)),), passes=())
-    sample = placed_prompt(ctx, {}, "", visuals=(vis,))
+    asked = lambda text: one_turn(["image", "text"], "the template", text, [{"type": "image"}], "ssss")   # noqa: E731
+    sample = placed_prompt(ctx, {}, asked(""), visuals=(vis,))
     overhead = len(sample.ids)  # system + expanded image tokens
 
     at_limit_text = _text_of_len(window - 4 - overhead)
-    turn_ok = placed_prompt(ctx, {}, at_limit_text, visuals=(vis,))
+    turn_ok = placed_prompt(ctx, {}, asked(at_limit_text), visuals=(vis,))
     assert len(turn_ok.ids) == window - 4
     refuse_past_window(len(turn_ok.ids), defaults, 4)
 
-    turn_bad = placed_prompt(ctx, {}, at_limit_text + "a", visuals=(vis,))
+    turn_bad = placed_prompt(ctx, {}, asked(at_limit_text + "a"), visuals=(vis,))
     assert len(turn_bad.ids) == window - 3
     with pytest.raises(ContextLengthExceeded) as exc:
         refuse_past_window(len(turn_bad.ids), defaults, 4)

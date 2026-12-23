@@ -4,25 +4,31 @@ made by the function the run calls, for both branches."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-
+from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
 
 Graphs = Callable[[str], Mapping[str, Any]]
 
 
-def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: Mapping[str, Any], visual,
-                heard: Optional[str]) -> Optional[int]:
-    """The rows of the prompt pass of a request whose variables are `asked` (`global.prompt`, `global.system`, the mode,
-    the voice), with its `visual` (`visual.Visual`, an image or a video) and the sound to listen to `heard`; None for a
+def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: Mapping[str, Any], visuals: Sequence[Any],
+                heard: Sequence[str]) -> Optional[int]:
+    """The rows of the prompt pass of a request whose variables are `asked` (`global.prompt`, `global.system` or
+    `global.messages`, the mode, the voice), with its `visuals` (`visual.Visual`, images or videos) and the sounds to
+    listen to `heard`; None for a
     flow whose prompt holds neither, or a request that states nothing to read."""
     flow = topology["flow"]
     if flow.get("type") == "audio_llm":
-        return _listened_rows(topology, cache_path, graph, {**asked, "global.audio_path": heard}, heard)
-    if not flow.get("vlm") or not asked.get("global.prompt"):
+        return _listened_rows(topology, cache_path, graph, _with_its_sounds(asked, heard), heard)
+    if not flow.get("vlm") or not (asked.get("global.prompt") or asked.get(MESSAGES)):
         return None
-    return _placed_rows(topology, cache_path, graph, asked, visual, heard)
+    return _placed_rows(topology, cache_path, graph, _with_its_sounds(asked, heard), visuals, heard)
+
+
+def _with_its_sounds(asked: Mapping[str, Any], heard: Sequence[str]) -> Dict[str, Any]:
+    """`asked` with the sound of a request that is no conversation, which the plan states beside its variables."""
+    return dict(asked) if asked.get(MESSAGES) or not heard else {**asked, "global.audio_path": heard[0]}
 
 
 def _context(topology, cache_path, asked: Mapping[str, Any]):
@@ -37,23 +43,24 @@ def _context(topology, cache_path, asked: Mapping[str, Any]):
                                resolved=dict(asked), get=lambda name, default=None: asked.get(name, default)))
 
 
-def _placed_rows(topology, cache_path, graph: Graphs, asked, visual, heard) -> int:
+def _placed_rows(topology, cache_path, graph: Graphs, asked, visuals, heard) -> int:
     from neurobrix.core.flow.base import tts_template
-    from neurobrix.core.flow.placed_prompt import placed_prompt
+    from neurobrix.core.flow.placed_prompt import conversation_of, placed_prompt
     from neurobrix.core.flow.reference_turn import reference_turn
     from neurobrix.core.runtime.heard_sounds import tower_vectors
     flow, voice = topology["flow"], reference_turn(topology, cache_path, asked)
     sounds = tower_vectors(topology, cache_path, graph, heard, asked)
-    turn = placed_prompt(_context(topology, cache_path, asked), flow["vlm"], str(asked["global.prompt"]),
-                         () if visual is None else (visual,), sounds, voice)
+    ctx = _context(topology, cache_path, asked)
+    turn = placed_prompt(ctx, flow["vlm"], conversation_of(ctx, flow["vlm"], asked.get("global.prompt"), visuals), visuals,
+                         sounds, voice)
     speaks, _ends = tts_template(flow.get("speech"), asked.get("global.mode"), "audio" if sounds else None)
     return len(turn.ids) + len(speaks)
 
 
-def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: Graphs, visual, heard: Optional[str],
+def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: Graphs, visuals: Sequence[Any], heard: Sequence[str],
                     voice: Mapping[str, Any]) -> Dict[str, List[int]]:
     """{input name: [vectors, width]} of the vectors a language model that puts them at their places itself is handed
-    beside its prompt: those of the image or the video, those of every sound; one row of zeros where the request has none.
+    beside its prompt: those of every image and video, those of every sound; one row of zeros where the request has none.
     Empty for any other component."""
     from neurobrix.core.runtime.heard_sounds import tower_vectors
     from neurobrix.core.runtime.lm_facts import decode_lm_component
@@ -62,18 +69,18 @@ def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: G
     widths = {t["input_name"]: t["shape"][-1] for t in graph(comp)["tensors"].values() if t.get("input_name")}
     handed = {}
     if "vision_hidden_states" in widths:
-        handed["vision_hidden_states"] = [1 if visual is None else visual.count, widths["vision_hidden_states"]]
+        handed["vision_hidden_states"] = [sum(visual.count for visual in visuals) or 1, widths["vision_hidden_states"]]
     if "audio_hidden_states" in widths:
         handed["audio_hidden_states"] = [sum(tower_vectors(topology, cache_path, graph, heard, voice)) or 1,
                                          widths["audio_hidden_states"]]
     return handed
 
 
-def _listened_rows(topology, cache_path, graph: Graphs, asked, heard: Optional[str]) -> Optional[int]:
+def _listened_rows(topology, cache_path, graph: Graphs, asked, heard: Sequence[str]) -> Optional[int]:
     from neurobrix.core.flow.audio_llm import heard_prompt
-    if not heard and not asked.get("global.prompt"):
+    if not heard and not asked.get("global.prompt") and not asked.get(MESSAGES):
         return None
-    vectors = listened_stages(topology, cache_path, graph, heard)[1] if heard else None
+    vectors = [listened_stages(topology, cache_path, graph, sound)[1] for sound in heard]
     return len(heard_prompt(_context(topology, cache_path, asked), vectors).ids)
 
 

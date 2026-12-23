@@ -17,7 +17,7 @@ core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -49,10 +49,10 @@ def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarr
     return np.ascontiguousarray(feats.astype(np.float32))
 
 
-def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> None:
-    """Load audio + extract features in numpy, bind as NBXTensor (no torch)."""
+def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict], sound: Optional[str] = None) -> None:
+    """Load the `sound` (None: the request's one, `--audio`) + extract features in numpy, bind as NBXTensor (no torch)."""
     input_config = audio_config.get("input", {})
-    audio_path = ctx.variable_resolver.resolved.get("global.audio_path")
+    audio_path = sound or ctx.variable_resolver.resolved.get("global.audio_path")
     if audio_path is None:
         raise RuntimeError("ZERO FALLBACK: Audio model requires global.audio_path "
                            "(use --audio <path>).")

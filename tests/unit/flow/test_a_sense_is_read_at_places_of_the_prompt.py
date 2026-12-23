@@ -26,7 +26,7 @@ class Container:
         tokens.parent.mkdir(parents=True, exist_ok=True)
         tokens.write_text(json.dumps(config(**{"boi_token": "<i>", "eoi_token": "</i>", **(texts or {})})))
         self.root, self.tokenizer = root, MarkTokenizer(MARKS, parts, **facts)
-        self.vlm = {"prompt_order": order or declared}
+        self.vlm = {} if own else {"prompt_order": order or declared}
         resolved = resolved or {}
         self.ctx = SimpleNamespace(
             modules={"tokenizer": self.tokenizer}, variable_resolver=SimpleNamespace(
@@ -39,7 +39,8 @@ class Container:
         return Visual(sense, (), groups, visual_facts(self.root, sense))
 
     def turn(self, *visuals, sounds=(), prompt="say"):
-        return brick.placed_prompt(self.ctx, self.vlm, prompt, visuals, sounds)
+        self.ctx.variable_resolver.resolved.update({"global.audio_path": "a.wav"} if sounds else {})
+        return brick.placed_prompt(self.ctx, self.vlm, brick.conversation_of(self.ctx, self.vlm, prompt, visuals), visuals, sounds)
 
     def text(self, turn):
         return self.tokenizer.decode(turn.ids, skip_special_tokens=False)
@@ -165,10 +166,11 @@ def test_an_order_that_does_not_place_the_request_is_refused(order, tmp_path):
 
 def test_the_places_are_read_in_pieces_in_rows_and_in_segments(tmp_path):
     held = Container(tmp_path, "qwen3_omni")
+    held.ctx.pkg.defaults["lm_config"]["position_id_per_seconds"] = 13
     turn = held.turn(held.seen("video", *FILM), sounds=[3])
     assert turn.pieces() == [("text", 0, 2), ("video", 0, 8), ("text", 10, 12), ("audio", 0, 3), ("text", 15, 20)]
     assert turn.spans("video", "image") == ((2, 10),) and turn.spans("audio") == ((12, 15),) and turn.spans("image") == ()
-    assert turn.segments(13.0) == [("text", 2, None), ("visual", 8, (2, 2, 2, 13.0)), ("text", 2, None),
+    assert turn.segments() == [("text", 2, None), ("visual", 8, (2, 2, 2, 26.0)), ("text", 2, None),
                                    ("text", 3, None), ("text", 5, None)]
     rows = turn.row_ids(0)
     assert rows[2:10] == [0] * 8 and rows[12:15] == [0] * 3 and [r for r in rows if r] == [i for i in turn.ids if i not in (8, 10)]
@@ -259,11 +261,14 @@ def test_the_template_of_a_request_is_read_before_the_containers(tmp_path):
     assert held.text(held.turn()) == "Q say"
 
 
-@pytest.mark.parametrize("creator,first", [("janus", [5]), ("gemma", [])])
-def test_the_first_token_is_added_where_no_chat_template_writes_it(creator, first, tmp_path):
-    held = Container(tmp_path, creator, bos_token_id=5, add_bos_token=True)
-    held.tokenizer.texts[5] = "<bos>"
-    assert held.turn().ids[:1] == (first or [2])
+@pytest.mark.parametrize("creator", ["janus", "gemma"])
+@pytest.mark.parametrize("asks,writes,first", [(True, False, 5), (True, True, 5), (False, True, 5), (False, False, None)])
+def test_the_first_token_a_creator_asks_for_is_there_once_whoever_writes_it(creator, asks, writes, first, tmp_path):
+    held = Container(tmp_path, creator, bos_token_id=5, add_bos_token=asks,
+                     **({"template": "<user>U: {modality}{text}"} if creator == "janus" else {}))
+    held.tokenizer.ids["<user>"], held.tokenizer.texts[5] = (5 if writes else 2), "<user>"
+    ids = held.turn().ids
+    assert ids.count(5) == (first is not None) and ids[0] == (first or 2)
 
 
 def test_a_container_that_does_not_say_who_writes_its_turn_is_refused(tmp_path):
@@ -282,7 +287,8 @@ def test_a_sense_that_made_no_vector_is_refused(sense, vectors, tmp_path):
 
 # -- the request -----------------------------------------------------------------------------------------------------
 
-VLM = {"prompt_variable": "global.prompt", "image_variable": "global.pixel_values"}
+VLM = {"prompt_variable": "global.prompt", "image_variable": "global.pixel_values", "prompt_order": ["image", "audio", "text"]}
+SAID = [{"role": "user", "content": "say"}]
 
 
 def _asked(tmp_path, vlm=VLM, creator="qwen3_omni", **resolved):
@@ -292,26 +298,29 @@ def _asked(tmp_path, vlm=VLM, creator="qwen3_omni", **resolved):
 
 def test_a_request_is_read_from_the_variables_the_container_names(tmp_path):
     seen = Container(tmp_path, "glm").seen("image", SQUARE)
-    assert _asked(tmp_path, prompt="say", pixel_values=seen, audio_path="a.wav")[1] == ("say", (seen,), "a.wav")
-    assert _asked(tmp_path, prompt="say", pixel_values=[seen, seen])[1] == ("say", (seen, seen), None)
-    assert _asked(tmp_path, {"prompt_variable": "global.ask", "image_variable": "global.images"}, ask="say",
+    said, shown = {"type": "text", "text": "say"}, {"type": "image"}
+    assert _asked(tmp_path, prompt="say", pixel_values=seen, audio_path="a.wav")[1] == (
+        [{"role": "user", "content": [shown, {"type": "audio"}, said]}], (seen,), ("a.wav",))
+    assert _asked(tmp_path, prompt="say", pixel_values=[seen, seen])[1] == (
+        [{"role": "user", "content": [shown, shown, said]}], (seen, seen), ())
+    assert _asked(tmp_path, {**VLM, "prompt_variable": "global.ask", "image_variable": "global.images"}, ask="say",
                   images=seen)[1].visuals == (seen,)
-    assert _asked(tmp_path, prompt="say")[1] == ("say", (), None)
+    assert _asked(tmp_path, prompt="say")[1] == (SAID, (), ())
 
 
 @pytest.mark.parametrize("carried", ["pixel_values", "audio_path", None])
 def test_an_image_is_made_from_the_text_alone(carried, tmp_path):
     given = {"prompt": "say", **({} if carried is None else
                                  {carried: "a.wav" if carried == "audio_path" else Container(tmp_path, "ming").seen("image", SQUARE)})}
-    assert _asked(tmp_path, mode="text", **given)[1].prompt == "say"
+    assert _asked(tmp_path, mode="text", **given)[1].messages[-1]["role"] == "user"
     if carried is None:
-        assert _asked(tmp_path, mode="image", **given)[1] == ("say", (), None)
+        assert _asked(tmp_path, mode="image", **given)[1] == (SAID, (), ())
     else:
         with pytest.raises(RuntimeError, match="--mode image makes an image from the text alone"):
             _asked(tmp_path, mode="image", **given)
 
 
-@pytest.mark.parametrize("missing", sorted(VLM))
+@pytest.mark.parametrize("missing", ["image_variable", "prompt_variable"])
 def test_a_variable_the_container_does_not_name_is_refused(missing, tmp_path):
     with pytest.raises(ContractRefusal, match=missing):
         _asked(tmp_path, {k: v for k, v in VLM.items() if k != missing}, prompt="say")
@@ -333,13 +342,12 @@ def test_a_request_this_flow_cannot_place_is_refused(tmp_path):
 
 @pytest.mark.parametrize("creator,sense,config,scale", [
     ("qwen3_omni", "image", {"position_id_per_seconds": 13}, 13.0), ("qwen3_omni", "video", {"position_id_per_seconds": 13}, 26.0),
-    ("glm", "video", {"position_id_per_seconds": 13}, 13.0), ("qwen3_vl", "video", {}, 1.0), ("qwen3_omni", None, {"position_id_per_seconds": 13}, 1.0)])
+    ("glm", "video", {"position_id_per_seconds": 13}, 13.0), ("qwen3_vl", "video", {}, 1.0)])
 def test_the_steps_in_time_are_the_creators(creator, sense, config, scale, tmp_path):
     """Qwen3-Omni counts 13 positions a second, and two seconds between two groups of a video's frames."""
     held = Container(tmp_path, creator)
     held.ctx.pkg.defaults["lm_config"] = config
-    seen = () if sense is None else (held.seen(sense, *FILM),)
-    assert brick.time_scale(held.ctx, seen) == scale
+    assert brick.time_scale(held.ctx, held.seen(sense, *FILM)) == scale
 
 
 def test_a_video_without_the_time_between_its_groups_is_refused(tmp_path):
@@ -347,7 +355,7 @@ def test_a_video_without_the_time_between_its_groups_is_refused(tmp_path):
     held.ctx.pkg.defaults["lm_config"] = {"position_id_per_seconds": 13}
     front_end(tmp_path, "qwen3_omni", video={"second_per_grid": ...})
     with pytest.raises(ContractRefusal, match="second_per_grid"):
-        brick.time_scale(held.ctx, (held.seen("video", *FILM),))
+        brick.time_scale(held.ctx, held.seen("video", *FILM))
 
 
 # -- the sound's component -------------------------------------------------------------------------------------------
@@ -379,9 +387,9 @@ def test_the_flow_is_chosen_by_the_declared_front_end(tmp_path):
 def test_a_prompt_without_its_tokenizer_and_an_order_that_forgets_a_sense_are_refused():
     ctx = SimpleNamespace(modules={}, variable_resolver=SimpleNamespace(resolved={"global.prompt_template": ""}))
     with pytest.raises(RuntimeError, match="requires the embedded tokenizer"):
-        brick.placed_prompt(ctx, {}, "a")
+        brick.placed_prompt(ctx, {}, SAID)
     with pytest.raises(ContractRefusal, match=r"topology.json flow.vlm 'prompt_order' = \['text'\]"):
-        brick.prompt_parts({"prompt_order": ["text"]}, "a", ["image"])
+        brick.one_turn(["text"], "topology.json flow.vlm", "a", [{"type": "image"}])
     with pytest.raises(ContractRefusal, match=r"topology.json flow 'prompt_order' = \['text'\]"):
-        brick.prompt_parts({"type": "audio_llm", "prompt_order": ["text"]}, "a", ["audio"])
+        brick.one_turn(["text"], "topology.json flow", "a", [{"type": "audio"}])
     assert brick._template_of(ctx, {"type": "audio_llm"}) is None

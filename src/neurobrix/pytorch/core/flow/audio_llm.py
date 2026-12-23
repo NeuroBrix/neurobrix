@@ -17,11 +17,13 @@ from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
 from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
+from neurobrix.pytorch.core.flow.vlm_placed import joined
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import AudioLLMSteps, stage_execution   # the steps both branches share
 from neurobrix.core.flow.audio_utils import pooled_frames_shape
+from neurobrix.core.flow.conversation import sounds_of
 from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt, log  # this file's pure names: one object, shared state
 
 
@@ -42,8 +44,9 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
     topology.flow.generation: {lm_component, head_component}
     """
 
-    def _run_audio_forward_windows(self, audio_config: Dict[str, Any], forward_stages: List[Dict[str, Any]]) -> torch.Tensor:
-        """Run encoder/projector forward stages across audio windows: the audio vectors, the windows' in order."""
+    def _run_audio_forward_windows(self, audio_config: Dict[str, Any], forward_stages: List[Dict[str, Any]], last: bool) -> torch.Tensor:
+        """Run encoder/projector forward stages across the windows of a sound: its vectors, the windows' in order; the
+        `last` sound of the request lets the stages go."""
         # Long-form (D-AUDIOLLM-LONGFORM): `preprocess_audio_input` leaves
         # the recording's fixed 30 s windows on ctx._audio_windows; each
         # window runs the unchanged single-window stages in turn, and the
@@ -75,7 +78,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
                 # Store output for downstream
                 self._store_output(comp_name)
                 self._reshape_output_for_connections(comp_name)
-                if not self.ctx.persistent_mode and _wi == len(_windows) - 1:
+                if last and not self.ctx.persistent_mode and _wi == len(_windows) - 1:
                     self._unload_component_weights(comp_name)
                     release_flow_memory(self.ctx.primary_device)
             _window_outputs.append(self._audio_vectors(forward_stages))
@@ -85,8 +88,9 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings {tuple(_cat.shape)}")
         return _cat
 
-    def _prepare_ar_decoder(self, audio_embeds: Optional[torch.Tensor], defaults: Dict[str, Any]):
-        """Resolve AR sampling bounds/contract, load LM weights, and build the prompt's rows (None: no sound)."""
+    def _prepare_ar_decoder(self, heard: List[torch.Tensor], defaults: Dict[str, Any]):
+        """Resolve AR sampling bounds/contract, load LM weights, and build the prompt's rows around the
+        vectors `heard` of each sound."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler
@@ -106,8 +110,8 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support("audio_llm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
         self._ensure_weights_loaded(lm_name)
-        heard = None if audio_embeds is None else audio_embeds.to(dtype=dtype)
-        prompt = heard_prompt(self.ctx, None if heard is None else int(heard.shape[1]))
+        prompt = heard_prompt(self.ctx, [int(one.shape[1]) for one in heard])
+        heard = joined(heard, 1).to(dtype=dtype) if heard else None
         # Every lookup in the table goes through `TokenRows`: gathered where
         # the table lives (the host, under a `zero3` placement of the language
         # model - granite-speech on a 16 GB card), delivered where the context
@@ -193,14 +197,14 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
         return float(lp)
 
-    def _run_audio_ar_loop(self, audio_embeds: Optional[torch.Tensor],
+    def _run_audio_ar_loop(self, heard: List[torch.Tensor],
                            defaults: Dict[str, Any]):
         """Prepare decoder context and run KV-cached autoregressive decode loop (owning table lifetime)."""
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
         lm_name, dtype, device, max_tokens, sampler, eos_token_id, token_rows, context_embeds = (
-            self._prepare_ar_decoder(audio_embeds, defaults)
+            self._prepare_ar_decoder(heard, defaults)
         )
         logits_of = LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
         resolved = self.ctx.variable_resolver.resolved
@@ -259,13 +263,13 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         forward_stages = [s for s in stages if stage_execution(s) == "forward"]
         # ── Step 1: Preprocess audio input ──
         from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
-        # ── Step 2: Forward stages (encoder, projector); a request without a sound runs none ──
-        audio_embeds = None
-        if self.ctx.variable_resolver.resolved.get("global.audio_path"):
-            preprocess_audio_input(self.ctx, audio_config, stages)
-            audio_embeds = self._run_audio_forward_windows(audio_config, forward_stages)
+        # ── Step 2: Forward stages (encoder, projector); once a sound; a request without one runs none ──
+        sounds, heard = sounds_of(self.ctx.variable_resolver.resolved), []
+        for sound in sounds:
+            preprocess_audio_input(self.ctx, audio_config, stages, sound)
+            heard.append(self._run_audio_forward_windows(audio_config, forward_stages, last=len(heard) + 1 == len(sounds)))
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
-        lm_name, generated_ids = self._run_audio_ar_loop(audio_embeds, defaults)
+        lm_name, generated_ids = self._run_audio_ar_loop(heard, defaults)
         self.ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_ids
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)

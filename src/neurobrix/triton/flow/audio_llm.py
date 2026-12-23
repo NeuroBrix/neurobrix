@@ -16,6 +16,7 @@ parameters from the NBX container / defaults.json.
 
 from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt
 from neurobrix.core.flow.audio_utils import pooled_frames_shape
+from neurobrix.core.flow.conversation import sounds_of
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -29,6 +30,7 @@ from nbxtensor.memory import release_flow_memory
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
 from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
+from neurobrix.triton.flow.vlm_placed import joined
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
 _log = logging.getLogger(__name__)
@@ -104,8 +106,9 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         postprocess_text_output(self.ctx)
         return self.ctx.variable_resolver.resolve_all()
 
-    def _heard_vectors(self, audio_config: Dict[str, Any], forward_stages: List[Dict]) -> Tensor:
-        """The vectors [1, n, hidden] of the request's sound: the forward stages (encoder, projector) on each of its windows."""
+    def _heard_vectors(self, audio_config: Dict[str, Any], forward_stages: List[Dict], last: bool) -> Tensor:
+        """The vectors [1, n, hidden] of a sound: the forward stages (encoder, projector) on each of its windows; the
+        `last` sound of the request lets the stages go."""
         # Long-form (D-AUDIOLLM-LONGFORM) - R30 mirror of the compiled flow:
         # every fixed 30 s window on ctx._audio_windows runs the unchanged
         # single-window stages; the last stage's outputs are concatenated
@@ -134,7 +137,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                            f"{(time.perf_counter() - start) * 1000:.0f}ms")
                 self._store_output(comp_name)
                 self._reshape_output_for_connections(comp_name)
-                if not self.ctx.persistent_mode and _wi == len(_windows) - 1:
+                if last and not self.ctx.persistent_mode and _wi == len(_windows) - 1:
                     self._unload_component_weights(comp_name)
                     release_flow_memory(self.ctx.primary_device)
             _window_outputs.append(self._audio_vectors(forward_stages))
@@ -158,11 +161,11 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             preprocess_audio_input_np as preprocess_audio_input,
             postprocess_text_output_np as postprocess_text_output,
         )
-        # ── Step 2: Forward stages (encoder, projector); a request without a sound runs none ──
-        audio_embeds = None
-        if self.ctx.variable_resolver.resolved.get("global.audio_path"):
-            preprocess_audio_input(self.ctx, audio_config, stages)
-            audio_embeds = self._heard_vectors(audio_config, forward_stages)
+        # ── Step 2: Forward stages (encoder, projector); once a sound; a request without one runs none ──
+        sounds, heard = sounds_of(self.ctx.variable_resolver.resolved), []
+        for sound in sounds:
+            preprocess_audio_input(self.ctx, audio_config, stages, sound)
+            heard.append(self._heard_vectors(audio_config, forward_stages, last=len(heard) + 1 == len(sounds)))
 
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         topology = self.ctx.pkg.topology
@@ -191,8 +194,9 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             "audio_llm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
         self._ensure_weights_loaded(lm_name)
-        heard = None if audio_embeds is None else audio_embeds.to(dtype)
-        prompt = heard_prompt(self.ctx, None if heard is None else int(heard.shape[1]))
+        counts = [int(one.shape[1]) for one in heard]
+        heard = joined(heard, 1).to(dtype) if heard else None
+        prompt = heard_prompt(self.ctx, counts)
         parts: List[Tensor] = [token_rows([prompt.ids[start:end]], dtype=dtype) if sense == "text" else heard[:, start:end]
                                for sense, start, end in prompt.pieces()]
         context_embeds = nbxtensor.cat(parts, dim=1)

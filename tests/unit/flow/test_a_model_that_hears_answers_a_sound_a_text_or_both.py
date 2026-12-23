@@ -15,7 +15,8 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt
-from neurobrix.core.runtime.lm_facts import defaults_of_the_request, transcribes
+from neurobrix.core.flow.conversation import is_a_sound_alone
+from neurobrix.core.runtime.lm_facts import defaults_of_the_request
 from tests.unit.decoder_facts import TABLE, Executor, decoding
 from tests.unit.flow._component_dtypes import SIDES, Side
 from tests.unit.vlm_container import MarkTokenizer
@@ -64,44 +65,44 @@ def prompt_of(tmp_path):
 # ---- the prompt -----------------------------------------------------------------------------------------------------
 
 def test_a_sound_alone_is_transcribed_between_its_creator_s_own_ids(prompt_of):
-    prompt = prompt_of(SOUND, 3)
+    prompt = prompt_of(SOUND, [3])
     assert prompt.ids == [5, 6, PLACE, PLACE, PLACE, 7, 8]
     assert prompt.pieces() == [("text", 0, 2), ("audio", 0, 3), ("text", 5, 7)]
 
 
 @pytest.mark.parametrize("language,written", [("fr", "<fr>"), ("auto", ""), ("AUTO", ""), (None, ""), ("", "")])
 def test_the_language_of_a_transcription_stands_before_the_last_of_them(prompt_of, language, written):
-    assert prompt_of({**SOUND, "global.language": language}, 1).ids == [5, 6, PLACE, 7, *_ids(written), 8]
+    assert prompt_of({**SOUND, "global.language": language}, [1]).ids == [5, 6, PLACE, 7, *_ids(written), 8]
 
 
 def test_a_creator_that_writes_no_language_is_told_none(prompt_of):
-    assert prompt_of({**SOUND, "global.language": "fr"}, 1, stt_language_text=None).ids == [5, 6, PLACE, 7, 8]
+    assert prompt_of({**SOUND, "global.language": "fr"}, [1], stt_language_text=None).ids == [5, 6, PLACE, 7, 8]
 
 
 @pytest.mark.parametrize("order,separator,turn", [(("audio", "text"), "", "<sound><sound>why?"), (("audio", "text"), None, "<sound><sound>why?"), (("text", "audio"), " ", "why? <sound><sound>")])
 def test_a_question_about_a_sound_is_a_turn_in_the_creator_s_order(prompt_of, order, separator, turn):
-    prompt = prompt_of({**SOUND, "global.prompt": "why?", "global.language": "fr"}, 2, _topology(order), separator)
+    prompt = prompt_of({**SOUND, "global.prompt": "why?", "global.language": "fr"}, [2], _topology(order), separator)
     assert prompt.ids == _ids(f"<user>{turn}<bot>")
     at = prompt.ids.index(PLACE)
     assert ("audio", 0, 2) in prompt.pieces() and prompt.runs[0][1:3] == (at, at + 2)
 
 
 def test_a_text_alone_is_a_turn_and_so_is_a_sound_with_a_system_text(prompt_of):
-    assert prompt_of({"global.prompt": "why?"}, None).ids == _ids("<user>why?<bot>")
-    assert prompt_of({"global.prompt": "why?", "global.system": "so"}, None).ids == _ids("[so]<user>why?<bot>")
-    assert prompt_of({**SOUND, "global.system": "so"}, 1).ids == _ids("[so]<user><sound><bot>")
+    assert prompt_of({"global.prompt": "why?"}, []).ids == _ids("<user>why?<bot>")
+    assert prompt_of({"global.prompt": "why?", "global.system": "so"}, []).ids == _ids("[so]<user>why?<bot>")
+    assert prompt_of({**SOUND, "global.system": "so"}, [1]).ids == _ids("[so]<user><sound><bot>")
 
 
 def test_the_token_a_creator_opens_a_sound_with_is_written_before_it(prompt_of):
     lm = {**FACTS["lm_config"], "audio_start_token_id": 41}
-    assert prompt_of({**SOUND, "global.prompt": "why?"}, 1, lm_config=lm).ids == _ids("<user><open><sound>why?<bot>")
+    assert prompt_of({**SOUND, "global.prompt": "why?"}, [1], lm_config=lm).ids == _ids("<user><open><sound>why?<bot>")
 
 
 def test_an_order_the_container_does_not_state_is_refused(prompt_of):
     topology = _topology()
     del topology["flow"]["prompt_order"]
     with pytest.raises(ContractRefusal, match="topology.json flow has no 'prompt_order'"):
-        prompt_of({**SOUND, "global.prompt": "why?"}, 1, topology)
+        prompt_of({**SOUND, "global.prompt": "why?"}, [1], topology)
 
 
 # ---- what the request is, and its values ------------------------------------------------------------------------------
@@ -109,7 +110,7 @@ def test_an_order_the_container_does_not_state_is_refused(prompt_of):
 @pytest.mark.parametrize("asked,alone", [(SOUND, True), ({**SOUND, "global.prompt": " "}, True), ({**SOUND, "global.prompt": "x"}, False),
                                          ({**SOUND, "global.system": "x"}, False), ({"global.prompt": "x"}, False), ({}, False)])
 def test_a_transcription_is_a_sound_with_nothing_said_about_it(asked, alone):
-    assert transcribes(asked) is alone
+    assert is_a_sound_alone(asked) is alone
     got = defaults_of_the_request(FACTS, _topology(), asked)
     assert (got["temperature"], got["top_p"], got["max_tokens"]) == ((0.0, 1.0, 3) if alone else (0.2, 0.9, 3))
 
