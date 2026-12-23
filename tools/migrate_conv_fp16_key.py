@@ -72,9 +72,7 @@ def migrate_directory(directory: Path, dry: bool) -> int:
                     moved += 1
                 if moved and not dry:
                     doc["entries"] = dict(sorted(entries.items()))
-                    tmp = path.with_suffix(".json.migrate.tmp")
-                    tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-                    tmp.replace(path)
+                    C.write_document(path, doc)
             finally:
                 fcntl.flock(lk, fcntl.LOCK_UN)
         print(f"[migrate] {path.name}: {moved} entr{'y' if moved == 1 else 'ies'} re-keyed"

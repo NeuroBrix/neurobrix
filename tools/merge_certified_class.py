@@ -143,9 +143,7 @@ def _written(d: dict, dst: Path, apply: bool, row: dict) -> dict:
     not: a file that would stay mixed in bits epoch is refused whole by the loader."""
     refused = C.epoch_refusal(d["entries"])
     if apply and refused is None:
-        tmp = dst.with_suffix(dst.suffix + ".tmp")
-        tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        tmp.replace(dst)
+        C.write_document(dst, d)
     if refused is not None:
         row["not_written"] = refused   # the destination would stay mixed: the library would refuse the file whole
     return row
