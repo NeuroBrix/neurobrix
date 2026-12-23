@@ -33,6 +33,7 @@ OWN = S.SpeechModel("lm", "cond_enc")
     ({"language": "en"}, S.SpeechModel("lm_v2", "cond_v2", "tokenizer_many", "v2", "en", 1)),
     ({"language": "zh", "tts_model": "V3"}, S.SpeechModel("lm_v3", "cond_v3", "tokenizer_many", "v3", "zh", 1)),
     ({"tts_model": "v3", "text_reading": "capitals_kept"}, S.SpeechModel("lm_v3", "cond_v3", "tokenizer_many", "v3", None, 1, "capitals_kept")),
+    ({"tts_model": "v3", "text_reading": ""}, S.SpeechModel("lm_v3", "cond_v3", "tokenizer_many", "v3", None, 1)),
     ({"tts_model": "v3"}, S.SpeechModel("lm_v3", "cond_v3", "tokenizer_many", "v3", None, 1))])
 def test_the_model_is_the_one_the_language_and_the_name_say(asked, runs):
     assert S.speech_model(_topology(), {f"global.{key}": value for key, value in asked.items()}) == runs

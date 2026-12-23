@@ -85,16 +85,18 @@ def test_a_reading_the_container_does_not_name_or_of_another_model_is_refused(re
         steps.LanguageRules(_container(tmp_path), TOKENIZER).read_as(reading, model)
 
 
-@pytest.mark.parametrize("key", ["models", "before_unicode_form"])
+@pytest.mark.parametrize("key", ["models", "capitalize_first", "lowercase", "steps", "before_unicode_form"])
 def test_a_reading_that_does_not_say_its_own_rules_is_refused_by_their_name(key, tmp_path):
     other = {name: value for name, value in CELL["language_rules"]["alternatives"]["capitals_kept"].items() if name != key}
-    rules = steps.LanguageRules(_container(tmp_path, alternatives={"capitals_kept": other}), TOKENIZER)
-    with pytest.raises(RuntimeError, match=f"alternatives.capitals_kept.*{key}"):
-        rules.read_as("capitals_kept", "v3")
+    root = _container(tmp_path, alternatives={"capitals_kept": other})
+    for read in (lambda: steps.LanguageRules(root, TOKENIZER).read_as("capitals_kept", "v3"),
+                 lambda: steps.read_with({"flow": {"multilingual": {"tokenizer": TOKENIZER}}}, root)):
+        with pytest.raises(RuntimeError, match=f"alternatives.capitals_kept.*{key}"):
+            read()
 
 
 def test_what_any_reading_runs_is_installed_with_the_container(tmp_path):
-    other = {"steps": {"ru": "russian_stress"}}
+    other = {**CELL["language_rules"]["alternatives"]["capitals_kept"], "steps": {"ru": "russian_stress"}}
     root = _container(tmp_path, steps={"ko": "jamo"}, alternatives={"stressed": other})
     dictionaries_, programs = steps.read_with({"flow": {"multilingual": {"tokenizer": TOKENIZER}}}, root)
     assert dictionaries_ == [] and [program.name for program in programs] == ["add-stress-to-epub-9e064c815373"]

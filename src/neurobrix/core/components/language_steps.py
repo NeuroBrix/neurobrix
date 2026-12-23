@@ -27,6 +27,8 @@ CUTTER, READER = "spacy_pkuseg", "pykakasi"
 #: the signs whose reading replaces them, and the two letters a blank is written before
 KANJI, PARTICLES = ("\u4e00", "\u9fff"), ("\u306f", "\u3078")
 SYLLABLES = ("\uac00", "\ud7af")
+#: what another reading states (`language_rules.alternatives`), every key required, each in the place of the same key
+READING = {"models": list, "capitalize_first": bool, "lowercase": bool, "steps": dict, "before_unicode_form": list}
 
 
 class _Ready(ProgramApart):
@@ -54,26 +56,25 @@ class LanguageRules:
         return read_fact(self.rules, key, where=self.where, kind=kind, **how)
 
     def readings(self) -> Mapping[str, Mapping[str, Any]]:
-        """{name: what it changes} of the other ways the creator reads a text."""
-        return self.fact("alternatives", dict)
+        """{name: what it states} of the other ways the creator reads a text; a key one does not state is refused by its name."""
+        return {name: {key: read_fact(other, key, where=f"{self.where} alternatives.{name}", kind=kind) for key, kind in READING.items()}
+                for name, other in self.fact("alternatives", dict).items()}
 
     def read_as(self, reading: Optional[str], model: Optional[str]) -> "LanguageRules":
         """These rules as the program `reading` of the creator has them, for the speech model `model`; its own with None."""
         if reading is None:
             return self
-        others, where = self.readings(), f"{self.where} alternatives.{reading}"
+        others = self.readings()
         if reading not in others:
             raise RuntimeError(f"ZERO FALLBACK: --text-reading {reading}: this model reads its text as "
                                f"{', '.join(others)}, or, without the option, in its own way.")
         other = others[reading]
-        models = read_fact(other, "models", where=where, kind=list)
-        if model not in models:
+        if model not in (models := other["models"]):
             raise RuntimeError(f"ZERO FALLBACK: --text-reading {reading} is of the speech model {' and '.join(models)}: name it "
                                f"with --tts-model.")
         read = copy(self)
-        read.where = where
-        read.rules = {**self.rules, **other,
-                      "before_unicode_form": {model: read_fact(other, "before_unicode_form", where=where, kind=list)}}
+        read.where = f"{self.where} alternatives.{reading}"
+        read.rules = {**self.rules, **other, "before_unicode_form": {model: other["before_unicode_form"]}}
         return read
 
     def steps(self) -> Mapping[str, str]:
@@ -201,6 +202,6 @@ def read_with(topology: Mapping[str, Any], cache_path) -> Tuple[List[str], List[
     if of_many_languages(topology) is None:
         return [], []
     rules = language_rules(topology, cache_path)
-    steps = {step for ways in (rules.steps(), *(other.get("steps") or {} for other in rules.readings().values())) for step in ways.values()}
+    steps = {step for ways in (rules.steps(), *(other["steps"] for other in rules.readings().values())) for step in ways.values()}
     return ([rules.cutting_model()] if "cangjie" in steps else [],
             [rules.tool("russian_stress")] if "russian_stress" in steps else [])
