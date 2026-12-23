@@ -416,17 +416,6 @@ def test_a_video_of_one_latent_frame_is_told_no_image(tmp_path):
     assert settle(model, {"prompt": "a wave", "input_image": "a.png", "num_frames": 1}).unread == ()
 
 
-def test_a_picture_is_not_drawn_first_for_a_video_told_none(tmp_path):
-    from tests.unit.runtime.test_a_video_has_its_first_image_drawn_by_another_model import _topology as drawing
-    root, topology = _container(tmp_path)
-    topology["flow"]["picture_first"] = drawing()["flow"]["picture_first"]
-    (root / "topology.json").write_text(json.dumps(topology), encoding="utf-8")
-    model = installed_model(root, {"family": "video", "model_name": "some-video"})
-    asked = {"prompt": "a wave", "picture_first": True}
-    assert settle(model, {**asked, "num_frames": 4}).unread == ("picture_first",)
-    assert settle(model, {**asked, "num_frames": 5}).unread == () == settle(model, asked).unread
-
-
 @pytest.mark.parametrize("mode, control, clip, noised", [
     ("img2img", False, None, True), ("v2v", False, None, True), ("v2v", True, None, False), ("v2v", False, CLIP, False),
     ("t2v", False, None, False), ("i2v", False, None, False)])
@@ -457,3 +446,17 @@ def test_a_part_the_model_is_not_told_is_the_client_s_error(tmp_path, monkeypatc
     with pytest.raises(errors.ApiError) as refused:
         routes._check_the_part_of_the_video(door, given)
     assert (refused.value.status, refused.value.param) == (400, param)
+
+
+def test_a_container_that_does_not_say_how_a_part_is_told_is_no_error_of_the_client(tmp_path, monkeypatch):
+    from neurobrix.serving.openai_api import media_params, routes
+    root, topology = _container(tmp_path)
+    monkeypatch.setattr(media_params, "served_package", lambda door: SimpleNamespace(cache_path=root, topology=topology))
+    door = SimpleNamespace(daemon=SimpleNamespace(served_name=lambda: "some-video"))
+    path = root / "components/transformer/profile.json"
+    config = json.loads(path.read_text(encoding="utf-8"))["config"]
+    for key in CLIP:
+        stated = {**config, "clip_latent_conditioning": {name: said for name, said in CLIP.items() if name != key}}
+        path.write_text(json.dumps({"config": stated}), encoding="utf-8")
+        with pytest.raises(ContractRefusal, match=key):
+            routes._check_the_part_of_the_video(door, {"video_path": True, "video_at": "end", "video_frames": 9, "num_frames": 9})

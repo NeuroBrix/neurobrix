@@ -435,8 +435,8 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    107,
-    4
+    99,
+    3
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
     69,
@@ -695,7 +695,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    528,
+    525,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -739,8 +739,8 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    110,
-    4
+    102,
+    3
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
     69,
@@ -803,9 +803,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1511,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5138,
+   "src/neurobrix/pytorch/prism/solver.py": 5133,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5682,
+   "src/neurobrix/triton/prism/solver.py": 5656,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [

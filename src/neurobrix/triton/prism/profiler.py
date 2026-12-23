@@ -1054,7 +1054,7 @@ class ActivationProfiler:
         its largest band's input rows copied into one buffer and the band's output (`tiling_sizes.
         tiled_conv2d_band_bytes`, both engines), added to its in-op figure.
 
-        `conv3d_workspace(x_shape, w_shape, attrs, x_width, out_width) -> bytes`: what the engine's 3-D convolution
+        `conv3d_workspace(x_shape, w_shape, attrs, x_width, out_width) -> bytes` (`attrs` with the op's `op_uid`): what the engine's 3-D convolution
         holds BESIDE its input and its output while it runs - cuDNN's workspace as the vendor file states it
         (triton/prism/op_workspace.py), or the Triton engines' own folds (`tiling_sizes.conv3d_one_shot_peak`) - asked
         at every 5-D convolution; None: none priced.
@@ -1449,7 +1449,7 @@ class ActivationProfiler:
                                  else self._compute_size([1], self.tensors.get(out_tid0, {})))
                     w_shape = _shape_of(op["input_tensor_ids"][1])
                     _ins = op["input_tensor_ids"]
-                    _attrs = dict(op.get("attributes") or {}, has_bias=len(_ins) >= 3 and bool(_ins[2]))
+                    _attrs = dict(op.get("attributes") or {}, op_uid=op_uid, has_bias=len(_ins) >= 3 and bool(_ins[2]))
                     in_op += int(conv3d_workspace(x_shape, w_shape, _attrs, x_width, out_width))
             # what the engine's implementation of this op holds beside its input and output while it runs, as the
             # vendor file states it per op type (`op_workspace(op_type, x_shape, x_width, out_width) -> bytes`,

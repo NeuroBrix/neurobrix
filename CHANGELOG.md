@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Chatterbox reads a text as either of its creator's programs does: `--text-reading capitals_kept` with `--tts-model v3` (`text_reading` over HTTP) keeps its capitals, as his demonstration of v3 does; without it, the text is read as before.
 - The program that stresses Russian is installed with the data and the packages the engine names itself, each package and all it asks for held to its version and its digest; a container that asks for others is refused, and an archive never writes over a file already there. It leaves no file of its own in the folder the engine is called from. `neurobrix run` through a running server reads `--reference-audio`, `--audio`, `--reference-image`, `--mask-image`, `--ngram-lm-model` and each repeated `--speaker` file from the folder of the command. An empty `reference_text` or `reference_audio` list over HTTP is a 400 that names its key.
+- A voice that holds two readers of its text (Kokoro-82M) is planned for the one the request uses, on both engines; every
+  request to it was refused.
 - NVIDIA V100: 6 051 kernel settings of the Triton branch are chosen again on the time of the card alone, 2 523 of them for sizes that had none.
 - VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
 - YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
@@ -27,8 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A model that hears answers a text alone**, a question about a sound, or transcribes the sound, as its creator's
   program does; the part of the model that serves the sound is set aside for a text.
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
-  where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
-  (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+  where the model's creator offers it.
 - **A voice that reads phonemes takes all its creator offers**, on the command line and over HTTP: `--speed`, a number or a
   table by length; several voices mixed, or one in a file; `--split-pattern`; `--tagger transformer`; a text given in
   phonemes, or its phonemes alone; and when each word is said (`--word-timestamps`). Without `--language`, the text is read
@@ -60,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- A video decoded in its creator's tiles fits larger requests on one card: the convolutions a tile's memory peaks at run
+  a few images at a time, with the same result, and the plan counts them as they run. A refusal names `neurobrix
+  calibrate` when measuring the model on a smaller request would make room.
 - **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
   own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
   A product with a single tile has nothing to choose and asks for no certified setting.
