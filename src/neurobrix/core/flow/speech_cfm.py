@@ -47,14 +47,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.flow.shared_steps import require_contract
+from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt, language_of
 from neurobrix.core.runtime.op_arguments import graph_argument
 import logging
 log = logging.getLogger(__name__)
 
 
 VOCODER = "topology.json flow.speech.vocoder"
+CONSTANTS = "runtime/speech_constants.safetensors"
 
 require = functools.partial(require_contract, "speech")   # this leg's contract block
 
@@ -102,11 +104,15 @@ def encoder_trim(voc: Dict[str, Any]) -> int:
     return read_fact(voc, "pre_lookahead_len", where=VOCODER, kind=int) * read_fact(voc, "up_rate", where=VOCODER, kind=int)
 
 
-def speaker_key(sp: Dict[str, Any], resolved: Dict[str, Any], names) -> Tuple[str, str]:
-    """(`<speaker_constants>.<speaker>`, speaker) of the requested voice (`global.speaker`, else `default_speaker`)
-    among the constant names `names`; a speaker the constants do not declare is refused, naming those they do."""
+def speaker_key(sp: Dict[str, Any], resolved: Dict[str, Any], names, text: Optional[str] = None) -> Tuple[str, str]:
+    """(`<speaker_constants>.<speaker>`, speaker) of the requested voice (`global.speaker`, else `default_speaker`, else
+    the voice `speaker_by_language` gives the language of the `text` to say) among the constant names `names`; a speaker
+    the constants do not declare is refused, naming those they do."""
     prefix = str(require(sp, "speaker_constants", "speaker constants"))
     own = read_fact(sp, "default_speaker", where="topology.json flow.speech", kind=str, nullable=True)
+    if own is None and text is not None and answers_a_whole_prompt(sp):
+        voices = read_fact(sp, "speaker_by_language", where="topology.json flow.speech", kind=dict)
+        own = read_fact(voices, language_of(text), where="topology.json flow.speech.speaker_by_language", kind=str)
     asked = resolved.get("global.speaker") or own
     declared = sorted({k.split(".")[1] for k in names if k.startswith(f"{prefix}.")})
     if asked is None:
@@ -116,6 +122,39 @@ def speaker_key(sp: Dict[str, Any], resolved: Dict[str, Any], names) -> Tuple[st
     if speaker not in declared:
         raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{speaker}' - declared speakers: {declared}.")
     return f"{prefix}.{speaker}", speaker
+
+
+def speech_constant(cache_path, name: str, dtype: str, rank: int) -> np.ndarray:
+    """The tensor `name` of the container's speech constants, read alone; absent, or of another type or rank than the
+    contract's, it is refused by its name."""
+    from neurobrix.nbx.weight_presence import read_safetensors_header
+    path = Path(cache_path) / CONSTANTS
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): the container holds no {CONSTANTS}.")
+    header, start = read_safetensors_header(str(path))
+    if name not in header:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {CONSTANTS} has no '{name}'.")
+    entry = header[name]
+    if entry["dtype"] != dtype or len(entry["shape"]) != rank:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {CONSTANTS} '{name}' is {entry['dtype']} {entry['shape']}; the "
+                              f"contract holds it in {dtype}, of rank {rank}.")
+    at, end = entry["data_offsets"]
+    with open(path, "rb") as held:
+        held.seek(start + at)
+        return np.frombuffer(held.read(end - at), {"I16": "<i2", "F32": "<f4"}[dtype]).reshape(entry["shape"])
+
+
+def start_noise(ctx, mel_bins: int, frames: int) -> Optional[np.ndarray]:
+    """The noise [1, mel_bins, frames] the solver starts from when it is the container's (`flow.speech.start_noise`: its
+    creator drew it once, a sound reads its first frames); None: the noise is the request's seed's."""
+    sp = speech_contract(ctx)
+    if not answers_a_whole_prompt(sp):
+        return None
+    drawn = speech_constant(ctx.pkg.cache_path, read_fact(sp, "start_noise", where="topology.json flow.speech", kind=str), "F32", 2)
+    if drawn.shape[0] != mel_bins or drawn.shape[1] < frames:
+        raise RuntimeError(f"ZERO FALLBACK: the solver starts from {mel_bins} x {frames} values of noise and the container "
+                           f"holds {drawn.shape[0]} x {drawn.shape[1]}. Say a shorter text.")
+    return np.ascontiguousarray(drawn[None, :, :frames])
 
 
 def graph_input_names(executor) -> List[str]:

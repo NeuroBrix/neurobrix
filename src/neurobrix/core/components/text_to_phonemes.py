@@ -9,10 +9,12 @@ absent. Pure Python: no tensor passes here."""
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import weakref
 from pathlib import Path
@@ -26,6 +28,8 @@ LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i"
 ENGLISH = ("a", "b")
 #: how long an answer of the process is waited for: its first one loads a language
 PATIENCE = 60.0
+#: how long the process is left to end by itself, once nothing more is asked of it
+FAREWELL = 5.0
 
 Tag = Callable[[List[List[List[int]]]], Sequence[int]]
 
@@ -100,17 +104,34 @@ def _listen(lines, answers: queue.Queue) -> None:
     answers.put(None)
 
 
+def _ended(process: subprocess.Popen, folder: tempfile.TemporaryDirectory) -> None:
+    """The process ends when it is asked nothing more, killed if it does not; what its programs wrote goes with it."""
+    try:
+        process.stdin.close()
+    except OSError:
+        pass                                         # it has ended before its last question was read
+    try:
+        process.wait(FAREWELL)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    folder.cleanup()
+
+
 class Misaki:
-    """The process that holds the creator's programs: opened once, it ends with this object."""
+    """The process that holds the creator's programs: opened once, it ends with this object. They write in a folder of its
+    own (eSpeak NG's library is copied there, a dictionary cache read back as code objects are), never in a shared one."""
 
     def __init__(self, facts: FrontEnd, patience: float = PATIENCE):
         self._patience, self._answers = patience, queue.Queue()
         self._refuse_a_table_the_programs_cannot_read(facts.words)
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        folder = tempfile.TemporaryDirectory(prefix="neurobrix-phonemes-")
         self._process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("misaki_process.py"))],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                         text=True, encoding="utf-8", **flags)
-        self._ends_with_this = weakref.finalize(self, self._process.kill)
+                                         text=True, encoding="utf-8", **flags,
+                                         env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), folder.name)})
+        self.close = weakref.finalize(self, _ended, self._process, folder)
         threading.Thread(target=_listen, args=(self._process.stdout, self._answers), daemon=True).start()
         found = self._asked({"words": str(facts.words)})["ready"]
         for name, wanted in facts.versions.items():
@@ -131,8 +152,9 @@ class Misaki:
 
     def _asked(self, question: Mapping[str, Any]) -> Dict[str, Any]:
         try:
-            self._process.stdin.write(json.dumps(question) + "\n")
-            self._process.stdin.flush()
+            if self.is_open:
+                self._process.stdin.write(json.dumps(question) + "\n")
+                self._process.stdin.flush()
         except OSError:
             pass                                     # it has ended: what it said last is read below
         try:
@@ -143,6 +165,7 @@ class Misaki:
                                f"seconds.") from None
         if line is None:
             self._answers.put(None)                   # the next question is told the same
+            self.close()
             raise RuntimeError(f"ZERO FALLBACK: the text-to-phoneme program ended (exit code {self._process.wait()}); it "
                                f"needs the packages installed with neurobrix {neurobrix.__version__}: reinstall it.")
         answer = json.loads(line)
@@ -155,16 +178,17 @@ class Misaki:
         English, whose words `tag` names from their rows, `{"phonemes": str}` for another."""
         answer = self._asked({"text": text, "language": LANGUAGES[language]})
         if "rows" in answer:
-            answer = self._asked({"labels": [int(label) for label in tag(answer["rows"])]})
+            try:
+                labels = [int(label) for label in tag(answer["rows"])]
+            except BaseException:
+                self.close()                          # it waits for the labels: the next text would be read as them
+                raise
+            answer = self._asked({"labels": labels})
         return answer
 
     @property
     def is_open(self) -> bool:
         return self._process.poll() is None
-
-    def close(self) -> None:
-        self._ends_with_this()
-        self._process.wait()
 
 
 def segments(text: str, language: str, facts: FrontEnd, read: Callable[[str], Dict[str, Any]]) -> Iterator[str]:

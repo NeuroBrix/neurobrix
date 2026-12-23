@@ -427,6 +427,11 @@ def _vlm_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
         decode = set(decoder_names(flow))
         out |= {vlm[k] for k, needs in TOWER_INPUTS.items()
                 if isinstance(vlm.get(k), str) and vlm[k] not in decode and not set(needs) & set(inputs)}
+        # The encoders a voice is copied by run on the request's own sound alone (`_encode_reference_audio` of the CFM
+        # speech legs): a voice of the container is read from its constants.
+        if "voice" not in inputs:
+            parts = (flow.get("speech") or {}).get("components") or {}
+            out |= {parts[role] for role in ("speaker_encoder", "speech_tokenizer") if isinstance(parts.get(role), str)}
     if mode is None:
         return out
     if not requests_speech(mode):
@@ -504,8 +509,8 @@ UNLOADED_BY_REQUEST = {
 def unloaded_by_request(topology: Dict[str, Any], mode: Optional[str] = None, served: bool = False,
                         inputs: Optional[frozenset] = None) -> set:
     """The components a request of output `mode` carrying the input modalities `inputs` ("image", "video",
-    "audio"; None: not known) never loads (`UNLOADED_BY_REQUEST`); empty when its flow type declares none, or for a
-    served session."""
+    "audio", "voice" for a sound to imitate; None: not known) never loads (`UNLOADED_BY_REQUEST`); empty when its flow
+    type declares none, or for a served session."""
     flow = (topology or {}).get("flow") or {}
     rule = UNLOADED_BY_REQUEST.get(flow.get("type"))
     return set(rule(flow, mode, served, inputs)) if rule else set()

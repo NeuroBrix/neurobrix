@@ -422,6 +422,67 @@ def test_the_speech_route_takes_a_voice_with_its_words(monkeypatch, tmp_path):
     assert mode == "audio" and params["reference_text"] == "my words" and params["reference_audio"].endswith(".wav")
 
 
+#: a model that answers aloud in its own voices, and says a given text in the voice of a recording
+ANSWERS_ALOUD = {"type": "vlm", "vlm": {"vision_component": "vision", "audio_component": "audio"}, "speech": {
+    "condition_type": "prompt_embeds_plus_hidden", "speaker_constants": "voices", "vocoder": {"n_timesteps": 10},
+    "components": {"speaker_encoder": "spk", "speech_tokenizer": "tok"}}}
+GIVEN = {"prompt": "hi", "mode": "audio", "reference_audio": "a.wav", "reference_text": "my words"}
+SAYS = "the voice of a recording says the prompt as it is written: some-multimodal does not answer it"
+
+
+def _aloud(root):
+    return _container(root, "multimodal", ANSWERS_ALOUD, components=("vision", "audio", "spk", "tok"), template=PLAIN,
+                      defaults={"prompt_template": None}, processor={"video": {}})
+
+
+def test_the_voice_of_a_recording_reads_a_text_and_nothing_of_an_answer(tmp_path):
+    model = _aloud(tmp_path)
+    settled = settle(model, {**GIVEN, "steps": 4})
+    assert settled.mode == "audio" and settled.unread == () and settled.said == SAYS
+    media = {"system": "be brief", "audio": "b.wav", "input_image": "a.png", "input_video": "a.mp4", "temperature": 0.5}
+    settled = settle(model, {**GIVEN, **media, "speaker": "ami"})
+    assert settled.unread == (*media, "speaker")
+    assert settled.said == (f"{SAYS}; --system, --audio, --input-image, --input-video, --temperature, --speaker are not read by "
+                            f"some-multimodal in mode audio: ignored")
+
+
+def test_an_option_two_rules_leave_unread_is_named_once(tmp_path):
+    settled = settle(_aloud(tmp_path), {**GIVEN, "height": 512})
+    assert settled.unread == ("height",) and settled.said.count("--height") == 1
+
+
+def test_an_answer_in_a_voice_of_the_container_reads_what_a_question_holds(tmp_path):
+    model = _aloud(tmp_path)
+    asked = {"prompt": "hi", "mode": "audio", "system": "be brief", "audio": "b.wav", "speaker": "ami", "temperature": 0.5}
+    assert settle(model, asked)[1:] == ((), None)
+    assert settle(model, {**asked, "reference_text": "my words"}).unread == ("reference_text",)
+    refuse_a_missing_input(model, asked, "audio")
+    text = settle(model, {**GIVEN, "mode": "text"})
+    assert text.unread == ("reference_audio", "reference_text") and SAYS not in text.said
+
+
+def test_a_recording_without_its_words_is_refused_at_every_door(tmp_path, monkeypatch):
+    from neurobrix.serving.engine import _ReadKeys
+    model = _aloud(tmp_path)
+    alone = {name: value for name, value in GIVEN.items() if name != "reference_text"}
+    with pytest.raises(MissingInput, match="pass --reference-text") as missing:
+        refuse_a_missing_input(model, alone, "audio")
+    assert "some-multimodal copies a voice" in str(missing.value)
+    with pytest.raises(MissingInput, match="pass --reference-text"):
+        _engine(tmp_path, model)._request_inputs("hi", _ReadKeys({k: v for k, v in alone.items() if k != "prompt"}))
+    refuse_a_missing_input(model, GIVEN, "audio")
+    refuse_a_missing_input(model, alone, "text")
+
+
+def test_the_served_engine_hands_the_voice_the_text_alone_and_says_it(tmp_path, caplog):
+    from neurobrix.serving.engine import _ReadKeys
+    engine = _engine(tmp_path, _aloud(tmp_path))
+    with caplog.at_level(logging.INFO):
+        inputs, _ = engine._request_inputs("hi", _ReadKeys({**{k: v for k, v in GIVEN.items() if k != "prompt"}, "system": "be brief"}))
+    assert inputs == {"global.mode": "audio", "global.prompt": "hi", "global.reference_audio": "a.wav", "global.reference_text": "my words"}
+    assert f"{SAYS}; --system is not read" in caplog.text
+
+
 FRONT_END = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "f"],
              "split_pattern": "\\n+", "max_phonemes": 510, "cut_marks": ["."], "cut_closers": [")"], "chunk_chars": 400,
              "tagger": "text_tagger"}

@@ -172,6 +172,17 @@ def test_narrowable_set_follows_the_graph_consumers():
     assert "aten.add::1" not in n          # component output: no consumer shown
 
 
+@pytest.mark.parametrize("reader, narrows", [("log", False), ("log10", False), ("log2", False), ("log1p", False), ("tanh", True)])
+def test_a_value_read_by_a_logarithm_stays_fp32(reader, narrows):
+    """A magnitude clipped at 1e-9 is zero in fp16: a logarithm of any base reads it in fp32."""
+    from neurobrix.core.runtime.precision_contract import narrowable_op_uids
+    dag = {"ops": {
+        "clip": {"op_type": "aten::clamp", "input_tensor_ids": ["x"], "output_tensor_ids": ["c"]},
+        "read": {"op_type": f"aten::{reader}", "input_tensor_ids": ["c"], "output_tensor_ids": ["r"]},
+        "conv": {"op_type": "aten::conv1d", "input_tensor_ids": ["r", "w"], "output_tensor_ids": ["y"]}}}
+    assert ("clip" in narrowable_op_uids(dag)) is narrows
+
+
 def test_scalar_div_outside_an_island_runs_fp16_under_the_contract():
     from neurobrix.pytorch.core.dtype.engine import _scalar_divisor_is_plain
     plain = {"args": [{"type": "tensor"}, {"type": "scalar", "value": 1.0}]}

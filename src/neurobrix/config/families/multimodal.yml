@@ -26,6 +26,7 @@ inputs:
     - flag: "--voice"
     - flag: "--speaker"
     - flag: "--reference-audio"
+    - flag: "--reference-text"
     - flag: "--steps"
     - flag: "--cfg"
     - flag: "--height"

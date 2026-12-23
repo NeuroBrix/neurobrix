@@ -5,8 +5,10 @@ import copy
 import gc
 from importlib.metadata import distributions
 from pathlib import Path
+from types import SimpleNamespace
 import json
 
+import numpy as np
 import pytest
 
 from neurobrix.core.components import text_to_phonemes as brick
@@ -154,6 +156,53 @@ def test_the_process_answers_each_text_and_ends_with_its_owner(tmp_path, child):
     assert process.wait(timeout=20) is not None
 
 
+def test_a_text_whose_words_could_not_be_named_leaves_the_next_one_its_place(tmp_path, child):
+    """The process waits for the labels: left open, it read the next text as them and refused it (`KeyError: labels`)."""
+    child("0.9.4")
+
+    def fails(_rows):
+        raise MemoryError("no room for the network")
+    for tag in (fails, lambda rows: ["no label"]):
+        programs = brick.Misaki(_facts(tmp_path))
+        with pytest.raises((MemoryError, ValueError)):
+            programs.read("t", "a", tag)
+        assert not programs.is_open                                      # the flow opens another for the next request
+    assert brick.Misaki(_facts(tmp_path)).read("t", "a", lambda rows: [7]) == {"tokens": [["x", "[7]", ""]]}
+
+
+LEAVES = """
+import atexit, os, tempfile
+own = tempfile.mkdtemp()
+open(os.path.join(tempfile.gettempdir(), "cache"), "w").write("x" * 1000)
+said = os.environ["SAID_BY_THE_CHILD"]
+atexit.register(lambda: open(said, "a").write("ended by itself"))
+open(said, "w").write(own + "\\n")
+"""
+
+
+@pytest.mark.filterwarnings("error:Implicitly cleaning up:ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning")
+@pytest.mark.parametrize("asked, last", [("t", "ended by itself"), ("wait for ever", "")])
+def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, last, tmp_path, child, monkeypatch):
+    monkeypatch.setenv("SAID_BY_THE_CHILD", str(tmp_path / "said"))
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(brick.tempfile, "tempdir", str(shared))
+    monkeypatch.setattr(brick, "FAREWELL", 20.0 if last else 0.5)
+    stays = "\nimport time\n" + CHILD.replace('if asked["text"] == "wait": sys.stdin.read()', 'if asked["text"] == "wait for ever": time.sleep(600)')
+    (child("0.9.4") / "misaki_process.py").write_text(LEAVES + stays % "0.9.4")
+    programs = brick.Misaki(_facts(tmp_path), patience=20.0 if last else 1.0)
+    own = Path((tmp_path / "said").read_text().splitlines()[0])
+    assert own.is_dir() and shared in own.parents and (own.parent / "cache").is_file()
+    if last:
+        programs.read(asked, "f", None)
+        programs.close()
+    else:
+        with pytest.raises(RuntimeError, match="did not answer"):
+            programs.read(asked, "f", None)
+    assert not programs.is_open and list(shared.iterdir()) == []
+    assert (tmp_path / "said").read_text().splitlines()[1:] == ([last] if last else [])
+
+
 def test_another_version_is_refused_and_leaves_no_process(tmp_path, child, monkeypatch):
     child("0.9.5")
     opened = []
@@ -205,6 +254,62 @@ def test_the_program_answers_alone_on_its_output_and_imports_nothing_beside_it(t
         brick.Misaki(_facts(tmp_path))
 
 
+STAND_INS = {
+    "phonemizer/backend/espeak/wrapper.py": "class EspeakWrapper:\n    version = (1, 52, 0)\n",
+    "misaki/espeak.py": "class EspeakG2P:\n    made = 0\n    def __init__(self, language):\n        EspeakG2P.made += 1\n"
+                        "        self.name = f'{language} {EspeakG2P.made}'\n    def __call__(self, text):\n"
+                        "        return f'{self.name}: {text}', None\n",
+    "misaki_ng-0.9.4.dist-info/METADATA": "Metadata-Version: 2.1\nName: misaki-ng\nVersion: 0.9.4\n"}
+
+
+def test_one_process_reads_a_text_after_another_with_the_programs_it_opened(tmp_path, monkeypatch):
+    libraries = tmp_path / "libraries"
+    for name, text in STAND_INS.items():
+        (libraries / name).parent.mkdir(parents=True, exist_ok=True)
+        for folder in (libraries / name).relative_to(libraries).parents:
+            if folder.name and "dist-info" not in folder.name:
+                (libraries / folder / "__init__.py").touch()
+        (libraries / name).write_text(text)
+    monkeypatch.setenv("PYTHONPATH", str(libraries))
+    programs = brick.Misaki(_facts(tmp_path))
+    read = [programs.read(text, "f", None)["phonemes"] for text in ("un", "deux", "un")]
+    assert read == ["fr-fr 1: un", "fr-fr 1: deux", "fr-fr 1: un"]       # one converter a language, opened once
+    programs.close()
+    assert programs._process.returncode == 0
+
+
+def test_a_word_takes_the_label_the_network_gives_its_place():
+    from neurobrix.core.components.misaki_process import Tagger
+
+    class Doc(list):
+        def to_array(self, attributes):
+            assert attributes == ["NORM", "SHAPE"]
+            return np.array([[1, 2], [3, 4], [5, 6]])
+    words = Doc(SimpleNamespace(tag_="") for _ in range(3))
+    tagger, asked = object.__new__(Tagger), []
+    tagger.attributes, tagger.rows, tagger.seeds, tagger.labels = ["NORM", "SHAPE"], [7, 100], [10, 20], [".", "NN", "VB"]
+    tagger.split, tagger.hash = lambda text: words, lambda column, seed: column.astype(int)[:, None] * [1, 10, 100, 1000] + seed
+    tagger.ask = lambda question: asked.append(question) or {"labels": [2, 0, 1]}
+    assert tagger("a b c") is words and [word.tag_ for word in words] == ["VB", ".", "NN"]
+    assert asked == [{"rows": [[[(k * 10 ** p + 10) % 7 for p in range(4)], [((k + 1) * 10 ** p + 20) % 100 for p in range(4)]]
+                               for k in (1, 3, 5)]}]
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_the_process_opens_no_window_on_windows(platform, tmp_path, monkeypatch):
+    class Opened(Exception):
+        pass
+
+    def popen(*_a, **said):
+        raise Opened(said.get("creationflags"))
+    monkeypatch.setattr(brick, "sys", SimpleNamespace(platform=platform, executable="python"))
+    monkeypatch.setattr(brick.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(brick.subprocess, "Popen", popen)
+    with pytest.raises(Opened) as opened:
+        brick.Misaki(_facts(tmp_path))
+    assert opened.value.args == ((0x08000000,) if platform == "win32" else (None,))
+
+
 @needs_misaki
 def test_the_creator_s_programs_read_a_sentence(tmp_path):
     """The real programs: the values are those of the creator's own pipeline (kokoro 0.9.4)."""
@@ -222,4 +327,4 @@ def test_the_creator_s_programs_read_a_sentence(tmp_path):
     assert read == {2: ["\u02c8I \u0279\u02c8id \u026at"], 3: ["\u02c8I \u0279\u02c8\u025bd \u026at"]}      # to read, and what was read
     assert list(brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
     programs.close()
-    assert not programs.is_open
+    assert not programs.is_open and programs._process.returncode == 0          # it ended, it was not killed

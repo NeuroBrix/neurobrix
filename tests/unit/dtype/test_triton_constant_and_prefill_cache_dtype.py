@@ -107,3 +107,14 @@ def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):
     out = interceptor.intercept(q, k, v, layer_idx=0)
     assert seen["dtypes"] == ("fp16", "fp16", "fp16")
     assert out._dtype == "fp16"
+
+
+@pytest.mark.parametrize("built,graph,bound", [
+    ("float32", "bfloat16", "float32"), ("float64", "bfloat16", "float64"), ("float64", None, "float64"),   # a table
+    ("bfloat16", "bfloat16", "float16"), ("float16", "bfloat16", "float16"),
+    ("bfloat16", None, "float16"),                           # a graph that states no dtype: any half one is a weight's
+    ("bfloat16", "float32", "bfloat16"),                     # the vendor's own choice, beside an fp32 graph
+    ("int64", None, "int64"), ("bool", "bfloat16", "bool")])
+def test_a_constant_is_bound_at_the_width_its_role_gives_it(built, graph, bound):
+    from neurobrix.core.dtype.config import compiled_constant_dtype
+    assert compiled_constant_dtype(built, "float16", graph) == bound

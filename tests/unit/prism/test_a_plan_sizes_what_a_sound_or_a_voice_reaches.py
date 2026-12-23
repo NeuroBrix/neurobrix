@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from tests.unit.flow._vlm_walk import APROJ, AUDIO, GRAPHS, LM, TOWER_COUNTS, VISION
-from tests.unit.sound_facts import OMNI_VOICE, TTS_VOICE, voice_sound
+from tests.unit.sound_facts import OMNI_VOICE, TTS_VOICE, WHOLE_PROMPT_VOICE, voice_sound
 from tests.unit.vlm_container import front_end, graph_of
 
 sf = pytest.importorskip("soundfile")
@@ -131,8 +131,9 @@ ENCODERS = {"ve": {"mels": ("float32", ["N", 160, 40])}, "spk": {"fbank": ("floa
 def _speaking(branch, root, kind, given=True, **changed):
     rate, seconds = (24000, 11.3) if kind == "tts" else (16000, 33.0)
     path = root / "voice.wav"
+    speech = {**copy.deepcopy({"tts": TTS_VOICE, "omni": OMNI_VOICE, "whole prompt": WHOLE_PROMPT_VOICE}[kind]), **changed}
+    seconds = 29.0 if kind == "whole prompt" else seconds
     sf.write(path, voice_sound(rate, seconds), rate, subtype="FLOAT")
-    speech = {**copy.deepcopy(TTS_VOICE if kind == "tts" else OMNI_VOICE), **changed}
     flow = {"speech": speech, **({"type": "tts_llm", "stages": [
         {"component": "ve", "role": "speaker_embedding"}, {"component": "t3", "role": "speech_lm"}]}
         if kind == "tts" else {"type": "vlm"})}
@@ -144,7 +145,8 @@ def _speaking(branch, root, kind, given=True, **changed):
 @BRANCHES
 @pytest.mark.parametrize("kind,sizes", [
     ("tts", {"ve": {"mels": (12, 160, 40)}, "spk": {"fbank": (1, 998, 80)}, "tok": {"mel": (1, 128, 1000), "mel_len": [1000]}}),
-    ("omni", {"ve": {}, "spk": {"fbank": (1, 3298, 80)}, "tok": {"mel": (1, 128, 3000), "mel_len": [3000]}})])
+    ("omni", {"ve": {}, "spk": {"fbank": (1, 3298, 80)}, "tok": {"mel": (1, 128, 3000), "mel_len": [3000]}}),
+    ("whole prompt", {"ve": {}, "spk": {"fbank": (1, 2898, 80)}, "tok": {"mel": (1, 128, 2900), "mel_len": [2900]}})])
 def test_the_encoders_of_a_voice_are_sized_at_it(branch, kind, sizes, tmp_path):
     bindings = _speaking(branch, tmp_path, kind)
     assert {name: _told(bindings.sound_inputs(name)) for name in sizes} == sizes

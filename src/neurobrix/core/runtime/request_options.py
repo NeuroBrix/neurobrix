@@ -31,7 +31,8 @@ class Model(NamedTuple):
 
 class Settled(NamedTuple):
     """`mode`, what the request runs as; `unread`, the names (as the request carries them) of what the model does not
-    read; `said`, the line that tells it, None when everything is read."""
+    read; `said`, the line that tells it and how a recorded voice is used where that is not the mode's own way, None when
+    there is nothing to tell."""
     mode: Optional[str]
     unread: Tuple[str, ...]
     said: Optional[str]
@@ -64,6 +65,8 @@ MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "n
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
+#: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
+GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
 #: The components a sound to imitate is read by, beside those of `flow.speech.components`.
 REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
 
@@ -147,7 +150,16 @@ def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _reads_the_words_of_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
+    if _says_a_text_in_a_recorded_voice(m):
+        return "reference_audio" in given
     return m.flow.get("type") == "dual_ar" and _imitates_a_voice(m, given)
+
+
+def _says_a_text_in_a_recorded_voice(m: Model) -> bool:
+    """A talker conditioned on the whole question speaks an answer in its own voices alone; the voice of a recording says a
+    text it is given."""
+    from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
+    return answers_a_whole_prompt(m.flow.get("speech"))
 
 
 def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
@@ -268,15 +280,20 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**kept))
     if several and mode is not None:
         unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))]
+    given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
+    if given_text:
+        unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]
     if "strength" in kept and not _starts_from_noised_latents(model, mode):
         unread.append("strength")
     unread.sort(key=asked.index)
-    said = None
+    said = []
+    if given_text:
+        said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if unread:
         one = len(unread) == 1
-        said = (f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
-                f"{f' in mode {mode}' if mode else ''}: ignored")
-    return Settled(mode, tuple(names[o] for o in unread), said)
+        said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
+                    f"{f' in mode {mode}' if mode else ''}: ignored")
+    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None)
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
@@ -291,6 +308,9 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if model.flow.get("type") == "dual_ar":
         from neurobrix.core.flow.dual_ar import refuse_half_a_reference
         refuse_half_a_reference(given.get("reference_audio"), given.get("reference_text"))
+    if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
+        raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
+                                               f"--reference-text, the words the recording says.")
     if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required

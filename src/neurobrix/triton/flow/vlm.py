@@ -42,13 +42,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from neurobrix import decode_progress, decode_stop
 from neurobrix.core.module.tokenizer.contract import facts_of   # every special id a decode reads (contract 2.3)
 import nbxtensor
-from nbxtensor import Tensor
-from nbxtensor.memory import release_flow_memory
+from nbxtensor import DType, Tensor
+from nbxtensor.memory import needs_move, parse_device_idx, release_flow_memory, transfer_tensor
 from neurobrix.triton.flow.audio_llm import (
     TritonAudioLLMEngine,   # its dtype, embedding and output helpers, the same
 )
 from neurobrix.triton.samplers import CombinedSampler, sample_next_id
-from neurobrix.core.module.sampling_contract import sampler_config
+from neurobrix.core.module.sampling_contract import NoRepeatedRun, sampler_config
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.module.sampling_contract import enforce_sampling_support, SAMPLER_IMPLEMENTS
 from neurobrix.core.flow.base import requests_speech, tts_template
@@ -462,6 +462,24 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             **extra,
         })
 
+    def _talk(self, text: str, condition: Optional[Tensor]) -> None:
+        """The talker leg of a whole prompt says `text`, conditioned on `condition` [1, S, width] or on nothing."""
+        from neurobrix.triton.flow.speech_talker import TalkerLeg
+        TalkerLeg(self).run({"text": text, "condition": condition, "device": parse_device_idx(self.ctx.primary_device)})
+
+    def _posed(self, turn, token_rows, seen: Optional[Tensor], heard: Optional[Tensor], hidden: Tensor, dtype) -> Tensor:
+        """The question [1, S, width] with the vectors [n, width] `seen` and `heard` at their places, in fp32, where the
+        `hidden` rows are."""
+        vectors = {sense: rows.reshape((1, *rows.shape)) for sense, rows in (("image", seen), ("video", seen), ("audio", heard))
+                   if rows is not None}
+        posed = self._context_of(turn, token_rows, vectors, dtype).to(DType.float32)
+        return transfer_tensor(posed, hidden.device.index) if needs_move(posed, hidden.device.index) else posed
+
+    def _let_the_decoder_go(self) -> None:
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(lm_component(self.ctx.pkg.topology))
+            release_flow_memory(self.ctx.primary_device)
+
     def _execute_staged_splice(self, vlm: Dict[str, Any]) -> Dict[str, Any]:
         """R33-pure mirror of core VLMEngine._execute_staged_splice.
 
@@ -661,6 +679,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         Every host-side build (masks, positions, mel, ids) is numpy
         (allowed CPU glue); every device tensor is Tensor."""
+        if self._says_the_prompt():
+            return self._resolved_with_the_prefilled_ids([])
+        talks = self._talks()
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
 
@@ -698,15 +719,13 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
-        max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
         sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
-        eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
-                      else [eos_token_id])
+        eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
 
         # Declared-MoE fusion mirror (data-driven; no-op on dense builds).
         lm_cfg = defaults.get("lm_config", {})
@@ -725,8 +744,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         context_embeds = token_rows([ids], dtype=dtype)
         hidden_size = int(context_embeds.shape[2])
-        _zero_stub = Tensor.from_numpy(
-            np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
+        _zero_stub = Tensor.from_numpy(np.zeros((1, hidden_size), dtype=np.float32)).to(dtype)
         img_src = img_embeds if img_embeds is not None else _zero_stub
         aud_src = aud_embeds if aud_embeds is not None else _zero_stub
 
@@ -817,13 +835,13 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         base_positions_np, next_pos = self._build_mrope_positions_np(
             turn.segments(time_scale(self.ctx, request.visuals)))
 
-        _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, "
-                   f"context={context_embeds.shape[1]})...")
+        _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, context={context_embeds.shape[1]})...")
         start = time.perf_counter()
         generated_ids: List[int] = []
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
+        _runs, _first = NoRepeatedRun(defaults, ids, "vlm (triton)"), None
         for _step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -861,9 +879,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
+            _first = _first if generated_ids else output
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids))
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -875,16 +894,15 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                                  int(next_token), next_token in eos_ids or _stop)
             if next_token in eos_ids or _stop:
                 break
-            token_embed = token_rows([[next_token]], dtype=dtype)
-            _ctx_buf.append(token_embed)
+            _ctx_buf.append(token_rows([[next_token]], dtype=dtype))
 
-        _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in "
-                   f"{(time.perf_counter() - start) * 1000:.0f}ms")
+        _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
         resolved["global.generated_token_ids"] = generated_ids
 
-        if not self.ctx.persistent_mode:
-            self._unload_component_weights(lm_name)
-            release_flow_memory(self.ctx.primary_device)
+        if talks:
+            self._say_the_answer(self._posed(turn, token_rows, img_embeds, aud_embeds, _first, dtype), _first.to(DType.float32), generated_ids)
+        else:
+            self._let_the_decoder_go()
 
         from neurobrix.triton.audio_frontend import (
             postprocess_text_output_np as postprocess_text_output,

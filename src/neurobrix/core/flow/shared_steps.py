@@ -62,6 +62,43 @@ class VLMSteps:
                 + ("no input::position_ids" if decl is None else f"position_ids of rank {rank}") + ".")
         return rank
 
+    def _says_the_prompt(self) -> bool:
+        """Whether this request has a text said in the voice of a sound: the voice says the prompt and nothing else of this
+        flow runs (`_talk(text, None)`, each branch's talker leg)."""
+        from neurobrix.core.flow.spoken_prompt import says_a_given_text
+        resolved = self.ctx.variable_resolver.resolved
+        if not says_a_given_text((self.ctx.pkg.topology.get("flow") or {}).get("speech"), resolved):
+            return False
+        if not resolved.get("global.prompt"):
+            raise RuntimeError("ZERO FALLBACK: a voice says a text: pass --prompt <text>.")
+        self._talk(str(resolved["global.prompt"]), None)
+        return True
+
+    def _talks(self) -> bool:
+        """Whether the answer of this request is spoken by a talker conditioned on the whole question; a request for speech
+        of a model whose talker reads anything else, or that has none, is refused by name."""
+        from neurobrix.core.flow.base import requests_speech
+        from neurobrix.core.flow.spoken_prompt import CONDITION, answers_a_whole_prompt
+        speech = (self.ctx.pkg.topology.get("flow") or {}).get("speech")
+        if not requests_speech(self.ctx.variable_resolver.resolved.get("global.mode")):
+            return False
+        if not answers_a_whole_prompt(speech):
+            raise RuntimeError(f"ZERO FALLBACK: --mode audio on this language model asks for a topology.flow.speech of "
+                               f"condition_type '{CONDITION}'; this build declares {(speech or {}).get('condition_type')!r}.")
+        return True
+
+    def _say_the_answer(self, posed, hidden, generated_ids: List[int]) -> None:
+        """The answer, spoken: its talker hears the question as the language model read it (`posed` [1, S, width], the
+        vectors of an image and of a sound at their places) plus the `hidden` rows its first run ended with. The language
+        model is let go first."""
+        from neurobrix.core.flow.spoken_prompt import spoken_answer
+        if tuple(hidden.shape) != tuple(posed.shape):
+            raise RuntimeError(f"ZERO FALLBACK: the language model gave hidden rows {tuple(hidden.shape)} for a question of "
+                               f"{tuple(posed.shape)}; its talker hears every one of them.")
+        condition = posed + hidden
+        self._let_the_decoder_go()
+        self._talk(spoken_answer(self.ctx.modules["tokenizer"], generated_ids), condition)
+
 
 def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: int) -> int:
     """How many of the `extent` audio vectors of `stage` its creator reads: the count its own graph gives, at the output

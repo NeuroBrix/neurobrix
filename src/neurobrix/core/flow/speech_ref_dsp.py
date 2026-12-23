@@ -6,7 +6,9 @@ One sound is read once, at the rate its model reads it, and each network receive
   the speech LM (a `tts_llm` flow)    the whole sound, by `reference_resamplers.voice_encoder`: the voice encoder's mel
                                       windows, and the prompt codes of its first `t3_reference_max_seconds`;
   the sound engine (every such leg)   the sound cut to `s3gen_reference_max_seconds` (`tts_llm`), through 16-bit samples
-                                      when `reference_pcm16` says so: its fingerprint, its codes and its mel.
+                                      when `reference_pcm16` says so: its fingerprint, its codes and its mel;
+  a talker of a whole prompt          the whole sound, at the rate of its fingerprint: the fingerprint and the codes. Its
+  (`spoken_prompt`)                   sound engine hears the fingerprint alone (`flow_prompt`).
 
 Every value is the container's, refused by name when missing."""
 from __future__ import annotations
@@ -15,13 +17,16 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.config.container_contract import ContractRefusal, read_count, read_fact
+from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
 from neurobrix.core.module.audio import mel_dsp
 from neurobrix.core.module.audio.sound_loading import (
     SoundLoading, read_sound, resampled, resampler_facts, sound_loading, through_pcm16,
 )
 
 WHERE = "topology.json flow.speech"
+#: the name of the voice copied from the request's sound
+COPIED = "reference_audio"
 
 _VOICE_ENCODER = {"sample_rate": int, "n_fft": int, "win_length": int, "hop_length": int, "n_mels": int, "fmin": float,
                   "fmax": float, "partial_frames": int, "partial_hop_frames": int, "min_coverage": float,
@@ -52,6 +57,7 @@ class ReferenceVoice:
         flow = read_fact(topology, "flow", where="topology.json", kind=dict)
         self.speech = read_fact(flow, "speech", where="topology.json flow", kind=dict)
         self._speech_lm = flow.get("type") == "tts_llm"       # its own reading; else the voice is the sound the model hears
+        self._whole_prompt = answers_a_whole_prompt(self.speech)
         self._path, self._cache_path = path, cache_path
         self._held: Optional[Tuple[np.ndarray, int]] = None
 
@@ -61,6 +67,9 @@ class ReferenceVoice:
             if self._speech_lm:
                 loading = sound_loading(self.speech, WHERE)
                 rate = read_fact(self._vocoder(), "ref_sample_rate", where=f"{WHERE}.vocoder", kind=int)
+            elif self._whole_prompt:
+                loading, dsp = sound_loading(self.speech, WHERE), read_fact(self.speech, "speaker_encoder_dsp", where=WHERE, kind=dict)
+                rate = read_fact(dsp, "sample_rate", where=f"{WHERE}.speaker_encoder_dsp", kind=int)
             else:
                 from neurobrix.core.module.audio.vlm_sound import loading_of
                 loading, rate = loading_of(self._cache_path)
@@ -68,7 +77,8 @@ class ReferenceVoice:
         return self._held
 
     def _read(self, loading: SoundLoading, rate: int) -> np.ndarray:
-        return read_sound(self._path, loading, rate)
+        slowest = read_count(self.speech, "reference_min_sample_rate", WHERE) if self._whole_prompt else 0
+        return read_sound(self._path, loading, rate, slowest)
 
     def _vocoder(self) -> dict:
         return read_fact(self.speech, "vocoder", where=WHERE, kind=dict)
@@ -87,6 +97,8 @@ class ReferenceVoice:
 
     def _engine_sound(self) -> Tuple[np.ndarray, int]:
         wave, rate = self._sound()
+        if self._whole_prompt:
+            return wave, rate
         if self._speech_lm:
             wave = wave[:read_fact(self.speech, "s3gen_reference_max_seconds", where=WHERE, kind=int) * rate]
         return (through_pcm16(wave) if read_fact(self.speech, "reference_pcm16", where=WHERE, kind=bool) else wave), rate
@@ -113,11 +125,15 @@ class ReferenceVoice:
 
     def token_mels(self) -> List[np.ndarray]:
         """The speech tokenizer's mels [1, n_mels, frames], one per run of it: the whole sound's, or, past
-        `window_frames` frames in a model that declares them, a window every `stride_frames`, the last at its length."""
+        `window_frames` frames in a model that declares them, a window every `stride_frames`, the last at its length. A
+        talker of a whole prompt runs it once, on a sound of `max_seconds` at most."""
         block, facts = _dsp(self.speech, "speech_tokenizer_dsp", "whisper_log_mel", _SPEECH_TOKENIZER)
         wave, rate = self._engine_sound()
+        if self._whole_prompt and len(wave) > (longest := read_count(block, "max_seconds", f"{WHERE}.speech_tokenizer_dsp")) * rate:
+            raise RuntimeError(f"ZERO FALLBACK: {self._path} lasts {len(wave) / rate:.1f} seconds and this model's creator "
+                               f"copies a voice from {longest} at most. Give a shorter sound, with its text.")
         mel = _token_mel(self._at(wave, rate, facts["sample_rate"], "speaker_encoder"), facts)[None]
-        if self._speech_lm:
+        if self._speech_lm or self._whole_prompt:
             return [mel]
         cut = _facts(block, _TOKEN_WINDOWS, f"{WHERE}.speech_tokenizer_dsp")
         if mel.shape[2] <= cut["window_frames"]:
@@ -135,7 +151,11 @@ class ReferenceVoice:
 
     def fitted_mel(self, tokens: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """(the sound engine's mel of the voice [frames, mel_bins], its codes [1, n]) of matching lengths, by the
-        creator's `reference_fit`: the codes cut to the mel, or the mel cut or its last frame repeated to the codes."""
+        creator's `reference_fit`: the codes cut to the mel, or the mel cut or its last frame repeated to the codes. No
+        frame at all where the sound engine is given the prompts of the declared voices only (`flow_prompt`)."""
+        if self._whole_prompt:
+            read_fact(self.speech, "flow_prompt", where=WHERE, kind=str, allowed=("declared_voices_only",))
+            return np.zeros((0, read_count(self._vocoder(), "mel_bins", f"{WHERE}.vocoder")), np.float32), tokens
         facts = _facts(self._vocoder(), _REFERENCE_MEL, f"{WHERE}.vocoder")
         per_token = read_fact(self._vocoder(), "up_rate", where=f"{WHERE}.vocoder", kind=int)
         fit = read_fact(self.speech, "reference_fit", where=WHERE, kind=str, allowed=("cut_tokens", "fit_mel"))
