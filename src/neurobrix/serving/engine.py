@@ -14,6 +14,7 @@ ZERO SEMANTIC: Family-aware only for output formatting, not for execution.
 ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 """
 
+import os
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
@@ -183,13 +184,21 @@ class InferenceEngine:
                 executor.drop_original_weights = True
         return executor
 
-    def _solve_served(self, hw_profile, input_config):
+    def _solve_served(self, hw_profile, input_config, request=None):
         """(plan, input config) of this session at `input_config`, by the served planner: at the load, and for a request
-        whose axes are not the plan's (`_plan_for`)."""
+        whose axes are not the plan's (`_plan_for`), `request` what it brings. Refused for want of a measurement, it is
+        measured once by a process apart (`core/runtime/first_measure`): nothing of the model is on the card here."""
+        from neurobrix.core.runtime import first_measure
         from neurobrix.core.state.price import require_ssd_stream_support
+        from neurobrix.serving.client import MEASURES_FOR
+        from neurobrix.serving.request_plan import request_of
         solve_served = _branch_door.names("prism", "served_prefill", "solve_served")[0]
         kw = require_ssd_stream_support(solve_served, self.mode, self.ssd_stream_budget_mb)
-        return solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw)
+        return first_measure.planned(
+            lambda: solve_served(self._container, hw_profile, input_config, mode=self.mode, **kw),
+            lambda names: first_measure.measured_for(
+                self._container, self.mode, names, input_config, request_of(request or {}), hardware=self.hardware_id,
+                accept_slow=self._slow_consented(), env={**os.environ, MEASURES_FOR: str(os.getpid())}))
 
     def _plan_and_gate_slow(self, hw_profile, input_config):
         from neurobrix.core.slow_consent import SlowPlanConsentRequired
@@ -461,6 +470,9 @@ class InferenceEngine:
                         "num_images": "global.num_images", "pag_scale": "global.pag_scale",
                         "guidance_mode": "global.guidance_mode", "decoder": "global.decoder",
                         "scheduler": "global.scheduler", "flow_shift": "global.flow_shift",
+                        "guidance_type": "global.guidance_type", "apg_mode": "global.apg_mode",
+                        "stg_scale": "global.stg_scale", "stg_layers": "global.stg_layers",
+                        "step_spacing": "global.step_spacing",
                         "style": "global.style", "cfg_normalization": "global.cfg_normalization",
                         "cfg_truncation": "global.cfg_truncation", "guidance_interval": "global.guidance_interval",
                         "interval_guidance": "global.guidance_interval", "reference_image": "global.reference_image",
@@ -545,8 +557,9 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        _ref_imgs = kwargs.get("reference_images") or kwargs.get("reference_image")
         edited = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults, self._pkg.manifest.get("model_name") or "the container",
-                                     inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path)
+                                     inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path, reference_images=_ref_imgs)
         if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
             inputs["global.mask_path"] = mask_path
         kwargs.refuse_unread(also_read=("prompt",))
@@ -578,7 +591,7 @@ class InferenceEngine:
         solved = {}
 
         def solve():
-            plan, solved["config"] = self._plan_asked(self._hw_profile, asked)
+            plan, solved["config"] = self._plan_asked(self._hw_profile, asked, params)
             return plan
         changed = self._executor.replan_between_requests(
             solve, persistent=lambda plan: self._resolve_warm_serving(plan, self._topo_path))
@@ -587,12 +600,12 @@ class InferenceEngine:
                   + (f"; re-placed {', '.join(changed)}" if changed else "; every component stays as it was placed"))
         self._adopt_plan(self._executor.plan)
 
-    def _plan_asked(self, hw_profile, asked):
+    def _plan_asked(self, hw_profile, asked, request=None):
         """(plan, input config) of a request at its own axes `asked`, or its refusal by name before anything runs: no plan
         holds it, the plan's execution door is closed, or it is slow and the user has not consented."""
         from neurobrix.serving import request_plan
         try:
-            plan, config = self._solve_served(hw_profile, asked)
+            plan, config = self._solve_served(hw_profile, asked, request)
         except RuntimeError as refusal:
             before = (":" if self._plan is None else
                       f" is not the size the daemon planned ({request_plan.said(self._input_config)}), and planned again")

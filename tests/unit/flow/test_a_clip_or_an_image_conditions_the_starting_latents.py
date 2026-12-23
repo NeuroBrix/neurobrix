@@ -96,6 +96,7 @@ def test_a_mode_that_starts_from_an_image_refuses_a_run_without_its_latent(branc
         from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler as Handler
     handler = object.__new__(Handler)
     handler.ctx = SimpleNamespace(
+        modules={},
         variable_resolver=SimpleNamespace(
             resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default),
         pkg=SimpleNamespace(topology={"flow": {}, "components": {"vae_encoder": {}}}, manifest={"model_name": "m"}, defaults={}, cache_path=None))
@@ -120,6 +121,7 @@ def test_a_run_reads_its_encoder_s_facts_and_the_latent_it_gave(branch, tmp_path
     asked = {"global.mode": "img2img", "global.strength": 0.75}
     handler = object.__new__(Handler)
     handler.ctx = SimpleNamespace(
+        modules={},
         variable_resolver=SimpleNamespace(resolved=held, set=held.__setitem__, get=lambda k, default=None: asked.get(k, default)),
         pkg=SimpleNamespace(topology={"flow": {}, "components": {"vae_encoder": {}}}, manifest={"model_name": "m"}, defaults={}, cache_path=tmp_path))
     state, left = handler._maybe_condition_vae_latents(tensor(branch, np.full((1, 4, 2, 2), -1.0, np.float32)),

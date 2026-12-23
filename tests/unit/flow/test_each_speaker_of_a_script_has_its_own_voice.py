@@ -188,7 +188,7 @@ def _flow(branch, root, fed):
         return {"output_0": up(np.arange(voices * rows * VAE, dtype=np.float32).reshape(voices, rows, VAE))}
     flow = engine.__new__(engine)
     dag = {"tensors": {"input::x": {"input_name": "input_values", "is_input": True, "shape": [1, 1, 8]}}, "input_tensor_ids": ["input::x"]}
-    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=TOPOLOGY, cache_path=root), compute_dtype=lambda _c: torch.float32,
+    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=TOPOLOGY, cache_path=root), compute_dtype=lambda _c: torch.float32, plan=None,
                                executors={encoder: SimpleNamespace(run=encode, _dag=dag)})
 
     def connect(name, x, *_device):
@@ -249,7 +249,7 @@ def test_a_request_loads_the_encoder_of_the_voices_when_it_speaks_in_some(branch
     monkeypatch.setattr(contract, "facts_of", lambda *_: SimpleNamespace(require_one=lambda _k: 1, bos_token_id=None))
     monkeypatch.setattr(module, "speech_latent_facts", lambda *_: (VAE, SCALING, BIAS))
     monkeypatch.setattr(module, "spoken_script", lambda *_: SV.SpokenScript([START], sounds, (1,), [0]))
-    monkeypatch.setattr(module, "most_spoken_steps", lambda *_: 1)
+    monkeypatch.setattr(module, "most_spoken_steps", lambda *_, **_kw: 1)
     if branch == "triton":
         monkeypatch.setattr(module, "control_token_ids", lambda *_: (1, 2, 3, 4, [1, 2, 3, 4]))
         monkeypatch.setattr(module, "_nbx_device", SimpleNamespace(select=lambda _i: None))

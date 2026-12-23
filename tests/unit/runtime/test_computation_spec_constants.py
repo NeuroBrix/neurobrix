@@ -186,21 +186,23 @@ def test_stored_buffer_constant_inline_no_file_open(tmp_path: Path, monkeypatch,
 
 @pytest.mark.parametrize("mode", MODES)
 def test_stored_buffer_legacy_data_rl11(tmp_path: Path, monkeypatch, mode: str):
+    from neurobrix.core.config.container_contract import ContractRefusal
     arr = np.arange(12, dtype=np.float32).reshape(1, 3, 4) + 1.0
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
     ex._computable_specs = {
         "legacy_buf": {
             "method": "traced_buffer",
             "traced_data": base64.b64encode(arr.tobytes()).decode("ascii"),
-            "traced_shape": [1, 3, 4],
+            "shape": [1, 3, 4],
+            "dtype": "float32",
         },
     }
-    ex._compute_computable_buffers()
-    np.testing.assert_allclose(_to_numpy(ex._weights["legacy_buf"]), arr, rtol=0, atol=0)
+    with pytest.raises(ContractRefusal, match="traced_data"):
+        ex._compute_computable_buffers()
 
 
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("encoding", ["constant_key", "constant_inline", "traced_data"])
+@pytest.mark.parametrize("encoding", ["constant_key", "constant_inline"])
 @pytest.mark.parametrize("runtime_size", [(32, 32), (64, 64), (16, 64)])
 def test_interpolate_learned_pos_embed_all_encodings(
     tmp_path: Path, monkeypatch, mode: str, encoding: str, runtime_size: tuple[int, int]
@@ -287,7 +289,8 @@ def test_zero_fallback_missing_file_never_falls_back_to_the_old_field(tmp_path: 
             "method": "traced_buffer",
             "constant_key": "k_missing_file",
             "traced_data": base64.b64encode(arr.tobytes()).decode("ascii"),
-            "traced_shape": [1, 2, 4],
+            "shape": [1, 2, 4],
+            "dtype": "float32",
         },
     }
     with pytest.raises(FileNotFoundError, match="ZERO FALLBACK"):
@@ -304,7 +307,8 @@ def test_zero_fallback_missing_key_never_falls_back_to_the_old_field(tmp_path: P
             "method": "traced_buffer",
             "constant_key": "k_absent",
             "traced_data": base64.b64encode(arr.tobytes()).decode("ascii"),
-            "traced_shape": [1, 2, 4],
+            "shape": [1, 2, 4],
+            "dtype": "float32",
         },
     }
     with pytest.raises(KeyError, match="k_absent"):
@@ -317,21 +321,22 @@ def test_zero_fallback_invalid_key_shape_scalar_inline_and_missing_payload(tmp_p
     vec1 = np.ones((1,), dtype=np.float32)
     _write_safetensors(tmp_path / "constants.safetensors", {"k_bad_shape": arr, "k_vec1": vec1})
 
+    from neurobrix.core.config.container_contract import ContractRefusal
     # Empty constant_key
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
-    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "", "traced_shape": [1, 2, 4]}}
-    with pytest.raises(ValueError, match="ZERO FALLBACK"):
+    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "", "shape": [1, 2, 4], "dtype": "float32"}}
+    with pytest.raises(ContractRefusal, match="ZERO FALLBACK"):
         ex._compute_computable_buffers()
 
-    # Shape mismatch vs declared traced_shape
+    # Shape mismatch vs declared shape
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
-    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "k_bad_shape", "traced_shape": [1, 4, 4]}}
+    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "k_bad_shape", "shape": [1, 4, 4], "dtype": "float32"}}
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         ex._compute_computable_buffers()
 
     # Explicit empty scalar shape [] must not be treated as absent when stored tensor is [1]
     ex = _make_executor(mode, tmp_path, monkeypatch=monkeypatch)
-    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "k_vec1", "shape": []}}
+    ex._computable_specs = {"b": {"method": "traced_buffer", "constant_key": "k_vec1", "shape": [], "dtype": "float32"}}
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         ex._compute_computable_buffers()
 
@@ -342,7 +347,7 @@ def test_zero_fallback_invalid_key_shape_scalar_inline_and_missing_payload(tmp_p
             "method": "traced_buffer",
             "constant_inline": base64.b64encode(b"\x00\x00\x00\x00").decode("ascii"),
             "dtype": "float32",
-            "traced_shape": [1, 2, 4],
+            "shape": [1, 2, 4],
         }
     }
     with pytest.raises(ValueError, match="ZERO FALLBACK"):

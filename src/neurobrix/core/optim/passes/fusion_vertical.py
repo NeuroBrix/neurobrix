@@ -43,7 +43,7 @@ live post-fusion op state):
 
 from __future__ import annotations
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 
 PLAN_KEY = "_optim_fusion_vertical"
 PASS_NAME = "fusion_vertical"
@@ -85,7 +85,7 @@ def graph_output(tid: str, graph_outputs, tensors) -> bool:
 def _gelu_approximate(op: dict) -> str | None:
     """aten::gelu's `approximate`; None when it is neither "tanh" nor "none": the planner skips the group (a skipped
     fusion costs one launch, a misread one ships other values under the exact gate)."""
-    approx = graph_argument(op.get("attributes") or {}, "approximate", None, "none")
+    approx = op_argument(op.get("attributes") or {}, "approximate", None, op="aten::gelu", when_none="none")
     return approx if approx in ("tanh", "none") else None
 
 

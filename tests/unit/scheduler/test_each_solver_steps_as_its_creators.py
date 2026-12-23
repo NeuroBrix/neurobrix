@@ -182,14 +182,14 @@ def _on_wan_schedule(shift):
 @pytest.mark.parametrize("order", (2, 3))
 @pytest.mark.parametrize("name", ("UniPCMultistepScheduler", "DPMSolverMultistepScheduler"))
 def test_a_multistep_solver_on_flow_sigmas(name, order, shift, steps):
-    _compare(config(name, use_flow_sigmas=True, flow_shift=shift, prediction_type="flow_prediction",
+    _compare(config(name, use_flow_sigmas=True, flow_shift=shift, flow_sigma_start="last_train_step", prediction_type="flow_prediction",
                     solver_order=order), steps, ready=_on_wan_schedule(shift))
 
 
 @pytest.mark.parametrize("steps", (4, 20))
 def test_the_flow_sigmas_of_dpm_are_its_creators_own(steps):
     """The creator's class draws the same schedule by itself."""
-    _compare(config("DPMSolverMultistepScheduler", use_flow_sigmas=True, flow_shift=3.0,
+    _compare(config("DPMSolverMultistepScheduler", use_flow_sigmas=True, flow_shift=3.0, flow_sigma_start="last_train_step",
                     prediction_type="flow_prediction"), steps)
 
 
@@ -241,7 +241,7 @@ def test_a_flow_euler_run_shifted_by_its_frames():
 
 
 def test_a_flow_solver_cuts_its_steps_and_the_euler_run_keeps_them():
-    unipc = SchedulerFactory.create(config("UniPCMultistepScheduler", use_flow_sigmas=True, flow_shift=3.0,
+    unipc = SchedulerFactory.create(config("UniPCMultistepScheduler", use_flow_sigmas=True, flow_shift=3.0, flow_sigma_start="last_train_step",
                                            prediction_type="flow_prediction"), "toy")
     euler = SchedulerFactory.create(config("FlowMatchEulerDiscreteScheduler"), "toy")
     for scheduler in (unipc, euler):

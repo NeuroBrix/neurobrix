@@ -53,7 +53,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
-               "response_format", "output_format", "user"}
+               "reference_images", "reference_image", "scheduler", "flow_shift", "guidance_type", "apg_mode", "stg_scale", "stg_layers", "step_spacing", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "text_reading", "top_p", "top_k", "min_p",
                 "repetition_penalty", "max_tokens", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
@@ -1262,6 +1262,20 @@ _VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "
                 ("mask_image", "mask_path", "image", ".png"))
 
 
+def _parse_video_lot2a_opts(body: Dict[str, Any], params: Dict[str, Any]) -> Optional[List[Any]]:
+    for key in ("scheduler", "guidance_type", "apg_mode", "step_spacing"):
+        if body.get(key) is not None:
+            params[key] = str(body[key])
+    if body.get("stg_layers") is not None:
+        params["stg_layers"] = body["stg_layers"]
+    raw_refs = body.get("reference_images")
+    if raw_refs is None and body.get("reference_image") is not None:
+        raw_refs = [body["reference_image"]]
+    if raw_refs is not None and not isinstance(raw_refs, list):
+        raise errors.ApiError(400, "`reference_images` must be a list of image data URLs (data:image/...;base64,...)", param="reference_images")
+    return raw_refs
+
+
 def videos_generations(door, handler, body) -> Any:
     """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video` or `video`,
     with `input_video_at` and `input_video_frames` for a model told a part of it, and `mask_image` for one that edits
@@ -1295,20 +1309,29 @@ def videos_generations(door, handler, body) -> Any:
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1), ("input_video_frames", "video_frames", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
         ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
-        ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
+        ("control_scale", "control_scale", float, None), ("flow_shift", "flow_shift", float, 0), ("stg_scale", "stg_scale", float, 0), ("seed", "seed", int, None),
     ):
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
+    raw_refs = _parse_video_lot2a_opts(body, params)
+    if raw_refs:
+        params["reference_image"] = "given"
     _negative_prompt(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     _check_the_part_of_the_video(door, params)
     check_strength(door, params)
     files = [file for file in files if file[1] in params]
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None
+    keep_refs = bool(raw_refs and "reference_image" in params)
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if (files or keep_refs) else None
     try:
         for key, name, kind, extension in files:
             params[name] = str(spool_data_url(body[key], spool, kind=kind, param=key, default_ext=extension))
+        if keep_refs:
+            params["reference_image"] = [
+                str(spool_data_url(item, spool, kind="image", param=f"reference_images_{idx}", default_ext=".png"))
+                for idx, item in enumerate(raw_refs)
+            ]
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
         if spool is not None:

@@ -20,7 +20,8 @@ Based on:
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from neurobrix.core.module.temporal_stream_runner import STATE_OUT_PREFIX
+from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX
 from neurobrix.core.runtime.sequence_steps import SequenceSteps   # the steps both sequences share
 from neurobrix.core.optim.passes.dead_causal_mask import eliminate_dead_causal_mask_ops
 import os
@@ -2168,8 +2169,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
             # default produced an ndim-1 tensor that broke aten::fill,
             # which requires a 0-dim value.
             shape = meta.get("shape", [])
-            dtype_str = meta.get("dtype", "float32")
-            t_dtype = _DTYPE_MAP.get(dtype_str, torch.float32)
+            t_dtype = _DTYPE_MAP[read_fact(meta, "dtype", where=f"graph.json tensors[{tensor_id!r}]", kind=str, allowed=_DTYPE_MAP)]
             if shape == [0] or "constant_" in tensor_id:
                 self._arena[slot] = torch.empty(shape, dtype=t_dtype, device=self.device)
             elif not meta.get("weight_key") and ".norm." in tensor_id:

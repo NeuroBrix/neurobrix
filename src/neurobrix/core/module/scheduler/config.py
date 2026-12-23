@@ -144,8 +144,10 @@ FACTS: Dict[str, Dict[str, Spec]] = {
 }
 #: the keys a class takes only when another one is true: (class, key that asks) -> keys asked
 ASKED = {
-    (DPM_MULTISTEP, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True)},
-    (UNIPC, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True)},
+    (DPM_MULTISTEP, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True),
+                                          "flow_sigma_start": _of(str, ("last_train_step", "one"))},
+    (UNIPC, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True),
+                                  "flow_sigma_start": _of(str, ("last_train_step", "one"))},
     (DPM_MULTISTEP, "use_dynamic_shifting"): _SHIFT_FORMULA,
     (UNIPC, "use_dynamic_shifting"): _SHIFT_FORMULA,
     (FLOW_EULER, "use_dynamic_shifting"): {

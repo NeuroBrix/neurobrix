@@ -290,18 +290,17 @@ class NBXValidator:
                         message=f"Missing required field: {field_name}"
                     ))
 
-            # Check nbx_container_version compatibility (also catches legacy nbx_version)
-            if "nbx_container_version" in manifest or "nbx_version" in manifest:
-                from neurobrix.nbx.spec import refuse_unsupported_nbx_container_version
-                try:
-                    refuse_unsupported_nbx_container_version(manifest)
-                except RuntimeError as e:
-                    errors.append(ValidationError(
-                        level=ValidationLevel.SCHEMA,
-                        component=None,
-                        file="manifest.json",
-                        message=str(e),
-                    ))
+            # Check nbx_container_version compatibility unconditionally (catches missing & legacy nbx_version)
+            from neurobrix.nbx.spec import refuse_unsupported_nbx_container_version
+            try:
+                refuse_unsupported_nbx_container_version(manifest)
+            except RuntimeError as e:
+                errors.append(ValidationError(
+                    level=ValidationLevel.SCHEMA,
+                    component=None,
+                    file="manifest.json",
+                    message=str(e),
+                ))
 
             # Check components is non-empty
             if not manifest.get("components"):

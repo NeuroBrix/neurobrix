@@ -67,7 +67,7 @@ def _norm_then_conv():
          "param::w": _t([64, 16, 1, 1]), "n": _t([1, 16, 8, 8]), "m": _t([1, 1]), "r": _t([1, 1]),
          "c": _t([1, 64, 8, 8])}
     O = [_op("gn::0", "aten::native_group_norm", ["input::z", "param::g", "param::b"], ["n", "m", "r"]),
-         _op("conv::0", "aten::convolution", ["n", "param::w"], ["c"])]
+         _op("conv::0", "aten::convolution", ["n", "param::w"], ["c"], transposed=False, groups=1)]
     return _dag(T, O, ["input::z"], ["c"])
 
 
@@ -124,7 +124,7 @@ def test_a_conv3d_is_priced_with_the_workspace_its_vendor_states():
     cast width). Red if the workspace is not added, or added on the wrong tensor or width."""
     T = {"input::x": _t([1, 4, 3, 8, 8], is_input=True, seam_alias_of="test"), "param::w": _t([4, 4, 1, 1, 1]),
          "c": _t([1, 4, 3, 8, 8])}
-    g = _dag(T, [_op("conv::0", "aten::convolution", ["input::x", "param::w"], ["c"])], ["input::x"], ["c"], graph="float16")
+    g = _dag(T, [_op("conv::0", "aten::convolution", ["input::x", "param::w"], ["c"], transposed=False, groups=1)], ["input::x"], ["c"], graph="float16")
     w = _widths(g, "compiled")
     assert w.casts.get("conv::0") == [("input::x", 2)], w.casts           # the fp32 seam cast to fp16 by its wrapper
     base = ActivationProfiler(g).estimate_peak_memory(dtype_bytes=2, widths=w)
@@ -154,7 +154,7 @@ def test_the_triton_conv3d_is_priced_with_its_folds():
     T = {"input::x": _t([1, 4, 6, 8, 8], is_input=True, seam_alias_of="test"), "param::w": _t([4, 4, 3, 3, 3]),
          "c": _t([1, 4, 4, 6, 6])}
     op = _op("conv::0", "aten::convolution", ["input::x", "param::w"], ["c"], stride=[1, 1, 1], padding=[0, 0, 0],
-             dilation=[1, 1, 1])
+             dilation=[1, 1, 1], transposed=False, groups=1)
     g = _dag(T, [op], ["input::x"], ["c"])
     S = PrismSolver(); S._mode = "triton"
     prof = SimpleNamespace(devices=[SimpleNamespace(memory_mb=16384, architecture="volta", brand="nvidia", index=0)])

@@ -62,7 +62,12 @@ def load(model: Optional[str], engine: str, architecture: str) -> Optional[float
 def record(model: Optional[str], engine: str, architecture: str, before: Dict[int, float],
            after: Dict[int, float]) -> Optional[float]:
     """Writes max(recorded by this method, the largest growth of any device this run) and returns the run's growth in
-    MB. Under the census shadow nothing is measured and nothing is written: its devices are no device."""
+    MB. Under the census shadow nothing is measured and nothing is written: its devices are no device. Nor during a
+    calibration, whose reference path no run takes: written by its small request, a first figure would replace the
+    envelope the large one is planned against."""
+    from neurobrix.core.dtype.calibration import calibrating
+    if calibrating():
+        return None
     if not model or not before or not after:
         if model and (before is None or after is None):
             _log.debug(f"   [RuntimeGrowth] not measured for {model}: the backend gives no per-process accounting of the "

@@ -128,7 +128,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
 
         script = spoken_script(tok, self.ctx.pkg.topology, self.ctx.pkg.cache_path, defaults, _ov)
         prompt_ids = script.ids
-        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids))
+        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids), plan=self.ctx.plan)
         _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         # ── Load LM + the diffusion / tokenizer / connector components ──

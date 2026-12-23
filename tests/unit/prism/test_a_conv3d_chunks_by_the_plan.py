@@ -36,6 +36,12 @@ def test_the_plan_lists_exactly_the_conv3d_over_its_budget():
             return meta["shape"]
 
     def conv(uid, x, w, **at):
+        nd = len(x) - 2
+        at.setdefault("stride", [1] * nd)
+        at.setdefault("padding", [0] * nd)
+        at.setdefault("dilation", [1] * nd)
+        at.setdefault("transposed", False)
+        at.setdefault("groups", 1)
         return uid, {"op_type": "aten::convolution", "input_tensor_ids": [uid + "x", uid + "w"],
                      "attributes": at}, {uid + "x": {"shape": x}, uid + "w": {"shape": w}}
 

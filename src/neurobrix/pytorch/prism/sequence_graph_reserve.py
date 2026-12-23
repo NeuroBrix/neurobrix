@@ -67,16 +67,14 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import optional_argument
 from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIXES, ZERO_ALLOC_OP_TYPES
 
 _MIB = 1024 * 1024
 #: the ops whose outputs are views of their first input (https://docs.pytorch.org/docs/2.14/tensor_view.html): the
-#: profiler's views (`VIEW_OP_TYPES`, `ZERO_ALLOC_OP_TYPES`) and the views that split a tensor into several
-VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({
-    "aten::split", "aten::split_with_sizes", "aten::chunk", "aten::unbind", "aten::detach", "aten::view_as",
-    "aten::expand_as"})
+#: profiler's views (`VIEW_OP_TYPES`, `ZERO_ALLOC_OP_TYPES`) and those it does not name
+VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({"aten::detach", "aten::view_as", "aten::expand_as"})
 #: the views that drop the dimension they index, and those that give a dimension they add or widen stride 0
 DROP_VIEWS = frozenset({"aten::select", "aten::unbind"})
 BROADCAST_VIEWS = frozenset({"aten::expand", "aten::expand_as", "aten::broadcast_to"})
@@ -155,7 +153,9 @@ def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
     with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
     said: Dict[str, Any] = {}
     for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = graph_argument(attrs, name, pos, default)
+        raw = optional_argument(attrs, name, pos)
+        if raw is None:
+            raw = default
         said[name] = _number(raw)
         if said[name] is None:
             raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "

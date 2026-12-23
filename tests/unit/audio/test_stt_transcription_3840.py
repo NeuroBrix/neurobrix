@@ -50,7 +50,7 @@ def _wt_block() -> Dict[str, Any]:
 
 def _declared_wt(**over) -> Dict[str, Any]:
     d = declared(**over)
-    d["generation"] = {**d.get("generation", {}), "word_timestamps": _wt_block()}
+    d["word_timestamps"] = _wt_block()
     return d
 
 
@@ -665,22 +665,20 @@ def test_parakeet_beam_config_reads_generation_search_and_refuses_missing():
     # Greedy stays compatible without generation.search
     assert T.beam_config_of({}, {}).strategy == "greedy"
     # Non-greedy without generation.search raises ContractRefusal
-    with pytest.raises(ContractRefusal, match="generation.search"):
+    with pytest.raises(ContractRefusal, match="search"):
         T.beam_config_of({}, {"global.decoding_strategy": "maes"})
     # With generation.search, reads all fields from contract
     defaults = {
-        "generation": {
-            "search": {
-                "strategy": "maes",
-                "beam_size": 4,
-                "score_norm": False,
-                "softmax_temperature": 0.9,
-                "maes_num_steps": 3,
-                "maes_prefix_alpha": 2,
-                "maes_expansion_gamma": 1.8,
-                "maes_expansion_beta": 3,
-                "ngram_lm_alpha": 0.4,
-            }
+        "search": {
+            "strategy": "maes",
+            "beam_size": 4,
+            "score_norm": False,
+            "softmax_temperature": 0.9,
+            "maes_num_steps": 3,
+            "maes_prefix_alpha": 2,
+            "maes_expansion_gamma": 1.8,
+            "maes_expansion_beta": 3,
+            "ngram_lm_alpha": 0.4,
         }
     }
     cfg = T.beam_config_of(defaults, {})
@@ -855,13 +853,11 @@ def test_mutant_carry_prompt_clip_end_seek_align_and_hallucination():
             return lg, q
 
     d = declared()
-    d["generation"] = {
-        "search": {"beam_size": 1, "best_of": 1, "patience": None, "length_penalty": None},
-        "word_timestamps": {
-            "method": "cross_attention_dtw", "alignment_heads": [[0, 1], [1, 0], [1, 2]],
-            "subsampling_factor": 2, "median_filter_width": 7,
-            "prepend_punctuations": "", "append_punctuations": "", "unspaced_languages": ["zh"],
-        },
+    d["search"] = {"beam_size": 1, "best_of": 1, "patience": None, "length_penalty": None}
+    d["word_timestamps"] = {
+        "method": "cross_attention_dtw", "alignment_heads": [[0, 1], [1, 0], [1, 2]],
+        "subsampling_factor": 2, "median_filter_width": 7,
+        "prepend_punctuations": "", "append_punctuations": "", "unspaced_languages": ["zh"],
     }
     mel = np.broadcast_to(np.arange(1, 6001, dtype=np.float32), (2, 6000)).copy()
     sound = {"mel": mel, "content": 4500, "frames": 3000, "hop_length": 160, "sample_rate": 16000}
@@ -1003,7 +999,7 @@ def test_solver_kv_sequences_reads_input_config_resolved():
     from neurobrix.triton.prism.profiler import InputConfig as TRIC
     from neurobrix.triton.prism.solver import PrismSolver as TRSolver
     topo = {"flow": {"type": "encoder_decoder"}}
-    defs = {"generation": {"search": {"beam_size": 5, "best_of": 5}}}
+    defs = {"search": {"beam_size": 5, "best_of": 5}}
     for Solver, IC in ((PTSolver, PTIC), (TRSolver, TRIC)):
         s = object.__new__(Solver)
         s._flow_topology = lambda c: topo

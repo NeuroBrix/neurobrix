@@ -21,7 +21,7 @@ from tests.unit.tiling.test_a_vendor_tiles_the_requests_it_says_and_runs_its_tai
     ABOVE, MB, RAMP, _solver, _sym, _write)
 
 BIG, WEIGHT = (1, 256, 131, 258, 258), (256, 256, 3, 3, 3)
-CONV = {"stride": [1, 1, 1], "padding": [0, 1, 1], "dilation": [1, 1, 1], "groups": 1, "has_bias": True}
+CONV = {"stride": [1, 1, 1], "padding": [0, 1, 1], "dilation": [1, 1, 1], "groups": 1, "has_bias": True, "transposed": False}
 
 
 def _held(cost, x, w, padding=(0, 1, 1), dtype="float16"):
@@ -86,6 +86,12 @@ def test_a_tile_cuts_what_its_peak_sits_at_until_it_fits_or_nothing_is_gained():
 
 def test_a_whole_component_cuts_the_convolutions_over_its_budget():
     def conv(uid, x, w, **at):
+        nd = len(x) - 2
+        at.setdefault("stride", [1] * nd)
+        at.setdefault("padding", [0] * nd)
+        at.setdefault("dilation", [1] * nd)
+        at.setdefault("transposed", False)
+        at.setdefault("groups", 1)
         return uid, {"op_type": "aten::convolution", "input_tensor_ids": [uid + "x", uid + "w"], "attributes": at}, x, w
     graph = {"ops": {}, "tensors": {}, "execution_order": []}
     for uid, op, x, w in (conv("big", BIG, WEIGHT, padding=[0, 1, 1]), conv("small", (1, 16, 5, 30, 52), (16, 16, 3, 3, 3)),
@@ -126,7 +132,7 @@ def _convolution(channels):
                         "conv::out_0": {"dtype": "float16", "shape": held, "symbolic_shape": {"dims": dims}}},
             "ops": {"conv": {"op_type": "aten::convolution", "input_tensor_ids": ["input::z", "param::w"],
                              "output_tensor_ids": ["conv::out_0"],
-                             "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "groups": 1}}},
+                             "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "transposed": False, "groups": 1}}},
             "execution_order": ["conv"],
             "symbolic_context": {"symbols": {
                 sid: {"name": name, "trace_value": 1, "source": f"input::z::dim_{dim}", "constraints": {"min": 1}}
@@ -272,11 +278,11 @@ def test_the_solver_s_refusal_names_the_components_it_never_measured(tmp_path, m
 
 def test_a_refusal_says_what_was_never_measured(monkeypatch):
     """A plan refused on activations held in fp32 for want of a record names the command that measures one."""
-    from neurobrix.core.runtime import precision_contract
-    from neurobrix.triton.prism import runtime_widths, slow_plan
-    said = slow_plan.unmeasured_said({"vae", "transformer"})
+    from neurobrix.core.runtime import first_measure, precision_contract
+    from neurobrix.triton.prism import runtime_widths
+    said = first_measure.unmeasured_said({"vae", "transformer"})
     assert "`neurobrix calibrate`" in said and "transformer, vae held in fp32" in said and said.endswith("\n")
-    assert slow_plan.unmeasured_said(()) == ""
+    assert first_measure.unmeasured_said(()) == ""
     monkeypatch.delenv(precision_contract.FLAG_ENV, raising=False)
     monkeypatch.setattr(precision_contract, "load_calibration", lambda *a: None)
     priced = {dtype: runtime_widths.plan_time_contract("a_model", "vae", {"ops": {}}, dtype) for dtype in ("float16", "float32")}

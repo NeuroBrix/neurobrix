@@ -125,7 +125,7 @@ def test_an_image_kept_in_part_starts_as_its_own_mode_says(monkeypatch, branch, 
     monkeypatch.setattr(latent_conditioning, "has_vace_control", lambda *a: False)
     monkeypatch.setattr(latent_conditioning, "latent_start", lambda *a: ("vae_encoder", picture, 1, 0.6))
     monkeypatch.setattr(latent_statistics, "latent_scale", lambda root, name: (root, name))
-    flow = SimpleNamespace(_pixart_mode=mode, _condition_pixart_masked_latents=lambda *a: a, ctx=SimpleNamespace(
+    flow = SimpleNamespace(_pixart_mode=mode, _apply_step_spacing=lambda *a: None, _condition_pixart_masked_latents=lambda *a: a, ctx=SimpleNamespace(
         pkg=SimpleNamespace(cache_path="root", topology={}, manifest={}),
         variable_resolver=SimpleNamespace(get=lambda name, default=None: "t2i" if name == "global.mode" else default)))
     started = handler._maybe_condition_vae_latents(flow, noise, "global.latents", driver, 3)

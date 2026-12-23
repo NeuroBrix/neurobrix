@@ -108,6 +108,22 @@ class IterativeSteps:
         if self._i2v_condition is not None:
             self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
 
+    def _skips_absent_optional_media(self, comp_name: str) -> bool:
+        """True when a pre_loop component is wired in `topology.json` to an optional media input
+        (`global.image` / `global.video`) that the request did not provide."""
+        topo = self.ctx.pkg.topology
+        comps = topo.get("components") or {}
+        inputs = (comps.get(comp_name) or {}).get("inputs")
+        src_vars = set(inputs.values()) if isinstance(inputs, dict) else set()
+        for conn in topo.get("connections") or ():
+            if isinstance(conn, dict) and str(conn.get("to") or "").startswith(f"{comp_name}."):
+                src_vars.add(conn.get("from"))
+        media = src_vars & {"global.image", "global.video"}
+        if not media:
+            return False
+        resolved = self.ctx.variable_resolver.resolved
+        return all(resolved.get(var) is None for var in media)
+
     def _encode_told_images(self, comp_name: str) -> bool:
         """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives (or on
         the clip of its video), and keep each latent under its place; with no image it does not run. False for any other component, left to run."""
@@ -410,11 +426,23 @@ class IterativeSteps:
         """Apply C17/C18 scheduler choice, C10 Flex CFG switch, and C11 PixArt masked_start setup before pre_loop."""
         vr = self.ctx.variable_resolver
         defaults = getattr(self.ctx.pkg, "defaults", None) or {}
+        from neurobrix.core.flow.video_start import frame_start_spec
+        from neurobrix.core.guidance_cascade import APGState
         self._override_do_cfg = None
+        self._apg_state = APGState()
+        self._frame_start_clean = None
+        self._logged_video_guidance_info = False
         exp_steps = self._is_explicit_input("global.num_inference_steps", "num_inference_steps")
         exp_cfg = self._is_explicit_input("global.guidance_scale", "guidance_scale")
         req_sched = vr.resolved.get("global.scheduler")
         req_shift = vr.resolved.get("global.flow_shift")
+        mname = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name") or "the container"
+        fs = frame_start_spec(self.ctx.pkg.cache_path, self.ctx.pkg.topology)
+        if fs is not None and vr.resolved.get("global.image") is not None:
+            if req_sched is not None and str(req_sched) != fs.scheduler:
+                _log.info("frame_start requires scheduler %r (requested %r ignored).", fs.scheduler, req_sched)
+            req_sched = fs.scheduler
+            vr.set("global.scheduler", fs.scheduler)
         if req_sched is not None or req_shift is not None:
             from neurobrix.core.module.scheduler.sasolver_iddpm import resolve_scheduler_choice
             cfg_ov, where, d_steps, d_cfg, infos = resolve_scheduler_choice(
@@ -467,6 +495,8 @@ class IterativeSteps:
             sched.batch_slice = None
         self._style_applied = False
         self._override_do_cfg = None
+        self._apg_state = None
+        self._frame_start_clean = None
 
     def _init_pixart_masked_start(self) -> None:
         """Arm C11 PixArt-XL inpaint/reference state with real container `resolution_binning` on `(H, 2*W)`."""
@@ -583,6 +613,7 @@ class IterativeSteps:
     def _step_with_pixart_keep(self, driver, model_output, current_state, step_idx: int, num_steps: int):
         """Run `driver.step` and, when PixArt `masked_start` is active, apply `keep: after_each_step` AFTER step (C11)."""
         nxt = driver.step(model_output, current_state)
+        nxt = self._restore_frame_start(nxt)
         if getattr(self, "_pixart_mode", None) is None or getattr(self, "_pixart_mask", None) is None:
             return nxt
         from neurobrix.core.module.vision.pixart_modes import blend_masked_latents
@@ -594,7 +625,8 @@ class IterativeSteps:
         noise = getattr(self, "_pixart_noise", None)
         target = driver.add_noise(init_lat, noise) if (step_idx < num_steps - 1 and noise is not None) else init_lat
         blended = blend_masked_latents(self._to_numpy_f32(nxt), self._to_numpy_f32(target), self._pixart_mask)
-        return self._from_numpy_on_device(blended, nxt)
+        out = self._from_numpy_on_device(blended, nxt)
+        return self._restore_frame_start(out)
 
     def _crop_pixart_reference_if_needed(self, post_loop: List[str]) -> None:
         """Crop right half of double-width PixArt reference image after decoding (C11)."""
@@ -630,6 +662,57 @@ class IterativeSteps:
         step_i = max(0, int(getattr(solver, "_index", 0))) if solver is not None else 0
         sigma_t = float(np.asarray(sigmas[step_i]).item()) if sigmas is not None and step_i < len(sigmas) else 0.5
         return solver, sched_name, step_i, sigma_t
+
+    def _apply_step_spacing(self, driver, num_steps: int) -> None:
+        from neurobrix.core.module.scheduler.base import resolve_step_spacing
+        defs = getattr(self.ctx.pkg, "defaults", None) or {}
+        _, sched_nm, _, _ = self._step_sigma_and_sched(self.ctx.variable_resolver, defs)
+        lq = resolve_step_spacing(defs, self.ctx.variable_resolver.resolved, scheduler_name=sched_nm, num_steps=num_steps)
+        if lq is not None:
+            driver.set_custom_schedule(lq[0], lq[1])
+
+    def _resolve_step_video_guidance(
+        self, defaults, vr, sched_name, scaled_state, sigma_t, guidance_scale, do_cfg, cfg, comp_where, skip_decl, batch,
+    ):
+        from neurobrix.core.config.container_contract import read_fact
+        num_layers = ((read_fact(skip_decl, 'num_layers', where=f'{comp_where}.self_attention_skip', kind=int) if 'num_layers' in skip_decl else read_fact(cfg, 'num_layers', where=comp_where, kind=int)) if isinstance(skip_decl, dict) and skip_decl.get('input') else None)
+        from neurobrix.core.module.vision.image_guidance import build_skip_self_attention_mask
+        from neurobrix.core.guidance_cascade import APGState, resolve_projected_or_skipped_guidance as resolve_video_guidance
+        guidances_decl = defaults.get("guidances")
+        is_vg = isinstance(guidances_decl, dict) and (
+            vr.resolved.get("global.guidance_type") is not None
+            or guidances_decl.get("adaptive_projected") is not None
+            or vr.resolved.get("global.stg_scale") is not None
+            or vr.resolved.get("global.stg_layers") is not None
+        )
+        if not is_vg:
+            return num_layers, do_cfg, None, None, None, None, False
+        emit_info = not getattr(self, "_logged_video_guidance_info", False)
+        self._logged_video_guidance_info = True
+        vg = resolve_video_guidance(
+            defaults, vr.resolved, scheduler_name=sched_name,
+            is_i2v=(vr.resolved.get("global.image") is not None), num_layers=num_layers, emit_info=emit_info,
+        )
+        if vg["type"] == "adaptive_projected":
+            if float(guidance_scale) == 1.0:
+                return num_layers, False, None, None, None, None, True
+            if getattr(self, "_apg_state", None) is None:
+                self._apg_state = APGState()
+            return num_layers, True, None, None, (self._apg_state, scaled_state, sigma_t, sched_name, vg), None, True
+        if vg["type"] == "skipped_attention":
+            a_scale = float(vg["scale"])
+            if a_scale == 0.0:
+                return num_layers, float(guidance_scale) != 1.0, None, None, None, None, True
+            g_is_one = float(guidance_scale) == 1.0
+            stg_spec = {"g_is_one": g_is_one, "unguided_text": vg["unguided_text"], "unguided_mask": vg["unguided_mask"]}
+            if not (isinstance(skip_decl, dict) and skip_decl.get("input") and num_layers is not None):
+                from neurobrix.core.config.container_contract import ContractRefusal
+                raise ContractRefusal(f"ZERO FALLBACK: skipped_attention (scale={a_scale}) requires {comp_where}.self_attention_skip.")
+            n_rows = (2 if g_is_one else 3) * batch
+            skip_rows = range(batch, 2 * batch) if g_is_one else range(2 * batch, 3 * batch)
+            pag_skip_spec = (skip_decl["input"], build_skip_self_attention_mask(n_rows, num_layers, skip_rows, vg["layers"]))
+            return num_layers, True, a_scale, pag_skip_spec, None, stg_spec, True
+        return num_layers, do_cfg, None, None, None, None, True
 
     def _prepare_step_guidance(self, comp_name: str, scaled_state, do_cfg: bool, guidance_scale: float, image_pull=None):
         """Resolve per-step C9 PAG, C10 Flex switch, C28 Z-Image cfg_truncation, C30 guidance_interval (root of pkg.defaults)."""
@@ -670,10 +753,11 @@ class IterativeSteps:
             bounds = parse_guidance_interval(req_gi, gi_decl.get("bounds", (0.0, 1.0)))
             if not guidance_interval_active(sigma_t, bounds, scheduler_name=sched_name, supported_schedulers=gi_decl.get("schedulers")):
                 do_cfg = False
-        if isinstance(skip_decl, dict) and skip_decl.get("input"):
-            num_layers = (read_fact(skip_decl, "num_layers", where=f"{comp_where}.self_attention_skip", kind=int)
-                          if "num_layers" in skip_decl else read_fact(cfg, "num_layers", where=comp_where, kind=int))
-            if do_cfg and pag is not None and sigma_t >= pag["from_time"]:
+        num_layers, do_cfg, pag_scale, pag_skip_spec, apg_ctx, stg_spec, is_video_guidances = self._resolve_step_video_guidance(
+            defaults, vr, sched_name, scaled_state, sigma_t, guidance_scale, do_cfg, cfg, comp_where, skip_decl, batch,
+        )
+        if isinstance(skip_decl, dict) and skip_decl.get("input") and pag_skip_spec is None:
+            if do_cfg and pag is not None and not is_video_guidances and sigma_t >= pag["from_time"]:
                 pag_scale = float(pag["scale"])
                 pag_skip_spec = (skip_decl["input"], build_skip_self_attention_mask(3 * batch, num_layers, range(2 * batch, 3 * batch), pag["layers"]))
             else:
@@ -686,6 +770,8 @@ class IterativeSteps:
         if flex_flag is not None and isinstance(sw, dict) and sw.get("input"):
             n_rows = (3 if (pag_scale is not None or image_pull is not None) else 2) * batch if do_cfg else batch
             self._stage_switch_var(vr, sw["input"], self._from_numpy_on_device(np.full((n_rows,), flex_flag, dtype=np.int64), scaled_state))
+        self._step_apg_ctx = apg_ctx
+        self._step_stg_spec = stg_spec
         return do_cfg, pag_scale, pag_skip_spec
 
     def _run_consistency_if_selected(self, post_loop: List[str], state_key: Optional[str]) -> bool:
@@ -739,13 +825,16 @@ class IterativeSteps:
             )
         if step_do_cfg and self._is_loop_component(comp_name) and self._cfg_engine:
             unguided = getattr(self, "_pixart_unguided_state", None)
-            if pag_scale is None and pag_skip_spec is None and unguided is None:
+            apg_ctx = getattr(self, "_step_apg_ctx", None)
+            stg_spec = getattr(self, "_step_stg_spec", None)
+            if pag_scale is None and pag_skip_spec is None and unguided is None and apg_ctx is None and stg_spec is None:
                 return self._cfg_engine.execute_component_with_cfg(
                     comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
                 )
             return self._cfg_engine.execute_component_with_cfg(
                 comp_name, scaled_state, scaled_timestep, guidance_scale, image_pull,
                 pag_scale=pag_scale, pag_skip_spec=pag_skip_spec, unguided_state=unguided,
+                apg_ctx=apg_ctx, stg_spec=stg_spec,
             )
         if getattr(self, "_i2v_condition", None) is not None and self._is_loop_component(comp_name):
             self.ctx.variable_resolver.set(
@@ -761,7 +850,15 @@ class IterativeSteps:
         if comp_name not in cache:
             config, where = component_config(self.ctx.pkg.cache_path, comp_name)
             cache[comp_name] = read_fact(config, "out_channels", where=where, kind=int)
-        axis = 2 if state.dim() == 3 else 1                    # packed latents carry their channels last
+        if state.dim() == 3:
+            axis = 2                                           # packed latents carry their channels last
+        elif state.dim() == 5:
+            from neurobrix.core.runtime.resolution.axis_alignment import latent_axis_roles_from_variables
+            _vars = getattr(self.ctx.pkg, "variables", None) or getattr(getattr(self.ctx, "variable_resolver", None), "contract", None)
+            _roles = latent_axis_roles_from_variables(_vars or {})
+            axis = _roles.index("channels") if _roles is not None else 1
+        else:
+            axis = 1
         declared, channels, given = cache[comp_name], int(state.shape[axis]), int(model_output.shape[axis])
         if given != declared or declared not in (channels, 2 * channels):
             raise ContractRefusal(

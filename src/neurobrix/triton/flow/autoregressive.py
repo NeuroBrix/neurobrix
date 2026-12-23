@@ -579,7 +579,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         """Read token IDs from GPU to Python list (small transfer)."""
         return list(input_ids.numpy().reshape(-1))
 
-    def _create_session(self) -> TritonLMSession:
+    def _create_session(self, *, decode_budget: Optional[int] = None) -> TritonLMSession:
         """Create TritonLMSession with executor and KV cache."""
         topology = self.ctx.pkg.topology
         lm_name = lm_component(topology)
@@ -684,7 +684,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         # same-shape reference, the compiled flow's diagnostic, mirrored.
         kv_session = getattr(self.ctx, "kv_session", None)
         kv_interceptor = self._setup_kv_interceptor(
-            executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+            executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session, decode_budget=decode_budget
         )
 
         return self._finalize_session(
@@ -696,7 +696,8 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         )
 
     def _setup_kv_interceptor(
-        self, executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session
+        self, executor, lm_config, num_heads, uses_abs_pos, has_sdpa, sdpa_types, kv_session,
+        *, decode_budget: Optional[int] = None,
     ):
         """Validate KV cache mode and wire PagedKVCache + SDPA/RoPE interceptors."""
         import os as _os_kv
@@ -715,7 +716,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
                                "runs without one (no attention in the graph, or NBX_KV_RECOMPUTE=1)")
         if not use_paged_kv:
             return None
-        kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session)
+        kv_cache = self._get_or_create_kv_cache(executor, lm_config, kv_quant_mode, kv_session, decode_budget=decode_budget)
         from neurobrix.core.runtime.kv_mask_facts import layer_masks
         masks = layer_masks(lm_config, kv_cache.num_layers, "runtime/defaults.json 'lm_config'")
         return self._register_kv_interceptors(executor, kv_cache, num_heads, uses_abs_pos, sdpa_types, masks)
@@ -805,7 +806,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
             from neurobrix.triton.flow import private_cache
             private_cache.refuse_beyond_price(self.ctx.plan.kv_cache_plan, self._private_kv, prompt_len)
 
-    def _get_or_create_kv_cache(self, executor, lm_config, kv_quant_mode, kv_session):
+    def _get_or_create_kv_cache(self, executor, lm_config, kv_quant_mode, kv_session, *, decode_budget: Optional[int] = None):
         """Initialize or reuse executor-scoped PagedKVCache for this request."""
         # Prompt-aware sizing inputs (S1 finding TINYLLAMA-KVCAP):
         # the model window bounds the cache and the decode budget
@@ -819,7 +820,7 @@ class TritonAutoregressiveHandler(SpeaksItsTokens):
         # (R30 - the compiled generator honors global.max_tokens):
         # a CLI --max-tokens larger than defaults must size the
         # cache too, not just the loop.
-        _mt = max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
+        _mt = decode_budget if decode_budget is not None else max_tokens_of(getattr(self.ctx.variable_resolver, "resolved", {}), self.ctx.pkg.defaults)
         _decode_budget = decode_bound(int(_mt))
         kv_params = session_kv_params(getattr(self.ctx.plan, 'kv_cache_plan', None),
                                       _window, _decode_budget)

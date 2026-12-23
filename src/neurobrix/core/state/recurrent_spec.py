@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import gated_delta_facts, graph_argument
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, op_argument
 
 GDR_OP_TYPE = "custom::gated_delta_rule"
 _CONV_OP_TYPES = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d"})
@@ -144,17 +144,17 @@ def _extract_conv_params(
         return None
 
     if op_type == "aten::conv1d":
-        stride_l = _arg_int_list(graph_argument(attrs, "stride", 3, 1))
-        pad_l = _arg_int_list(graph_argument(attrs, "padding", 4, 0))
-        dil_l = _arg_int_list(graph_argument(attrs, "dilation", 5, 1))
-        groups = graph_argument(attrs, "groups", 6, 1)
+        stride_l = _arg_int_list(op_argument(attrs, "stride", 3, op="aten::conv1d", when_none=1))
+        pad_l = _arg_int_list(op_argument(attrs, "padding", 4, op="aten::conv1d", when_none=0))
+        dil_l = _arg_int_list(op_argument(attrs, "dilation", 5, op="aten::conv1d", when_none=1))
+        groups = op_argument(attrs, "groups", 6, op="aten::conv1d", when_none=1)
         transposed = False
     else:
-        stride_l = _arg_int_list(graph_argument(attrs, "stride", 3, [1]))
-        pad_l = _arg_int_list(graph_argument(attrs, "padding", 4, [0]))
-        dil_l = _arg_int_list(graph_argument(attrs, "dilation", 5, 1))
-        transposed = graph_argument(attrs, "transposed", 6, False)
-        groups = graph_argument(attrs, "groups", 8, 1)
+        stride_l = _arg_int_list(op_argument(attrs, "stride", 3, op="aten::convolution", when_none=[1]))
+        pad_l = _arg_int_list(op_argument(attrs, "padding", 4, op="aten::convolution", when_none=[0]))
+        dil_l = _arg_int_list(op_argument(attrs, "dilation", 5, op="aten::convolution", when_none=1))
+        transposed = op_argument(attrs, "transposed", 6, op="aten::convolution", when_none=False)
+        groups = op_argument(attrs, "groups", 8, op="aten::convolution", when_none=1)
         if not isinstance(transposed, bool):
             return None
 

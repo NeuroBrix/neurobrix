@@ -97,3 +97,16 @@ def component_config(cache_path: Union[str, Path, None], component: str, model: 
     config = read_fact(read_member(Path(cache_path) / "components" / component / "profile.json"), "config",
                        where=where, kind=dict)
     return config, f"{where} config"
+
+
+def window_alignment_of(config: Mapping[str, Any]) -> int:
+    """Tile window alignment for a component: required (`int | null`) for upscalers (`config['upscale']` present
+    or `window_size` declared); optional (returns 1) for VAEs without window attention."""
+    if config.get("upscale") is not None or "window_size" in config:
+        ws = read_fact(config, "window_size", where="profile.json config", kind=int, nullable=True)
+        if ws is None:
+            return 1
+        if ws < 1:
+            raise ContractRefusal(f"ZERO FALLBACK: profile.json config.window_size must be >= 1 or null, got {ws!r}")
+        return ws
+    return 1

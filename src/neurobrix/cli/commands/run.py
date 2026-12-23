@@ -160,7 +160,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
     from neurobrix.serving.client import DaemonClient
-    if (DaemonClient.is_running()
+    if (DaemonClient.another_is_running()
             and not getattr(args, "explain_plan", False)
             and _os_dbg.environ.get("NBX_CENSUS") != "1"):
         daemon_pid = DaemonClient.get_pid()
@@ -294,6 +294,9 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
         ("num_images", "global.num_images"), ("pag_scale", "global.pag_scale"),
         ("guidance_mode", "global.guidance_mode"), ("decoder", "global.decoder"),
         ("scheduler", "global.scheduler"), ("flow_shift", "global.flow_shift"),
+        ("guidance_type", "global.guidance_type"), ("apg_mode", "global.apg_mode"),
+        ("stg_scale", "global.stg_scale"), ("stg_layers", "global.stg_layers"),
+        ("step_spacing", "global.step_spacing"),
         ("style", "global.style"), ("cfg_normalization", "global.cfg_normalization"),
         ("cfg_truncation", "global.cfg_truncation"), ("guidance_interval", "global.guidance_interval"),
     ):
@@ -330,6 +333,9 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('num_images', 'num_images'), ('pag_scale', 'pag_scale'),
                       ('guidance_mode', 'guidance_mode'), ('decoder', 'decoder'),
                       ('scheduler', 'scheduler'), ('flow_shift', 'flow_shift'),
+                      ('guidance_type', 'guidance_type'), ('apg_mode', 'apg_mode'),
+                      ('stg_scale', 'stg_scale'), ('stg_layers', 'stg_layers'),
+                      ('step_spacing', 'step_spacing'),
                       ('style', 'style'), ('cfg_normalization', 'cfg_normalization'),
                       ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval')):
         val = getattr(args, attr, None)
@@ -842,13 +848,46 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
+def _clip_num_frames_from_plan(args, cache_path, manifest, input_config):
+    nf = input_config.num_frames
+    refs = getattr(args, "reference_image", None)
+    if nf is None or not refs:
+        return nf
+    topo_p = Path(cache_path) / "topology.json"
+    if not topo_p.is_file():
+        return nf
+    import json as _j
+    from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
+    from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+    from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
+    n_refs = len(parse_reference_image_paths(refs))
+    t_cr = vae_temporal_ratio(cache_path)
+    if n_refs > 0 and t_cr and vace_decl(cache_path, _j.loads(topo_p.read_text(encoding="utf-8")), manifest.get("model_name") or "the container") is not None:
+        return int(nf) - n_refs * int(t_cr)
+    return nf
+
+
 def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, width, num_frames):
+    model = manifest.get("model_name") or "the container"
     if getattr(args, "video", None) and topology:
+        from neurobrix.core.flow.video_start import video_start
         from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
         vg = vace_video_geometry(cache_path, topology, defaults, args.video,
-                                 getattr(args, "mask_image", None), manifest.get("model_name") or "the container")
+                                 getattr(args, "mask_image", None), model)
         if vg is not None:
-            return vg
+            height, width, num_frames = vg
+        elif video_start(cache_path, topology, model) is not None:
+            from neurobrix.core.module.vision.video_frames import frame_count
+            num_frames = int(frame_count(str(args.video)))
+    refs = getattr(args, "reference_image", None)
+    if refs and topology and num_frames is not None:
+        from neurobrix.core.module.vision.vace_inputs import parse_reference_image_paths
+        from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+        from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_decl
+        n_refs = len(parse_reference_image_paths(refs))
+        t_cr = vae_temporal_ratio(cache_path)
+        if n_refs > 0 and t_cr and vace_decl(cache_path, topology, model) is not None:
+            num_frames = int(num_frames) + n_refs * int(t_cr)
     return height, width, num_frames
 
 
@@ -1419,7 +1458,17 @@ def _plan_settled(container, manifest: dict, family: str, mode, args, execution_
     note_the_size(cached_defaults, args)
     input_config = request_input_config(args, manifest, family, cache_path)
 
-    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+    from neurobrix.core.runtime import first_measure
+
+    def solve():
+        return _solve(container, hw_profile, input_config, execution_mode, replan, context,
+                      ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+
+    def measure(names):      # only for a request about to run: a plan that is read plays nothing
+        return check_execution_door and first_measure.measured_for(
+            container, execution_mode, names, input_config, args, hardware=getattr(args, "hardware", None),
+            accept_slow=bool(getattr(args, "accept_slow", False)))
+    execution_plan, input_config = first_measure.planned(solve, measure)
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {
@@ -1631,7 +1680,7 @@ def cmd_run(args):
     hw_profile = planned["hw_profile"]
     cached_defaults = planned["cached_defaults"]
     input_config = planned["input_config"]
-    height, width, num_frames = input_config.height, input_config.width, input_config.num_frames
+    height, width, num_frames = input_config.height, input_config.width, _clip_num_frames_from_plan(args, cache_path, manifest, input_config)
     execution_plan = planned["execution_plan"]
 
     # Apply CPU optimizations from hardware profile
@@ -1733,7 +1782,7 @@ def cmd_run(args):
     _vace_desc = _prepare_vace(
         pkg.cache_path, pkg.topology, cached_defaults, pkg.manifest.get("model_name") or "the container", inputs,
         height=height, width=width, num_frames=num_frames,
-        video_path=getattr(args, "video", None), mask_path=getattr(args, "mask_image", None))
+        video_path=getattr(args, "video", None), mask_path=getattr(args, "mask_image", None), reference_images=getattr(args, "reference_image", None))
     if _vace_desc is not None:
         log.debug(f"   VACE control: pair {list(inputs['global.image'].shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(inputs['global.vace_pixel_mask'].shape)}")

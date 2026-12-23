@@ -374,7 +374,7 @@ def _build_synthetic_gated_delta_rule_dag() -> dict:
     def _l(val: list) -> dict:
         return {"type": "list", "value": val}
 
-    def add_op(op_type: str, args: list, out_shape: list, out_dtype: str = "float32") -> str:
+    def add_op(op_type: str, args: list, out_shape: list, out_dtype: str = "float32", kwargs: dict | None = None) -> str:
         nonlocal counter
         op_prefix = op_type.replace("::", ".")
         uid = f"{op_prefix}::{counter}"
@@ -384,7 +384,7 @@ def _build_synthetic_gated_delta_rule_dag() -> dict:
         ops[uid] = {
             "op_uid": uid,
             "op_type": op_type,
-            "attributes": {"args": args},
+            "attributes": {"args": args, "kwargs": kwargs or {}},
             "output_tensor_ids": [out_tid],
             "device": "cuda",
         }
@@ -405,7 +405,7 @@ def _build_synthetic_gated_delta_rule_dag() -> dict:
     def l2norm(x_tid: str, eps: float = 1e-6) -> str:
         sq = add_op("aten::mul", [_t(x_tid), _t(x_tid)], [2, 5, 4, 16])
         sm = add_op("aten::sum", [_t(sq), _l([-1]), _s(True)], [2, 5, 4, 1])
-        ad = add_op("aten::add", [_t(sm), _s(eps)], [2, 5, 4, 1])
+        ad = add_op("aten::add", [_t(sm), _s(eps)], [2, 5, 4, 1], kwargs={"alpha": 1})
         rs = add_op("aten::rsqrt", [_t(ad)], [2, 5, 4, 1])
         return add_op("aten::mul", [_t(x_tid), _t(rs)], [2, 5, 4, 16])
 
@@ -429,10 +429,10 @@ def _build_synthetic_gated_delta_rule_dag() -> dict:
     g_cumsum = add_op("aten::cumsum", [_t(g_chunked), _s(-1)], [2, 4, 1, 64])
     g_u1 = add_op("aten::unsqueeze", [_t(g_cumsum), _s(-1)], [2, 4, 1, 64, 1])
     g_u2 = add_op("aten::unsqueeze", [_t(g_cumsum), _s(-2)], [2, 4, 1, 1, 64])
-    g_sub = add_op("aten::sub", [_t(g_u1), _t(g_u2)], [2, 4, 1, 64, 64])
-    g_tril1 = add_op("aten::tril", [_t(g_sub)], [2, 4, 1, 64, 64])
+    g_sub = add_op("aten::sub", [_t(g_u1), _t(g_u2)], [2, 4, 1, 64, 64], kwargs={"alpha": 1})
+    g_tril1 = add_op("aten::tril", [_t(g_sub), _s(0)], [2, 4, 1, 64, 64])
     g_exp = add_op("aten::exp", [_t(g_tril1)], [2, 4, 1, 64, 64])
-    decay_mask = add_op("aten::tril", [_t(g_exp)], [2, 4, 1, 64, 64])
+    decay_mask = add_op("aten::tril", [_t(g_exp), _s(0)], [2, 4, 1, 64, 64])
 
     # k_beta @ k^T * decay_mask
     b_unsq1 = add_op("aten::unsqueeze", [_t(b_pad), _s(-1)], [2, 4, 64, 1])

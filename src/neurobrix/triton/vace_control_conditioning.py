@@ -39,7 +39,7 @@ SCALE_VAR = "global.control_hidden_states_scale"
 MASK_VAR = "global.vace_pixel_mask"
 
 
-def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
+def build_control(ctx: Any, spec: dict, encode_ref_fn: Any = None) -> Optional[Tensor]:
     """Build control_hidden_states = cat([inactive, reactive, mask], dim=1) as the vendor does.
 
     R30 mirror of the compiled brick: the vae_encoder encoded the CLI's pair (batch 0 =
@@ -86,6 +86,23 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
         [latent.narrow(0, 0, 1).contiguous(), latent.narrow(0, 1, 1).contiguous()], dim=1)
     pm = pixel_mask.numpy() if isinstance(pixel_mask, Tensor) else np.asarray(pixel_mask)
     mask_t = Tensor.from_numpy(vace_fold_mask_np(pm, lt, lh, lw, int(spec["mask_channels"])), device=dev_idx)
+    ref_images = res.get("global.vace_reference_images")
+    if ref_images:
+        if encode_ref_fn is None:
+            raise RuntimeError("ZERO FALLBACK: VACE reference_images require encode_ref_fn to encode each reference frame alone.")
+        ref_latents = []
+        for ref_arr in ref_images:
+            rz = _to_channels_first(encode_ref_fn(cond_comp, ref_arr), latent_channels).float()
+            if mean is not None and std is not None:
+                rshape = tuple(int(d) for d in rz.shape)
+                rm = Tensor.from_numpy(np.ascontiguousarray(np.broadcast_to(np.asarray(mean, np.float32).reshape(1, -1, 1, 1, 1), rshape)), device=dev_idx)
+                rs = Tensor.from_numpy(np.ascontiguousarray(np.broadcast_to((1.0 / np.asarray(std, np.float32)).reshape(1, -1, 1, 1, 1), rshape)), device=dev_idx)
+                rz = (rz - rm) * rs
+            zeros_r = Tensor.from_numpy(np.zeros(tuple(int(d) for d in rz.shape), dtype=np.float32), device=dev_idx)
+            ref_latents.append(nbxtensor.cat([rz, zeros_r], dim=1))
+        video_latents = nbxtensor.cat(ref_latents + [video_latents], dim=2)
+        zero_mask = Tensor.from_numpy(np.zeros((1, int(spec["mask_channels"]), len(ref_latents), lh, lw), dtype=np.float32), device=dev_idx)
+        mask_t = nbxtensor.cat([zero_mask, mask_t], dim=2)
     control = nbxtensor.cat([video_latents, mask_t], dim=1)  # [1, 2*z_dim+mask_ch, ...]
 
     import os as _os

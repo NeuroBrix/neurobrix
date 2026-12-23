@@ -107,12 +107,17 @@ neurobrix run [options]
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
 | `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--guidance-type` `GUIDANCE_TYPE` | - | Video guidance type (classifier_free, adaptive_projected, skipped_attention) |
+| `--apg-mode` `APG_MODE` | - | Adaptive projected guidance norm axes (hw, thw, t) |
+| `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
+| `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
+| `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Reference image path (repeatable or comma-separated for video models declaring reference_images) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
@@ -647,6 +652,7 @@ neurobrix calibrate [options]
 | argument | default | description |
 |---|---|---|
 | `--time-arms` `N` | `0` | after the census, run the request N times under each arm (conservative, calibrated), keep the least execution time of each and byte-compare the outputs; a calibrated arm that is identical and not faster marks the record "prefer conservative" for this hardware profile |
+| `--only-missing` | off | Write only the records of the components that have no usable one: a record measured on a larger request stays as it is |
 | `--model` `MODEL` | - | Model name (auto-detected from running daemon if omitted) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |
@@ -694,12 +700,17 @@ neurobrix calibrate [options]
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
 | `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--guidance-type` `GUIDANCE_TYPE` | - | Video guidance type (classifier_free, adaptive_projected, skipped_attention) |
+| `--apg-mode` `APG_MODE` | - | Adaptive projected guidance norm axes (hw, thw, t) |
+| `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
+| `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
+| `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Reference image path (repeatable or comma-separated for video models declaring reference_images) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
@@ -919,12 +930,17 @@ neurobrix drift [options]
 | `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
 | `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
 | `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--guidance-type` `GUIDANCE_TYPE` | - | Video guidance type (classifier_free, adaptive_projected, skipped_attention) |
+| `--apg-mode` `APG_MODE` | - | Adaptive projected guidance norm axes (hw, thw, t) |
+| `--stg-scale` `STG_SCALE` | - | Spatio-temporal skipped-attention guidance scale |
+| `--stg-layers` `STG_LAYERS` | - | Comma-separated transformer layer indices for skipped-attention guidance |
+| `--step-spacing` `STEP_SPACING` | - | Step spacing schedule (scheduler, linear_quadratic) |
 | `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
 | `--style` `STYLE` | - | Prompt style preset name declared by the container |
 | `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Reference image path (repeatable or comma-separated for video models declaring reference_images) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |

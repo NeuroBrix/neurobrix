@@ -20,7 +20,7 @@ def declared(drop=None, transcription=(), **over):
            "suppress_tokens": [3, SOT, TRANSLATE, TRANSCRIBE, PREVIOUS, SILENCE], "begin_suppress_tokens": [40, EOS],
            "max_initial_timestamp_index": 50, "language_tokens": {"en": EN, "fr": FR},
            "task_tokens": {"transcribe": TRANSCRIBE, "translate": TRANSLATE},
-           "generation": {"search": {"beam_size": 5, "best_of": 5, "patience": None, "length_penalty": None}},
+           "search": {"beam_size": 5, "best_of": 5, "patience": None, "length_penalty": None},
            "transcription": block, **over}
     block.pop(drop, None)
     out.pop(drop, None)

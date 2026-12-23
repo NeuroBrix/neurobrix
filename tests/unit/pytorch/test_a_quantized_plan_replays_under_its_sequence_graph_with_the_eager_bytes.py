@@ -111,10 +111,10 @@ def _toy_dag():
     two = {"type": "scalar", "value": 2.0}
     ops["aten::mul::2"] = {"op_type": "aten::mul", "attributes": {"args": [_t("t::h"), two]},
                            "output_tensor_ids": ["t::m"]}
-    ops["aten::add::3"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::m"), _t("input::x")]},
+    ops["aten::add::3"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::m"), _t("input::x")], "kwargs": {"alpha": 1}},
                            "output_tensor_ids": ["t::a"]}
     _linear(ops, 4, "t::a", "param::w2", "t::o")
-    ops["aten::add::6"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::o"), _t("t::a")]},
+    ops["aten::add::6"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::o"), _t("t::a")], "kwargs": {"alpha": 1}},
                            "output_tensor_ids": ["t::y"]}
     return _dag(ops, 2, "t::y")
 
@@ -324,7 +324,7 @@ def test_an_in_place_write_into_a_quantized_weight_s_scales_inside_a_segment_is_
     ops["aten::add_::3"] = {"op_type": "aten::add_", "attributes": {"args": [_t("t::s"), {"type": "scalar",
                                                                                           "value": 0.0}]},
                             "output_tensor_ids": ["t::s2"]}
-    ops["aten::add::4"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::h"), _t("t::h")]},
+    ops["aten::add::4"] = {"op_type": "aten::add", "attributes": {"args": [_t("t::h"), _t("t::h")], "kwargs": {"alpha": 1}},
                            "output_tensor_ids": ["t::y"]}
     dag = _dag(ops, 2, "t::y")
     dag["output_tensor_ids"] = ["t::y", "t::s2"]

@@ -123,6 +123,7 @@ def _supports_img2img(family: str, topology: Dict[str, Any], has_vae_enc: bool) 
 def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool, root: Path) -> bool:
     """Video-to-video is declared: by the flow, or by a denoiser told a part of a video or given one to edit; an i2v
     vae_encoder is not enough."""
+    from neurobrix.core.flow.video_start import video_start
     from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
     from neurobrix.core.runtime.resolution.vace_spec import declaration
     if family != "video" or not has_vae_enc:
@@ -130,7 +131,7 @@ def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool, root
     if build_refuses_mode(topology, "v2v"):
         return False
     flow = topology.get("flow") or {}
-    if any(reads(root, topology, str(root)) is not None for reads in (clip_conditioning, declaration)):
+    if any(reads(root, topology, str(root)) is not None for reads in (clip_conditioning, declaration, video_start)):
         return True
     return bool(flow.get("v2v") or flow.get("video_input") or flow.get("supports_v2v"))
 

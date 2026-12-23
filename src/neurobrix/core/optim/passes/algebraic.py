@@ -73,7 +73,7 @@ _VIEW_IDENTITY = {
 # Recorded, deliberately NOT eliminated - see the module docstring.
 _FLOATING_IDENTITY = {"aten::mul", "aten::div", "aten::add"}
 
-_SENTINEL_ENDS = (9223372036854775807, -1)
+_SENTINEL_ENDS = (9223372036854775807,)
 
 
 def scalar(arg) -> object:
@@ -81,6 +81,17 @@ def scalar(arg) -> object:
     if isinstance(arg, dict) and arg.get("type") == "scalar":
         return arg.get("value")
     return None
+
+
+def _is_identity_slice(op: dict, si) -> bool:
+    from neurobrix.core.runtime.op_arguments import op_argument, optional_argument
+    s_attrs = op.get("attributes") or {}
+    dim = op_argument(s_attrs, "dim", 1, op="aten::slice", when_none=0)
+    start = op_argument(s_attrs, "start", 2, op="aten::slice", when_none=0)
+    end, step = optional_argument(s_attrs, "end", 3), optional_argument(s_attrs, "step", 4)
+    if not (isinstance(dim, int) and start == 0 and (step == 1 or step is None)):
+        return False
+    return end in _SENTINEL_ENDS or (isinstance(end, int) and bool(si) and -len(si) <= dim < len(si) and si[dim] == end)
 
 
 def plan_algebraic(dag: dict) -> dict | None:
@@ -127,19 +138,7 @@ def plan_algebraic(dag: dict) -> dict | None:
             identity = (si is not None and si == so)
 
         elif op_type == "aten::slice":
-            args = (op.get("attributes") or {}).get("args") or []
-            if len(args) >= 3:
-                dim, start, end = (scalar(a) for a in args[:3])
-                step = scalar(args[3]) if len(args) > 3 else 1
-                if (isinstance(dim, int) and start == 0
-                        and (step == 1 or step is None)):
-                    si = shape_of(src)
-                    if end in _SENTINEL_ENDS:
-                        identity = True
-                    elif (isinstance(end, int) and si
-                          and -len(si) <= dim < len(si)
-                          and si[dim] == end):
-                        identity = True
+            identity = _is_identity_slice(op, shape_of(src))
 
         elif op_type in _FLOATING_IDENTITY:
             # Counted, never removed. See the docstring: these are

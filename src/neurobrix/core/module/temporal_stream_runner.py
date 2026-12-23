@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List
 
 from neurobrix.core.runtime import symexpr as _symexpr
+from neurobrix.core.runtime.liveness import STATE_OUT_PREFIX
 from neurobrix import branch_door
 
 
@@ -113,11 +114,6 @@ def park_state(x: Any, dim: int, start: int, end: int, step: int = 1, *rest, **k
 
 
 park_state.self_manages_dtype = True
-
-
-#: the op uid of a temporal stream's state outputs (`stream.state_out::<k>`): the stream's own boundary, where a
-#: chunk's state is copied out and what the chunk before it produced is dead
-STATE_OUT_PREFIX = "stream.state_out::"
 
 
 def state_interceptors(decl: Dict[str, Any], park: bool = False) -> Dict[str, Any]:

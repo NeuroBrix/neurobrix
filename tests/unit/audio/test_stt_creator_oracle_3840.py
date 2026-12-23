@@ -224,14 +224,12 @@ def test_whisper_transcribe_find_alignment_and_add_word_timestamps_match_creator
                 "condition_on_previous_text": True, "previous_text_token_id": tk.sot_prev,
                 "previous_text_max_tokens": 223, "previous_text_max_temperature": 0.5,
             },
-            "generation": {
-                "search": {"beam_size": 5, "best_of": 5, "patience": None, "length_penalty": None},
-                "word_timestamps": {
-                    "method": "cross_attention_dtw", "alignment_heads": [[0, 1], [1, 0], [1, 2]],
-                    "subsampling_factor": 2, "median_filter_width": 7,
-                    "prepend_punctuations": "\"'“¿([{-", "append_punctuations": "\"'.。,，!！?？:：”)]}、",
-                    "unspaced_languages": ["zh", "ja", "th", "lo", "my", "yue"],
-                },
+            "search": {"beam_size": 5, "best_of": 5, "patience": None, "length_penalty": None},
+            "word_timestamps": {
+                "method": "cross_attention_dtw", "alignment_heads": [[0, 1], [1, 0], [1, 2]],
+                "subsampling_factor": 2, "median_filter_width": 7,
+                "prepend_punctuations": "\"'“¿([{-", "append_punctuations": "\"'.。,，!！?？:：”)]}、",
+                "unspaced_languages": ["zh", "ja", "th", "lo", "my", "yue"],
             },
         }
 

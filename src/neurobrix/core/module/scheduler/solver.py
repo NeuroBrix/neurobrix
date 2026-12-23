@@ -128,6 +128,12 @@ class Solver:
         self._all = np.asarray(self._draw(num_steps, image_seq_len, frames), dtype=self.dtype)
         self._begin = self._index = 0
 
+    def set_custom_schedule(self, sigmas: np.ndarray, timesteps: np.ndarray) -> None:
+        """Install an explicit `(sigmas[N+1], timesteps[N])` schedule (e.g. video `linear_quadratic`)."""
+        self._hold(np.asarray(sigmas[:-1], dtype=self.dtype), np.asarray(sigmas[-1], dtype=self.dtype))
+        self._all = np.asarray(timesteps, dtype=self.dtype)
+        self._begin = self._index = 0
+
     def _draw(self, num_steps: int, image_seq_len: Optional[int], frames: Optional[int]) -> np.ndarray:
         raise NotImplementedError
 
@@ -368,8 +374,11 @@ class _Multistep(_TrainSigmas):
     def _draw(self, num_steps, image_seq_len, frames):
         total = self.num_train_timesteps
         if self.flow:
-            sigmas = flow_euler.shifted(1.0 - np.linspace(1.0, 1.0 / total, num_steps + 1),
-                                        self.facts["flow_shift"])[:0:-1]
+            if self.facts["flow_sigma_start"] == "one":
+                sigmas = flow_euler.shifted(np.linspace(1.0, 0.0, num_steps + 1)[:-1], self.facts["flow_shift"])
+            else:
+                sigmas = flow_euler.shifted(1.0 - np.linspace(1.0, 1.0 / total, num_steps + 1),
+                                            self.facts["flow_shift"])[:0:-1]
             self._hold(sigmas, 0.0 if self.facts["final_sigmas_type"] == "zero" else sigmas[-1])
             return np.trunc(sigmas * total)      # the scheduler itself cuts its steps to integers
         last, spacing = self._last_timestep(), self.facts["timestep_spacing"]
@@ -392,7 +401,8 @@ class _Multistep(_TrainSigmas):
 
     def _lambda(self, i: int) -> np.ndarray:
         alpha, sigma = self._pair(i)
-        return np.log(alpha) - np.log(sigma)
+        with np.errstate(divide="ignore"):
+            return np.log(alpha) - np.log(sigma)
 
     def noise_blend(self):
         self._drawn()
@@ -445,7 +455,8 @@ class DPMMultistep(_Multistep):
             r0 = (here - self._lambda(i - 1)) / h
             if order == 2:
                 slope = 0.5 * base if self.facts["solver_type"] == "midpoint" else -scale * (phi1 / z - 1)
-                terms = {"m0": _number(base + slope / r0), "m1": _number(-slope / r0)}
+                corr = np.zeros_like(slope) if not np.all(np.isfinite(r0)) else slope / r0
+                terms = {"m0": _number(base + corr), "m1": _number(-corr)}
             else:
                 r1 = (self._lambda(i - 1) - self._lambda(i - 2)) / h
                 slope = -scale * (phi1 / z - 1)

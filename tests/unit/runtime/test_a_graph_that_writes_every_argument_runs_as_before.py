@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, op_argument
 
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 MB = 1024 * 1024
@@ -55,16 +56,22 @@ def _twin(branch, module):
     ({"args": [_t("x"), _s(None)], "kwargs": {"dim": _s(7)}}, 7),
     ({"args": [_t("x"), _s(2)], "dim": 9}, 2),
     ({"args": [_t("x")], "kwargs": {"dim": _s(5)}, "dim": 9}, 5),
-    ({"args": [_t("x")]}, "schema"),
+    ({"args": [_t("x"), _s(None)]}, "schema"),
 ])
 def test_an_argument_is_read_at_its_place(attrs, read):
-    assert graph_argument(attrs, "dim", 1, "schema") == read
+    assert op_argument(attrs, "dim", 1, op="aten::test", when_none="schema") == read
+
+
+def test_an_absent_argument_is_refused_by_name():
+    with pytest.raises(match="dim"):
+        op_argument({"args": [_t("x")]}, "dim", 1, op="aten::test", when_none="schema")
 
 
 def test_a_keyword_only_argument_is_never_read_among_the_positions():
     attrs = {"args": [_s("tanh")], "kwargs": {"approximate": _s("none")}}
-    assert graph_argument(attrs, "approximate", None, "schema") == "none"
-    assert graph_argument({"args": [_s("tanh")]}, "approximate", None, "schema") == "schema"
+    assert op_argument(attrs, "approximate", None, op="aten::gelu", when_none="schema") == "none"
+    with pytest.raises(match="approximate"):
+        op_argument({"args": [_s("tanh")]}, "approximate", None, op="aten::gelu", when_none="schema")
 
 
 ASKS_NOTHING = {"dtype": F32, "layout": _s(None), "device": _s(None), "pin_memory": _s(None),
@@ -95,11 +102,11 @@ def _modulation(gain=(), bias=(), gain_kw=None, bias_kw=None):
 
 
 @pytest.mark.parametrize("how, fused", [
-    ({}, True),
+    ({"gain": (_s(None),), "bias": (_s(None),)}, True),
     ({"gain": (_s(1),), "bias": (_s(1),)}, True),
     ({"gain_kw": {"alpha": _s(1)}, "bias_kw": {"alpha": _s(1)}}, True),
-    ({"gain": (_s(2),)}, False), ({"gain_kw": {"alpha": _s(2)}}, False),
-    ({"bias": (_s(2),)}, False), ({"bias_kw": {"alpha": _s(2)}}, False),
+    ({"gain": (_s(2),), "bias": (_s(1),)}, False), ({"gain_kw": {"alpha": _s(2)}, "bias": (_s(1),)}, False),
+    ({"gain": (_s(1),), "bias": (_s(2),)}, False), ({"gain": (_s(1),), "bias_kw": {"alpha": _s(2)}}, False),
 ])
 def test_a_block_s_modulation_is_fused_whatever_its_additions_write(how, fused):
     from neurobrix.core.optim.adaln_match import find_adaln_chains
@@ -123,13 +130,15 @@ def test_a_plain_cast_to_float32_is_recognised_with_its_null_arguments(branch):
 def test_an_addition_s_factor_is_read_where_it_is_written():
     from neurobrix.core.runtime.op_arguments import adds_unscaled as one
     ab = [_t("a"), _t("b")]
-    assert one(_op("aten::add", "ab", "c", ab)) and one(_op("aten::add", "ab", "c", [*ab, _s(1)]))
+    assert one(_op("aten::add", "ab", "c", [*ab, _s(None)])) and one(_op("aten::add", "ab", "c", [*ab, _s(1)]))
+    with pytest.raises(match="alpha"):
+        one(_op("aten::add", "ab", "c", ab))
     assert not one(_op("aten::add", "ab", "c", [*ab, _s(2)]))
     assert not one(_op("aten::add", "ab", "c", ab, {"alpha": _s(2)}))
 
 
 @BRANCHES
-@pytest.mark.parametrize("args, kwargs, fused", [((), {}, 1), ((_s(1),), {}, 1), ((), {"alpha": _s(1)}, 1),
+@pytest.mark.parametrize("args, kwargs, fused", [((_s(None),), {}, 1), ((_s(1),), {}, 1), ((), {"alpha": _s(1)}, 1),
                                                  ((_s(2),), {}, 0), ((), {"alpha": _s(2)}, 0)])
 def test_a_norm_absorbs_a_plain_residual_addition_only(branch, args, kwargs, fused):
     shape = [2, 8, 16]
@@ -165,7 +174,7 @@ def _gated_unit(kwargs):
     return tensors, ops, list(ops)
 
 
-@pytest.mark.parametrize("kwargs, read", [({}, "none"), ({"approximate": _s("tanh")}, "tanh"),
+@pytest.mark.parametrize("kwargs, read", [({"approximate": _s(None)}, "none"), ({"approximate": _s("tanh")}, "tanh"),
                                           ({"approximate": _s("none")}, "none"), ({"approximate": _s("fast")}, None)])
 def test_a_gelu_s_approximation_is_read_and_an_unknown_one_is_fused_by_no_pass(kwargs, read):
     from neurobrix.core.optim.passes import fusion_vertical
@@ -229,8 +238,8 @@ def _masked_attention(*after_mask, kwargs=None):
             "execution_order": list(ops)}
 
 
-WRITINGS = {"omitted": ((), {}), "written": ((_s(0.0), _s(False)), {"scale": _s(None), "enable_gqa": _s(False)}),
-            "written to the dropout": ((_s(0.0),), {}), "by name": ((), {"dropout_p": _s(0.0), "is_causal": _s(False)})}
+WRITINGS = {"explicit null": ((_s(None), _s(None)), {}), "written": ((_s(0.0), _s(False)), {"scale": _s(None), "enable_gqa": _s(False)}),
+            "written to the dropout": ((_s(0.0), _s(None)), {}), "by name": ((), {"dropout_p": _s(0.0), "is_causal": _s(False)})}
 
 
 @pytest.mark.parametrize("writing", WRITINGS)
@@ -244,8 +253,8 @@ def test_a_causal_mask_spelled_out_becomes_the_flag_at_the_flag_s_place(writing)
     attrs = dag["ops"]["sdpa"]["attributes"]
     assert dag["ops"]["sdpa"]["input_tensor_ids"] == ["input::q", "input::k", "input::v"]
     assert attrs["args"][3] == _s(None), "the mask's place holds null, so what follows keeps its own"
-    assert graph_argument(attrs, "is_causal", 5, False) is True
-    assert graph_argument(attrs, "dropout_p", 4, 0.0) == 0.0
+    assert op_argument(attrs, "is_causal", 5, op="aten::scaled_dot_product_attention", when_none=False) is True
+    assert op_argument(attrs, "dropout_p", 4, op="aten::scaled_dot_product_attention", when_none=0.0) == 0.0
     if len(attrs["args"]) > 5:
         assert "is_causal" not in attrs["kwargs"], "one argument written twice is refused by the call"
 
@@ -418,10 +427,10 @@ def test_a_flip_s_dimensions_are_read_under_their_own_name(branch):
 
 @BRANCHES
 @pytest.mark.parametrize("tail, kwargs, sliced", [
-    ((), {}, True), ((_s(None), _s(0.0), _s(False)), {"scale": _s(None)}, True),
+    ((_s(None), _s(None), _s(None)), {}, True), ((_s(None), _s(0.0), _s(False)), {"scale": _s(None)}, True),
     ((), {"dropout_p": _s(0.0), "is_causal": _s(False)}, True),
-    ((_s(None), _s(0.0), _s(True)), {}, False), ((), {"is_causal": _s(True)}, False),
-    ((_s(None), _s(0.1), _s(False)), {}, False), ((), {"dropout_p": _s(0.1)}, False)])
+    ((_s(None), _s(0.0), _s(True)), {}, False), ((), {"dropout_p": _s(0.0), "is_causal": _s(True)}, False),
+    ((_s(None), _s(0.1), _s(False)), {}, False), ((), {"dropout_p": _s(0.1), "is_causal": _s(False)}, False)])
 def test_an_attention_s_queries_are_sliced_only_when_its_flags_allow_it(branch, tail, kwargs, sliced):
     q, kv = [1, 2, _sym("s1"), 16], [1, 2, 32, 16]
     op = _op("aten::scaled_dot_product_attention", ["x", "k", "v"], ["y"], [_t("x"), _t("k"), _t("v"), *tail], kwargs)
@@ -435,7 +444,7 @@ def test_the_router_s_choice_reads_its_count_and_its_order():
     from neurobrix.core.runtime.graph import moe_choice_fusion as M
     topk = _op("aten::topk", ["x"], ["v", "i"], [_t("x"), _s(6), _s(-1), _s(False), _s(True)])
     assert (M.topk_k(topk), M._topk_largest(topk)) == (6, False)
-    bare = _op("aten::topk", ["x"], ["v", "i"], [_t("x"), _s(6)])
+    bare = _op("aten::topk", ["x"], ["v", "i"], [_t("x"), _s(6), _s(-1), _s(None)])
     assert (M.topk_k(bare), M._topk_largest(bare)) == (6, True)
 
 
@@ -463,7 +472,7 @@ def test_a_speech_graph_s_axes_are_read_where_they_are_written():
     causal = lambda *tail, **kw: SP._op_is_causal_sdpa(                          # noqa: E731
         _op("aten::scaled_dot_product_attention", ["q", "k", "v"], ["y"], [_t("q"), _t("k"), _t("v"), *tail], kw), {}, set())
     assert causal(_s(None), _s(0.0), _s(True)) and causal(is_causal=_s(True)) and causal(is_causal=True)
-    assert not causal(_s(None), _s(0.0), _s(False)) and not causal()
+    assert not causal(_s(None), _s(0.0), _s(False)) and not causal(_s(None), _s(0.0), _s(None))
 
 
 @pytest.mark.parametrize("kind, args, safe", [

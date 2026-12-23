@@ -77,8 +77,9 @@ def _graph():
                                       producer_op_uid="aten.mul::0", output_index=0,
                                       output_name="out"),
     }
-    ops = {"aten.add::0": _op("aten.add::0", "aten::add", ["input::x", POS],
+    ops = {"aten.add::0": {**_op("aten.add::0", "aten::add", ["input::x", POS],
                               "aten.add::0::out_0"),
+                           "attributes": {"args": [{"type": "tensor", "tensor_id": "input::x"}, {"type": "tensor", "tensor_id": POS}], "kwargs": {"alpha": 1}}},
            "aten.mul::0": _op("aten.mul::0", "aten::mul", ["aten.add::0::out_0", "param::w"],
                               "aten.mul::0::out_0")}
     return {"component_name": COMPONENT, "format": "tensor_dag", "version": "0.1",

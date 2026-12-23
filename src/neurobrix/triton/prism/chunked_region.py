@@ -42,7 +42,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument, optional_argument
 from neurobrix.core.runtime.symbols import InputSource, lengths_read, op_symbols, output_symbols, source_of
 
 FREE, SLICE, CONTRACT, MIX = "free", "slice", "contract", "mix"
@@ -815,8 +815,13 @@ class TokenAxis:
 
     def _dim_arg(self, op: Dict[str, Any], rank: int) -> Optional[List[int]]:
         """The dims a dim-taking op works over, or None for all of them."""
-        name = "dims" if _short(str(op.get("op_type") or "")) == "flip" else "dim"
-        raw = graph_argument(op.get("attributes") or {}, name, 1, None)
+        short = _short(str(op.get("op_type") or ""))
+        name = "dims" if short == "flip" else "dim"
+        attrs = op.get("attributes") or {}
+        if short in ("sum", "mean", "any", "all", "max", "min", "std", "prod", "var", "std_mean", "var_mean"):
+            raw = optional_argument(attrs, name, 1)
+        else:
+            raw = op_argument(attrs, name, 1, op=op.get("op_type") or "op", when_none=None)
         if raw is None:
             return None
         if isinstance(raw, list):
@@ -845,7 +850,7 @@ class TokenAxis:
             # aten's positions: split / split_with_sizes / chunk (x, n, dim); slice (x, dim, start,
             # end, step); select / narrow (x, dim, ...); unbind (x, dim).
             pos = 2 if ty in ("split", "split_with_sizes", "chunk") else 1
-            d = graph_argument(op.get("attributes") or {}, "dim", pos, 0)
+            d = op_argument(op.get("attributes") or {}, "dim", pos, op=op.get("op_type") or "op", when_none=0)
             if not isinstance(d, int) or isinstance(d, bool):
                 raise _Mix(f"{ty} along an unknown dimension")
             if lay.axis == d % rank:
@@ -1080,8 +1085,8 @@ class TokenAxis:
         ty = _short(str(op.get("op_type") or ""))
         attrs = op.get("attributes") or {}
         at_causal, at_dropout = _SDPA_FLAGS[ty]
-        causal = graph_argument(attrs, "is_causal", at_causal, False)
-        dropout = graph_argument(attrs, "dropout_p", at_dropout, 0.0)
+        causal = op_argument(attrs, "is_causal", at_causal, op="aten::scaled_dot_product_attention", when_none=False)
+        dropout = op_argument(attrs, "dropout_p", at_dropout, op="aten::scaled_dot_product_attention", when_none=0.0)
         if dropout not in (0, 0.0, None, False):
             raise _Mix("attention with dropout draws random numbers per position")
         q, k, v = ins[0], ins[1], ins[2]

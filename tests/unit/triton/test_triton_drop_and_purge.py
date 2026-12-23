@@ -151,7 +151,7 @@ def test_drop_uses_current_fingerprint_not_stale_sorted_manifest(tmp_path, monke
     comp_dir = model_dir / "components" / "lm"
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
-    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"tensors": {"w": "shard_0.safetensors"}}), encoding="utf-8")
 
     # Stale cache dir that sorts alphabetically BEFORE any real fingerprint
     q_triton = tmp_path / "cache" / "quant" / "triton"
@@ -298,7 +298,7 @@ def test_a_drop_whose_cache_an_eviction_removed_first_refuses_and_keeps_the_shar
     comp_dir = model_dir / "components" / "lm"
     comp_dir.mkdir(parents=True)
     (comp_dir / "shard_0.safetensors").write_bytes(b"orig")
-    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"tensors": {"w": "shard_0.safetensors"}}), encoding="utf-8")
     cache = tmp_path / "cache" / "quant" / "triton" / "fp_evicted"
     cache.mkdir(parents=True)
     (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm"}),
@@ -337,7 +337,7 @@ def test_a_purge_that_runs_during_a_drop_never_loses_the_weights(tmp_path, monke
     comp_dir.mkdir(parents=True)
     shard = comp_dir / "shard_0.safetensors"
     shard.write_bytes(b"orig")
-    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"tensors": {"w": "shard_0.safetensors"}}), encoding="utf-8")
     cache = quant_cache_root("triton") / "ModelRace_lm_fp"
     cache.mkdir(parents=True)
     (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",
@@ -405,7 +405,7 @@ def _dropped_component_fixture(tmp_path, monkeypatch, name="ModelDrop"):
     comp_dir.mkdir(parents=True)
     shard = comp_dir / "shard_0.safetensors"
     shard.write_bytes(b"orig")
-    (comp_dir / "weights_index.json").write_text(json.dumps({"w": "shard_0.safetensors"}), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps({"tensors": {"w": "shard_0.safetensors"}}), encoding="utf-8")
     cache = quant_cache_root("triton") / f"{name}_lm_fp"
     cache.mkdir(parents=True)
     (cache / "manifest.json").write_text(json.dumps({"nbx_path": str(model_dir.resolve()), "component": "lm",

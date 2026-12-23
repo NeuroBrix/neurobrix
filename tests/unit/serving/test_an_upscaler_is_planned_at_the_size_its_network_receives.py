@@ -136,7 +136,7 @@ def daemon(request, tmp_path, monkeypatch):
             return {}
             yield
 
-    def solve(hw, config):
+    def solve(hw, config, request=None):
         e.log.append(("plan", (config.height, config.width)))
         if e.refused:
             raise RuntimeError(e.refused)

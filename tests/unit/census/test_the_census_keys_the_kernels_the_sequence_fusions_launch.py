@@ -67,16 +67,16 @@ def graph(detach: bool = False) -> dict:
         w = add("aten.detach::0", "aten::detach", ["param::w"], [8])
     s = add("aten.silu::0", "aten::silu", ["input::g"], [4, 8])
     add("aten.mul::0", "aten::mul", [s, "input::u"], [4, 8])
-    e = add("aten.gelu::0", "aten::gelu", ["input::g2"], [4, 8])
+    e = add("aten.gelu::0", "aten::gelu", ["input::g2"], [4, 8], kwargs={"approximate": "none"})
     add("aten.mul::1", "aten::mul", [e, "input::u2"], [4, 8])
-    h = add("aten.add::0", "aten::add", ["input::x", "input::r"], [4, 8])
+    h = add("aten.add::0", "aten::add", ["input::x", "input::r"], [4, 8], kwargs={"alpha": 1})
     hf = add("aten._to_copy::0", "aten::_to_copy", [h], [4, 8], "float32",
              kwargs={"dtype": {"type": "dtype", "value": "torch.float32"}})
     add("custom.rms_norm::0", "custom::rms_norm", [hf, w], [4, 8], kwargs={"epsilon": 1e-6})
     gain = add("aten.add::1", "aten::add", ["input::scale"], [2, 1, 8],
-               args=[T_("input::scale"), {"type": "scalar", "value": 1}])
+               args=[T_("input::scale"), {"type": "scalar", "value": 1}], kwargs={"alpha": 1})
     p = add("aten.mul::2", "aten::mul", ["input::xn", gain], [2, 4, 8])
-    add("aten.add::2", "aten::add", [p, "input::shift"], [2, 4, 8])
+    add("aten.add::2", "aten::add", [p, "input::shift"], [2, 4, 8], kwargs={"alpha": 1})
     return {"tensors": t, "ops": ops, "execution_order": order, "input_tensor_ids": [k for k in t if "input::" in k],
             "output_tensor_ids": [order[-1] + "::out_0"], "component_name": COMP}
 

@@ -29,7 +29,8 @@ from neurobrix.core.runtime.capabilities import describe_container_capabilities
 from neurobrix.core.runtime.flow_reads import index_of
 from neurobrix.core.runtime.graph.moe_fusion import _scalar_args, _topk_selects_largest
 from neurobrix.core.runtime.graph.sdpa_layout import _swaps_last_two
-from neurobrix.core.runtime.op_arguments import graph_argument, mul_has_large_scalar, positional_scalars
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.op_arguments import mul_has_large_scalar, op_argument, positional_scalars
 from neurobrix.core.runtime.tied_weights import ties_of
 from neurobrix.core.state.recurrent_spec import discover_recurrent_ops
 
@@ -296,7 +297,7 @@ def test_absent_and_null_keep_default_and_symbolic_is_never_a_number():
     assert _triangular_diagonal({"attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "scalar", "value": None}]}}) == 0
 
     # Symbolic end/start in rope_fusion -> False (never read as int)
-    sym_left = {"attributes": {"kwargs": {"dim": -1, "start": {"type": "symbol", "id": "s0"}, "end": 4}}}
+    sym_left = {"attributes": {"kwargs": {"dim": -1, "start": {"type": "symbol", "id": "s0"}, "end": 4, "step": None}}}
     assert _halves_of([1, 2, 16, 8], sym_left, right, cat) is False
 
     # Symbolic scalar in mul_has_large_scalar -> False, bool True -> False
@@ -340,7 +341,7 @@ def test_absent_and_null_keep_default_and_symbolic_is_never_a_number():
                 "op_type": "aten::conv1d",
                 "input_tensor_ids": ["x", "w"],
                 "output_tensor_ids": ["c_out"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "w"}, None, None], "kwargs": {"padding": 2, "groups": 4}},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "w"}, None, None], "kwargs": {"padding": 2, "dilation": None, "groups": 4}},
             },
             "sl": {
                 "op_type": "aten::slice",
