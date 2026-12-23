@@ -290,7 +290,6 @@ def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
 #: What the container decides beyond its family's list.
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
-    "presence_penalty": lambda m, g: "presence_penalty" in FLOW_SAMPLING.get(m.flow.get("type", ""), ()),
     "documents": lambda m, g: g.get("chat_mode") is not False and _template_uses_documents(m),
     "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
@@ -300,7 +299,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
-    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
+    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
     **{opt: _is_encoder_decoder for opt in (

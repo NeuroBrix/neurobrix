@@ -437,20 +437,20 @@ def test_a12_a13_fit_conversation_preserves_reasoning_and_documents_and_chat_cli
     granite_tpl = "{% for document in documents %}{{ document['text'] }}{% endfor %}{% if controls %}{{ controls | tojson }}{% endif %}"
     ctk: dict = {"controls": {"citations": True}}
     notes = routes._apply_documents_and_controls(
-        {"documents": [{"text": "doc A"}, {"text": "doc B"}]}, granite_tpl, ctk
+        [{"text": "doc A"}, {"text": "doc B"}], granite_tpl, ctk
     )
     assert notes == [] and len(ctk["documents"]) == 2
 
     with pytest.raises(api_errors.ApiError) as exc_info:
-        routes._apply_documents_and_controls({"documents": [{"title": "no text"}]}, granite_tpl, {})
+        routes._apply_documents_and_controls([{"title": "no text"}], granite_tpl, {})
     assert exc_info.value.status == 400 and "text" in str(exc_info.value.message)
 
     plain_tpl = "{% for m in messages %}{{ m['content'] }}{% endfor %}"
     ctk_plain: dict = {}
-    notes_plain = routes._apply_documents_and_controls({"documents": [{"text": "x"}]}, plain_tpl, ctk_plain)
+    notes_plain = routes._apply_documents_and_controls([{"text": "x"}], plain_tpl, ctk_plain)
     assert "documents" not in ctk_plain and len(notes_plain) == 1
 
-    notes_ctrl = routes._apply_documents_and_controls({}, granite_tpl, {"controls": {"citations": True}})
+    notes_ctrl = routes._apply_documents_and_controls(None, granite_tpl, {"controls": {"citations": True}})
     assert len(notes_ctrl) == 1 and "documents" in notes_ctrl[0].lower()
 
     # 3. CLI chat _chat_gen_kwargs forwards presence_penalty, clear_thinking, and logs controls without documents
@@ -818,3 +818,125 @@ def test_a13_prompt_length_counts_documents_and_controls():
     assert len(long_ids) == len(short_ids) + 210
     with pytest.raises(ValueError, match="text"):
         prompt_token_ids(tok, "hi", {"chat_mode": True}, False, True, documents=[{"bad": 1}])
+
+
+def test_e2e_cli_parser_to_settle_to_inputs_to_sampler_all_families(tmp_path):
+    """QA blocking 1 & 2: real CLI parser -> real request_options.settle -> _bind_draws -> resolve_sampling -> sampler."""
+    import json
+    from types import SimpleNamespace
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import _bind_draws
+    from neurobrix.core.runtime.request_options import model_of, settle
+    from neurobrix.core.module.sampling_contract import resolve_sampling
+
+    full_tpl = (
+        "{% if enable_thinking %}<think>{% endif %}"
+        "{% if clear_thinking %}{% endif %}"
+        "{% for document in documents %}{{ document['text'] }}{% endfor %}"
+        "{% if controls %}{{ controls | tojson }}{% endif %}"
+        "{% for m in messages %}{{ m['content'] }}{% endfor %}"
+    )
+    tok_dir = tmp_path / "modules" / "tokenizer"
+    tok_dir.mkdir(parents=True)
+    (tok_dir / "tokenizer_config.json").write_text(json.dumps({"chat_template": full_tpl}), encoding="utf-8")
+
+    doc_file = tmp_path / "docs.json"
+    doc_file.write_text(json.dumps([{"text": "fact 1"}]), encoding="utf-8")
+
+    parser = create_parser()
+    args = parser.parse_args([
+        "run", "--model", "m", "--prompt", "hi",
+        "--presence-penalty", "1.5", "--documents", str(doc_file),
+        "--citations", "--hallucinations", "--no-clear-thinking", "--no-thinking",
+    ])
+    llm_defaults = {
+        "chat_mode": True, "temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.0,
+        "repetition_penalty": 1.0, "presence_penalty": 0.0,
+        "without_thinking": {
+            "temperature": 0.7, "top_k": 20, "top_p": 0.80, "min_p": 0.0,
+            "presence_penalty": 1.2, "repetition_penalty": 1.0,
+        },
+    }
+    llm_model = model_of(tmp_path, {"model_name": "m", "family": "llm"},
+                         {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_text"}}},
+                         llm_defaults)
+    settled_llm = settle(llm_model, vars(args))
+    assert settled_llm.unread == (), f"Unexpected unread on llm: {settled_llm.unread}"
+
+    # Bind inputs and resolve sampling: --presence-penalty 1.5 wins over without_thinking's 1.2, while top_p=0.80 comes from without_thinking
+    inputs: dict = {}
+    _bind_draws(args, inputs)
+    inputs["global.enable_thinking"] = bool(args.thinking)
+    samp = resolve_sampling(SimpleNamespace(resolved=inputs), llm_defaults, "e2e-llm")
+    assert samp["presence_penalty"] == 1.5 and samp["top_p"] == 0.80 and samp["temperature"] == 0.7
+
+    # VLM, audio_llm, multimodal accept --presence-penalty through real settle(); stt rejects it as unread
+    for family, flow_type, extra_req in (
+        ("vlm", "vlm", {}),
+        ("audio_llm", "audio_llm", {}),
+        ("multimodal", "vlm", {"mode": "text"}),
+    ):
+        m = model_of(tmp_path, {"model_name": "m", "family": family}, {"flow": {"type": flow_type}}, llm_defaults)
+        s = settle(m, {"prompt": "hi", "presence_penalty": 1.5, **extra_req})
+        assert "presence_penalty" not in s.unread, f"presence_penalty dropped on {family}"
+
+    stt_m = model_of(tmp_path, {"model_name": "m", "family": "stt"}, {"flow": {"type": "encoder_decoder"}}, llm_defaults)
+    assert "presence_penalty" in settle(stt_m, {"audio": "a.wav", "presence_penalty": 1.5}).unread
+
+
+def test_e2e_turns_no_thinking_and_chat_cli_no_thinking_and_notes(capsys):
+    """QA items 3, 5, 7: run --turns --no-thinking sets enable_thinking in template; chat --no-thinking works; _say_reply prints note."""
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import _session_template_kwargs
+    from neurobrix.cli.commands.chat import _chat_gen_kwargs, _say_reply
+
+    think_tpl = "{% if enable_thinking %}<think>{% endif %}{% for m in messages %}{{ m['content'] }}{% endfor %}"
+
+    class _Tok:
+        def chat_template_text(self):
+            return think_tpl
+
+    parser = create_parser()
+    run_args = parser.parse_args(["run", "--model", "m", "--turns", "t.json", "--no-thinking"])
+    ctk = _session_template_kwargs(run_args, _Tok(), defaults={"chat_mode": True})
+    assert ctk == {"enable_thinking": False}
+
+    chat_args = parser.parse_args(["chat", "--model", "m", "--no-thinking", "--presence-penalty", "1.5"])
+    kw = _chat_gen_kwargs(chat_args)
+    assert kw["presence_penalty"] == 1.5
+    assert kw["chat_template_kwargs"] == {"enable_thinking": False}
+
+    _say_reply({"text": "hello", "note": "chat template does not declare 'clear_thinking'; ignored"})
+    out = capsys.readouterr().out
+    assert "[Info] chat template does not declare 'clear_thinking'; ignored" in out
+    assert "Assistant: hello" in out
+
+
+def test_e2e_http_ctk_documents_validated_and_controls_on_non_controls_template():
+    """QA items 4 & 6: chat_template_kwargs.documents validated (400 on missing text); controls ignored when template does not declare it."""
+    from neurobrix.serving.openai_api import routes, errors as api_errors
+    from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs
+
+    granite_tpl = "{% for document in documents %}{{ document['text'] }}{% endfor %}{% if controls %}{{ controls | tojson }}{% endif %}"
+    # Valid chat_template_kwargs.documents (even > 4096 bytes) succeeds and places ctk["documents"]
+    big_doc = [{"text": "A" * 5000}]
+    ctk_ok, notes_ok = routes._template_kwargs_and_notes({"chat_template_kwargs": {"documents": big_doc}}, granite_tpl)
+    assert ctk_ok["documents"] == big_doc and notes_ok == []
+
+    # Invalid chat_template_kwargs.documents missing 'text' raises 400 naming 'text'
+    with pytest.raises(api_errors.ApiError) as exc:
+        routes._template_kwargs_and_notes({"chat_template_kwargs": {"documents": [{"title": "no text"}]}}, granite_tpl)
+    assert exc.value.status == 400 and "missing required key 'text'" in str(exc.value.message)
+
+    with pytest.raises(api_errors.ApiError) as exc2:
+        routes._template_kwargs_and_notes(
+            {"documents": [{"text": "a"}], "chat_template_kwargs": {"documents": [{"text": "b"}]}}, granite_tpl,
+        )
+    assert exc2.value.status == 400
+
+    # Template reads documents but NOT controls -> controls dropped with info note
+    docs_no_ctrl_tpl = "{% for document in documents %}{{ document['text'] }}{% endfor %}"
+    tpl_kw: dict = {}
+    notes = apply_document_kwargs(tpl_kw, [{"text": "ok"}], {"citations": True}, docs_no_ctrl_tpl)
+    assert tpl_kw == {"documents": [{"text": "ok"}]}
+    assert len(notes) == 1 and "controls" in notes[0]

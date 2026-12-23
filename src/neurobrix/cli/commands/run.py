@@ -441,34 +441,23 @@ def load_turns(args):
     return turns
 
 
-def _session_template_kwargs(args, tokenizer) -> dict:
-    """Template kwargs (`clear_thinking`, `documents`, `controls`) from CLI flags, validated against the tokenizer."""
+def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
+    """Template kwargs (`enable_thinking`, `clear_thinking`, `documents`, `controls`) from CLI flags, validated."""
     from neurobrix.core.module.tokenizer.chat_template import (
-        controls_without_documents_note, declared_kwargs, tokenizer_chat_template_text, validate_documents,
+        apply_document_kwargs, declared_kwargs, tokenizer_chat_template_text, validate_thinking_toggle,
     )
     tpl = tokenizer_chat_template_text(tokenizer)
     ctk: dict = {}
+    if getattr(args, "thinking", None) is not None:
+        ctk.update(validate_thinking_toggle(bool(args.thinking), tpl, defaults=defaults))
     if getattr(args, "clear_thinking", None) is not None:
         if "clear_thinking" in declared_kwargs(tpl):
             ctk["clear_thinking"] = bool(args.clear_thinking)
         else:
             log.info("--clear-thinking / --no-clear-thinking is not read by this model's chat template: ignored")
-    docs_path = getattr(args, "documents", None)
-    if docs_path:
-        raw_docs = json.loads(Path(docs_path).read_text(encoding="utf-8"))
-        docs, note = validate_documents(raw_docs, tpl)
-        if note:
-            log.info(note)
-        elif docs is not None:
-            ctk["documents"] = docs
-    controls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)}
-    if controls:
-        if note := controls_without_documents_note(controls, ctk.get("documents")):
-            log.info(note)
-        elif "controls" in declared_kwargs(tpl):
-            ctk["controls"] = controls
-        else:
-            log.info("--citations / --hallucinations is not read by this model's chat template: ignored")
+    docs, controls = _cli_documents_and_controls(args)
+    for _note in apply_document_kwargs(ctk, docs, controls, tpl):
+        log.info(_note)
     return ctk
 
 
@@ -489,7 +478,7 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     if tokenizer is None:
         raise SystemExit("ERROR: --turns renders the conversation with the model's tokenizer; the run loaded none")
     ceiling, source = session_ceiling(getattr(execution_plan, "kv_cache_plan", None))
-    ctk = _session_template_kwargs(args, tokenizer)
+    ctk = _session_template_kwargs(args, tokenizer, defaults=pkg.defaults)
     session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                   policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")),
                                   chat_template_kwargs=ctk)

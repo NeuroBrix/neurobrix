@@ -297,6 +297,8 @@ def apply_document_kwargs(tpl_kwargs: dict, documents, controls, template: str |
     if controls is not None:
         if ctrl_note := controls_without_documents_note(controls, tpl_kwargs.get("documents")):
             notes.append(ctrl_note)
+        elif "controls" not in (declared_kwargs(template) if template else frozenset()):
+            notes.append("controls is not read by this model's chat template: ignored")
         else:
             tpl_kwargs["controls"] = controls
     return notes

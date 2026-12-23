@@ -879,6 +879,11 @@ class InferenceEngine:
         import gc
         gc.collect()
 
+    @property
+    def last_chat_notes(self) -> list:
+        """Info notes from the latest `chat()` turn (ignored template kwargs / controls)."""
+        return list(getattr(self, "_last_chat_notes", ()))
+
     def chat(self, message: str, **kwargs) -> str:
         """
         Multi-turn chat for LLM models. The session owns the KV cache: turn n prefills only
@@ -892,9 +897,11 @@ class InferenceEngine:
         from neurobrix.core.runtime.prompt_length import declared_context_keeps
         declared_context_keeps(self._pkg.defaults, "a chat session")
         ctk = kwargs.pop("chat_template_kwargs", None)
+        self._last_chat_notes = []
         if ctk:
             from neurobrix.core.module.tokenizer.chat_template import validate_session_template_kwargs
             ctk, _notes = validate_session_template_kwargs(ctk, self.chat_template_text())
+            self._last_chat_notes = list(_notes)
             for _n in _notes:
                 _log.info(_n)
         decode = self._decode_inputs(kwargs)

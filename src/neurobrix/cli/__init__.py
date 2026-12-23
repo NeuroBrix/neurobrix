@@ -277,10 +277,15 @@ def _add_text_turn_arguments(p):
 
 
 def _add_chat_sampling_and_turn_arguments(p):
-    """Sampling and turn flags of `chat` (temperature, repetition_penalty, plus shared text-turn flags)."""
+    """Sampling and turn flags of `chat` (temperature, repetition_penalty, thinking, plus shared text-turn flags)."""
     p.add_argument('--temperature', type=float, default=None, help='Sampling temperature')
     p.add_argument('--repetition-penalty', type=float, default=None, dest='repetition_penalty',
                    help='Repetition penalty (1.0 = none)')
+    think_g = p.add_mutually_exclusive_group()
+    think_g.add_argument('--thinking', action='store_true', default=None, dest='thinking',
+                         help='Enable model thinking where the chat template declares enable_thinking')
+    think_g.add_argument('--no-thinking', action='store_false', dest='thinking',
+                         help='Disable model thinking where the chat template declares enable_thinking')
     _add_text_turn_arguments(p)
 
 

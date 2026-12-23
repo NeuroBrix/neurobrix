@@ -397,27 +397,29 @@ def _copy_message_extras(m: Dict[str, Any], msg: Dict[str, Any], idx: int) -> No
             msg[key] = m[key]
 
 
-def _apply_documents_and_controls(body: Dict[str, Any], template: str, ctk: Dict[str, Any]) -> List[str]:
-    """Validate top-level `documents` and `controls` against the chat template; return client-visible info notes."""
-    from neurobrix.core.module.tokenizer.chat_template import controls_without_documents_note, validate_documents
-    notes: List[str] = []
-    if "documents" in body and body["documents"] is not None:
-        try:
-            docs, doc_note = validate_documents(body["documents"], template)
-        except ValueError as exc:
-            raise errors.ApiError(400, str(exc), param="documents") from exc
-        if docs is not None:
-            ctk["documents"] = docs
-        if doc_note:
-            notes.append(doc_note)
-    if ctrl_note := controls_without_documents_note(ctk.get("controls"), ctk.get("documents")):
-        notes.append(ctrl_note)
-    return notes
+def _apply_documents_and_controls(raw_docs: Any, template: str, ctk: Dict[str, Any]) -> List[str]:
+    """Validate `documents` and `controls` against `template`, attaching them to `ctk` and returning client notes."""
+    from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs
+    raw_controls = ctk.pop("controls", None)
+    try:
+        return apply_document_kwargs(ctk, raw_docs, raw_controls, template)
+    except ValueError as exc:
+        raise errors.ApiError(400, str(exc), param="documents") from exc
 
 
 def _template_kwargs_and_notes(body: Dict[str, Any], template: str) -> Tuple[Dict[str, Any], List[str]]:
-    ctk = _parse_chat_template_kwargs(body, template)
-    return ctk, _apply_documents_and_controls(body, template, ctk)
+    raw_docs = body.get("documents")
+    parse_body = body
+    raw_ctk = body.get("chat_template_kwargs")
+    if isinstance(raw_ctk, dict) and "documents" in raw_ctk:
+        ctk_docs = raw_ctk["documents"]
+        if raw_docs is not None and ctk_docs is not None:
+            raise errors.ApiError(400, "`documents` conflicts with `chat_template_kwargs.documents`", param="documents")
+        if raw_docs is None:
+            raw_docs = ctk_docs
+        parse_body = {**body, "chat_template_kwargs": {k: v for k, v in raw_ctk.items() if k != "documents"}}
+    ctk = _parse_chat_template_kwargs(parse_body, template)
+    return ctk, _apply_documents_and_controls(raw_docs, template, ctk)
 
 
 def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
