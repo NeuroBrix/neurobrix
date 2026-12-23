@@ -165,3 +165,10 @@ def test_cfg_engine_lockstep_encoder_hidden_states_key_passes(branch, tmp_path):
     )
     e2 = Cls.from_topology(ctx2, lambda *a: None, lambda *a: None)
     assert e2._get_encoder_hidden_states_key() == "global.encoder_hidden_states"
+
+
+def test_a_branch_is_its_whole_part_of_the_batch():
+    """Two images in three guidance branches: a branch is its two rows, the third starting at row 4."""
+    from neurobrix.triton.cfg.engine import _branch_part
+    rows = SimpleNamespace(shape=(6, 4), narrow=lambda axis, start, length: (axis, start, length))
+    assert [_branch_part(rows, branch, 3) for branch in range(3)] == [(0, 0, 2), (0, 2, 2), (0, 4, 2)]

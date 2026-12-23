@@ -33,10 +33,10 @@ def rule(monkeypatch):
                         and "unit_measured" not in held["proof"])
 
 
-def _entry(measured: bool):
+def _entry(measured: bool, memory_mb: int = 16384):
     proof = {"date": "2026-10-01T00:00:00+00:00", "best_ms": 1.0,
              "backend": {"triton": "3.8.0", "name": "cuda"},       # the generator `_loop` runs: a covered key names it
-             "machine": {"device": {"memory_mb": 16384}}}
+             "machine": {"device": {"memory_mb": memory_mb}}}
     if measured:
         proof["unit_measured"] = {"tiles": [], "fma_best_ms": 1.0, "chosen": "fma"}
     return {"config": CONFIG, "proof": proof, "excluded": []}
@@ -117,14 +117,18 @@ def test_the_clock_question_reaches_the_shipped_tables_and_the_draft(monkeypatch
         assert asked == [(shipped, clock), (draft, clock)]
 
 
-def test_a_pass_not_asked_for_what_is_missing_owes_nothing(rule, monkeypatch):
+@pytest.mark.parametrize("memory_mb", [16384, 32768])
+def test_a_pass_not_asked_for_what_is_missing_owes_nothing(rule, monkeypatch, memory_mb):
+    """And one asked for it owes the unit beside the configuration kept, whichever memory of the profile proved it."""
     monkeypatch.setattr(AC, "_backend", lambda: {"triton": "3.8.0", "name": "cuda"})
     monkeypatch.setattr(AC.C, "coverage_asked", lambda *a: True)
-    monkeypatch.setattr(AC.C, "entry_for_memory_gb", lambda e, cls: e)
-    held = _entry(False)
+    held = _entry(False, memory_mb)
     assert AC._coverage(MM, ABOVE, "k", {"k": held}, None, 16, False, False, False, True, {}) == (True, None)
     covered, owed = AC._coverage(MM, ABOVE, "k", {"k": held}, None, 16, True, False, False, True, {})
     assert not covered and owed["config"] == CONFIG
+    shipped = {"k": held}
+    assert not AC._covered_by_shipped(shipped, MM, ABOVE, "k", 16, False, False, True)
+    assert AC._covered_by_shipped(shipped, MM, ABOVE, "k", 16, False, False, False)
 
 
 def test_the_summary_counts_the_units_it_measured(monkeypatch):

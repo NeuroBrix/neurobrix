@@ -617,6 +617,22 @@ class DtypeEngine:
         in slices (`pytorch/strategies/chunked_piece`) asks the engine, never the pass dtype."""
         return getattr(torch, _dtypes.contraction_accumulator_dtype(_dtype_name(dtype)))
 
+    def stored_dtypes(self, dag, engine: str, shape_of, seams) -> Dict[str, torch.dtype]:
+        """{tensor id: the dtype this engine stores it in} for the graph `dag` run by `engine`, before anything runs: the
+        width pass Prism prices the plan with (`runtime_widths.runtime_dtypes`), asked under this engine's own contract.
+        `shape_of` / `seams`: the shapes of the run, and the dtypes its seam inputs arrive in."""
+        from neurobrix.core.config.loader import get_vendor_config
+        from neurobrix.pytorch.prism.runtime_widths import PrecisionContract, runtime_dtypes
+        operands = (_dtypes.attention_operand_alignment(get_vendor_config(*self.hardware))
+                    if self.hardware is not None else None)
+        names = runtime_dtypes(
+            dag, _dtype_name(self.compute_dtype), engine, attention_operands=operands,
+            has_native_bf16=False,      # no ATen rule reads it
+            contract=PrecisionContract(self.activations_fp16_safe, self.fp32_op_uids, self.narrow_op_uids,
+                                       amp=self.amp_enabled),
+            stores_fp64=self.device_has_fp64, shape_of=shape_of, seams=seams)
+        return {tid: getattr(torch, name) for tid, name in names.items()}
+
     def align_attention_operands(self, q, k, v):
         """q, k, v cast to the dtypes the attention computes with (`attention_operand_dtypes`,
         the decision the Triton engine takes from the same profile key): unchanged when they

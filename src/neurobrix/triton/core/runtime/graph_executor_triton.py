@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 from nbxtensor import DType, Tensor, device as _nbx_device, inspection, memory as _nbx_memory, zeros
-from nbxtensor.dtype import bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
+from nbxtensor.dtype import attention_operand_alignment, bf16_bits_to_f32, has_native_bf16, itemsize as _dtype_itemsize_mod, parse_dtype
 from nbxtensor.io import constant_array, read_stored_constants
 from nbxtensor.memory import StackedSlabPromotion, join_weights, needs_move, parse_device_idx, transfer_tensor
 from nbxtensor.nn import functional as _nbx_F
@@ -114,6 +114,19 @@ def accumulation_dtype(self, dtype):
                                 graph_dtype=self._dag.get("torch_dtype"),
                                 stores_fp64=self._triton_stores_fp64())
     return eng.accumulation_dtype(dtype)
+
+
+def stored_dtypes(self, shape_of, seams) -> Dict[str, DType]:
+    """`GraphExecutor.stored_dtypes` on this branch: asked before the sequence is compiled, so of an engine built as both
+    Triton modes build theirs, under the component's contract."""
+    from neurobrix.core.config.loader import get_vendor_config
+    from neurobrix.triton.dtype import TritonDtypeEngine
+    compute = parse_dtype(self.dtype)
+    eng = TritonDtypeEngine(compute, has_native_bf16=has_native_bf16(), graph_dtype=self._dag.get("torch_dtype"),
+                            stores_fp64=self._triton_stores_fp64())
+    eng.set_precision_contract(*self.precision_contract(compute.name))
+    return eng.stored_dtypes(self._dag, self.mode, shape_of, seams,
+                             attention_operand_alignment(get_vendor_config(self.vendor, self.arch)))
 
 
 def end_triton_run_tensors(self) -> None:
