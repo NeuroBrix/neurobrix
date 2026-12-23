@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, graph_argument, stated_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, op_argument, optional_argument, stated_argument
 
 _log = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
     if len(op_data.get("input_tensor_ids") or ()) != 1 or len(op_data.get("output_tensor_ids") or ()) != 1:
         return False
     attrs = op_data.get("attributes") or {}
-    return asks_only_a_dtype(attrs) and graph_argument(attrs, "dtype", None, None) in ("torch.float32", "float32")
+    return asks_only_a_dtype(attrs) and optional_argument(attrs, "dtype", None) in ("torch.float32", "float32")
 
 
 def _has_intervening_mutation(
@@ -344,7 +344,7 @@ def fuse_geglu_ops(
         if tensors.get(gate_tid, {}).get("dtype") != tensors.get(up_tid, {}).get("dtype"):
             continue
         gelu_op = ops_metadata[gelu_uid]
-        approx = graph_argument(gelu_op.get("attributes") or {}, "approximate", None, "none")
+        approx = op_argument(gelu_op.get("attributes") or {}, "approximate", None, op="aten::gelu", when_none="none")
         if approx not in ("none", "tanh"):
             continue
         new_uid = f"custom.geglu_fused::{fuse_idx}"

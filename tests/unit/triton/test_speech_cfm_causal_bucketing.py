@@ -31,7 +31,7 @@ def _causal_softmax_dag(extra_ops=None, *, diag=1, fill_val=-3.3895313892515355e
         "aten.slice::0": {"op_type": "aten::slice", "input_tensor_ids": ["t_unsq"], "output_tensor_ids": ["t_sl"], "attributes": {"dim": 2, "start": 0}},
         "aten.expand::0": {"op_type": "aten::expand", "input_tensor_ids": ["t_sl"], "output_tensor_ids": ["t_mask"]},
         "aten.bmm::0": {"op_type": "aten::bmm", "input_tensor_ids": ["q", "k"], "output_tensor_ids": ["t_scores"]},
-        "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["t_scores", "t_mask"], "output_tensor_ids": ["t_masked"]},
+        "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["t_scores", "t_mask"], "output_tensor_ids": ["t_masked"], "attributes": {"kwargs": {"alpha": 1}}},
         "aten._to_copy::0": {"op_type": "aten::_to_copy", "input_tensor_ids": ["t_masked"], "output_tensor_ids": ["t_fp32"]},
         "aten._softmax::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["t_fp32"], "output_tensor_ids": ["t_attn"]},
         "custom.rms_norm::0": {"op_type": "custom::rms_norm", "input_tensor_ids": ["x"], "output_tensor_ids": ["t_norm"]},
@@ -65,7 +65,7 @@ def test_is_causal_backbone_dag_kills_direction_axis_and_mutant_probes():
         "ops": {
             "aten.full::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["f"], "attributes": {"args": [[], {"type": "scalar", "value": float("-inf")}]}},
             "aten.tril::0": {"op_type": "aten::tril", "input_tensor_ids": ["f"], "output_tensor_ids": ["m"], "attributes": {"args": [{"type": "tensor", "tensor_id": "f"}, {"type": "scalar", "value": -1}]}},
-            "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["s", "m"], "output_tensor_ids": ["sm"]},
+            "aten.add::0": {"op_type": "aten::add", "input_tensor_ids": ["s", "m"], "output_tensor_ids": ["sm"], "attributes": {"kwargs": {"alpha": 1}}},
             "aten._softmax::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["sm"], "output_tensor_ids": ["a"]},
         }
     }
@@ -80,7 +80,7 @@ def test_is_causal_backbone_dag_kills_direction_axis_and_mutant_probes():
             "ninf::0": {"op_type": "aten::scalar_tensor", "input_tensor_ids": [], "output_tensor_ids": ["sn"], "attributes": {"args": [{"type": "scalar", "value": float("-inf")}]}},
             "zero::0": {"op_type": "aten::scalar_tensor", "input_tensor_ids": [], "output_tensor_ids": ["sz"], "attributes": {"args": [{"type": "scalar", "value": 0.0}]}},
             "where::0": {"op_type": "aten::where", "input_tensor_ids": ["ln", "sn", "sz"], "output_tensor_ids": ["mask"]},
-            "sdpa::0": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["q", "k", "v", "mask"], "output_tensor_ids": ["out"]},
+            "sdpa::0": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["q", "k", "v", "mask"], "output_tensor_ids": ["out"], "attributes": {"kwargs": {"is_causal": False}}},
         }
     }
     assert is_causal_backbone_dag(tril_where_sdpa) is True
@@ -259,7 +259,7 @@ def test_is_causal_backbone_dag_kills_triu_source_tril_diag_and_where_fill_mutan
                 "output_tensor_ids": ["m"],
                 "attributes": {"args": [{"type": "tensor", "tensor_id": "z"}, {"type": "scalar", "value": 1}]},
             },
-            "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+            "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {"kwargs": {"alpha": 1}}},
             "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
         }
     }
@@ -274,7 +274,7 @@ def test_is_causal_backbone_dag_kills_triu_source_tril_diag_and_where_fill_mutan
                 "f_neg::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["neg"], "attributes": {"args": [[], float("-inf")]}},
                 "f_zero::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["zero"], "attributes": {"args": [[], 0.0]}},
                 "where::0": {"op_type": "aten::where", "input_tensor_ids": ["hi", "neg", "zero"], "output_tensor_ids": ["m"], "attributes": {}},
-                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {"kwargs": {"alpha": 1}}},
                 "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
             }
         }
@@ -289,7 +289,7 @@ def test_is_causal_backbone_dag_kills_triu_source_tril_diag_and_where_fill_mutan
                 "f_t::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["tv"], "attributes": {"args": [[], t_fill]}},
                 "f_f::0": {"op_type": "aten::full", "input_tensor_ids": [], "output_tensor_ids": ["fv"], "attributes": {"args": [[], f_fill]}},
                 "where::0": {"op_type": "aten::where", "input_tensor_ids": ["hi", "tv", "fv"], "output_tensor_ids": ["m"], "attributes": {}},
-                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {}},
+                "add::0": {"op_type": "aten::add", "input_tensor_ids": ["scores", "m"], "output_tensor_ids": ["masked"], "attributes": {"kwargs": {"alpha": 1}}},
                 "sm::0": {"op_type": "aten::_softmax", "input_tensor_ids": ["masked"], "output_tensor_ids": ["probs"], "attributes": {}},
             }
         }

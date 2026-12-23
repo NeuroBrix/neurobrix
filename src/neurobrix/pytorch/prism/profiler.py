@@ -23,7 +23,7 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
 
@@ -958,8 +958,8 @@ class ActivationProfiler:
         width = (widths[out_tid] if widths is not None and out_tid in widths
                  else self._compute_size([1], self.tensors.get(out_tid, {})))
         attrs = op.get("attributes") or {}
-        return int(tiled_conv2d_band_bytes(x_shape, w_shape, graph_argument(attrs, "stride", 3, 1),
-                                           graph_argument(attrs, "padding", 4, 0), graph_argument(attrs, "dilation", 5, 1),
+        return int(tiled_conv2d_band_bytes(x_shape, w_shape, op_argument(attrs, "stride", 3, op="aten::convolution", when_none=1),
+                                           op_argument(attrs, "padding", 4, op="aten::convolution", when_none=0), op_argument(attrs, "dilation", 5, op="aten::convolution", when_none=1),
                                            int(factor), int(width), int(width)))
 
     def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:

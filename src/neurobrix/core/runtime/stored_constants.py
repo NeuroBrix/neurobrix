@@ -217,21 +217,27 @@ def spec_constant(
 ) -> Optional[StoredConstant]:
     """Resolve a computable buffer spec's built tensor bytes in strict priority order:
     1. `constant_key` from the component's `constants.safetensors` (batched via `stored`, ZERO FALLBACK),
-    2. `constant_inline` raw little-endian base64 bytes (`inline_constant`),
-    3. legacy `traced_data` base64 float32 bytes (backward compatibility for published v0.2 containers).
-    Returns None when the spec carries none of the three forms."""
-    declared = spec.get("shape") if spec.get("shape") is not None else spec.get("traced_shape")
+    2. `constant_inline` raw little-endian base64 bytes (`inline_constant`).
+    Returns None when the spec carries neither form; refuses legacy `traced_data` or missing `dtype`."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    declared = spec.get("shape")
     shape_hint = tuple(declared) if declared is not None else fallback_shape
     if "constant_key" in spec:
         key = spec.get("constant_key")
         if not isinstance(key, str) or not key:
-            raise ValueError(
+            raise ContractRefusal(
                 f"ZERO FALLBACK: computation_spec for {weight_name!r} has invalid constant_key {key!r}"
+            )
+        dtype = spec.get("dtype")
+        if not isinstance(dtype, str) or not dtype:
+            raise ContractRefusal(
+                f"ZERO FALLBACK: computation_spec for {weight_name!r} is missing required 'dtype'; "
+                f"this container is from an older format - re-download it with neurobrix remove && neurobrix import."
             )
         rec = {
             **spec,
             "weight_name": weight_name,
-            "dtype": spec.get("dtype") or "float32",
+            "dtype": dtype,
             "shape": list(shape_hint) if shape_hint is not None else spec.get("shape"),
         }
         c = as_recorded(stored.get(key, read), rec)
@@ -242,29 +248,24 @@ def spec_constant(
             )
         return c
     if spec.get("constant_inline") is not None:
+        dtype = spec.get("dtype")
+        if not isinstance(dtype, str) or not dtype:
+            raise ContractRefusal(
+                f"ZERO FALLBACK: constant_inline spec for {weight_name!r} is missing required 'dtype'; "
+                f"this container is from an older format - re-download it with neurobrix remove && neurobrix import."
+            )
         rec = {
             "weight_name": weight_name,
             "constant_inline": spec["constant_inline"],
-            "dtype": spec.get("dtype") or "float32",
+            "dtype": dtype,
             "shape": list(shape_hint) if shape_hint is not None else None,
         }
         return inline_constant(rec, itemsize)
-    traced_data = spec.get("traced_data")
-    if traced_data is not None:
-        if shape_hint is None or not all(isinstance(d, int) and d >= 0 for d in shape_hint):
-            raise ValueError(
-                f"ZERO FALLBACK: traced_data spec for {weight_name!r} has no concrete shape {shape_hint}"
-            )
-        raw = base64.b64decode(traced_data)
-        n = 1
-        for d in shape_hint:
-            n *= d
-        if len(raw) != n * 4:
-            raise ValueError(
-                f"ZERO FALLBACK: traced_data for {weight_name!r} holds {len(raw)} bytes, "
-                f"float32 shape {shape_hint} takes {n * 4}"
-            )
-        return StoredConstant(memoryview(bytearray(raw)), "float32", shape_hint)
+    if spec.get("traced_data") is not None:
+        raise ContractRefusal(
+            f"ZERO FALLBACK: computation_spec for {weight_name!r} uses legacy 'traced_data' from an older "
+            f"container format - re-download the container with neurobrix remove && neurobrix import."
+        )
     return None
 
 

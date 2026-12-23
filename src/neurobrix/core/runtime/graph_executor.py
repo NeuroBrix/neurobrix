@@ -720,14 +720,14 @@ class GraphExecutor:
                 if arr is None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: traced_buffer spec for '{weight_name}' "
-                        f"missing constant_key/constant_inline/traced_data or traced_shape.")
+                        f"missing constant_key or constant_inline.")
                 self._weights[weight_name] = self._maybe_to_nbx(arr)
                 computed_count += 1
             elif method == "interpolate_learned_pos_embed":
                 tensor = self._interpolate_learned_pos_embed(
                     weight_name=weight_name, runtime_height=self._runtime_height, runtime_width=self._runtime_width,
                     built_grid_h=params.get("traced_grid_h"), built_grid_w=params.get("traced_grid_w"),
-                    embed_dim=params.get("embed_dim"), built_data=spec.get("traced_data"),
+                    embed_dim=params.get("embed_dim"),
                     patch_size=params.get("patch_size", 2), spec=spec, stored=stored,
                 )
                 self._weights[weight_name] = self._maybe_to_nbx(tensor)
@@ -814,7 +814,6 @@ class GraphExecutor:
         built_grid_h: int,
         built_grid_w: int,
         embed_dim: int,
-        built_data: Optional[str] = None,
         patch_size: int = 2,
         spec: Optional[Dict[str, Any]] = None,
         stored: Optional[StoredConstants] = None,
@@ -832,7 +831,6 @@ class GraphExecutor:
             traced_grid_h: Built grid height (from build time)
             traced_grid_w: Built grid width (from build time)
             embed_dim: Embedding dimension
-            traced_data: Base64-encoded built tensor (if stored in spec)
             patch_size: Transformer patch size (default 2 for PixArt)
 
         Returns:
@@ -861,35 +859,24 @@ class GraphExecutor:
         built_seq = built_grid_h * built_grid_w
         runtime_seq = runtime_grid_h * runtime_grid_w
 
-        import numpy as np
-        eff_spec = spec if spec is not None else ({"traced_data": built_data} if built_data is not None else None)
         same_grid = (built_grid_h == runtime_grid_h and built_grid_w == runtime_grid_w)
         if same_grid and weight_name in self._weights:
             return self._weights[weight_name]
-        built_np = spec_float32_array(
-            self._engine_side(), eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
+        built_embed = spec_float32_array(
+            self._engine_side(), spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
         )
-        if built_np is not None:
-            built_np = built_np.reshape(1, built_seq, embed_dim)
-        is_legacy = eff_spec is not None and "constant_key" not in eff_spec and eff_spec.get("constant_inline") is None
-        is_zero_artifact = is_legacy and built_np is not None and not np.any(built_np != 0)
-        if same_grid and built_np is not None:
-            if not is_zero_artifact:
-                return built_np
-            return self._compute_sincos_2d_pos_embed(
-                runtime_height=runtime_height, runtime_width=runtime_width, embed_dim=embed_dim,
-                base_size=built_grid_h, interpolation_scale=1.0, vae_scale=vae_scale, patch_size=patch_size,
-            )
-        built_embed = None if is_zero_artifact else built_np
+        if built_embed is not None:
+            built_embed = built_embed.reshape(1, built_seq, embed_dim)
+            if same_grid:
+                return built_embed
 
-        # Try to load from weights file
         if built_embed is None and weight_name in self._weights:
             built_embed = self._weights[weight_name]
 
         if built_embed is None:
             raise RuntimeError(
                 f"ZERO FALLBACK: Cannot interpolate {weight_name} - "
-                f"no build-time tensor found. Need constant_key, constant_inline, traced_data in spec or loaded weight."
+                f"no build-time tensor found. Need constant_key, constant_inline in spec or loaded weight."
             )
 
         # Reshape to 2D grid: [1, seq, dim] -> [1, dim, h, w]

@@ -23,9 +23,11 @@ def _graph(*ops):
     tensors, table = {"input::x": {"shape": ROWS, "dtype": "float16", "is_input": True, "input_name": "x"}}, {}
     for i, (kind, reads, arguments, makes) in enumerate(ops):
         tensors.update({t: {"shape": s, "dtype": "float16"} for t, s in makes.items()})
+        kw = {"alpha": 1} if kind == "add" else ({"approximate": "none"} if kind == "gelu" else ({"step": 1} if kind == "slice" and len(arguments) == 3 else {}))
         table[f"op{i}"] = {"op_type": f"aten::{kind}", "input_tensor_ids": reads, "output_tensor_ids": list(makes),
                            "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in reads]
-                                          + [{"type": "list" if isinstance(a, list) else "scalar", "value": a} for a in arguments]}}
+                                          + [{"type": "list" if isinstance(a, list) else "scalar", "value": a} for a in arguments],
+                                          "kwargs": kw}}
     return {"tensors": tensors, "ops": table, "execution_order": list(table),
             "input_tensor_ids": ["input::x"], "output_tensor_ids": [next(iter(ops[-1][3]))]}
 
@@ -164,7 +166,8 @@ def test_a_view_of_a_stretched_view_is_copied_at_its_own_size():
     storage, live = ViewStorage(), {"a": 4, "e": 0, "v": 0, "s": 0, "same": 0}
     shapes = {"a": [1, 4], "e": [8, 4], "v": [32], "s": [8], "same": [1, 4]}
     for kind, source, view in (("expand", "a", "e"), ("view", "e", "v"), ("slice", "v", "s"), ("expand", "a", "same")):
-        storage.made(kind, {"op_type": f"aten::{kind}", "input_tensor_ids": [source]}, view, live, shapes.get)
+        attrs = {"kwargs": {"dim": 0, "step": 1}} if kind == "slice" else {}
+        storage.made(kind, {"op_type": f"aten::{kind}", "input_tensor_ids": [source], "attributes": attrs}, view, live, shapes.get)
     read = lambda kind, tid: storage.copied({"op_type": f"aten::{kind}", "input_tensor_ids": [tid]})     # noqa: E731
     assert [read("gelu", t) for t in ("a", "e", "v", "s", "same")] == [0, 32, 32, 8, 0]
     assert read("_scaled_dot_product_efficient_attention", "e") == read("clone", "e") == read("mul", "v") == 0

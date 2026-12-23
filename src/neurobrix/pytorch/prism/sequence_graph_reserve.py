@@ -67,7 +67,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import optional_argument
 from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIXES, ZERO_ALLOC_OP_TYPES
 
@@ -153,7 +153,9 @@ def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
     with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
     said: Dict[str, Any] = {}
     for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = graph_argument(attrs, name, pos, default)
+        raw = optional_argument(attrs, name, pos)
+        if raw is None:
+            raw = default
         said[name] = _number(raw)
         if said[name] is None:
             raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "

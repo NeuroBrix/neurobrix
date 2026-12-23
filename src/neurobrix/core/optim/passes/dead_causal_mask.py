@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import graph_argument, graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument, optional_argument
 
 #: the attribute stamped on each attention this pass rewrote: its causal flag stands for the removed mask
 CAUSAL_FROM_MASK = "nbx_causal_from_mask"
@@ -59,13 +59,13 @@ def _scalar_fill(ops: Dict[str, Any], uid: Optional[str]):
     od = ops.get(uid) or {}
     if od.get("op_type") != "aten::scalar_tensor":
         return None
-    val = graph_argument(od.get("attributes") or {}, "s", 0, None)
+    val = optional_argument(od.get("attributes") or {}, "s", 0)
     return val if isinstance(val, (int, float)) and not isinstance(val, bool) else None
 
 
 def _triangular_diagonal(op: Dict[str, Any]) -> Any:
     """The diagonal argument of a tril/triu op (defaults to 0 when omitted or null)."""
-    return graph_argument(op.get("attributes") or {}, "diagonal", 1, 0)
+    return op_argument(op.get("attributes") or {}, "diagonal", 1, op=op.get("op_type") or "aten::tril", when_none=0)
 
 
 def _keeps_main_diagonal(tril: Dict[str, Any]) -> bool:
@@ -89,7 +89,7 @@ def _square_dim(d: Any) -> Any:
 
 def _is_square(ones: Dict[str, Any]) -> bool:
     """The `ones` is [N, N]: its two dims are the same integer or the same symbol."""
-    dims = graph_argument(ones.get("attributes") or {}, "size", 0, None)
+    dims = op_argument(ones.get("attributes") or {}, "size", 0, op=ones.get("op_type") or "aten::ones", when_none=None)
     if not isinstance(dims, (list, tuple)) or len(dims) != 2:
         return False
     first, second = _square_dim(dims[0]), _square_dim(dims[1])
@@ -138,7 +138,7 @@ def _mask_chain(uid: str, ops: Dict[str, Any], producer: Dict[str, str],
     """
     od = ops[uid]
     inputs = od.get("input_tensor_ids", [])
-    if len(inputs) <= _MASK_AT or graph_argument(od.get("attributes") or {}, "is_causal", _CAUSAL_AT, False):
+    if len(inputs) <= _MASK_AT or op_argument(od.get("attributes") or {}, "is_causal", _CAUSAL_AT, op="aten::scaled_dot_product_attention", when_none=False):
         return None
     mask_tid = inputs[_MASK_AT]
     where_uid = _upstream(ops, producer, mask_tid, "aten::where")

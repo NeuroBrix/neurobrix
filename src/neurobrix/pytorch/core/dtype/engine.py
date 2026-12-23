@@ -116,15 +116,11 @@ def _scalar_divisor_is_plain(attrs: Dict[str, Any]) -> bool:
     """True when a div's divisor is a graph scalar of magnitude at least the
     fp16 minimum normal - a division fp16 represents like the vendor's fp16
     forward does. Epsilon-class scalars and tensor divisors return False."""
-    try:
-        args = (attrs or {}).get("args") or []
-        if len(args) < 2 or not isinstance(args[1], dict):
-            return False
-        if args[1].get("type") != "scalar":
-            return False
-        v = float(args[1].get("value"))
-    except (TypeError, ValueError):
+    from neurobrix.core.runtime.op_arguments import optional_argument
+    raw = optional_argument(attrs or {}, "other", 1)
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
         return False
+    v = float(raw)
     return abs(v) >= _FP16_MIN_NORMAL
 
 

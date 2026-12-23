@@ -98,7 +98,7 @@ def qwen3vl_block(renorm=True, gate_piece=0, act="aten::silu", scale_routing=Fal
        kwargs={"dtype": {"type": "dtype", "value": "torch.float32"}})
     op("softmax", "aten::_softmax", [_t("l32"), _s(-1), _s(False)],
        [tensor("probs", [T, E], "float32")])
-    op("topk", "aten::topk", [_t("probs"), _s(K)] + ([] if largest else [_s(-1), _s(False)]),
+    op("topk", "aten::topk", [_t("probs"), _s(K), _s(-1), _s(bool(largest)), _s(True)],
        [tensor("scores", [T, K], "float32"), tensor("idx", [T, K], "int64")])
     w_tid = "scores"
     if renorm:
@@ -148,7 +148,7 @@ def qwen3vl_block(renorm=True, gate_piece=0, act="aten::silu", scale_routing=Fal
     op("sum.1", "aten::sum", [_t("wsum_in"), _l([0])], [tensor("moe_out", [B, S, H])],
        parent="block.0.ffn.expert")
     outs = ["out"]
-    op("add", "aten::add", [_t("input::res"), _t("moe_out")], [tensor("out", [B, S, H])],
+    op("add", "aten::add", [_t("input::res"), _t("moe_out"), _s(1)], [tensor("out", [B, S, H])],
        parent="block.0")
     if escape:
         # an expert-chain intermediate read outside the block
@@ -487,7 +487,7 @@ def _with_a_stray_router(dag):
     d["ops"]["stray.topk"] = {"op_uid": "stray.topk", "op_type": "aten::topk",
                               "input_tensor_ids": ["stray_in"],
                               "output_tensor_ids": ["stray_s", "stray_i"],
-                              "attributes": {"args": [_t("stray_in"), _s(K)], "kwargs": {}},
+                              "attributes": {"args": [_t("stray_in"), _s(K), _s(-1), _s(True), _s(True)], "kwargs": {}},
                               "parent_module": "block.1.ffn"}
     i = d["execution_order"].index("add")
     d["execution_order"][i:i] = ["stray.mm", "stray.topk"]
@@ -521,9 +521,9 @@ def test_a_multi_gate_layer_covers_its_gates():
     """A multi-gate layer keeps its gates' topk in the graph and names them in its
     fused op's gate group: they are covered, not left unfused."""
     d = {"ops": {
-        "g1": {"op_type": "aten::topk", "attributes": {"args": [_t("x"), _s(2)]}},
-        "g2": {"op_type": "aten::topk", "attributes": {"args": [_t("y"), _s(2)]}},
-        "g3": {"op_type": "aten::topk", "attributes": {"args": [_t("z"), _s(2)]}},
+        "g1": {"op_type": "aten::topk", "attributes": {"args": [_t("x"), _s(2), _s(-1), _s(True), _s(True)]}},
+        "g2": {"op_type": "aten::topk", "attributes": {"args": [_t("y"), _s(2), _s(-1), _s(True), _s(True)]}},
+        "g3": {"op_type": "aten::topk", "attributes": {"args": [_t("z"), _s(2), _s(-1), _s(True), _s(True)]}},
         "moe_fused::block.0": {"op_type": "custom::moe_fused",
                                "attributes": {"gate_group": ["g1", "g2"]}}},
          "execution_order": ["g1", "g2", "moe_fused::block.0", "g3"]}

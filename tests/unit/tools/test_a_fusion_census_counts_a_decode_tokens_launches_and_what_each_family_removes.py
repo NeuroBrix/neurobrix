@@ -129,7 +129,7 @@ def _decoder(layers: int) -> dict:
         back = g.op("view", [back], [1, HIDDEN], extra=[_shape(1, HIDDEN)])
         out = g.op("mm", [back, w["o"]], [1, HIDDEN])
         out = g.op("view", [out], [1, 1, HIDDEN], extra=[_shape(1, 1, HIDDEN)])
-        x = g.op("add", [x, out], [1, 1, HIDDEN])
+        x = g.op("add", [x, out], [1, 1, HIDDEN], kwargs={"alpha": 1})
     return g.dag(["input::inputs_embeds"], [x])
 
 
