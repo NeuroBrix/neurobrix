@@ -4,7 +4,7 @@ reste_apres_064 point 9a; the reference GPU host's review 2026-11-09 22:21).
 The dialect is the template's (agent/parsers: the parser select_parser picked), never a model's name. Each dialect's
 format is the one its parser reads back: json (`<tool_call>\\n{"name": ..., "arguments": {...}}\\n</tool_call>`), xml
 (`<tool_call>\\n<function=NAME>\\n<parameter=K>\\nVALUE\\n</parameter>\\n...</function>\\n</tool_call>`), json_list
-(`<|tool_call|>[{"name": ..., "arguments": {...}}, ...]`; mistral_list: the same after `[TOOL_CALLS]`). A marker the tokenizer writes as ONE id is a token step (the
+(`<|tool_call|>[{"name": ..., "arguments": {...}}, ...]`; mistral_list: the same after `[TOOL_CALLS]`), braces (`<|tool_call>call:NAME{key:value}<tool_call|>`). A marker the tokenizer writes as ONE id is a token step (the
 model emits it only as that id), any other marker its text. The function is chosen by its name, its arguments by the
 tool's own JSON schema. `required`: at least one call; a named function: only that one; `parallel`: False -> one call.
 After the calls, only the end of the turn. The xml dialect writes the required parameters in their declared order
@@ -139,8 +139,41 @@ def _mistral_args(parser, names, chosen, encode, rep) -> Dict[str, Any]:
     return {"repeat": {"seq": [marker(parser.start_marker, encode), _bare_choice(options, "tool names")]}, **rep}
 
 
+def _braces_value(sch: Dict[str, Any], quote: str, encode) -> List[Dict[str, Any]]:
+    """A value of the braces dialect: a string between two of the parser's quotes, a list of such values and an object of
+    its required properties, in the order the dialect's template writes keys (sorted, capitals beside small letters);
+    whatever else a schema asks as its JSON, which the parser reads too."""
+    said, kind, mark = set(sch) - {"description", "title", "examples", "default"}, sch.get("type"), marker(quote, encode)
+    if said == {"type"} and kind == "string":
+        return [mark, reasoning_close(quote, encode)]
+    if said <= {"type", "enum"} and "enum" in said and sch["enum"] and all(isinstance(v, str) for v in sch["enum"]):
+        return [mark, _bare_choice([(v, mark, []) for v in sch["enum"]], "an enum's values")]
+    if said == {"type", "items"} and kind == "array" and isinstance(sch["items"], dict):
+        item = _braces_value(sch["items"], quote, encode)
+        if "token" not in item[0]:         # the grammar tells an item from the end of an empty list by a byte, never by a token
+            return [{"lit": "["}, {"repeat": {"seq": item}, "min": 0, "sep": ","}, {"lit": "]"}]
+    if said <= {"type", "properties", "required", "additionalProperties"} and kind == "object" and sch.get("required"):
+        props, parts = sch.get("properties") or {}, []
+        if set(sch["required"]) <= set(props):
+            for name in sorted(sch["required"], key=str.lower):
+                parts += [{"lit": f"{',' if parts else '{'}{name}:"}, *_braces_value(props[name], quote, encode)]
+            return [*parts, {"lit": "}"}]
+    return [{"schema": sch}]
+
+
+def _braces(parser, names, chosen, encode, rep) -> Dict[str, Any]:
+    close, options = marker(parser.end_marker, encode), []
+    for name, tool in zip(names, chosen):
+        first, *rest = _braces_value(_params(tool), parser.inner_markers[0], encode)
+        if "lit" in first:                 # the brace and the first key, told apart from the name's own letters by the brace
+            options.append({"lit": name + first["lit"], "then": {"seq": [*rest, close]}})
+        else:
+            options.append({"lit": name, "then": {"seq": [first, close]}})
+    return {"repeat": {"seq": [marker(parser.start_marker, encode), {"lit": "call:"}, {"choice": options}]}, **rep}
+
+
 # the dialects whose name is written bare before a marker (the others are written below, in envelope)
-_BARE_NAME_DIALECTS = {"glm": _glm, "mistral_args": _mistral_args}
+_BARE_NAME_DIALECTS = {"glm": _glm, "mistral_args": _mistral_args, "braces": _braces}
 
 
 def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[int]],

@@ -298,7 +298,7 @@ def placed_prompt(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, A
     if tokenizer is None:
         raise RuntimeError("ZERO FALLBACK: a prompt with a chat template requires the embedded tokenizer.")
     items = _items(ctx, vlm, messages, visuals, sounds, voice) if visuals or sounds else []
-    text, marks = _rendered(ctx, vlm, messages, voice)
+    text, marks = written_conversation(ctx, vlm, messages, voice)
     text, written = _with_marks_written(text, marks, items)
     ids = [int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)]
     facts = facts_of(tokenizer, "vlm prompt")
@@ -337,8 +337,8 @@ def _own_mark(sense: str, index: int) -> str:
     return f"<|nbx {sense} {index}|>"
 
 
-def _rendered(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, Any]],
-              voice: Optional[ReferenceTurn] = None) -> Tuple[str, List[str]]:
+def written_conversation(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, Any]],
+                         voice: Optional[ReferenceTurn] = None) -> Tuple[str, List[str]]:
     """(the conversation as text, the mark that stands in it for each image, video and sound, the `voice`'s first)."""
     template, media = _template_of(ctx, vlm), media_of(messages)
     own = [_own_mark(part["type"], i) for i, part in enumerate(media)]

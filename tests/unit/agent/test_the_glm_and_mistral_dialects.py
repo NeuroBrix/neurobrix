@@ -21,7 +21,7 @@ from neurobrix.serving.tool_calls.parsers import (  # noqa: E402
     GlmToolCallParser, JsonToolCallParser, MistralArgsToolCallParser, MistralListToolCallParser, XmlToolCallParser, select_parser)
 from neurobrix.core.module.tokenizer.chat_template import environment  # noqa: E402
 from neurobrix.serving.openai_api.turn import TurnReader, typed_arguments  # noqa: E402
-from neurobrix.serving.text_stream import MarkerDecoder  # noqa: E402
+from neurobrix.core.runtime.reply_marks import MarkerDecoder  # noqa: E402
 
 TEMPLATES = Path(__file__).parent / "data" / "templates"
 GLM = (TEMPLATES / "GLM-4.7-Flash.jinja").read_text()

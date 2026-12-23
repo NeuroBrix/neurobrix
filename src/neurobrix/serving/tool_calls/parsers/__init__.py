@@ -9,6 +9,7 @@ the DIALECT MARKERS in the template decide (R15).
 from typing import Optional
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser, UnansweredToolResult
+from neurobrix.serving.tool_calls.parsers.braces import BracesToolCallParser
 from neurobrix.serving.tool_calls.parsers.glm import GlmToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonfmt import JsonToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
@@ -20,6 +21,7 @@ __all__ = [
     "ToolCall",
     "ToolCallParser",
     "UnansweredToolResult",
+    "BracesToolCallParser",
     "GlmToolCallParser",
     "XmlToolCallParser",
     "JsonToolCallParser",
@@ -31,7 +33,7 @@ __all__ = [
 
 
 #: the dialects by their format name (a family's declared format names one: config/families/<family>.yml)
-_DIALECTS = {cls.format_name: cls for cls in (GlmToolCallParser, XmlToolCallParser, JsonToolCallParser,
+_DIALECTS = {cls.format_name: cls for cls in (BracesToolCallParser, GlmToolCallParser, XmlToolCallParser, JsonToolCallParser,
                                               MistralArgsToolCallParser, MistralListToolCallParser, JsonListToolCallParser)}
 
 
@@ -45,6 +47,8 @@ def select_parser(template_text: str, family: Optional[str] = None) -> Optional[
     """
     if not template_text:
         return None
+    if BracesToolCallParser.start_marker in template_text and BracesToolCallParser.end_marker in template_text:
+        return BracesToolCallParser()
     if GlmToolCallParser.inner_markers[0] in template_text:     # before <tool_call>: GLM's template holds both
         return GlmToolCallParser()
     if XmlToolCallParser.inner_markers[0] in template_text:

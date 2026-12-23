@@ -1204,7 +1204,7 @@ class InferenceEngine:
         """The reply of one `complete` turn from its generation `result` (the agent path's and the stateless one's alike)."""
         generated = result.get("token_ids") or []
         from neurobrix.serving.tool_calls.parsers import select_parser
-        from neurobrix.serving.text_stream import MarkerDecoder
+        from neurobrix.core.runtime.reply_marks import MarkerDecoder
         parser = select_parser(self.chat_template_text(), self._family if tools else None)   # the family's: tools given
         keep = list(parser.kept_markers()) if parser is not None else []
         from neurobrix.core.runtime.reply_boundary import reply_gap
@@ -1493,8 +1493,9 @@ class InferenceEngine:
 
         tokenizer = self._executor.modules.get("tokenizer")
         if tokenizer is not None and hasattr(tokenizer, 'decode'):
-            from neurobrix.core.runtime.reply_boundary import reply_gap, without_reply_gap
-            text = without_reply_gap(tokenizer.decode(token_ids, skip_special_tokens=True), reply_gap(tokenizer))
+            from neurobrix.core.runtime.reply_boundary import reply_gap
+            from neurobrix.core.runtime.reply_marks import ReplyText
+            text = ReplyText(tokenizer, reply_gap(tokenizer)).of(token_ids)
 
         return {
             "text": text,

@@ -11,8 +11,8 @@ Injections (each RED, then GREEN; see the commit message):
 from __future__ import annotations
 
 from neurobrix.serving.tool_calls.parsers import JsonListToolCallParser, JsonToolCallParser, XmlToolCallParser, select_parser
-from neurobrix.serving.openai_api.turn import TurnReader, select_reasoning, typed_arguments
-from neurobrix.serving.text_stream import MarkerDecoder
+from neurobrix.serving.openai_api.turn import TurnReader, typed_arguments
+from neurobrix.core.runtime.reply_marks import MarkerDecoder, reasoning_of_a_template
 
 
 class PieceTokenizer:
@@ -122,8 +122,8 @@ def test_two_xml_calls_and_their_schema_types():
 
 def test_the_template_text_selects_the_dialects():
     assert isinstance(select_parser("... respond with <|tool_call|> followed by a JSON list ..."), JsonListToolCallParser)
-    assert select_reasoning("{{ '<think>' }} ... </think>") == ("<think>", "</think>")
-    assert select_reasoning("no thinking here") is None
+    assert reasoning_of_a_template("{{ '<think>' }} ... </think>") == ("<think>", "</think>")
+    assert reasoning_of_a_template("no thinking here") is None
 
 
 def test_the_json_list_dialect_opened_by_the_plain_text_marker_yields_its_call():
