@@ -50,6 +50,14 @@ def ties_across(topology: Mapping[str, Any], component: str) -> Dict[str, Tuple[
             if e["source_component"] != component}
 
 
+def weight_files_of(root: Path, component: str) -> List[Path]:
+    """The weight files `component` reads in the container at `root`: its own, and those of every component it holds a
+    weight of by reference (`bind_ties_across`): one tensor, so one dtype and one range."""
+    topology = json.loads((root / "topology.json").read_text(encoding="utf-8"))
+    holders = {component, *(source for source, _weight in ties_across(topology, component).values())}
+    return sorted(file for holder in holders for file in (root / "components" / holder / "weights").glob("*.safetensors"))
+
+
 def bind_ties_across(topology: Mapping[str, Any], component: str, executors: Mapping[str, Any],
                      ensure_loaded: Callable[[str], None]) -> None:
     """Hold in `component`'s weights, by reference and under its graph's names, the weights it reads from other

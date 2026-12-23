@@ -67,18 +67,18 @@ def test_serving_engine_generate_inputs_maps_new_flags():
 # ---------------------------------------------------------------------------
 
 def test_strength_and_schedule_truncation():
-    assert strength_of(None, {"strength": 0.5}) == 0.5 and strength_of(0.3, {}) == 0.3
-    assert strength_of(None, {"strength": None}) is None
-    assert validate_strength(1.0) == 1.0
+    assert strength_of(None, {"strength": 0.5}, zero=False) == 0.5 and strength_of(0.3, {}, zero=False) == 0.3
+    assert strength_of(None, {"strength": None}, zero=False) is None
+    assert validate_strength(1.0, zero=False) == 1.0
     assert strength_start_step(20, 0.75) == (5, 15)
     assert strength_start_step(20, 1.0) == (0, 20)
     assert strength_start_step(20, 0.01) == (19, 1)
 
     for bad in (0.0, -0.2, 1.01, True, "0.5"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            validate_strength(bad)
+            validate_strength(bad, zero=False)
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            strength_of(bad, {"strength": 0.5})
+            strength_of(bad, {"strength": 0.5}, zero=False)
 
 
 def test_diffusion_conditioning_honesty_gates():
@@ -93,13 +93,13 @@ def test_diffusion_conditioning_honesty_gates():
     assert has_inpaint_mask_input(topo_no_vae) is False
     assert has_inpaint_mask_input(topo_inpaint) is True
     with pytest.raises(RuntimeError, match="inpaint_mask"):
-        refuse_an_unserved_mode("inpainting", topo_with_vae, None)
-    refuse_an_unserved_mode("inpainting", topo_inpaint, None)
+        refuse_an_unserved_mode("inpainting", topo_with_vae, None, zero=False)
+    refuse_an_unserved_mode("inpainting", topo_inpaint, None, zero=False)
     with pytest.raises(RuntimeError, match="vae_encoder"):
-        refuse_an_unserved_mode("img2img", topo_no_vae, 0.7)
-    refuse_an_unserved_mode("img2img", topo_with_vae, 0.7)
+        refuse_an_unserved_mode("img2img", topo_no_vae, 0.7, zero=False)
+    refuse_an_unserved_mode("img2img", topo_with_vae, 0.7, zero=False)
     with pytest.raises(ValueError, match="strength"):
-        refuse_an_unserved_mode("img2img", topo_with_vae, 1.7)
+        refuse_an_unserved_mode("img2img", topo_with_vae, 1.7, zero=False)
 
 
 def test_validate_thinking_toggle_and_serve_enable_thinking():
@@ -197,18 +197,12 @@ def test_prompt_token_ids_enforces_thinking_toggle_for_triton_ar_and_wrappers():
 
 
 def test_a_clip_is_read_as_the_condition_and_a_short_one_is_refused(monkeypatch):
-    from neurobrix.cli.commands.run import _attach_run_conditioning_inputs
     from neurobrix.core.module.vision import image_dsp, video_frames
-
-    # M19: --video + --input-image refused
-    args_both = SimpleNamespace(prompt=None, audio=None, negative_prompt=None, strength=None, thinking=None, video="a.mp4", input_image="b.png")
-    with pytest.raises(RuntimeError, match="--video and --input-image"):
-        _attach_run_conditioning_inputs(args_both, SimpleNamespace(manifest={}), {}, 64, 64, 4)
 
     # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal (imageio_ffmpeg runtime dep)
     frames = [np.full((32, 32, 3), 255, dtype=np.uint8).tobytes() for _ in range(5)]
 
-    def _fake_read_frames(_path):
+    def _fake_read_frames(_path, output_params=None):
         yield {"size": (32, 32)}
         for raw in frames:
             yield raw

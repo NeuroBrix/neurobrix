@@ -116,17 +116,18 @@ class TritonLMSession:
         return eff
 
     def prefill(self, input_ids: Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
-                ids: Optional[List[int]] = None) -> Tensor:
+                ids: Optional[List[int]] = None, embeds: Optional[Tensor] = None) -> Tensor:
         """Run prefill pass, switch to decode mode, return hidden states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
         ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
         (KVCachePlan.prefill_chunk). Either one (or `self.chunked_prefill_tokens` > 0 when prompt exceeds
-        `eff_chunk`) takes the chunked path (`_prefill_chunks`), even when `start == 0`."""
+        `eff_chunk`) takes the chunked path (`_prefill_chunks`), even when `start == 0`.
+        `embeds`: the prompt's own rows (`_prompt_rows`)."""
         eff_chunk, chunked = self._prefill_plan(input_ids, start, chunk, ids)
         if chunked:
-            return self._prefill_chunks(ids, batch_size, int(start), eff_chunk)
-        return self._prefill_one_pass(input_ids, batch_size)
+            return self._prefill_chunks(ids, batch_size, int(start), eff_chunk, embeds)
+        return self._prefill_one_pass(input_ids, batch_size, embeds)
 
     def prefill_steps(self, input_ids: Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None,
                       ids: Optional[List[int]] = None):
@@ -159,7 +160,7 @@ class TritonLMSession:
             raise ValueError("ZERO FALLBACK: chunked/offset prefill requires explicit token ids")
         return eff_chunk, chunked
 
-    def _prefill_one_pass(self, input_ids: Tensor, batch_size: int) -> Tensor:
+    def _prefill_one_pass(self, input_ids: Tensor, batch_size: int, embeds: Optional[Tensor] = None) -> Tensor:
         """The whole prompt in one run: reset the sequence, run it, switch to decode mode, return its hidden states."""
         if self.kv_wrapper is not None:
             self.kv_wrapper.reset()
@@ -178,7 +179,7 @@ class TritonLMSession:
 
         # Build inputs
         if self.uses_embeds:
-            inputs_embeds = self._embed_from_ids(input_ids)
+            inputs_embeds = self._prompt_rows(input_ids, embeds)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if "position_ids" in self.graph_inputs:
                 run_inputs["position_ids"] = position_ids
@@ -244,12 +245,13 @@ class TritonLMSession:
         return outputs
 
     def _prefill_chunks(self, ids: Optional[List[int]], batch_size: int, start: int,
-                        chunk: Optional[int]) -> Tensor:
+                        chunk: Optional[int], embeds: Optional[Tensor] = None) -> Tensor:
         """`prefill_chunk_steps` run to its end: the whole prefill of positions [start, len(ids)), one chunk after the other."""
         from neurobrix.core.runtime.steps import drain
-        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk))
+        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk, embeds))
 
-    def prefill_chunk_steps(self, ids: Optional[List[int]], batch_size: int, start: int, chunk: Optional[int]):
+    def prefill_chunk_steps(self, ids: Optional[List[int]], batch_size: int, start: int, chunk: Optional[int],
+                            embeds: Optional[Tensor] = None):
         """The prefill of positions [start, len(ids)) in chunks, as a generator that yields after each chunk (the rows
         run so far) and returns the last chunk's real rows (core/runtime/steps.drain runs it whole).
         See docs/design/prism_kv.md §5bis: `chunk` rows each, the
@@ -296,7 +298,7 @@ class TritonLMSession:
             input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))
             position_ids = Tensor.from_numpy(self._lift_positions(np.asarray([pos], dtype=np.int64)))
             if self.uses_embeds:
-                run_inputs = {"inputs_embeds": self._embed_from_ids(input_ids)}
+                run_inputs = {"inputs_embeds": self._prompt_rows(input_ids, embeds, s)}
                 if "position_ids" in self.graph_inputs:
                     run_inputs["position_ids"] = position_ids
             elif "position_ids" in self.graph_inputs:
@@ -565,6 +567,17 @@ class TritonLMSession:
     def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
         """The declared table's rows for `input_ids`."""
         return self.token_rows(input_ids)
+
+    def _prompt_rows(self, input_ids: Tensor, embeds: Optional[Tensor], start: int = 0) -> Tensor:
+        """The rows of the prompt's `input_ids`, its positions from `start`: the declared table's, or those of `embeds`, the
+        whole prompt's rows where some of its places hold more than a token (a voice); past its end, its last row again."""
+        if embeds is None:
+            return self._embed_from_ids(input_ids)
+        if not self.uses_embeds:
+            raise RuntimeError("ZERO FALLBACK: this language model reads token ids alone; a prompt's own rows have no input.")
+        end = min(start + input_ids.shape[1], embeds.shape[1])
+        rows, past = embeds[:, start:end], start + input_ids.shape[1] - end
+        return nt.cat([rows, *[rows[:, -1:]] * past], 1) if past else rows.contiguous()
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
     def branch_state(self):

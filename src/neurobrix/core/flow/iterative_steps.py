@@ -109,17 +109,21 @@ class IterativeSteps:
             self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
 
     def _encode_told_images(self, comp_name: str) -> bool:
-        """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives, and
-        keep each latent under its place; with no image it does not run. False for any other component, left to run."""
+        """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives (or on
+        the clip of its video), and keep each latent under its place; with no image it does not run. False for any other component, left to run."""
         spec = self._told_by_images()
         if spec is None or comp_name != spec["condition_component"]:
             return False
-        from neurobrix.core.runtime.resolution.i2v_spec import PLACES
+        from neurobrix.core.runtime.resolution.i2v_spec import PLACES, clip_conditioning
         resolver = self.ctx.variable_resolver
         fed = PLACES[0]                                          # the variable the encoder's input is wired to
         first = resolver.resolved.get(fed)
         given = {place: resolver.resolved.get(PLACES[place]) for place in spec["cond_frame_indices"]}
-        self._image_latents = {}
+        self._image_latents, self._clip_facts = {}, None
+        self.__dict__.pop("_image_guidance", None)               # an image and a video are not pulled alike
+        if any(image is not None and image.shape[2] > 1 for image in given.values()):
+            self._clip_facts = clip_conditioning(self.ctx.pkg.cache_path, self.ctx.pkg.topology,
+                                                 self.ctx.pkg.manifest.get("model_name"))
         for place, image in given.items():
             if image is None:
                 continue
@@ -155,7 +159,7 @@ class IterativeSteps:
     def _restored_images(self, latents, restore):
         """The denoised latents [B, C, T, H, W] with those of the request's images put back at their places by the
         branch's `restore`, where the creator does before the decoder (`restore_latents`)."""
-        spec, given = self._told_by_images(), getattr(self, "_image_latents", None)
+        spec, given = getattr(self, "_clip_facts", None) or self._told_by_images(), getattr(self, "_image_latents", None)
         return restore(latents, given) if given and spec["restore_latents"] else latents
 
     def _image_pull(self, comp_name: str, step: int, steps: int):
@@ -167,7 +171,9 @@ class IterativeSteps:
         from neurobrix.core.cfg_steps import image_guidance_factors, image_guidance_schedule_of
         from neurobrix.core.config.container_contract import read_fact
         if "_image_guidance" not in self.__dict__:
-            schedule = image_guidance_schedule_of(self.ctx.pkg.cache_path, comp_name)
+            clip = getattr(self, "_clip_facts", None)
+            schedule = (image_guidance_schedule_of(self.ctx.pkg.cache_path, comp_name) if clip is None
+                        else clip["image_guidance_schedule"])
             scale = self.ctx.variable_resolver.get("global.image_guidance_scale", default=None)
             if schedule is not None and scale is None:
                 scale = read_fact(self.ctx.pkg.defaults or {}, "image_guidance_scale", where="runtime/defaults.json", kind=float)

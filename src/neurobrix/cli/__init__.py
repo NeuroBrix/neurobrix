@@ -141,13 +141,25 @@ def _add_run_input_args(p):
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
 
 
+class _OneOrSeveral(argparse.Action):
+    """An option a request may give several times: its value, or the list of them in the order they were given."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        held = getattr(namespace, self.dest, None)
+        setattr(namespace, self.dest, values if held is None else [*(held if isinstance(held, list) else [held]), values])
+
+
 def _add_audio_speech_flags(p):
-    p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it)')
+    p.add_argument('--reference-audio', default=None, dest='reference_audio', action=_OneOrSeveral,
+                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); '
+                        'given again for each speaker of a text that has several')
     p.add_argument('--reference-text', default=None, dest='reference_text',
                    help='The words the --reference-audio recording says, for a model that reads the two together')
-    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
-                   help='Voice or speaker preset id (tts, speech)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker', action=_OneOrSeveral,
+                   help='Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, '
+                        'written "Speaker 1: ...", one turn a line')
+    p.add_argument('--no-voice', action='store_true', default=None, dest='no_voice',
+                   help='Give no voice to a model that takes one for each speaker: it finds them alone')
     p.add_argument('--language', default=None, dest='language',
                    help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
     p.add_argument('--task', default=None, dest='task',
@@ -248,7 +260,7 @@ def _add_diffusion_and_thinking_args(p):
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
                    help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--strength', type=float, default=None, dest='strength',
-                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none)')
+                   help='Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none)')
     think_group = p.add_mutually_exclusive_group()
     think_group.add_argument('--thinking', action='store_true', default=None, dest='thinking',
                              help='Enable reasoning/thinking mode when the container chat template declares enable_thinking')
@@ -256,11 +268,21 @@ def _add_diffusion_and_thinking_args(p):
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
 
 
+def _add_first_picture_flags(p):
+    """What a video model whose creator has its first image drawn by another model reads (`run` and `plan`)."""
+    p.add_argument('--picture-first', action='store_true', default=None, dest='picture_first',
+                   help='Have the image the video starts on drawn first, by the image model its container names (a '
+                        'second installed model; the two are never on the card together)')
+    p.add_argument('--aspect-ratio', default=None, dest='aspect_ratio', metavar='W:H',
+                   help='Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...)')
+
+
 def _add_picture_flags(p):
     p.add_argument('--input-image', default=None, dest='input_image',
                    help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
     p.add_argument('--last-image', default=None, dest='last_image',
                    help='Image the video ends on, alone or with --input-image (a video model told its last image)')
+    _add_first_picture_flags(p)
     p.add_argument('--input-video', default=None, dest='input_video',
                    help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
@@ -369,6 +391,11 @@ def _add_run_arguments(p):
     _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')
+    p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
+                            help='Where the video given stands in the one made: it starts on its first frames or ends on '
+                                 'its last ones (a video model told a video; default: what the model states)')
+    p.add_argument('--video-frames', type=int, default=None, dest='video_frames',
+                            help='How many frames of the video given the model is told (default: what the model states)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',
                             help='Number of frames to generate (video)')
     p.add_argument('--fps', type=int, default=None,
@@ -488,6 +515,13 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
     p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
+    p.add_argument('--last-image', default=None, dest='last_image', help='Optional path of the image a video ends on')
+    _add_first_picture_flags(p)
+    p.add_argument('--video', default=None, help='Optional path of the video a video starts from')
+    p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
+                   help='Where the video given stands in the one planned')
+    p.add_argument('--video-frames', type=int, default=None, dest='video_frames',
+                   help='How many frames of the video given the model is told')
     p.add_argument('--audio', default=None, help='Optional input audio path')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
                    help='Disable vendor resolution binning when sizing')
@@ -514,6 +548,8 @@ def _add_setup_subparser(subparsers):
     p.add_argument('--plan-only', action='store_true', dest='plan_only', help='Print plan and exit without installing')
     p.add_argument('--json', action='store_true', help='Emit the resolved plan as JSON on stdout')
     p.add_argument('--force-detect', action='store_true', dest='force_detect', help='Re-probe hardware and refresh cache')
+    p.add_argument('--dictionary', default=None, metavar='NAME',
+                   help='Install only this dictionary, the one a refused request names (e.g. unidic-3.1.0, Japanese)')
 
 
 def _add_remove_subparser(subparsers):

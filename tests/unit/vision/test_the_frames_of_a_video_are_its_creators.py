@@ -151,7 +151,7 @@ def test_a_file_that_is_no_video_is_refused(tmp_path):
 
 @pytest.mark.parametrize("count,fps", [(0, 8.0), (9, 0.0), (9, None)])
 def test_a_file_with_no_frame_or_no_rate_is_refused(count, fps, monkeypatch):
-    def frames(_path):
+    def frames(_path, output_params=None):
         yield {"size": (4, 4), "fps": fps, "duration": 1.0}
     monkeypatch.setattr(brick, "ffmpeg_library", lambda: SimpleNamespace(
         count_frames_and_secs=lambda _path: (count, 1.0), read_frames=frames))

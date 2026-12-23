@@ -14,6 +14,9 @@ from neurobrix.core.config.container_contract import ContractRefusal, read_fact,
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.module.vision.photo import photo_size, read_photo
 from neurobrix.core.module.vision.visual import clip_view_np, read_visual
+from neurobrix.core.flow.picture_start import picture_start
+from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES, PLACES, clip_conditioning, told_clip
+from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
 
 
 def find_upscale_input_variable(topology: dict) -> str:
@@ -151,7 +154,7 @@ def _reads_images(topology: dict) -> Optional[dict]:
 def is_upscaler(cache_path: Path) -> bool:
     """Whether the container is an upscaler (manifest family=upscaler): its one input is the photo it enlarges."""
     manifest_file = Path(cache_path) / "manifest.json"
-    return manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler"
+    return manifest_file.exists() and json.loads(manifest_file.read_text(encoding="utf-8")).get("family") == "upscaler"
 
 
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
@@ -163,15 +166,25 @@ def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
 
 def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[int],
                             width: Optional[int]) -> Tuple[int, int]:
-    """The (height, width) a run with this conditioning image generates at, and the image is fitted to: the
+    """The (height, width) a run with this conditioning image (or video) generates at, and it is fitted to: the
     container's size policy (runtime/defaults.json, `core.runtime.size_policy.resolve_size`) over the request's
     size and the image's own (height, width) - the one reader every door asks (cli run, its plan, the daemon,
     the executor)."""
     from neurobrix.core.runtime.size_policy import condition_image_fit_of, resolve_size
+    from neurobrix.core.module.vision.video_frames import is_a_video, video_size
     p = Path(cache_path) / "runtime" / "defaults.json"
     defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    fit = condition_image_fit_of(read_member(Path(cache_path) / "topology.json"), str(cache_path))
-    image_hw = photo_size(image_path, read_fact(fit, "exif_transpose", where=f"{cache_path} condition_image_fit", kind=bool))
+    topology = read_member(Path(cache_path) / "topology.json")
+    fit = condition_image_fit_of(topology, str(cache_path))
+    turned = read_fact(fit, "exif_transpose", where=f"{cache_path} condition_image_fit", kind=bool)
+    if is_a_video(image_path):
+        clip = clip_conditioning(cache_path, topology, str(cache_path))
+        image_hw = video_size(image_path, turned=clip is None or clip["fit"]["exif_transpose"])
+    else:
+        image_hw = photo_size(image_path, turned)
+    start = picture_start(cache_path, topology, str(cache_path))
+    if start is not None:
+        height, width = start.size(image_hw, height, width)
     return resolve_size(defaults, image_hw, height, width, where=str(p))
 
 
@@ -197,12 +210,38 @@ def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: 
     return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, fps)}
 
 
+def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: Path, path: str, place: int, height: int,
+                        width: int, pad_to: int, fit: dict) -> np.ndarray:
+    """The image a video starts (`place` 0) or ends (-1) on, [1, 3, T, H, W] with zeros behind it up to `pad_to` frames;
+    of a video given for it, a model told a video reads the first or the last frame."""
+    from neurobrix.core.module.vision.video_frames import is_a_video
+    clip = clip_conditioning(cache_path, topology, model_name)
+    if clip is not None and is_a_video(path):
+        return image_dsp.told_frames_np(path, place, 1, height, width, clip["fit"])
+    return image_dsp.i2v_vae_condition_np(path, height=height, width=width, pad_to_num_frames=pad_to, fit=fit)
+
+
+def _told_video(topology: dict, model_name: Optional[str], cache_path: Path, video_path: str, at: Optional[str],
+                frames: Optional[int], height: int, width: int, num_frames: Optional[int], fit: dict) -> dict:
+    """The video a request starts from: the part the model is told, under the variable of its place, else the whole
+    video over the frames asked for."""
+    told = told_clip(cache_path, topology, model_name, at, frames, num_frames)
+    if told is None:
+        return {PLACES[0]: image_dsp.v2v_vae_condition_np(video_path, height=height, width=width, num_frames=num_frames,
+                                                          fit=fit)}
+    return {told.variable: image_dsp.told_frames_np(video_path, told.place, told.frames, height, width, told.fit)}
+
+
 def prepare_image_inputs(topology: dict, model_name: Optional[str],
                          image_path: Optional[str], cache_path: Path, *,
                          height: Optional[int] = None,
                          width: Optional[int] = None,
+                         size_asked: Optional[bool] = None,
                          num_frames: Optional[int] = None,
-                         last_image_path: Optional[str] = None) -> dict:
+                         last_image_path: Optional[str] = None,
+                         video_path: Optional[str] = None,
+                         video_at: Optional[str] = None,
+                         video_frames: Optional[int] = None) -> dict:
     """Image file → the ``global.*`` inputs dict, data-driven from the build.
 
     Single source of truth shared by the CLI cold path
@@ -221,12 +260,17 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     under the variable the block names; otherwise the video
     contract applies: ``global.image`` (and ``global.last_image``,
     `last_image_path`, for a model told the last image of its video;
-    `image_path` may then be None) = I2V VAE-conditioning clip
+    `image_path` may then be None; `video_path`, of which a model told
+    a video reads `video_frames` frames at its `video_at`) = I2V VAE-conditioning clip
     [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the topology's
     flow declares ``pad_image_to_num_frames`` - Wan-I2V
     temporal-VAE class), and ``global.pixel_values`` = the CLIP view
     of the SAME image when the topology feeds an image encoder
     ``global.pixel_values`` (``modules/processor/preprocessor_config.json``).
+    A model that starts from a picture (`picture_start`) is given it as
+    ``global.image`` [1,3,H,W]; `size_asked`: whether the REQUEST names a
+    size, for a caller that hands the size it resolved (None: the size
+    handed is the request's own).
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
@@ -236,6 +280,11 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # pop it before the runtime sees the dict.
         return {find_upscale_input_variable(topology): tensor, "_upscale_orig_hw": orig_hw}
 
+    if video_path and vace_declaration(cache_path, topology, model_name) is not None:
+        return {}                            # a clip edited under a mask is built with it (`vace_inputs`)
+    if video_path and (image_path or last_image_path):
+        raise RuntimeError("ZERO FALLBACK: --video and --input-image or --last-image cannot be combined in the same run; "
+                           "pass the video or the images.")
     inputs: dict = {}
     vlm = _reads_images(topology)
     if vlm:
@@ -251,17 +300,29 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # The vendor's own fit of the conditioning image, the container's (crop none|center, resample
         # lanczos|bicubic|linear, in the vendor's order), refused by name when undeclared (`size_policy`).
         from neurobrix.core.runtime.size_policy import condition_image_fit_of
-        fit = condition_image_fit_of(topology, model_name or str(cache_path))
+        fit = condition_image_fit_of(topology, model_name)
         # The size the run generates at, from the container's size policy (`size_policy.resolve_size`), never the
         # image's own: handed only the request's, a 512 image met 480x720 noise (CogVideoX-5b-I2V 'Expected size
         # 60 but got size 64', Wan2.1-VACE 'cannot broadcast 21504 against 32760', Allegro-TI2V). The resolved
         # size rides with the inputs, so the executor generates at the size the image was fitted to.
-        height, width = conditioning_image_size(cache_path, image_path or last_image_path, height, width)
+        size_asked = bool(height or width) if size_asked is None else size_asked
+        height, width = conditioning_image_size(cache_path, image_path or last_image_path or video_path, height, width)
         inputs["global.height"], inputs["global.width"] = height, width
-        for name, path in (("global.image", image_path), ("global.last_image", last_image_path)):
-            if path:
-                inputs[name] = image_dsp.i2v_vae_condition_np(
-                    path, height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
+        if picture_start(cache_path, topology, model_name) is not None:
+            return {**inputs, PLACES[0]: image_dsp.picture_np(image_path, height, width, fit, keep_size=not size_asked)}
+        if video_path:
+            inputs.update(_told_video(topology, model_name, cache_path, video_path, video_at, video_frames, height, width,
+                                      num_frames, fit))
+            return inputs
+        given = {place: _conditioning_image(topology, model_name, cache_path, path, place, height, width, pad_nf, fit)
+                 for place, path in ((0, image_path), (-1, last_image_path)) if path}
+        if pad_nf > 1:                       # all the images in one clip, encoded once, each at its frame
+            clip = given[0]
+            for place, image in given.items():
+                clip[:, :, place] = image[:, :, 0]
+            inputs.update({PLACES[0]: clip, GIVEN_PLACES: tuple(given)})
+        else:
+            inputs.update({PLACES[place]: image for place, image in given.items()})
         # The image view of an image encoder the topology feeds (`global.pixel_values`), through the container's
         # one preprocessor (contract 2.5, amendment 17); fed by the wiring, never by which files are present.
         if any(c.get("from") == "global.pixel_values" for c in topology.get("connections") or []):

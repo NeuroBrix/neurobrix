@@ -29,8 +29,8 @@ from neurobrix.core.runtime_values import resolve
 
 #: the flows that read their whole prompt in one pass, whatever the chunk a session's plan priced
 ONE_PASS = ("dual_ar", "next_token_diffusion")
-#: what a request says of the voice to speak in, as the run's variables
-VOICE = ("mode", "speaker", "reference_audio", "reference_text")
+#: what a request says of the text to speak and of the voices to speak it in, as the run's variables
+VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text")
 #: the request's axes: the `InputConfig` field, and how a refusal names it
 AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_size": "batch"}
 
@@ -40,11 +40,12 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), cfg_2=params.get("cfg_2"),
                            input_image=params.get("image_path"), last_image=params.get("last_image_path"),
-                           video=params.get("video_path"), mask_image=params.get("mask_path"), mode=params.get("mode"),
-                           tile=params.get("tile"), tile_pad=params.get("tile_pad"),
-                           tile_overlap=params.get("tile_overlap"),
-                           patches_size=params.get("patches_size"), padding=params.get("padding"),
-                           input_video=params.get("input_video"), pre_pad=params.get("pre_pad"))
+                           video=params.get("video_path"), video_at=params.get("video_at"),
+                           video_frames=params.get("video_frames"), mask_image=params.get("mask_path"),
+                           mode=params.get("mode"), input_video=params.get("input_video"),
+                           **{name: params.get(name) for name in ("num_images", "pag_scale", "guidance_mode",
+                                                                  "negative_prompt", "tile", "tile_pad", "tile_overlap",
+                                                                  "patches_size", "padding", "pre_pad")})
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
@@ -69,12 +70,14 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
             return dataclasses.replace(spoken, **fields)
         return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None
     from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
-    _vg = vace_video_geometry(cache_path, topology, defaults, asked.video, asked.mask_image) if asked.video else None
-    if _vg is not None:
-        fields["height"], fields["width"], fields["num_frames"] = _vg
+    clip = vace_video_geometry(cache_path, topology, defaults, asked.video, asked.mask_image) if asked.video else None
+    if clip is not None:
+        fields["height"], fields["width"], fields["num_frames"] = clip
     else:
         fields["height"], fields["width"] = planned_size(asked, defaults, cache_path)
         fields["num_frames"] = resolve("num_frames", asked, defaults, default=None)
+    from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
+    fields["told_frames"] = frames_told_of(asked, cache_path, topology, str(cache_path), fields["num_frames"])
     if all(getattr(planned, k) == v for k, v in fields.items()):
         return None
     return dataclasses.replace(planned, **fields)
@@ -84,12 +87,16 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
     """`planned` with the voice and the prompt of a request to speak, None when the plan in force already holds them."""
     from neurobrix.core.flow.speech_cfm import causal_ar_bucket
     from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-    one_pass = (topology.get("flow") or {}).get("type") in ONE_PASS and params.get("prompt")
-    if not (one_pass or params.get("reference_audio")):
+    from neurobrix.core.flow.base import requests_speech
+    kind = topology["flow"].get("type")
+    one_pass = kind in ONE_PASS and params.get("prompt")
+    # an answer said aloud is as long as its tokens and the voice named make it
+    if not (one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
     voice = {f"global.{name}": params[name] for name in VOICE if params.get(name)}
     flow = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0](
         topology, cache_path, getattr(planned.flow, "container_name", None), voice=voice)
+    flow.graph = planned.flow.graph                                      # read once a load, not once a request
     asked = dataclasses.replace(planned, flow=flow, decode_tokens=params.get("max_tokens") or planned.decode_tokens)
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
@@ -103,7 +110,7 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
-    for comp in topology.get("components") or {}:
+    for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held[symbol] for symbol, extent in now.items()):

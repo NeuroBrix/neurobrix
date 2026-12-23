@@ -6,7 +6,7 @@ at 16 frames, a number no model stated (zero hardcode: every model value is embe
 already planned such a container with no count and refused it by name.
 
 What this stands on: `request_input_config` on a container directory holding a `runtime/defaults.json` and a manifest
-naming the `video` family; no weights, no topology, no device.
+naming the `video` family; no weights, no device.
 
 What this test would do if the code were wrong: a family default (the yml or a literal) brings the count back, so the
 no-frame-count case returns a plan at 16 instead of raising; a resolver that dropped the container's count fails the
@@ -25,6 +25,7 @@ def _plan(tmp_path, defaults, args=None):
     from neurobrix.cli.commands.run import request_input_config
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(defaults))
+    (tmp_path / "topology.json").write_text('{"flow": {"type": "a flow of one pass"}}')
     args = args or NS(prompt="a cat")          # the request names no size, no frame count
     return request_input_config(args, {"family": "video", "model_name": "a video model"}, "video", tmp_path)
 

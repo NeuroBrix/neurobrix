@@ -106,7 +106,8 @@ def listening(request, tmp_path, monkeypatch):
     """The bindings of a flow that listens: 40 frames of 80, 20 vectors of 3, paired into 10 of 6 for the bridge (or, with
     `own` of its graphs, what they make). `windows`: the front end, and the windows it cuts the sound into."""
     from neurobrix.core.module.audio import mel_dsp
-    defaults = {"stt_prefix_ids": [5, 6, 7], "stt_suffix_ids": [8, 9], "default_prompt": "Transcribe."}
+    defaults = {"stt_prefix_ids": [5, 6, 7], "stt_suffix_ids": [8, 9], "stt_language_text": "<{language}>", "conversation": {},
+                "lm_config": {"audio_token_id": 77, "audio_start_token_id": None, "audio_end_token_id": None}}
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(defaults))
     windows = SimpleNamespace(made=None, front="whisper_mel")
@@ -127,12 +128,26 @@ def listening(request, tmp_path, monkeypatch):
 def test_a_listening_model_is_planned_at_its_turn_and_every_vector_of_the_sound(listening):
     bindings, windows = listening
     assert bindings().prompt_rows({}) == 3 + 10 + 2
-    assert bindings().prompt_rows({"global.prompt": "Transcribe."}) == 3 + 10 + 2
+    assert bindings().prompt_rows({"global.language": "fr"}) == 3 + 10 + len("<fr>") + 2
     windows.made = np.zeros((3, 80, 40))
     assert bindings().prompt_rows({}) == 3 + 3 * 10 + 2, "the vectors of every window follow one another in the prompt"
     windows.front = "a front end that reads the sound whole"
     assert bindings().prompt_rows({}) == 3 + 10 + 2
-    assert bindings(None).prompt_rows({"global.prompt": "say"}) is None
+    assert bindings(None).prompt_rows({}) is None, "a request that asks nothing has no prompt to count"
+
+
+def test_a_question_to_a_listening_model_is_planned_at_its_turn_with_a_sound_or_without(listening, tmp_path, monkeypatch):
+    bindings, windows = listening
+    (tmp_path / "modules" / "processor").mkdir(parents=True)
+    (tmp_path / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"part_separator": ""}))
+    monkeypatch.setattr(prompt_length, "container_tokenizer", lambda root: MarkTokenizer({"<sound>": 77}, {"audio": "<sound>"}))
+    topology = {**LISTENING, "flow": {**LISTENING["flow"], "prompt_order": ["audio", "text"]}}
+    turn = len(["<user>", *"say", "<bot>"])
+    assert bindings(None, topology).prompt_rows({"global.prompt": "say"}) == turn
+    assert bindings(None, topology).prompt_rows({"global.prompt": "say", "global.system": "so"}) == len("[so]") + turn
+    assert bindings(topology=topology).prompt_rows({"global.prompt": "say"}) == turn + 10
+    windows.made = np.zeros((3, 80, 40))
+    assert bindings(topology=topology).prompt_rows({"global.prompt": "say"}) == turn + 30
 
 
 def test_a_sound_read_by_one_component_alone_is_counted_at_the_vectors_that_one_makes(listening):

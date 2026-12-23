@@ -68,18 +68,18 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
     return path
 
 
-def check_strength(params: Dict[str, Any]) -> None:
-    """A `strength` the model reads is a number in (0.0, 1.0]."""
+def check_strength(door, params: Dict[str, Any]) -> None:
+    """A `strength` the served model reads is a number within its bounds (`latent_conditioning.validate_strength`)."""
     from neurobrix.core.flow.latent_conditioning import validate_strength
-    val = params.get("strength")
-    if val is None:
+    from neurobrix.core.flow.picture_start import zero_is_a_strength
+    if params.get("strength") is None:
         return
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise errors.ApiError(400, "`strength` must be a number in (0.0, 1.0]", param="strength")
+    pkg = served_package(door)
+    zero = zero_is_a_strength(pkg.cache_path, pkg.topology, pkg.manifest["model_name"])
     try:
-        params["strength"] = validate_strength(val)
-    except (RuntimeError, ValueError) as exc:
-        raise errors.ApiError(400, f"`strength` must be in (0.0, 1.0]: {exc}", param="strength") from exc
+        params["strength"] = validate_strength(params["strength"], zero=zero)
+    except ValueError as exc:
+        raise errors.ApiError(400, f"`strength`: {exc}", param="strength") from exc
 
 
 def validate_stt_params(language: Optional[str], task: Optional[str], caps: Dict[str, Any]) -> None:

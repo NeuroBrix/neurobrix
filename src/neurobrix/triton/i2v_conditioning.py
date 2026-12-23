@@ -28,7 +28,7 @@ import numpy as np
 import nbxtensor as nt
 from nbxtensor import Tensor
 from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 - the facts both branches read
-    vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
+    GIVEN_PLACES, vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 
 CONDITION_VAR = "global.i2v_condition"
 
@@ -202,7 +202,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     # the temporal ratio), refused by name when undeclared or not positive.
     ratio = vae_temporal_ratio(ctx, cond_comp)
 
-    cond_indices = list(spec["cond_frame_indices"])
+    cond_indices = list(ctx.variable_resolver.get(GIVEN_PLACES))          # the images of this request, not all it could give
     mask_np = _state_video_mask_np(b, num_frames, ratio, lh, lw, cond_indices)
 
     # Latent_T agreement between the encoded latent and the folded mask: the

@@ -485,7 +485,8 @@ def _declared_file_flags(family: str) -> List[Tuple[str, str, Optional[str]]]:
     """The file inputs `--input` may stand for, as the family YAML declares them: `(flag, attr, triggers_mode)`."""
     cfg = get_family_config(family)
     inp = cfg.get("inputs") or {}
-    entries = list(inp.get("required") or ()) + list(inp.get("optional") or ())
+    entries = [one for entry in (*(inp.get("required") or ()), *(inp.get("optional") or ()))
+               for one in (entry if isinstance(entry, list) else [entry])]                   # a list: one of its flags
     wired: List[Tuple[str, str, Optional[str]]] = []
     seen = set()
     for entry in entries:

@@ -63,7 +63,7 @@ class _Ctx:
         self.variable_resolver = _Resolver()
 
 
-def _make_ctx(tmp_path) -> _Ctx:
+def _make_ctx(tmp_path, given=(0,)) -> _Ctx:
     """The container as the contract places its facts (2.2): the VAE encoder's compressions on its profile, the
     denoiser's conditioning spec on its own."""
     vae = {"temporal_compression_ratio": _RATIO, "latent_channels": 4, "scaling_factor": 0.13,
@@ -72,7 +72,9 @@ def _make_ctx(tmp_path) -> _Ctx:
         comp_dir = tmp_path / "components" / comp
         comp_dir.mkdir(parents=True, exist_ok=True)
         (comp_dir / "profile.json").write_text(json.dumps({"config": config}))
-    return _Ctx(tmp_path)
+    ctx = _Ctx(tmp_path)
+    ctx.variable_resolver.resolved["global.image_places"] = given
+    return ctx
 
 
 def _latent_np() -> np.ndarray:
@@ -87,9 +89,9 @@ def _spec(**overrides) -> dict:
     return spec
 
 
-def _compiled_reference(tmp_path, spec: dict, num_frames: int) -> np.ndarray:
+def _compiled_reference(tmp_path, spec: dict, num_frames: int, given=(0,)) -> np.ndarray:
     """Compiled-brick condition on CPU torch - the parity oracle."""
-    ctx = _make_ctx(tmp_path)
+    ctx = _make_ctx(tmp_path, given)
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = (
         torch.from_numpy(_latent_np()))
     cond = compiled_i2v.build_condition(ctx, dict(spec), num_frames)
@@ -136,8 +138,7 @@ def test_folded_mask_bit_parity_default_index(tmp_path):
 
 
 def test_folded_mask_bit_parity_multi_index(tmp_path):
-    spec = _spec(cond_frame_indices=[0, 3])
-    ref = _compiled_reference(tmp_path, spec, _NUM_FRAMES)
+    ref = _compiled_reference(tmp_path, _spec(cond_frame_indices=[0, 3, -1]), _NUM_FRAMES, given=(0, 3))   # -1 can be told and is not
     mask = triton_i2v._state_video_mask_np(1, _NUM_FRAMES, _RATIO, 6, 8, [0, 3])
     assert np.array_equal(mask, ref[:, 4:])
     # pixel frame 3 folds to (channel 0, latent frame 3): block split, k*22+t
@@ -162,7 +163,8 @@ def _cuda_available() -> bool:
     return torch.cuda.is_available()
 
 
-def test_triton_build_condition_bit_parity(tmp_path):
+@pytest.mark.parametrize("given", [(0,), (0, -1)])
+def test_triton_build_condition_bit_parity(tmp_path, given):
     if not _cuda_available():
         import pytest
         pytest.skip("Tensor is CUDA-backed and no GPU is available; "
@@ -170,12 +172,13 @@ def test_triton_build_condition_bit_parity(tmp_path):
                     "(spec + host mask + latent pass-through, bit-exact)")
     from nbxtensor import Tensor
 
-    ref = _compiled_reference(tmp_path, _spec(), _NUM_FRAMES)
+    spec = _spec(cond_frame_indices=[0, -1])
+    ref = _compiled_reference(tmp_path, spec, _NUM_FRAMES, given)
 
-    ctx = _make_ctx(tmp_path)
+    ctx = _make_ctx(tmp_path, given)
     ctx.variable_resolver.resolved["vae_encoder.output_0"] = (
         Tensor.from_numpy(_latent_np()))
-    cond = triton_i2v.build_condition(ctx, _spec(), _NUM_FRAMES)
+    cond = triton_i2v.build_condition(ctx, spec, _NUM_FRAMES)
     assert cond is not None
     got = cond.numpy()
     assert got.shape == ref.shape == (1, 8, 22, 6, 8)

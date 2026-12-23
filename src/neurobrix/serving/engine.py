@@ -14,6 +14,7 @@ ZERO SEMANTIC: Family-aware only for output formatting, not for execution.
 ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 """
 
+import contextlib
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
@@ -106,7 +107,8 @@ class InferenceEngine:
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
                  hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
-                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
+                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False,
+                 plan_at_the_request: bool = False, retold=None):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self._one_name: Optional[str] = None     # the served name, bound to the artefact this engine loads (one_name)
@@ -128,6 +130,9 @@ class InferenceEngine:
         if self._drop_original_weights and self._quantize_weights == "none":
             raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
 
+        # drawing for another model (serving/first_picture.py): planned once, at its one request, on a package that carries
+        # what that model's container says in the place of its own (`retold`: the package in, the package out)
+        self._plan_at_the_request, self._retold = bool(plan_at_the_request), retold
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
         self._executor = None      # RuntimeExecutor (persistent, setup once)
@@ -331,11 +336,13 @@ class InferenceEngine:
         self._topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
         self._pkg = NBXRuntimeLoader().load(str(nbx_path))
+        if self._retold is not None:
+            self._pkg = self._retold(self._pkg)
 
         # A model whose input size only a request brings (an upscaler's photo) has no plan to ask for yet: its first
         # request is planned at its own size, before its first step (`_plan_for`).
         from neurobrix.serving.request_plan import waits_for_a_request
-        waits = waits_for_a_request(input_config, cache_path)
+        waits = self._plan_at_the_request or waits_for_a_request(input_config, cache_path)
         if not waits:
             self._stand_up(input_config, self._plan_and_gate_slow)
 
@@ -349,7 +356,8 @@ class InferenceEngine:
             launch_lines.say("loaded", _read)
 
         if waits:
-            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first image")
+            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first "
+                      f"{'request' if self._plan_at_the_request else 'image'}")
             return
         _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
 
@@ -435,7 +443,7 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
@@ -476,6 +484,7 @@ class InferenceEngine:
         settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
         for name in settled.unread:
             kwargs.pop(name, None)
+        kwargs.update(settled.first)
         if settled.said:
             _log.info(settled.said)
         refuse_a_missing_input(model, kwargs, settled.mode)
@@ -492,23 +501,29 @@ class InferenceEngine:
         if "audio_path" in kwargs and kwargs["audio_path"]:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         cache_path = self._container._cache_path
+        video_path, mask_path = kwargs.pop("video_path", None), kwargs.pop("mask_path", None)
         _upscale_orig_hw = None
-        if kwargs.get("image_path") or kwargs.get("last_image_path"):
+        if video_path or any(kwargs.get(name) for name in ("image_path", "last_image_path")):
             # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
             # R30-agnostic: preprocessing is boundary I/O feeding both engines).
             from neurobrix.core.module.vision.input_processor import prepare_image_inputs
+            from neurobrix.core.runtime_values import resolve
             inputs.update(prepare_image_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
                 kwargs.pop("image_path", None), cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
-                num_frames=kwargs.get("num_frames"), last_image_path=kwargs.pop("last_image_path", None)))
+                num_frames=resolve("num_frames", None, self._pkg.defaults,
+                                   extra=[("the request", kwargs.get("num_frames"))], default=None),
+                last_image_path=kwargs.pop("last_image_path", None), video_path=video_path,
+                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None)))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
-        _vid_path, _mask_path = kwargs.pop("video_path", None), kwargs.pop("mask_path", None)
         if kwargs.get("strength") is not None:
             from neurobrix.core.flow.latent_conditioning import validate_strength
-            inputs["global.strength"] = validate_strength(kwargs["strength"])
+            from neurobrix.core.flow.picture_start import zero_is_a_strength
+            inputs["global.strength"] = validate_strength(kwargs["strength"], zero=zero_is_a_strength(
+                self._container.cache_path, self._pkg.topology, self._pkg.manifest["model_name"]))
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]
@@ -521,18 +536,10 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
-        _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
-                                    self._pkg.manifest.get("model_name") or "the container", inputs,
-                                    height=_h, width=_w, num_frames=_nf,
-                                    video_path=_vid_path, mask_path=_mask_path)
-        if _vace is None:
-            if _mask_path is not None:
-                inputs["global.mask_path"] = _mask_path
-            if _vid_path:
-                from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-                from neurobrix.core.runtime.size_policy import condition_image_fit_of
-                fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
-                inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
+        edited = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults, self._pkg.manifest.get("model_name") or "the container",
+                                     inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path)
+        if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
+            inputs["global.mask_path"] = mask_path
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
 
@@ -590,6 +597,41 @@ class InferenceEngine:
             self._plan_loaded(assessment)
         return plan, config
 
+    def _first_picture_steps(self, prompt: str, kwargs: Dict[str, Any], held):
+        """The request with the video size its aspect ratio stands for and, when it asks for a picture first, the image
+        another model drew (`core/runtime/picture_first`), in a folder `held` gives back. This model's weights leave the
+        card while the other one draws and are loaded again after it, drawn or not."""
+        from neurobrix.core.runtime import picture_first
+        if not any(kwargs.get(name) for name in ("picture_first", "aspect_ratio")):
+            return kwargs
+        kwargs = dict(kwargs)
+        self._settle(prompt, kwargs)
+        request = picture_first.served_request(kwargs, prompt)
+        first = picture_first.asked(request, self._pkg.topology, self._pkg.defaults)
+        for name in ("picture_first", "aspect_ratio"):
+            kwargs.pop(name, None)
+        if first is None:                        # the model reads neither: `_settle` said so
+            return kwargs
+        kwargs["height"], kwargs["width"] = first.video
+        if first.picture is None:
+            return kwargs
+        from neurobrix.serving import first_picture
+        first_picture.find_the_model(first.facts)
+        kwargs["seed"] = picture_first.seed_for_both(request, first.facts, self._pkg.defaults)
+        told = picture_first.drawing_request(first, request, self._pkg.defaults, kwargs["seed"])
+        folder = first_picture.place_for(first.picture)
+        held.enter_context(folder)
+        kwargs["image_path"] = first_picture.picture_in(folder)
+        consented = self._slow_consent_granted
+        self.unload()
+        try:
+            yield from first_picture.draw_steps(first.facts, told, kwargs["image_path"], hardware_id=self.hardware_id,
+                                                mode=self.mode, accept_slow=self._accept_slow)
+        finally:
+            self.load()
+            self._slow_consent_granted = consented          # the same plan again: the consent it was given holds
+        return kwargs
+
     def _maybe_run_http_upscaler_advanced(self, inputs: Dict[str, Any], asked: Dict[str, Any]):
         """Run shared `upscale_pipeline` for HTTP upscaler requests (preserves alpha/gray/16-bit/outscale/video/faces, B1/B2/B10)."""
         if self._family != "upscaler":
@@ -627,10 +669,12 @@ class InferenceEngine:
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
-        inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
-        self._check_generate_context(prompt, asked, inputs)
-        self._plan_for(asked)
+        with contextlib.ExitStack() as held:            # the picture drawn first, until the request has read it
+            kwargs = yield from self._first_picture_steps(prompt, kwargs, held)
+            asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
+            inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+            self._check_generate_context(prompt, asked, inputs)
+            self._plan_for(asked)
         if "global.seed" in inputs:
             device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
 
@@ -810,14 +854,14 @@ class InferenceEngine:
         seq_len: Optional[int] = None
         if flow.get("vlm") or flow.get("type") == "audio_llm":
             FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text")
+            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text", "no_voice")
                      if asked.get(name) is not None}
             fb = FlowBindings(topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"),
                               image_path=asked.get("image_path"), video_path=asked.get("video_path"),
                               fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
             seq_len = fb.prompt_rows(inputs)
         elif prompt:
-            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text")
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice")
                      if asked.get(name) is not None}
             tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
             seq_len = run_prompt_tokens(

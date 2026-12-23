@@ -16,9 +16,10 @@ def resolve_pag_config(
     defaults: Mapping[str, Any],
     asked: Mapping[str, Any],
     *,
-    scheduler_name: str,
+    scheduler_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Resolve Sana PAG settings from `generation.guidances.skipped_attention` and request overrides."""
+    """Resolve Sana PAG settings from `generation.guidances.skipped_attention` and request overrides. With no
+    `scheduler_name` (a plan, sized before the scheduler is chosen) every scheduler counts as one that reads it."""
     guidances = defaults.get("guidances") if isinstance(defaults.get("guidances"), Mapping) else {}
     pag = guidances.get("skipped_attention")
     req_scale = asked.get("global.pag_scale")
@@ -34,7 +35,7 @@ def resolve_pag_config(
     if scale <= off_at_most:
         return None
     allowed_scheds = [str(s) for s in (pag.get("schedulers") or ())]
-    if allowed_scheds and scheduler_name not in allowed_scheds:
+    if allowed_scheds and scheduler_name is not None and scheduler_name not in allowed_scheds:
         log.info("Scheduler %s does not read PAG (supported: %s); falling back to classifier_free.", scheduler_name, allowed_scheds)
         return None
     layers = [int(i) for i in (pag.get("layers") or ())]

@@ -21,7 +21,7 @@ The container declares both; the engine reads, it never supplies (rulings of 202
   is not the declared default; nothing is refused on them.
 
   topology.json components.<vae encoder>.condition_image_fit (contract 2.6)
-      `crop` (none|center|fill_center) and `resample` (lanczos|bicubic|linear), in the vendor's order of operations (the
+      `crop` (none|center|fill_center) and `resample` (lanczos|bicubic|linear|nearest), in the vendor's order of operations (the
       key order), with the linear resample's `antialias` and `align_corners`; read on the one component that
       declares it (`condition_image_fit_of`); undeclared, refused by name. What the library reproduces of them is the library's own check
       (`core/module/vision/image_dsp`).
@@ -205,9 +205,9 @@ def image_fit(fit: Optional[Mapping[str, Any]], container: str = "the container"
     declaration itself (`image_dsp.i2v_vae_condition_np`)."""
     if not isinstance(fit, Mapping):
         _outdated(f"condition_image_fit is not declared on the vae_encoder of {container} ({FIT_SITE}): the "
-                f"conditioning image's crop (none|center|fill_center) and resample (lanczos|bicubic|linear) are its container's")
+                f"conditioning image's crop (none|center|fill_center) and resample (lanczos|bicubic|linear|nearest) are its container's")
     for key in FIT_KEYS:
         if fit.get(key) is None:
             _outdated(f"condition_image_fit.{key} is not declared on the vae_encoder of {container} ({FIT_SITE}): "
-                    f"crop (none|center|fill_center) and resample (lanczos|bicubic|linear), in the vendor's order")
+                    f"crop (none|center|fill_center) and resample (lanczos|bicubic|linear|nearest), in the vendor's order")
     return fit["crop"], fit["resample"]

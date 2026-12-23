@@ -9,3 +9,5 @@ This product is released under the Apache License 2.0 (LICENSE).
 The third-party code it carries ships inside nbxtensor, with its licenses in nbxtensor/THIRD_PARTY_NOTICES.md, except the
 rules that write numbers in Chinese words (neurobrix/core/components/zh_verbalizer.py), taken from PaddleSpeech and
 changed: Copyright (c) 2021 PaddlePaddle Authors, Apache License 2.0.
+It installs beside itself, unchanged and from its authors' own address, the dictionary Japanese is read with: UniDic 3.1.0,
+Copyright (c) 2011-2021, The UniDic Consortium, BSD 3-Clause (one of its three licenses, kept with it).

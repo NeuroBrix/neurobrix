@@ -81,17 +81,17 @@ def test_sampling_is_refused_by_name_when_the_request_and_the_container_both_lac
     assert resolve_sampling(resolver, container, "a text decode")["top_k"] == 7
 
 
-def _diffusion(tmp_path, guidance_mode):
+def _diffusion(tmp_path, guidance_mode, formula="uncond_plus_scale_diff"):
     """A diffusion container's topology and cache: its denoiser declares `guidance_mode` (absent when None)."""
     comp = tmp_path / "components" / "transformer"
     comp.mkdir(parents=True)
-    config = {} if guidance_mode is None else {"guidance_mode": guidance_mode}
+    config = {} if guidance_mode is None else {"guidance_mode": guidance_mode, "cfg_formula": formula}
     (comp / "profile.json").write_text(json.dumps({"config": config}))
     return {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}}, tmp_path
 
 
 @pytest.mark.parametrize("mod", TWINS)
-@pytest.mark.parametrize("mode, scale, passes", [("cfg", 1.0, 2), ("cfg", 4.5, 2), ("embedded", 4.5, None),
+@pytest.mark.parametrize("mode, scale, passes", [("cfg", 1.0, None), ("cfg", 4.5, 2), ("cfg", 0.5, 2), ("embedded", 4.5, None),
                                                  ("none", 4.5, None)])
 def test_a_diffusion_plan_s_guidance_passes_are_its_denoiser_s_guidance_mode(mod, mode, scale, passes, tmp_path):
     import importlib
@@ -101,11 +101,11 @@ def test_a_diffusion_plan_s_guidance_passes_are_its_denoiser_s_guidance_mode(mod
     assert plan == ((2 if passes else 1), passes)
 
 
-@pytest.mark.parametrize("mode, guided", [("cfg", True), ("embedded", False), ("none", False)])
-def test_the_cfg_cascade_decides_a_diffusion_loop_by_its_guidance_mode(mode, guided, tmp_path):
+@pytest.mark.parametrize("mode, scale, guided", [("cfg", 4.5, True), ("cfg", 1.0, False), ("embedded", 4.5, False),
+                                                 ("none", 4.5, False)])
+def test_the_cfg_cascade_decides_a_diffusion_loop_by_its_guidance_mode(mode, scale, guided, tmp_path):
     from neurobrix.core.guidance_cascade import guidance_cascade
     topology, cache = _diffusion(tmp_path, mode)
-    scale = 1.0 if mode == "cfg" else 4.5
     assert guidance_cascade(topology, {"guidance_scale": scale}, None, cache) == (scale, guided)
 
 

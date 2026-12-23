@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from neurobrix.core.flow.speaker_voices import SpokenScript
 from tests.unit import decoder_facts
 
 START, END, DIFF, EOS = 1, 2, 3, 4
@@ -45,10 +46,10 @@ class _Session:
             return self.up(np.full((1, 1, H), 100.0 + self.length, dtype=np.float32))
         return self.up(TABLE[[self.script.pop(0)]][None] if self.script else TABLE[[EOS]][None])
 
-    def prefill(self, ids, batch):
+    def prefill(self, rows, batch, **_prompt):
         if self.live == "neg":
             self.length = 1
-            self.log.append(("opens on", self.read(ids).astype(int).reshape(-1).tolist()))
+            self.log.append(("opens on", self.read(rows).astype(int).reshape(-1).tolist()))
         return self._hidden()
 
     def decode_step(self, _dummy, inputs_embeds):
@@ -117,7 +118,7 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
         fed.append((name, x.shape))
         return up(np.full((1, 1, H), float(x.reshape(-1)[0]) * 10, dtype=np.float32))
     flow._connector = connector
-    head = [[START], START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, 1.0, 0.0]
+    head = [SpokenScript([START], None, (), []), START, END, DIFF, EOS, [START, END, DIFF, EOS], 32, 2, scale, 4, 1.0, 0.0]
     if side == "pytorch":
         flow.ctx.compute_dtype = lambda _component: torch.float32
         got = flow._generate_kv(*head, torch.float32, "cpu", acoustic, semantic)
@@ -256,7 +257,7 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
     import neurobrix.core.module.tokenizer.contract as contract
     monkeypatch.setattr(contract, "facts_of", lambda *_a: SimpleNamespace(require_one=lambda _k: EOS, bos_token_id=None))
     monkeypatch.setattr(NTD, "speech_diffusion_ids", lambda *_a: (START, END, DIFF))
-    monkeypatch.setattr(NTD, "speaker_prompt_ids", lambda *_a: [START])
+    monkeypatch.setattr(NTD, "spoken_script", lambda *_a: SpokenScript([START], None, (), []))
     monkeypatch.setattr(NTD, "speech_latent_facts", lambda *_a: (4, 1.0, 0.0))
     monkeypatch.setattr(NTD, "most_spoken_steps", lambda *_a: 8)
     log = []
@@ -283,6 +284,6 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
     monkeypatch.setattr(NTD, "torch" if side == "pytorch" else "nbxtensor", SimpleNamespace(
         cat=lambda chunks, *_a, **_k: SimpleNamespace(shape=(1, 1, len(chunks)))))
     flow._generate_kv = lambda *a: (generate(*a)[0], ["wave", "wave"], 1, 1, 0.0)
-    assert Engine.execute.__wrapped__(flow) == "done"
+    assert flow.execute() == "done"
     dec, enc = flow._parts.acoustic_tokenizer, flow._parts.semantic_tokenizer
     assert log == [("open", dec, (1, 1)), ("open", enc, (4, 3)), ("generate", dec, enc), ("close", enc), ("close", dec)]

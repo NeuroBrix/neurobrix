@@ -949,6 +949,27 @@ vendor_profiles:
     vendor: cpu
     compute_ids:
     - cpu
+# The dictionaries of the text brick (core/components/dictionaries.py): the archive their authors publish, and the files
+# MeCab reads of it with their licences.
+dictionaries:
+  unidic-3.1.0:
+    url: https://cotonoha-dic.s3-ap-northeast-1.amazonaws.com/unidic-3.1.0.zip
+    sha256: 638718c4c63625ab300de4c92c67925d54c0e9e3830009eaa992f29819d59c43
+    archive_bytes: 525943040
+    installed_bytes: 724600038
+    root: unidic
+    files:
+    - dicrc
+    - sys.dic
+    - unk.dic
+    - char.bin
+    - matrix.bin
+    - README
+    - licenses/AUTHORS
+    - licenses/BSD
+    - licenses/COPYING
+    - licenses/GPL
+    - licenses/LGPL
 windows_vc_runtime:
   verified_date: '2026-12-03'
   signer_organization: Microsoft Corporation

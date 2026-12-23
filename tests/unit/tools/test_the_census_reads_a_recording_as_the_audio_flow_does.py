@@ -87,7 +87,7 @@ def container(tmp_path, monkeypatch):
 @pytest.mark.parametrize("seconds,windows", [(0.5, 1), (1.0, 1), (2.5, 3)])
 def test_the_prompt_is_the_ids_and_every_window_s_vectors(container, seconds, windows):
     sound, fed = container
-    defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 7]}
+    defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 7], "lm_config": {"audio_token_id": 9}}
     tower, prefill, decode = D._audio_llm_sites("m", TOPO, defaults, PLAN, sound(seconds))
     assert fed == [("tower", "float16", {"input_features": [1, 8, 100]})]
     assert tower[3](1) == [("tower", {"input_features": [1, 8, 100]})]

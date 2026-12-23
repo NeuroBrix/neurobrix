@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Added
+- **A voice for each speaker of a script**: `--reference-audio` and `--speaker` are repeated, one a speaker in the order
+  of their numbers, on the command line and over HTTP; without one, the voices the model ships are taken as its creator
+  takes them, and `--no-voice` speaks in none.
+- **A model that hears answers a text alone**, a question about a sound, or transcribes the sound, as its creator's
+  program does; the part of the model that serves the sound is set aside for a text.
+- **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
+  where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
+  (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+- **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
+  it (`neurobrix setup --dictionary` installs it later).
+- **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
 - **Past-turn reasoning, document RAG, and presence penalty** on both branches, CLI (`run`, `chat`), and HTTP serving:
   assistant `reasoning_content` is preserved across multi-turn chats and `clear_thinking` can be controlled when the
   chat template declares it; document-capable templates receive `documents` plus `citations` and `hallucinations`
@@ -28,6 +39,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
+  repeated, so a part asked at its end was not its end.
+- A video model told a part of a clip (`--video-at`, `--video-frames`) starts from noise alone and asks for no `--strength`;
+  over HTTP, a part it cannot be told is answered 400 with the name of the field.
+- Perturbed-attention guidance (`--pag-scale`) also guides when `--cfg` is 1.0.
+- A transcription asked with several beams (`--beam-size`) never writes the ids its model forbids.
+- A voice asked by a name the model does not have is matched as the model's creator matches it, and the voice that speaks is
+  said; so is the voice of a speaker that was given none.
+- `neurobrix setup --plan-only` names the dictionaries it would install and installs none, and `--json` lists them; one
+  model that cannot be read no longer stops the setup of the others.
+- Japanese asks for Python 3.14 or older, on x86-64 where the system is Windows: elsewhere the request is refused by name.
+- **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
+  to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
+  before the run, not only when their option is written.
+- A model one of whose networks stores no weight of its own and reads those of another (Ming-Lite-Omni-1.5) is planned
+  by the PyTorch engine, and both are computed in the same precision.
+- A video file's rotation is applied only where the model's creator applies it, and a clip padded to the model's length
+  keeps each image at its own place.
+- A plan counts the guidance passes the engine makes: a scale that guides nothing makes one. It no longer prints lines
+  about inputs the request did not give, and a spoken question is planned at the pace of the voice asked.
+- A model that answers with no limit asked says where its answer stopped when the room for it ended.
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
   `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,
   `topology.flow.type`, family contract, or component `weights_index.json` by name instead of substituting empty
@@ -146,6 +178,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike. An option with an impossible value stays an error, and so does a component the container holds that the engine
   cannot run. A model that makes its video from an image and is given none answers `pass --input-image <file>` before
   anything loads (400 naming `input_image` over HTTP), and `/v1/capabilities` no longer announces text-to-video for it.
+  A served request that gives a video in place of the image runs, as it does on the command line.
   `--steps` now reaches the image a multimodal model draws, which always ran its own count.
 - **A voice to imitate is heard as its creator hears it, on both engines.** The windows, the filterbank, the speaker vector and the codes made from the recording follow the model file and equal the creator's. Text is prepared by the rules the model states, a text longer than the model's table of positions is refused instead of repeating its last position, and the creator's watermark is put on the whole sound. A value the model file does not state is refused by name.
 - **A sound is opened, brought to the model's rate and turned into its filterbank as its creator does it, on both engines.** Which library opens the file, which channel is kept, and which resampler runs with which settings are read from the model file; each result equals the creator's own function. The engine used one resampler of its own for every model. A sound of any length is read whole. A web address, a video given as a sound, and a rate change whose library publishes no build for the platform are refused by name. `soxr` and `resampy` install with the engine, and `neurobrix setup --branch pytorch` installs `torchaudio` beside torch.

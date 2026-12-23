@@ -152,7 +152,7 @@ def test_a_plan_is_made_at_the_prompt_the_slow_model_reads_its_voice_included(as
         words = ["run", "--model", "m", "--prompt", "ab", *given, *(["--max-tokens", str(asked)] if asked else [])]
         request = {} if not given else {"global.reference_audio": given[1], "global.reference_text": "cd"}
         read = _run(branch, monkeypatch, request)[0]["model"][0]["inp"].shape[2]
-        planned = request_input_config(create_parser().parse_args(words), {"family": "tts", "modules": {"tokenizer": {}}}, "tts", root)
+        planned = request_input_config(create_parser().parse_args(words), {"model_name": "m", "family": "tts", "modules": {"tokenizer": {}}}, "tts", root)
         assert type(planned).__module__.startswith(f"neurobrix.{branch}.")
         assert read == planned.seq_len == (11 if given else 4)
         assert planned.flow.prompt_prefill_length("model", planned) == read
@@ -241,7 +241,8 @@ def test_the_two_options_are_read_where_the_container_can_imitate(tmp_path):
     del topology["components"]["codec.encoder"]
     assert settle(model, asked).unread == ("reference_audio", "reference_text")
     assert not has_reference_audio_cloning(topology, topology["components"])
-    other = Model("k", "tts", tmp_path, {"flow": {"type": "tts_llm"}, "components": {"voice_encoder": {}}}, {})
+    other = Model("k", "tts", tmp_path, {"components": {"ve": {}, "tok": {}}, "flow": {
+        "type": "tts_llm", "speech": {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}}}}, {})
     assert settle(other, asked).unread == ("reference_text",)      # it imitates the sound alone
 
 

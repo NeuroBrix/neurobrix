@@ -136,10 +136,10 @@ def test_denoisers_that_disagree_on_their_guidance_mode_are_refused_by_name(tmp_
 
 
 def test_denoisers_that_agree_take_one_decision(tmp_path):
-    _profile(tmp_path, "transformer", guidance_mode="cfg")
-    _profile(tmp_path, "transformer_2", guidance_mode="cfg")
+    for name in ("transformer", "transformer_2"):
+        _profile(tmp_path, name, guidance_mode="cfg", cfg_formula="uncond_plus_scale_diff")
     assert guidance_mode_of(tmp_path, DIFFUSION) == "cfg"
-    assert guidance_cascade(DIFFUSION, {"guidance_scale": 5.0}, None, tmp_path) == (5.0, True)
+    assert guidance_cascade(DIFFUSION, {"guidance_scale": 5.0, "boundary_ratio": None}, None, tmp_path) == (5.0, True)
 
 
 def test_a_loop_with_no_denoiser_is_refused_by_name(tmp_path):
@@ -200,10 +200,10 @@ def test_a_next_token_diffusion_keeps_its_negative_context_off_its_neutral_scale
     assert decode_sequences(NEXT_TOKEN, {"guidance_scale": scale}, None, root) == sequences
 
 
-def test_a_next_token_diffusion_runs_the_five_parts_its_container_names():
+def test_a_next_token_diffusion_runs_the_six_parts_its_container_names():
     from neurobrix.core.runtime.lm_facts import next_token_parts
     named = {part: f"c{i}" for i, part in enumerate(("diffusion_head", "acoustic_tokenizer", "semantic_tokenizer",
-                                                     "acoustic_connector", "semantic_connector"))}
+                                                     "acoustic_connector", "semantic_connector", "acoustic_encoder"))}
 
     def parts(**given):
         return next_token_parts(decoding("next_token_diffusion", "lm", components=named.values(), next_token_diffusion={

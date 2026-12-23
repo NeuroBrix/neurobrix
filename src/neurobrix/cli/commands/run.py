@@ -10,6 +10,7 @@ DATA-DRIVEN DESIGN:
 ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > refusal (never a family file)
 """
 
+import contextlib
 import os as _os_dbg
 import sys
 import json
@@ -103,6 +104,8 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
         or getattr(args, "last_image", None) is not None
+        or getattr(args, "picture_first", None) is not None
+        or getattr(args, "aspect_ratio", None) is not None
         or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
         or getattr(args, "mask_image", None) is not None
@@ -187,7 +190,7 @@ def _bind_draws(args, inputs: dict) -> None:
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    for name in ("speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
@@ -264,7 +267,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = str(Path(val).resolve())
-    for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
@@ -639,7 +642,7 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     drawn after them: --max-tokens, else the container's `max_tokens`; a next-token diffusion's creator may bound them by
     the prompt itself (`most_spoken_steps`), and a model that creates an image draws that image's tokens. None when nothing
     bounds what is drawn (the solver's floor then holds the prompt alone), or when the flow caches no prompt of its own."""
-    asked, defaults = getattr(args, 'max_tokens', None), cached_defaults or {}
+    asked, defaults = getattr(args, 'max_tokens', None), cached_defaults
     runs, read = getattr(flow, 'flow', None) or {}, prompt_positions or 0
     if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion'):
         return None
@@ -729,7 +732,7 @@ def _request_image_hw(args, cache_path):
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
     read, REFUSE: planning on a declared default for a request of unknown size is how that plan came out."""
-    _img_path = getattr(args, 'input_image', None) or getattr(args, 'last_image', None)
+    _img_path = next((given for name in ("input_image", "last_image", "video") if (given := getattr(args, name, None))), None)
     if not _img_path:
         return None
     from neurobrix.core.module.vision.input_processor import (
@@ -847,6 +850,7 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
     prompt = getattr(args, 'prompt', None)
     if (prompt is None or "tokenizer" not in (manifest.get("modules") or {}) or not topo_path.exists()
             or any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
+            or topology["flow"].get("type") == "audio_llm"          # counted with its turn: `_rows_seen_or_heard`
             or answers_in_words(topology, resolve_mode(family, args))):
         return None
     from neurobrix.core.runtime.prompt_length import run_prompt_tokens
@@ -862,7 +866,7 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
 def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional[int]:
     """The prompt rows of a request to a model that sees or hears: its text, and one per vector of the image, the video or
     the sound beside it (`FlowBindings.prompt_rows`); None for any other model. Refuses past the model context window."""
-    if flow is None or not (flow.flow.get("vlm") or flow.sound_path):
+    if flow is None:
         return None
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
@@ -912,8 +916,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
-    _voice = {f"global.{name}": given for name in ("reference_audio", "reference_text", "speaker")
-              if (given := getattr(args, name, None)) is not None}
+    _voice = {f"global.{name}": getattr(args, name, None)
+              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
@@ -930,6 +934,9 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
     if seq_len is None:
         seq_len = _rows_seen_or_heard(args, _flow, cached_defaults)
+
+    from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
+    told_frames = frames_told_of(args, cache_path, _topology, manifest["model_name"], num_frames)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
@@ -955,6 +962,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
                          if getattr(args, flag, None)),
         vae_scale=vae_scale,
         num_frames=num_frames,
+        told_frames=told_frames,
         temporal_compression=temporal_compression,
         resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
@@ -1152,13 +1160,19 @@ def _say_the_plan(args, planned: dict) -> int:
     explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
     log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
     context, execution_plan = planned["context"], planned["execution_plan"]
+    drawing = planned.get("first_picture")
     if getattr(args, "json", False):
         from neurobrix.cli.json_out import emit
         emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan),
-                              **({"context": context} if context else {})})
+                              **({"context": context} if context else {}),
+                              **({"first_picture": {"model": drawing.facts.container,
+                                                    **plan_record(drawing.planned["execution_plan"])}} if drawing else {})})
     else:
         if context:
             print(context_line(context))
+        if drawing:
+            print(drawing.said(execution_plan))
+            print(explain_plan(drawing.planned["execution_plan"]))
         print(explain_plan(execution_plan))
     return 0
 
@@ -1246,8 +1260,8 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
     if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
         log.info(f"--input is not read by {model.name}: ignored")
     settled = settle(model, vars(args))
-    for name in settled.unread:
-        setattr(args, name, None)
+    for name, value in {**dict.fromkeys(settled.unread), **settled.first}.items():
+        setattr(args, name, value)
     if settled.said:
         log.info(settled.said)
     if required:
@@ -1289,6 +1303,7 @@ def plan_container(
     window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
     refused for its missing prompt; the result's "context" names it (None otherwise)."""
     from neurobrix.core.flow.latent_conditioning import refuse_an_unserved_mode
+    from neurobrix.core.flow.picture_start import zero_is_a_strength
     from neurobrix.core.runtime.request_options import installed_model
     from neurobrix.nbx import NBXContainer
 
@@ -1307,12 +1322,28 @@ def plan_container(
     try:
         model = installed_model(cache_path, manifest)
         mode = settle_request(args, model, required=validate_inputs, waived=("--prompt",) if context else ())
-        refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None))
+        refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None),
+                                 zero=zero_is_a_strength(cache_path, model.topology, model.name))
     except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
+    first_picture = _first_picture(args, model)
+    with first_picture or contextlib.nullcontext():            # refused below, its blank image leaves with the refusal
+        planned = _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context,
+                                hw_profile, replan, check_execution_door)
+        if first_picture is not None:
+            first_picture.planned = plan_container(
+                first_picture.container, first_picture.request, execution_mode, hw_profile=hw_profile,
+                validate_inputs=validate_inputs, replan=replan, check_execution_door=check_execution_door)
+            first_picture.keep()
+    return {**planned, "first_picture": first_picture}
 
+
+def _plan_settled(container, manifest: dict, family: str, mode, args, execution_mode: str, neural_components, context,
+                  hw_profile, replan: bool, check_execution_door: bool) -> dict:
+    """`plan_container` of a request already settled on its model: the hardware, the request's sizes, the plan."""
+    cache_path = container.cache_path
     log.debug(f"   Components: {[c.name for c in neural_components]}")
 
     log.debug("[2/4] Solving hardware allocation...")
@@ -1339,6 +1370,27 @@ def plan_container(
         "execution_plan": execution_plan,
         "context": context,
     }
+
+
+def _first_picture(args, model):
+    """The image another model draws before the video when `args` asks for one (`serving/first_picture.FirstPictureRun`),
+    `args` left as a request that gives it: a blank image of its size until it is drawn, the video's size, the one seed;
+    None otherwise, the size an aspect ratio stands for put on `args`. Refused by name before any plan."""
+    from neurobrix.core.runtime import picture_first
+    try:
+        first = picture_first.asked(args, model.topology, model.defaults)
+        if first is None:
+            return None
+        args.height, args.width = first.video
+        args.picture_first = args.aspect_ratio = None
+        if first.picture is None:
+            return None
+        from neurobrix.serving.first_picture import FirstPictureRun
+        run = FirstPictureRun(first, args, model.defaults)
+    except (FileNotFoundError, ValueError) as refused:
+        raise _PlanGateRefusal(str(refused)) from refused
+    args.input_image = run.path
+    return run
 
 
 def run_command(args):
@@ -1419,7 +1471,21 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
                                        fps=getattr(args, "fps", None)))
 
 
-def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_frames) -> None:
+def _consent_and_first_picture(args, planned: dict, execution_mode: str) -> None:
+    """The consent a slow plan asks for, the image model's own included, then the picture that model draws before the
+    video is loaded."""
+    from neurobrix.cli.slow_consent import gate_run_plan
+    gate_run_plan(args, planned["execution_plan"], planned["hw_profile"], tokens=getattr(args, "max_tokens", None), steps=args.steps)
+    first = planned.get("first_picture")
+    if first is None:
+        return
+    gate_run_plan(first.request, first.planned["execution_plan"], first.planned["hw_profile"], steps=first.request.steps)
+    first.draw(planned["hw_profile"].id, execution_mode)
+    from neurobrix.core.runtime import run_timings
+    run_timings.open_container()                         # the video's own ledger starts here
+
+
+def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
     if args.prompt:
         inputs["global.prompt"] = args.prompt
     if getattr(args, 'audio', None):
@@ -1434,18 +1500,6 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
     _attach_vision_cold_inputs(args, inputs)
     if getattr(args, "thinking", None) is not None:
         inputs["global.enable_thinking"] = bool(args.thinking)
-    if getattr(args, "video", None) and getattr(args, "input_image", None):
-        raise RuntimeError(
-            "ZERO FALLBACK: --video and --input-image cannot be combined in the same run; pass one conditioning input."
-        )
-    from neurobrix.core.runtime.resolution.vace_spec import declaration as _vace_decl
-    if getattr(args, "video", None) and "global.image" not in inputs and _vace_decl(pkg.cache_path, pkg.topology, pkg.manifest.get("model_name")) is None:
-        from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-        from neurobrix.core.runtime.size_policy import condition_image_fit_of
-        fit = condition_image_fit_of(pkg.topology, pkg.manifest.get("model_name"))
-        inputs["global.image"] = v2v_vae_condition_np(
-            args.video, height=height, width=width, num_frames=num_frames, fit=fit,
-        )
 
 
 def cmd_run(args):
@@ -1572,15 +1626,13 @@ def cmd_run(args):
         return _say_the_plan(args, planned)
 
     # 3. Slow-plan consent gate + Load RuntimePackage
-    from neurobrix.cli.slow_consent import gate_run_plan
-    gate_run_plan(args, execution_plan, hw_profile, tokens=getattr(args, "max_tokens", None), steps=args.steps)
+    _consent_and_first_picture(args, planned, execution_mode)
     pkg = NBXRuntimeLoader().load(str(nbx_path))
 
     # 4. Build Universal Inputs Dictionary
     log.debug("[4/4] Preparing inputs...")
 
-    inputs = {}
-    upscale_orig_hw = None
+    inputs, upscale_orig_hw = {}, None
 
     if args.steps is not None:
         inputs["global.num_inference_steps"] = args.steps
@@ -1593,7 +1645,7 @@ def cmd_run(args):
         inputs["global.num_frames"] = int(num_frames)
     if getattr(args, 'fps', None) is not None:
         inputs["global.fps"] = args.fps
-    if getattr(args, 'input_image', None) or getattr(args, 'last_image', None):
+    if any(getattr(args, name, None) for name in ("input_image", "last_image", "video")):
         # Image input routed through the shared CLI/daemon brick (mirror
         # of AudioInputProcessor; numpy DSP core shared with the triton
         # path, R34) - single source of truth, output_dispatch pattern.
@@ -1606,7 +1658,7 @@ def cmd_run(args):
             # size policy, `input_processor.conditioning_image_size`), not the raw --height/--width: handed the
             # raw argument, an image with no size asked kept its own size and met the run's noise at another
             # (CogVideoX-5b-I2V, Wan2.1-VACE, Allegro-TI2V). The processor checks it through the same reader.
-            cache_path, height=height, width=width,
+            cache_path, height=height, width=width, size_asked=bool(args.height or args.width),
             # The frame count cmd_run already resolved, NOT a second read of
             # the raw argument: without `--frames` that re-derivation was 0, so
             # `pad_to_num_frames` was 0 and the still image stayed a ONE-frame
@@ -1615,7 +1667,9 @@ def cmd_run(args):
             # pair 81, VACE 81). Allegro-TI2V's VAE compresses time by 4 and
             # refused the extent-1 clip outright; the others simply conditioned
             # on one frame.
-            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None)))
+            num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
+            video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
+            video_frames=getattr(args, "video_frames", None)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
@@ -1627,7 +1681,7 @@ def cmd_run(args):
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
     _attach_input_video(args, pkg, inputs, cache_path)
-    _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
+    _attach_run_conditioning_inputs(args, inputs)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
     # [V * (1 - M), V * M] - inactive and reactive - stacked on the batch axis, and the brick

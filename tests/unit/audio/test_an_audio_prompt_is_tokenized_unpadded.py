@@ -3,6 +3,7 @@ tensor from the list of ids. The Tiktoken and Tekken wrappers answer that call w
 unpadded (padding to the model's maximum length is what inflated VibeVoice's causal mask to 16 GiB), with the BOS
 id only when special tokens are asked for and the container's `add_bos_token` says so. What this test would catch: a wrapper that pads, or that stops accepting
 the padding keyword."""
+import re
 import pytest
 
 from neurobrix.core.module.tokenizer.sp_tokenizer import TekkenTokenizer, TiktokenTokenizer
@@ -27,7 +28,7 @@ def _tiktoken():
 
 def _tekken():
     t = object.__new__(TekkenTokenizer)
-    t._inner, t._facts = _Tekken(), facts(tokenizer_class="Tekken", bos_token_id=1, add_bos_token=True)
+    t._inner, t._facts, t._specials = _Tekken(), facts(tokenizer_class="Tekken", bos_token_id=1, add_bos_token=True), re.compile("(?!)")
     return t
 
 

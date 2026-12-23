@@ -30,6 +30,7 @@ def _shard(path: Path, tensors: dict):
 def _container(tmp: Path, peak: float) -> Path:
     w = tmp / "components" / "denoiser" / "weights"
     w.mkdir(parents=True)
+    (tmp / "topology.json").write_text(json.dumps({"components": {"denoiser": {}}}))
     bits = f32_to_bf16_bits(np.array([[0.5, -peak], [1.0, 2.0]], dtype=np.float32))
     _shard(w / "model.safetensors", {"a.weight": ("BF16", bits), "b.bias": ("F32", np.ones(3, np.float32))})
     return tmp

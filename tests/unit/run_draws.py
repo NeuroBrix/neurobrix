@@ -46,6 +46,7 @@ def disarm():
 
 @pytest.fixture
 def unarmed():
+    pytest.importorskip("torch")        # it disarms both branches' streams, and torch's is one of them
     disarm()
     yield
     disarm()

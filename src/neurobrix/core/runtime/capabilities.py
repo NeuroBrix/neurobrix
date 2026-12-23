@@ -120,13 +120,18 @@ def _supports_img2img(family: str, topology: Dict[str, Any], has_vae_enc: bool) 
     return not build_refuses_mode(topology, "img2img")
 
 
-def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool) -> bool:
-    """Video-to-video requires an explicit v2v flow contract (not merely an i2v vae_encoder)."""
+def _supports_v2v(family: str, topology: Dict[str, Any], has_vae_enc: bool, root: Path) -> bool:
+    """Video-to-video is declared: by the flow, or by a denoiser told a part of a video or given one to edit; an i2v
+    vae_encoder is not enough."""
+    from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
     if family != "video" or not has_vae_enc:
         return False
     if build_refuses_mode(topology, "v2v"):
         return False
     flow = topology.get("flow") or {}
+    if any(reads(root, topology, str(root)) is not None for reads in (clip_conditioning, declaration)):
+        return True
     return bool(flow.get("v2v") or flow.get("video_input") or flow.get("supports_v2v"))
 
 
@@ -197,7 +202,7 @@ def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[st
     modes_cfg = family_cfg.get("modes") or {}
     raw_supported = list(modes_cfg.get("supported") or [])
     img2img_ok = _supports_img2img(family, topology, has_vae_enc)
-    v2v_ok = _supports_v2v(family, topology, has_vae_enc)
+    v2v_ok = _supports_v2v(family, topology, has_vae_enc, root)
     refused = _video_modes_refused(root, topology) if family == "video" else ()
     supported: List[str] = []
     for mode in raw_supported:

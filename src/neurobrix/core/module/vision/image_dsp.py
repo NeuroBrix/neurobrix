@@ -27,7 +27,7 @@ from typing import Optional
 import numpy as np
 
 from neurobrix.core.module.vision.photo import read_photo
-from neurobrix.core.module.vision.video_frames import decode_frames, frame_count
+from neurobrix.core.module.vision.video_frames import decode_frames, frame_count, read_frames
 
 
 def _center_crop_box(h: int, w: int, th: int, tw: int):
@@ -57,7 +57,8 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
 
 #: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
 #: upright, the crop and the resample always, the two linear options with the linear resample only
-_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear", "nearest"),
+             "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
@@ -85,9 +86,31 @@ def _check_fit(fit) -> None:
     if fit["crop"] == "fill_center" and linear:
         raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
                            f"({sorted(_PIL_FILTERS)}): no vendor this engine reproduces fills by the linear resample")
+    if fit["resample"] == "nearest" and fit["crop"] != "none":
+        raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.crop = {fit['crop']!r} with the nearest resample: the vendor "
+                           "this engine reproduces takes the nearest pixels of the whole image")
     if fit["crop"] == "center" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
         raise RuntimeError("ZERO FALLBACK: condition_image_fit resamples before its centre crop (the key order is "
                            "the order of operations): no vendor this engine reproduces does; it crops, then resamples")
+
+
+def _nearest(n_in: int, n_out: int) -> np.ndarray:
+    """The pixel each of `n_out` positions takes among `n_in`: `torch.nn.functional.interpolate` without a mode, whose
+    scale is a float32 (in whole numbers another pixel is taken at 3 % of the sizes)."""
+    scale = np.float32(n_in) / np.float32(n_out)
+    return np.minimum(np.floor(np.arange(n_out, dtype=np.float32) * scale).astype(np.int64), n_in - 1)
+
+
+def picture_np(path: str, height: int, width: int, fit: dict, keep_size: bool) -> np.ndarray:
+    """The picture an image is started from, [1, 3, H, W] float32 in [-1, 1]: with `keep_size` its own pixels, cut at its
+    top left to height x width, else the whole of it fitted as the container declares (`fit`)."""
+    _check_fit(fit)
+    img = read_photo(path, fit["exif_transpose"])
+    if keep_size:
+        fitted = np.asarray(img, dtype=np.float32)[:height, :width] / 127.5 - 1.0
+    else:
+        fitted = _fit_condition(img, int(height), int(width), fit)
+    return np.ascontiguousarray(fitted.transpose(2, 0, 1))[np.newaxis]
 
 
 def _filled(img, h: int, w: int, pil_filter: str):
@@ -119,6 +142,9 @@ def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
         a = np.einsum("oh,hwc->owc", _linear_weights(a.shape[0], h, ac),
                       np.einsum("pw,hwc->hpc", _linear_weights(a.shape[1], w, ac), a))
         return (a / 127.5 - 1.0).astype(np.float32)
+    if fit["resample"] == "nearest":
+        a = np.asarray(img, dtype=np.float32)
+        return a[_nearest(a.shape[0], h)][:, _nearest(a.shape[1], w)] / 127.5 - 1.0
     from PIL import Image
     if (img.width, img.height) != (w, h):
         img = img.resize((w, h), getattr(Image, _PIL_FILTERS[fit["resample"]]))
@@ -222,6 +248,50 @@ def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: 
     f = f.reshape(sh * sw, t, latent_h, latent_w)
     src = np.minimum(np.floor((np.arange(latent_t) + 0.5) * (t / latent_t)).astype(np.int64), t - 1)
     return np.ascontiguousarray(f[:, src][None])
+
+
+#: the one fit of a given video's frames this DSP reproduces (contract 2.2 `clip_latent_conditioning.fit`)
+CLIP_FIT = {"exif_transpose": False, "crop": "fill_center", "crop_start": "floor", "resample": "linear", "antialias": False,
+            "align_corners": False}
+
+
+def _linear_ends(n_in: int, n_out: int):
+    """(lower index, upper index, weight of the upper one) of each output of a linear resample without antialiasing,
+    float32, as `torch.nn.functional.interpolate(mode="bilinear", align_corners=False)` places them."""
+    at = np.maximum((np.arange(n_out, dtype=np.float32) + np.float32(0.5)) * np.float32(n_in / n_out) - np.float32(0.5), 0)
+    low = np.minimum(np.floor(at).astype(np.int64), n_in - 1)
+    return low, np.minimum(low + 1, n_in - 1), at - low.astype(np.float32)
+
+
+def _fitted_frame(frame: np.ndarray, h: int, w: int) -> np.ndarray:
+    """A frame [H, W, 3] uint8 resampled until it fills h x w, then cut at its centre, HWC float32 in [-1, 1]
+    (hpcaitech/Open-Sora@7ad6a96a `opensora/datasets/video_transforms.py:107-124,181-194`)."""
+    rh, rw = h / frame.shape[0], w / frame.shape[1]
+    high, wide = (h, round(frame.shape[1] * rh)) if rh > rw else (round(frame.shape[0] * rw), w)
+    a = frame.astype(np.float32) / np.float32(255)
+    if (high, wide) != a.shape[:2]:
+        (top, bottom, down), (left, right, across) = _linear_ends(a.shape[0], high), _linear_ends(a.shape[1], wide)
+        across, down = across[None, :, None], down[:, None, None]
+        a = a[:, left] * (1 - across) + a[:, right] * across
+        a = a[top] * (1 - down) + a[bottom] * down
+    i, j = (high - h) // 2, (wide - w) // 2
+    return (a[i:i + h, j:j + w] - np.float32(0.5)) / np.float32(0.5)
+
+
+def told_frames_np(video_path: str, place: int, count: int, height: int, width: int, fit: dict) -> np.ndarray:
+    """The first `count` frames of a video (`place` 0) or its last ones (-1), each fitted to height x width as the
+    container declares (`fit`), [1, 3, count, H, W] float32 in [-1, 1]. A video of fewer frames is refused by name."""
+    if dict(fit) != CLIP_FIT:
+        raise RuntimeError(f"ZERO FALLBACK: clip_latent_conditioning.fit = {fit!r} is not a fit this engine reproduces "
+                           f"({CLIP_FIT})")
+    total = frame_count(video_path)
+    if total < count:
+        raise RuntimeError(f"ZERO FALLBACK: the video {str(video_path)!r} has {total} frames and {count} are read of it: "
+                           f"give a video of at least {count} frames.")
+    first = 0 if place == 0 else total - count
+    clip = [_fitted_frame(frame, int(height), int(width)) 
+            for frame in read_frames(video_path, range(first, first + count), turned=False)]
+    return np.ascontiguousarray(np.stack(clip).transpose(3, 0, 1, 2)[None])
 
 
 def v2v_vae_condition_np(

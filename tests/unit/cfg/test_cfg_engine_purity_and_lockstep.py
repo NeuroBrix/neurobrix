@@ -15,10 +15,10 @@ class _VarResolver:
         self.defaults = dict(defaults or {})
         self.resolved = {}
 
-    def get(self, key):
-        if key not in self._values:
+    def get(self, key, **default):
+        if key not in self._values and not default:
             raise KeyError(key)
-        return self._values[key]
+        return self._values.get(key, *default.values())
 
     def set(self, key, value):
         self._values[key] = value
@@ -28,7 +28,8 @@ def _denoiser_cache(tmp_path, guidance_mode):
     """A container cache whose denoiser `transformer` declares contract 2.2 `config.guidance_mode`."""
     comp = tmp_path / "components" / "transformer"
     comp.mkdir(parents=True)
-    (comp / "profile.json").write_text(json.dumps({"config": {"guidance_mode": guidance_mode}}))
+    (comp / "profile.json").write_text(json.dumps({"config": {
+        "guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"}}))
     return tmp_path
 
 
