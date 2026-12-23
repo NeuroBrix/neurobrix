@@ -41,12 +41,18 @@ def _whole_steps(n: float, step: int) -> int:
     return math.floor(n / step) * step
 
 
+def _a_step_apart(count: int, n: int) -> List[int]:
+    """`count / n` frames apart from the first, cut to whole ones, as `torch.arange(0, count, count / n).int()` counts
+    them: each instant is computed in float64 and rounded to float32 before it is cut."""
+    step = count / n
+    return (np.arange(math.ceil(count / step)) * step).astype(np.float32).astype(int).tolist()
+
+
 def _fps_arange(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
     most = _whole_steps(min(f["max_frames"], video.count), step)
     n = _whole_steps(min(max(video.count / video.rate * f["fps"], f["min_frames"]), most, video.count), step)
     _refuse_a_count(n, 1, video.count, f)
-    # torch.arange with a float step counts in float32
-    return np.arange(0, video.count, video.count / n, dtype=np.float32).astype(np.int32).tolist()
+    return _a_step_apart(video.count, n)
 
 
 def _fps_floor_linspace(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
@@ -68,7 +74,7 @@ def _fps_interval_middle(video: VideoFacts, f: Dict[str, Any], step: int) -> Lis
 
 def _uniform_count(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
     _refuse_a_count(f["num_frames"], 1, video.count, f)
-    return np.arange(0, video.count, video.count / f["num_frames"]).astype(int).tolist()
+    return _a_step_apart(video.count, f["num_frames"])
 
 
 def _per_second(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:

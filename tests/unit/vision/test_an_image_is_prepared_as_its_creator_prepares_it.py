@@ -106,7 +106,8 @@ def test_the_longest_edge_is_rounded_as_the_container_says(word, width, tmp_path
     assert seen.passes[0].places.tolist() == [[1036 if word == "nearest_even" else 1008, width]]
 
 
-@pytest.mark.parametrize("size,box", list(zip(SIZES, [(48, 0, 288, 384), (0, 71, 384, 241), (84, 0, 216, 384), (185, 0, 14, 384)])))
+@pytest.mark.parametrize("size,box", list(zip([*SIZES, (10, 900)], [
+    (48, 0, 288, 384), (0, 71, 384, 241), (84, 0, 216, 384), (185, 0, 14, 384), (185, 0, 14, 384)])))
 def test_a_square_picture_is_padded_with_the_creators_colour(size, box, tmp_path):
     seen, (top, left, h, w) = _read(tmp_path, "janus", *size), box
     ((pixels, places, mask),) = seen.passes
@@ -138,6 +139,24 @@ def test_a_large_picture_is_read_whole_then_in_slices(size, sliced, tmp_path):
         for at in (0, wide + 1, one.pixels.shape[1] - 1):
             y, x = at // wide * 14, at % wide * 14
             assert (one.pixels[0, at] == whole[:, y:y + 14, x:x + 14].ravel()).all()
+
+
+def test_the_slices_are_never_more_than_the_container_s_most():
+    """Ten slices of 5 x 2 have the very shape of this picture; the model reads nine at most."""
+    facts = block_of("minicpm")
+    assert facts["max_slice_nums"] == 9 and brick.slice_grid(2500, 1000, facts) == (4, 2)
+    assert brick.slice_grid(2500, 1000, {**facts, "max_slice_nums": 10}) == (5, 2)
+
+
+def test_a_film_over_its_budget_is_shrunk_by_the_frames_taken():
+    """transformers `glm4v` smart_resize: seven frames budgeted as the eight of whole groups, and an image as one group."""
+    assert brick.fitted_size(1080, 1920, 28, 12544, 9633792, 7, 8) == (868, 1540)
+    assert brick.fitted_size(1080, 1920, 28, 12544, 1000000, 2, 2) == (504, 924)
+
+
+def test_a_side_the_first_resize_rounds_to_nothing_is_one_square():
+    """qwen-vl-utils' smart_resize raises a side to its factor before it looks at the budget."""
+    assert brick.fitted_size(10, 1900, 28, 1000, 602112, smallest=28) == (28, 1904)
 
 
 @pytest.mark.parametrize("creator,settings,value", [

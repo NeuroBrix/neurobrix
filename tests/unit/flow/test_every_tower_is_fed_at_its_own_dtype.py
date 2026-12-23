@@ -15,6 +15,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.vision.visual import Visual, VisualGroup, VisualPass
 from tests.unit.flow._component_dtypes import SIDES, Side, plans_apart
 from tests.unit.flow._vlm_walk import APROJ, AUDIO, COMPONENTS, GRAPHS, H, HEARD, KEPT, LM, PROJ, SEEN, VISION, F32, Walk
+from tests.unit.vlm_container import graph_of
 
 IMAGE, IMAGES = [("image", [4])], [("image", [4]), ("image", [2])]
 FILM, FRAMES, SLICES = [("video", [8])], [("video", [2, 2])], [("image", [(2, 2, 2)])]
@@ -146,6 +147,17 @@ def test_the_rows_every_layer_reads_are_those_of_the_text_and_the_pad_row_at_eac
 def test_the_text_stands_where_the_container_puts_it(side, tmp_path, monkeypatch):
     walk = Walk(Side(side, monkeypatch), tmp_path, monkeypatch, "devstral", IMAGE, vlm={"prompt_order": ["image", "text"]}).go()
     assert walk.read() == _numbered("<user>****</i>say<bot>", ())
+
+
+@SIDES
+@pytest.mark.parametrize("declared,shape", [([64, 8], (3, 8)), ([1, 64, 8], (1, 3, 8))])
+def test_a_projection_is_handed_the_rows_at_the_rank_its_graph_declares(declared, shape, side, monkeypatch):
+    held = Side(side, monkeypatch)
+    from importlib import import_module
+    brick = import_module("neurobrix.pytorch.core.flow.vlm_placed" if side == "pytorch" else "neurobrix.triton.flow.vlm_placed")
+    vectors, places = held.tensor(np.zeros((1, 3, 8), np.float32)), np.zeros((1, 3), np.int64)
+    fed = brick._at_declared_rank(graph_of({"x": ("float32", declared), "at": ("int64", [1, 64])}), {"x": vectors, "at": places}, vectors)
+    assert tuple(fed["x"].shape) == shape and fed["at"] is places
 
 
 # -- what a component must give back ---------------------------------------------------------------------------------

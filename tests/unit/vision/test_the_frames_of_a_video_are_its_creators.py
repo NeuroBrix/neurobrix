@@ -4,6 +4,8 @@ video_frames.py, visual.py).
 The indices are those of the creators' own code for the same files: transformers' `Glm4vVideoProcessor.sample_frames`,
 `Qwen3VLVideoProcessor.sample_frames` and `Gemma4VideoProcessor`, Ming-Lite-Omni 1.5's `get_frames` and
 `sample_frames`; those of qwen-omni-utils and MiniCPM-o 4.5 are written out from their formulas. No card, no model."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -14,6 +16,11 @@ from neurobrix.core.module.vision.visual_facts import visual_facts
 from tests.unit.vlm_container import front_end
 
 FILES = [(300, 30.0), (45, 29.97), (33, 1.0), (20000, 30.0)]
+
+
+#: (frames of the file, frames asked, a place where float32 and float64 steps are cut apart, the frame torch gives:
+#: float64 alone gives the one before)
+STEPPED = [(60, 22, 11, 30), (60, 44, 11, 15), (240, 22, 11, 120), (75, 6, 3, 37)]
 
 
 def _facts(root, creator, **video):
@@ -49,6 +56,16 @@ def test_a_long_video_of_few_frames_is_read_whole(tmp_path):
     assert taken == [*range(301), 300]
 
 
+def test_a_long_video_with_exactly_the_frames_it_gives_loses_none(tmp_path):
+    """600 instants spread over 600 frames would step over one."""
+    assert brick.sampled_frames(brick.VideoFacts(600, 1.0, 600.0), _facts(tmp_path, "glm")) == list(range(600))
+
+
+def test_a_video_too_short_for_one_frame_is_refused(tmp_path):
+    with pytest.raises(RuntimeError, match="takes no frame of this video"):
+        brick.sampled_frames(brick.VideoFacts(9, 30.0, 0.3), _facts(tmp_path, "glm"))
+
+
 def test_a_file_that_states_no_length_is_counted_in_frames(tmp_path):
     facts = _facts(tmp_path, "glm")
     assert _told(brick.sampled_frames(brick.VideoFacts(301, 30.0, None), facts))[0] == 22       # round(300 / 30) + 1 s
@@ -76,6 +93,13 @@ def test_one_frame_a_second_is_thinned_evenly_over_its_bound(tmp_path):
 def test_frames_a_step_apart_are_counted_as_the_creator_counts_them(tmp_path):
     facts = _facts(tmp_path, "qwen3_vl", frame_sampling="fps_arange")
     assert brick.sampled_frames(brick.VideoFacts(75, 25.0, None), facts) == [0, 12, 25, 37, 50, 62]
+
+
+@pytest.mark.parametrize("count,taken,at,frame", STEPPED)
+def test_a_step_is_counted_in_float64_and_cut_in_float32(count, taken, at, frame):
+    """`torch.arange(0, count, count / taken).int()`, as both creators write it."""
+    held = brick.SAMPLINGS["uniform_count"](brick.VideoFacts(count, 1.0, None), {"num_frames": taken}, 1)
+    assert len(held) == taken and held[at] == frame
 
 
 @pytest.mark.parametrize("creator,file", [("gemma", (31, 30.0)), ("ming", (3, 30.0)), ("qwen3_omni", (1, 30.0))])
@@ -125,6 +149,16 @@ def test_a_file_that_is_no_video_is_refused(tmp_path):
         brick.video_facts_of(str(tmp_path / "film.mkv"))
 
 
+@pytest.mark.parametrize("count,fps", [(0, 8.0), (9, 0.0), (9, None)])
+def test_a_file_with_no_frame_or_no_rate_is_refused(count, fps, monkeypatch):
+    def frames(_path):
+        yield {"size": (4, 4), "fps": fps, "duration": 1.0}
+    monkeypatch.setattr(brick, "ensure_python_dep", lambda *_a: SimpleNamespace(
+        count_frames_and_secs=lambda _path: (count, 1.0), read_frames=frames))
+    with pytest.raises(RuntimeError, match=f"holds {count} frames at {fps or 0.0} per second"):
+        brick.video_facts_of("film.mkv")
+
+
 def _level(value, creator):
     mean, std = {"glm": (0.48145466, 0.26862954), "ming": (0.48145466, 0.26862954), "gemma": (0.0, 1.0)}.get(creator, (0.5, 0.5))
     return pytest.approx((3 * value / 255 - mean) / std, abs=1e-5)
@@ -141,8 +175,10 @@ def test_the_frames_of_a_grid_go_in_groups(creator, frames, grid, runs, cells, f
     (one,), t = seen.passes, grid[0]
     assert one.places.tolist() == [list(grid)] and len(seen.groups) == (1 if cells[0] == t else t)
     assert all(group.runs == runs and group.cells == cells for group in seen.groups)
-    taken = brick.sampled_frames(brick.video_facts_of(film), seen.facts)
+    file = brick.video_facts_of(film)
+    taken = brick.sampled_frames(file, seen.facts)
     assert len(taken) == frames
+    assert [group.seconds for group in seen.groups] == (brick.group_seconds(taken, file, seen.facts) if t > cells[0] else [None])
     per = grid[1] * grid[2]
     for g in (0, t - 1):
         planes = one.pixels[g * per].reshape(3, 2, -1)

@@ -15,7 +15,8 @@ import copy
 import json
 from pathlib import Path
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
+from neurobrix.core.runtime.connections import index_connections
 from neurobrix.core.runtime.lm_facts import lm_component, reads_rows_at_every_layer
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.loader import RuntimePackage
@@ -114,7 +115,7 @@ class RuntimeExecutor:
         self._nbx_path_str = str(self.pkg.root_path)
 
         # Index connections from topology.json for O(1) lookup
-        self._connections_index = self._index_connections()
+        self._connections_index = index_connections(self.pkg.topology)
 
         # ZERO HARDCODE: Get loop_id from variables contract
         self._loop_id = self._get_loop_id()
@@ -250,79 +251,6 @@ class RuntimeExecutor:
             "Expected: topology.flow.type\n"
             "Model data may use old schema. Rebuild the container."
         )
-
-    def _index_connections(self) -> Dict[str, Dict[str, List[str]]]:
-        """Index topology.json connections by target component."""
-        index: Dict[str, Dict[str, List[str]]] = {}
-        connections = self.pkg.topology.get("connections", [])
-
-        # Known component names for multi-dot resolution (e.g., "model.encoder")
-        known_components = set(self.pkg.topology.get("components", {}).keys())
-
-        for conn in connections:
-            from_port = conn.get("from", "")
-            to_port = conn.get("to", "")
-
-            if not to_port or "." not in to_port:
-                continue
-
-            # Match against known component names to handle dots in names
-            to_comp, to_input = self._split_port(to_port, known_components)
-
-            if to_comp not in index:
-                index[to_comp] = {}
-            if to_input not in index[to_comp]:
-                index[to_comp][to_input] = []
-
-            index[to_comp][to_input].append(from_port)
-
-        # Forward pass inference for models without connections
-        # Skip for flow types that manage their own data routing
-        if not connections:
-            flow = self.pkg.topology.get("flow", {})
-            flow_type = flow.get("type", "")
-            order = flow.get("order", [])
-            if order and flow_type not in ("tts_llm",):
-                for i in range(len(order) - 1):
-                    from_comp = order[i]
-                    to_comp = order[i + 1]
-                    if to_comp not in index:
-                        index[to_comp] = {}
-                    index[to_comp]["input"] = [f"{from_comp}.output_0"]
-                logger.debug(f"Inferred {len(order) - 1} connections from flow.order")
-
-        # Sort sources for state variables
-        loop_def = self.pkg.topology.get("flow", {}).get("loop", {})
-        state_variable = loop_def.get("state_variable", "")
-        state_input = loop_def.get("state_input", "")
-
-        for comp_name, inputs in index.items():
-            for input_name, sources in inputs.items():
-                if input_name == state_input and state_variable in sources:
-                    index[comp_name][input_name] = sorted(
-                        sources, key=lambda s: (0 if s == state_variable else 1, s)
-                    )
-                else:
-                    index[comp_name][input_name] = sorted(
-                        sources, key=lambda s: (1 if s.startswith("global.") else 0, s)
-                    )
-
-        return index
-
-    @staticmethod
-    def _split_port(port: str, known_components: set):
-        """Split a connection port into (component_name, input/output_name).
-
-        Handles multi-dot component names (e.g., "model.encoder.output_0")
-        by matching against known component names longest-first.
-        """
-        # Try known components longest-first
-        for comp in sorted(known_components, key=len, reverse=True):
-            if port.startswith(comp + "."):
-                return comp, port[len(comp) + 1:]
-        # Fallback: split on first dot
-        parts = port.split(".", 1)
-        return parts[0], parts[1] if len(parts) > 1 else ""
 
     def setup(self) -> None:
         """

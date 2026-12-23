@@ -116,6 +116,12 @@ def test_a_sound_stands_between_its_two_tokens_where_the_order_puts_it(creator, 
     assert [(run.sense, run.end - run.start, run.at) for run in turn.runs] == [("image", 2, 0), ("audio", 3, 0)]
 
 
+@pytest.mark.parametrize("after,written", [("\n", "<a>[A][A]</a>\n"), ("", "<a>[A][A]</a>"), (..., "<a>[A][A]</a>")])
+def test_the_text_a_creator_writes_after_a_sound_is_the_container_s(after, written, tmp_path):
+    held, block = Container(tmp_path, "gemma"), {} if after is ... else {"text_after": after}
+    assert brick._sound_written(brick._Tokens(held.ctx, held.tokenizer), 2, block).text == written
+
+
 @pytest.mark.parametrize("creator,text", [("glm", "<user>say<bot>"), ("minicpm", "<user>say<bot>"), ("janus", "U: say\nA:"),
                                           ("ming", "UsayA")])
 def test_a_text_alone_asks_for_no_fact_of_a_sense(creator, text, tmp_path):

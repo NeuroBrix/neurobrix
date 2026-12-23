@@ -242,7 +242,7 @@ def _instances_at(DC, CL, model, comp, comp_v, g, syms, cdtype, has_native_bf16,
         DC.derive_component(model, comp_v, cdtype, MODE, syms, has_native_bf16, 0, 1, 1, unhandled,
                             tiling=view, tiled_tf=tiled_tf, pins=pins, out_dtypes=dtypes)
         rg = DC.runtime_graph(model, comp_v)
-        shape = DC._shape_fn(rg, comp_v, syms, {}, {})
+        shape = DC._shape_fn(rg, comp_v, syms)
     except Exception as e:                       # said, per component, never silent
         skipped[f"{comp_v}@{sorted(syms.items())}"] = f"derivation refused: {type(e).__name__}: {e}"
         return

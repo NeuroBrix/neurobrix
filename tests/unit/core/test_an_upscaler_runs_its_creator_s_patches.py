@@ -129,7 +129,7 @@ def _processor(tmp_path, cfg):
     (d / "preprocessor_config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
 
-_AIF = {"type": "upscaler_image", "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": False, "border_pad": 15,
+_AIF = {"type": "upscaler_image", "exif_transpose": True, "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": False, "border_pad": 15,
         "patches": {"size": 192, "padding": 24, "pad_mode": "edge"}}
 
 

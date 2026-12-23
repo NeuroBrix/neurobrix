@@ -36,7 +36,7 @@ def test_the_site_starts_at_the_first_full_binding(monkeypatch):
 
 
 def test_a_negative_extent_is_refused_by_name():
-    shape = D._shape_fn(_graph(), "c", {"s1": 2}, {}, {})
+    shape = D._shape_fn(_graph(), "c", {"s1": 2})
     with pytest.raises(D.NegativeExtent, match="op::out_0"):
         shape("op::out_0")
     assert shape("op::empty") == [0, 4]

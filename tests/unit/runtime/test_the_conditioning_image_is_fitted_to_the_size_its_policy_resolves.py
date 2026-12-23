@@ -21,15 +21,17 @@ import pytest
 
 from neurobrix.core.module.vision.input_processor import prepare_image_inputs
 
-LINEAR = {"crop": "center", "resample": "linear", "antialias": True, "align_corners": True}
+LINEAR = {"exif_transpose": True, "crop": "center", "resample": "linear", "antialias": True, "align_corners": True}
 RULINGS = {
     "Wan2.1-I2V-14B-480P": ({"size_policy": "from_image", "max_area": 399360, "size_multiple": 16},
-                            {"crop": "none", "resample": "bicubic"}),
+                            {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
     "Wan2.2-I2V-A14B": ({"size_policy": "from_image", "max_area": 921600, "size_multiple": 16},
-                        {"crop": "none", "resample": "bicubic"}),
-    "CogVideoX-5b-I2V": ({"size_policy": "default", "height": 480, "width": 720}, {"crop": "none", "resample": "lanczos"}),
+                        {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
+    "CogVideoX-5b-I2V": ({"size_policy": "default", "height": 480, "width": 720},
+                          {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
     "Allegro-TI2V": ({"size_policy": "default", "height": 720, "width": 1280}, LINEAR),
-    "Wan2.1-VACE-1.3B": ({"size_policy": "default", "height": 480, "width": 832}, {"crop": "none", "resample": "lanczos"}),
+    "Wan2.1-VACE-1.3B": ({"size_policy": "default", "height": 480, "width": 832},
+                         {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
 }
 
 
@@ -50,6 +52,7 @@ def _container(tmp_path, name, defaults, fit):
         (root / "runtime" / "defaults.json").write_text(json.dumps(defaults))
     vae = {} if fit is None else {"condition_image_fit": fit}
     topology = {"flow": {"type": "iterative_process"}, "components": {"vae_encoder": vae, "transformer": {}}}
+    (root / "topology.json").write_text(json.dumps(topology))
     return root, topology, name
 
 
@@ -88,7 +91,7 @@ def test_a_stretch_is_the_declared_pil_filter_at_the_resolved_size(tmp_path, nam
 def test_vace_takes_the_resample_its_container_declares(tmp_path, resample):
     from PIL import Image
     box = _container(tmp_path, "Wan2.1-VACE-1.3B", RULINGS["Wan2.1-VACE-1.3B"][0],
-                           {"crop": "none", "resample": resample})
+                           {"exif_transpose": True, "crop": "none", "resample": resample})
     image, a = _png(tmp_path, 300, 500)
     got = _fit(box, image)["global.image"][0, :, 0]
     want = np.asarray(Image.fromarray(a).resize((832, 480), getattr(Image, resample.upper())), dtype=np.float32)
@@ -119,7 +122,7 @@ def test_the_request_size_is_fitted_when_it_is_a_multiple(tmp_path):
 
 @pytest.mark.parametrize("defaults", [None, {"num_frames": 49}, {"height": 480, "width": 720}])
 def test_a_container_without_a_size_policy_is_refused_not_given_the_images_size(tmp_path, defaults):
-    box = _container(tmp_path, "M", defaults, {"crop": "none", "resample": "lanczos"})
+    box = _container(tmp_path, "M", defaults, {"exif_transpose": True, "crop": "none", "resample": "lanczos"})
     image, _ = _png(tmp_path, 512, 512)
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: size_policy is not declared in .*runtime/defaults.json"):
         _fit(box, image)

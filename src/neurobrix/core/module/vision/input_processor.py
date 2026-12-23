@@ -12,6 +12,7 @@ import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.vision import image_dsp
+from neurobrix.core.module.vision.photo import photo_size, read_photo
 from neurobrix.core.module.vision.visual import read_visual
 
 
@@ -103,7 +104,8 @@ def upscale_facts(cache_path: Path) -> dict:
                               f"preprocessing facts there (contract 2.5). Rebuild the container.")
     cfg = json.loads(cp.read_text(encoding="utf-8"))
     read_fact(cfg, "type", where=where, kind=str, allowed=("upscaler_image",))
-    f = {"do_rescale": read_fact(cfg, "do_rescale", where=where, kind=bool),
+    f = {"exif_transpose": read_fact(cfg, "exif_transpose", where=where, kind=bool),
+         "do_rescale": read_fact(cfg, "do_rescale", where=where, kind=bool),
          "do_pad": read_fact(cfg, "do_pad", where=where, kind=bool),
          "border_pad": read_fact(cfg, "border_pad", where=where, kind=int),
          "patches": read_fact(cfg, "patches", where=where, kind=dict, nullable=True)}
@@ -150,13 +152,12 @@ def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrig
 
 
 def load_upscale_image(image_path: str, cache_path: Path) -> Tuple[np.ndarray, UpscaleOrigin]:
-    """PIL load, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
+    """The photo, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
     forward_pass flow (`upscale_patches.py`). Returns the NCHW float32 array and
     where the image sits in it; the executor puts the array in the engine's container (R33: no torch here). Shared by
     `nbx upscale`, `run` and the serving warm path: one preprocessing, every entry point."""
-    from PIL import Image
     facts = upscale_facts(cache_path)
-    return upscale_array(np.asarray(Image.open(image_path).convert("RGB")), facts)
+    return upscale_array(np.asarray(read_photo(image_path, facts["exif_transpose"])), facts)
 
 
 def _reads_images(topology: dict) -> Optional[dict]:
@@ -180,13 +181,18 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
     container's size policy (runtime/defaults.json, `core.runtime.size_policy.resolve_size`) over the request's
     size and the image's own (height, width) - the one reader every door asks (cli run, its plan, the daemon,
     the executor)."""
-    from PIL import Image
-    from neurobrix.core.runtime.size_policy import resolve_size
+    from neurobrix.core.runtime.size_policy import condition_image_fit_of, resolve_size
     p = Path(cache_path) / "runtime" / "defaults.json"
     defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    with Image.open(image_path) as im:
-        image_hw = (int(im.height), int(im.width))
+    fit = condition_image_fit_of(read_member(Path(cache_path) / "topology.json"), str(cache_path))
+    image_hw = photo_size(image_path, read_fact(fit, "exif_transpose", where=f"{cache_path} condition_image_fit", kind=bool))
     return resolve_size(defaults, image_hw, height, width, where=str(p))
+
+
+def input_photo_size(cache_path: Path, image_path: str) -> Tuple[int, int]:
+    """The (height, width) of a photo an upscaler reads or a model answers about, turned as its creator turns it."""
+    where = "modules/processor/preprocessor_config.json"
+    return photo_size(image_path, read_fact(read_member(Path(cache_path) / where), "exif_transpose", where=where, kind=bool))
 
 
 def _visual_variable(vlm: dict) -> str:

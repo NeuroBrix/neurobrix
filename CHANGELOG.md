@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A sound is opened, brought to the model's rate and turned into its filterbank as its creator does it, on both engines.** Which library opens the file, which channel is kept, and which resampler runs with which settings are read from the model file; each result equals the creator's own function. The engine used one resampler of its own for every model. A sound of any length is read whole. A web address, a video given as a sound, and a rate change whose library publishes no build for the platform are refused by name. `soxr` and `resampy` install with the engine, and `neurobrix setup --branch pytorch` installs `torchaudio` beside torch.
 - Media files are read and written with the FFmpeg program that installs with the engine, and no other. When it was missing the engine asked to install it, or used whatever FFmpeg the system had; it is now refused by name.
 - The PyTorch engine no longer carries checks for a tensor of the other engine, which it never receives.
+- **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
+  the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
+  from the container like every other part.
+- **A photo is turned upright only when the model's creator turns it.** Pictures were turned by their camera's orientation
+  mark for every model; the model now says whether its creator does it, and a model that does not say is refused by name.
+- A model that makes a length while it runs (the frames of a voice, the rows a mask keeps) is planned and tuned at the
+  greatest length it declares. The size of the example it was built with is never used in its place.
+- A request that names no seed, on a model that names none, now tells the seed it drew: ask for that seed to make the
+  same picture or sound again.
 - **A norm run in bands keeps the model's own epsilon, and a plan measures the shapes the model states.** A large image
   or video decoder whose normalization is cut into bands was computed with an epsilon of 1e-6 whatever its creator
   wrote; it now uses the value of the model (1e-5 for Sana's image decoder), on both engines. The planner reads every

@@ -127,7 +127,7 @@ ATEN_AMP_FP32_OPS: FrozenSet[str] = frozenset({
     "upsample_trilinear3d", "upsample_bicubic2d", "_upsample_bicubic2d_aa",
     "prod", "softmax", "_softmax", "log_softmax",
     "cumprod", "cumsum", "sum",
-    "linalg_vector_norm", "linalg_matrix_norm",
+    "linalg_norm", "linalg_vector_norm", "linalg_matrix_norm",
 })
 # pytorch/core/dtype/engine.py:488-514 AMP_FP16_OPS.
 ATEN_AMP_FP16_OPS: FrozenSet[str] = frozenset({

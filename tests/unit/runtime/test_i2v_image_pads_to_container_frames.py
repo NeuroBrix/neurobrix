@@ -42,7 +42,7 @@ ASSET = (pathlib.Path(__file__).resolve().parents[3]
 RUN_PY = (pathlib.Path(__file__).resolve().parents[3] / "src" / "neurobrix"
           / "cli" / "commands" / "run.py")
 # the fit a container declares (`condition_image_fit`; the DSP refuses an undeclared one)
-STRETCH = {"crop": "none", "resample": "lanczos"}
+STRETCH = {"exif_transpose": False, "crop": "none", "resample": "lanczos"}
 
 
 def _t_extent(clip):

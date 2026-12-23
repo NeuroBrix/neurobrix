@@ -2,8 +2,6 @@
 graph that counts them (contract, amendment 28), null keeps them all. canary's creator cuts at that count (NeMo
 `salm.py` L383-L384), parakeet's stops its greedy decode there (`rnnt_greedy_decoding.py` L2533). The count is never a
 formula of the engine's. And the length an encoder is told is the front end's own valid count. Both branches, no card."""
-import inspect
-import re
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +10,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.flow.shared_steps import AudioLLMSteps, RNNTSteps, valid_audio_length
+from neurobrix.core.flow.shared_steps import AudioLLMSteps, valid_audio_length
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
@@ -64,27 +62,6 @@ def test_a_flow_without_vectors_is_refused():
         _flow({}, [])
     with pytest.raises(RuntimeError, match="'perception', which gave no output"):
         _flow({}, [_stage(length_output=None)])
-
-
-def _rnnt(stages, resolved):
-    f = RNNTSteps()
-    f.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved=resolved),
-                            pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": stages}}}))
-    return f
-
-
-def test_the_greedy_decode_walks_the_frames_the_encoder_counts():
-    f = _rnnt([{"component": "decoder"}, {"component": "encoder", "length_output": 1}], {"encoder.output_1": np.array([11])})
-    assert f._encoder_length(13) == 11
-    with pytest.raises(RuntimeError, match="has no 'encoder' stage"):
-        _rnnt([{"component": "decoder"}], {})._encoder_length(13)
-
-
-@pytest.mark.parametrize("rel", ["pytorch/core/flow/rnnt.py", "triton/flow/rnnt.py"])
-def test_each_rnnt_twin_asks_the_encoder_and_computes_no_length(rel):
-    text = (SRC / rel).read_text(encoding="utf-8")
-    assert re.search(r"T = self\._encoder_length\(int\(T_padded\)\)", text)
-    assert "subsampling_factor" not in text and "sub_factor" not in text
 
 
 # ---- several windows: each one cut at its own count, joined in order --------------------------------------------
@@ -190,7 +167,3 @@ def test_the_encoder_is_told_the_frames_its_creator_counts(branch, masks, tmp_pa
     assert feats.shape[2] == rate // hop + 1
     assert told == rate // hop + (0 if masks else 1)
     assert all(int(np.asarray(resolved[k])[0]) == told for k in ("audio_signal_length", "global.length", "length"))
-
-
-def test_no_flow_computes_the_audio_length_itself():
-    assert "subsampling_factor" not in inspect.getsource(RNNTSteps)

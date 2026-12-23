@@ -1293,7 +1293,7 @@ class TritonSequence(SequenceSteps):
         down_weight_ids = attrs["expert_down_weight_ids"]
         top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs.get("norm_topk_prob", True)
         choice_routing = attrs.get("choice_routing")
-        choice_bias_slot = self._tid_to_slot[choice_routing["choice_bias_tid"]] if isinstance(choice_routing, dict) and choice_routing.get("choice_bias_tid") is not None else None
+        choice_bias_slot = self._tid_to_slot[choice_routing["choice_bias_tid"]] if isinstance(choice_routing, dict) and choice_routing["choice_bias_tid"] is not None else None
 
         # Resolve arena slots (compile-time)
         if topk_indices_tid is not None and topk_weights_tid is not None:

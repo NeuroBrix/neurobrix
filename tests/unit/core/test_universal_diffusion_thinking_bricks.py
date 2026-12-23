@@ -378,7 +378,7 @@ def test_video_reader_m17_and_m19_and_serving_unread_guards_3424_7(monkeypatch):
         read_frames=_fake_read_frames,
     )
     monkeypatch.setattr(video_frames, "ffmpeg_library", lambda: fake_ff)
-    fit = {"crop": "none", "resample": "bicubic"}
+    fit = {"crop": "none", "resample": "bicubic", "exif_transpose": False}
     clip = image_dsp.v2v_vae_condition_np("fake.mp4", height=16, width=16, num_frames=3, fit=fit)
     assert clip.shape == (1, 3, 3, 16, 16)
     np.testing.assert_allclose(clip, 1.0, atol=1e-5)

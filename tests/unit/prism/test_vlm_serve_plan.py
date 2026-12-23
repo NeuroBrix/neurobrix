@@ -32,7 +32,9 @@ def _vision_dag(comp: str = "model.vision_tower") -> dict:
         "tensors": {
             "input::pixel_values": {
                 "shape": [1, 3, 168, 532],
-                "symbolic_shape": ["s0", 3, "s1", "s2"],
+                "symbolic_shape": {"dims": [{"type": "symbol", "id": "s0", "trace": 1}, 3,
+                                            {"type": "symbol", "id": "s1", "trace": 168},
+                                            {"type": "symbol", "id": "s2", "trace": 532}]},
                 "dtype": "bfloat16",
             }
         },
@@ -142,7 +144,8 @@ def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}, "connections": []}
+    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}},
+            "components": {"transformer": {}}, "connections": []}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
     (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     dag = _vision_dag("transformer")

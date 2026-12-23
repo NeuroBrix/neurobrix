@@ -12,7 +12,7 @@ decoder; its graph reads a 448-row position table).
 """
 from __future__ import annotations
 
-from typing import List, Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import List, Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 
 class StateUndeclared(RuntimeError):
@@ -215,7 +215,8 @@ def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: s
     (which spend it): `masks` times rows x keys at the item size of the chunk's dense additive mask - the cache's dtype
     on the compiled engine (`engine` "compiled"), float32 on the Triton engine. A plain chunk holds one such mask per
     read pattern of the decoder's layers (`kv_mask_facts.mask_patterns`: 2 when some slide and some do not); a chunk over
-    positions spilled to host memory holds no such mask and cuts its query rows so its scores fit the same bytes.
+    positions spilled to host memory cuts its query rows to the same bytes: the compiled engine's holds no mask and
+    writes its scores in spans, the Triton engine's runs fewer rows (`spilled_chunk_rows`).
     `rows` and `keys` are the plan's own: `KVCachePlan.prefill_chunk` and `max_cache_len`; `itemsize` is the calling
     branch's width reader.
 
@@ -225,6 +226,18 @@ def session_chunk_attention_bytes(rows: int, keys: int, kv_dtype: str, engine: s
     if int(rows) <= 0 or int(keys) <= 0 or int(masks) <= 0:
         raise ValueError(f"session_chunk_attention_bytes: rows {rows}, keys {keys}, masks {masks}")
     return int(masks) * int(rows) * int(keys) * itemsize("float32" if engine == "triton" else kv_dtype)
+
+
+def spilled_chunk_rows(chunk: int, page: int, card_keys: int, windows: Sequence[Optional[int]]) -> int:
+    """The rows of a Triton prefill chunk that runs over positions spilled to host memory: the largest of the plan's own
+    sizes (`prefill_chunk_candidates`) whose masks fit the reserve the plan priced for `chunk` rows, one page at least.
+    That reserve is one mask of `card_keys` (what the card holds) per read pattern, `windows` naming each pattern's key
+    window (None: every key). Over a spill a pattern keeps for the whole pass the mask of the card's keys and one per
+    host block it reads - a block holds at most the card's keys, a full one and the short last one for every key, those
+    a window and its two ends reach for a sliding one (nbxtensor `memory.chunk_attention`)."""
+    held = sum(3 * int(card_keys) + int(window or 0) for window in windows)
+    fits = int(chunk) * int(card_keys) * len(windows) // held
+    return max((rows for rows in prefill_chunk_candidates(page, chunk) if rows <= fits), default=int(page))
 
 
 def validate_ssd_stream_budget_mb(ssd_stream_budget_mb: int) -> int:

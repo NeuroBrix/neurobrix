@@ -13,6 +13,14 @@ from nbxtensor.memory import parse_device_idx, transfer_tensor
 from neurobrix.core.flow.shared_steps import run_head_executor, streams_its_weight
 
 
+def beside(executor, tensor: Tensor) -> Tensor:
+    """`tensor` on the card `executor` runs on: a component may stand on another card than the one that feeds it."""
+    place = parse_device_idx(executor.device)
+    if tensor.device.kind == "cpu" or tensor.device.index != place:
+        tensor = transfer_tensor(tensor, place)
+    return tensor
+
+
 class LogitsHead:
     """`head(hidden)`: the logits of every position of `hidden` [B, T, H], by the component `lm_facts.head_component`
     names; with no component the decoder's graph gave the logits, and they are returned as they came."""
@@ -25,10 +33,8 @@ class LogitsHead:
             return hidden
         self._ensure_loaded(self._component)
         executor = self._ctx.executors[self._component]
-        hidden = hidden.to(self._ctx.compute_dtype(self._component)).contiguous()      # the last row of several is a view
-        place = parse_device_idx(executor.device)       # a head on another card than the decoder's last block
-        if hidden.device.kind == "cpu" or hidden.device.index != place:
-            hidden = transfer_tensor(hidden, place)
+        # the last row of several is a view
+        hidden = beside(executor, hidden.to(self._ctx.compute_dtype(self._component)).contiguous())
         if streams_its_weight(executor):
             batch, rows, width = hidden.shape
             out = executor.disk_stream_strategy.run_disk_stream_tensors(

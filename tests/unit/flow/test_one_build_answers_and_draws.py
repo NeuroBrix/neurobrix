@@ -16,6 +16,7 @@ from neurobrix.core.module.vision.input_processor import is_conditioning_image
 from neurobrix.core.runtime.build_modes import build_refuses_mode
 from neurobrix.core.runtime.capabilities import _modes_descriptor
 from neurobrix.core.runtime.lm_facts import decode_sequences
+from tests.unit.decoder_facts import decoding
 from tests.unit.vlm_container import front_end, graph_of
 
 DRAWS = {"gen_vision_model", "gen_head", "gen_embed", "gen_aligner"}
@@ -79,6 +80,17 @@ def test_the_mode_picks_the_flow(branch, resolved, flow):
     executor = object.__new__(_of(branch, "core.runtime.executor").RuntimeExecutor)
     executor.pkg = SimpleNamespace(topology=TOPOLOGY)
     executor.variable_resolver = SimpleNamespace(resolved=resolved)
+    assert executor._detect_flow_type() == flow
+
+
+@BRANCHES
+@pytest.mark.parametrize("asked,flow", [({"global.pixels": 1}, "vlm"), ({"global.image_embeds": 1}, "autoregressive_generation"),
+                                        ({"global.audio_path": "a.wav"}, "vlm"), ({}, "autoregressive_generation")])
+def test_an_image_is_told_by_the_variable_the_container_names(branch, asked, flow):
+    """A model that answers about images reads a text alone on its language model's flow."""
+    executor = object.__new__(_of(branch, "core.runtime.executor").RuntimeExecutor)
+    executor.pkg = SimpleNamespace(topology=decoding("vlm", "lm", vlm={"image_variable": "global.pixels"}), cache_path=None)
+    executor.variable_resolver = SimpleNamespace(resolved=asked)
     assert executor._detect_flow_type() == flow
 
 
