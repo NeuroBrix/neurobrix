@@ -62,7 +62,7 @@ class Run:
 def _ctx(kind, lm, stages, defaults, dtype=None):
     """A `kind` flow's ctx with the stages and defaults given, its decoder `lm` planned in `dtype`, persistent so the flow keeps its components."""
     return SimpleNamespace(
-        pkg=SimpleNamespace(topology=decoding(kind, lm, head="lm_head", components=("proj",), audio={"stages": stages}), defaults=defaults),
+        constraint=None, pkg=SimpleNamespace(topology=decoding(kind, lm, head="lm_head", components=("proj",), audio={"stages": stages}), defaults=defaults),
         plan=SimpleNamespace(strategy="first"), executors={}, modules={"tokenizer": runner(eos_token_id=0)}, persistent_mode=True,
         primary_device="cpu", variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
         compute_dtype={lm: dtype}.__getitem__)

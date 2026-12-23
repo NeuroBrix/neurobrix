@@ -176,3 +176,54 @@ def test_the_command_line_repeats_an_image_and_reads_a_conversation(tmp_path, ca
         settle_request(args, model)
     assert args.messages == [{"role": "user", "content": "hi"}]
     assert parse(["run", "--model", "m", "--hardware", "h", "--prompt", "x", "--input-image", "a.png"]).input_image == "a.png"
+
+
+def test_a_plan_is_a_session_s_only_for_a_request_that_states_nothing_to_read(tmp_path):
+    """A conversation, or a sound with nothing said about it, is counted: it is not planned at the model's whole window."""
+    from types import SimpleNamespace
+    from neurobrix.cli.commands.run import model_context
+    decodes = {"type": "audio_llm", "generation": {"lm_component": "lm", "head_component": None}, "prompt_order": ["audio", "text"]}
+    (tmp_path / "runtime").mkdir(exist_ok=True)
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"lm_config": {"max_position_embeddings": 4096}}))
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": decodes}))
+    context = lambda **asked: model_context(tmp_path, ["lm"], SimpleNamespace(**asked))   # noqa: E731
+    assert context()["tokens"] == context(prompt="", messages=None)["tokens"] == 4096
+    for asked in ({"prompt": "x"}, {"turns": "t.json"}, {"messages": [{"role": "user", "content": "x"}]}, {"audio": "a.wav"}):
+        assert context(**asked) is None, asked
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {**decodes, "type": "autoregressive_generation"}}))
+    assert context(audio="a.wav")["tokens"] == 4096, "a sound this model does not count"
+
+
+HEARD, SOUND_TURN = _part("audio", "a.wav"), {"role": "user", "content": [_part("audio", "a.wav")]}
+
+
+@pytest.mark.parametrize("asked,alone", [
+    ({"global.messages": [SOUND_TURN]}, True), ({"global.messages": [{"role": "user", "content": [HEARD, {"type": "text", "text": " "}]}]}, True),
+    ({"global.messages": [SOUND_TURN], "global.tools": ["f"]}, False), ({"global.audio_path": "a.wav", "global.tools": ["f"]}, False),
+    ({"global.messages": [SOUND_TURN, {"role": "user", "content": "x"}]}, False), ({"global.messages": [{"role": "system", "content": "x"}, SOUND_TURN]}, False),
+    ({"global.messages": [{"role": "user", "content": [HEARD, HEARD]}]}, False), ({"global.messages": [{"role": "user", "content": "x"}]}, False)])
+def test_a_sound_alone_is_one_sound_with_nothing_beside_it(asked, alone):
+    assert conversation.is_a_sound_alone(asked) is alone
+
+
+def test_a_system_message_is_its_texts_and_holds_no_medium():
+    said = lambda *parts: conversation.system_text({"global.messages": [{"role": "system", "content": list(parts)}, SOUND_TURN]})   # noqa: E731
+    assert said({"type": "text", "text": "be "}, {"type": "text", "text": "brief"}) == "be brief"
+    with pytest.raises(ConversationRefused, match="its media go in a user's"):
+        said(SAY, HEARD)
+
+
+def test_a_model_that_only_transcribes_hears_a_conversation_of_one_sound(tmp_path):
+    """Its container has no chat template: a sound given in a turn is a sound given."""
+    model = _container(tmp_path, "audio_llm", {"type": "audio_llm"})
+    refuse_a_missing_input(model, {"messages": [SOUND_TURN]}, "text")
+    with pytest.raises(MissingInput, match="answers about a sound only"):
+        refuse_a_missing_input(model, {"messages": [{"role": "user", "content": "x"}]}, "text")
+
+
+def test_the_rate_of_the_frames_is_asked_of_the_videos_alone(monkeypatch, tmp_path):
+    from neurobrix.core.module.vision import input_processor
+    monkeypatch.setattr(input_processor, "read_visual", lambda root, sense, path, fps=None: (path, fps))
+    shown = input_processor.conversation_visuals({"flow": {"type": "vlm", "vlm": {"image_variable": "global.seen"}}}, tmp_path, [
+        {"role": "user", "content": [_part("video", "a.mp4"), _part("image", "b.png")]}], 4.0)
+    assert shown == {"global.seen": (("a.mp4", 4.0), ("b.png", None))}

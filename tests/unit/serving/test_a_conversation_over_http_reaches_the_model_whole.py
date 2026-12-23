@@ -3,7 +3,6 @@ request (`InferenceEngine.generate_steps`), over a container the test writes. Wh
 its weights: every message and every part in the order the caller wrote them, the functions it may call, and the grammar a
 forced call follows."""
 import base64
-import json
 import re
 import threading
 from types import SimpleNamespace
@@ -13,9 +12,10 @@ import pytest
 from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.serving.engine import InferenceEngine
 from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said import _hears, _sees
-from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _engine
+from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _container, _engine
 from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
     FakeEngine, _get, _post, _sse, make, pytestmark)
+from tests.unit.vlm_container import block_of
 
 WRITES_CALLS = "{% for m in messages %}{{ m.content }}{% endfor %}[TOOL_CALLS]["
 WEATHER = [{"type": "function", "function": {"name": "get_weather", "parameters": {
@@ -167,9 +167,9 @@ def test_a_refusal_of_the_model_s_own_template_is_a_400_in_its_words(make, tmp_p
 def test_what_a_request_tells_the_template_reaches_it_and_the_rest_is_said(make, tmp_path):   # noqa: F811
     engine = Reads(tmp_path, _hears(tmp_path), template="{% if tone %}{{ tone }}{% endif %}{% for m in messages %}{{ m.content }}{% endfor %}")
     _srv, url = make(engine)
-    status, body, _ = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], chat_template_kwargs={"tone": "dry", "colour": 1})
+    status, _body, headers = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], chat_template_kwargs={"tone": "dry", "colour": 1})
     assert status == 200 and engine.runs[0][0]["global.chat_template_kwargs"] == {"tone": "dry"}
-    assert "'colour' is not read by this model's chat template" in json.dumps(body)
+    assert "'colour' is not read by this model's chat template" in headers["X-NeuroBrix-Note"]
 
 
 def test_two_conversations_at_once_each_see_their_own_image(make, tmp_path):   # noqa: F811
@@ -243,3 +243,57 @@ def test_tools_need_a_template_that_writes_calls_and_a_family_that_takes_them(ma
     sees = Reads(tmp_path / "b", _sees(tmp_path / "b"), template=WRITES_CALLS)
     _srv, url = make(sees)
     assert _asked(url, asked, tools=WEATHER)[0] == 409 and not sees.runs
+    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == [], "a family that takes no tools offers no choice"
+
+
+def test_an_image_in_a_system_message_is_not_dropped(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path))
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "system", "content": [_text("as"), _image(b"one")]}, {"role": "user", "content": "why?"}])[0] == 200
+    (inputs, media, _), = engine.runs
+    assert media == [b"one"] and [turn["role"] for turn in inputs[MESSAGES]] == ["system", "user"]
+
+
+def test_a_request_that_asks_for_no_reasoning_is_heard(make, tmp_path):   # noqa: F811
+    reads = "{% if enable_thinking %}<think>{% endif %}{% for m in messages %}{{ m.content }}{% endfor %}"
+    model = _container(tmp_path, "vlm", {"type": "vlm", "vlm": {"vision_component": "vision", "audio_component": None, "prompt_order": ["image", "text"]}},
+                       defaults={"prompt_template": None}, template=reads, processor=block_of("qwen3_vl"))
+    engine = Reads(tmp_path, model, template=reads)
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "user", "content": "why?"}], enable_thinking=False)[0] == 200
+    assert engine.runs[0][0]["global.enable_thinking"] is False
+
+
+def test_a_sense_the_model_has_not_is_a_400_that_names_the_conversation(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_image(b"x"), _image(b"y")]}])
+    assert (status, body["error"]["code"]) == (400, "invalid_conversation") and "reads no image" in body["error"]["message"]
+
+
+def test_the_order_of_a_creator_is_kept_where_a_template_can_say_another(tmp_path):
+    """A container without a chat template writes one form whatever the order; one with it can write the caller's."""
+    from neurobrix.serving.openai_api.routes import _creators_order
+    flow = {"type": "audio_llm", "prompt_order": ["audio", "text"]}
+    for name, template, order in (("with", WRITES_CALLS, ["audio", "text"]), ("without", None, None)):
+        model = _container(tmp_path / name, "audio_llm", flow, template=template)
+        assert _creators_order(SimpleNamespace(topology=model.topology, cache_path=model.cache_path)) == order
+
+
+def test_the_plan_is_told_the_conversation_the_request_became(tmp_path):
+    engine, told = Reads(tmp_path, _shown(tmp_path)), []
+    for name in ("a", "b"):
+        (tmp_path / name).write_bytes(name.encode())
+    engine.reader._plan_for = told.append
+    engine.generate("which?", image_path=[str(tmp_path / "a"), str(tmp_path / "b")])
+    assert [part["type"] for part in told[0]["messages"][0]["content"]] == ["image", "image", "text"] and told[0]["prompt"] is None
+
+
+def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):
+    """An axis only the request binds: the plan solved for a text alone priced none of it."""
+    from neurobrix.serving import request_plan
+    monkeypatch.setattr(request_plan._branch_door, "names", lambda *a: (lambda graph: SimpleNamespace(
+        build_symbol_map=lambda asked, placement_floor: asked.axes),))
+    asked = lambda **axes: SimpleNamespace(axes=axes, flow=SimpleNamespace(graph=lambda comp: comp))   # noqa: E731
+    grows = lambda now, held: request_plan._outgrows(asked(**now), asked(**held), {"components": {"ear": {}}})   # noqa: E731
+    assert grows({"time": 3}, {}) and grows({"time": 3}, {"time": 2}) and not grows({"time": 3}, {"time": 3, "other": 1})

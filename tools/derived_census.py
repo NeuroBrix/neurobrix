@@ -1946,13 +1946,14 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16=
     contract = vlm_contract(model, topo)
     if contract is None:
         return []
-    from neurobrix.core.flow.placed_prompt import placed_prompt
+    from neurobrix.core.flow.placed_prompt import conversation_of, placed_prompt
     from neurobrix.core.module.vision.visual import read_visual
     from neurobrix.core.runtime.lm_facts import lm_component
     v, lm = topo["flow"]["vlm"], lm_component(topo)
     visual = read_visual(CACHE / model, "image", str(image_path))
     steps, image, outs = _visual_steps(model, topo, plan, visual, has_native_bf16, sdpa)
-    L0 = len(placed_prompt(_vlm_context_stub(model, defaults), v, str(prompt), [visual]).ids)
+    ctx = _vlm_context_stub(model, defaults)
+    L0 = len(placed_prompt(ctx, v, conversation_of(ctx, v, str(prompt), [visual]), [visual]).ids)
     gl = raw_graph(model, lm)["tensors"]
     H = gl["input::inputs_embeds"]["shape"][-1]
     planes = len(gl["input::position_ids"]["shape"]) == 3
@@ -2109,7 +2110,7 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
     A = int(last_out[1]) * n_win
     dim = int(last_out[-1])
     asked = _Stub(pkg=_Stub(defaults=defaults), variable_resolver=_Stub(resolved={"global.audio_path": str(audio_path)}))
-    L0 = len(heard_prompt(asked, A).ids)
+    L0 = len(heard_prompt(asked, [A]).ids)
     sites.append(("audio forward stages", 1, 1, lambda _n, st=list(fwd_steps): st))
     # the LM on its KV cache (core/flow/decoder_cache): the prefill over the context, then one
     # position per generated token

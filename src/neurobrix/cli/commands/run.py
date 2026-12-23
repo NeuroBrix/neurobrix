@@ -1158,18 +1158,20 @@ def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
 
 
 def model_context(cache_path, components, args) -> Optional[dict]:
-    """The context a request without --prompt nor --turns is planned for: the window the model declares
+    """The context a request that states nothing to read is planned for: the window the model declares
     (`lm_facts.declared_context`, its config's max_position_embeddings), capped by --max-context
     (`price.effective_kv_window`, the serving session's rule). {"tokens", "declared", "max_context"}, or None when the
-    request carries a prompt or the model declares no context window."""
-    if getattr(args, "prompt", None) or getattr(args, "turns", None) is not None:
+    request carries a prompt, a conversation or a sound counted as one (`_rows_seen_or_heard`), or the model declares no
+    context window."""
+    if any(getattr(args, name, None) is not None and getattr(args, name) != "" for name in ("prompt", "turns", "messages")):
         return None
     from neurobrix.core.runtime.lm_facts import declared_context
     from neurobrix.core.state.price import effective_kv_window, validate_max_context
     topo_path = Path(cache_path) / "topology.json"
     topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
     declared = declared_context(container_defaults(cache_path), topology)
-    if not declared:
+    listens = (topology.get("flow") or {}).get("type") in ("audio_llm", "vlm") and getattr(args, "audio", None)
+    if not declared or listens:
         return None
     cap = validate_max_context(getattr(args, "max_context", None))
     from neurobrix.core.runtime.long_context import effective_long_context_window

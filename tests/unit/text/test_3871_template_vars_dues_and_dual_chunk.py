@@ -358,7 +358,9 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
             rendered = env.from_string(tpl).render(messages=msgs, add_generation_prompt=add_generation_prompt, **kw)
             return [ord(c) for c in rendered] if tokenize else rendered
 
+    from tests.unit.tokenizer_facts import facts
     tok = _CharTok()
+    tok.facts = facts(chat_template_kwargs=None)
 
     # 1. audio_llm & vlm (unified placed_prompt._rendered): documents, citations, --template-arg preserve_thinking=true
     class _VarRes0:
@@ -373,7 +375,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
                                     "global.chat_template_kwargs": {"preserve_thinking": True}}),
         pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
     )
-    rendered_audio, _ = _rendered(ctx_aud, {}, "transcribe", ())
+    rendered_audio, _ = _rendered(ctx_aud, {}, [{"role": "user", "content": "transcribe"}])
     assert "DOC:D1|" in rendered_audio and "CITE|" in rendered_audio and "PRESERVE|" in rendered_audio
 
     # 2. vlm (placed_prompt._rendered): --template-arg preserve_thinking=true
@@ -387,7 +389,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
         variable_resolver=_VarRes({"global.chat_template_kwargs": {"preserve_thinking": True}, "global.documents": [{"text": "V1"}]}),
         pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
     )
-    rendered_vlm, _ = _rendered(ctx, {}, "describe", ())
+    rendered_vlm, _ = _rendered(ctx, {}, [{"role": "user", "content": "describe"}])
     assert "PRESERVE|" in rendered_vlm and "DOC:V1|" in rendered_vlm
 
     # 3. Du 8: InferenceEngine._check_generate_context counts chat_template_kwargs + documents
@@ -455,7 +457,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
             variable_resolver=_VarRes({"global.chat_template_kwargs": {"unread_var": 42}}),
             pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
         )
-        _rendered(ctx_note, {}, "describe", ())
+        _rendered(ctx_note, {}, [{"role": "user", "content": "describe"}])
     assert any("unread_var" in rec.message for rec in caplog.records)
 
     # 9. Mutant 3 killer: _attach_optional_warm_kwargs forwards --template-arg

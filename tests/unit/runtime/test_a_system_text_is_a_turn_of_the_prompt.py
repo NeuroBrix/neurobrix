@@ -194,10 +194,11 @@ def _asked_over_http(monkeypatch, tmp_path, messages):
     monkeypatch.setattr(media_params, "served_package", lambda door: SimpleNamespace(
         cache_path=tmp_path, manifest={"model_name": model.name, "family": "vlm"}, topology=model.topology, defaults=model.defaults))
     served = SimpleNamespace(supported=("text", "chat"), strict=False, refusal=lambda mode: None, family="vlm",
-                             mode_arg=lambda mode: {}, required=())
+                             mode_arg=lambda mode: {}, required=(), takes_tools=False,
+                             package=SimpleNamespace(cache_path=tmp_path, topology=model.topology))
     seen = []
     door = SimpleNamespace(daemon=SimpleNamespace(_call_engine=lambda name, params: seen.append(params)))
-    routes._prepare_non_agent_chat(door, served, "m", {"messages": messages}, {}, None, None)[2]()
+    routes._prepare_non_agent_chat(door, served, "m", {"messages": messages}, {}, None, None, "", {})[2]()
     return seen[0]
 
 
@@ -208,7 +209,8 @@ def test_a_system_message_may_stand_before_the_one_user_message(monkeypatch, tmp
     user = {"role": "user", "content": "hi"}
     assert ask({"role": role, "content": "be brief"}, user) == {"prompt": "hi", "system": "be brief"}
     assert ask(user) == {"prompt": "hi"}
-    for refused in ([user, user], [user, {"role": role, "content": "x"}], [{"role": role, "content": "x"}], [],
+    assert ask(user, user) == {"messages": [user, user]}, "a conversation goes whole"
+    for refused in ([user, {"role": role, "content": "x"}], [{"role": role, "content": "x"}], [],
                     [{"role": role, "content": [{"type": "image_url"}]}, user]):
         with pytest.raises(errors.ApiError):
             ask(*refused)

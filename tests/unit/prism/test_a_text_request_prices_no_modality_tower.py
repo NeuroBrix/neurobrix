@@ -72,9 +72,15 @@ def test_the_activation_walk_skips_an_unloaded_component():
 
 
 def test_the_run_states_the_request_inputs():
-    from neurobrix.cli.commands import run
-    src = inspect.getsource(run)
-    assert '(("image", "input_image"), ("image", "last_image"), ("video", "input_video"),' in src
+    from types import SimpleNamespace
+    from neurobrix.cli.commands.run import _modalities
+    said = lambda **given: _modalities(SimpleNamespace(**given))   # noqa: E731
+    assert said() == frozenset()
+    assert said(input_image="a.png") == said(last_image="a.png") == {"image"}
+    assert said(input_video="a.mp4", audio="a.wav", reference_audio="v.wav") == {"video", "audio", "voice"}
+    turns = [{"role": "user", "content": [{"type": "image", "path": "a.png"}, {"type": "audio", "path": "a.wav"}]}]
+    assert said(messages=turns) == {"image", "audio"}, "what the turns of a conversation hold counts too"
+    assert said(messages=[{"role": "user", "content": "hi"}]) == frozenset()
 
 
 def test_an_unloaded_tower_hands_no_output_to_the_later_phases(monkeypatch):

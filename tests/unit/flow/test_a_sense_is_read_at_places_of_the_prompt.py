@@ -338,6 +338,38 @@ def test_a_request_this_flow_cannot_place_is_refused(tmp_path):
         _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), np.zeros((1, 3, 4, 4))])
     with pytest.raises(RuntimeError, match="one visual modality per request"):
         _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), held.seen("video", *FRAMES)])
+    two = [{"role": "user", "content": [{"type": "image", "path": "a"}, {"type": "image", "path": "b"}]}]
+    with pytest.raises(RuntimeError, match=r"shows 2 image\(s\) or video\(s\) and 'global.pixel_values' carries 1"):
+        _asked(tmp_path, messages=two, pixel_values=held.seen("image", SQUARE))
+
+
+def _through(tmp_path, turns, template, resolved=None, voice=None, creator="qwen3_omni", sounds=(), **facts):
+    """What the chat template `template` (a function of the turns and its variables) is given for `turns`, and the prompt."""
+    held, given = Container(tmp_path, creator, resolved=resolved, **facts), []
+    held.tokenizer.apply_chat_template = lambda turns, **said: given.append((turns, said)) or template(turns)
+    prompt = brick.placed_prompt(held.ctx, held.vlm, turns, (), sounds, voice)
+    return given, held.text(prompt)
+
+
+def test_the_template_is_told_what_the_container_and_the_request_say(tmp_path):
+    given, _ = _through(tmp_path, SAID, lambda turns: "x", {"global.tools": ["f"]}, chat_template_kwargs={"tone": "dry", "add_generation_prompt": False})
+    assert given == [(SAID, {"tokenize": False, "add_generation_prompt": False, "tone": "dry", "tools": ["f"]})]
+
+
+def test_a_template_that_takes_no_parts_is_given_the_text_of_a_turn(tmp_path):
+    parts = [{"role": "user", "content": [{"type": "text", "text": "say"}]}]
+    given, text = _through(tmp_path, parts, lambda turns: "<user>" + turns[0]["content"])
+    assert text == "<user>say" and [turns for turns, _ in given] == [parts, SAID]
+
+
+def test_the_voice_heard_first_takes_the_place_of_the_system_text(tmp_path):
+    """The system text is already in the turn of the voice (`reference_turn`): the template reads one system turn."""
+    from neurobrix.core.flow.reference_turn import ReferenceTurn
+    turns = [{"role": "system", "content": "be brief"}, {"role": "user", "content": [{"type": "audio", "path": "a"}, {"type": "text", "text": "say"}]}]
+    write = lambda turns: "".join(f"({turn['role']}){turn['content']}" for turn in turns)   # noqa: E731
+    given, text = _through(tmp_path, turns, write, voice=ReferenceTurn("as", "v.wav", "be brief"), creator="minicpm", sounds=(2, 1))
+    assert [turn["role"] for turn in given[0][0]] == ["system", "user"]
+    assert text == "(system)as\n<a>[A][A]</a>\nbe brief(user)<a>[A]</a>\nsay"
 
 
 @pytest.mark.parametrize("creator,sense,config,scale", [
@@ -393,3 +425,14 @@ def test_a_prompt_without_its_tokenizer_and_an_order_that_forgets_a_sense_are_re
     with pytest.raises(ContractRefusal, match=r"topology.json flow 'prompt_order' = \['text'\]"):
         brick.one_turn(["text"], "topology.json flow", "a", [{"type": "audio"}])
     assert brick._template_of(ctx, {"type": "audio_llm"}) is None
+
+
+@pytest.mark.parametrize("rewrites", [True, False])
+def test_the_json_of_the_tools_is_written_again_for_a_creator_that_does_so(rewrites, tmp_path):
+    """mistral-common reads the arguments and the results of its tools and writes them again: an empty one is an empty object."""
+    call = lambda arguments: {"role": "assistant", "content": "", "tool_calls": [{"id": "a", "function": {"name": "f", "arguments": arguments}}]}   # noqa: E731
+    answer = lambda text: {"role": "tool", "content": text, "tool_call_id": "a"}   # noqa: E731
+    turns = [*SAID, call({"b": "é"}), answer('{"a":1}'), call(""), answer(""), call('{"c":2}'), answer("22 degrees"), {"role": "assistant", "content": '{"a":1}'}]
+    given, _ = _through(tmp_path, turns, lambda turns: "x", normalizes_tool_json=rewrites)
+    assert given[0][0] == ([*SAID, call('{"b": "é"}'), answer('{"a": 1}'), call("{}"), answer("{}"), call('{"c": 2}'), answer("22 degrees"),
+                            {"role": "assistant", "content": '{"a":1}'}] if rewrites else turns)

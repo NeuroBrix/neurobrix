@@ -333,7 +333,7 @@ def _rendered(ctx, vlm: Mapping[str, Any], messages: Sequence[Mapping[str, Any]]
               voice: Optional[ReferenceTurn] = None) -> Tuple[str, List[str]]:
     """(the conversation as text, the mark that stands in it for each image, video and sound, the `voice`'s first)."""
     template, media = _template_of(ctx, vlm), media_of(messages)
-    own = [_own_mark(part["type"], i) for i, part in enumerate(media, 1)]
+    own = [_own_mark(part["type"], i) for i, part in enumerate(media)]
     if template is not None:
         if voice is not None:
             raise RuntimeError("ZERO FALLBACK: a request for speech opens with the turn its model hears the voice in, and "

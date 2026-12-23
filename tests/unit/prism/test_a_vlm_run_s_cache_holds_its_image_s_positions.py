@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from neurobrix import branch_door
 from neurobrix.cli.commands import run
 from neurobrix.core.flow.placed_prompt import placed_prompt
 from neurobrix.core.module.vision.visual import read_visual
@@ -140,8 +141,8 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
-    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows",
-                        lambda _topology, _cache, _graph, asked, seen, _heard: len(asked["global.prompt"]) + sum(one.count for one in seen))
+    monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows",
+                        lambda _topology, _cache, _graph, asked, seen, _heard, _turns: len(asked["global.prompt"]) + sum(one.count for one in seen))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": PACKAGE_MAX}))
     (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "generation": TEXT, "vlm": {
@@ -155,7 +156,7 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
 
 
 def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkeypatch):
-    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows", lambda _topology, _cache, _graph, asked, _seen, heard:
+    monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows", lambda _topology, _cache, _graph, asked, _seen, heard, _turns:
                         (len(asked.get("global.prompt", "")) + 30) if heard == ["a.wav"] else None)
     (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "audio_llm", "generation": {
         "lm_component": "lm", "head_component": None}}}))

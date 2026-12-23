@@ -66,9 +66,9 @@ def test_a_text_alone_is_refused_by_the_chat_of_a_model_that_answers_about_a_sou
         raise request_options.MissingInput("--audio", "m answers about a sound only")
     monkeypatch.setattr(request_options, "refuse_a_missing_input", refuse)
     served = SimpleNamespace(supported=("chat",), strict=False, refusal=lambda mode: None, required=[], family="audio_llm",
-                             mode_arg=lambda mode: {})
+                             mode_arg=lambda mode: {}, takes_tools=True, package=package)
     with pytest.raises(errors.ApiError) as refused:
-        routes._prepare_non_agent_chat(None, served, "m", {"messages": [{"role": "user", "content": "why?"}]}, {}, None, None)
+        routes._prepare_non_agent_chat(None, served, "m", {"messages": [{"role": "user", "content": "why?"}]}, {}, None, None, "", {})
     assert (refused.value.status, refused.value.param) == (400, "audio")
 
 

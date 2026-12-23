@@ -152,7 +152,7 @@ class _Asked:
             import neurobrix.triton.flow.audio_llm as module
             import neurobrix.triton.samplers as samplers
             self.engine, names = module.TritonAudioLLMEngine, ("preprocess_audio_input_np", "postprocess_text_output_np")
-        self.read, self.sampler = [], samplers.CombinedSampler
+        self.read, self.sampler, self.left = [], samplers.CombinedSampler, []
         monkeypatch.setattr(front, names[0], lambda *a: self.read.append("the sound"))
         monkeypatch.setattr(front, names[1], lambda *a: None)
         monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: self.read.append(cfg) or self.sampler(cfg))
@@ -160,11 +160,12 @@ class _Asked:
         rows = np.repeat(np.arange(1200, dtype=np.float32)[:, None], 4, axis=1)
         self.table, self.tmp_path = self.side.tensor(rows, "float32"), tmp_path
 
-    def ask(self, asked):
+    def ask(self, asked, served=True):
         """[(the ids of the rows, the scale under each name it is read by, its dtype) of each pass], and the parts run."""
         resolved, passes, ran = dict(asked), [], []
         ctx = self.side.context(self.tmp_path, self.plan, self.topology, {}, resolved,
                                 defaults_of_the_request(self.facts, self.topology, asked), {LM: {TABLE: self.table}})
+        ctx.persistent_mode = served
         _front_end(self.tmp_path, part_separator="")
         ctx.modules["tokenizer"] = _tokenizer()
         ctx.executors["ear"] = Executor(_dag=None)
@@ -184,7 +185,8 @@ class _Asked:
                            {self.side.dtype_of(s) for s in scales if s is not None}))
             resolved[f"{LM}.output_0"] = embeds
         flow._execute_component = execute
-        flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
+        flow._ensure_weights_loaded = lambda component: None
+        flow._unload_component_weights = lambda component: self.left.append((component, ran.count(component)))
         flow.execute()
         assert resolved["global.generated_token_ids"] == [11, 12, EOS]
         return passes, ran
@@ -263,3 +265,21 @@ def test_an_id_its_creator_never_draws_is_drawn_by_no_beam(side, beams, tmp_path
     flow.execute()
     drawn = resolved["global.generated_token_ids"]
     assert drawn and set(drawn) == {3}
+
+
+def _two_sounds(text="why?"):
+    return {"global.messages": [{"role": "user", "content": [{"type": "audio", "path": "a.wav"}, {"type": "audio", "path": "b.wav"},
+                                                              {"type": "text", "text": text}]}]}
+
+
+def test_each_sound_of_a_turn_has_its_own_places(prompt_of):
+    prompt = prompt_of(_two_sounds(), [2, 1])
+    assert prompt.ids == _ids("<user><sound><sound><sound>why?<bot>") and [run[1:4] for run in prompt.runs] == [(1, 3, 0), (3, 4, 2)]
+
+
+@SIDES
+def test_the_part_that_hears_leaves_after_the_last_sound(side, tmp_path, monkeypatch):
+    asked = _Asked(side, tmp_path, monkeypatch)
+    passes, ran = asked.ask(_two_sounds(), served=False)
+    assert ran[:2] == ["ear", "ear"] and passes[0][0].count(-1) == 12
+    assert [at for name, at in asked.left if name == "ear"] == [2]
