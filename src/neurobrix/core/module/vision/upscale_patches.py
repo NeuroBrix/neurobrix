@@ -24,13 +24,19 @@ def patches_of(cache_path: Path) -> Optional[dict]:
     return upscale_facts(cache_path)["patches"]
 
 
+def patch_side(patches: dict) -> int:
+    """The side of the patch the network receives: the creator's tile and its margin on both sides."""
+    return patches["size"] + 2 * patches["padding"]
+
+
 def split(x: np.ndarray, size: int, padding: int) -> Tuple[np.ndarray, Tuple[int, int, int, int]]:
     """[1, C, H, W] to the creator's patches [N, C, size + 2 * padding, same], row by row, and (rows, cols, H, W)."""
     _, _, h, w = x.shape
     ext = np.pad(x[0], ((0, 0), (0, (size - h % size) % size), (0, (size - w % size) % size)), mode="edge")
     padded = np.pad(ext, ((0, 0), (padding, padding), (padding, padding)), mode="edge")
     rows, cols = ext.shape[1] // size, ext.shape[2] // size
-    tiles = [padded[:, r * size:r * size + size + 2 * padding, c * size:c * size + size + 2 * padding]
+    side = patch_side({"size": size, "padding": padding})
+    tiles = [padded[:, r * size:r * size + side, c * size:c * size + side]
              for r in range(rows) for c in range(cols)]
     return np.ascontiguousarray(np.stack(tiles)), (rows, cols, h, w)
 

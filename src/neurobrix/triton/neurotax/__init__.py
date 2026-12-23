@@ -42,7 +42,9 @@ from dataclasses import dataclass
 #: `patch_ln` stem for `patch_ln1`/`patch_ln2`, `pos_norm`; additive minor bump).
 #: 5.4: adds dense-Swin RDG canonical stems (`adjust` -> `adjust_conv`, `swin` -> `swin_block`
 #: for glued-index `adjust1..`/`swin1..`; additive minor bump).
-NEUROTAX_VERSION = "5.4"
+#: 5.5: names the two matrices of an adapter beside a linear, `adapter_down` then `adapter_up`, and the
+#: picture classifier (`vit` -> `model`, `cls_token` -> `cls_embed`; additive minor bump).
+NEUROTAX_VERSION = "5.5"
 
 
 def _neurotax_major_minor(version) -> Tuple[int, int]:
@@ -176,6 +178,8 @@ class SynonymRegistry:
         "fc1": "up",
         "fc2": "down",
         "up_proj": "up",
+        "lora_A": "adapter_down",            # an adapter beside a linear: to its rank, then back
+        "lora_B": "adapter_up",
         "down_proj": "down",
         # The SwiGLU gate. Its canonical token was `gate`, which vendors use for the MoE ROUTER
         # (`mlp.gate`, mapped to `router` below): the parser turned every SwiGLU gate it had
@@ -529,6 +533,7 @@ class SynonymRegistry:
 
         # --- model and sub-model prefixes ---------------------------------------------------------
         "swin2sr": "model",                  # HF base-model prefix (same role as `model`)
+        "vit": "model",                      # the same prefix, of a picture classifier
         "vision_tower": "vision",            # same role as `vision_model`
         "tfmr": "backbone",                  # a speech LM's transformer backbone
         "flow": "acoustic",                  # flow-matching acoustic model (tokens -> mel)
@@ -761,6 +766,7 @@ class SynonymRegistry:
         "merging_layer": "proj",
         "token_type_embeddings": "type_embed",
         "class_embedding": "cls_embed",
+        "cls_token": "cls_embed",
         "position_ids": "pos_ids",
         "pos_frequencies": "pos_freqs",
         "ref_pos_embed": "ref_pos_embed",

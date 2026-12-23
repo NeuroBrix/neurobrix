@@ -201,7 +201,7 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
         (tmp_path / path).write_text(json.dumps(content))
     Stream("pytorch").arm(0)
     monkeypatch.setattr(module, "speech_diffusion_ids", lambda *a: (START, END, DIFFUSED))
-    monkeypatch.setattr(module, "speech_diffusion_prompt_ids", lambda *a: [5, 6, START])
+    monkeypatch.setattr(module, "speaker_prompt_ids", lambda *a: [5, 6, START])
 
     flow = object.__new__(module.NextTokenDiffusionEngine)
     flow.ctx = side.context(tmp_path, plan, decoding("next_token_diffusion", DIFFUSION_PARTS[0], components=("model.prediction_head",)), {}, {"global.prompt": "hi", "global.max_tokens": 4},

@@ -292,8 +292,7 @@ def declared_scheduler_config(cache_path: Any, model: str) -> Tuple[Dict[str, An
 def encode_nopad(tok, text: str, add_special: bool = False) -> List[int]:
     """The tokenizer's ids for `text`, unpadded, whichever encode signature it offers.
 
-    The runtime HFTokenizer pads to model_max_length by default; the prompt is assembled piece by piece, so each
-    piece must be encoded unpadded."""
+    The prompt is assembled piece by piece, so each piece is encoded unpadded and untruncated."""
     ids = None
     try:
         ids = tok.encode(text, add_special_tokens=add_special, padding=False)

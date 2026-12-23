@@ -11,7 +11,7 @@ from neurobrix.core.module.tokenizer.chat_template import request_turns, writes_
 from neurobrix.core.runtime import prompt_length
 from neurobrix.core.runtime.request_options import settle
 from tests.unit.flow.test_a_sense_is_read_at_places_of_the_prompt import SQUARE, Container
-from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import LLM, _args, _container, _engine
+from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import LLM, THINKS, _args, _container, _engine
 
 TALKS = "{{ bos_token }}{% for m in messages %}[{{ m.role }}]{{ m.content }}{% endfor %}"
 #: templates with no place for a system text: one refuses the turn, one writes a text of its own
@@ -76,10 +76,14 @@ def test_a_model_that_sees_reads_it_unless_its_container_writes_the_prompt(tmp_p
     assert settle(sees, {**asked, "set": ["global.prompt_template=U {text}"]}).unread == ("system",)
     own = _container(tmp_path / "b", "vlm", VLM, defaults={"prompt_template": "U {text}"}, template=TALKS)
     assert settle(own, asked).unread == ("system",)
+    places = _container(tmp_path / "e", "vlm", VLM, defaults={"prompt_template": "U {text}", "system_prompt": ""}, template=TALKS)
+    assert settle(places, asked).unread == (), "a container that says where it stands before its own template"
     several = _container(tmp_path / "c", "multimodal", {**VLM, "image_gen": {}}, defaults={"prompt_template": None},
                          template=TALKS)
     assert settle(several, {**asked, "mode": "text"}).unread == ()
     assert settle(several, {**asked, "mode": "image"}).unread == ("system",)
+    draws = _container(tmp_path / "f", "multimodal", {**VLM, "image_gen": {}}, defaults={"system_prompt": ""}, template=TALKS)
+    assert settle(draws, {**asked, "mode": "image", "input_image": "a.png"}).unread == ("input_image",)
     hears = _container(tmp_path / "d", "audio_llm", {"type": "audio_llm"})
     assert settle(hears, asked).unread == ()
 
@@ -90,6 +94,14 @@ def test_it_counts_in_the_prompt_s_length(tmp_path, monkeypatch):
     defaults = {"chat_mode": True, "max_tokens": 4}
     assert prompt_length.run_prompt_tokens(tmp_path, "hi", defaults, None) == 2
     assert prompt_length.run_prompt_tokens(tmp_path, "hi", defaults, None, system="be brief") == 10
+
+
+def test_a_prompt_goes_through_the_template_when_asked_to_and_when_there_is_one():
+    ids, tokenizer = [ord("h"), ord("i")], Tokenizer()
+    assert prompt_length.prompt_token_ids(tokenizer, "hi", {}, False, False) == ids and tokenizer.asked == []
+    assert prompt_length.prompt_token_ids(tokenizer, "hi", {}, False, True) == ids and tokenizer.asked == [TURNS[1:]]
+    bare = SimpleNamespace(encode=tokenizer.encode)
+    assert prompt_length.prompt_token_ids(bare, "hi", {}, False, True) == ids, "a tokenizer that knows no template"
 
 
 def _ids_of(branch, resolved, tokenizer, monkeypatch):
@@ -134,6 +146,23 @@ def test_the_tokenization_brick_of_each_branch_reads_it(branch, monkeypatch):
     assert read(True) == [ord(c) for c in "be briefhi"]
     with pytest.raises(RuntimeError, match="--system"):
         read(False)
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+def test_the_tokenization_brick_hands_the_template_the_thinking_the_request_asks(branch, monkeypatch):
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    brick = __import__(f"neurobrix.{branch}.core.module.text.processor", fromlist=["TextProcessor"]).TextProcessor
+    monkeypatch.setattr(brick, "_place", lambda self, ids, device: ids)
+
+    class Thinks(Tokenizer):
+        chat_template_text = lambda self: self.template                                    # noqa: E731
+
+        def apply_chat_template(self, messages, **kwargs):
+            return kwargs.get("enable_thinking")
+    for asked, template, told in ((True, THINKS, True), (False, THINKS, False), (None, THINKS, None), (None, TALKS, None)):
+        given = SimpleNamespace(get=lambda key, default=None, asked=asked: {"global.enable_thinking": asked}.get(key, default))
+        assert brick(tokenizer=Thinks(template), defaults={"chat_mode": True}, topology={}, variable_resolver=given).tokenize("hi", "cpu") is told
 
 
 def test_the_turn_of_a_model_that_sees_holds_it(tmp_path):

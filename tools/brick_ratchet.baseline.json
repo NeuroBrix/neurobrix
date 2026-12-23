@@ -186,10 +186,6 @@
     76,
     3
    ],
-   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute": [
-    65,
-    2
-   ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
     204,
     3
@@ -379,7 +375,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._estimate_times": [
-    69,
+    68,
     6
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._fail_error": [
@@ -447,7 +443,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    108,
+    107,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
@@ -519,7 +515,7 @@
     5
    ],
    "src/neurobrix/triton/flow/audio_llm.py::TritonAudioLLMEngine.execute": [
-    119,
+    115,
     3
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
@@ -683,7 +679,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._estimate_times": [
-    71,
+    70,
     6
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._fail_error": [
@@ -751,7 +747,7 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    111,
+    110,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
@@ -812,12 +808,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1513,
+   "src/neurobrix/core/runtime/graph_executor.py": 1512,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5144,
+   "src/neurobrix/pytorch/prism/solver.py": 5141,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5689,
+   "src/neurobrix/triton/prism/solver.py": 5686,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [
@@ -850,7 +846,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 304,
+  "reach": 303,
   "sep_c_copy": {
    "functions": {}
   },

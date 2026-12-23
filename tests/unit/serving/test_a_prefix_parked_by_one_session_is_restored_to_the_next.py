@@ -569,6 +569,8 @@ def test_triton_batch2_skips_restore_and_park_and_resets_primary_kv_cache():
     class _StopAfterReset(Exception):
         pass
 
+    h._tokenize = lambda gen_info, device: SimpleNamespace(shape=(1, 3))
+    h._read_ids_to_list = lambda ids: [1, 2, 3]
     h._create_session = lambda: (_ for _ in ()).throw(_StopAfterReset())
     with pytest.raises(_StopAfterReset):
         next(h.execute_steps())

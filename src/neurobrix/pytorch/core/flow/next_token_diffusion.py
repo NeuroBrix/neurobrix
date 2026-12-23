@@ -37,19 +37,17 @@ from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids me
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, sole_output, speech_latent_facts)
+    _require_default, declared_scheduler_config, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.pytorch import run_stream
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of, window_bound
-from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.lm_facts import NextTokenParts, head_component, lm_component, next_token_parts, token_table
 from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 import logging
-from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
-                                              speech_diffusion_prompt_ids)
+from neurobrix.core.flow.audio_utils import (most_spoken_steps, refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
+                                              speaker_prompt_ids)
 _log = logging.getLogger(__name__)
 
 
@@ -129,13 +127,8 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         if prompt is None or prompt == "":
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires --prompt text.")
 
-        prompt_ids = speech_diffusion_prompt_ids(
-            lambda text, add_special: self._encode_nopad(tok, text, add_special=add_special), defaults, prompt, _where)
-        # The bound: the request's, else the container's; a null (the creator decodes to the window) is the window
-        # the prompt leaves, tightened by the creator's max_length_times (contract 2.7.3/2.7.5, amendment 7)
-        max_steps = int(max_tokens_of(_ov, defaults, open_bound=lambda: window_bound(
-            defaults, len(prompt_ids),
-            times=read_fact(defaults, "max_length_times", where=_where, kind=int))))
+        prompt_ids = speaker_prompt_ids(tok, prompt, defaults)
+        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids))
         _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         # ── Load LM + the diffusion / tokenizer / connector components ──
@@ -329,5 +322,3 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         return sole_output(out, comp_name)
 
     # ─── Helpers ───────────────────────────────────────────────────────────────
-
-    _encode_nopad = staticmethod(encode_nopad)

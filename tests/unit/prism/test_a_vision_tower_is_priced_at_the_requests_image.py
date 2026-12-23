@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from neurobrix.core.module.vision.visual import Visual, VisualGroup, VisualPass
 from tests.unit.vlm_container import front_end
 
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
@@ -81,6 +82,32 @@ def test_the_largest_run_of_the_tower_prices_it(branch, tmp_path, monkeypatch):
                                      mask=np.ones((1, 1, 4), bool))
     monkeypatch.setattr(type(bindings), "request_visual", lambda self: whole._replace(passes=(small, *whole.passes, small)))
     assert bindings.vision_inputs("vision")["tgt_sizes"].tolist() == [[32, 32]]
+
+
+def _made(rows, born=False):
+    """A tower's graph that turns `n` patches into `rows` vectors of width 6; `born`: a length its own mask gives."""
+    n = {"type": "symbol", "id": "s0", "trace": 36}
+    symbols = {"s0": {"name": "patches", "source": "input::pixels::dim_1", "trace_value": 36},
+               **({"k": {"name": "kept", "source": "op::7::out_0::dim_0", "trace_value": 9}} if born else {})}
+    return {"component_name": "vision", "output_tensor_ids": ["made"], "symbolic_context": {"symbols": symbols}, "tensors": {
+        "input::pixels": {"input_name": "pixels", "is_input": True, "dtype": "float32", "shape": [1, 36, 3], "symbolic_shape": {"dims": [1, n, 3]}},
+        "made": {"shape": [9, 6], "symbolic_shape": {"dims": [rows(n), 6]}}}}
+
+
+@BRANCHES
+@pytest.mark.parametrize("rank", [2, 3])
+@pytest.mark.parametrize("tower,rows", [
+    (_made(lambda n: {"type": "floordiv", "left": n, "right": 4, "trace": 9}), 10),
+    (_made(lambda n: {"type": "symbol", "id": "k", "trace": 9}, born=True), 8)], ids=["told by its graph", "kept by its mask"])
+def test_a_projection_is_sized_at_the_vectors_of_the_largest_pass(branch, rank, tower, rows, tmp_path):
+    """Two passes, of 20 and of 40 patches, fill 16 places of the prompt: a quarter of the larger, or a half of the places
+    where the tower learns its count as it runs."""
+    bindings, _ = _bindings(branch, tmp_path, "ming")
+    bindings.flow["vlm"]["vision_projection_component"] = "bridge"
+    bindings._graphs.update(vision=tower, bridge={"tensors": {"input::x": {
+        "input_name": "x", "is_input": True, "dtype": "float32", "shape": [1, 9, 6][-rank:]}}})
+    bindings._visual = Visual("image", tuple(VisualPass(np.zeros((1, n, 3), np.float32)) for n in (20, 40)), (VisualGroup((7, 9)),), {})
+    assert bindings.vision_inputs("bridge") == {"x": (1, rows, 6)[-rank:]}
 
 
 @BRANCHES

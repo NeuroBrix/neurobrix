@@ -209,6 +209,21 @@ class KVCacheAttentionWrapper(DecodeRows, DecoderMasks):
     def new_branch(self) -> "KVBranch":
         return KVBranch(self._new_cache(), True, 0, 0, None)
 
+    def clone_branch(self, src: "KVBranch") -> "KVBranch":
+        """Clone a live KV branch and its populated pages for beam search (`rearrange_kv_cache`)."""
+        self._sync_branch()
+        dst = self.new_branch()
+        length = src.cache.get_seq_len()
+        if length > 0:
+            for layer_idx in range(self.config.num_layers):
+                k, v = src.cache.get_cache(layer_idx)
+                dst.cache.update(layer_idx, k.clone(), v.clone())
+        dst.is_prefill = src.is_prefill
+        dst.call_count = src.call_count
+        dst.position_offset = src.position_offset
+        dst.decode_actual_seq_len = src.decode_actual_seq_len
+        return dst
+
     def use_branch(self, st: "KVBranch") -> None:
         self._sync_branch()
         self._branch = st

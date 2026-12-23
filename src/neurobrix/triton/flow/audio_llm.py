@@ -14,7 +14,7 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
-from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
+from neurobrix.core.flow.audio_utils import pooled_frames_shape, resolve_audio_llm_prompt_ids
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -37,6 +37,71 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     """Audio-conditioned LLM (R33): encode audio → project → LLM
     autoregressive decode with audio embeddings. Mirror of
     core/flow/audio_llm.py AudioLLMEngine."""
+
+    def _run_audio_ar_beam(self, lm_name, dtype, max_tokens, sampler, eos_token_id, token_rows,
+                           context_embeds, logits_of, forward_stages, defaults, beam_size: int):
+        from nbxtensor import DType as _NbxDType
+        from neurobrix.core.config.container_contract import ContractRefusal
+        from neurobrix.core.module.audio.beam_search import beam_decode_ar
+        from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        res = self.ctx.variable_resolver.resolved
+        req_lp = res.get("global.length_penalty")
+        gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
+        scfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+        lp = req_lp if req_lp is not None else scfg.get("length_penalty", defaults.get("length_penalty"))
+        if lp is None:
+            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
+        wrapper = open_decoder_cache(self.ctx, lm_name, max_tokens)
+        beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
+        beam_contexts = [context_embeds] * beam_size
+
+        def _run_one(b_idx: int, ctx_emb: Tensor) -> np.ndarray:
+            st = beam_steps[b_idx]
+            s_len = int(ctx_emb.shape[1])
+            feed = st.feed(ctx_emb, ctx_emb.narrow(1, s_len - 1, 1))
+            pos = Tensor.from_numpy(np.arange(s_len - int(feed.shape[1]), s_len, dtype=np.int64).reshape(1, -1))
+            res["global.inputs_embeds"] = res["inputs_embeds"] = feed
+            res["global.position_ids"] = res["position_ids"] = pos
+            st.before_run()
+            self._execute_component(lm_name, "forward", None)
+            st.after_run()
+            lg = logits_of(self._get_component_output(lm_name)[:, -1:, :])
+            return np.asarray((lg.to(_NbxDType.float32) if lg.nbx_dtype != _NbxDType.float32 else lg).numpy(), dtype=np.float32).reshape(-1)
+
+        def _rearrange(src_indices):
+            nonlocal beam_steps, beam_contexts
+            if wrapper is None:
+                beam_steps = [DecodeSteps(None) for _ in src_indices]
+            else:
+                old_s, new_s, used = beam_steps, [], set()
+                for s_i in src_indices:
+                    if s_i not in used:
+                        used.add(s_i)
+                        new_s.append(old_s[s_i])
+                    else:
+                        sc = DecodeSteps(wrapper, wrapper.clone_branch(old_s[s_i].branch))
+                        sc.runs = old_s[s_i].runs
+                        new_s.append(sc)
+                beam_steps = new_s
+            beam_contexts = [beam_contexts[s_i] for s_i in src_indices]
+
+        def _step_fn(b_idx: int, last_tok: int, _off: int) -> np.ndarray:
+            beam_contexts[b_idx] = nbxtensor.cat([beam_contexts[b_idx], token_rows([[last_tok]], dtype=dtype)], dim=1)
+            return _run_one(b_idx, beam_contexts[b_idx])
+
+        res["global.generated_token_ids"] = beam_decode_ar(
+            max_tokens=max_tokens, eos_token_id=eos_token_id, beam_size=beam_size, length_penalty=float(lp),
+            prefill_logits=lambda: _run_one(0, beam_contexts[0]), step_logits=_step_fn, rearrange_kv=_rearrange,
+            repetition_penalty=float(getattr(sampler, "repetition_penalty", 1.0) or 1.0),
+        )
+        if not self.ctx.persistent_mode:
+            for name in [st["component"] for st in forward_stages] + [lm_name, head_component(self.ctx.pkg.topology)]:
+                if name:
+                    self._unload_component_weights(name)
+            release_flow_memory(self.ctx.primary_device)
+        from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
+        postprocess_text_output(self.ctx)
+        return self.ctx.variable_resolver.resolve_all()
 
     def execute(self) -> Dict[str, Any]:
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -140,13 +205,15 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # long-form transcript (2026-09-03 gate).
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
-                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
+                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
 
+        if int(self.ctx.variable_resolver.resolved.get("global.beam_size") or defaults.get("num_beams") or 1) > 1:
+            return self._run_audio_ar_beam(lm_name, dtype, max_tokens, sampler, eos_token_id, token_rows, context_embeds, logits_of, forward_stages, defaults, int(self.ctx.variable_resolver.resolved.get("global.beam_size") or defaults.get("num_beams")))
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
-        generated_ids: List[int] = []
-
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
+
+        generated_ids: List[int] = []
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for _step in range(max_tokens):
             seq_len = int(context_embeds.shape[1])
@@ -157,10 +224,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 np.arange(seq_len - int(feed_embeds.shape[1]), seq_len, dtype=np.int64).reshape(1, -1))
 
             res = self.ctx.variable_resolver.resolved
-            res["global.inputs_embeds"] = feed_embeds
-            res["inputs_embeds"] = feed_embeds
-            res["global.position_ids"] = position_ids
-            res["position_ids"] = position_ids
+            res["global.inputs_embeds"] = res["inputs_embeds"] = feed_embeds
+            res["global.position_ids"] = res["position_ids"] = position_ids
 
             _steps.before_run()
             self._execute_component(lm_name, "forward", None)
@@ -183,15 +248,11 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             if next_token == eos_token_id or _stop:
                 break
 
-            token_embed = token_rows([[next_token]], dtype=dtype)
-            context_embeds = nbxtensor.cat(
-                [context_embeds, token_embed], dim=1)
+            context_embeds = nbxtensor.cat([context_embeds, token_rows([[next_token]], dtype=dtype)], dim=1)
 
-        _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens "
-                   f"in {(time.perf_counter() - start) * 1000:.0f}ms")
+        _log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens in {(time.perf_counter() - start) * 1000:.0f}ms")
 
-        self.ctx.variable_resolver.resolved[
-            "global.generated_token_ids"] = generated_ids
+        self.ctx.variable_resolver.resolved["global.generated_token_ids"] = generated_ids
 
         if not self.ctx.persistent_mode:
             self._unload_component_weights(lm_name)
@@ -267,16 +328,3 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             resolved[src_key] = reshaped
             _log.debug(f"   [Reshape] {comp_name}: [{B}, {T}, {D}] "
                        f"→ [{B}, {new_T}, {target_feat}]")
-
-
-def pooled_frames_shape(src_shape, target_feat: int):
-    """The frame pooling between an audio tower and a projector that expects `target_feat`
-    features: [B, T, D] -> [B, T // p, D * p] with p = target_feat / D (the tail frames that do
-    not fill a group dropped), or None when the widths already agree or do not divide. The flow
-    reshapes by it; the derived census binds the projector with it."""
-    if len(src_shape) != 3:
-        return None
-    B, T, D = src_shape
-    if target_feat == D or not (target_feat > D and target_feat % D == 0):
-        return None
-    return [B, T // (target_feat // D), target_feat]

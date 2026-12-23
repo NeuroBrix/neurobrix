@@ -306,7 +306,6 @@ class InferenceEngine:
         """
         from neurobrix.nbx import NBXContainer
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
-        RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
 
         t_start = time.time()
@@ -327,32 +326,57 @@ class InferenceEngine:
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
         self._hw_profile = hw_profile
-        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
+        self._topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
+        self._pkg = NBXRuntimeLoader().load(str(nbx_path))
 
+        # A model whose input size only a request brings (an upscaler's photo) has no plan to ask for yet: its first
+        # request is planned at its own size, before its first step (`_plan_for`).
+        from neurobrix.serving.request_plan import waits_for_a_request
+        waits = waits_for_a_request(input_config, cache_path)
+        if not waits:
+            self._stand_up(input_config, self._plan_and_gate_slow)
+
+        t_load = time.time() - t_start
+        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
+        self._is_loaded = True
+        from neurobrix.core.workspace import weight_reader_said
+        launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
+        _read = weight_reader_said()
+        if _read is not None:                # a cold-serving plan reads at its first request: said there by its loads
+            launch_lines.say("loaded", _read)
+
+        if waits:
+            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first image")
+            return
+        _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
+
+        if not self._warm_serving:
+            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
+
+    def _stand_up(self, input_config, plan_at) -> None:
+        """The plan at `input_config` (`plan_at`: the load's planner or a request's) and the executor that serves under
+        it, its weights loaded where the plan keeps them. Nothing is built when the plan is refused."""
+        hw_profile = self._hw_profile
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
-        self._plan, self._input_config = self._plan_and_gate_slow(hw_profile, input_config)
+        self._plan, self._input_config = plan_at(hw_profile, input_config)
 
-        # 3b. Resolve primary device from plan
+        # Resolve primary device from plan
         self._device = self._plan.primary_device
 
-        # 3c. Apply CPU optimizations from hardware profile
+        # Apply CPU optimizations from hardware profile
         if hw_profile.cpu:
             apply_cpu_config = _branch_door.names("prism", "cpu_config", "apply_cpu_config")[0]
             apply_cpu_config(cpu=hw_profile.cpu, strategy=self._plan.strategy, device_count=hw_profile.device_count,
                              mode=self.mode)
 
-        # 4. Determine warm serving compatibility
+        # Determine warm serving compatibility
         # loading_mode is set by Prism solver based on strategy type:
         #   eager = weights stay in VRAM (single_gpu, pp, fgp, tp)
         #   lazy  = weights reload per request (pp_lazy, lazy_sequential, zero3)
-        self._warm_serving = self._resolve_warm_serving(self._plan, _topo_path)
+        self._warm_serving = self._resolve_warm_serving(self._plan, self._topo_path)
 
-        # 5. Load RuntimePackage
-        loader = NBXRuntimeLoader()
-        self._pkg = loader.load(str(nbx_path))
-
-        # 6. Create RuntimeExecutor and run one-time setup
+        # Create RuntimeExecutor and run one-time setup
         # Data-driven hardware capability surface for Triton kernel wrappers. Gated on the Triton
         # engines (the solver's own set), as `cli/commands/run.py` gates on the mode: the ATen path never touches it, and it reads the Triton
         # branch's fp64 key, which refuses a device-less or mixed profile.
@@ -361,7 +385,8 @@ class InferenceEngine:
             _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = self._build_serving_executor(RuntimeExecutor)
+        self._executor = self._build_serving_executor(
+            _branch_door.module("core.runtime", "executor").RuntimeExecutor)
         self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
@@ -374,22 +399,8 @@ class InferenceEngine:
 
         self._executor.setup()
 
-        # 7. Pre-warm weights for warm strategies (deferred when waiting for HTTP slow-plan consent)
+        # Pre-warm weights for warm strategies (deferred when waiting for HTTP slow-plan consent)
         self._maybe_prewarm()
-
-        t_load = time.time() - t_start
-        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
-        self._is_loaded = True
-        from neurobrix.core.workspace import weight_reader_said
-        launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
-        _read = weight_reader_said()
-        if _read is not None:                # a cold-serving plan reads at its first request: said there by its loads
-            launch_lines.say("loaded", _read)
-
-        _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
-
-        if not self._warm_serving:
-            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
 
     def _prewarm(self) -> None:
         """Step 7 of `load`: a warm strategy loads its weights into VRAM now, not on the first request."""
@@ -425,7 +436,21 @@ class InferenceEngine:
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
-                        "enable_thinking": "global.enable_thinking", "system": "global.system"}
+                        "enable_thinking": "global.enable_thinking", "system": "global.system",
+                        "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
+                        "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
+                        "length_penalty": "global.length_penalty",
+                        "condition_on_previous_text": "global.condition_on_previous_text",
+                        "compression_ratio_threshold": "global.compression_ratio_threshold",
+                        "logprob_threshold": "global.logprob_threshold", "no_speech_threshold": "global.no_speech_threshold",
+                        "clip_timestamps": "global.clip_timestamps",
+                        "hallucination_silence_threshold": "global.hallucination_silence_threshold",
+                        "suppress_tokens": "global.suppress_tokens", "carry_initial_prompt": "global.carry_initial_prompt",
+                        "prepend_punctuations": "global.prepend_punctuations", "append_punctuations": "global.append_punctuations",
+                        "decoding_strategy": "global.decoding_strategy", "score_norm": "global.score_norm",
+                        "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
+                        "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
+                        "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -486,11 +511,16 @@ class InferenceEngine:
         decodes = self.holds_decode_session()
         asked = request_plan.input_config_of(params, self._input_config, self._pkg.defaults or {}, topology, cache_path,
                                              decodes)
-        if asked is None:
+        if asked is None and self._executor is not None:
             return
+        asked = asked or self._input_config
         if asked.flow is not None:
             refuse_a_state = _branch_door.names("prism", "loop_state", "refuse_a_state_the_loop_cannot_keep")[0]
             refuse_a_state(asked.flow.topology, asked.flow.graph, asked, self.model_name)
+        if self._executor is None:              # the load had no size to plan at (`request_plan.waits_for_a_request`)
+            self._stand_up(asked, self._plan_asked)
+            _log.info(f"[NeuroBrix] planned for this request: {request_plan.said(asked)}")
+            return
         if decodes:                             # the histories kept beside the executors a new plan rebuilds
             self.new_conversation()
             self._agent_kv, self._agent_folds = None, []
@@ -498,16 +528,7 @@ class InferenceEngine:
         solved = {}
 
         def solve():
-            try:
-                plan, solved["config"] = self._solve_served(self._hw_profile, asked)
-            except RuntimeError as refusal:
-                raise RuntimeError(f"this request ({request_plan.said(asked)}) is not the size the daemon planned "
-                                   f"({request_plan.said(self._input_config)}), and planned again no plan holds it; "
-                                   f"nothing ran:\n{refusal}") from refusal
-            if getattr(plan, "execution_door", None):
-                raise RuntimeError(f"this request ({request_plan.said(asked)}) does not fit; nothing ran:\n"
-                                   f"{plan.execution_door}")
-            self._gate_slow(plan, self._hw_profile)
+            plan, solved["config"] = self._plan_asked(self._hw_profile, asked)
             return plan
         changed = self._executor.replan_between_requests(
             solve, persistent=lambda plan: self._resolve_warm_serving(plan, self._topo_path))
@@ -516,13 +537,33 @@ class InferenceEngine:
                   + (f"; re-placed {', '.join(changed)}" if changed else "; every component stays as it was placed"))
         self._adopt_plan(self._executor.plan)
 
+    def _plan_asked(self, hw_profile, asked):
+        """(plan, input config) of a request at its own axes `asked`, or its refusal by name before anything runs: no plan
+        holds it, the plan's execution door is closed, or it is slow and the user has not consented."""
+        from neurobrix.serving import request_plan
+        try:
+            plan, config = self._solve_served(hw_profile, asked)
+        except RuntimeError as refusal:
+            before = (":" if self._plan is None else
+                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}), and planned again")
+            raise RuntimeError(f"this request ({request_plan.said(asked)}){before} no plan holds it; nothing ran:\n"
+                               f"{refusal}") from refusal
+        if getattr(plan, "execution_door", None):
+            raise RuntimeError(f"this request ({request_plan.said(asked)}) does not fit; nothing ran:\n"
+                               f"{plan.execution_door}")
+        assessment = self._gate_slow(plan, hw_profile)
+        if self._plan is None:
+            self._plan_loaded(assessment)
+        return plan, config
+
     def generate_steps(self, prompt: str = "", **kwargs):
         """`generate` as the units of its request (a generator that returns the result dict): what a worker that
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        asked, kwargs = dict(kwargs), _ReadKeys(kwargs)
+        asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
         inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+        self._check_generate_context(prompt, asked, inputs)
         self._plan_for(asked)
         if "global.seed" in inputs:
             device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
@@ -632,9 +673,50 @@ class InferenceEngine:
 
     def _window(self) -> int:
         """The model's effective context window (lm_config max_position_embeddings, capped by --max-context)."""
-        from neurobrix.core.state.price import effective_kv_window
-        raw = int(((self._pkg.defaults or {}).get("lm_config") or {}).get("max_position_embeddings") or 0)
-        return effective_kv_window(raw, self.max_context)
+        from neurobrix.core.runtime.prompt_length import model_context_window
+        return model_context_window(self._pkg.defaults, self.max_context) or 0
+
+    def _check_generate_context(self, prompt: str, asked: Dict[str, Any], inputs: Dict[str, Any]) -> None:
+        """Refuse a `generate` request whose full prompt (text, system, expanded image/video/audio positions, voice)
+        exceeds the model's context window (`lm_config.max_position_embeddings`), before planning or execution."""
+        from neurobrix.core.runtime.prompt_length import model_context_window, refuse_past_window, run_prompt_tokens
+        defaults = getattr(self._pkg, "defaults", None) or {}
+        if model_context_window(defaults, self.max_context) is None:
+            return
+        cache_path = getattr(getattr(self, "_container", None), "_cache_path", None)
+        topology = getattr(self._pkg, "topology", None) or {}
+        if cache_path is None or not topology:
+            raise RuntimeError(
+                "ZERO FALLBACK: cannot verify the model context window (lm_config.max_position_embeddings) "
+                "without the container cache_path and topology."
+            )
+        flow = topology.get("flow") or {}
+        seq_len: Optional[int] = None
+        if flow.get("vlm") or flow.get("type") == "audio_llm":
+            FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text")
+                     if asked.get(name) is not None}
+            fb = FlowBindings(topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"),
+                              image_path=asked.get("image_path"), video_path=asked.get("video_path"),
+                              fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
+            seq_len = fb.prompt_rows(inputs)
+        elif prompt:
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text")
+                     if asked.get(name) is not None}
+            tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
+            seq_len = run_prompt_tokens(
+                cache_path, prompt, defaults, inputs.get("global.max_tokens"),
+                enable_thinking=inputs.get("global.enable_thinking"), system=inputs.get("global.system"),
+                voice=voice, chat_mode=inputs.get("global.chat_mode"),
+                max_context=self.max_context, tokenizer=tok, check_window=False,
+            )
+        if seq_len is None:
+            return
+        if self.holds_decode_session():
+            reach, source = self.session_reach()
+            inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, reach, source)
+        else:
+            refuse_past_window(seq_len, defaults, inputs.get("global.max_tokens"), max_context=self.max_context)
 
     def holds_decode_session(self) -> bool:
         """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""

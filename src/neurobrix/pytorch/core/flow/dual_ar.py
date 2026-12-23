@@ -102,7 +102,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
         max_tokens = decode_bound(max_tokens_of(_ov, defaults,
-                                                open_bound=lambda: window_bound(defaults, len(prompt_ids))))
+                                                open_bound=lambda: window_bound(defaults, len(prompt_ids), plan=self.ctx.plan)))
         return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, grid_cols
 
     @staticmethod

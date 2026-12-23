@@ -36,6 +36,19 @@ def model_config_path(nbx_path: str) -> Path:
                        f"configuration of an audio front end is.")
 
 
+def pooled_frames_shape(src_shape, target_feat: int) -> Optional[List[int]]:
+    """The frame pooling between an audio tower and a projector that expects `target_feat`
+    features: [B, T, D] -> [B, T // p, D * p] with p = target_feat / D (the tail frames that do
+    not fill a group dropped), or None when the widths already agree or do not divide. The flow
+    reshapes by it; the plan and the derived census bind the projector with it."""
+    if len(src_shape) != 3:
+        return None
+    B, T, D = src_shape
+    if target_feat == D or not (target_feat > D and target_feat % D == 0):
+        return None
+    return [B, T // (target_feat // D), target_feat]
+
+
 def bind_waveform(resolved: Dict[str, Any], component: str) -> None:
     """The sound a request answers with: the primary output of the component that ends its flow."""
     wave = resolved.get(f"{component}.output_0")
@@ -106,14 +119,20 @@ def apply_tts_template(prompt: str, tts_template: Optional[str], *,
     return prompt
 
 
+def words_to_say(prompt: str, defaults: Dict[str, Any], asked: Mapping[str, Any]) -> str:
+    """The text a language model that speaks is given for `prompt`: its container's template around it, in the voice the
+    request (`asked`, its variables) names; the prompt itself where the container has neither template nor voices."""
+    if not (defaults.get("tts_prompt_template") or defaults.get("voices")):
+        return prompt
+    return apply_tts_template(prompt, defaults.get("tts_prompt_template"), voice=request_voice_from_resolved(asked),
+                              defaults=defaults)
+
+
 def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     """The token ids of a TTS prompt on the LLM tokenization path: a templated text carries its own
     special tokens, so the tokenizer adds none; a bare prompt takes the tokenizer's own. The
     derived census calls it."""
-    try:
-        ids = tokenizer.encode(text, add_special_tokens=not templated)
-    except TypeError:
-        ids = tokenizer.encode(text)
+    ids = tokenizer.encode(text, padding=False, add_special_tokens=not templated)
     ids = ids.get("input_ids", ids) if isinstance(ids, dict) else ids
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
@@ -236,6 +255,24 @@ def speech_diffusion_prompt_ids(encode, defaults, prompt: str, where: str) -> Li
     ids += [int(x) for x in encode(speech_header, False)]
     ids.append(int(start))
     return ids
+
+
+def speaker_prompt_ids(tok, prompt: str, defaults) -> List[int]:
+    """The context the language model of a next-token diffusion reads for `prompt`, by the container's tokenizer: what
+    both flows prefill, and the length a plan and a census count."""
+    from neurobrix.core.flow.shared_steps import encode_nopad
+    return speech_diffusion_prompt_ids(lambda text, add_special: encode_nopad(tok, text, add_special=add_special),
+                                       defaults, prompt, "runtime/defaults.json")
+
+
+def most_spoken_steps(request, defaults, prompt_length: int) -> int:
+    """The most tokens a next-token diffusion draws after a prompt of `prompt_length`: the request's bound, else the
+    container's; where its creator fixes none (`max_tokens` null), the window the prompt leaves, tightened by its
+    `max_length_times` (contract 2.7.3 and 2.7.5, amendment 7)."""
+    from neurobrix.core.config.container_contract import read_fact
+    from neurobrix.core.runtime_values import max_tokens_of, window_bound
+    return int(max_tokens_of(request, defaults, open_bound=lambda: window_bound(
+        defaults, prompt_length, times=read_fact(defaults, "max_length_times", where="runtime/defaults.json", kind=int))))
 
 
 AUDIO_TOKEN_OUTPUT = "snac_codec"     # the one audio token output the contract types (2.7.5)

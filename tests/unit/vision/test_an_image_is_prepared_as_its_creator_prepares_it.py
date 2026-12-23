@@ -235,13 +235,6 @@ def test_the_places_of_an_image_are_told_before_it_is_read(creator, places, tmp_
     assert image_places(tmp_path) == places
 
 
-@pytest.mark.parametrize("creator,size,positions", [
-    ("glm", (480, 640), 391 + 2), ("devstral", (480, 640), 18 * 24), ("ming", (480, 640), 391 + 2 + 1),
-    ("minicpm", (480, 640), 3 * 64 + 3 * 3 + 3), ("janus", (480, 640), 576 + 2)])
-def test_the_positions_an_image_takes_count_what_is_written_around_it(creator, size, positions, tmp_path):
-    assert _read(tmp_path, creator, *size).positions == positions
-
-
 # -- the inputs of the component that reads it -----------------------------------------------------------------------
 
 ANY = [1, "N", 4]

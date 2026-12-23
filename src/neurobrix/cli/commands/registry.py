@@ -1757,8 +1757,7 @@ def _cmd_hub(args):
 from pathlib import Path
 from datetime import datetime, timezone
 
-from neurobrix.core.paths import license_acceptances_file as _license_acceptances_file
-_ACCEPTANCES_FILE = _license_acceptances_file()
+from neurobrix.core.paths import license_acceptances_file
 
 
 def _print_noninteractive_license_help(model_ref: str, license_name: str, full_url: str) -> None:
@@ -1774,10 +1773,11 @@ def _is_license_accepted(org: str, name: str) -> bool:
     Acceptances are keyed by "org/name". Legacy entries keyed by the bare
     model name are honored and migrated to the org/name key on first read.
     """
-    if not _ACCEPTANCES_FILE.exists():
+    accepted = license_acceptances_file()
+    if not accepted.exists():
         return False
     try:
-        data = json.loads(_ACCEPTANCES_FILE.read_text(encoding="utf-8"))
+        data = json.loads(accepted.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return False
     key = f"{org}/{name}"
@@ -1786,22 +1786,23 @@ def _is_license_accepted(org: str, name: str) -> bool:
     if name in data:
         # Legacy bare-name entry: migrate to the org/name key.
         data[key] = data.pop(name)
-        _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        accepted.write_text(json.dumps(data, indent=2), encoding="utf-8")
         return True
     return False
 
 
 def _record_license_acceptance(org: str, name: str, license_id: str) -> None:
     """Record license acceptance locally so user isn't asked again."""
-    _ACCEPTANCES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    accepted = license_acceptances_file()
+    accepted.parent.mkdir(parents=True, exist_ok=True)
     data = {}
-    if _ACCEPTANCES_FILE.exists():
+    if accepted.exists():
         try:
-            data = json.loads(_ACCEPTANCES_FILE.read_text(encoding="utf-8"))
+            data = json.loads(accepted.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             data = {}
     data[f"{org}/{name}"] = {
         "license": license_id,
         "accepted_at": datetime.now(timezone.utc).isoformat(),
     }
-    _ACCEPTANCES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    accepted.write_text(json.dumps(data, indent=2), encoding="utf-8")

@@ -72,6 +72,9 @@ def _case(model, comp):
 
 
 def _executor(container, comp, dag, mode, device):
+    from neurobrix import branch_door
+    # the branch of the mode, as the command chooses it: a vendor file is read by the side the process runs
+    branch_door._CHOSEN[0] = "triton" if mode.startswith("triton") else "pytorch"
     ex = GraphExecutor(family="video", vendor="nvidia", arch="volta", device=device, dtype="float32", mode=mode)
     ex.load_graph_from_dict(dag)
     ex._component_name = comp

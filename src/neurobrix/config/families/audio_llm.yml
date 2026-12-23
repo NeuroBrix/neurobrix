@@ -22,6 +22,8 @@ inputs:
     - flag: "--repetition-penalty"
     - flag: "--max-tokens"
     - flag: "--language"
+    - flag: "--beam-size"
+    - flag: "--length-penalty"
 
 modes:
   supported: ["text", "chat"]

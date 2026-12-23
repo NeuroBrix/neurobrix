@@ -14,6 +14,7 @@ import pytest
 
 from neurobrix import branch_door
 from neurobrix.core.module import temporal_stream_runner as TS
+from neurobrix.core.runtime.loader import RuntimePackage
 
 T = {"type": "symbol", "id": "s1"}
 
@@ -189,7 +190,9 @@ def test_the_flow_context_carries_the_executor_s_door(opened):
     from unittest.mock import MagicMock
     executor, _log = opened
     run = executor()
-    for name in ("pkg", "plan", "variable_resolver", "modules", "strategy", "_connections_index", "_loop_id",
+    run.pkg = RuntimePackage(None, None, manifest={}, topology={}, variables={}, defaults={})
+    run.variable_resolver = SimpleNamespace(resolved={})
+    for name in ("plan", "modules", "strategy", "_connections_index", "_loop_id",
                  "_persistent_mode", "_binned_request", "kv_tier"):
         setattr(run, name, None)
     run.kv_quant, run.chunked_prefill_tokens, run.speculative = "none", 0, "none"

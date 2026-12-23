@@ -36,6 +36,12 @@ class EncoderDecoderEngine(WindowedTranscription, TorchComponentFlowHandler):
     def _row(self, logits: torch.Tensor) -> np.ndarray:
         return logits[0, -1].detach().float().cpu().numpy()
 
+    def _rows(self, logits: torch.Tensor) -> np.ndarray:
+        return logits[0].detach().float().cpu().numpy()
+
+    def _to_numpy_f32(self, tensor: torch.Tensor) -> np.ndarray:
+        return tensor.detach().float().cpu().numpy()
+
     def draw(self, row: np.ndarray, temperature: float) -> int:
         scores = torch.from_numpy(row).to(self.ctx.primary_device)
         return int(device_multinomial(torch.softmax(scores / temperature, dim=-1), 1).item())

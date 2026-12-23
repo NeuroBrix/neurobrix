@@ -71,7 +71,7 @@ def test_a_length_another_component_makes_is_read_where_its_graph_writes_it():
     m = {"type": "symbol", "id": "m", "trace": 7}
     twice = {"type": "mul", "left": m, "right": 2, "trace": 14}
     b = {"type": "symbol", "id": "b", "trace": 7}
-    graphs = {"model": _graph({"x": [b]}, [(None, [b]), ("frames", [b, twice])],
+    graphs = {"model": _graph({"x": [b]}, [(None, [b]), ("frames", [b, twice]), ("pooled", [b, 5])],
                               {"b": "input::x::dim_0", "m": "op::9::out_0::dim_0"}),
               "model.encoder": _graph({"y": [b]}, [(None, [b, b])], {"b": "input::y::dim_0"}),
               "vae": _graph({"z": [b, m], "w": [m]}, [],
@@ -81,6 +81,7 @@ def test_a_length_another_component_makes_is_read_where_its_graph_writes_it():
         assert lengths_fed(_topology((port, "vae.z"), ("global.w", "vae.w")), "vae", of) == {"s1": ("model", twice)}
     # an output that names no such axis, a producer that makes no length: the request states every axis
     assert lengths_fed(_topology(("model.output_0", "vae.z")), "vae", of) == {}
+    assert lengths_fed(_topology(("model.pooled", "vae.z")), "vae", of) == {}, "a fixed extent is no length it makes"
     assert lengths_fed(_topology(("model.encoder.output_0", "vae.z")), "vae", of) == {}
     assert lengths_fed(_topology(), "vae", of) == {}
     with pytest.raises(ContractRefusal, match="'model.nothing'"):

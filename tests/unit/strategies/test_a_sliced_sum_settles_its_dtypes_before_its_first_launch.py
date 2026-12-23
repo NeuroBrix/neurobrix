@@ -1,11 +1,13 @@
-"""A pass that sums a contraction over its slices decides, before its first launch, the dtype each sum is made in and the
-one it is stored in, and pins the producer whose partial the engine would store narrower (`ChunkedPiece._settle_sums`).
+"""A pass that sums a contraction over its slices decides, before it launches, the dtype each sum is made in and the
+one it is stored in, and pins the producer whose partial the engine would store narrower (`ChunkedPiece._settle_sums`);
+it decides again when a request changes a length its widths were read at.
 The two branches hold one rule (R30), played here on both without a card: a stand-in executor answers the widths.
 
 What this would do if the code were wrong: the unpinned op launched once before the pin is a kernel key no plan and no
 census names; the widths asked at the whole length instead of a slice's read a product of 4 rows or fewer (always stored
 in 32 bits) for a longer one, and the pass meets a partial of a dtype it did not decide; a partial of another dtype
-summed in silence would round once a slice."""
+summed in silence would round once a slice; decided once for the life of the piece, a request of a few rows had the next,
+longer one refused."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -63,34 +65,65 @@ def _piece(side, **plan):
     piece = side.module.ChunkedPiece.__new__(side.module.ChunkedPiece)
     piece._plan = SimpleNamespace(**{"contractions": {SUM}, "layouts": {}, "norms": {}, "inputs": [], "outputs": [],
                                      "margin": 0, "cyclic": False, "passes": [], **plan})
-    piece._axis = SimpleNamespace(dims=lambda tid: [2, _symbol("s_rows"), _symbol("s_other")], tensors={"x": {}}, ops={})
-    piece._sym, piece._sums = "s_rows", {}
+    piece._axis = SimpleNamespace(dims=lambda tid: [2, _symbol("s_rows"), _symbol("s_other")], tensors={"x": {}},
+                                  ops={"aten.bmm::0": {"output_tensor_ids": [SUM]}, "aten.add::0": {"output_tensor_ids": [OTHER]},
+                                       "aten.mul::0": {}})
+    piece._sym, piece._sums, piece._settled_at = "s_rows", {}, {}
     return piece
 
 
-def _settle(side, piece, cp, ex, rows=6):
-    fed = SimpleNamespace(dtype=side.dtype("float16"))
-    piece._settle_sums(cp, ex, ["x"], {"x": fed}.__getitem__, {"s_rows": 100, "s_other": 77}.__getitem__, rows)
+def _settle(side, piece, cp, ex, rows=6, other=77, fed="float16"):
+    piece._settle_sums(cp, ex, ["x"], {"x": SimpleNamespace(dtype=side.dtype(fed))}.__getitem__,
+                       {"s_rows": 100, "s_other": other}.__getitem__, rows)
 
 
-CHUNKED = SimpleNamespace(chunked=True, targets=[OTHER, SUM])
+CHUNKED = SimpleNamespace(chunked=True, targets=[OTHER, SUM], ops=["aten.mul::0", "aten.bmm::0", "aten.add::0"])
 
 
-def test_a_narrower_partial_is_pinned_once_and_its_widths_are_asked_at_the_slice_s_own_length(side):
+def test_a_narrower_partial_is_pinned_and_its_widths_are_asked_at_the_slice_s_own_length(side):
     ex = _Executor(side, "float16", [])
     piece = _piece(side)
     _settle(side, piece, CHUNKED, ex)
     assert ex.log == [("widths", [2, 6, 77], {"x": "float16"}), ("pin", {"aten.bmm::0"})]
     assert piece._sums == {SUM: (side.dtype("float32"), side.dtype("float16"))}      # the sum alone, not the other target
     _settle(side, piece, CHUNKED, ex)
-    assert len(ex.log) == 2                                                          # settled once for the piece
+    assert len(ex.log) == 2                                                          # the same lengths: asked once
+
+
+@pytest.mark.parametrize("change, widths", [({"other": 78}, ([2, 6, 78], {"x": "float16"})), ({"rows": 7}, ([2, 7, 77], {"x": "float16"})),
+                                            ({"fed": "float32"}, ([2, 6, 77], {"x": "float32"}))])
+def test_a_request_that_changes_a_length_or_a_dtype_the_widths_were_read_at_is_decided_anew(side, change, widths):
+    """A short request, stored at the accumulator's width, then a longer one, narrower, then the short one again."""
+    ex = _Executor(side, "float32", [])
+    piece = _piece(side)
+    _settle(side, piece, CHUNKED, ex)
+    ex._stored = "float16"
+    _settle(side, piece, CHUNKED, ex, **change)
+    assert ex.log[2:] == [("widths", *widths), ("pin", {"aten.bmm::0"})]
+    assert piece._sums == {SUM: (side.dtype("float32"), side.dtype("float16"))}
+    ex._stored = "float32"
+    _settle(side, piece, CHUNKED, ex)
+    assert ex.log[4:] == [("widths", [2, 6, 77], {"x": "float16"}), ("pin", set())]      # its own op again, unpinned
+    assert piece._sums == {SUM: (side.dtype("float32"),) * 2}
+
+
+def test_each_pass_keeps_what_its_own_widths_were_read_at(side):
+    first, second = _Executor(side, "float16", []), _Executor(side, "float16", [])
+    piece = _piece(side, contractions={SUM, OTHER})
+    one, two = (SimpleNamespace(chunked=True, targets=[tid], ops=CHUNKED.ops) for tid in (SUM, OTHER))
+    second.stored_dtypes = lambda shape_of, seams: second.log.append("widths") or {OTHER: side.dtype("float16")}
+    for _ in range(2):
+        _settle(side, piece, one, first)
+        _settle(side, piece, two, second)
+    assert [step[0] for step in first.log] == ["widths", "pin"] and second.log == ["widths", ("pin", {"aten.add::0"})]
+    assert set(piece._sums) == {SUM, OTHER}
 
 
 def test_a_partial_stored_at_the_accumulator_s_width_is_not_pinned(side):
     ex = _Executor(side, "float32", [])
     piece = _piece(side)
     _settle(side, piece, CHUNKED, ex)
-    assert [step[0] for step in ex.log] == ["widths"]
+    assert ex.log[1:] == [("pin", set())]
     assert piece._sums == {SUM: (side.dtype("float32"),) * 2}
 
 
@@ -123,6 +156,20 @@ def test_each_pass_settles_its_sums_at_its_own_slice_s_rows_before_it_loads_and_
     assert running.log == [
         ("settle", 15), ("load", "part"), ("launch", [(0, 4, 0, 5), (4, 4, 3, 6), (8, 2, 7, 3)], "fed"), ("unload",),
         ("settle", 30), ("load", "part"), ("launch", [(0, 10, 0, 10)], "fed"), ("unload",)]
+
+
+def test_a_pass_reads_what_an_earlier_one_made_before_what_the_piece_is_fed(running):
+    """The name first, then the graph tensor it stands for."""
+    def launch(cp, ex, names, given, reads, done, *rest):
+        running.log.append(given("y"))
+        done["input::y" if len(running.log) == 1 else "y"] = f"made {len(running.log)}"
+    running.log.clear()
+    for ex in running.piece._passes:
+        ex.log = []
+    running.piece._settle_sums, running.piece._run_pass = (lambda *a: None), launch
+    running.piece._plan.passes, running.piece._passes = running.piece._plan.passes[:1] * 3, running.piece._passes[:1] * 3
+    running.piece.run({"y": "fed"})
+    assert running.log == ["fed", "made 1", "made 2"]
 
 
 def test_a_pass_input_nobody_makes_is_named(running):

@@ -17,7 +17,7 @@ from PIL import Image
 from neurobrix.cli.commands import run
 from neurobrix.core.flow.placed_prompt import placed_prompt
 from neurobrix.core.module.vision.visual import read_visual
-from neurobrix.core.state.price import kv_cache_size, kv_token_bytes
+from neurobrix.core.state.price import kv_cache_size, kv_estimate_tokens, kv_min_tokens, kv_token_bytes
 from tests.unit.tokenizer_facts import config
 from tests.unit.vlm_container import CREATORS, MARKS, NAMES, MarkTokenizer, front_end
 
@@ -39,49 +39,60 @@ def _plan(branch, root, vlm=True, **asked):
     if branch == "pytorch":
         pytest.importorskip("torch")
     bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
-    flow = {"type": "vlm", "vlm": {"image_variable": "global.image", "vision_component": "vision"}} if vlm else {}
+    flow = {"type": "vlm", "generation": TEXT, "vlm": {"image_variable": "global.image", "vision_component": "vision"}} if vlm else {}
     return bindings({"flow": flow}, root, "m", **asked)
 
 
-def _written(root, creator, visuals, text):
-    """The ids of the prompt the flow writes for `text` with `visuals`."""
-    names, parts, template, order = CREATORS[creator]
-    member = root / "modules" / "tokenizer" / "tokenizer_config.json"
-    member.parent.mkdir(parents=True, exist_ok=True)
-    member.write_text(json.dumps(config(boi_token="<i>", eoi_token="</i>")))
-    resolved = {}
-    ctx = SimpleNamespace(
-        pkg=SimpleNamespace(cache_path=root, topology={}, defaults={
-            "prompt_template": template, "lm_config": {f"{n}_token_id": NAMES[n] for n in names}}),
-        modules={"tokenizer": MarkTokenizer(MARKS, parts)}, variable_resolver=SimpleNamespace(resolved=resolved, get=lambda name, default=None: resolved.get(name, default)))
-    return placed_prompt(ctx, {"prompt_order": order}, text, visuals).ids
-
-
-@BRANCHES
-@pytest.mark.parametrize("size", [(480, 640), (97, 61), (1000, 2000)])
-@pytest.mark.parametrize("creator", sorted(CREATORS))
-def test_the_plan_counts_at_least_what_the_picture_adds_to_the_prompt(branch, creator, size, tmp_path):
-    front_end(tmp_path, creator)
-    picture = _picture(tmp_path, *size)
-    counted = run.request_visual_positions(_plan(branch, tmp_path, image_path=str(picture)))
-    seen = read_visual(tmp_path, "image", str(picture))
-    added = len(_written(tmp_path, creator, [seen], "say")) - len(_written(tmp_path, creator, [], "say"))
-    added -= creator == "janus"            # its template's line break leaves with the picture's mark: the margin's, as all of it
-    assert seen.count <= added <= counted <= added + 8 * sum(len(g.runs) for g in seen.groups) + 16
-
-
-@BRANCHES
-def test_the_cli_counts_the_picture_s_positions_into_the_run_s_bound(branch, tmp_path):
-    front_end(tmp_path, "glm")
-    picture = _picture(tmp_path, 392, 588)                                # 14 x 21 merged patches
-    flow = _plan(branch, tmp_path, image_path=str(picture))
-    assert run.request_visual_positions(flow) == 294 + 2, "its places and the two tokens around them"
-    prompt = "Describe this picture in detail: " + "é" * 50
-    args = SimpleNamespace(max_tokens=ASKED, prompt=prompt, system="sys", input_image=str(picture))
-    bound = run.request_decode_bound(args, TEXT, flow)
-    assert bound == ASKED + 296 + len(prompt.encode("utf-8")) + 3
+@pytest.mark.parametrize("kind, generation", [("vlm", {}), ("audio_llm", {}), ("dual_ar", {}), ("autoregressive_generation", TEXT)])
+def test_the_bound_of_a_run_is_the_rows_its_plan_counted_and_the_tokens_drawn_after_them(kind, generation):
+    """A language model that sees names no `generation.type` in its container: it writes words all the same."""
+    flow = SimpleNamespace(flow={"type": kind, "generation": generation})
+    bound = run.request_decode_bound(SimpleNamespace(max_tokens=ASKED), {"max_tokens": PACKAGE_MAX}, flow, "text", CONTEXT)
+    assert bound == CONTEXT + ASKED
     size = kv_cache_size(KV, TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30, floor_max_tokens=bound)
     assert size["max_cache_len"] >= CONTEXT + ASKED, f"{size['max_cache_len']} positions for {CONTEXT} + {ASKED}"
+    asks_none = SimpleNamespace(max_tokens=None)
+    assert run.request_decode_bound(asks_none, {"max_tokens": PACKAGE_MAX}, flow, "text", CONTEXT) == CONTEXT + PACKAGE_MAX
+    assert run.request_decode_bound(asks_none, {}, flow, "text", CONTEXT) is None, "nothing bounds what it draws"
+    assert run.request_decode_bound(SimpleNamespace(max_tokens=ASKED), {}, flow, "text", None) == ASKED, "its turns come later"
+
+
+@pytest.mark.parametrize("flow", [None, SimpleNamespace(flow={"type": "encoder_decoder"}), SimpleNamespace(flow={"type": "diffusion"})])
+def test_a_flow_that_caches_no_prompt_of_its_own_is_left_to_the_package(flow):
+    assert run.request_decode_bound(SimpleNamespace(max_tokens=ASKED), {"max_tokens": 9}, flow, None, CONTEXT) is None
+
+
+def test_an_open_answer_is_accepted_with_room_for_its_whole_prompt_and_a_token():
+    """Without a bound on the answer, a card with room for 64 positions was accepted for a prompt of 424."""
+    open_ = (KV, TOKEN, 0, MARGIN, False)
+    with pytest.raises(RuntimeError, match=f"KV cache budget too small: {CONTEXT + 1} positions"):
+        kv_cache_size(*open_, CONTEXT * TOKEN, prompt_rows=CONTEXT)
+    assert kv_cache_size(*open_, (CONTEXT + 1) * TOKEN, prompt_rows=CONTEXT)["max_cache_len"] == CONTEXT + 1
+    assert kv_min_tokens(0, MARGIN, False, 5) == 64 and kv_min_tokens(0, MARGIN, False) == 64
+    assert kv_estimate_tokens(KV, 0, MARGIN, prompt_rows=CONTEXT) == CONTEXT + 1
+
+
+@BRANCHES
+@pytest.mark.parametrize("served", [None, "_serve_mode", "_serve_requested"])
+def test_the_solver_floors_an_open_answer_at_the_rows_its_plan_counted(branch, served, monkeypatch):
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver
+    s = solver.__new__(solver)
+    s._input_config = SimpleNamespace(seq_len=CONTEXT, max_tokens=None, max_context=None)
+    if served:
+        setattr(s, served, True)
+    monkeypatch.setattr(s, "_read_defaults", lambda c: {}, raising=False)
+    monkeypatch.setattr(s, "_kv_declared", lambda c: ("lm", KV), raising=False)
+    monkeypatch.setattr(s, "_kv_dtype", lambda d: "float16", raising=False)
+    monkeypatch.setattr(s, "_kv_token_bytes", lambda c, d: TOKEN, raising=False)
+    container = SimpleNamespace(topology={}, cache_path=None)
+    floor = 64 if served else CONTEXT + 1
+    assert s._kv_min_tokens(container) == floor
+    assert s._estimate_kv_cache_bytes(container) == floor * TOKEN
+    if served != "_serve_mode":
+        with pytest.raises(RuntimeError, match=f"budget too small: {floor} positions"):
+            s._compute_kv_cache_plan(container, (floor - 1) * TOKEN)
 
 
 @BRANCHES
@@ -110,19 +121,6 @@ def test_a_video_is_read_at_the_rate_the_request_asks(branch, tmp_path, monkeypa
     assert asked == [("video", "clip.mp4", 3.0), ("image", "cat.png", None)]
 
 
-@BRANCHES
-def test_a_request_with_no_picture_and_a_model_that_answers_about_none_take_no_position(branch, tmp_path):
-    assert run.request_visual_positions(_plan(branch, tmp_path)) == 0
-    assert run.request_visual_positions(_plan(branch, tmp_path, vlm=False, image_path="cat.png")) == 0
-    assert run.request_visual_positions(None) == 0
-
-
-@pytest.mark.parametrize("sense", ["input_image", "input_video"])
-def test_a_picture_the_plan_cannot_read_leaves_the_run_to_the_package(sense):
-    args = SimpleNamespace(max_tokens=ASKED, prompt="x", **{sense: "seen"})
-    assert run.request_decode_bound(args, TEXT, None) is None
-
-
 def test_a_request_past_the_package_bound_is_not_cut_to_it():
     need = CONTEXT + ASKED                                                # 680 > 512 + 128
     size = kv_cache_size(KV, TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30, floor_max_tokens=need - MARGIN)
@@ -141,16 +139,28 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
+    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows",
+                        lambda _topology, _cache, _graph, asked, seen, _heard: len(asked["global.prompt"]) + seen.count)
     (tmp_path / "runtime").mkdir()
-    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({**TEXT, "max_tokens": PACKAGE_MAX}))
-    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "vlm": {
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": PACKAGE_MAX}))
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "generation": TEXT, "vlm": {
         "lm_component": "lm", "head_component": None, "image_variable": "global.image", "vision_component": "vision"}}}))
     manifest = {"family": "vlm", "model_name": "m", "modules": {"tokenizer": {}}}
     args = {"prompt": "say", "max_tokens": ASKED}
     assert run.request_input_config(SimpleNamespace(**args), manifest, "vlm", tmp_path).seq_len == 7
     film = run.request_input_config(SimpleNamespace(**args, input_video="clip.mp4", fps=3.0), manifest, "vlm", tmp_path)
-    assert film.seq_len is None and film.inputs == {"video"} and film.max_tokens > ASKED + 40
+    assert film.seq_len == len("say") + 40 and film.inputs == {"video"} and film.max_tokens > ASKED + 40
     assert asked == [("video", "clip.mp4", 3.0)]
+
+
+def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkeypatch):
+    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows", lambda _topology, _cache, _graph, asked, _seen, heard:
+                        (len(asked.get("global.prompt", "")) + 30) if heard == "a.wav" else None)
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "audio_llm", "generation": {
+        "lm_component": "lm", "head_component": None}}}))
+    manifest = {"family": "audio_llm", "model_name": "m", "modules": {"tokenizer": {}}}
+    heard = run.request_input_config(SimpleNamespace(prompt="say", audio="a.wav", max_tokens=ASKED), manifest, "audio_llm", tmp_path)
+    assert (heard.seq_len, heard.max_tokens) == (33, 33 + ASKED)
 
 
 def test_a_run_reads_its_video_at_its_rate_and_takes_no_image_beside_it(monkeypatch, tmp_path):

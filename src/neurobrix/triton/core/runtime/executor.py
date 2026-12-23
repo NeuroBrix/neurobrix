@@ -12,12 +12,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # annotations only: the Triton branch's tensors are the library's
     import nbxtensor
 import copy
+import dataclasses
 import json
 from pathlib import Path
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Optional, Sequence
 from neurobrix.core.runtime.connections import index_connections
-from neurobrix.core.runtime.lm_facts import lm_component, reads_rows_at_every_layer
+from neurobrix.core.runtime.lm_facts import (
+    answers_in_words, defaults_of_the_request, lm_component, reads_rows_at_every_layer,
+)
 from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.loader import RuntimePackage
 from neurobrix.core.runtime.tied_weights import bind_ties_across
@@ -212,12 +215,9 @@ class RuntimeExecutor:
             # input's presence. A language model fed rows of a table at
             # every layer (gemma-4-E4B) stays on the vlm flow, the one
             # that feeds them.
-            if (flow_type == "autoregressive_generation"
-                    and (flow.get("generation") or {}).get("type") == "autoregressive_image"
-                    and flow.get("vlm")
-                    and self.variable_resolver is not None):
-                if self.variable_resolver.resolved.get("global.mode") in ("text", "chat"):
-                    return "vlm"
+            if self.variable_resolver is not None and answers_in_words(
+                    self.pkg.topology, self.variable_resolver.resolved.get("global.mode")):
+                return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = lm_component(self.pkg.topology)
                 _img_var = read_fact(flow.get("vlm"), "image_variable", where="topology.json flow.vlm", kind=str)
@@ -366,10 +366,14 @@ class RuntimeExecutor:
             self._request_shared = shared
         return shared
 
+    def _request_defaults(self, asked: Dict[str, Any]) -> Dict[str, Any]:
+        """The container's generation values for the request `asked` (`lm_facts.defaults_of_the_request`)."""
+        return defaults_of_the_request(self.pkg.defaults, self.pkg.topology, asked.get("global.mode"))
+
     def _flow_context(self, kv_session: Any, constraint: Any, scope: Any) -> FlowContext:
         """The request's FlowContext: the executor's shared parts, and the request's own (session, constraint, scope)."""
         return FlowContext(
-            pkg=self.pkg,
+            pkg=dataclasses.replace(self.pkg, defaults=self._request_defaults(self.variable_resolver.resolved)),
             plan=self.plan,
             variable_resolver=self.variable_resolver,
             executors=self.executors,
@@ -427,7 +431,7 @@ class RuntimeExecutor:
                                f"container's flow is '{flow_type}'")
         from neurobrix.triton.flow.ngram_speculative import refuse_unsupported_flow
         refuse_unsupported_flow(self.speculative, flow_type)
-        if self._binned_request is not None and flow_type != "iterative_process":
+        if self._binned_request is not None and self._binned_request.contract.restores and flow_type != "iterative_process":
             raise RuntimeError(
                 f"ZERO FALLBACK: flow.resolution_binning is active but the '{flow_type}' flow does not "
                 f"restore the requested size; only iterative_process does.")
@@ -486,7 +490,7 @@ class RuntimeExecutor:
     def _prepare_defaults(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare merged defaults: the container's runtime/defaults.json under the user's inputs (red line 23: no
         family file supplies a model value)."""
-        merged_defaults = dict(self.pkg.defaults)
+        merged_defaults = self._request_defaults(inputs)
         # A run with a conditioning image generates at the size its container's size policy gives
         # (`size_policy.resolve_size`): the image processor fitted the image through that reader and hands its
         # result as global.height/global.width (applied below); an image that arrives without them is sized by

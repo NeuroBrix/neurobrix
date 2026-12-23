@@ -87,7 +87,7 @@ def _record_head(monkeypatch, flow):
 
 AUDIO_STAGES = [{"component": "proj", "execution": "forward", "length_output": None},
                 {"component": "lm", "execution": "autoregressive"}]
-AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": [5, 6]}
+AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": [5, 6], "stt_suffix_tail_ids": [9], "stt_language_text": None, "stt_system_ids": None}
 
 
 def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):

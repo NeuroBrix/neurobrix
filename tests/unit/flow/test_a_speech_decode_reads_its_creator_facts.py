@@ -10,8 +10,6 @@ Mutations proved RED: the literal token names put back, the window or the residu
 the residual draw without its penalty, a null max_tokens turned into a number.
 """
 import ast
-import inspect
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -135,7 +133,7 @@ def test_each_speech_diffusion_twin_reads_the_facts(path):
     for spelled in ("<|vision_start|>", "<|vision_end|>", "<|vision_pad|>", "Speaker 0", "Speech output"):
         assert spelled not in text, spelled
     calls = _calls(path)
-    assert {"speech_diffusion_ids", "speech_diffusion_prompt_ids", "window_bound"} <= calls
+    assert {"speech_diffusion_ids", "speaker_prompt_ids", "most_spoken_steps"} <= calls
 
 
 @pytest.mark.parametrize("path", DUAL_AR_TWINS, ids=lambda p: p.parts[-3])
@@ -155,10 +153,13 @@ def test_each_dual_ar_twin_reads_the_facts(path):
         assert {"seen_ids", "repetition_penalty"} <= {k.arg for k in d.keywords}, ast.unparse(d)
 
 
-def test_the_census_prompt_is_the_flows():
-    from neurobrix.triton.flow import next_token_diffusion as NTD
-    src = textwrap.dedent(inspect.getsource(NTD.speaker_prompt_ids))
-    assert "speech_diffusion_prompt_ids" in src
+def test_a_spoken_decode_stops_at_the_request_s_bound_else_the_creator_s_multiple_of_its_prompt_or_the_window():
+    assert AU.most_spoken_steps({"global.max_tokens": 5}, {**VV, "max_tokens": None}, 10) == 5
+    assert AU.most_spoken_steps({}, {**VV, "max_tokens": 7}, 10) == 7
+    assert AU.most_spoken_steps({}, {**VV, "max_tokens": None}, 10) == 20, "twice its prompt"
+    assert AU.most_spoken_steps({}, {**VV, "max_tokens": None}, 50) == 14, "what the window leaves"
+    with pytest.raises(ContractRefusal, match="max_length_times"):
+        AU.most_spoken_steps({}, {**{k: v for k, v in VV.items() if k != "max_length_times"}, "max_tokens": None}, 10)
 
 
 def _fast_logits(num_codebooks: int, size: int):

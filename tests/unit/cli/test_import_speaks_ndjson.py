@@ -65,7 +65,7 @@ def _wire(monkeypatch, tmp_path, body: bytes, gated=False, status_info=200, stat
             return _Resp(body=body, headers={"content-length": str(len(body))})
         raise AssertionError(url)
     monkeypatch.setattr(requests, "get", fake_get)
-    monkeypatch.setattr(reg, "_ACCEPTANCES_FILE", tmp_path / "acc.json")
+    monkeypatch.setattr(reg, "license_acceptances_file", lambda: tmp_path / "acc.json")
     monkeypatch.setattr(reg, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(reg, "STORE_DIR", tmp_path / "store")
     monkeypatch.setattr(sys, "stdin", io.StringIO())

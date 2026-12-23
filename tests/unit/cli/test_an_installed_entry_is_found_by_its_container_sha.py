@@ -58,7 +58,7 @@ def hub(tmp_path, monkeypatch):
                                                                "fileSize": nbx.stat().st_size}}})()
         raise AssertionError(f"downloaded: {url}")
     monkeypatch.setattr(requests, "get", fake_get)
-    monkeypatch.setattr(reg, "_ACCEPTANCES_FILE", tmp_path / "acc.json")
+    monkeypatch.setattr(reg, "license_acceptances_file", lambda: tmp_path / "acc.json")
     monkeypatch.setattr(reg, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(reg, "STORE_DIR", tmp_path / "store")
     monkeypatch.setattr(sys, "stdin", io.StringIO())

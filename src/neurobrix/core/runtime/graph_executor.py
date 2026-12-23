@@ -711,8 +711,7 @@ class GraphExecutor:
                 self._weights[weight_name] = self._maybe_to_nbx(tensor)
                 computed_count += 1
             elif method == "traced_buffer":
-                side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
-                arr = spec_float32_array(side, spec, weight_name, stored)
+                arr = spec_float32_array(self._engine_side(), spec, weight_name, stored)
                 if arr is None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: traced_buffer spec for '{weight_name}' "
@@ -858,13 +857,12 @@ class GraphExecutor:
         runtime_seq = runtime_grid_h * runtime_grid_w
 
         import numpy as np
-        side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
         eff_spec = spec if spec is not None else ({"traced_data": built_data} if built_data is not None else None)
         same_grid = (built_grid_h == runtime_grid_h and built_grid_w == runtime_grid_w)
         if same_grid and weight_name in self._weights:
             return self._weights[weight_name]
         built_np = spec_float32_array(
-            side, eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
+            self._engine_side(), eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
         )
         if built_np is not None:
             built_np = built_np.reshape(1, built_seq, embed_dim)
@@ -1236,7 +1234,7 @@ class GraphExecutor:
         every later one. The compile rewrites the graph in place (its fusions and eliminations, made idempotent over
         a recompile), so a component compiled again after its release resolved on the rewritten graph, whose
         signature no calibration record matches: the conservative contract, fp32 activations (DeepSeek-Coder-V2-Lite's
-        second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may grow
+        second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may change
         between two compiles, are merged after. `measure`: a component with no usable record is measured by this
         run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
@@ -1296,6 +1294,10 @@ class GraphExecutor:
                                f"Triton branch's (modes {sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} "
                                "runs the PyTorch branch")
         return _branch_door.module("core", "runtime.graph_executor_triton", mode=self.mode)
+
+    def _engine_side(self):
+        """The executor module of the branch this executor's mode runs."""
+        return self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.
@@ -2799,25 +2801,25 @@ class GraphExecutor:
                 else self._dtype_engine.accumulation_dtype(dtype))
 
     def stored_dtypes(self, shape_of, seams):
-        """{tensor id: the dtype the next run stores it in}, answered before that run by the DtypeEngine of the mode this
-        executor runs, with the width pass its plan was priced with (`runtime_widths.runtime_dtypes`). `shape_of(tid)`
-        gives a tensor's shape at that run, `seams` {input tid: dtype name} what a seam input arrives in. Asked by a
-        stretch run in slices, which pins its contractions before it launches one."""
-        return (self._triton_side().stored_dtypes(self, shape_of, seams) if self.mode in _branch_door.TRITON_MODES
-                else self._dtype_engine.stored_dtypes(self._dag, self.mode, shape_of, seams))
+        """{tensor id: the dtype the next run would store it in without the plan's pins}, answered before that run by the
+        DtypeEngine of the mode this executor runs, with the width pass its plan was priced with
+        (`runtime_widths.runtime_dtypes`). `shape_of(tid)` gives a tensor's shape at that run, `seams` {input tid: dtype
+        name} what a seam input arrives in. Asked by a stretch run in slices, which pins its contractions before it
+        launches one: of the graph and the contract as they were at the first asking, which a pin and a compile change."""
+        return self._engine_side().stored_dtypes(self, shape_of, seams)
 
     def pin_fp32_ops(self, uids) -> None:
-        """From the next run on, the ops `uids` compute in fp32 and keep an fp32 output, in every
+        """From the next run on, the ops `uids`, and no other a plan pinned, compute in fp32 and keep an fp32 output, in every
         mode - the precision contract's island semantics, set by a plan rather than a calibration
         record. Asked by a stretch run in slices (`pytorch/strategies/chunked_piece`): the partial of a
         contraction over the sliced axis is produced at the accumulator's width, so the slices are
         summed unrounded and the sum is stored once, as the whole op rounds once. Compiled and
         triton rebuild their sequence with the pins; triton-sequential resolves them at each run;
         sequential casts through the same DtypeEngine (`amp_cast_inputs` / `amp_cast_result`)."""
-        new = frozenset(uids) - self._plan_fp32_pins
-        if not new:
+        pins = frozenset(uids)
+        if pins == self._plan_fp32_pins:
             return
-        self._plan_fp32_pins = self._plan_fp32_pins | new
+        self._plan_fp32_pins = pins
         if self._dtype_engine is not None:
             self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = \
                 self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)

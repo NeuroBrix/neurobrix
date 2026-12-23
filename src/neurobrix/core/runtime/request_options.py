@@ -57,7 +57,21 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
-         "negative_prompt": "--negative-prompt", "strength": "--strength"}
+         "negative_prompt": "--negative-prompt", "strength": "--strength",
+         "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
+         "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
+         "length_penalty": "--length-penalty",
+         "condition_on_previous_text": "--condition-on-previous-text",
+         "compression_ratio_threshold": "--compression-ratio-threshold",
+         "logprob_threshold": "--logprob-threshold", "no_speech_threshold": "--no-speech-threshold",
+         "clip_timestamps": "--clip-timestamps",
+         "hallucination_silence_threshold": "--hallucination-silence-threshold",
+         "suppress_tokens": "--suppress-tokens", "carry_initial_prompt": "--carry-initial-prompt",
+         "prepend_punctuations": "--prepend-punctuations", "append_punctuations": "--append-punctuations",
+         "decoding_strategy": "--decoding-strategy", "score_norm": "--score-norm",
+         "softmax_temperature": "--softmax-temperature", "maes_num_steps": "--maes-num-steps",
+         "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
+         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
 #: What a model that answers in several media reads in one of its modes alone.
@@ -192,6 +206,8 @@ def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import writes_a_system_text
     if m.family == "audio_llm":
         return True
+    if "system_prompt" in m.defaults:                # the container places it before its own template
+        return True
     if "turns" not in given and not _through_its_chat_template(m, given):
         return False
     return writes_a_system_text(m.cache_path)
@@ -212,7 +228,19 @@ def _samples_with(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
 
 def _bounds_its_decode(m: Model, given: Mapping[str, Any]) -> bool:
     return m.flow.get("type") in ("autoregressive_generation", "vlm", "audio_llm", "dual_ar", "tts_llm",
-                                  "next_token_diffusion")
+                                  "next_token_diffusion", "encoder_decoder")
+
+
+def _is_encoder_decoder(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "encoder_decoder"
+
+
+def _is_transducer(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "rnnt"
+
+
+def _is_stt_timed(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") in ("encoder_decoder", "rnnt")
 
 
 def _denoises(m: Model, given: Mapping[str, Any]) -> bool:
@@ -256,7 +284,19 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
-    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away}
+    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
+    "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
+    **{opt: _is_encoder_decoder for opt in (
+        "best_of", "patience", "condition_on_previous_text",
+        "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
+        "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens",
+        "carry_initial_prompt", "prepend_punctuations", "append_punctuations",
+    )},
+    **{opt: _is_transducer for opt in (
+        "decoding_strategy", "score_norm", "softmax_temperature",
+        "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma",
+        "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha",
+    )}}
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
@@ -279,7 +319,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     several = bool((get_family_config(model.family).get("modes") or {}).get("multimodal_strict"))
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**kept))
     if several and mode is not None:
-        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))]
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))
+                   and not (o == "system" and "system_prompt" in model.defaults)]
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]

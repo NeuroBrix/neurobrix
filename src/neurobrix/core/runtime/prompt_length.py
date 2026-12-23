@@ -1,7 +1,7 @@
 """The prompt's length as the autoregressive flow will prefill it - one rule for the plan and the derived census.
 
-A language model's prefill runs at the token count of the prompt as the flow renders it (`prompt_token_ids` below: the SFT
-format of an image-AR model, the chat template when the container sets `chat_mode`, else a basic encode with the
+A language model's prefill runs at the token count of the prompt as the flow renders it (`prompt_token_ids` below: the creation
+turn of an image-AR model, the chat template when the container sets `chat_mode`, else a basic encode with the
 tokenizer's specials, unpadded), through the container's own tokenizer module. Prism prices the decoder's sequence
 symbol at that count (`cli/commands/run.request_input_config`); without it the symbol bound to the build's extent and
 TinyLlama's prefill was priced at ~0.01 GiB for a 20-, 200- or 400-token prompt alike while the Triton arena held 102,
@@ -10,12 +10,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 
 class ContextLengthExceeded(ValueError):
     """A prompt and its decode bound past what the model or a served session holds (OpenAI: context_length_exceeded)."""
     api_code = "context_length_exceeded"
+
+
+def model_context_window(defaults: Optional[Mapping[str, Any]], max_context: Optional[int] = None) -> Optional[int]:
+    """The model's context window from the container contract (`lm_config.max_position_embeddings`), capped by
+    `max_context` when given; None only when `lm_config` is absent (non-LM containers). When `lm_config` is present,
+    missing or non-positive `max_position_embeddings` is refused by name (contract 2.6, red line 23)."""
+    lm_config = (defaults or {}).get("lm_config")
+    if lm_config is None:
+        return None
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    raw = read_fact(lm_config, "max_position_embeddings", where="runtime/defaults.json lm_config", kind=int)
+    if raw < 1:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): runtime/defaults.json lm_config 'max_position_embeddings' = {raw} "
+            f"must be >= 1."
+        )
+    from neurobrix.core.state.price import effective_kv_window
+    return effective_kv_window(raw, max_context)
 
 
 def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, reach: int, source: str) -> int:
@@ -26,6 +44,22 @@ def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, re
         raise ContextLengthExceeded(f"{what} {need} positions ({rendered} rendered + {max_tokens} to generate) and "
                                     f"{holder} holds at most {reach} - {source}.")
     return need
+
+
+def refuse_past_window(seq_len: int, defaults: Optional[Mapping[str, Any]], asked_max_tokens: Optional[int] = None, *,
+                       max_context: Optional[int] = None) -> None:
+    """Refuse by name (`ContextLengthExceeded`) when `seq_len` (plus the decode bound when fixed, or leaving no room
+    when the container declares `max_tokens: null`) exceeds the model's context window (`model_context_window`)."""
+    window = model_context_window(defaults, max_context=max_context)
+    if window is None:
+        return
+    from neurobrix.core.runtime_values import max_tokens_of
+    source = "its context window; shorten the prompt or lower --max-tokens"
+    mt = max_tokens_of({"global.max_tokens": asked_max_tokens}, defaults or {}, open_bound=lambda: None)
+    if mt is not None:
+        refuse_past_reach("this prompt needs", seq_len, int(mt), "the model", window, source)
+        return
+    decode_bound(seq_len, window, source, None)
 
 
 # The remedy of a refusal for a value a container predating it lacks, in the engine's own wording for incomplete model
@@ -103,28 +137,35 @@ def _flatten_tokenizer_output(token_ids: Any) -> List[int]:
     return token_ids
 
 
-def sft_generation_ids(tokenizer, prompt: str, defaults: dict, is_unconditional: bool):
-    """The prompt ids of an image-generation request in the SFT format the container declares (`runtime/defaults.json
-    :: sft_format`, contract 2.7.5), its image-start id read from `lm_config.image_start_token_id` (2.7.2) and its
-    BOS and pad from the tokenizer's own facts (2.3). Asked only where the container declares `sft_format`: the format
-    present without its ids is a named refusal, never a plain encoding."""
+def image_creation_ids(tokenizer, prompt: str, defaults: dict, system: str | None = None, is_unconditional: bool = False) -> List[int]:
+    """The prompt ids of a request to create an image (contract 2.7.3, 2.7.4): the turn written by the container's
+    `prompt_template` behind its `system_prompt` (the request's `system` when it gives one), then
+    `lm_config.image_start_token_id`. The pass without the prompt keeps the first id and the last, `pad_token_id` at
+    every place between (`deepseek-ai/Janus` `generation_inference.py`, `tokens[i, 1:-1] = pad_id`)."""
     from neurobrix.core.config.container_contract import read_fact
-    where = "runtime/defaults.json"
-    fmt = read_fact(defaults, "sft_format", where=where, kind=str, allowed=("deepseek",))
-    lm = read_fact(defaults, "lm_config", where=where, kind=dict)
-    start = read_fact(lm, "image_start_token_id", where=f"{where} lm_config", kind=int)
-    return tokenizer.format_generation_prompt(prompt, fmt, start, is_unconditional=is_unconditional)
+    from neurobrix.core.flow.placed_prompt import behind_its_system_text, filled
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    where, facts = "runtime/defaults.json", facts_of(tokenizer, "image creation prompt")
+    text = behind_its_system_text(filled(read_fact(defaults, "prompt_template", where=where, kind=str), prompt), system, defaults)
+    start = read_fact(read_fact(defaults, "lm_config", where=where, kind=dict), "image_start_token_id",
+                      where=f"{where} lm_config", kind=int)
+    ids = [int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)] + [start]
+    if facts.add_bos_token:
+        ids = [facts.require_one("bos_token_id"), *ids]
+    return [ids[0], *[facts.require("pad_token_id")] * (len(ids) - 2), ids[-1]] if is_unconditional else ids
 
 
 def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None,
                      system: str | None = None):
-    """The prompt's token ids by the autoregressive flow's rule (`_tokenize` priorities 1-3): the
-    SFT format for an image-AR model, the HF chat template (the request's `system` text in a turn of its own) when
+    """The prompt's token ids by the autoregressive flow's rule (`_tokenize`): the creation turn of an
+    image-AR model (`image_creation_ids`), the HF chat template (the request's `system` text in a turn of its own) when
     chat_mode is on, else a basic encode
     WITH the tokenizer's specials and no padding (orpheus, openaudio). `_tokenize` calls it; so does
     the derived census, whose prefill length is its length."""
+    if is_image_ar:
+        return image_creation_ids(tokenizer, prompt, defaults, system)
     _use_chat_template = (
-        chat_mode and not is_image_ar
+        chat_mode
         and hasattr(tokenizer, "apply_chat_template")
         and (not hasattr(tokenizer, "has_chat_template")
              or tokenizer.has_chat_template())
@@ -146,11 +187,7 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
         thinking_kwargs = validate_thinking_toggle(
             enable_thinking, tokenizer_chat_template_text(tokenizer), defaults=defaults
         )
-    if is_image_ar and "sft_format" in defaults:
-        # Priority 1: the SFT format an image-AR container declares (Janus). Only taken for image-AR models to
-        # avoid disturbing the LLM path.
-        token_ids = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=False)
-    elif _use_chat_template:
+    if _use_chat_template:
         # Priority 2: HF chat_template - ONLY when chat_mode is enabled
         # (TextProcessor parity). Preserves the Triton chat-LLM path
         # (TinyLlama, Qwen3, DeepSeek-MoE all set chat_mode=True).
@@ -194,31 +231,44 @@ def container_tokenizer(root: Path):
 
 
 def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None,
-                  system: Optional[str] = None) -> int:
+                  system: Optional[str] = None, chat_mode: Optional[bool] = None, tokenizer=None) -> int:
     """The prefill length of `prompt`, and of the request's `system` text, for the container at `root`, by the autoregressive flow's own rule."""
     root = Path(root)
     if defaults is None:
         p = root / "runtime" / "defaults.json"
         defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    return len(prompt_token_ids(container_tokenizer(root), prompt, defaults,
+    tok = container_tokenizer(root) if tokenizer is None else tokenizer
+    return len(prompt_token_ids(tok, prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
-                                declared_chat_mode(defaults), enable_thinking=enable_thinking, system=system))
+                                declared_chat_mode(defaults, chat_mode), enable_thinking=enable_thinking, system=system))
 
 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None,
-                      system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None) -> Optional[int]:
-    """A run's prefill length for an autoregressive container, or for a dual-AR one with the turn of the `voice` asked (its
-    variables); None for another flow. Prism's `seq_len`; a text prompt
-    and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
+                      system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None,
+                      chat_mode: Optional[bool] = None, max_context: Optional[int] = None,
+                      tokenizer=None, check_window: bool = True) -> Optional[int]:
+    """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
+    `voice` asked), for a dual-AR one with the turn of the `voice` (its
+    variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; any
+    prompt and its decode bound past the model's context window (`lm_config.max_position_embeddings`) are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
-    if (topology.get("flow") or {}).get("type") == "dual_ar":
+    flow = (topology.get("flow") or {}).get("type")
+    seq_len: Optional[int] = None
+    if flow == "next_token_diffusion":
+        from neurobrix.core.flow.audio_utils import speaker_prompt_ids
+        seq_len = len(speaker_prompt_ids(container_tokenizer(root) if tokenizer is None else tokenizer, prompt, defaults))
+    elif flow == "dual_ar":
         from neurobrix.core.flow.dual_ar import prompt_length
-        return prompt_length(topology, defaults, container_tokenizer(root), {"global.prompt": prompt, **(voice or {})})
-    gen = str(generation_type(root) or "")
-    seq_len = prompt_tokens(root, prompt, defaults, enable_thinking, system) if gen.startswith("autoregressive") else None
-    if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):
-        from neurobrix.core.runtime_values import max_tokens_of
-        refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults)),
-                          "the model", int(window), "its context window; shorten the prompt or lower --max-tokens")
+        seq_len = prompt_length(topology, defaults, container_tokenizer(root) if tokenizer is None else tokenizer,
+                                {"global.prompt": prompt, **(voice or {})})
+    else:
+        gen = str(generation_type(root) or "")
+        if not gen.startswith("autoregressive"):
+            return None
+        from neurobrix.core.flow.audio_utils import words_to_say
+        seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system,
+                                chat_mode=chat_mode, tokenizer=tokenizer)
+    if check_window:
+        refuse_past_window(seq_len, defaults, asked, max_context=max_context)
     return seq_len

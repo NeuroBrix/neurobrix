@@ -41,18 +41,16 @@ from neurobrix.triton.scheduler.factory import TritonSchedulerFactory
 from neurobrix.triton.cfg.engine import TritonCFGEngine
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of, window_bound
-from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.lm_facts import NextTokenParts, head_component, lm_component, next_token_parts, token_table
 from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, sole_output, speech_latent_facts)
+    _require_default, declared_scheduler_config, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
-from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
-                                              speech_diffusion_prompt_ids)
+from neurobrix.core.flow.audio_utils import (most_spoken_steps, refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
+                                              speaker_prompt_ids)
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
@@ -83,13 +81,6 @@ def control_token_ids(tok, defaults):
     if bos_token_id is not None:
         valid.append(int(bos_token_id))
     return speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id, valid
-
-
-def speaker_prompt_ids(tok, prompt: str, defaults) -> List[int]:
-    """The LM's prompt context, the creator processor's (`speech_diffusion_prompt_ids`, contract 2.7.5): the flow
-    prefills it; the derived census keys its length from here."""
-    return speech_diffusion_prompt_ids(
-        lambda text, add_special: encode_nopad(tok, text, add_special=add_special), defaults, prompt, _WHERE)
 
 
 class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
@@ -162,11 +153,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires --prompt text.")
 
         prompt_ids = speaker_prompt_ids(tok, prompt, defaults)
-        # The bound: the request's, else the container's; a null (the creator decodes to the window) is the window
-        # the prompt leaves, tightened by the creator's max_length_times (contract 2.7.3/2.7.5, amendment 7)
-        max_steps = int(max_tokens_of(_ov, defaults, open_bound=lambda: window_bound(
-            defaults, len(prompt_ids),
-            times=read_fact(defaults, "max_length_times", where=_WHERE, kind=int))))
+        max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids))
         _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
         for comp in self._components():

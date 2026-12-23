@@ -134,6 +134,7 @@ def test_flow_context_kv_quant_and_chunked_prefill_log_gating(caplog):
 
 
 def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
+    from neurobrix.core.runtime.loader import RuntimePackage
     from neurobrix.triton.core.runtime.executor import RuntimeExecutor
     from neurobrix.triton.flow import autoregressive as ar_mod
 
@@ -143,7 +144,7 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     ex = object.__new__(RuntimeExecutor)
     ex.kv_quant = "int8"
     ex.chunked_prefill_tokens = 96
-    ex.pkg = SimpleNamespace(defaults={}, raw_config={}, arch_spec={}, topology={"flow": {"type": "autoregressive"}}, weights=None, path=Path("."))
+    ex.pkg = RuntimePackage(None, None, manifest={}, topology={"flow": {"type": "autoregressive"}}, variables={}, defaults={})
     ex.plan = SimpleNamespace(kv_cache_plan=None, residency_plan=None, memory_plan=None)
     ex.mode = "triton"
     ex.variable_resolver = SimpleNamespace(resolve=lambda *a, **k: {}, resolved={})

@@ -188,6 +188,26 @@ def on_host(alloc: Any) -> bool:
     return _device_of(alloc).startswith("cpu")
 
 
+def in_time_order(group: list, estimates: Mapping[str, Any]) -> list:
+    """The candidates of one rank, (score, name, allocations, ...) tuples, the shortest estimated time first and those
+    with no time after. Where one that computes every component on the accelerator has no time, there is nothing to
+    compare it with: those that compute a component on the host then follow every one that does not."""
+    hosted = {c[1]: any(on_host(a) for a in ((c[2] if len(c) > 2 else None) or {}).values()) for c in group}
+    timed = {name: isinstance(estimates.get(name), float) for name in hosted}
+    place_first = any(not timed[name] and not hosted[name] for name in hosted)
+    return sorted(group, key=lambda c: (place_first and hosted[c[1]], not timed[c[1]],
+                                        estimates[c[1]] if timed[c[1]] else 0.0))
+
+
+def said_of_the_times(estimated_s: Optional[float], estimates: Mapping[str, Any]) -> list:
+    """The lines `--explain-plan` prints of the times: the plan's and each candidate's, then for each one that has none
+    the fact it misses (it was weighed without a time, never dropped in silence)."""
+    times = "  ".join(f"{n}={v:.3g}s" if isinstance(v, float) else f"{n}=?" for n, v in estimates.items())
+    plan_s = "not estimated" if estimated_s is None else f"{estimated_s:.3g} s"
+    return [f"estimated       {plan_s}  ({times})",
+            *(f"no time         {n}: {v}" for n, v in estimates.items() if not isinstance(v, float))]
+
+
 def _devices_of(alloc: Any) -> list:
     """Every device string an allocation spans, in order (a `fgp:`/`tp:` list, a shard map's devices, or one device)."""
     out = []

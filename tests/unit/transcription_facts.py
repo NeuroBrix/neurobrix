@@ -19,7 +19,9 @@ def declared(drop=None, transcription=(), **over):
            "no_timestamps_token_id": NO_STAMPS, "forced_decoder_ids": [[1, EN], [2, TRANSCRIBE], [3, NO_STAMPS]],
            "suppress_tokens": [3, SOT, TRANSLATE, TRANSCRIBE, PREVIOUS, SILENCE], "begin_suppress_tokens": [40, EOS],
            "max_initial_timestamp_index": 50, "language_tokens": {"en": EN, "fr": FR},
-           "task_tokens": {"transcribe": TRANSCRIBE, "translate": TRANSLATE}, "transcription": block, **over}
+           "task_tokens": {"transcribe": TRANSCRIBE, "translate": TRANSLATE},
+           "generation": {"search": {"beam_size": 5, "best_of": 5, "patience": None, "length_penalty": None}},
+           "transcription": block, **over}
     block.pop(drop, None)
     out.pop(drop, None)
     return out
@@ -40,7 +42,7 @@ class Words:
 def sound(content, seed=0):
     """A recording of `content` mel frames and its window of silence, as `mel_dsp.whisper_sound` gives it."""
     mel = np.random.default_rng(seed).standard_normal((4, content + FRAMES)).astype(np.float32)
-    return {"mel": mel, "content": content, "frames": FRAMES}
+    return {"mel": mel, "content": content, "frames": FRAMES, "hop_length": 160, "sample_rate": 16000}
 
 
 def row(token, sure=30.0, silence=0.0):

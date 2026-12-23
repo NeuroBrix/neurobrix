@@ -170,11 +170,12 @@ def test_the_audio_towers_frames_are_pooled_to_the_projectors_width():
     """`pooled_frames_shape`: Voxtral's audio tower [1, 1500, 1280] reaches a projector reading 5120
     features as [1, 375, 5120] (the flow's reshape, the walk's 375 audio tokens); equal widths or a
     width that does not divide are left alone."""
-    from neurobrix.triton.flow.audio_llm import pooled_frames_shape
+    from neurobrix.core.flow.audio_utils import pooled_frames_shape
     assert pooled_frames_shape([1, 1500, 1280], 5120) == [1, 375, 5120]
     assert pooled_frames_shape([1, 1502, 1280], 5120) == [1, 375, 5120]
     assert pooled_frames_shape([1, 141, 4096], 4096) is None
     assert pooled_frames_shape([1, 10, 1000], 1500) is None
+    assert pooled_frames_shape([10, 1280], 5120) is None, "one vector a sound holds no frame to group"
 
 
 def test_the_extent_bisection_evaluates_both_ends_of_a_short_range():

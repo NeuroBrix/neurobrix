@@ -18,14 +18,13 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
-# The flows that bound a generation with the request's max_tokens over the container's, one file per branch.
+# The flows that bound a generation with the request's max_tokens over the container's, one file per branch or the one both read.
 SITES = [
     "pytorch/core/flow/dual_ar.py",
-    "pytorch/core/flow/next_token_diffusion.py",
     "pytorch/core/flow/tts_llm.py",
     "core/runtime/prompt_length.py",
+    "core/flow/audio_utils.py",
     "triton/flow/dual_ar.py",
-    "triton/flow/next_token_diffusion.py",
     "triton/flow/tts_llm.py",
     "triton/flow/autoregressive.py",
 ]

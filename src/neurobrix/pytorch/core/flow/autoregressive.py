@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
 from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of, token_table
+from neurobrix.core.runtime_values import state_the_open_bound
 from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
@@ -1065,6 +1066,15 @@ class AutoregressiveHandler(FlowHandler):
             sync_plan(self.ctx.plan)
 
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
+        device = self._parse_device()
+        input_ids = self._tokenize(gen_info, device)
+        batch_size = input_ids.shape[0]
+        _phase_mark("flow.tokenized", None, _mem_note)
+        # Pass prompt token IDs to generator for repetition penalty context.
+        # HuggingFace penalizes tokens from BOTH prompt and generated text.
+        prompt_ids = [int(t) for t in input_ids[0].tolist()]
+        if gen_type == "autoregressive_text":        # an image is as long as its grid
+            state_the_open_bound(self.ctx, len(prompt_ids))
         session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -1073,14 +1083,7 @@ class AutoregressiveHandler(FlowHandler):
                                                        self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
-        device = self._parse_device()
         generator.set_generation_params(device=torch.device(device))
-        input_ids = self._tokenize(gen_info, device)
-        batch_size = input_ids.shape[0]
-        _phase_mark("flow.tokenized", None, _mem_note)
-        # Pass prompt token IDs to generator for repetition penalty context.
-        # HuggingFace penalizes tokens from BOTH prompt and generated text.
-        prompt_ids = [int(t) for t in input_ids[0].tolist()]
         generator.set_prompt_ids(prompt_ids)
         _dev_sync()
         # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the
@@ -1492,42 +1495,21 @@ class AutoregressiveHandler(FlowHandler):
         if prompt is None:
             raise RuntimeError("ZERO FALLBACK: autoregressive_generation requires 'global.prompt' or 'global.input_token_ids'.")
         _defs = self.ctx.pkg.defaults
-        if _defs.get("tts_prompt_template") or _defs.get("voices"):
-            from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
-            prompt = apply_tts_template(
-                prompt, _defs.get("tts_prompt_template"),
-                voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
-                defaults=_defs,
-            )
+        from neurobrix.core.flow.audio_utils import words_to_say
+        prompt = words_to_say(prompt, _defs, self.ctx.variable_resolver.resolved)
 
         if "tokenizer" not in self.ctx.modules:
             raise RuntimeError("ZERO FALLBACK: autoregressive_generation requires 'tokenizer' module.")
 
-        tp = TextProcessor(
-            tokenizer=self.ctx.modules["tokenizer"],
-            defaults=self.ctx.pkg.defaults,
-            topology=self.ctx.pkg.topology,
-            variable_resolver=self.ctx.variable_resolver,
-        )
-
-        gen_type = gen_info.get("type")
-        defaults = self.ctx.pkg.defaults
-
-        # CFG check (image only)
-        use_cfg = False
-        if gen_type == "autoregressive_image":
-            _, use_cfg = guidance_cascade(self.ctx.pkg.topology, defaults, self.ctx.variable_resolver.resolved,
-                                          self.ctx.pkg.cache_path)
-
-        input_ids_cond = tp.tokenize(prompt, device, is_unconditional=False)
-
-        if use_cfg:
-            input_ids_uncond = tp.tokenize(prompt, device, is_unconditional=True)
-            input_ids = torch.cat([input_ids_cond, input_ids_uncond], dim=0)
-        else:
-            input_ids = input_ids_cond
-
-        return input_ids
+        tokenizer, resolved = self.ctx.modules["tokenizer"], self.ctx.variable_resolver.resolved
+        if gen_info.get("type") == "autoregressive_image":          # [cond, uncond] where the image head guides
+            from neurobrix.core.runtime.prompt_length import image_creation_ids
+            _, use_cfg = guidance_cascade(self.ctx.pkg.topology, _defs, resolved, self.ctx.pkg.cache_path)
+            return torch.tensor([image_creation_ids(tokenizer, prompt, _defs, resolved.get("global.system"), without_prompt)
+                                 for without_prompt in ((False, True) if use_cfg else (False,))],
+                                dtype=torch.long, device=device)
+        return TextProcessor(tokenizer=tokenizer, defaults=_defs, topology=self.ctx.pkg.topology,
+                             variable_resolver=self.ctx.variable_resolver).tokenize(prompt, device)
 
     def _unload_non_lm_weights(self, gen_info: Dict) -> None:
         """Unload component weights after generation."""

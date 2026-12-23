@@ -7,7 +7,6 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.vision import video_frames, visual
-from neurobrix.core.module.vision.visual import Visual, VisualGroup
 from neurobrix.core.module.vision.visual_facts import _three
 
 
@@ -53,12 +52,6 @@ def test_a_grid_of_slices_holds_whole_columns_and_rows():
         if grid is not None:
             many = min(math.ceil(wide * 200 / 100 ** 2), 9)
             assert grid[0] * grid[1] in (many - 1, many, many + 1)
-
-
-def test_what_is_written_around_a_group_is_counted_for_every_group():
-    groups = tuple(VisualGroup((4,), (1, 2, 2), at) for at in (0.0, 1.0, 2.0))
-    film = Visual("video", (), groups, {"type": "native_patch_grid_video", "frame_layout": "12345"})
-    assert film.count == 12 and film.positions == 12 + 2 * 3 + 5 * 3
 
 
 def test_a_weight_of_a_graph_is_no_input_of_it():

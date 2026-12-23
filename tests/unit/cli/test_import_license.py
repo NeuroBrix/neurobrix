@@ -112,7 +112,7 @@ def _args(accept_license=False):
 @pytest.fixture(autouse=True)
 def _isolated_state(monkeypatch, tmp_path):
     """Isolate acceptance file + cache/store dirs; clear the env override."""
-    monkeypatch.setattr(reg, "_ACCEPTANCES_FILE", tmp_path / "license_acceptances.json")
+    monkeypatch.setattr(reg, "license_acceptances_file", lambda: tmp_path / "license_acceptances.json")
     monkeypatch.setattr(reg, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(reg, "STORE_DIR", tmp_path / "store")
     monkeypatch.delenv("NBX_ACCEPT_LICENSE", raising=False)
@@ -144,7 +144,7 @@ def test_a_model_without_a_license_is_free_no_question(monkeypatch, capsys, engi
     with pytest.raises(_GatePassed):
         reg.cmd_import(_args())
     out = capsys.readouterr().out + engine_log()     # the result on stdout, the notice and errors logged
-    assert "LICENSE NOTICE" not in out and not reg._ACCEPTANCES_FILE.exists()
+    assert "LICENSE NOTICE" not in out and not reg.license_acceptances_file().exists()
 
 
 # ── Non-interactive terminal without flag/env → guidance, exit 1 ──────
@@ -201,7 +201,7 @@ def test_accept_license_flag_records_and_proceeds(monkeypatch, capsys, engine_lo
     assert FULL_LICENSE_URL in out
     assert "License accepted via --accept-license." in out
 
-    data = json.loads(reg._ACCEPTANCES_FILE.read_text())
+    data = json.loads(reg.license_acceptances_file().read_text())
     assert data[MODEL_REF]["license"] == LICENSE_ID
 
 
@@ -216,7 +216,7 @@ def test_env_var_records_and_proceeds(monkeypatch, capsys, engine_log):
     out = capsys.readouterr().out + engine_log()     # the result on stdout, the notice and errors logged
     assert "License accepted via NBX_ACCEPT_LICENSE=1." in out
 
-    data = json.loads(reg._ACCEPTANCES_FILE.read_text())
+    data = json.loads(reg.license_acceptances_file().read_text())
     assert data[MODEL_REF]["license"] == LICENSE_ID
 
 
@@ -224,8 +224,8 @@ def test_env_var_records_and_proceeds(monkeypatch, capsys, engine_log):
 
 
 def test_legacy_bare_name_entry_honored_and_migrated(monkeypatch, capsys, engine_log):
-    reg._ACCEPTANCES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    reg._ACCEPTANCES_FILE.write_text(json.dumps(
+    reg.license_acceptances_file().parent.mkdir(parents=True, exist_ok=True)
+    reg.license_acceptances_file().write_text(json.dumps(
         {NAME: {"license": LICENSE_ID, "accepted_at": "2026-01-01T00:00:00+00:00"}}
     ))
     _install_registry_api(monkeypatch, _gate_passed)
@@ -235,20 +235,20 @@ def test_legacy_bare_name_entry_honored_and_migrated(monkeypatch, capsys, engine
     with pytest.raises(_GatePassed):
         reg.cmd_import(_args())
 
-    data = json.loads(reg._ACCEPTANCES_FILE.read_text())
+    data = json.loads(reg.license_acceptances_file().read_text())
     assert MODEL_REF in data
     assert NAME not in data
     assert data[MODEL_REF]["license"] == LICENSE_ID
 
 
 def test_is_license_accepted_migrates_bare_key_directly():
-    reg._ACCEPTANCES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    reg._ACCEPTANCES_FILE.write_text(json.dumps(
+    reg.license_acceptances_file().parent.mkdir(parents=True, exist_ok=True)
+    reg.license_acceptances_file().write_text(json.dumps(
         {NAME: {"license": LICENSE_ID, "accepted_at": "2026-01-01T00:00:00+00:00"}}
     ))
 
     assert reg._is_license_accepted(ORG, NAME) is True
-    data = json.loads(reg._ACCEPTANCES_FILE.read_text())
+    data = json.loads(reg.license_acceptances_file().read_text())
     assert MODEL_REF in data and NAME not in data
     # Idempotent on the migrated file.
     assert reg._is_license_accepted(ORG, NAME) is True
