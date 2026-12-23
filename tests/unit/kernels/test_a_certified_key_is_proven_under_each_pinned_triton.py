@@ -98,8 +98,8 @@ def test_a_key_filed_under_one_generator_is_reproven_under_the_other(tmp_path):
     cover = G.GeneratorCover([other], run=run)
     cover.bind(_A)
     va, vb = _A.split()[1], _B.split()[1]
-    cover.note(C.entry_for_generator, "matmul", "(1, 2)", _entry(va))                              # owed
-    cover.note(C.entry_for_generator, "matmul", "(3, 4)", _entry(va, variants={"g": _entry(vb)}))  # served under both
+    cover.note(16, "matmul", "(1, 2)", _entry(va))                              # owed
+    cover.note(16, "matmul", "(3, 4)", _entry(va, variants={"g": _entry(vb)}))  # served under both
     args = types.SimpleNamespace(profile="volta", vendor=None, out=str(tmp_path / "draft"), working_set_mb=None,
                                  allow_uncheckpointed=True, allow_off_protocol_clock=False)
     rcs = cover.reprove_owed(G.child_argv(args), tmp_path / "owed", say=lambda *_: None)
@@ -131,7 +131,7 @@ def test_the_card_is_given_back_before_the_reproof_that_needs_it(tmp_path, monke
     cover.bind(_A)
     cover.reprove_owed([], tmp_path / "owed", say=said.append)
     assert order == ["asked"]
-    cover.note(C.entry_for_generator, "matmul", "(1, 2)", _entry(_A.split()[1]))
+    cover.note(16, "matmul", "(1, 2)", _entry(_A.split()[1]))
     cover.reprove_owed([], tmp_path / "owed", say=said.append)
     assert order == ["asked", "card back", "child"]
     assert [line for line in said if "given back" in line] == [
@@ -172,7 +172,91 @@ def test_the_pass_s_writer_binds_the_cover_and_owes_each_key_it_files(tmp_path, 
 def test_certify_hands_the_cover_to_its_writer():
     """`certify` builds the pass's writer with the cover it was given (driving `certify` itself needs a card)."""
     import inspect
-    assert "_BoundedWriter(vendor, profile, generators=generators)" in inspect.getsource(certify)
+    assert "_BoundedWriter(vendor, profile, generators=generators, memory_class=certifying_class)" in inspect.getsource(certify)
+
+
+def _proven(gen, block, day, memory_mb=16384):
+    """What a certification under `gen` of the setting `block` files, on that day."""
+    return {"config": {"kwargs": {"BLOCK_M": block}, "num_warps": 2, "num_stages": 4}, "excluded": [],
+            "proof": {"date": f"2026-12-{day:02}T00:00:00+00:00", "backend": {"name": "cuda", "triton": gen.split()[1]},
+                      "machine": {"device": {"memory_mb": memory_mb}}, "deviation": 1e-7, "tolerance": 1e-4}}
+
+
+def _tree(*proven):
+    entries = {}
+    for one in proven:
+        C.file_certification(entries, "(1, 2)", one)
+    return entries
+
+
+@pytest.mark.parametrize("filed, block", [
+    ([(_A, 32, 1), (_B, 32, 2), (_A, 64, 3)], 64),                        # proven again under the first, another setting
+    ([(_A, 32, 1), (_B, 32, 2), (_A, 32, 3)], None),                      # the same one: the other's proof still holds
+    ([(_A, 32, 1), (_B, 64, 2)], None),                                   # the other's is the last: it failed 32 and swept
+    ([(_A, 32, 2), (_B, 64, 2)], None),
+    ([(_A, 32, 1), (_B, 32, 2), (_A, 64, 3, 32768)], None),               # another card's own setting
+])
+def test_a_setting_older_than_another_generator_s_is_told_by_the_last_one_proven(filed, block):
+    found = G.newer_setting(16, _B, [_A], _tree(*(_proven(*one) for one in filed))["(1, 2)"])
+    assert (found and found["config"]["kwargs"]["BLOCK_M"]) == block
+    assert G.newer_setting(None, _B, [_A], _tree(*(_proven(*one) for one in filed))["(1, 2)"]) is None
+
+
+def test_a_newer_setting_is_found_across_two_trees_and_on_each_memory_class():
+    draft, shipped = _tree(_proven(_A, 64, 3))["(1, 2)"], _tree(_proven(_A, 32, 1), _proven(_B, 32, 2))["(1, 2)"]
+    assert G.newer_setting(16, _B, [_A], draft, shipped)["config"]["kwargs"]["BLOCK_M"] == 64
+    assert G.newer_setting(16, _B, [_A], None, shipped) is None and G.newer_setting(16, _B, [_A], draft) is None
+    big = _tree(_proven(_A, 32, 1), _proven(_B, 32, 2), _proven(_A, 64, 3, 32768))["(1, 2)"]
+    assert G.newer_setting(32, _B, [_A], big)["config"]["kwargs"]["BLOCK_M"] == 64
+
+
+@pytest.mark.parametrize("sound", [True, False])
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_key_proven_again_ends_with_one_setting_under_both_generators(tmp_path, monkeypatch, cut, sound):
+    """One tree that holds 32 under both; a pass under the first chooses 64, then its child runs under the second: 64 is
+    proven there, not swept, and 32 leaves. A pass cut before its child leaves it to the next one. Where 64 fails under the
+    second, what that one sweeps is the last one proven: a pass of its own, not a child, offers it to the first."""
+    from neurobrix.triton.kernels import autotune_certify as A
+    path = tmp_path / "volta" / "matmul.fp32.json"
+    entries = _tree(_proven(_A, 32, 1), _proven(_B, 32, 2))
+    monkeypatch.setattr(C, "output_dtype", lambda tuner, key: "fp32")
+    monkeypatch.setattr(C, "describe_key", lambda tuner, key: str(key))
+    monkeypatch.setattr(C, "file_for", lambda *a, **k: path)
+    monkeypatch.setattr(C, "read_refused", lambda p: {})
+    monkeypatch.setattr(A, "_file_entries", lambda cache, dtype, p: entries)
+    monkeypatch.setattr(A, "_tolerance", lambda *a: 1e-4)
+    monkeypatch.setattr(A, "_num_stages_space", lambda *a: [4])
+    monkeypatch.setattr(A, "_release_between_keys", lambda: None)
+    monkeypatch.setattr(A, "unit_owed", lambda *a: False)
+    monkeypatch.setattr(A, "_count_certified", lambda *a: None)          # it says the times of a proof: this one has none
+    did, day = [], iter(range(3, 28))
+
+    def a_pass(gen, best, *flags):
+        monkeypatch.setattr(A, "_backend", lambda: {"name": "cuda", "triton": gen.split()[1]})
+
+        def certify_key(qual, tuner, key, tol, rng, only_config=None, **k):
+            did.append((gen, only_config["kwargs"]["BLOCK_M"] if only_config else "swept"))
+            if only_config and not sound:
+                raise RuntimeError("fails the oracle here")
+            return _proven(gen, only_config["kwargs"]["BLOCK_M"] if only_config else best, next(day))
+        monkeypatch.setattr(A, "certify_key", certify_key)
+        other = _python(tmp_path, "other")
+        cover = G.GeneratorCover([other], run=_Run({other: _B if gen == _A else _A}))
+        writer = A._BoundedWriter("nvidia", "volta", write=lambda *a, **k: None, generators=cover, memory_class=16)
+        summary = {"skipped": 0, "certified": 0, "failed": 0, "unreachable": 0, "excluded_configs": 0, "kernels": {}, "started": 0.0}
+        A._certify_loop({"matmul": [(1, 2)]}, {"matmul": types.SimpleNamespace()}, "nvidia", "volta", tmp_path, None,
+                        "only missing" in flags, False, "reprove" in flags, {"memory_mb": 16384}, 16, None, 0, None,
+                        summary, lambda *_: None, writer, None)
+        return cover.owed[_B if gen == _A else _A]
+    assert a_pass(_A, 64) == ["matmul::(1, 2)"]
+    if cut:
+        assert a_pass(_A, 16, "only missing") == ["matmul::(1, 2)"], "the resumed pass proves nothing and owes it still"
+    assert a_pass(_B, 128, "only missing", "reprove") == ([] if sound else ["matmul::(1, 2)"])
+    assert did == [(_A, "swept"), (_B, 64), *([] if sound else [(_B, "swept")])]
+    served = [C.served_for_memory_gb(entries["(1, 2)"], 16, g)["config"]["kwargs"]["BLOCK_M"] for g in (_A, _B)]
+    assert served == ([64, 64] if sound else [64, 128])
+    assert a_pass(_A, 16, "only missing") == [] and a_pass(_B, 16, "only missing", "reprove") == ([] if sound else ["matmul::(1, 2)"])
+    assert len(did) == (2 if sound else 3), "nothing is proven twice"
 
 
 def _bound_cover(tmp_path, rc=0):
@@ -182,7 +266,7 @@ def _bound_cover(tmp_path, rc=0):
     run = _Run({other: _B}, rc=rc)
     cover = G.GeneratorCover([other], run=run)
     cover.bind(_A)
-    cover.note(C.entry_for_generator, "matmul", "(1, 2)", _entry(_A.split()[1]))                 # owed to the other
+    cover.note(16, "matmul", "(1, 2)", _entry(_A.split()[1]))                 # owed to the other
     return cover, run, other
 
 

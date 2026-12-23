@@ -45,6 +45,7 @@ H = _tuning.autotune_harness()
 F = _tuning.oracles()
 from nbxtensor.dtype import policy as _policy
 from nbxtensor.dtype import itemsize as _isz
+from neurobrix.triton.kernels.certify_generators import newer_setting, other_generators
 import logging
 _log = logging.getLogger(__name__)
 
@@ -1822,7 +1823,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                                "excluded_configs": 0, "key_source": key_source, "started": time.time()}
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
-    writer = _BoundedWriter(vendor, profile, generators=generators)
+    writer = _BoundedWriter(vendor, profile, generators=generators, memory_class=certifying_class)
     try:
         return _certify_loop(keys_a_launch_forms(shapes, summary, log), tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
@@ -1861,8 +1862,9 @@ class _BoundedWriter:
     is measured (refused when another pinned generator has no interpreter), and told of every key done (`owe`)."""
 
     def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time,
-                 generators=None):
+                 generators=None, memory_class: Optional[int] = None):
         self.vendor, self.profile, self.share, self.clock = vendor, profile, share, clock
+        self.memory_class = memory_class
         self.generators = generators
         if generators is not None:
             generators.bind(C.proof_backend({"backend": _backend()}))
@@ -1881,9 +1883,10 @@ class _BoundedWriter:
 
     def owe(self, qual: str, ktext: str, *held: Optional[Dict]) -> None:
         """A key this generator is done with, filed now or by an earlier pass that was cut: still unserved under another
-        pinned generator by every entry `held` for it, it is re-proven there after the pass."""
+        pinned generator by every entry `held` for it, or served there with an older setting, it is re-proven there after
+        the pass."""
         if self.generators is not None:
-            self.generators.note(C.entry_for_generator, qual, ktext, *held)
+            self.generators.note(self.memory_class, qual, ktext, *held)
 
     def flush(self, path: Path) -> None:
         fresh = self.pending.pop(path, None)
@@ -2011,6 +2014,8 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
     if not reprove_generator:
         return None, None
     running = C.proof_backend({"backend": _backend()})
+    if (newer := newer_setting(certifying_class, running, other_generators(running), entries.get(ktext))) is not None:
+        return newer, C.proof_backend(newer["proof"])       # proven here before, with a setting another generator left since
     heads = C.serving_heads(entries.get(ktext), certifying_class)
     stored = next((h for h in heads if C.reproof_source(h, running)), heads[0] if heads else None)
     return stored, C.reproof_source(stored, running)
@@ -2094,7 +2099,7 @@ def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unc
               summary):
     """(True, None) where this key is proven already, on any memory of the profile - in the engine's `shipped` entries
     (None: not asked) or in the draft's `entries`, under the running code generator (the one the runtime serves), and,
-    with `--reprove-unclocked`, at a recorded clock. Else (False, owed): `owed` is the certificate whose configuration is
+    with `--reprove-unclocked`, at a recorded clock, with `--reprove-generator`, with the last setting proven. Else (False, owed): `owed` is the certificate whose configuration is
     kept, proven and timed once while the matrix unit's tiles are measured beside it (`unit_owed`), or None. A pass that
     only re-proves what is stored (`measures_units` False) chooses no tile: a proven key owes it nothing."""
     if shipped is not None and _covered_by_shipped(shipped, qual, key, ktext, cls, reprove_unclocked, reprove_generator,
@@ -2102,7 +2107,8 @@ def _coverage(qual, key, ktext, entries, shipped, cls, only_missing, reprove_unc
         summary["covered_by_shipped"] = summary.get("covered_by_shipped", 0) + 1
         return True, None
     running = C.proof_backend({"backend": _backend()})
-    if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running):
+    if not C.coverage_asked(entries, ktext, cls, only_missing, reprove_unclocked, reprove_generator, running) or (
+            reprove_generator and newer_setting(cls, running, other_generators(running), entries.get(ktext)) is not None):
         return False, None
     held = C.served_for_memory_gb(entries.get(ktext), cls, running) if only_missing else None
     owed = held if measures_units and unit_owed(qual, key, held) else None
