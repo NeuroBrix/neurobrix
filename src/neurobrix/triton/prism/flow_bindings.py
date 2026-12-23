@@ -218,7 +218,7 @@ class FlowBindings:
         the CLIP view of the container's processor, when the topology feeds `comp` the image view and the
         flow declares no VLM preprocessing of its own (`input_processor.prepare_image_inputs`'s own branch), or the
         container-declared vision extent for a VLM vision tower planned without an image; None
-        otherwise."""
+        otherwise, an upscaler's network among them: it reads the request's image at its own size."""
         if self.flow.get("vlm"):
             return self._vlm_declared_pixel_view(comp)
         if self.cache_path is None:
@@ -228,7 +228,9 @@ class FlowBindings:
         if not names:
             return None
         # the image view's preprocessing: the container's one preprocessor (contract 2.5, amendment 17)
-        from neurobrix.core.module.vision.visual_facts import clip_view_facts
+        from neurobrix.core.module.vision.visual_facts import clip_view_facts, front_end
+        if front_end(self.cache_path) == "upscaler_image":
+            return None
         facts = clip_view_facts(self.cache_path)
         shape = (1, 3, facts["height"], facts["width"])
         return {n: shape for n in names}
