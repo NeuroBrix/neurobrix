@@ -97,10 +97,10 @@ dependencies = [
     # the Mandarin dictionaries it calls. They run in a process of their own (`core/components/misaki_process.py`),
     # never in the engine's. Where their wheels are published; elsewhere a voice model is refused by name.
     "misaki-ng[en-core,zh]==0.9.4.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.11')",
-    # Japanese: MeCab, and the kana of its readings; its dictionary, in no package, is
-    # `neurobrix setup --dictionary`'s. Asked for where fugashi's wheels are published; elsewhere a request in Japanese is refused by name
-    "fugashi>=1.5.2; ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')) and python_version < '3.15'",
-    "jaconv>=0.5.0; ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')) and python_version < '3.15'",
+    # Japanese: MeCab (benkelaya/fugashi, MIT+BSD-3-Clause, 6 targets cp310-cp315), and the kana of its readings; its
+    # dictionary, in no package, is `neurobrix setup --dictionary`'s.
+    "fugashi-ng==1.5.2.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    "jaconv>=0.5.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # N-gram language model scoring for TDT MAES shallow fusion (benkelaya/kenlm, LGPL-2.1, 6 targets cp310-cp315).
     "kenlm-ng==0.3.0.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # Registry + CLI
