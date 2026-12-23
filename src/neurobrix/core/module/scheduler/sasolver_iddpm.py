@@ -336,6 +336,8 @@ def resolve_scheduler_choice(
         if requested_scheduler else (None, None, None, None, [])
     )
     if requested_flow_shift is None:
+        if where == "modules/scheduler/scheduler_config.json":
+            return None, None, d_steps, d_cfg, info
         return cfg, where, d_steps, d_cfg, info
     val = float(requested_flow_shift)
     if val <= 0:

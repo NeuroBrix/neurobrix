@@ -269,16 +269,11 @@ def container_upscale_factor(pkg) -> int:
     by name when absent."""
     import json as _json
     from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-    topo = pkg.topology or {}
-    comps = list((topo.get("components") or {}))
-    flow = topo.get("flow") or {}
-    face_cfg = flow.get("face_enhance") if isinstance(flow.get("face_enhance"), dict) else {}
-    face_comps = {face_cfg.get("detector"), face_cfg.get("restorer")} - {None}
-    main_comps = [c for c in comps if c not in face_comps]
-    if len(main_comps) != 1:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): an upscaler has one main component; topology.json names {comps}.")
-    prof = pkg.cache_path / "components" / main_comps[0] / "profile.json"
-    where = f"components/{main_comps[0]}/profile.json config"
+    comps = list(((pkg.topology or {}).get("components") or {}))
+    if len(comps) != 1:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): an upscaler has one component; topology.json names {comps}.")
+    prof = pkg.cache_path / "components" / comps[0] / "profile.json"
+    where = f"components/{comps[0]}/profile.json config"
     config = (_json.loads(prof.read_text(encoding="utf-8")) if prof.is_file() else {}).get("config")
     return read_fact(config if config is not None else {}, "upscale", where=where, kind=int, allowed=(2, 4, 8))
 

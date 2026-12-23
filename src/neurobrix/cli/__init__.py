@@ -599,8 +599,6 @@ def _add_upscale_subparser(subparsers):
                                 help='Patch padding override for patch-based upscalers')
     upscale_parser.add_argument('--pad-size', type=int, default=None, dest='pad_size',
                                 help='Edge pad size override for patch-based upscalers')
-    upscale_parser.add_argument('--face-enhance', action='store_true', default=False, dest='face_enhance',
-                                help='Run container-declared face restoration on upscaled output')
     upscale_parser.add_argument('--fps', type=float, default=None,
                                 help='Output frame rate override when upscaling a video')
 

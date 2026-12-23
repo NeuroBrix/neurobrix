@@ -462,7 +462,7 @@ class InferenceEngine:
                         "ext": "global.ext", "tile": "global.tile", "tile_pad": "global.tile_pad",
                         "tile_overlap": "global.tile_overlap", "pre_pad": "global.pre_pad",
                         "patches_size": "global.patches_size", "padding": "global.padding",
-                        "pad_size": "global.pad_size", "face_enhance": "global.face_enhance", "batch_image_index": "global.batch_image_index",
+                        "pad_size": "global.pad_size", "batch_image_index": "global.batch_image_index",
                         "mask_path": "global.mask_path", "input_video": "global.input_video"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
@@ -575,30 +575,36 @@ class InferenceEngine:
             return None
         from pathlib import Path
         import tempfile
+        from neurobrix.core.module.vision.upscale_patches import tiling_of
         from neurobrix.core.module.vision.upscale_pipeline import (
-            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, make_face_callbacks, run_upscale_path,
+            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, run_upscale_path,
         )
         src = asked.get("input_video") or asked.get("image_path")
         if not src:
             return None
         opts = extract_upscale_options(asked)
-        adv_keys = ("outscale", "alpha_upsampler", "ext", "face_enhance", "input_video", "fps", "pre_pad", "pad_size")
-        needs_adv = any(opts.get(k) is not None for k in adv_keys)
+        adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
+        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
+        if not needs_adv and Path(str(src)).is_file():
+            import numpy as np
+            try:
+                import cv2
+                _raw = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+                needs_adv = _raw is not None and (_raw.dtype == np.uint16 or _raw.ndim == 2 or (_raw.ndim == 3 and _raw.shape[2] == 4))
+            except ImportError:
+                from PIL import Image
+                with Image.open(str(src)) as _im:
+                    needs_adv = _im.mode not in ("RGB",)
         if not needs_adv:
-            from PIL import Image
-            with Image.open(str(src)) as _im:
-                needs_adv = _im.mode not in ("RGB",)
-            if not needs_adv:
-                return None
+            return None
         input_var = next((k for k in inputs if k.startswith("global.") and k not in ("global.mode",)), "global.pixel_values")
         def _run_arr(arr_nchw, tile_ov):
             res = self._executor.execute({input_var: arr_nchw, **tile_ov})
             return extract_upscaler_output_np(res, self._executor, self._pkg)
         scale = container_upscale_scale(self._pkg.cache_path, self._pkg.topology)
-        faces = make_face_callbacks(self._executor, self._pkg.topology) if opts.get("face_enhance") else None
         with tempfile.TemporaryDirectory() as td:
             out_p = Path(td) / ("out.mp4" if asked.get("input_video") else "out.png")
-            saved = run_upscale_path(Path(str(src)), out_p, self._pkg.cache_path, scale, _run_arr, opts, topology=self._pkg.topology, face_callbacks=faces)
+            saved = run_upscale_path(Path(str(src)), out_p, self._pkg.cache_path, scale, _run_arr, opts, topology=self._pkg.topology)
             return {"_prebuilt_bytes": saved[0].read_bytes(), "_prebuilt_ext": saved[0].suffix}
 
     def generate_steps(self, prompt: str = "", **kwargs):

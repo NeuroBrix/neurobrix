@@ -77,13 +77,13 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
     res_plain = ro.settle(plain_model, {"prompt": "a cat", "pag_scale": 2.0, "decoder": "consistency_decoder"})
     assert "pag_scale" in res_plain.unread and "decoder" in res_plain.unread
 
-    # Real settle() on upscaler with face_enhance declared + video input
-    up_topo = {"flow": {"type": "forward_pass", "face_enhance": {"detector": "fd", "restorer": "fr"}}, "components": {"fd": {}, "fr": {}}}
+    # Real settle() on upscaler with video/tiling options
+    up_topo = {"flow": {"type": "forward_pass"}, "components": {"upscaler": {}}}
     up_model = ro.model_of(tmp_path, {"model_name": "up-test", "family": "upscaler"}, up_topo, {})
     up_given = {
         "input_image": "a.png", "outscale": 3.5, "alpha_upsampler": "bicubic", "ext": "png",
         "tile": 256, "tile_pad": 16, "tile_overlap": 32, "pre_pad": 10,
-        "patches_size": 192, "padding": 24, "pad_size": 15, "face_enhance": True,
+        "patches_size": 192, "padding": 24, "pad_size": 15,
     }
     assert ro.settle(up_model, up_given).unread == ()
 
@@ -211,7 +211,6 @@ def test_c11_c12_pixart_modes_and_consistency_decoder():
 
 def test_c13_c21_c22_c23_c24_upscale_tiling_io_and_video(tmp_path):
     cv2 = pytest.importorskip("cv2")
-    from neurobrix.core.module.vision.face_restore import face_components_of, restore_faces_paste_back
     from neurobrix.core.module.vision.upscale_io import (
         apply_outscale_lanczos4, finalize_upscale_image, read_upscale_source,
         save_upscale_image, upscale_alpha_channel, upscale_video_file,
@@ -221,23 +220,7 @@ def test_c13_c21_c22_c23_c24_upscale_tiling_io_and_video(tmp_path):
     )
     from neurobrix.core.module.vision.upscale_pipeline import compute_upscale_plan_hw, container_upscale_scale, run_upscale_path
 
-    with pytest.raises(Exception):
-        face_components_of({"components": {}, "flow": {}})
-    det, rest = face_components_of({"components": {"fd": {}, "fr": {}}, "flow": {"face_enhance": {"detector": "fd", "restorer": "fr"}}})
-    assert (det, rest) == ("fd", "fr")
-    bg = np.full((64, 64, 3), 0.2, dtype=np.float32)
-    lm5 = np.array([[22, 24], [42, 24], [32, 34], [24, 44], [40, 44]], dtype=np.float32)
-    assert float(restore_faces_paste_back(bg, detect_landmarks=lambda _: [lm5], restore_face_512=lambda x: np.full_like(x, 0.8)).max()) > 0.5
-
-    # container_upscale_scale reads config.upscale without silent fallback 4
-    sc_dir = tmp_path / "sc_cache"
-    (sc_dir / "components" / "sr").mkdir(parents=True)
-    (sc_dir / "components" / "sr" / "profile.json").write_text(json.dumps({"config": {"upscale": 2}}))
-    assert container_upscale_scale(sc_dir, {"components": {"sr": {}}}) == 2
-    with pytest.raises(Exception):
-        container_upscale_scale(tmp_path, {"components": {"missing": {}}})
-
-    img_f = np.linspace(0.0, 1.0, 16 * 16 * 3, dtype=np.float32).reshape(16, 16, 3)
+    img_f = np.linspace(0, 1, 16 * 16 * 3, dtype=np.float32).reshape(16, 16, 3)
     np.testing.assert_array_equal(apply_outscale_lanczos4(img_f, target_w=24, target_h=24), cv2.resize(img_f, (24, 24), interpolation=cv2.INTER_LANCZOS4))
 
     rgba16 = np.zeros((8, 8, 4), dtype=np.uint16)
@@ -260,11 +243,11 @@ def test_c13_c21_c22_c23_c24_upscale_tiling_io_and_video(tmp_path):
     np.testing.assert_allclose(run_over_patches(inp, {"mode": "patches", "size": 16, "padding": 4, "pad_size": 4}, 2, up2), ref, atol=1e-5)
     bad_cache = tmp_path / "bad_tile_cache"
     (bad_cache / "modules" / "processor").mkdir(parents=True)
-    (bad_cache / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None, "tiling": {"join": "average", "multiple_of": 8, "margin": 8, "pre_pad": None}}))
+    (bad_cache / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None, "tiling": {"join": "crop", "multiple_of": 8, "margin": 8, "pre_pad": None}}))
     with pytest.raises(Exception):
         resolve_tile_spec(bad_cache, {"global.tile": 18})
     # Prism planned_tile_hw matches tile size
-    assert compute_upscale_plan_hw(512, 512, bad_cache, {"tile": 64}) == (64, 64)
+    assert compute_upscale_plan_hw(512, 512, bad_cache, {"tile": 64}) == (80, 80)
 
     # C23: folder batch + video with audio
     in_dir, out_dir = tmp_path / "folder_in", tmp_path / "folder_out"

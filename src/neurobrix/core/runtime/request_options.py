@@ -68,7 +68,6 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "alpha_upsampler": "--alpha-upsampler", "ext": "--ext", "tile": "--tile",
          "tile_pad": "--tile-pad", "tile_overlap": "--tile-overlap", "pre_pad": "--pre-pad",
          "patches_size": "--patches-size", "padding": "--padding", "pad_size": "--pad-size",
-         "face_enhance": "--face-enhance",
          "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
          "length_penalty": "--length-penalty",
          "condition_on_previous_text": "--condition-on-previous-text",
@@ -356,8 +355,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "pre_pad": lambda m, g: m.family == "upscaler",
     "patches_size": lambda m, g: m.family == "upscaler",
     "padding": lambda m, g: m.family == "upscaler",
-    "pad_size": lambda m, g: m.family == "upscaler",
-    "face_enhance": lambda m, g: isinstance((m.flow or {}).get("face_enhance"), Mapping)}
+    "pad_size": lambda m, g: m.family == "upscaler"}
 
 
 def _has_masked_start(m: Model) -> bool:

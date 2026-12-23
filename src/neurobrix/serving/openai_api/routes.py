@@ -47,7 +47,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
-               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "face_enhance", "fps"}
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
@@ -1104,7 +1104,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
         ("outscale", "outscale"), ("alpha_upsampler", "alpha_upsampler"), ("ext", "ext"),
         ("tile", "tile"), ("tile_pad", "tile_pad"), ("tile_overlap", "tile_overlap"),
         ("pre_pad", "pre_pad"), ("patches_size", "patches_size"), ("padding", "padding"),
-        ("pad_size", "pad_size"), ("face_enhance", "face_enhance"), ("fps", "fps"),
+        ("pad_size", "pad_size"), ("fps", "fps"),
     ):
         if body.get(key) not in (None, ""):
             params[name] = body[key]

@@ -98,10 +98,9 @@ def test_upscaler_b1_b2_b3_b4_b7_b8_d1_d2_d3_d4_d7_d9(tmp_path):
         extract_upscale_options, extract_upscaler_output_np, run_upscale_path, upscale_single_file,
     )
 
-    # B3: face_enhance=False is ignored by extract_upscale_options
-    ns = types.SimpleNamespace(face_enhance=False, outscale=None, ext=None, tile=None)
+    # B3: extract_upscale_options returns empty dict when no options passed
+    ns = types.SimpleNamespace(outscale=None, ext=None, tile=None)
     assert extract_upscale_options(ns) == {}
-    assert extract_upscale_options({"face_enhance": True}) == {"face_enhance": True}
 
     # B1 + B2 + D9: store holds BOTH input (first) AND output (second); extract_upscaler_output_np returns output
     cache, topo = _write_upscaler_container(tmp_path, rounding="floor", exif=True)
@@ -207,47 +206,14 @@ def test_upscaler_b1_b2_b3_b4_b7_b8_d1_d2_d3_d4_d7_d9(tmp_path):
     assert float(np.max(np.abs(avg_ov4 - ref_full))) < float(np.max(np.abs(avg_ov0 - ref_full)))
 
 
-def test_upscaler_face_enhance_b5_b6_and_http_b9_b10(tmp_path):
-    """Kills B5 (face callbacks run det/rest components directly + container_upscale_factor allows face comps),
-    B6 (detect on original, eye dist >= 5, outscale before paste), B9 (HTTP input_video route & _GENERATE_INPUTS),
-    B10 (HTTP upscaler preserves alpha without extra options)."""
+def test_upscaler_http_b9_b10(tmp_path):
+    """Kills B9 (HTTP input_video route & _GENERATE_INPUTS) and B10 (HTTP upscaler preserves alpha & 16-bit RGB without extra options)."""
     cv2 = pytest.importorskip("cv2")
-    from neurobrix.core.module.vision.face_restore import restore_faces_paste_back
-    from neurobrix.core.module.vision.upscale_pipeline import make_face_callbacks
-    from neurobrix.core.runtime.output_dispatch import container_upscale_factor
     from neurobrix.serving.engine import InferenceEngine
     from neurobrix.serving.openai_api.routes import _image_mode
 
-    cache, topo = _write_upscaler_container(tmp_path, face_enhance=True)
+    cache, topo = _write_upscaler_container(tmp_path)
     pkg = types.SimpleNamespace(cache_path=cache, topology=topo, manifest={"family": "upscaler", "model_name": "up"})
-    # B5: container_upscale_factor accepts topology with face_enhance components
-    assert container_upscale_factor(pkg) == 2
-
-    # B5: make_face_callbacks runs component executors directly (not flow.order!)
-    lm_gt = np.array([[[20.0, 20.0], [40.0, 20.0], [30.0, 30.0], [22.0, 40.0], [38.0, 40.0]]], dtype=np.float32)
-    face_color = np.full((1, 3, 512, 512), 0.2, dtype=np.float32)  # [-1, 1] -> 0.6 in [0, 1] (NOT white!)
-    calls = []
-    class _CompExec:
-        def __init__(self, name, out):
-            self.name, self.out = name, out
-        def run(self, args):
-            calls.append((self.name, args["input"].shape))
-            return {"output_0": self.out}
-    fake_exec = types.SimpleNamespace(
-        executors={"face_detector": _CompExec("face_detector", lm_gt), "face_restorer": _CompExec("face_restorer", face_color)}
-    )
-    det_fn, rest_fn = make_face_callbacks(fake_exec, topo)
-    orig = np.full((64, 64, 3), 0.1, dtype=np.float32)
-    bg = np.full((128, 128, 3), 0.1, dtype=np.float32)
-    pasted = restore_faces_paste_back(bg, detect_landmarks=det_fn, restore_face_512=rest_fn, orig_rgb_01=orig, upscale_factor=2.0)
-    assert calls[0] == ("face_detector", (1, 3, 64, 64))  # B6: detected on ORIGINAL 64x64, not enlarged 128x128!
-    assert calls[1] == ("face_restorer", (1, 3, 512, 512))
-    assert float(pasted.max()) > 0.5 and float(pasted.max()) < 0.7  # exact restored color (~0.6), kills white-paste mutant
-
-    # B6: eye distance < 5 filtered out
-    tiny_lm = np.array([[[20.0, 20.0], [22.0, 20.0], [21.0, 22.0], [20.0, 24.0], [22.0, 24.0]]], dtype=np.float32)
-    unchanged = restore_faces_paste_back(bg, detect_landmarks=lambda _: [tiny_lm[0]], restore_face_512=rest_fn, orig_rgb_01=orig, upscale_factor=2.0)
-    assert np.allclose(unchanged, bg)
 
     # B9: _GENERATE_INPUTS accepts mask_path & input_video; _image_mode accepts input_video for upscaler
     assert InferenceEngine._GENERATE_INPUTS["mask_path"] == "global.mask_path"

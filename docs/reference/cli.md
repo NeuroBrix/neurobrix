@@ -598,7 +598,6 @@ neurobrix upscale [options]
 | `--patches-size` `PATCHES_SIZE` | - | Patch size override for patch-based upscalers |
 | `--padding` `PADDING` | - | Patch padding override for patch-based upscalers |
 | `--pad-size` `PAD_SIZE` | - | Edge pad size override for patch-based upscalers |
-| `--face-enhance` | off | Run container-declared face restoration on upscaled output |
 | `--fps` `FPS` | - | Output frame rate override when upscaling a video |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 

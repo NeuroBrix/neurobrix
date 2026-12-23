@@ -23,7 +23,6 @@ inputs:
     - flag: "--patches-size"
     - flag: "--padding"
     - flag: "--pad-size"
-    - flag: "--face-enhance"
     - flag: "--fps"
     - flag: "--input-video"
 
