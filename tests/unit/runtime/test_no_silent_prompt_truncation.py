@@ -728,7 +728,9 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
     vv_root = tmp_path / f"gs_vv_{branch}"
     vv_root.mkdir()
     _write_char_tokenizer(vv_root, model_max_length=128, extra_tokens={"<sp>": 100})
-    vv_topo = {"flow": {"type": "next_token_diffusion"}, "modules": {"tokenizer": {"path": "modules/tokenizer"}}, "components": {}}
+    vv_topo = {"flow": {"type": "next_token_diffusion", "generation": {
+        "type": "autoregressive_text", "lm_component": "lm", "head_component": None}},
+        "modules": {"tokenizer": {"path": "modules/tokenizer"}}, "components": {"lm": {}}}
     vv_defaults = {
         "max_tokens": 4, "lm_config": {"max_position_embeddings": 40},
         "tts_system_prompt": "s", "tts_text_header": "t", "tts_speaker_line": "{text}", "tts_speech_header": "h",
@@ -739,10 +741,10 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
     (vv_root / "runtime" / "defaults.json").write_text(json.dumps(vv_defaults), encoding="utf-8")
     _voice_front_end(vv_root)
     # _spoken_config with raw max_tokens=500 (larger than window=40) must NOT raise ContextLengthExceeded
-    from dataclasses import dataclass
+    from dataclasses import dataclass, field
     @dataclass
     class _FakeCfg:
-        flow: object = SimpleNamespace(graph=None)
+        flow: object = field(default_factory=lambda: SimpleNamespace(graph=None, topology=vv_topo))
         decode_tokens: int = 4
         seq_len: int = 8
     monkeypatch.setattr(request_plan, "_outgrows", lambda asked, planned, topo: False)
@@ -842,12 +844,13 @@ def test_kill_remaining_7_qa_mutants(tmp_path, monkeypatch):
     eng._execute_steps = _exec
 
     fb_seen = {}
-    orig_init = PtFB.__init__
+    TakenFB = branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+    orig_init = TakenFB.__init__
     def _spy_init(self, topology, cache_path, name=None, **kw):
         fb_seen.update(kw)
         orig_init(self, topology, cache_path, name, **kw)
-    monkeypatch.setattr(PtFB, "__init__", _spy_init)
-    monkeypatch.setattr(PtFB, "prompt_rows", lambda self, asked: (fb_seen.setdefault("asked", {}).update(asked) or 10))
+    monkeypatch.setattr(TakenFB, "__init__", _spy_init)
+    monkeypatch.setattr(TakenFB, "prompt_rows", lambda self, asked: (fb_seen.setdefault("asked", {}).update(asked) or 10))
 
     # Sound (audio_path) + enable_thinking passed to FlowBindings + prompt_rows
     drain(eng.generate_steps("hi", audio_path="a.wav", enable_thinking=True, max_tokens=4))
