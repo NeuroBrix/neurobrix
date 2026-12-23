@@ -3798,6 +3798,8 @@ class PrismSolver:
             op = ops.get(uid, {})
             if op.get("op_type") != "aten::add":
                 continue
+            if graph_argument(op.get("attributes") or {}, "alpha", 2, 1) != 1:
+                continue        # the in-place kernel adds its input as it is: a + alpha * b takes its own buffer
             in_tids = op.get("input_tensor_ids", [])
             ishapes = op.get("input_shapes", [])
             oshapes = op.get("output_shapes", [])
