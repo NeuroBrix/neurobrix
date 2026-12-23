@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a language model, and a served text cut into tokens follows the pattern the model's file carries.
 - An image or a video given to start from is made anew as far as `--strength` says, or as far as the model's file says; 0.75
   is no longer supposed when neither does: the run asks for `--strength`.
-- A plan sizes the tower of a language model that hears, and the encoders of the voice a speech model imitates, on the
-  sounds of the request, by the functions the run calls: windowed towers at the windows they receive, the others at the
-  longest sound.
+- A plan sizes the tower of a language model that hears, the projection after it, and the encoders of the voice a speech
+  model imitates, on the sounds of the request, by the functions the run calls: windowed towers at the windows they
+  receive, the others at the longest sound.
 - **MiniCPM-o hears the voice it is asked to speak in**, as its creator has it: a request for speech opens with the sound
   of the voice, the recording given with `--reference-audio` or the one its creator provides with the voice named by
   `--speaker`, between the two sentences its creator writes around it; a `--system` text stands in the place of the

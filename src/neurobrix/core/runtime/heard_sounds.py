@@ -26,8 +26,10 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
                                 first_input_dims(graph(comp)))
         return {edge["to"].partition(".")[2]: shape for edge in topology["connections"]
                 if edge["from"] == listened["variable"] and edge["to"].partition(".")[0] == comp}
-    if comp == vlm.get("audio_component"):
-        return _longest(_tower_passes(topology, cache_path, graph, heard, voice))
+    if comp in (vlm.get("audio_component"), vlm.get("audio_projection_component")):
+        passes = _tower_passes(topology, cache_path, graph, heard, voice)
+        return _longest(passes if comp == vlm["audio_component"] else
+                        _projection_passes(cache_path, comp, graph(vlm["audio_component"]), passes))
     from neurobrix.core.flow.audio_utils import reference_audio_path
     imitated = reference_audio_path(dict(voice))
     return {} if imitated is None else _longest(_encoder_passes(topology, cache_path, comp, graph, imitated))
@@ -55,6 +57,21 @@ def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str
     if form == POSED:
         return [sound_inputs(ctx, vlm, sound) for sound in sounds]
     return [one.inputs for sound in sounds for one in READERS[form](ctx, sound)]
+
+
+def _projection_passes(cache_path, projection: str, tower: Mapping[str, Any], passes) -> List[Mapping[str, np.ndarray]]:
+    """What the projection after a tower is handed for each of the tower's `passes`: the tower's vectors [1, N, width],
+    at the extents its graph declares for its first output. Their values are not known before the tower ran."""
+    from neurobrix.core.flow.placed_prompt import sole_input
+    from neurobrix.core.runtime.symbols import SymbolResolver
+    from neurobrix.core.runtime.symexpr import tensor_extents
+    made, handed = SymbolResolver(tower.get("symbolic_context")), []
+    for inputs in passes:
+        made.bind_from_inputs({f"input::{name}": array for name, array in inputs.items()})
+        first = tower["output_tensor_ids"][0]
+        vectors = tensor_extents(first, tower["tensors"][first], made.bindings)
+        handed.append({sole_input(cache_path, projection): np.broadcast_to(np.float32(0), (1, *vectors)[-3:])})
+    return handed
 
 
 def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Mapping[str, np.ndarray]]:

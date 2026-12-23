@@ -11,7 +11,7 @@ import json
 import numpy as np
 import pytest
 
-from tests.unit.flow._vlm_walk import AUDIO, GRAPHS, LM, TOWER_COUNTS, VISION
+from tests.unit.flow._vlm_walk import APROJ, AUDIO, GRAPHS, LM, TOWER_COUNTS, VISION
 from tests.unit.sound_facts import OMNI_VOICE, TTS_VOICE, voice_sound
 from tests.unit.vlm_container import front_end, graph_of
 
@@ -42,7 +42,7 @@ def _seeing(branch, root, creator, speech=None, **request):
     front_end(root, creator)
     flow = {"type": "vlm", "vlm": {"vision_component": VISION, "audio_component": AUDIO}, "speech": speech,
             "generation": {"lm_component": LM, "head_component": None}}
-    return _bindings(branch, root, flow, GRAPHS[creator], {"lm_config": TOWER_COUNTS[creator]}, **request)
+    return _bindings(branch, root, flow, GRAPHS[creator], {"lm_config": TOWER_COUNTS.get(creator, {})}, **request)
 
 
 def _told(inputs):
@@ -73,6 +73,55 @@ def test_the_tower_of_a_model_that_hears_its_voice_is_sized_on_it_too(branch, vo
     assert sized(said)["input_features"] == (1, 80, frames)
     if sound is None:
         assert sized({**said, "global.mode": "text"}) == {}
+
+
+def _with_a_projection(branch, root, creator, speech=None, rank=3, **request):
+    """The container of `creator`, its tower's graph telling the length of its vectors, [1, N, 4] or [N, 4], from the
+    frames it is fed: half of them, rounded up, as the convolution of stride 2 of the three towers makes."""
+    bindings = _seeing(branch, root, creator, speech, **request)
+    bindings.flow["vlm"]["audio_projection_component"] = APROJ
+    fed, axis = {"minicpm": ("input_features", 2), "ming": ("x", 1), "gemma": ("input_features", 1)}[creator]
+    half = {"type": "floordiv", "left": {"type": "add", "left": {"type": "symbol", "id": "s0", "trace": 8}, "right": 1,
+                                         "trace": 9}, "right": 2, "trace": 4}
+    graph = graph_of(GRAPHS[creator][AUDIO])
+    graph["tensors"].update({"made": {"shape": [1, 4, 4][-rank:], "symbolic_shape": {"dims": [1, half, 4][-rank:]}},
+                             "mask": {"shape": [1, 9]}})
+    context = {"symbols": {"s0": {"name": "seq_len", "source": f"input::{fed}::dim_{axis}", "trace_value": 8}}}
+    (root / "components" / AUDIO / "graph.json").write_text(json.dumps(
+        {**graph, "output_tensor_ids": ["made", "mask"], "symbolic_context": context}))
+    return bindings
+
+
+@BRANCHES
+@pytest.mark.parametrize("rank", [3, 2])
+@pytest.mark.parametrize("creator,samples,name,vectors", [
+    ("ming", 48000, "audio_feats", 150), ("minicpm", 48000, "audio_features", 150),
+    ("minicpm", 700000, "audio_features", 1500), ("gemma", 48000, "y", 150)])
+def test_the_projection_after_a_tower_is_sized_at_the_vectors_the_tower_makes(branch, creator, samples, name, vectors,
+                                                                            rank, tmp_path):
+    heard = _sound(tmp_path, "a", samples)
+    bindings = _with_a_projection(branch, tmp_path, creator, rank=rank, sound_path=heard)
+    assert bindings.sound_inputs(APROJ) == {name: (1, vectors, 4)}
+    assert set(bindings.sound_inputs(AUDIO)) == set(GRAPHS[creator][AUDIO])
+    assert _with_a_projection(branch, tmp_path, creator, rank=rank).sound_inputs(APROJ) == {}
+
+
+@BRANCHES
+@pytest.mark.parametrize("voice,sound", [(48000, None), (48000, 16000), (16000, 48000)])
+def test_the_projection_is_sized_on_the_voice_the_tower_hears_too(branch, voice, sound, tmp_path):
+    said = {"global.mode": "audio", "global.reference_audio": _sound(tmp_path, "v", voice)}
+    heard = None if sound is None else _sound(tmp_path, "a", sound)
+    bindings = _with_a_projection(branch, tmp_path, "minicpm", TURN, sound_path=heard, voice=said)
+    assert bindings.sound_inputs(APROJ) == {"audio_features": (1, 150, 4)}
+
+
+@BRANCHES
+def test_a_tower_whose_graph_does_not_tell_its_length_is_refused_by_name(branch, tmp_path):
+    bindings = _with_a_projection(branch, tmp_path, "ming", sound_path=_sound(tmp_path, "a", 48000))
+    place = tmp_path / "components" / AUDIO / "graph.json"
+    place.write_text(json.dumps({**json.loads(place.read_text()), "symbolic_context": {}}))
+    with pytest.raises(ValueError, match="dimension 1 of tensor 'made'.*follows the symbol s0"):
+        bindings.sound_inputs(APROJ)
 
 
 ENCODERS = {"ve": {"mels": ("float32", ["N", 160, 40])}, "spk": {"fbank": ("float32", [1, "T", 80])},
