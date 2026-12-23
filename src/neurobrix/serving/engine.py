@@ -102,7 +102,7 @@ class InferenceEngine:
     """
 
     def __init__(self, model_name: str, hardware_id: str, mode: str = "compiled",
-                 max_context: Optional[int] = None, accept_slow: bool = False,
+                 max_context: Optional[int] = None, rope_factor: Optional[float] = None, accept_slow: bool = False,
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
                  hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
@@ -113,6 +113,8 @@ class InferenceEngine:
         self.hardware_id = hardware_id
         self.mode = mode
         self.max_context = validate_max_context(max_context)
+        from neurobrix.core.runtime.long_context import validate_rope_factor
+        self._rope_factor = validate_rope_factor(rope_factor) if rope_factor is not None else None
         self.ssd_stream_budget_mb = int(ssd_stream_budget_mb or 0)
         if self.ssd_stream_budget_mb < 0:
             raise ValueError(f"--ssd-stream-budget-mb must be >= 0, got {self.ssd_stream_budget_mb}")
@@ -293,7 +295,7 @@ class InferenceEngine:
                   if _topo_path.exists() else None),
             # the weights `--quantize-weights` casts, priced at the width the served model holds them in, and the
             # captured decode steps a speculating session keeps
-            max_context=self.max_context, quantize_weights=self._quantize_weights, speculative=self._speculative,
+            max_context=self.max_context, rope_factor=getattr(self, '_rope_factor', None), quantize_weights=self._quantize_weights, speculative=self._speculative,
         )
 
     def load(self) -> None:
@@ -437,7 +439,7 @@ class InferenceEngine:
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
-                        "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
+                        "rope_factor": "global.rope_factor", "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
                         "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
                         "length_penalty": "global.length_penalty",
                         "condition_on_previous_text": "global.condition_on_previous_text",
@@ -592,9 +594,11 @@ class InferenceEngine:
         device_sync(self._device)
         _phase_mark("engine.execute.begin")
 
+        self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
         try:
             outputs = yield from self._execute_steps(inputs)
         finally:
+            self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
             self._release_cold_request()
 
         device_sync(self._device)
@@ -635,6 +639,8 @@ class InferenceEngine:
             inputs["global.seed"] = params["seed"]
         if "enable_thinking" in params and params["enable_thinking"] is not None:
             inputs["global.enable_thinking"] = bool(params["enable_thinking"])
+        if "rope_factor" in params and params["rope_factor"] is not None:
+            inputs["global.rope_factor"] = float(params["rope_factor"])
         params.refuse_unread()
         return inputs
 
@@ -643,6 +649,37 @@ class InferenceEngine:
         """Carry `enable_thinking` from `chat_template_kwargs` into `decode` so `without_thinking` (Amendment 60) activates."""
         if ctk and ctk.get("enable_thinking") is not None and "global.enable_thinking" not in decode:
             decode["global.enable_thinking"] = bool(ctk["enable_thinking"])
+
+    def _ensure_yarn_for(self, prompt_tokens: int, request_max_tokens: Optional[int],
+                         rope_factor: Optional[float]) -> "tuple[Optional[str], Optional[int]]":
+        """ONE decision for every served door: chooses YaRN plan & active window, raises MustWait if a live sibling
+        holds a different table, else rebuilds component and clears KV on switch. No-op without `long_context`."""
+        from neurobrix.core.runtime.long_context import parse_long_context, resolve_yarn_turn
+        if parse_long_context(self._pkg.defaults) is None:
+            return None, None
+        eff_rf = rope_factor if rope_factor is not None else getattr(self, "_rope_factor", None)
+        plan, active_window = resolve_yarn_turn(
+            self._pkg.defaults, prompt_tokens, request_max_tokens,
+            rope_factor=eff_rf, max_context=getattr(self, "max_context", None),
+        )
+        prev = getattr(self._executor, "yarn_plan", None)
+        if plan != prev:
+            if self._has_live_requests():
+                from neurobrix.core.serving.request_scope import MustWait
+                raise MustWait(
+                    f"ZERO FALLBACK: long-context RoPE table switch ({getattr(prev, 'factor', None)} -> "
+                    f"{getattr(plan, 'factor', None)}) must wait for live requests on this executor to finish"
+                )
+        setter = getattr(self._executor, "set_yarn_plan", None)
+        if setter is None or not setter(plan):
+            return None, active_window
+        if self._agent_kv is not None:
+            self._agent_kv.forget()
+        if self._session is not None:
+            self._session.kv.forget()
+        if plan is None:
+            return f"context back in native window; rebuilt '{prev.component}' with native RoPE and re-prefilled conversation", active_window
+        return f"long context active (YaRN factor={plan.factor}, window={plan.window}); rebuilt '{plan.component}' and re-prefilled conversation", active_window
 
     def _generate_from_token_ids(self, token_ids: list, decode: Dict[str, Any], kv_session=None,
                                  constraint=None) -> Dict[str, Any]:
@@ -697,10 +734,11 @@ class InferenceEngine:
         result.update(self._extract_llm_output(outputs))
         return result
 
-    def _window(self) -> int:
-        """The model's effective context window (lm_config max_position_embeddings, capped by --max-context)."""
-        from neurobrix.core.runtime.prompt_length import model_context_window
-        return model_context_window(self._pkg.defaults, self.max_context) or 0
+    def _window(self, rope_factor: Optional[float] = None) -> int:
+        """The model's largest served context window (native or YaRN ceiling, capped by --max-context)."""
+        from neurobrix.core.runtime.long_context import max_long_context_window
+        eff_rf = rope_factor if rope_factor is not None else getattr(self, "_rope_factor", None)
+        return max_long_context_window(self._pkg.defaults, self.max_context, rope_factor=eff_rf) or 0
 
     def _check_generate_context(self, prompt: str, asked: Dict[str, Any], inputs: Dict[str, Any]) -> None:
         """Refuse a `generate` request whose full prompt (text, system, expanded image/video/audio positions, voice)
@@ -738,21 +776,53 @@ class InferenceEngine:
             )
         if seq_len is None:
             return
+        _eff_rf = asked.get("rope_factor") if asked.get("rope_factor") is not None else getattr(self, "_rope_factor", None)
         if self.holds_decode_session():
-            reach, source = self.session_reach()
-            inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, reach, source)
+            from neurobrix.core.runtime.prompt_length import decode_bound
+            _max_win = self._window(rope_factor=_eff_rf)
+            if _max_win:
+                decode_bound(seq_len, _max_win, "its context window; shorten the prompt or lower --max-tokens", None)
+            reach, source = self._reach_for(asked.get("rope_factor"))
+            _, active_window = self._ensure_yarn_for(seq_len, asked.get("max_tokens"), asked.get("rope_factor"))
+            eff_reach = min(reach, active_window) if active_window is not None else reach
+            inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, eff_reach, source)
         else:
-            refuse_past_window(seq_len, defaults, inputs.get("global.max_tokens"), max_context=self.max_context)
+            _, active_window = self._ensure_yarn_for(seq_len, asked.get("max_tokens"), asked.get("rope_factor"))
+            _eff_rf = asked.get("rope_factor") if asked.get("rope_factor") is not None else getattr(self, "_rope_factor", None)
+            refuse_past_window(seq_len, defaults, asked.get("max_tokens"), max_context=self.max_context,
+                               rope_factor=_eff_rf)
+            from neurobrix.core.runtime.long_context import clamp_turn_max_tokens
+            clamped = clamp_turn_max_tokens(defaults, seq_len, asked.get("max_tokens"), active_window)
+            if clamped is not None:
+                inputs["global.max_tokens"] = clamped
 
     def holds_decode_session(self) -> bool:
         """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""
         return getattr(self._plan, "kv_cache_plan", None) is not None
 
-    def session_reach(self) -> "tuple[int, str]":
+    def session_reach(self, rope_factor: Optional[float] = None) -> "tuple[int, str]":
         """The positions a served session may hold and their source: core/state/kv_tier.served_reach (the card, then
         the host spill's reach when it is on)."""
         from neurobrix.core.state.kv_tier import served_reach
-        return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier, self._window())
+        return served_reach(getattr(self._plan, "kv_cache_plan", None), self._executor.kv_tier,
+                            (self._window(rope_factor=rope_factor) if rope_factor is not None else self._window()))
+
+    def _has_live_requests(self) -> bool:
+        return bool(self.__dict__.get("_live_step_requests", 0) > 0 or getattr(self._executor, "has_live_requests", False))
+
+    def _reach_for(self, rope_factor: Optional[float] = None) -> "tuple[int, str]":
+        if rope_factor is not None and getattr(self, "_input_config", None) is not None:
+            from neurobrix.serving import request_plan
+            asked = request_plan.input_config_of(
+                {"rope_factor": float(rope_factor)}, self._input_config, self._pkg.defaults or {},
+                self._pkg.topology, getattr(self._pkg, "cache_path", None) or getattr(getattr(self, "_container", None), "_cache_path", None), self.holds_decode_session(),
+            )
+            if asked is not None:
+                if self._has_live_requests():
+                    from neurobrix.core.serving.request_scope import MustWait
+                    raise MustWait("ZERO FALLBACK: replanning KV cache for rope_factor waits for live requests to finish")
+                self._plan_for({"rope_factor": float(rope_factor)})
+        return self.session_reach(rope_factor=rope_factor) if rope_factor is not None else self.session_reach()
 
     def check_context(self, messages: list, tools: Optional[list] = None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Optional[str]:
         """Before a completion over `messages` runs. A history past the session's reach is compacted by the turn itself
@@ -765,7 +835,12 @@ class InferenceEngine:
         from neurobrix.core.runtime.prompt_length import bound_note, declared_context_keeps
         if sum(m.get("role") != "system" for m in messages) > 1:     # the request carries its history: before it runs
             declared_context_keeps(self._pkg.defaults, "a request with its history")
-        reach, source = self.session_reach()
+        _rf = kwargs.get("rope_factor")
+        reach, source = self.session_reach(rope_factor=_rf) if _rf is not None else self.session_reach()
+        if _rf is not None:
+            _prospective = self._window(rope_factor=_rf)
+            if _prospective > reach and reach >= self._window():
+                reach = _prospective
         render = lambda m: self._rendered(m, tools, chat_template_kwargs=chat_template_kwargs)   # noqa: E731
         messages, _ = reuse_folds(list(messages), self.__dict__.get("_agent_folds", []))
         _, pending = fit_conversation(messages, render, reach, source, self._max_tokens(decode), None,
@@ -896,7 +971,7 @@ class InferenceEngine:
 
     @property
     def last_chat_notes(self) -> list:
-        """Info notes from the latest `chat()` turn (ignored template kwargs / controls)."""
+        """Info notes from the latest `chat()` turn (ignored template kwargs / controls / long-context switches)."""
         return list(getattr(self, "_last_chat_notes", ()))
 
     def chat(self, message: str, **kwargs) -> str:
@@ -921,21 +996,40 @@ class InferenceEngine:
                 _log.info(_n)
         decode = self._decode_inputs(kwargs)
 
+        _had_history = self._session is not None and bool(getattr(self._session, "messages", None))
+        if self._session is None or kwargs.get("rope_factor") is not None:
+            ceiling, source = self._reach_for(kwargs.get("rope_factor"))
         if self._session is None:
+            if _had_history:
+                _reset_note = f"long-context replan for rope_factor={kwargs.get('rope_factor')} reset the conversation"
+                self._last_chat_notes.append(_reset_note)
+                _log.info(_reset_note)
             tokenizer = self._executor.modules.get("tokenizer")
             if tokenizer is None:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
-            ceiling, source = self.session_reach()
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
                                                 policy=lambda: compaction_policy(self._pkg.defaults, self._family),
                                                 chat_template_kwargs=ctk)
-        elif ctk:
-            self._session.chat_template_kwargs.update(ctk)
+        else:
+            if kwargs.get("rope_factor") is not None:
+                self._session.ceiling, self._session.ceiling_source = ceiling, source
+            if ctk:
+                self._session.chat_template_kwargs.update(ctk)
         self._carry_thinking(decode, self._session.chat_template_kwargs)
 
-        result = play_turn(self._session, message, self._max_tokens(decode),
-                           lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
-                                                                                kv_session=kv))
+        def _run_chat_gen(ids, kv, bound):
+            y_note, active_window = self._ensure_yarn_for(len(ids), kwargs.get("max_tokens"), kwargs.get("rope_factor"))
+            if y_note:
+                self._last_chat_notes.append(y_note)
+            if active_window is not None and kwargs.get("max_tokens") is None:
+                bound = min(bound, max(1, active_window - len(ids)))
+            self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
+            try:
+                return self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound}, kv_session=kv)
+            finally:
+                self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
+
+        result = play_turn(self._session, message, self._max_tokens(decode), _run_chat_gen)
         return result.get("text", "")
 
     def complete(self, messages: list, tools: Optional[list] = None, **kwargs) -> str:
@@ -960,10 +1054,11 @@ class InferenceEngine:
         tokens are the engine's own, never the reply: withheld from the request's listener (a stream never carries
         them, nor opens on them) and from the run's tally (its first token is not the reply's)."""
         from neurobrix.decode_progress import withheld
+        summary_ids = self._rendered(request, None, chat_template_kwargs=chat_template_kwargs)
+        self._ensure_yarn_for(len(summary_ids), bound, decode.get("global.rope_factor"))
         with withheld():
             return self._generate_from_token_ids(
-                self._rendered(request, None, chat_template_kwargs=chat_template_kwargs),
-                {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", "")
+                summary_ids, {**decode, "global.max_tokens": bound}, kv_session=self._agent_kv).get("text", "")
 
     def complete_turn(self, messages: list, tools: Optional[list] = None, grammar=None, chat_template_kwargs: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
         """`complete`, with what a caller that reads the turn itself needs: `text` (decoded with the special
@@ -988,10 +1083,13 @@ class InferenceEngine:
         self._carry_thinking(decode, chat_template_kwargs)
         tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
+        if self._agent_kv is None or kwargs.get("rope_factor") is not None:
+            ceiling, source = self._reach_for(kwargs.get("rope_factor"))
         if self._agent_kv is None:
             KVSession = _branch_door.names("kv_session", "", "KVSession")[0]
-            ceiling, source = self.session_reach()
             self._agent_kv = KVSession(ceiling, source)
+        elif kwargs.get("rope_factor") is not None:
+            self._agent_kv.ceiling, self._agent_kv.source = ceiling, source
         # a history this door already folded is folded again with the same summary (a client that re-sends what it was
         # told to replace: reuse_folds, no generation); a history past the session's reach is compacted first
         # (serving/session.fit_conversation), announced in the result; the summary is written on the agent path's own
@@ -1007,11 +1105,19 @@ class InferenceEngine:
             folds.append(compaction)
         compaction = compaction or reused
         token_ids = self._rendered(messages, tools, chat_template_kwargs=chat_template_kwargs)
-        max_tokens = self._decode_bound(decode, len(token_ids), self._agent_kv.ceiling, self._agent_kv.source)
-        note = bound_note(len(token_ids), self._agent_kv.ceiling, self._agent_kv.source, self._max_tokens(decode), max_tokens)
+        yarn_note, active_window = self._ensure_yarn_for(len(token_ids), kwargs.get("max_tokens"), kwargs.get("rope_factor"))
+        eff_reach = min(self._agent_kv.ceiling, active_window) if active_window is not None else self._agent_kv.ceiling
+        max_tokens = self._decode_bound(decode, len(token_ids), eff_reach, self._agent_kv.source)
+        b_note = bound_note(len(token_ids), eff_reach, self._agent_kv.source, self._max_tokens(decode), max_tokens)
+        note = '; '.join(n for n in (yarn_note, b_note) if n) or None
         from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
         constraint = constraint_for(grammar, tokenizer, self.__dict__.setdefault("_grammar_vocabs", {}))
-        result = self._generate_from_token_ids(token_ids, decode, kv_session=self._agent_kv, constraint=constraint)
+        self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
+        try:
+            result = self._generate_from_token_ids(token_ids, {**decode, "global.max_tokens": max_tokens},
+                                                   kv_session=self._agent_kv, constraint=constraint)
+        finally:
+            self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
         turn = self._agent_kv.last_turn or {}
         return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(turn.get("matched", 0)), compaction)
 
@@ -1066,7 +1172,7 @@ class InferenceEngine:
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
         self._carry_thinking(decode, chat_template_kwargs)
-        ceiling, source = self.session_reach()
+        ceiling, source = self._reach_for(kwargs.get("rope_factor"))
 
         class _NeedsAgentPath(Exception):
             pass
@@ -1082,11 +1188,18 @@ class InferenceEngine:
         except _NeedsAgentPath:
             return self.complete_turn(messages, tools=tools, grammar=grammar, chat_template_kwargs=chat_template_kwargs, **kwargs)
         token_ids = self._rendered(fitted, tools, chat_template_kwargs=chat_template_kwargs)
-        max_tokens = self._decode_bound(decode, len(token_ids), ceiling, source)
+        yarn_note, active_window = self._ensure_yarn_for(len(token_ids), kwargs.get("max_tokens"), kwargs.get("rope_factor"))
+        eff_reach = min(ceiling, active_window) if active_window is not None else ceiling
+        max_tokens = self._decode_bound(decode, len(token_ids), eff_reach, source)
         from neurobrix.core.runtime.prompt_length import bound_note
-        note = bound_note(len(token_ids), ceiling, source, self._max_tokens(decode), max_tokens)
+        b_note = bound_note(len(token_ids), eff_reach, source, self._max_tokens(decode), max_tokens)
+        note = "; ".join(n for n in (yarn_note, b_note) if n) or None
         tokenizer = self._executor.modules["tokenizer"]
-        result = yield from self._generate_from_token_ids_steps(token_ids, decode, kv_session=None)
+        self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
+        try:
+            result = yield from self._generate_from_token_ids_steps(token_ids, {**decode, "global.max_tokens": max_tokens}, kv_session=None)
+        finally:
+            self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
         return self._turn_reply(result, tools, tokenizer, token_ids, max_tokens, note, int(result.get("cached_tokens", 0)), compaction or reused)
 
     def reply_gap(self, chat_mode=None) -> str:
@@ -1168,6 +1281,7 @@ class InferenceEngine:
             "loaded": self._is_loaded,
             "mode": self.mode,
             "max_context": self.max_context,
+            "rope_factor": getattr(self, "_rope_factor", None),
             "warm_serving": self._warm_serving,
             "speculative": getattr(self, "_speculative", "none"),
             "quantize_weights": getattr(self, "_quantize_weights", "none"),

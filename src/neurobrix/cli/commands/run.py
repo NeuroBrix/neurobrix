@@ -206,7 +206,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         if val is not None:
             kwargs[key] = str(Path(val).resolve())
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
                       ('length_penalty', 'length_penalty'),
@@ -466,6 +466,53 @@ def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
     return ctk
 
 
+def _switch_yarn_for_turn(executor, defaults: dict, prompt_len: int, args, kv_session) -> Optional[int]:
+    from neurobrix.core.runtime.long_context import parse_long_context, resolve_yarn_turn
+    if parse_long_context(defaults) is None:
+        return None
+    y_plan, active_window = resolve_yarn_turn(
+        defaults, prompt_len, getattr(args, "max_tokens", None),
+        rope_factor=getattr(args, "rope_factor", None), max_context=getattr(args, "max_context", None))
+    setter = getattr(executor, "set_yarn_plan", None)
+    if setter is not None and setter(y_plan):
+        kv_session.forget()
+        print(f"\n[NeuroBrix] long context switched (YaRN factor={getattr(y_plan, 'factor', None)}); re-prefilling conversation")
+    return active_window
+
+
+def _turn_max_tokens(args, defaults: dict, ceiling: int) -> int:
+    from neurobrix.core.runtime_values import resolve as _resolve_runtime
+    raw = getattr(args, "max_tokens", None)
+    if raw is None and "max_tokens" in (defaults or {}) and defaults["max_tokens"] is None:
+        return int(ceiling)
+    return int(_resolve_runtime("max_tokens", container=defaults, extra=[("the request", raw)],
+                                why="It bounds each turn's generation."))
+
+
+def _make_turn_generator(args, executor, defaults: dict, base: dict, drain):
+    from neurobrix.core.runtime import run_timings
+    from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
+
+    def generate(token_ids, kv_session, bound):
+        active_window = _switch_yarn_for_turn(executor, defaults, len(token_ids), args, kv_session)
+        if getattr(args, "max_tokens", None) is None and active_window is not None:
+            bound = min(bound, max(1, active_window - len(token_ids)))
+        run_timings.begin_request()
+        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False,
+                                    "global.max_tokens": bound,
+                                    **({"global.active_window": active_window} if active_window is not None else {})},
+                                   kv_session=kv_session)
+        drain()
+        run_timings.end_request()
+        text = extract_text(outputs, executor)
+        refused = _empty_answer(text, extract_token_count(outputs))
+        if refused:
+            raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
+        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
+        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
+    return generate
+
+
 def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
     daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
@@ -489,24 +536,12 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
                                   chat_template_kwargs=ctk)
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
-    max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,
-                                      extra=[("the request", getattr(args, "max_tokens", None))],
-                                      why="It bounds each turn's generation."))
+    max_tokens = _turn_max_tokens(args, pkg.defaults, ceiling)
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
-    def generate(token_ids, kv_session, bound):
-        run_timings.begin_request()
-        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False,
-                                    "global.max_tokens": bound}, kv_session=kv_session)
-        drain()
-        run_timings.end_request()
-        text = extract_text(outputs, executor)
-        refused = _empty_answer(text, extract_token_count(outputs))
-        if refused:
-            raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
-        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
-        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
+    # Each turn switches YaRN and clamps its reply bound to active_window (`_switch_yarn_for_turn`).
+    generate = _make_turn_generator(args, executor, pkg.defaults, base, drain)
 
     for i, message in enumerate(turns, 1):
         drain()
@@ -747,7 +782,7 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
         cache_path, prompt, defaults, getattr(args, "max_tokens", None),
         enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
         chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
-        documents=_docs, controls=_ctrls,
+        documents=_docs, controls=_ctrls, rope_factor=getattr(args, "rope_factor", None),
     )
 
 
@@ -762,7 +797,8 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     if rows is not None and defaults is not None:
         from neurobrix.core.runtime.prompt_length import refuse_past_window
         refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
-                           max_context=getattr(args, "max_context", None))
+                           max_context=getattr(args, "max_context", None),
+                           rope_factor=getattr(args, "rope_factor", None))
     return rows
 
 
@@ -830,6 +866,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         width=width,
         seq_len=seq_len,
         max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
+        rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
@@ -1015,7 +1052,12 @@ def model_context(cache_path, components, args) -> Optional[dict]:
     if not declared:
         return None
     cap = validate_max_context(getattr(args, "max_context", None))
-    return {"tokens": effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
+    from neurobrix.core.runtime.long_context import effective_long_context_window
+    eff = effective_long_context_window(
+        container_defaults(cache_path), serve_mode=True,
+        rope_factor=getattr(args, "rope_factor", None), max_context=cap,
+    )
+    return {"tokens": eff or effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
 
 
 def context_line(context: dict) -> str:
@@ -1051,6 +1093,28 @@ def _say_the_plan(args, planned: dict) -> int:
 def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, args):
     executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
     _attach_serving_kv_runtime(executor, args, execution_mode)
+    return executor
+
+
+def _apply_cold_yarn(executor, pkg, seq_len: Optional[int], args, inputs: Optional[dict]):
+    from neurobrix.core.runtime.long_context import clamp_turn_max_tokens, parse_long_context, resolve_yarn_turn
+    defaults = getattr(pkg, "defaults", None)
+    if not defaults or parse_long_context(defaults) is None:
+        return executor
+    if seq_len is None and getattr(args, "rope_factor", None) is None:
+        return executor
+    plan, active_window = resolve_yarn_turn(
+        pkg.defaults, int(seq_len or 0), getattr(args, "max_tokens", None),
+        rope_factor=getattr(args, "rope_factor", None), max_context=getattr(args, "max_context", None),
+    )
+    if plan is not None and hasattr(executor, "set_yarn_plan"):
+        executor.set_yarn_plan(plan)
+    if inputs is not None and active_window is not None:
+        inputs["global.active_window"] = active_window
+        if seq_len and inputs.get("global.max_tokens") is None and pkg.defaults.get("max_tokens") is not None:
+            clamped = clamp_turn_max_tokens(pkg.defaults, int(seq_len), getattr(args, "max_tokens", None), active_window)
+            if clamped is not None:
+                inputs["global.max_tokens"] = clamped
     return executor
 
 
@@ -1585,7 +1649,7 @@ def cmd_run(args):
     # What the runtime itself grows to during the run, outside every allocator (core/runtime/runtime_growth.py): read
     # before the executor exists and at the run's end, on the Triton engine with accelerators; recorded per model.
     _growth = growth_baseline(execution_mode, hw_profile)
-    executor = _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args)
+    executor = _apply_cold_yarn(_create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args), pkg, getattr(input_config, "seq_len", None), args, inputs)
 
     def _drain_device():
         # The wall clock below brackets the device work: each engine drains

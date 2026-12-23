@@ -65,6 +65,10 @@ class SharedState:
                     f"{self.name} to itself ({other.alone_reason}); wait for it to finish")
         self._live.append(scope)
 
+    @property
+    def has_live(self) -> bool:
+        return bool(self._live)
+
     def others_live(self, scope: "RequestScope") -> List["RequestScope"]:
         return [s for s in self._live if s is not scope]
 

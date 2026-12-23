@@ -61,6 +61,8 @@ def _add_run_engine_and_context_flags(p):
                    help='Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit).')
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens',
                    help='Maximum number of tokens to generate (LLM only)')
+    p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                   help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context',
                    help='Cap the serving KV cache context window in tokens (e.g. 4096)')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
@@ -72,6 +74,8 @@ def _add_serve_tuning_flags(serve_parser):
     serve_parser.add_argument('--keep-alive', type=float, default=None, dest='keep_alive',
                               help='Idle VRAM auto-unload TTL in seconds (0 = unload after each request, '
                                    '-1 = stay resident until --timeout/stop)')
+    serve_parser.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                              help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     serve_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
     serve_parser.add_argument('--max-concurrent', type=int, default=1, dest='max_concurrent',
@@ -87,6 +91,8 @@ def _add_serve_tuning_flags(serve_parser):
 
 def _add_chat_serving_flags(chat_parser):
     """Add auto-start / auto-swap daemon flags to `chat`."""
+    chat_parser.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                             help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     chat_parser.add_argument('--model', default=None,
                              help='Model name to chat with (auto-starts or swaps the serving daemon if needed; '
                                   'omitted = connect to the running daemon)')
@@ -450,6 +456,8 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
     p.add_argument('--fps', type=int, default=None, help='Planned video fps')
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
+    p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                   help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context', help='Planned max KV context')
     p.add_argument('--batch-size', type=int, default=None, dest='batch_size', help='Planned batch size')
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
