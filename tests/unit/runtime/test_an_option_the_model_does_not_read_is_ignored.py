@@ -446,6 +446,11 @@ def test_the_voice_of_a_recording_reads_a_text_and_nothing_of_an_answer(tmp_path
                             f"some-multimodal in mode audio: ignored")
 
 
+def test_an_option_two_rules_leave_unread_is_named_once(tmp_path):
+    settled = settle(_aloud(tmp_path), {**GIVEN, "height": 512})
+    assert settled.unread == ("height",) and settled.said.count("--height") == 1
+
+
 def test_an_answer_in_a_voice_of_the_container_reads_what_a_question_holds(tmp_path):
     model = _aloud(tmp_path)
     asked = {"prompt": "hi", "mode": "audio", "system": "be brief", "audio": "b.wav", "speaker": "ami", "temperature": 0.5}

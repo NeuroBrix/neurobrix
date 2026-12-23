@@ -12,6 +12,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow import spoken_prompt as sp
 from tests.unit.talker_facts import END, LAYOUT, OFFSET, SPEECH, VOICES, Words, write_module
 
+TEN = "我们今天去公园看花好"
 PIECES = {
     "Hello world. How are you today my friend? I am fine and the tower is 330 metres tall, built in 1889.":
         ["Hello world How are you today my friend？ I am fine and the tower is 三三零 metres tall，", "built in 幺八八九"],
@@ -29,12 +30,22 @@ PIECES = {
     "我们今天去公园看花，好吗。这是一条测试语句。": ["我们今天去公园看花，好吗。", "这是一条测试语句。"],
     "。，你好，世界。": ["。你好，世界。"],
     "ok": ["ok"],
+    TEN + "我们今，" + TEN + "，我们今": [TEN + "我们今，", TEN + "，", "我们今"],                        # the later sentences' own length
+    TEN + "我们今5.去好": [TEN + "我们今五去好"],                                                     # a point after a figure ends nothing
+    TEN + ";我们\t" + TEN * 4: [TEN + "。", "我们，" + TEN * 4 + "。"],                              # a short end stands alone
+    TEN * 5 + "我" + "a" * 99 + "\t" + TEN * 2 + "\t" + TEN * 2 + TEN[:9]:                          # a comma cut off alone
+        [TEN * 5, "我" + "a" * 99, TEN * 2 + "，" + TEN * 2 + TEN[:9] + "。"],
 }
 
 
 @pytest.mark.parametrize("text", PIECES)
 def test_a_text_is_cut_where_its_creator_cuts_it(text):
     assert sp.spoken_pieces(SPEECH, text) == PIECES[text]
+
+
+def test_a_comma_cut_off_alone_at_the_end_is_no_piece():
+    """The creator's own function stops there on an IndexError."""
+    assert sp.spoken_pieces(SPEECH, TEN * 5 + "我" + "a" * 99 + "\t") == [TEN * 5, "我" + "a" * 99]
 
 
 @pytest.mark.parametrize("text", ["", " \n ", "...", "()"])

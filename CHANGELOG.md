@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **The cut of a spoken text is held at its edges by tests.** A later sentence shorter than the first, a point after a figure, a short end, a comma cut off alone; and a constant read at its own place in its file (#3819).
 - **Two one-line wrappers left the engine.** The phoneme process is closed by its own finalizer, and the sentences of a spoken text are joined where they are returned (#3819).
 - **Speech recognition and phonemes: five rules now have their own test.** A repetitive window in which nobody speaks, a retry at exactly the hottest temperature that keeps the text, two texts read by one phoneme process, the label a word takes, and the process that opens no window on Windows (#3811).
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.

@@ -180,6 +180,7 @@ open(said, "w").write(own + "\\n")
 """
 
 
+@pytest.mark.filterwarnings("error:Implicitly cleaning up:ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning")
 @pytest.mark.parametrize("asked, last", [("t", "ended by itself"), ("wait for ever", "")])
 def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, last, tmp_path, child, monkeypatch):
     monkeypatch.setenv("SAID_BY_THE_CHILD", str(tmp_path / "said"))

@@ -171,6 +171,8 @@ def test_a_constant_is_read_alone_and_refused_when_it_is_not_the_contract_s(tmp_
         speech_constant(tmp_path, "drawn_once", "F32", 2)
     write_constants(tmp_path)
     assert np.array_equal(speech_constant(tmp_path, "drawn_once", "F32", 2), noise(80, 400))
+    assert [np.unique(speech_constant(tmp_path, f"voices.{voice}.xvector", "F32", 2)).tolist() for voice in VOICES] == [
+        [i + 1.0] for i in range(len(VOICES))]
     for name, dtype, rank, said in (("other", "F32", 2, "has no 'other'"), ("drawn_once", "I16", 2, "in I16, of rank 2"),
                                     ("drawn_once", "F32", 1, "in F32, of rank 1")):
         with pytest.raises(ContractRefusal, match=said):
