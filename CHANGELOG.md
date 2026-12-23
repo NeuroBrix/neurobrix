@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
 - **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
   A certificate without it is still served.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
 - A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
   `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,

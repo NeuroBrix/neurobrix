@@ -56,6 +56,11 @@ BENCH_REP_MS = 40
 # A register-spilling config on a 1024² convolution runs tens of times slower than the
 # winners and cannot win: on 2026-09-07 the bench of all 18 took 557 s of a 672 s shape.
 BENCH_CONTENDER_FACTOR = 2.0
+# On a held clock every contender is first timed over BENCH_SHORT_MS of its kernel, and those within BENCH_CLOSE of the
+# fastest are timed again over BENCH_REP_MS: a kernel of 3 us needs over ten thousand launches to fill 40 ms, and a
+# setting 5 % behind over 5 ms is not the fastest over 40 (one draw moves a time by less than 1 % on a V100).
+BENCH_SHORT_MS = 5
+BENCH_CLOSE = 1.05
 
 
 def _contenders(results, factor=None):
@@ -69,6 +74,26 @@ def _contenders(results, factor=None):
     if len(keep) < 2 and len(results) >= 2:
         keep = sorted(results, key=lambda r: r[2])[:2]
     return keep
+
+
+def _bench_long(fn) -> float:
+    return H.time_launch(fn, BENCH_WARMUP_MS, BENCH_REP_MS)
+
+
+def _bench_short(fn) -> float:
+    return H.time_launch(fn, BENCH_WARMUP_MS, BENCH_SHORT_MS)
+
+
+def clocked_bench(contenders, time_one, bench):
+    """Time `contenders` ((cfg, deviation, run_s) rows) on a held clock; returns [(cfg, deviation, ms)], best first.
+    `time_one(cfg, bench)` times one. With the sweep's own bench every one is timed briefly, then those within
+    `BENCH_CLOSE` of the fastest (two at least: the proof states a second-best time) at length; the winner is the
+    fastest of the long times, and the others follow with their brief ones."""
+    def ranked(rows, by):
+        return sorted(((row, time_one(row[0], by)) for row in rows), key=lambda t: t[1])
+    brief = ranked(contenders, _bench_short) if bench is _bench_long and len(contenders) > 2 else []
+    close = [row for i, (row, ms) in enumerate(brief) if i < 2 or ms <= BENCH_CLOSE * brief[0][1]]
+    return [(cfg, dev, ms) for (cfg, dev, _run_s), ms in ranked(close or contenders, bench) + brief[len(close):]]
 
 
 def witnessed_bench(contenders, time_one, witness_ms, spec: Dict[str, Any], label: str):
@@ -1085,7 +1110,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     call, oracle_fn, out_name = made
     _phase("synthesized")
     oracle_box: Dict[str, Any] = {}
-    bench = bench or (lambda fn: H.time_launch(fn, BENCH_WARMUP_MS, BENCH_REP_MS))
+    bench = bench or _bench_long
     state: Dict[str, Any] = {}
     saved_run = tuner.run
 
@@ -1186,17 +1211,16 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             finally:
                 tuner.run = certifying_run
 
-        def _time_one(candidate):
+        def _time_one(candidate, by=bench):
             if not runs:
-                return launch.time(candidate, bench)
-            return float(bench(next(run for tile, run in runs if tile == candidate)))
+                return launch.time(candidate, by)
+            return float(by(next(run for tile, run in runs if tile == candidate)))
 
         if _regime_kind == "witness":
             timed, state["stability_witness"] = witnessed_bench(
                 contenders, _time_one, _witness_ms, _proto["witness"], f"{qual} at {key!r}")
         else:
-            timed = sorted(((cfg, dev, _time_one(cfg)) for cfg, dev, _run_s in contenders),
-                           key=lambda t: t[2])
+            timed = clocked_bench(contenders, _time_one, bench)
         state["t_bench"] = round(time.time() - t_bench, 3)
         best, dev = (results if runs else timed)[0][:2]
         keep_ruled_unit(state, timed if runs else [])
