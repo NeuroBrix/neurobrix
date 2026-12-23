@@ -102,6 +102,15 @@ def test_a_table_is_written_with_a_key_a_line(written, tmp_path):
     assert len(doc["entries"]) == 2 and text == C.document_text(doc)
 
 
+def test_what_a_key_holds_keeps_its_order_and_its_lines_end_alike_on_every_system(tmp_path):
+    """The order inside a key is the certifier's, never the alphabet's; a value json does not know is written as its text."""
+    path = tmp_path / "k.fp32.json"
+    C.write_document(path, {"format": C.FORMAT, "entries": {K1: {"proof": {"z": 1, "a": Path("b")}, "config": {}}}})
+    raw = path.read_bytes()
+    assert b"\r" not in raw and list(json.loads(raw)["entries"][K1]) == ["proof", "config"]
+    assert list(json.loads(raw)["entries"][K1]["proof"].items()) == [("z", 1), ("a", "b")]
+
+
 #: the indented json that the programs that know the certified tables write, none of it a table: (file, function) -> what it is
 OTHER_JSON = {
     ("tools/catalogue_state_report.py", "blind_axes"): "the report's own cache",
