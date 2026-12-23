@@ -87,23 +87,51 @@ def test_a_shipped_key_still_owed_its_matrix_unit_measurement_is_not_covered(tmp
 def test_the_command_certifies_only_what_neither_the_draft_nor_the_shipped_tables_hold(
         tmp_path, monkeypatch, flags, certified, covered):
     """`neurobrix autotune certify --out DRAFT`, from its arguments to the call that would sweep a key."""
+    drawn, seen = _the_command(tmp_path, monkeypatch, {"(1, 8)": _entry()}, _RUNNING)(
+        ["autotune", "certify", "--vendor", "nvidia", "--profile", "volta", "--out", str(tmp_path / "draft"), *flags])
+    assert drawn == certified
+    assert seen.get("covered_by_shipped") == covered
+
+
+@pytest.mark.parametrize("flags", [[], ["--only-missing"], ["--only-missing", "--recertify-shipped"],
+                                   ["--only-missing", "--reprove-unclocked"]])
+def test_a_key_proven_again_is_proven_again_under_the_other_generator_whatever_is_shipped(tmp_path, monkeypatch, flags):
+    """The command the pass builds for its child, run as the child runs it: a key shipped under both generators and proven
+    again under the first was skipped by the second, whose shipped proof is the older one's (2048 Volta keys)."""
+    from neurobrix.cli import create_parser
+    from neurobrix.triton.kernels import certify_generators as G
+    built = []
+    cover = G.GeneratorCover(run=lambda cmd: built.append(cmd) or SimpleNamespace(returncode=0))
+    cover.interpreters, cover.owed = {"triton 3.9.0": "/py/other"}, {"triton 3.9.0": ["sum.forward::(1, 8)"]}
+    monkeypatch.setattr(G, "give_the_cards_back", lambda say: None)
+    first = create_parser().parse_args(["autotune", "certify", "--vendor", "nvidia", "--profile", "volta",
+                                        "--out", str(tmp_path / "draft"), *flags])
+    cover.reprove_owed(G.child_argv(first), tmp_path / "owed", say=lambda line: None)
+    (cmd,) = built
+    assert cmd[:3] == ["/py/other", "-m", "neurobrix"]
+    drawn, _seen = _the_command(tmp_path, monkeypatch, {"(1, 8)": _entry(triton="3.9.0")},
+                                {"name": "cuda", "triton": "3.9.0"}, keys=[(1, 8)])(cmd[3:])
+    assert drawn == [(1, 8)]
+
+
+def _the_command(tmp_path, monkeypatch, held, running, keys=((1, 8), (2, 8))):
+    """The command run on `keys` by the generator `running`, the engine shipping `held`: (argv) -> (keys drawn, summary)."""
     from neurobrix.cli import create_parser
     from neurobrix.core import paths
     from neurobrix.triton.cli_commands import autotune as command
-    shipped, draft = tmp_path / "shipped", tmp_path / "draft"
+    shipped = tmp_path / "shipped"
     monkeypatch.setattr(C, "directory", lambda: shipped)
     monkeypatch.setattr(C, "output_dtype", lambda tuner, key: "fp32")
     monkeypatch.setattr(C, "describe_key", lambda tuner, key: str(key))
     monkeypatch.setattr(C, "active_profile", lambda: ("nvidia", "volta"))
-    _write(C.file_for("nvidia", "volta", "sum.forward", "fp32", root=shipped), {"(1, 8)": _entry()})
-    keys = {"sum.forward": [(1, 8), (2, 8)]}
+    _write(C.file_for("nvidia", "volta", "sum.forward", "fp32", root=shipped), held)
     monkeypatch.setattr(paths, "refuse_a_backend_on_cleared_storage", lambda: None)
-    monkeypatch.setattr(A, "_backend", lambda: dict(_RUNNING))
+    monkeypatch.setattr(A, "_backend", lambda: dict(running))
     monkeypatch.setattr(A, "rig_protocol_refusal", lambda **k: None)
     monkeypatch.setattr(A, "_bind_hardware_profile", lambda: "the test's")
     monkeypatch.setattr(A, "_certifying_device", lambda: {"name": "V100", "ordinal": 0, "visible_devices": "0",
                                                           "memory_mb": 16384, "unified": False})
-    monkeypatch.setattr(A, "_key_source", lambda *a, **k: (keys, None, None, "the test's keys"))
+    monkeypatch.setattr(A, "_key_source", lambda *a, **k: ({"sum.forward": list(keys)}, None, None, "the test's keys"))
     monkeypatch.setattr(A, "census_tuners", lambda shapes: {"sum.forward": SimpleNamespace()})
     monkeypatch.setattr(A, "_tolerance", lambda *a: 1e-4)
     monkeypatch.setattr(A, "_num_stages_space", lambda *a: [3])
@@ -116,8 +144,8 @@ def test_the_command_certifies_only_what_neither_the_draft_nor_the_shipped_table
     monkeypatch.setattr(A, "certify_key", certify_key)
     monkeypatch.setattr(command.G, "cover_for", lambda args: None)
     monkeypatch.setattr(command.G, "reprove_after", lambda cover, args, summary, say: seen.update(summary) or True)
-    args = create_parser().parse_args(["autotune", "certify", "--vendor", "nvidia", "--profile", "volta",
-                                       "--out", str(draft), *flags])
-    command.cmd_autotune(args, emit=None, refuse_without_a_checkpointer=None)
-    assert drawn == certified
-    assert seen.get("covered_by_shipped") == covered
+
+    def run(argv):
+        command.cmd_autotune(create_parser().parse_args(argv), emit=None, refuse_without_a_checkpointer=None)
+        return drawn, seen
+    return run
