@@ -16,11 +16,9 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.vision.face_restoration import (
-    FACE_NOISE_SIZES,
     align_face,
     decode_face_detections,
     decode_restored_face,
-    draw_face_noises,
     parse_face_enhancement_spec,
     parse_face_restoration_spec,
     paste_restored_faces,
@@ -221,9 +219,10 @@ def test_face_restoration_v3_fixes_noises_default_false_and_oom(caplog):
     spec = _face_spec()
     # 1. 15 noises in exact order, two faces -> two distinct draws
     rng = np.random.default_rng(42)
-    n1 = draw_face_noises(rng)
-    n2 = draw_face_noises(rng)
-    assert [a.shape for a in n1] == [(1, 1, s, s) for s in FACE_NOISE_SIZES]
+    _shapes = [(1, 1, 2 ** ((i + 5) // 2), 2 ** ((i + 5) // 2)) for i in range(15)]
+    n1 = [rng.standard_normal(sh).astype(np.float32) for sh in _shapes]
+    n2 = [rng.standard_normal(sh).astype(np.float32) for sh in _shapes]
+    assert [a.shape for a in n1] == _shapes
     assert len(n1) == 15
     assert not np.array_equal(n1[0], n2[0])
 
@@ -297,7 +296,7 @@ def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp
 
     events = []
 
-    def _fake_runner(cpath, step_inputs, *, mode, device):
+    def _fake_runner(cpath, step_inputs, *, mode, hardware_id=None):
         events.append(("load", cpath.name))
         if cpath.name == "det_c":
             out = {"global.prepared_boxes": [np.array([[2.0, 2.0, 20.0, 20.0]], dtype=np.float32)]}
@@ -310,7 +309,7 @@ def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp
 
     import neurobrix.core.module.vision.vace_prepare_chain as _vpc
     monkeypatch.setattr(_vpc, "resolve_companion_container", lambda cid, _: tmp_path / cid)
-    monkeypatch.setattr(_vpc, "_run_one_preparer_container", _fake_runner)
+    monkeypatch.setattr(_vpc, "run_companion_container", _fake_runner)
     frames, fps, is_vid, out_path = run_vace_preparation_task(cdir, topo, "vace_test", "pose", img_path)
     assert events == [("load", "det_c"), ("release", "det_c"), ("load", "pose_c"), ("release", "pose_c")]
     assert not is_vid and out_path.exists() and frames[0][0, 0, 0] == 77
@@ -438,7 +437,7 @@ def test_real_face_restoration_handlers_pytorch_and_triton_parity_and_alpha(outs
         "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": spec},
         "components": {
             "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
-            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"], "noise_inputs": [(f"noise_{i}", [1, 1, 2 ** ((i + 5) // 2), 2 ** ((i + 5) // 2)]) for i in range(15)]},
             "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
         },
     }
@@ -568,7 +567,7 @@ def test_upscale_pipeline_face_enhance_image_folder_video_outscale_alpha_16bit(t
 
     calls = []
 
-    def _fake_face_runner(cpath, inputs, *, mode, device):
+    def _fake_face_runner(cpath, inputs, *, mode, hardware_id=None):
         calls.append((cpath.name, inputs["global.outscale"], inputs["global.background_image"].shape, inputs["global.background_image"].dtype))
         bg = inputs["global.background_image"].copy()
         # Mark top-left pixel so we can verify face_restoration output was written (RGB/BGR round-trip!)
@@ -634,7 +633,7 @@ def test_carbon_preaudit_run_stream_creator_exact_and_standalone_preparer_doors(
     pt_rs.set_run_seed(9)
     tr_rs.set_run_seed(9)
     gen = torch.Generator(device="cpu").manual_seed(9)
-    for s in FACE_NOISE_SIZES:
+    for s in tuple(2 ** ((i + 5) // 2) for i in range(15)):
         a_pt = pt_rs.next_normal((1, 1, s, s), torch.float32).numpy()
         a_tr = np.asarray(tr_rs.next_normal((1, 1, s, s), dtype=DType.float32), dtype=np.float32)
         a_cr = torch.randn((1, 1, s, s), generator=gen, dtype=torch.float32).numpy()
@@ -724,7 +723,7 @@ def test_triton_handlers_execute_in_torch_free_env_no_invented_seed_or_outscale(
         "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": spec},
         "components": {
             "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
-            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"], "noise_inputs": [(f"noise_{i}", [1, 1, 2 ** ((i + 5) // 2), 2 ** ((i + 5) // 2)]) for i in range(15)]},
             "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
         },
     }
@@ -745,7 +744,7 @@ def test_triton_handlers_execute_in_torch_free_env_no_invented_seed_or_outscale(
     # Unarmed run_stream + no seed -> drawer refuses (ZERO FALLBACK, no invented seed)
     tr_rs.set_run_seed(None)
     with pytest.raises(RuntimeError):
-        h_no_out._make_noise_drawer(None)()
+        h_no_out._make_noise_drawer(None, [("noise_0", (1, 1, 4, 4))])()
 
     # With runtime/defaults.json {"seed": null, "outscale": 1.0}, run_seed draws a seed & handler reads outscale
     drawn_seed = run_seed({}, {"seed": None})
@@ -818,7 +817,7 @@ def test_carbon_points_3_4_5_standalone_preparer_http_restorer_and_cold_run_face
         "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": _face_spec()},
         "components": {
             "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
-            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"], "noise_inputs": [(f"noise_{i}", [1, 1, 2 ** ((i + 5) // 2), 2 ** ((i + 5) // 2)]) for i in range(15)]},
             "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
         },
     }
@@ -849,6 +848,142 @@ def test_carbon_points_3_4_5_standalone_preparer_http_restorer_and_cold_run_face
         cache_path=tmp_path,
         topology={"flow": {"type": "forward_pass", "face_enhancement": {"container": "GFPGANv1.3", "default": False}}},
     )
-    args_u = SimpleNamespace(face_enhance=True, input_image=str(in_face), outscale=2.0, device="cpu", seed=7)
+    args_u = SimpleNamespace(face_enhance=True, input_image=str(in_face), outscale=2.0, hardware=None, seed=7)
     _maybe_run_cold_face_enhance(args_u, pkg_u, "upscaler", s_pt, "compiled")
     assert len(called) == 1 and called[0]["requested"] is True and called[0]["seed"] == 7
+
+
+def test_real_companion_container_e2e_no_mocks_and_qa_fixes(tmp_path, monkeypatch):
+    """QA blockers 1, 2, 3, 5 + dues: zero-mock E2E companion load/plan/execute, HTTP control_task=str,
+    still image control_task -> 1-frame video clip, face_enhancement default=True, noise validation."""
+    pytest.importorskip("torch")
+    import json
+    import neurobrix.core.paths as nbx_paths
+    from neurobrix.core.module.vision.face_restoration import parse_face_restoration_spec
+    from neurobrix.core.module.vision.upscale_pipeline import _face_enhance_active
+    from neurobrix.core.module.vision.vace_prepare_chain import (
+        apply_vace_control_task,
+        resolve_companion_container,
+        run_companion_container,
+    )
+    from neurobrix.serving.openai_api import routes
+
+    # 1. Real minimal preparer container on disk with 1-op graph (aten.mean.dim), ZERO mocks on companion runner!
+    cdir = tmp_path / "MiniPrep"
+    (cdir / "components" / "model").mkdir(parents=True)
+    (cdir / "runtime").mkdir(parents=True)
+    (cdir / "manifest.json").write_text(json.dumps({
+        "model_name": "MiniPrep", "family": "preparer", "dtype": "float32",
+        "nbx_container_version": "0.2", "neurotax_version": "5.5",
+        "components": {"model": {"type": "neural", "size_mb": 0.1, "params": 1}},
+    }), encoding="utf-8")
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps({}), encoding="utf-8")
+    (cdir / "runtime" / "variables.json").write_text(json.dumps({}), encoding="utf-8")
+    (cdir / "topology.json").write_text(json.dumps({
+        "flow": {
+            "type": "picture_preparation",
+            "order": ["model"],
+            "preparation": {
+                "pictures": 1, "channel_order": "rgb", "fit": [], "divide": 255.0,
+                "mean": None, "std": None, "gives": {"method": "line_map", "rounding": "floor"},
+            },
+        },
+        "components": {
+            "model": {"inputs": ["pixel_values"], "outputs": ["lines"], "execution": "once", "symbolic_fixed_point": "test-rev"},
+        },
+        "connections": [],
+        "variables": {},
+    }), encoding="utf-8")
+    (cdir / "components" / "model" / "profile.json").write_text(json.dumps({
+        "name": "model", "config": {"creator_dtype": "float32"},
+        "interface": {"inputs": ["pixel_values"], "outputs": ["lines"]},
+        "weights_size_mb": 0.1, "activation_memory_mb": 0.1,
+    }), encoding="utf-8")
+    (cdir / "components" / "model" / "graph.json").write_text(json.dumps({
+        "format": "tensor_dag",
+        "version": "0.1",
+        "input_tensor_ids": ["input::pixel_values"],
+        "output_tensor_ids": ["op::out_0"],
+        "tensors": {
+            "input::pixel_values": {"input_name": "pixel_values", "dtype": "float32", "shape": [1, 3, 16, 16]},
+            "weight::conv.bias": {"type": "weight", "weight_name": "conv.bias", "dtype": "float32", "shape": [1]},
+            "op::out_0": {"dtype": "float32", "shape": [1, 3, 16, 16]},
+        },
+        "ops": {
+            "op": {
+                "op_type": "aten::relu",
+                "input_tensor_ids": ["input::pixel_values"],
+                "output_tensor_ids": ["op::out_0"],
+                "attributes": {"args": [
+                    {"type": "tensor", "tensor_id": "input::pixel_values"},
+                ]},
+            },
+        },
+        "execution_order": ["op"],
+    }), encoding="utf-8")
+    (cdir / "components" / "model" / "weights").mkdir(parents=True)
+    from safetensors.numpy import save_file as _save_st
+    _save_st({"conv.bias": np.zeros((1,), dtype=np.float32)}, str(cdir / "components" / "model" / "weights" / "model.safetensors"))
+    (cdir / "components" / "model" / "weights.safetensors.index.json").write_text(json.dumps({"weight_map": {"conv.bias": "model.safetensors"}, "weight_sizes": {"conv.bias": 4}}), encoding="utf-8")
+    (cdir / "components" / "model" / "weights_index.json").write_text(json.dumps({"tensors": {"conv.bias": {"size_bytes": 4, "dtype": "float32", "shape": [1], "shard": "model.safetensors"}}}), encoding="utf-8")
+
+    # Local store lookup via real cli.utils.find_model
+    monkeypatch.setattr(nbx_paths, "cache_dir", lambda create=False: tmp_path)
+    found = resolve_companion_container("MiniPrep", tmp_path / "elsewhere" / "vace")
+    assert found == cdir
+
+    # Real NBXContainer.load -> PrismSolver -> NBXRuntimeLoader -> RuntimeExecutor.execute
+    fr = np.full((16, 16, 3), 128, dtype=np.uint8)
+    out = run_companion_container(found, {"global.preparation_frames": [fr]}, mode="compiled", hardware_id="cpu-only-x86")
+    assert len(out["global.prepared_frames"]) == 1
+    assert out["global.prepared_frames"][0].shape == (16, 16, 3)
+    assert int(out["global.prepared_frames"][0][0, 0, 0]) == 128
+
+    # 2. HTTP control_task="depth" passes as string (not 400 integer!), non-string control_task=3 -> 400
+    vace_dir = tmp_path / "vace_c"
+    (vace_dir / "components" / "transformer").mkdir(parents=True)
+    (vace_dir / "components" / "transformer" / "profile.json").write_text(json.dumps({
+        "config": {
+            "vace_layers": [0],
+            "vace_control_conditioning": {
+                "condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1,
+                "prepared_by": {
+                    "gray": {"containers": [], "draws": None, "computes": "opencv_bgr_to_grey"},
+                    "depth": {"containers": ["MiniPrep"], "draws": None, "computes": None},
+                },
+            },
+        },
+    }), encoding="utf-8")
+    vace_topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}}
+    captured = {}
+    monkeypatch.setattr(routes, "_binary", lambda door, h, ep, m, params, ext: (captured.update(params) or b"mp4"))
+    fake_vace = SimpleNamespace(
+        model_name="vace", family="video",
+        package=SimpleNamespace(manifest={"family": "video", "model_name": "vace"}, topology=vace_topo, defaults={}, cache_path=vace_dir),
+        capabilities=lambda: {"family": "video", "modes": ["t2v", "v2v"]},
+    )
+    door = SimpleNamespace(daemon=SimpleNamespace(_engine=fake_vace, served_name=lambda: "vace"), spool_root=tmp_path)
+    routes.videos_generations(door, None, {"model": "vace", "prompt": "a cat", "control_task": "depth", "response_format": "b64_json"})
+    assert captured["control_task"] == "depth"
+    with pytest.raises(routes.errors.ApiError) as exc_ct:
+        routes.videos_generations(door, None, {"model": "vace", "prompt": "a cat", "control_task": 3, "response_format": "b64_json"})
+    assert exc_ct.value.status == 400
+
+    # 3. Still image + --control-task -> 1-frame control clip returned as video_path, NOT global.image
+    still_in = tmp_path / "still.png"
+    cv2.imwrite(str(still_in), np.full((16, 16, 3), 100, dtype=np.uint8))
+    vace_inputs = {"global.image": "should_be_cleared"}
+    out_vid = apply_vace_control_task(
+        vace_dir, vace_topo, "vace", "gray", vace_inputs,
+        video_path=None, image_path=str(still_in), mode="compiled", hardware_id="cpu-only-x86",
+    )
+    assert out_vid is not None and str(out_vid).endswith(".mp4")
+    assert "global.image" not in vace_inputs
+
+    # 4. restoration.noise refuses unknown string; flow.face_enhancement.default=True honored when requested=None
+    bad_spec = _face_spec()
+    bad_spec["restoration"]["noise"] = "unknown_noise"
+    with pytest.raises(ContractRefusal):
+        parse_face_restoration_spec({"flow": {"face_restoration": bad_spec}})
+    active_def, _ = _face_enhance_active({"flow": {"face_enhancement": {"container": "GFPGANv1.3", "default": True}}}, {})
+    assert active_def is True

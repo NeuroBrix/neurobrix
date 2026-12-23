@@ -5,7 +5,9 @@ releasing its executor and device memory before loading the next container and b
 """
 from __future__ import annotations
 
+import atexit
 import gc
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
@@ -54,53 +56,107 @@ def resolve_companion_container(container_name: str, parent_cache_path: Any) -> 
             p = base / name
             if p.exists():
                 return p
+    from neurobrix.core.paths import cache_dir, store_dir
+    from neurobrix.nbx.names import NameRefused, resolve
+    cdir = cache_dir(create=False)
     try:
-        from neurobrix.core.storage.store import find_container
-        found = find_container(container_name)
-        if found is not None and Path(found).exists():
-            return Path(found)
-    except Exception:
-        pass
+        entry, _ = resolve(cdir, container_name)
+    except NameRefused:
+        entry = container_name
+    for base in (cdir, store_dir(create=False)):
+        cand = base / entry
+        if cand.is_dir() and (cand / "manifest.json").exists():
+            nbx = cand / "model.nbx"
+            return nbx if nbx.exists() else cand
+        nbx_f = base / f"{entry}.nbx"
+        if nbx_f.is_file():
+            return nbx_f
     raise FileNotFoundError(
         f"ZERO FALLBACK: companion container {container_name!r} required by prepared_by was not found "
         f"beside {parent} or in the local container store."
     )
 
 
-def _run_one_preparer_container(
-    container_path: Path,
+def _companion_input_hw(inputs: Mapping[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+    orig = inputs.get("global.orig_image")
+    if isinstance(orig, np.ndarray) and orig.ndim >= 2:
+        return int(orig.shape[0]), int(orig.shape[1])
+    frames = inputs.get("global.preparation_frames")
+    if isinstance(frames, (list, tuple)) and frames and isinstance(frames[0], np.ndarray) and frames[0].ndim >= 2:
+        return int(frames[0].shape[0]), int(frames[0].shape[1])
+    return None, None
+
+
+def open_companion_executor(
+    container_path: Any,
+    plan_hw: Tuple[Optional[int], Optional[int]],
+    *,
+    mode: str = "compiled",
+    hardware_id: Optional[str] = None,
+) -> Tuple[Any, Any, Any, Any]:
+    """Load & plan one companion container via NBXContainer + PrismSolver + NBXRuntimeLoader + RuntimeExecutor."""
+    from neurobrix import branch_door
+    from neurobrix.core.runtime.loader import NBXRuntimeLoader
+    from neurobrix.nbx import NBXContainer
+
+    branch_door.choose(mode)
+    container = NBXContainer.load(str(container_path))
+    get_default_hw = branch_door.names("prism", "autodetect", "get_or_create_default_profile", mode=mode)[0]
+    launch_profile = branch_door.names("prism", "loader", "launch_profile", mode=mode)[0]
+    InputConfig, PrismSolver = branch_door.names("prism", "", "InputConfig", "PrismSolver", mode=mode)
+    RuntimeExecutor = branch_door.names("core.runtime", "executor", "RuntimeExecutor", mode=mode)[0]
+
+    hw_profile = launch_profile(hardware_id or get_default_hw(), mode, container_dir=container.cache_path)
+    execution_plan = PrismSolver().solve_smart(
+        container, hw_profile, InputConfig(batch_size=1, height=plan_hw[0], width=plan_hw[1]), mode=mode,
+    )
+    if mode in ("triton", "triton_sequential"):
+        branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
+    pkg = NBXRuntimeLoader().load(str(container_path))
+    executor = RuntimeExecutor(pkg, execution_plan, mode=mode)
+    return container, pkg, executor, getattr(executor, "primary_device", None)
+
+
+def close_companion_executor(executor: Any, mode: str, primary_device: Any) -> None:
+    """Unload all companion component weights and release device memory for `mode`."""
+    from neurobrix import branch_door
+    if executor is not None:
+        hold = getattr(executor, "hold_components", None)
+        if callable(hold):
+            hold(False)
+        unload = getattr(executor, "_unload_component_weights", None)
+        if callable(unload):
+            for name in list(getattr(executor, "executors", {}).keys()):
+                unload(name)
+        rel_host = getattr(executor, "release_host_tiers", None)
+        if callable(rel_host):
+            rel_host()
+    gc.collect()
+    release_fn = branch_door.names("core.runtime", "executor", "release_device_memory", mode=mode)[0]
+    if mode in ("triton", "triton_sequential"):
+        release_fn(mode, primary_device)
+    else:
+        release_fn(primary_device)
+
+
+def run_companion_container(
+    container_path: Any,
     inputs: Dict[str, Any],
     *,
-    mode: str,
-    device: str,
+    mode: str = "compiled",
+    hardware_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Load one `picture_preparation` container, execute it, and release its executor & GPU memory."""
-    from neurobrix import branch_door
-    from neurobrix.core.format.container import NBXContainer
-
-    container = NBXContainer.open(str(container_path))
-    executor = None
+    """Load one companion container via NBXContainer + PrismSolver + NBXRuntimeLoader, execute it, and release memory."""
+    container = pkg = executor = primary_device = None
     try:
-        ExecutorCls = branch_door.names("core.runtime", "executor", "RuntimeExecutor")[0]
-        executor = ExecutorCls(container, mode=mode, device=device)
+        container, pkg, executor, primary_device = open_companion_executor(
+            container_path, _companion_input_hw(inputs), mode=mode, hardware_id=hardware_id,
+        )
         return executor.execute(inputs)
     finally:
-        if executor is not None:
-            close_fn = getattr(executor, "close", None) or getattr(executor, "unload", None)
-            if callable(close_fn):
-                close_fn()
-            del executor
-        close_c = getattr(container, "close", None)
-        if callable(close_c):
-            close_c()
-        del container
-        gc.collect()
-        if mode == "triton":
-            from nbxtensor.memory import release_flow_memory
-            release_flow_memory(device)
-        else:
-            from neurobrix.core.memory.manager import release_flow_memory
-            release_flow_memory(device)
+        ex, dev = executor, primary_device
+        executor = pkg = container = None
+        close_companion_executor(ex, mode, dev)
 
 
 def run_vace_preparation_task(
@@ -111,7 +167,7 @@ def run_vace_preparation_task(
     media_path: Any,
     *,
     mode: str = "compiled",
-    device: str = "cpu",
+    hardware_id: Optional[str] = None,
 ) -> Tuple[List[np.ndarray], Optional[float], bool, Path]:
     """Execute a VACE `prepared_by[control_task]` pipeline sequentially and write its control media."""
     entry = resolve_prepared_by_task(cache_path, topology, model, control_task)
@@ -127,7 +183,7 @@ def run_vace_preparation_task(
         prepared_frames = compute_opencv_bgr_to_grey(frames_rgb)
     else:
         resolver = resolve_companion_container
-        runner = _run_one_preparer_container
+        runner = run_companion_container
         boxes_per_frame: Optional[List[np.ndarray]] = None
         prepared_frames = []
         containers = entry["containers"]
@@ -142,7 +198,7 @@ def run_vace_preparation_task(
                 step_inputs["global.preparation_boxes"] = boxes_per_frame
             if idx == len(containers) - 1 and entry["draws"] is not None:
                 step_inputs["global.preparation_draws"] = entry["draws"]
-            out = runner(cpath, step_inputs, mode=mode, device=device)
+            out = runner(cpath, step_inputs, mode=mode, hardware_id=hardware_id)
             if "global.prepared_boxes" in out:
                 boxes_per_frame = out["global.prepared_boxes"]
             elif "global.prepared_frames" in out:
@@ -158,6 +214,7 @@ def run_vace_preparation_task(
             )
 
     out_root = Path(tempfile.mkdtemp(prefix="nbx_vace_prep_"))
+    atexit.register(shutil.rmtree, str(out_root), True)
     suffix = ".mp4" if is_video else ".png"
     out_path = out_root / f"prepared_{control_task}{suffix}"
     write_preparation_media(prepared_frames, out_path, fps=fps, is_video=is_video)
@@ -174,7 +231,7 @@ def apply_vace_control_task(
     video_path: Any,
     image_path: Any,
     mode: str,
-    device: str,
+    hardware_id: Optional[str] = None,
 ) -> Any:
     """If `control_task` is set, run `prepared_by[control_task]` and return updated `video_path` (or update `inputs`)."""
     if not control_task:
@@ -182,17 +239,14 @@ def apply_vace_control_task(
     media = video_path or image_path
     if not media:
         raise ValueError("--control-task / control_task requires --video or --input-image")
-    _, _, is_vid, out_path = run_vace_preparation_task(
-        cache_path, topology, model, control_task, media, mode=mode, device=device,
+    frames, fps, is_vid, out_path = run_vace_preparation_task(
+        cache_path, topology, model, control_task, media, mode=mode, hardware_id=hardware_id,
     )
     if is_vid:
         return str(out_path)
-    from neurobrix.core.module.vision.photo import read_photo
-    from PIL import Image
-    pil = read_photo(str(out_path), False)
-    th, tw = int(inputs.get("global.height") or 0), int(inputs.get("global.width") or 0)
-    if th > 0 and tw > 0 and pil.size != (tw, th):
-        pil = pil.resize((tw, th), Image.BICUBIC)
-    arr = np.asarray(pil, dtype=np.float32) / 127.5 - 1.0
-    inputs["global.image"] = np.ascontiguousarray(arr.transpose(2, 0, 1)[None, :, None])
-    return video_path
+    # Control task on a still image: wrap as a 1-frame control clip (mask=1) instead of global.image (mask=0)
+    clip_path = out_path.parent / "prepared_control_clip.mp4"
+    write_preparation_media(frames, clip_path, fps=fps or 16.0, is_video=True)
+    inputs.pop("global.image", None)
+    inputs.pop("global.image_path", None)
+    return str(clip_path)

@@ -1195,11 +1195,16 @@ def videos_generations(door, handler, body) -> Any:
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
         ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
-        ("control_scale", "control_scale", float, None), ("control_task", "control_task", str, None), ("seed", "seed", int, None),
+        ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
     ):
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
+    if "control_task" in body and body["control_task"] is not None:
+        ct = body["control_task"]
+        if not isinstance(ct, str) or not ct.strip():
+            raise errors.ApiError(400, "`control_task` must be a non-empty string", param="control_task")
+        params["control_task"] = ct
     _negative_prompt(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     check_strength(params)

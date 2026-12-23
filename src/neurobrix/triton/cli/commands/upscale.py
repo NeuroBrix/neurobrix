@@ -101,6 +101,7 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     from neurobrix.core.module.vision.upscale_pipeline import VIDEO_EXTENSIONS, extract_tile_overrides, extract_upscale_options, run_upscale_path
     _up_opts = extract_upscale_options(args)
     _up_opts["mode"] = execution_mode
+    _up_opts["hardware_id"] = getattr(hw_profile, "id", None) or getattr(args, "hardware", None)
     _in_p = _Path(args.input)
     from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io as _needs_adv_io
     from neurobrix.core.module.vision.upscale_patches import tiling_of as _tiling_of

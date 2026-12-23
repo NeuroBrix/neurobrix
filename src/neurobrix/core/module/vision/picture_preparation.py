@@ -304,9 +304,10 @@ def _fit_letterbox(img: np.ndarray, step: Mapping[str, Any]) -> Tuple[np.ndarray
 
 
 def _bbox_xyxy2cs(bbox: np.ndarray, padding: float) -> Tuple[np.ndarray, np.ndarray]:
+    dt = np.float64 if bbox.dtype == np.float64 else np.float32
     x1, y1, x2, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
-    center = np.array([(x1 + x2) * 0.5, (y1 + y2) * 0.5], dtype=np.float32)
-    scale = np.array([(x2 - x1) * padding, (y2 - y1) * padding], dtype=np.float32)
+    center = np.array([(x1 + x2) * 0.5, (y1 + y2) * 0.5], dtype=dt)
+    scale = np.array([(x2 - x1) * padding, (y2 - y1) * padding], dtype=dt)
     return center, scale
 
 
@@ -316,12 +317,13 @@ def _get_3rd_point(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def _top_down_affine(img: np.ndarray, center: np.ndarray, scale: np.ndarray, out_w: int, out_h: int, interp: int) -> Tuple[np.ndarray, np.ndarray]:
+    dt = np.float64 if scale.dtype == np.float64 else np.float32
     w, h = float(scale[0]), float(scale[1])
     aspect = float(out_w) / float(out_h)
     if w > aspect * h:
-        scale = np.array([w, w / aspect], dtype=np.float32)
+        scale = np.array([w, w / aspect], dtype=dt)
     else:
-        scale = np.array([h * aspect, h], dtype=np.float32)
+        scale = np.array([h * aspect, h], dtype=dt)
     src_dir = np.array([0.0, scale[0] * -0.5], dtype=np.float32)
     dst_dir = np.array([0.0, float(out_w) * -0.5], dtype=np.float32)
     src = np.zeros((3, 2), dtype=np.float32)
@@ -346,7 +348,7 @@ def _fit_boxes(img: np.ndarray, step: Mapping[str, Any], boxes: Optional[np.ndar
             raise ContractRefusal(
                 f"ZERO FALLBACK: unknown fit.box.without_a_box {step['without_a_box']!r}; expected 'whole_picture'."
             )
-        active_boxes = np.array([[0.0, 0.0, float(w), float(h)]], dtype=np.float32)
+        active_boxes = np.array([[0.0, 0.0, float(w), float(h)]], dtype=np.float64)
     else:
         active_boxes = np.asarray(boxes, dtype=np.float32)
     crops: List[np.ndarray] = []
@@ -663,7 +665,8 @@ def _decode_skeleton(
         kpts = (locs / split_ratio) / model_size * scales[idx] + centers[idx] - scales[idx] / 2.0
         all_kpts.append(kpts[0])
         all_scores.append(vals[0])
-    info = np.concatenate((np.asarray(all_kpts, dtype=np.float32), np.asarray(all_scores, dtype=np.float32)[..., None]), axis=-1)
+    k_arr = np.asarray(all_kpts)
+    info = np.concatenate((k_arr, np.asarray(all_scores, dtype=k_arr.dtype)[..., None]), axis=-1)
     body_cfg = gives["body"]
     n0, n1 = int(body_cfg["neck_of"][0]), int(body_cfg["neck_of"][1])
     neck = np.mean(info[:, [n0, n1]], axis=1)

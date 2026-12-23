@@ -98,6 +98,9 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_loop_id")
 
 
+release_device_memory = _release_device_memory
+
+
 class RuntimeExecutor:
     """
     NeuroBrix Runtime Executor - Coordinator Only

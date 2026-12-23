@@ -67,19 +67,21 @@ class PicturePreparationSteps:
             t = self._to_device_tensor(arr, comp_name)
             resolved[f"{comp_name}.{name}"] = t
             resolved[f"global.{name}"] = t
-        self._execute_component(comp_name, "forward", None)
+        exec_out = self._execute_component(comp_name, "forward", None)
         if gives_method == "skeleton":
             if len(out_names) >= 2:
                 sx, sy = resolved.get(f"{comp_name}.{out_names[0]}"), resolved.get(f"{comp_name}.{out_names[1]}")
                 if sx is not None and sy is not None:
                     return (self._to_host_numpy(sx), self._to_host_numpy(sy))
-            out = self._get_component_output(comp_name)
+            out = exec_out if exec_out is not None else getattr(self, "_get_component_output", lambda _: None)(comp_name)
+            if isinstance(out, dict):
+                out = list(out.values())
             if isinstance(out, (tuple, list)) and len(out) >= 2:
                 return (self._to_host_numpy(out[0]), self._to_host_numpy(out[1]))
             raise RuntimeError(f"ZERO FALLBACK: skeleton component {comp_name!r} must produce (simcc_x, simcc_y).")
         out = next((resolved[f"{comp_name}.{n}"] for n in reversed(out_names) if resolved.get(f"{comp_name}.{n}") is not None), None)
         if out is None:
-            out = self._get_component_output(comp_name)
+            out = exec_out if exec_out is not None else getattr(self, "_get_component_output", lambda _: None)(comp_name)
         if out is None:
             raise RuntimeError(f"ZERO FALLBACK: picture_preparation component {comp_name!r} produced no output.")
         if isinstance(out, dict):

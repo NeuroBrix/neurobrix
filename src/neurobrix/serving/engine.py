@@ -540,7 +540,7 @@ class InferenceEngine:
             _vid_path = apply_vace_control_task(
                 cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container",
                 kwargs["control_task"], inputs, video_path=_vid_path, image_path=kwargs.get("image_path"),
-                mode=self.mode, device=self._device,
+                mode=self.mode, hardware_id=self.hardware_id,
             )
         _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
                                     self._pkg.manifest.get("model_name") or "the container", inputs,
@@ -624,7 +624,7 @@ class InferenceEngine:
             return None
         opts = extract_upscale_options(asked)
         opts["mode"] = getattr(self, "mode", "compiled")
-        opts["device"] = getattr(self, "_device", "cpu")
+        opts["hardware_id"] = getattr(self, "hardware_id", None)
         adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
         needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool(opts.get("face_enhance")) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
         if not needs_adv and Path(str(src)).is_file():

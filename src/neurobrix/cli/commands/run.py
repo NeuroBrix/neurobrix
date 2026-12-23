@@ -230,8 +230,15 @@ def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_h
     """Save 1 image, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
     if family != "image" or n <= 1:
-        saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
-        _maybe_run_cold_face_enhance(args, pkg, family, saved, mode)
+        if family == "upscaler" and getattr(args, "face_enhance", False) and str(output_path).lower().endswith((".jpg", ".jpeg")):
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="nbx_face_bg_") as _td:
+                _lossless = str(Path(_td) / "bg.png")
+                save_output(outputs, _lossless, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+                saved = _maybe_run_cold_face_enhance(args, pkg, family, _lossless, mode, final_path=output_path)
+        else:
+            saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+            _maybe_run_cold_face_enhance(args, pkg, family, saved, mode)
         print(f"SAVED: {saved}")
         return
     eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
@@ -780,25 +787,31 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
-def _maybe_run_cold_face_enhance(args, pkg, family, saved_path, execution_mode) -> None:
-    if family != "upscaler" or not getattr(args, "face_enhance", False) or not getattr(args, "input_image", None):
-        return
-    import cv2
+def _maybe_run_cold_face_enhance(args, pkg, family, saved_path, execution_mode, *, final_path: Optional[str] = None) -> str:
+    target = final_path or saved_path
+    if family != "upscaler" or not getattr(args, "input_image", None):
+        return target
     from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec, run_face_enhancement_companion
     from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale
-    if parse_face_enhancement_spec(pkg.topology) is None:
-        return
+    fe = parse_face_enhancement_spec(pkg.topology)
+    req = getattr(args, "face_enhance", None)
+    if fe is None or not (fe["default"] if req is None else bool(req)):
+        return target
+    import cv2
     orig_bgr = cv2.imread(str(args.input_image), cv2.IMREAD_UNCHANGED)
+    if orig_bgr is None:
+        raise RuntimeError(f"ZERO FALLBACK: --face-enhance could not read input image {str(args.input_image)!r}.")
     bg_bgr = cv2.imread(str(saved_path), cv2.IMREAD_UNCHANGED)
-    if orig_bgr is None or bg_bgr is None:
-        return
+    if bg_bgr is None:
+        raise RuntimeError(f"ZERO FALLBACK: --face-enhance could not read upscaled background {str(saved_path)!r}.")
     outscale = float(args.outscale) if getattr(args, "outscale", None) is not None else float(container_upscale_scale(pkg.cache_path, pkg.topology))
     res = run_face_enhancement_companion(
         orig_bgr, bg_bgr, outscale, pkg.cache_path, pkg.topology,
-        requested=True, mode=execution_mode or "compiled", device=getattr(args, "device", "cpu") or "cpu",
+        requested=req, mode=execution_mode or "compiled", hardware_id=getattr(args, "hardware", None),
         seed=getattr(args, "seed", None),
     )
-    cv2.imwrite(str(saved_path), res)
+    cv2.imwrite(str(target), res)
+    return str(target)
 
 
 def _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num_frames, execution_mode):
@@ -818,7 +831,7 @@ def _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num
         vace_vid = apply_vace_control_task(
             pkg.cache_path, pkg.topology, model, args.control_task, inputs,
             video_path=vace_vid, image_path=getattr(args, "input_image", None),
-            mode=execution_mode, device=getattr(args, "device", "cpu") or "cpu",
+            mode=execution_mode, hardware_id=getattr(args, "hardware", None),
         )
     from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
     return prepare_vace_inputs(

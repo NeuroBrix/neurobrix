@@ -19,8 +19,6 @@ from neurobrix.core.module.vision.picture_preparation import cv2_interp, nms_box
 
 _log = logging.getLogger(__name__)
 
-#: StyleGAN2 clean decoder noise spatial sizes in exact contract order (15 tensors).
-FACE_NOISE_SIZES: Tuple[int, ...] = tuple(2 ** ((i + 5) // 2) for i in range(15))
 
 _STEP_REQUIRED: Dict[str, Tuple[str, ...]] = {
     "detection": (
@@ -48,6 +46,11 @@ def parse_face_restoration_spec(topology: Mapping[str, Any], model: str = "the c
         if not isinstance(spec.get(step), Mapping):
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): missing required block '{step}' in {where}.")
         require_keys(spec[step], req, where=f"{where}.{step}")
+    if spec["restoration"]["noise"] not in (None, "standard_normal"):
+        raise ContractRefusal(
+            f"ZERO FALLBACK: unknown {where}.restoration.noise {spec['restoration']['noise']!r}; "
+            f"expected 'standard_normal' or None."
+        )
     return spec
 
 
@@ -80,7 +83,7 @@ def prepare_detection_bgr(im: np.ndarray) -> np.ndarray:
     if arr.size > 0 and (arr.dtype == np.uint16 or float(arr.max()) > 256.0):
         src = arr.astype(np.float64) / 65535.0 * 255.0
     else:
-        src = arr.astype(np.float64)
+        src = arr
     if src.ndim == 2:
         return np.repeat(src[:, :, None], 3, axis=2)
     return src[:, :, :3]
@@ -171,11 +174,6 @@ def encode_normalized_face(crop_bgr: np.ndarray, cfg: Mapping[str, Any]) -> np.n
     return np.ascontiguousarray(norm.transpose(2, 0, 1)[None], dtype=np.float32)
 
 
-def draw_face_noises(rng: np.random.Generator) -> List[np.ndarray]:
-    """Step D: draw the 15 standard normal noise tensors [1, 1, s, s] in contract order from request RNG."""
-    return [rng.standard_normal((1, 1, s, s)).astype(np.float32) for s in FACE_NOISE_SIZES]
-
-
 def decode_restored_face(raw_rgb: np.ndarray, rest_cfg: Mapping[str, Any]) -> np.ndarray:
     """Step D output: clamp to output_range, scale to [0, 255], round (`nearest_even`), RGB->BGR uint8."""
     y = np.asarray(raw_rgb, dtype=np.float32)
@@ -235,9 +233,9 @@ def paste_restored_faces(
         inv_M = _cv2().invertAffineTransform(M) * float(outscale)
         if float(outscale) > 1.0:
             inv_M[:, 2] += offset * float(outscale)
-        # V3 fix #1: scale 8-bit restored face to 16-bit range (* 257) on 16-bit background
-        face_src = face_bgr_u8.astype(np.float64) * 257.0 if is_16bit else face_bgr_u8.astype(np.float64)
-        put = _cv2().warpAffine(face_src, inv_M, (target_w, target_h), flags=warp_interp)
+        # Warp on uint8 (matches facexlib 0.3.0 bit-for-bit); V3 fix #1 scales 16-bit (* 257) after warp
+        put_u8 = _cv2().warpAffine(face_bgr_u8, inv_M, (target_w, target_h), flags=warp_interp)
+        put = put_u8.astype(np.float64) * 257.0 if is_16bit else put_u8.astype(np.float64)
         m_w = _cv2().warpAffine(mask_f, inv_M, (target_w, target_h), flags=warp_interp)[:, :, None]
         mix = m_w * put + (1.0 - m_w) * back_f[:, :, :3]
         back_f = np.concatenate([mix, back_f[:, :, 3:]], axis=2) if back_f.shape[2] == 4 else mix
@@ -280,7 +278,12 @@ def run_face_restoration_pipeline(
         M, crop = align_face(src_bgr, pts5, spec["alignment"])
         if M is None or crop is None:
             continue
-        noises = noise_drawer() if noise_drawer is not None else draw_face_noises(rng)
+        if spec["restoration"]["noise"] is None:
+            noises = []
+        elif noise_drawer is not None:
+            noises = noise_drawer()
+        else:
+            raise ContractRefusal("ZERO FALLBACK: face_restoration requires a noise_drawer built from the restorer graph.")
         rest_in = encode_normalized_face(crop, spec["restoration"])
         rest_out = run_restorer(rest_in, noises)
         face_bgr = decode_restored_face(rest_out, spec["restoration"])
@@ -292,44 +295,79 @@ def run_face_restoration_pipeline(
     return paste_restored_faces(orig_im, bg_im, outscale, restored_items, spec["paste"])
 
 
+class FaceEnhancementSession:
+    """Open a `face_restoration` companion container ONCE per request (video/folder), keeping one continuous
+    `run_stream` seed across frames (Amendment 73 B), and unloading ONCE on exit."""
+
+    def __init__(
+        self,
+        container_path: Any,
+        *,
+        mode: str = "compiled",
+        hardware_id: Optional[str] = None,
+        seed: Optional[int] = None,
+    ) -> None:
+        self.container_path = container_path
+        self.mode = mode
+        self.hardware_id = hardware_id
+        self.seed = seed
+        self._container = None
+        self._pkg = None
+        self._executor = None
+        self._primary_device = None
+        self._frame_index = 0
+
+    def __enter__(self) -> "FaceEnhancementSession":
+        return self
+
+    def _ensure_open(self, orig_im: np.ndarray) -> None:
+        if self._executor is not None:
+            return
+        from neurobrix.core.module.vision.vace_prepare_chain import open_companion_executor
+        plan_hw = (int(orig_im.shape[0]), int(orig_im.shape[1])) if orig_im.ndim >= 2 else (None, None)
+        self._container, self._pkg, self._executor, self._primary_device = open_companion_executor(
+            self.container_path, plan_hw, mode=self.mode, hardware_id=self.hardware_id,
+        )
+
+    def enhance(self, orig_im: np.ndarray, bg_im: np.ndarray, outscale: float) -> np.ndarray:
+        self._ensure_open(orig_im)
+        inputs: Dict[str, Any] = {
+            "global.orig_image": orig_im,
+            "global.background_image": bg_im,
+            "global.outscale": float(outscale),
+        }
+        if self.seed is not None and self._frame_index == 0:
+            inputs["global.seed"] = int(self.seed)
+        if self._frame_index > 0:
+            inputs["global.keep_run_stream"] = True
+        self._frame_index += 1
+        out = self._executor.execute(inputs)
+        if "global.restored_image" not in out:
+            raise RuntimeError("ZERO FALLBACK: face_restoration container produced no global.restored_image.")
+        return out["global.restored_image"]
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        ex, dev, ran = self._executor, self._primary_device, self._frame_index > 0
+        self._executor = self._pkg = self._container = None
+        if ex is not None or dev is not None or ran:
+            from neurobrix.core.module.vision.vace_prepare_chain import close_companion_executor
+            close_companion_executor(ex, self.mode, dev)
+
+
 def _run_one_restorer_container(
     container_path: Any,
     inputs: Dict[str, Any],
     *,
-    mode: str,
-    device: str,
+    mode: str = "compiled",
+    hardware_id: Optional[str] = None,
 ) -> np.ndarray:
-    """Load one `face_restoration` container, execute it, and release its executor & GPU memory."""
-    import gc
-    from neurobrix import branch_door
-    from neurobrix.core.format.container import NBXContainer
+    """Load one `face_restoration` container through the real companion runner and return its restored image."""
+    from neurobrix.core.module.vision.vace_prepare_chain import run_companion_container
 
-    container = NBXContainer.open(str(container_path))
-    executor = None
-    try:
-        ExecutorCls = branch_door.names("core.runtime", "executor", "RuntimeExecutor")[0]
-        executor = ExecutorCls(container, mode=mode, device=device)
-        out = executor.execute(inputs)
-        if "global.restored_image" not in out:
-            raise RuntimeError("ZERO FALLBACK: face_restoration container produced no global.restored_image.")
-        return out["global.restored_image"]
-    finally:
-        if executor is not None:
-            close_fn = getattr(executor, "close", None) or getattr(executor, "unload", None)
-            if callable(close_fn):
-                close_fn()
-            del executor
-        close_c = getattr(container, "close", None)
-        if callable(close_c):
-            close_c()
-        del container
-        gc.collect()
-        if mode == "triton":
-            from nbxtensor.memory import release_flow_memory
-            release_flow_memory(device)
-        else:
-            from neurobrix.core.memory.manager import release_flow_memory
-            release_flow_memory(device)
+    out = run_companion_container(container_path, inputs, mode=mode, hardware_id=hardware_id)
+    if "global.restored_image" not in out:
+        raise RuntimeError("ZERO FALLBACK: face_restoration container produced no global.restored_image.")
+    return out["global.restored_image"]
 
 
 def run_face_enhancement_companion(
@@ -341,7 +379,7 @@ def run_face_enhancement_companion(
     *,
     requested: Optional[bool],
     mode: str = "compiled",
-    device: str = "cpu",
+    hardware_id: Optional[str] = None,
     seed: Optional[int] = None,
     container_resolver: Optional[Callable[[str, Any], Any]] = None,
     run_container_fn: Optional[Callable[..., np.ndarray]] = None,
@@ -364,4 +402,4 @@ def run_face_enhancement_companion(
     }
     if seed is not None:
         inputs["global.seed"] = int(seed)
-    return runner(cpath, inputs, mode=mode, device=device)
+    return runner(cpath, inputs, mode=mode, hardware_id=hardware_id)
