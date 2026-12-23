@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`--messages file.json`, the full `messages` over HTTP) with every image and sound read where it was said, and
   `neurobrix chat` talks to those models (`/image`, `/video`, `/audio`). A model that hears may call functions from the
   voice (`tools`, `tool_choice` and `tool` messages over HTTP). What the model's own chat template refuses is said in its
-  words, and a conversation longer than the model's context is refused before it runs.
+  words, and a conversation longer than the model's context is refused before it runs. The sounds of one request are heard
+  together the way the model's creator puts them together.
 - **A voice for each speaker of a script**: `--reference-audio` and `--speaker` are repeated, one a speaker in the order
   of their numbers, on the command line and over HTTP; without one, the voices the model ships are taken as its creator
   takes them, and `--no-voice` speaks in none.

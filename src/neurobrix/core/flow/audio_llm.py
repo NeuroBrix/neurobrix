@@ -15,9 +15,10 @@ prompt it makes, and the scale of the adapter its language model runs with.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, List, Mapping, NamedTuple, Optional, Sequence
 
-from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow.conversation import is_a_sound_alone
 from neurobrix.core.flow.placed_prompt import DEFAULTS, LM_CONFIG, PlacedPrompt, PlacedRun, conversation_of, placed_prompt
 
@@ -41,6 +42,18 @@ def heard_prompt(ctx, vectors: Sequence[int]) -> PlacedPrompt:
     place = read_fact(read_fact(defaults, "lm_config", where=DEFAULTS, kind=dict), "audio_token_id", where=LM_CONFIG, kind=int)
     return PlacedPrompt([*before, *[place] * count, *after],
                         (PlacedRun("audio", len(before), len(before) + count, 0, None),))
+
+
+def own_vectors(ctx, sounds: Sequence[str]) -> List[Optional[int]]:
+    """For each of `sounds`, how many of the first vectors made of it are its own where its creator completes it with
+    zeros up to the longest of the request (`mel_dsp.front_end_for`); None where all are."""
+    from neurobrix.core.flow.audio_utils import model_config_path
+    from neurobrix.core.module.audio.mel_dsp import front_end_for
+    from neurobrix.core.runtime.prompt_rows import listened_stages
+    if len(sounds) < 2 or "completed_to" not in front_end_for(model_config_path(ctx.nbx_path_str), sounds):
+        return [None] * len(sounds)
+    graph = lambda component: read_member(Path(ctx.pkg.cache_path) / "components" / component / "graph.json")   # noqa: E731
+    return [listened_stages(ctx.pkg.topology, ctx.pkg.cache_path, graph, sound)[1] for sound in sounds]
 
 
 def _language_ids(ctx, language: Optional[str]) -> List[int]:

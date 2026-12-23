@@ -6,7 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from neurobrix.core.flow.conversation import MESSAGES, SEEN, media_of
+from neurobrix.core.flow.conversation import MESSAGES, SEEN, media_of, sounds_said
 from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
 
 Graphs = Callable[[str], Mapping[str, Any]]
@@ -31,7 +31,7 @@ def media_asked(messages: Optional[Sequence[Mapping[str, Any]]], image=None, vid
     turns `messages` hold, or the ones given beside its prompt."""
     if messages:
         return ([(part["type"], part["path"]) for part in media_of(messages, *SEEN)],
-                [part["path"] for part in media_of(messages, "audio")])
+                list(sounds_said(messages)))
     return [(sense, str(path)) for sense, path in (("image", image), ("video", video)) if path], [str(sound)] if sound else []
 
 

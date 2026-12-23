@@ -172,11 +172,14 @@ def test_what_a_request_tells_the_template_reaches_it_and_the_rest_is_said(make,
     assert "'colour' is not read by this model's chat template" in headers["X-NeuroBrix-Note"]
 
 
-def test_two_conversations_at_once_each_see_their_own_image(make, tmp_path):   # noqa: F811
+@pytest.mark.parametrize("stream", [False, True])
+def test_two_conversations_at_once_each_see_their_own_image(make, tmp_path, stream):   # noqa: F811
     engine = Reads(tmp_path, _shown(tmp_path))
     _srv, url = make(engine)
     said = lambda name: [{"role": "user", "content": [_image(name), _image(name), _text(name.decode())]}]   # noqa: E731
-    threads = [threading.Thread(target=_asked, args=(url, said(name)), kwargs={"stream": False}) for name in (b"one", b"two", b"six")]
+    ask = (lambda turns: _sse(f"{url}/v1/chat/completions", {"model": "fake-model", "stream": True, "messages": turns})) if stream else (
+        lambda turns: _asked(url, turns))
+    threads = [threading.Thread(target=ask, args=(said(name),)) for name in (b"one", b"two", b"six")]
     for thread in threads:
         thread.start()
     for thread in threads:

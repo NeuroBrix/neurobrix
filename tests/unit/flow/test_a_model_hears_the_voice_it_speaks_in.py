@@ -39,7 +39,7 @@ def _recording(root, samples=LONG):
     return str(path)
 
 
-def _walk(side, root, monkeypatch, resolved, visuals=(), sound=False, speech=SPEECH, counts=(5, 2)):
+def _walk(side, root, monkeypatch, resolved, visuals=(), sound=False, speech=SPEECH, counts=(5, 5)):
     walk = Walk(Side(side, monkeypatch), root, monkeypatch, "minicpm", visuals, sound, topology={"speech": speech},
                 resolved=resolved)
     walk.tokenizer.texts.update({OPENS: "<o>", CLOSES: "<c>"})

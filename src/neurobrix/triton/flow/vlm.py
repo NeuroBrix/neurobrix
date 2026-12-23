@@ -237,10 +237,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             seen = visual_vectors(self, vlm, request.visuals, len(ds_input_names))
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(dtype) for level in seen.levels]
-        heard = sound_vectors(self, vlm, request.sounds, READERS[WHOLE]) if request.sounds else []
-        if heard:
-            vectors["audio"] = joined(heard, 1)
-        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard])
+        heard, counts = sound_vectors(self, vlm, request.sounds, READERS[WHOLE]) if request.sounds else (None, [])
+        if heard is not None:
+            vectors["audio"] = heard
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts)
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
@@ -528,10 +528,10 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
         sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
-        heard = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else []
-        if heard:
-            aud_src = nbxtensor.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(dtype)
-        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard], voice)
+        heard, counts = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else (None, [])
+        if heard is not None:
+            aud_src = heard.reshape(-1, heard.shape[-1]).to(dtype)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts, voice)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -709,11 +709,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals:
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
-        heard = sound_vectors(self, vlm, request.sounds, READERS[MASKED]) if request.sounds else []
-        if heard:
-            aud_embeds = joined(heard, 1).to(dtype)
+        heard, counts = sound_vectors(self, vlm, request.sounds, READERS[MASKED]) if request.sounds else (None, [])
+        if heard is not None:
+            aud_embeds = heard.to(dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
-        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, [int(one.shape[1]) for one in heard])
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts)
         ids = turn.ids
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──

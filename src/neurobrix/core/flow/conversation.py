@@ -86,10 +86,25 @@ def media_of(messages: Sequence[Mapping[str, Any]], *senses: str) -> List[Dict[s
             for part in message["content"] if part["type"] in wanted]
 
 
+class SaidIn(str):
+    """The path of a sound of a conversation; `turn`, the place of the message it stands in."""
+    turn: int
+
+    def __new__(cls, path: str, turn: int) -> "SaidIn":
+        said = super().__new__(cls, path)
+        said.turn = turn
+        return said
+
+
+def sounds_said(messages: Sequence[Mapping[str, Any]]) -> List[SaidIn]:
+    """The sounds of `messages`, in the order they are met."""
+    return [SaidIn(part["path"], turn) for turn, message in enumerate(messages) for part in media_of([message], "audio")]
+
+
 def sounds_of(asked: Mapping[str, Any]) -> List[str]:
     """The sounds a request (its variables) gives to listen to, in order."""
     if asked.get(MESSAGES):
-        return [part["path"] for part in media_of(asked[MESSAGES], "audio")]
+        return list(sounds_said(asked[MESSAGES]))
     return [str(asked["global.audio_path"])] if asked.get("global.audio_path") else []
 
 

@@ -103,7 +103,7 @@ def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str
     form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
     if form == POSED:
         return [sound_inputs(ctx, topology["flow"]["vlm"], sound) for sound in sounds]
-    return [one.inputs for sound in sounds for one in READERS[form](ctx, sound)]
+    return [one.inputs for one in READERS[form](ctx, sounds).passes] if sounds else []
 
 
 def tower_vectors(topology, cache_path, graph, heard, voice) -> List[int]:
@@ -112,7 +112,7 @@ def tower_vectors(topology, cache_path, graph, heard, voice) -> List[int]:
     from neurobrix.core.flow.sound_passes import POSED, READERS
     form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
     if form != POSED:
-        return [sum(one.count for one in READERS[form](ctx, sound)) for sound in sounds]
+        return READERS[form](ctx, sounds).counts if sounds else []
     vlm = topology["flow"]["vlm"]
     tower, projection = graph(vlm["audio_component"]), vlm.get("audio_projection_component")
     made = _tower_passes(topology, cache_path, graph, heard, voice)

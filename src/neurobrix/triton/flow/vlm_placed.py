@@ -95,23 +95,22 @@ def _merged(run: Sequence[Any], count: Optional[int]) -> Tensor:
     return second.reshape(1, *second.shape) if second.ndim == 2 else second
 
 
-def sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[Any], read: SoundReader) -> List[Tensor]:
-    """The vectors [1, N, width] of each of `sounds` (a path, or samples at the model's rate), in the passes `read`
-    makes of it; the components are loaded once for all of them."""
+def sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[Any],
+                  read: SoundReader) -> Tuple[Tensor, List[int]]:
+    """(the vectors [1, N, width] of `sounds`, each a path or samples at the model's rate, end to end; how many each has),
+    in the passes `read` makes of them; the components are loaded once for all of them."""
     component = read_fact(vlm, "audio_component", where=ORDER_WHERE, kind=str)
     projection = read_fact(vlm, "audio_projection_component", where=ORDER_WHERE, kind=str, nullable=True)
-    of_each = [read(flow.ctx, sound) for sound in sounds]
-    passes = [one for of_one in of_each for one in of_one]
+    passes, counts = read(flow.ctx, sounds)
     made = [run[0] for run in _runs_of(flow, component, (one.inputs for one in passes))]
     if projection is not None:
         name = sole_input(flow.ctx.pkg.cache_path, projection)
         made = [run[0] for run in _runs_of(flow, projection, ({name: vectors} for vectors in made))]
     for vectors, one in zip(made, passes):
-        if int(vectors.shape[1]) != one.count:
+        if int(vectors.shape[1]) != one.made:
             raise RuntimeError(f"ZERO FALLBACK: '{projection or component}' made {int(vectors.shape[1])} vectors of a "
-                               f"sound its tower's settings count {one.count} for.")
-    vectors = iter(made)
-    return [joined([next(vectors) for _ in of_one], 1) for of_one in of_each]
+                               f"sound its tower's settings count {one.made} for.")
+    return joined([vectors[:, :one.count] if one.count < one.made else vectors for vectors, one in zip(made, passes)], 1), counts
 
 
 def _kept_sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[str]) -> List[Tensor]:

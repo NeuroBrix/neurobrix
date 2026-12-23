@@ -19,6 +19,7 @@ from neurobrix.core.flow.conversation import is_a_sound_alone
 from neurobrix.core.runtime.lm_facts import defaults_of_the_request
 from tests.unit.decoder_facts import TABLE, Executor, decoding
 from tests.unit.flow._component_dtypes import SIDES, Side
+from tests.unit.sound_facts import loading
 from tests.unit.vlm_container import MarkTokenizer
 
 LM, PLACE, EOS = "lm", 40, 1
@@ -42,6 +43,10 @@ def _tokenizer():
 
 def _ids(text):
     return _tokenizer().encode(text, padding=False, add_special_tokens=False)
+
+
+#: a creator that hears each sound of a request as if it were alone
+HEARS = {"type": "raw_waveform", "sample_rate": 16000, "sound_loading": loading(), "several_sounds": "apart"}
 
 
 def _front_end(root, **member):
@@ -166,7 +171,7 @@ class _Asked:
         ctx = self.side.context(self.tmp_path, self.plan, self.topology, {}, resolved,
                                 defaults_of_the_request(self.facts, self.topology, asked), {LM: {TABLE: self.table}})
         ctx.persistent_mode = served
-        _front_end(self.tmp_path, part_separator="")
+        _front_end(self.tmp_path, part_separator="", **HEARS)
         ctx.modules["tokenizer"] = _tokenizer()
         ctx.executors["ear"] = Executor(_dag=None)
         flow = object.__new__(self.engine)

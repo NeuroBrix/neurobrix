@@ -25,7 +25,7 @@ from nbxtensor import Tensor
 
 # Shared vendor-free DSP - single source of truth (compiled + triton).
 from neurobrix.core.module.audio.mel_dsp import (
-    audio_front_end,
+    front_end_for,
     extract_features_np,
     fixed_window_mels,
     frozen_dim_padding,
@@ -33,6 +33,7 @@ from neurobrix.core.module.audio.mel_dsp import (
 )
 from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np   # noqa: F401 - the text flows import it from here
 from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path
+from neurobrix.core.flow.conversation import sounds_of
 import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict], sound
 
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = audio_front_end(model_config_path(ctx.nbx_path_str))
+    front = front_end_for(model_config_path(ctx.nbx_path_str), sounds_of(ctx.variable_resolver.resolved))
     preprocessing = front["type"]
 
     _log.debug(f"   [Audio·np] Loading: {audio_path}")

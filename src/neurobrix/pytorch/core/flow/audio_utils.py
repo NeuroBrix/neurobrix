@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional
 from neurobrix.core.flow.base import FlowContext
+from neurobrix.core.flow.conversation import sounds_of
 from neurobrix.core.flow.audio_utils import log, get_component_input_shape, model_config_path  # this file's pure names: one object, shared state
 from neurobrix.core.module.audio import mel_dsp
 
@@ -80,7 +81,7 @@ def preprocess_audio_input(
     first_comp = stages[0]["component"] if stages else None
     dtype = ctx.compute_dtype(first_comp)   # the features are the first stage's input
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = mel_dsp.audio_front_end(model_config_path(ctx.nbx_path_str))
+    front = mel_dsp.front_end_for(model_config_path(ctx.nbx_path_str), sounds_of(ctx.variable_resolver.resolved))
     preprocessing = front["type"]
 
     log.debug(f"   [Audio] Loading: {audio_path}")

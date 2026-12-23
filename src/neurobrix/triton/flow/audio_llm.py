@@ -14,7 +14,7 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
-from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt
+from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt, own_vectors
 from neurobrix.core.flow.audio_utils import pooled_frames_shape
 from neurobrix.core.flow.conversation import sounds_of
 import time
@@ -170,9 +170,9 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         )
         # ── Step 2: Forward stages (encoder, projector); once a sound; a request without one runs none ──
         sounds, heard = sounds_of(self.ctx.variable_resolver.resolved), []
-        for sound in sounds:
+        for sound, own in zip(sounds, own_vectors(self.ctx, sounds)):
             preprocess_audio_input(self.ctx, audio_config, stages, sound)
-            heard.append(self._heard_vectors(audio_config, forward_stages, last=len(heard) + 1 == len(sounds)))
+            heard.append(self._heard_vectors(audio_config, forward_stages, last=len(heard) + 1 == len(sounds))[:, :own])
 
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         topology = self.ctx.pkg.topology
