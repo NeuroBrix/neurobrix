@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- A video decoded in its creator's tiles fits larger requests on one card: the convolutions a tile's memory peaks at run
+  a few images at a time, with the same result, and the plan counts them as they run. A refusal names `neurobrix
+  calibrate` when measuring the model on a smaller request would make room.
 - **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
   to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
   before the run, not only when their option is written.

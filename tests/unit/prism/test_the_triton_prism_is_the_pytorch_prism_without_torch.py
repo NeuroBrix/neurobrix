@@ -90,8 +90,9 @@ TRITON_ONLY = {
     "runtime_widths.py": {"_TritonRules", "_cached_itemsize", "_cached_storage_dtype", "_nbx", "_nbx_name", "_triton_remap", "_wider"},
     "solver.py": {"_held_weight_sizes", "_vendor_arch"},
     # the Triton engine computes on the card in every plan: where none of its plans fits, the PyTorch engine's CPU plan
-    # is offered by a typed refusal; the PyTorch Prism plans that CPU plan itself and offers nothing
-    "slow_plan.py": {"cpu_plan_refusal"},
+    # is offered by a typed refusal; the PyTorch Prism plans that CPU plan itself and offers nothing; and it measures by
+    # itself, on the first run, the record the Triton plan's refusal names the command of
+    "slow_plan.py": {"cpu_plan_refusal", "unmeasured_said"},
 }
 
 
@@ -106,8 +107,9 @@ def _members(path: Path):
 
 # Under owner VISION §8, the Triton and PyTorch Prism branches need not have identical internal helper
 # modules: plan_cache.py holds Triton-only per-solve caches (sharing, memory, force-fp32, component works)
-# that PyTorch Prism does not carry.
-TRITON_ONLY_MODULES = {"plan_cache.py"}
+# that PyTorch Prism does not carry; conv3d_chunks.py reads what nbxtensor declares a 3-D convolution holds, whole or in
+# chunks of frames: torch runs its own, and its plans fit the tiles of the creators' largest requests without it.
+TRITON_ONLY_MODULES = {"plan_cache.py", "conv3d_chunks.py"}
 # ... and the PyTorch Prism prices what only the compiled engine holds: the captured decode steps' sequence graphs
 # (sequence_graph_reserve.py; the Triton engine captures none), through torch's caching allocator replayed
 # (caching_pool_replay.py; the Triton engine allocates through the library, whose pool its Prism replays).

@@ -370,7 +370,7 @@ def test_the_op_level_tiling_check_walks_the_fused_graph(branch, mode, monkeypat
 @pytest.mark.parametrize("branch, mode", BRANCHES)
 def test_the_tiled_peak_sits_at_the_fused_op(branch, mode, monkeypatch):
     s, comp, walked, one_token, profile = _planned(branch, mode, monkeypatch)
-    plan = SimpleNamespace(fusion_pairs=[], tiled_ops=[], residual_chains=[], inplace_adds=[])
+    plan = SimpleNamespace(fusion_pairs=[], tiled_ops=[], residual_chains=[], inplace_adds=[], conv3d_chunks=[])
     _bytes, at = s._tiled_peak_bytes(_Container(), "model", plan, profile, one_token)
     assert at == "moe_fused::block.0", at
     assert walked and not any(REGION & set(order) for order in walked), "an unrolled expert op was walked"

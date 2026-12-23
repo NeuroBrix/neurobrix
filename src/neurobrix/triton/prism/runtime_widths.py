@@ -193,6 +193,8 @@ class PrecisionContract:
     #: False: the flow runs this component with AMP off (`DtypeEngine.amp_enabled`): `compile_op` wraps nothing, so no
     #: operand is copied to another dtype while an op runs (the compiled engine's text generation head)
     amp: bool = True
+    #: True: fp16 compute whose operations keep fp32 results only because no usable record of their magnitudes exists yet
+    unmeasured: bool = False
 
 
 def conservative_contract(why: str, pins: frozenset = frozenset()) -> PrecisionContract:
@@ -241,7 +243,7 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
         if forced is True:                               # :238-243
             return PrecisionContract(True, pins, _pc.narrowable_op_uids(dag) - pins,
                                      f"{_pc.FLAG_ENV}=1 with {why_none}")
-        return conservative_contract(why_none, pins)
+        return PrecisionContract(False, pins, frozenset(), why_none, unmeasured=True)
     if forced is not True and any(v == "conservative" for v in (record.prefer or {}).values()):
         return conservative_contract(
             f"calibration {record.graph_signature} prefers the conservative path on "
