@@ -99,6 +99,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 if name:
                     self._unload_component_weights(name)
             release_flow_memory(self.ctx.primary_device)
+        from neurobrix.triton.audio_frontend import postprocess_text_output_np as postprocess_text_output
         postprocess_text_output(self.ctx)
         return self.ctx.variable_resolver.resolve_all()
 

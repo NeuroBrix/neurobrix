@@ -303,20 +303,15 @@ def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> 
         ext = Path(args.output).suffix.lower().lstrip(".")
         if ext in ("srt", "vtt", "tsv", "json"):
             stt_fmt = ext
-    if stt_fmt and stt_fmt != "txt" and family == "stt":
-        from neurobrix.core.module.audio.stt_formats import format_transcription
-        rendered = format_transcription({
-            "text": text,
-            "segments": result.get("segments") or [],
-            "words": result.get("words") or [],
-            "language": result.get("language"),
-            "duration": result.get("duration"),
-        }, stt_fmt)
-        if getattr(args, "output", None):
-            Path(args.output).write_text(rendered, encoding="utf-8")
-            print(f"SAVED: {args.output}")
-        else:
-            print(rendered, end="")
+    if stt_fmt and (family == "stt" or stt_fmt != "txt"):
+        warm_outputs = {
+            "global.segments": result.get("segments") or [],
+            "global.words": result.get("words") or [],
+            "global.language_detected": result.get("language"),
+            "global.duration": result.get("duration"),
+        }
+        if _finish_stt_format(args, text, warm_outputs, stt_fmt) != 0:
+            sys.exit(1)
     elif getattr(args, "output", None) and family == "stt":
         Path(args.output).write_text(text, encoding="utf-8")
         print(f"SAVED: {args.output}")

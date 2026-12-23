@@ -719,10 +719,7 @@ def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
     lm_name, gen_ids = pt_engine._run_audio_ar_loop(torch.zeros((1, 2, 4)), {})
     assert lm_name == "lm" and gen_ids == [9]
 
-    # 2. Triton branch: verify postprocess_text_output (NOT postprocess_text_output_np) is called with no NameError
-    src_triton = Path(triton_audio_mod.__file__).read_text(encoding="utf-8")
-    assert "postprocess_text_output_np(self.ctx)" not in src_triton
-    assert "postprocess_text_output(self.ctx)" in src_triton
+    # 2. Triton branch is executed for real in test_triton_audio_llm_beam_size_2_executes_on_cpu below.
 
 
 # ---- QA Pass 1 regression & 19-mutant-killer suite ----
@@ -1051,3 +1048,62 @@ def test_mutant_patience_exceeds_beam_size():
     )
     att = L.decode_once(_PatDec(), rules, (1, 2, 3), (), 0.0, _WordsTok())
     assert att.tokens == [52, 10]
+
+
+
+def test_triton_audio_llm_beam_size_2_executes_on_cpu(monkeypatch):
+    """Real CPU execution of TritonAudioLLMEngine._run_audio_ar_beam (verifies postprocess_text_output import & beam decode)."""
+    import sys, types
+    import neurobrix.triton.flow.audio_llm as tr_mod
+    from neurobrix.triton.flow.audio_llm import TritonAudioLLMEngine
+
+    class _FakeTensor:
+        nbx_dtype = "float32"
+        def __init__(self, a): self.a = np.asarray(a, dtype=np.float32)
+        @property
+        def shape(self): return self.a.shape
+        def __getitem__(self, s): return _FakeTensor(self.a[s])
+        def narrow(self, dim, start, length):
+            sl = [slice(None)] * self.a.ndim
+            sl[dim] = slice(start, start + length)
+            return _FakeTensor(self.a[tuple(sl)])
+        def to(self, _dt): return self
+        def numpy(self): return self.a
+        @classmethod
+        def from_numpy(cls, a): return cls(a)
+
+    fake_nbx = types.SimpleNamespace(
+        Tensor=_FakeTensor, device=lambda d="cpu": d, DType=types.SimpleNamespace(float32="float32"),
+        cat=lambda xs, dim=1: _FakeTensor(np.concatenate([x.a for x in xs], axis=dim)),
+    )
+    monkeypatch.setitem(sys.modules, "nbxtensor", fake_nbx)
+    monkeypatch.setattr(tr_mod, "nbxtensor", fake_nbx, raising=False)
+    monkeypatch.setattr(tr_mod, "Tensor", _FakeTensor, raising=False)
+    import neurobrix.triton.flow.decoder_cache as dc_mod
+    monkeypatch.setattr(dc_mod, "open_decoder_cache", lambda ctx, lm, mt: None)
+    post_called = []
+    import neurobrix.triton.audio_frontend as tr_fe
+    monkeypatch.setattr(tr_fe, "postprocess_text_output_np", lambda ctx: post_called.append(list(ctx.variable_resolver.resolved["global.generated_token_ids"])))
+
+    eng = object.__new__(TritonAudioLLMEngine)
+    res_map = {"global.generated_token_ids": []}
+    eng.ctx = types.SimpleNamespace(
+        variable_resolver=types.SimpleNamespace(resolved=res_map, resolve_all=lambda: dict(res_map)),
+        pkg=types.SimpleNamespace(topology={"components": {"lm": {}, "lm_head": {}}}, defaults={"max_tokens": 4, "length_penalty": 1.0}),
+        persistent_mode=True,
+        primary_device="cpu",
+    )
+    eng._ensure_weights_loaded = lambda name: None
+    eng._execute_component = lambda name, op, arg: None
+    eng._get_component_output = lambda name: _FakeTensor(np.array([[[0.1, 0.2, 5.0, 0.1]]], dtype=np.float32))
+    eng._unload_component_weights = lambda name: None
+
+    sampler = types.SimpleNamespace(repetition_penalty=1.0)
+    out = eng._run_audio_ar_beam(
+        lm_name="lm", dtype="float32", max_tokens=3, sampler=sampler, eos_token_id=2,
+        token_rows=lambda rows, dtype=None: _FakeTensor(np.zeros((1, 1, 4), dtype=np.float32)),
+        context_embeds=_FakeTensor(np.zeros((1, 2, 4), dtype=np.float32)),
+        logits_of=lambda h: h, forward_stages=[], defaults={"length_penalty": 1.0}, beam_size=2,
+    )
+    assert out["global.generated_token_ids"] == [2]
+    assert post_called == [[2]]
