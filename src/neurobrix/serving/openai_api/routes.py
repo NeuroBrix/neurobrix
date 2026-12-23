@@ -49,7 +49,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", 
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video",
                "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
+_SPEECH_KEYS = {"model", "input", "input_type", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
@@ -59,7 +59,7 @@ _TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"
 _NEUTRAL = {
     "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
     "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None),
-    "logit_bias": (None,), "speed": (1, 1.0, None), "response_format": (None,), "store": (False, None),
+    "logit_bias": (None,), "response_format": (None,), "store": (False, None),
     "metadata": (None,), "service_tier": (None, "auto"), "reasoning_effort": (None,),
 }
 _WHY = {
@@ -71,7 +71,6 @@ _WHY = {
     "best_of": "one sample per request",
     "frequency_penalty": "not a sampling control of the engine (it reads repetition_penalty)",
     "logit_bias": "the decode takes no logit bias",
-    "speed": "the speech flow has no speed control",
     "store": "nothing is stored",
     "metadata": "nothing is stored",
     "service_tier": "one tier",
@@ -990,14 +989,22 @@ def _stream_completion(door, handler, engine, model: str, created: int, work, st
 
 def _binary(door, handler, endpoint, mode, params, ext) -> bytes:
     """Run a generate whose output is a file of the family's own format; return its bytes."""
+    return _binary_and_told(door, handler, endpoint, params, ext)[0]
+
+
+def _binary_and_told(door, handler, endpoint, params, ext) -> Tuple[bytes, Dict[str, Any]]:
+    """(the bytes of the file of the family's own format, the engine's answer beside it); no byte for a request of the
+    phonemes alone, which makes no file."""
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         params = dict(params, output_path=str(spool / f"out{ext}"))
         op, result = _run(door, handler, "generate", lambda: door.daemon._call_engine("generate", params))
+        if params.get("phonemes_only"):
+            return b"", result
         saved = result.get("output_path")
         if not saved or not Path(saved).is_file():
             raise errors.ApiError(500, f"{endpoint}: the flow wrote no {ext} file", "server_error", code="engine_error")
-        return Path(saved).read_bytes()
+        return Path(saved).read_bytes(), result
     finally:
         shutil.rmtree(spool, ignore_errors=True)
 
@@ -1021,11 +1028,15 @@ def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
     params["negative_prompt"] = neg
 
 
+#: the key of a served body for an option the command line names otherwise
+_BODY_KEYS = {"--speaker": "voice", "--phonemes": "input"}
+
+
 def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     """The mode the request runs as on the served model, `params` left with what that model reads
     (`core/runtime/request_options`, the command line's own reader: the rest is ignored, said in one line of the
     daemon's log). An input the model cannot do without, when absent, is the client's error."""
-    from neurobrix.core.runtime.request_options import MissingInput, model_of, refuse_a_missing_input, settle
+    from neurobrix.core.runtime.request_options import MissingInput, RefusedInput, model_of, refuse_a_missing_input, settle
     from neurobrix.serving.openai_api.media_params import served_package
     pkg = served_package(door)
     model = model_of(pkg.cache_path, pkg.manifest, pkg.topology, pkg.defaults)
@@ -1040,6 +1051,8 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     except MissingInput as exc:
         key = exc.flag.lstrip("-").replace("-", "_")
         raise errors.ApiError(400, f"`{key}` is required: {exc}", param=key) from exc
+    except RefusedInput as exc:
+        raise errors.ApiError(400, str(exc), param=_BODY_KEYS.get(exc.flag, exc.flag.lstrip("-").replace("-", "_"))) from exc
     return settled.mode
 
 
@@ -1201,7 +1214,59 @@ def _each(value: Any) -> List[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def audio_speech(door, handler, body) -> bytes:
+def _voice_file(url: str, folder: Path) -> str:
+    """The path of a voice given as a data URL, written under the name its own first bytes say it is read by."""
+    from neurobrix.serving.openai_api.media_params import spool_data_url
+    folder.mkdir()
+    path = spool_data_url(url, folder, kind="application", param="voice", default_ext=".bin")
+    pickled = path.read_bytes()[:2] == b"PK"                  # what PyTorch saves is a zip archive
+    return str(path.rename(folder / ("voice.pt" if pickled else "voice.safetensors")))
+
+
+def _voice_asked(voice: Any, spool: Path) -> str:
+    """One voice of a request: a name, several between commas, a file as a data URL, or `{"mix": [names and files]}`. A
+    path is never read for a client: it would be one of the server's files."""
+    from neurobrix.core.module.audio.spoken_voice import is_a_file
+    parts = voice.get("mix") if isinstance(voice, dict) and set(voice) == {"mix"} else [voice]
+    if not isinstance(parts, list) or not parts or not all(isinstance(part, str) and part for part in parts):
+        raise errors.ApiError(400, "`voice` must be a voice's name, a data URL of its file, {\"mix\": [several of them]}, or "
+                                   "a list of voices, one a speaker", param="voice")
+    given = []
+    for part in parts:
+        if part.startswith("data:"):
+            given.append(_voice_file(part, spool / f"voice{len(list(spool.iterdir()))}"))
+        elif any(is_a_file(name.strip()) for name in part.split(",")):
+            raise errors.ApiError(400, "`voice`: the file of a voice is given as a data URL (data:...;base64,...): a path of "
+                                       "the server is not read", param="voice")
+        else:
+            given.append(part)
+    return ",".join(given)
+
+
+def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) -> None:
+    """What the request says of the speech itself, beside its text and what every generation reads."""
+    if body.get("voice") is not None:
+        voices = [_voice_asked(voice, spool) for voice in _each(body["voice"])]
+        params["speaker"] = voices if isinstance(body["voice"], list) else voices[0]
+    for key in ("no_voice", "phonemes_only", "word_timestamps"):
+        if body.get(key) is not None and not isinstance(body[key], bool):
+            raise errors.ApiError(400, f"`{key}` must be true or false", param=key)
+        if body.get(key):
+            params[key] = True
+    if body.get("input_type") not in (None, "text", "phonemes"):
+        raise errors.ApiError(400, "`input_type` is text or phonemes", param="input_type")
+    if body.get("input_type") == "phonemes":
+        params["phonemes"] = True
+    if body.get("speed") is not None:
+        params["speed"] = body["speed"]
+    for key in ("language", "split_pattern", "tagger", "reference_text"):
+        if body.get(key) is not None:
+            params[key] = str(body[key])
+
+
+def audio_speech(door, handler, body) -> Any:
+    """`POST /v1/audio/speech`: the sound, as a WAV file; a JSON object that holds it (`audio`, in base64) with the text,
+    the phonemes and the times of what is said for `word_timestamps`; the phonemes alone for `phonemes_only`."""
     _check_keys(body, _SPEECH_KEYS, "/v1/audio/speech")
     model = _model(door, body)
     served = Served(door.daemon._engine)
@@ -1218,17 +1283,6 @@ def audio_speech(door, handler, body) -> bytes:
         raise errors.ApiError(400, f"`voice` is required: this model ships {len(voices)} voices and declares none as "
                                    f"its default: {', '.join(voices)}", param="voice")
     params: Dict[str, Any] = {"prompt": body["input"], **served.mode_arg(mode)}
-    if body.get("voice") is not None:
-        if not all(isinstance(v, str) for v in _each(body["voice"])):
-            raise errors.ApiError(400, "`voice` must be a voice's name, or a list of them, one a speaker", param="voice")
-        params["speaker"] = body["voice"]
-    if body.get("no_voice") is not None:
-        if not isinstance(body["no_voice"], bool):
-            raise errors.ApiError(400, "`no_voice` must be true or false", param="no_voice")
-        if body["no_voice"]:
-            params["no_voice"] = True
-    if body.get("language") is not None:
-        params["language"] = str(body["language"])
     for key, dst, kind, lo in (
         ("seed", "seed", int, None), ("temperature", "temperature", float, None),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
@@ -1236,33 +1290,25 @@ def audio_speech(door, handler, body) -> bytes:
         v = _number(body, key, kind, lo)
         if v is not None:
             params[dst] = v
-    spool = None
     if body.get("reference_audio") is not None:
         params["reference_audio"] = body["reference_audio"]
-    if body.get("reference_text") is not None:
-        params["reference_text"] = str(body["reference_text"])
-    _what_the_model_reads(door, params)
-    if "language" in params:
-        from neurobrix.core.components.text_to_phonemes import front_end_of, language_asked
-        facts = front_end_of(served.package.topology, served.package.defaults, served.package.cache_path)
-        try:
-            language_asked(params["language"], facts)
-        except RuntimeError as exc:
-            raise errors.ApiError(400, str(exc), param="language") from exc
-    if "reference_audio" in params:
-        from neurobrix.serving.openai_api.media_params import spool_data_url
-        spool = _spool(door, f"{int(time.time() * 1e6)}")
+    spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
-        if spool is not None:
+        _spoken_params(body, params, spool)
+        _what_the_model_reads(door, params)
+        if "reference_audio" in params:
+            from neurobrix.serving.openai_api.media_params import spool_data_url
             sounds = []
             for n, sound in enumerate(_each(params["reference_audio"])):
                 (folder := spool / str(n)).mkdir()
                 sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
             params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
-        return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
+        if not (params.get("phonemes_only") or params.get("word_timestamps")):
+            return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
+        sound, answer = _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav")
+        return answer["spoken"] if params.get("phonemes_only") else {"audio": base64.b64encode(sound).decode("ascii"), "format": "wav", **answer["spoken"]}
     finally:
-        if spool is not None:
-            shutil.rmtree(spool, ignore_errors=True)
+        shutil.rmtree(spool, ignore_errors=True)
 
 
 def _parse_stt_granularities(form: Dict[str, Any]) -> List[str]:

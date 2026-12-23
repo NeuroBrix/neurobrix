@@ -18,6 +18,12 @@ inputs:
     - flag: "--speaker"
     - flag: "--no-voice"    # a model that takes a voice for each speaker finds them alone
     - flag: "--language"
+    - flag: "--speed"    # a number, or a table of them by the length of what is said at once
+    - flag: "--split-pattern"
+    - flag: "--tagger"
+    - flag: "--phonemes"
+    - flag: "--phonemes-only"
+    - flag: "--word-timestamps"
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
     - flag: "--top-k"

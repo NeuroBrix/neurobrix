@@ -27,22 +27,41 @@ from neurobrix.core.config.container_contract import ContractRefusal, read_count
 #: contract 2.6 `languages`, the letter the creator gives a language -> the name the programs know it by
 LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja", "p": "pt-br", "z": "cmn"}
 ENGLISH = ("a", "b")
+#: the tokens a segment is closed in: one mark before its phonemes, one after
+ENDS = 2
+#: the member of `flow.text_front_end` that names the tagger a request may choose
+TRANSFORMER = "transformer_tagger"
 #: how long an answer of the process is waited for: its first one loads a language
 PATIENCE = 60.0
 #: how long the process is left to end by itself, once nothing more is asked of it
 FAREWELL = 5.0
 
-Tag = Callable[[List[List[List[int]]]], Sequence[int]]
+#: the words of a text, as their rows (`tagger`) or as `[text, blank after, made of blanks]` -> what each one is named
+Tag = Callable[[List[List[Any]]], Sequence[Any]]
+
+
+class Word(NamedTuple):
+    """An English word or mark: how it is written, its phonemes ("" for none), whether a blank follows it."""
+    text: str
+    phonemes: str
+    space: bool
+
+
+class Segment(NamedTuple):
+    """What is spoken at once: the text read, None where the request gave phonemes, its phonemes, and its words where the
+    language gives them one by one."""
+    text: Optional[str]
+    phonemes: str
+    words: Tuple[Word, ...] = ()
 
 
 class FrontEnd(NamedTuple):
     """The container's settings: the `versions` of the programs that decide of the phonemes and the dictionary of
-    each language that is read with one, the letters of its `languages` and the one a
-    request that names none is read in, how a text is cut, and the `tagger` component with the path of its words."""
+    each language that is read with one, the letters of its `languages`, how a text is cut, the `tagger` component
+    with the path of its words, and the one a request may choose in its place (None: the container has none)."""
     versions: Dict[str, str]
     dictionaries: Dict[str, str]
     languages: Tuple[str, ...]
-    language: str
     split_pattern: str
     max_phonemes: int
     cut_marks: Tuple[str, ...]
@@ -50,6 +69,7 @@ class FrontEnd(NamedTuple):
     chunk_chars: int
     tagger: str
     words: Path
+    transformer_tagger: Optional[str]
 
 
 def _strings(member: Mapping[str, Any], key: str, where: str) -> Tuple[str, ...]:
@@ -59,8 +79,8 @@ def _strings(member: Mapping[str, Any], key: str, where: str) -> Tuple[str, ...]
     return tuple(value)
 
 
-def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache_path: Any) -> FrontEnd:
-    """The settings `flow.text_front_end` states, and the language of `runtime/defaults.json` `phoneme_lang`."""
+def front_end_of(topology: Mapping[str, Any], cache_path: Any) -> FrontEnd:
+    """The settings `flow.text_front_end` states."""
     where = "topology.json flow.text_front_end"
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     block = read_fact(flow, "text_front_end", where="topology.json flow", kind=dict)
@@ -77,34 +97,53 @@ def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache
         dictionaries=dict(zip((letter for letter in dictionaries.OF_LANGUAGE if letter in languages),
                               dictionaries.asked_by(topology))),
         languages=languages,
-        language=read_fact(defaults, "phoneme_lang", where="runtime/defaults.json", kind=str, allowed=languages),
         split_pattern=read_fact(block, "split_pattern", where=where, kind=str),
         max_phonemes=read_count(block, "max_phonemes", where), cut_marks=_strings(block, "cut_marks", where),
         cut_closers=_strings(block, "cut_closers", where), chunk_chars=read_count(block, "chunk_chars", where),
-        tagger=tagger, words=Path(cache_path) / "components" / tagger / "words.json")
+        tagger=tagger, words=Path(cache_path) / "components" / tagger / "words.json",
+        transformer_tagger=block.get(TRANSFORMER) and read_fact(block, TRANSFORMER, where=where, kind=str))
 
 
-def longest_segment(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache_path: Any) -> Optional[int]:
+def tagger_asked(asked: Optional[str], facts: FrontEnd) -> str:
+    """The component that names the words of a request: the one `--tagger` chooses, else the creator's own choice."""
+    if asked in (None, "", "default"):
+        return facts.tagger
+    if asked != "transformer":
+        raise RuntimeError(f"ZERO FALLBACK: --tagger {asked!r}: it is default or transformer.")
+    if facts.transformer_tagger is None:
+        raise RuntimeError(f"ZERO FALLBACK: --tagger transformer: topology.json flow.text_front_end states no "
+                           f"'{TRANSFORMER}', the component that names the words this way.")
+    return facts.transformer_tagger
+
+
+def split_pattern_asked(pattern: str) -> str:
+    """`--split-pattern` once it is known to be an expression; "" cuts nothing."""
+    try:
+        re.compile(pattern)
+    except re.error as wrong:
+        raise RuntimeError(f"ZERO FALLBACK: --split-pattern {pattern!r} is no regular expression: {wrong}.") from None
+    return pattern
+
+
+def longest_segment(topology: Mapping[str, Any], cache_path: Any) -> Optional[int]:
     """The ids of the longest segment a model that reads phonemes speaks at once, its phonemes between two pads; None for
     any other model. A plan is made at that length: a request's own segments are known only by the network that reads its
     words."""
     if (topology.get("flow") or {}).get("text_front_end") is None:
         return None
-    return front_end_of(topology, defaults, cache_path).max_phonemes + 2
+    return front_end_of(topology, cache_path).max_phonemes + ENDS
 
 
-def language_asked(asked: Optional[str], facts: FrontEnd) -> str:
-    """The letter of the language a request is read in: the one it names (`fr-fr`, or its letter), else the model's. A
-    language read with a dictionary that is not installed is refused with the command that installs it."""
+def language_asked(asked: str, facts: FrontEnd) -> str:
+    """The letter of the language named (`fr-fr`, or its letter). A language read with a dictionary that is not installed
+    is refused with the command that installs it."""
     letter = _letter_asked(asked, facts)
     if letter in facts.dictionaries:
         dictionaries.installed(facts.dictionaries[letter])
     return letter
 
 
-def _letter_asked(asked: Optional[str], facts: FrontEnd) -> str:
-    if not asked:
-        return facts.language
+def _letter_asked(asked: str, facts: FrontEnd) -> str:
     letter = {name: letter for letter, name in LANGUAGES.items()}.get(str(asked).lower(), str(asked).lower())
     if letter not in facts.languages:
         served = ", ".join(f"{LANGUAGES[known]} ({known})" for known in facts.languages)
@@ -187,16 +226,22 @@ class Misaki:
             raise RuntimeError(f"ZERO FALLBACK: the text-to-phoneme program refused: {answer['refused']}")
         return answer
 
-    def read(self, text: str, language: str, tag: Tag) -> Dict[str, Any]:
+    def split(self, text: str, pattern: str) -> List[str]:
+        """`text` cut by the expression of a request: one that never ends stops this process, not the engine's."""
+        return self._asked({"split": pattern, "text": text})["parts"]
+
+    def read(self, text: str, language: str, tag: Tag, whole_words: bool = False) -> Dict[str, Any]:
         """`text` in the language of the letter `language`: `{"tokens": [[text, phonemes, whitespace], ...]}` for
-        English, whose words `tag` names from their rows, `{"phonemes": str}` for another."""
-        question = {"text": text, "language": LANGUAGES[language]}
+        English, whose words `tag` names from their rows, or from themselves with `whole_words`; `{"phonemes": str}`
+        for another."""
+        question = {"text": text, "language": LANGUAGES[language], **({"whole_words": True} if whole_words else {})}
         if language in self._dictionaries:
             question["dictionary"] = str(dictionaries.installed(self._dictionaries[language]))
         answer = self._asked(question)
-        if "rows" in answer:
+        asked = next((kind for kind in ("rows", "words") if kind in answer), None)
+        if asked:
             try:
-                labels = [int(label) for label in tag(answer["rows"])]
+                labels = [(int if asked == "rows" else str)(label) for label in tag(answer[asked])]
             except BaseException:
                 self.close()                          # it waits for the labels: the next text would be read as them
                 raise
@@ -208,19 +253,29 @@ class Misaki:
         return self._process.poll() is None
 
 
-def segments(text: str, language: str, facts: FrontEnd, read: Callable[[str], Dict[str, Any]]) -> Iterator[str]:
-    """The phonemes of each segment of `text`, in order, none longer than the model reads; `read` is `Misaki.read` for
-    this language. The creator's own cut (hexgrad/kokoro `kokoro/pipeline.py` `__call__`, `en_tokenize`)."""
-    for part in re.split(facts.split_pattern, text.strip()):
-        if not part.strip():
+def given_phonemes(phonemes: str, facts: FrontEnd) -> Segment:
+    """The one segment of a request that gives its phonemes, refused past what the model reads."""
+    if len(phonemes) > facts.max_phonemes:
+        raise RuntimeError(f"ZERO FALLBACK: --phonemes: {len(phonemes)} phonemes were given and this model speaks "
+                           f"{facts.max_phonemes} at most at once.")
+    return Segment(None, phonemes)
+
+
+def segments(text: str, language: str, facts: FrontEnd, read: Callable[[str], Dict[str, Any]],
+             parts: Optional[Sequence[Optional[str]]] = None) -> Iterator[Segment]:
+    """The segments of `text`, in order, none longer than the model reads; `read` is `Misaki.read` for this language,
+    `parts` the text as the request had it cut, None for the model's own cut. The creator's own rules (hexgrad/kokoro
+    `kokoro/pipeline.py` `__call__`, `en_tokenize`)."""
+    for part in re.split(facts.split_pattern, text.strip()) if parts is None else parts:
+        if not (part and part.strip()):
             continue
         if language in ENGLISH:
             found = _english_segments(read(part)["tokens"], facts)
         else:
-            found = (read(chunk)["phonemes"] for chunk in _chunks(part, facts.chunk_chars))
-        for phonemes in found:
-            if phonemes:
-                yield phonemes[:facts.max_phonemes]
+            found = (Segment(chunk, read(chunk)["phonemes"]) for chunk in _chunks(part, facts.chunk_chars))
+        for segment in found:
+            if segment.phonemes:
+                yield Segment(segment.text, segment.phonemes[:facts.max_phonemes], segment.words)
 
 
 def _chunks(text: str, limit: int) -> List[str]:
@@ -237,38 +292,42 @@ def _chunks(text: str, limit: int) -> List[str]:
     return [chunk.strip() for chunk in (*chunks, current) if chunk.strip()]
 
 
-def _spoken(tokens: Sequence[Sequence[str]]) -> str:
-    return "".join(phonemes + (" " if space else "") for _, phonemes, space in tokens).strip()
+def _spoken(words: Sequence[Word]) -> str:
+    return "".join(w.phonemes + (" " if w.space else "") for w in words).strip()
 
 
-def _english_segments(tokens: Sequence[Sequence[Optional[str]]], facts: FrontEnd) -> Iterator[str]:
+def _said(words: Sequence[Word]) -> Segment:
+    return Segment("".join(w.text + (" " if w.space else "") for w in words).strip(), _spoken(words), tuple(words))
+
+
+def _english_segments(tokens: Sequence[Sequence[Optional[str]]], facts: FrontEnd) -> Iterator[Segment]:
     """English words gathered up to the model's length; a segment that would pass it is cut after the strongest
     punctuation it holds."""
-    held: List[Sequence[str]] = []
+    held: List[Word] = []
     count = 0
     for text, phonemes, space in tokens:
-        token = (text, phonemes or "", space)
-        said = token[1] + (" " if space else "")
+        word = Word(text, phonemes or "", bool(space))
+        said = word.phonemes + (" " if space else "")
         if count + len(said.rstrip()) > facts.max_phonemes:
             cut = _cut(held, count + len(said.rstrip()), facts)
-            yield _spoken(held[:cut])
+            yield _said(held[:cut])
             held = held[cut:]
             count = len(_spoken(held))
             if not held:
                 said = said.lstrip()
-        held.append(token)
+        held.append(word)
         count += len(said)
     if held:
-        yield _spoken(held)
+        yield _said(held)
 
 
-def _cut(tokens: Sequence[Sequence[str]], count: int, facts: FrontEnd) -> int:
+def _cut(tokens: Sequence[Word], count: int, facts: FrontEnd) -> int:
     for marks in facts.cut_marks:
-        last = next((i for i in range(len(tokens) - 1, -1, -1) if tokens[i][1] in set(marks)), None)
+        last = next((i for i in range(len(tokens) - 1, -1, -1) if tokens[i].phonemes in set(marks)), None)
         if last is None:
             continue
         cut = last + 1
-        if cut < len(tokens) and tokens[cut][1] in facts.cut_closers:
+        if cut < len(tokens) and tokens[cut].phonemes in facts.cut_closers:
             cut += 1
         if count - len(_spoken(tokens[:cut])) <= facts.max_phonemes:
             return cut

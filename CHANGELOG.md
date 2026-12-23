@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
   where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
   (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+- **A voice that reads phonemes takes all its creator offers**, on the command line and over HTTP: `--speed`, a number or a
+  table by length; several voices mixed, or one in a file; `--split-pattern`; `--tagger transformer`; a text given in
+  phonemes, or its phonemes alone; and when each word is said (`--word-timestamps`). Without `--language`, the text is read
+  in the language of its voice. Its plan holds the longest sound the speed asked can give.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.

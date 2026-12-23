@@ -41,7 +41,7 @@ import json
 import re
 import unicodedata
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -703,6 +703,16 @@ _BERT_RX = re.compile(r"\w+|[^\w\s]")
 CACHE_MAX_WORD_BYTES = 256
 #: the reference's DEFAULT_CACHE_CAPACITY (words)
 CACHE_MAX_WORDS = 10_000
+
+
+def byte_level_parts(text: str) -> List[str]:
+    """`text` cut as GPT-2 cuts it, each part in the letters its bytes are written by."""
+    return ["".join(_BYTE_ENCODER[b] for b in m.group().encode("utf-8")) for m in _GPT2_BYTELEVEL_RX.finditer(text)]
+
+
+def byte_pairs(vocab: Dict[str, int], merges: Sequence[Any]) -> "_BPE":
+    """The byte pairs of a vocabulary and its merges, in their order."""
+    return _BPE({"vocab": vocab, "merges": merges})
 
 
 class _BPE:

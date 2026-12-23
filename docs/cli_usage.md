@@ -144,6 +144,19 @@ neurobrix run --model hexgrad/Kokoro-82M \
 | `--prompt` | yes | Text to speak |
 | `--speaker` | no | Speaker preset id (model-specific) |
 
+A voice that reads phonemes (Kokoro) takes more of the request:
+
+| Flag | What it says |
+|------|--------------|
+| `--speaker af_heart,af_bella` | the mean of several voices; each is a name, or the `.safetensors` or `.pt` file of a voice, which needs `--language` |
+| `--language` | the language the text is read in; without it, the one the first voice speaks |
+| `--speed 1.2` | how fast it speaks; `--speed "0:1.0,80:1.2"` gives it by the number of phonemes said at once |
+| `--split-pattern REGEX` | where the text is cut; `""` cuts it nowhere |
+| `--tagger transformer` | the larger network that names the nature of each English word |
+| `--phonemes` | the prompt is given in phonemes |
+| `--phonemes-only` | the phonemes of the text, and no sound |
+| `--word-timestamps [FILE]` | a JSON file beside the sound, or at FILE: the text, the phonemes and, in English, when each word is said |
+
 `--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording. A model that reads the
 recording together with the words it says (s1-mini) needs both: `--reference-text "..."` gives the words, exactly as
 spoken. A model that answers aloud in voices of its own (Ming-Lite-Omni 1.5, `--mode audio`) says the prompt as it is

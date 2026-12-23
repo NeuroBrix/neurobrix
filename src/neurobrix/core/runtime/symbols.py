@@ -10,7 +10,7 @@ Zero torch or nbxtensor dependency; strict ZERO FALLBACK behavior only.
 import logging
 import os
 import re
-from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Set, Union
 
 from neurobrix.core.runtime import symexpr as _symexpr
 
@@ -184,23 +184,24 @@ def refuse_unknown_sources(graph: Dict[str, Any], component: str = "") -> None:
             refuse(sid, f"is made by {src.op_uid!r} and read by {early[0]!r}, which runs before that op returned.")
 
 
-def size_output_symbols(graph: Dict[str, Any], symbol_map: Dict[str, int]) -> None:
+def size_output_symbols(graph: Dict[str, Any], symbol_map: Dict[str, int], bounded: Mapping[str, int] = {}) -> None:
     """Set in `symbol_map` each length born in the graph at its declared greatest, evaluated on the request's own
-    extents. One the container declares unbounded (null) stays at the extent the graph was built at, and the plan says
-    so by name (`unbounded_lengths`)."""
+    extents. One the container declares unbounded (null) takes the greatest the request gives it (`bounded`), else stays
+    at the extent the graph was built at, and the plan says so by name (`unbounded_lengths`)."""
     for sid in output_symbols(graph):
         info = symbol_table(graph)[sid]
         most = info["constraints"]["max"]
-        symbol_map[sid] = int(info["trace_value"] if most is None else
+        symbol_map[sid] = int(bounded.get(sid, info["trace_value"]) if most is None else
                               _symexpr.evaluate(most, lambda s, _node=None: symbol_map[s], _symexpr.SHAPE))
 
 
-def unbounded_lengths(graphs: Dict[str, Any]) -> str:
-    """What a plan says of the lengths no container bounds, over its components' graphs {name: graph}; '' for none."""
+def unbounded_lengths(graphs: Dict[str, Any], bounded: Optional[Callable[[Dict[str, Any]], Mapping[str, int]]] = None) -> str:
+    """What a plan says of the lengths neither the container nor the request bounds (`bounded`, of a graph), over its
+    components' graphs {name: graph}; '' for none."""
     named = [f"{sid} ({symbol_table(graph)[sid].get('name')}) of {comp}, made by {src.op_uid}, planned at the "
              f"{symbol_table(graph)[sid]['trace_value']} it was built at"
              for comp, graph in graphs.items() for sid, src in output_symbols(graph or {}).items()
-             if symbol_table(graph)[sid]["constraints"]["max"] is None]
+             if symbol_table(graph)[sid]["constraints"]["max"] is None and sid not in (bounded(graph) if bounded else ())]
     return f"no greatest length declared for {'; '.join(named)}: a longer one takes more memory than planned" if named else ""
 
 

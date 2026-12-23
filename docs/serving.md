@@ -444,9 +444,23 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs; a system message may stand before it |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
-| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; `reference_audio` (a data URL) is a voice to imitate, with `reference_text`, the words it says, for a model that reads the two together; the body is WAV |
+| `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; `reference_audio` (a data URL) is a voice to imitate, with `reference_text`, the words it says, for a model that reads the two together; the body is WAV. A voice that reads phonemes (Kokoro) also takes the keys below |
 | `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart), a sound file: the sound track of a video is not read; `audio_llm` needs `prompt`, its instruction, and a Whisper model takes it as a text the recording continues; `response_format` `json` or `text` |
 | `POST /v1/embeddings` | a family declaring an `embedding` output - none today | refused by name |
+
+A voice that reads phonemes takes, in `POST /v1/audio/speech`:
+
+| Key | What it says |
+|---|---|
+| `voice` | a voice's name, several between commas (their mean), the file of a voice as a data URL (`language` is then required), or `{"mix": [names and data URLs]}`; a path of the server is never read |
+| `speed` | how fast it speaks, 1 as recorded, above faster; or a table by the number of phonemes said at once, `"0:1.0,80:1.2"` |
+| `split_pattern` | the expression the text is cut by, in the place of the model's own; `""` cuts it nowhere |
+| `tagger` | `default` or `transformer`: the network that names the nature of each English word |
+| `input_type` | `phonemes`: the `input` is said as it is, already in phonemes |
+| `phonemes_only` | `true`: the answer is JSON, the text and the phonemes of each part said at once, and no sound |
+| `word_timestamps` | `true`: the answer is JSON, the sound in base64 (`audio`) with the text, the phonemes and, in English, when each word is said |
+
+`GET /v1/capabilities` says in `speech` which of them the loaded model reads. The other models ignore them.
 
 Every request names the loaded model in `model`; another name answers 404 `model_not_found`. The response header
 `X-NeuroBrix-Op-Id` carries the request's operation id (a client may choose it by sending the same header): the

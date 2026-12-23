@@ -41,12 +41,16 @@ class Settled(NamedTuple):
     first: Mapping[str, Any]
 
 
-class MissingInput(RuntimeError):
-    """An input the model cannot run without is absent; `flag` is the command line's name for it."""
+class RefusedInput(RuntimeError):
+    """A value of the request the model cannot follow; `flag` is the command line's name for it."""
 
     def __init__(self, flag: str, message: str) -> None:
         super().__init__(message)
         self.flag = flag
+
+
+class MissingInput(RefusedInput):
+    """An input the model cannot run without is absent."""
 
 
 #: The options judged here: the command line's destination and its flag. What any run reads (the seed, the output, the
@@ -65,6 +69,8 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
+         "speed": "--speed", "split_pattern": "--split-pattern", "tagger": "--tagger", "phonemes": "--phonemes",
+         "phonemes_only": "--phonemes-only",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
          "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
          "length_penalty": "--length-penalty",
@@ -221,12 +227,26 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
     return m.family != "stt" or m.flow.get("type") == "encoder_decoder"
 
 
+def _reads_by_phonemes(m: Model) -> bool:
+    from neurobrix.core.flow.spoken_request import reads_by_phonemes
+    return reads_by_phonemes(m.topology)
+
+
+def _is_said_aloud(m: Model, given: Mapping[str, Any]) -> bool:
+    return _reads_by_phonemes(m) and not given.get("phonemes_only")
+
+
+def _is_read_as_a_text(m: Model, given: Mapping[str, Any]) -> bool:
+    """What says how a text becomes phonemes, which a request that gives them does not need."""
+    return _reads_by_phonemes(m) and not given.get("phonemes")
+
+
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
         return ("audio" in given and not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
-    if m.flow.get("text_front_end") is not None:
-        return True
+    if _reads_by_phonemes(m):
+        return not given.get("phonemes")
     stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
     return m.flow.get("type") == "encoder_decoder" and (bool(stt["languages"]) or stt["supports_auto_language"])
 
@@ -335,7 +355,10 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
-    "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
+    "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
+    "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,
+    "phonemes": lambda m, g: _reads_by_phonemes(m), "phonemes_only": lambda m, g: _reads_by_phonemes(m),
+    "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
     **{opt: _is_encoder_decoder for opt in (
         "best_of", "patience", "condition_on_previous_text",
         "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
@@ -394,7 +417,7 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
-    """What the model cannot run without in `mode` is refused when absent, naming the option that gives it: the image a
+    """A value a voice cannot follow is refused, naming its option, and what the model cannot run without in `mode` when absent, naming the option that gives it: the image a
     video is made from; how far the image or the video a request starts from is noised, where its container says no
     figure; the words of the voice to imitate, or its sound, where the model reads the two together."""
     if _starts_from_noised_latents(model, mode):
@@ -416,6 +439,9 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
+    from neurobrix.core.flow.spoken_request import refused_value
+    if wrong := refused_value(model.topology, model.cache_path, given):
+        raise RefusedInput(FLAGS[wrong[0]], wrong[1])
     if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "picture_first")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required

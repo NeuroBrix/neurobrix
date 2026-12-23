@@ -286,6 +286,19 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
     }
 
 
+def _speech_capabilities(topology: Dict[str, Any], root: Path, defaults: Dict[str, Any]) -> Dict[str, Any]:
+    """What a request may say of its speech to a voice that reads phonemes (`core/flow/spoken_request`)."""
+    from neurobrix.core.components.text_to_phonemes import front_end_of
+    from neurobrix.core.components.word_times import clock_of
+    from neurobrix.core.flow.spoken_request import OPTIONS, reads_by_phonemes
+    if not reads_by_phonemes(topology):
+        return {"options": [], "languages": [], "taggers": [], "word_timestamps": [], "max_phonemes": None}
+    facts = front_end_of(topology, root)
+    return {"options": list(OPTIONS), "languages": list(facts.languages),
+            "taggers": ["default", *(["transformer"] if facts.transformer_tagger else [])],
+            "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes}
+
+
 def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bool) -> Dict[str, Any]:
     from neurobrix.core.flow.audio_utils import voice_listing
 
@@ -384,6 +397,7 @@ def _controls_descriptor(
             "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
         },
         "voices": _voices_capabilities(root, defs, has_ref_audio),
+        "speech": _speech_capabilities(topo, root, defs),
         "stt": stt_capabilities(family, root, defs, tokenizer),
         "resolution": {
             "supported": bool(res_supported),

@@ -104,11 +104,16 @@ neurobrix run [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
+| `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
+| `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
+| `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
+| `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
-| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
@@ -651,11 +656,16 @@ neurobrix calibrate [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
+| `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
+| `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
+| `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
+| `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
-| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
@@ -852,11 +862,16 @@ neurobrix drift [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
+| `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
+| `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
+| `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
+| `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
-| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
 | `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
 | `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |

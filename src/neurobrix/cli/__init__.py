@@ -150,12 +150,27 @@ def _add_audio_speech_flags(p):
     p.add_argument('--reference-text', default=None, dest='reference_text',
                    help='The words the --reference-audio recording says, for a model that reads the two together')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker', action=_OneOrSeveral,
-                   help='Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, '
+                   help='Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their '
+                        'mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, '
                         'written "Speaker 1: ...", one turn a line')
     p.add_argument('--no-voice', action='store_true', default=None, dest='no_voice',
                    help='Give no voice to a model that takes one for each speaker: it finds them alone')
     p.add_argument('--language', default=None, dest='language',
                    help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
+    p.add_argument('--speed', default=None, dest='speed', metavar='SPEED',
+                   help='How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of '
+                        'phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes)')
+    p.add_argument('--split-pattern', default=None, dest='split_pattern', metavar='REGEX',
+                   help='Where the text is cut, in the place of the model\'s own expression; "" cuts it nowhere (a voice that '
+                        'reads phonemes)')
+    p.add_argument('--tagger', default=None, dest='tagger', choices=['default', 'transformer'],
+                   help='The network that names the nature of each English word, which decides how some are said (a voice '
+                        'that reads phonemes)')
+    p.add_argument('--phonemes', action='store_true', default=None, dest='phonemes',
+                   help='The --prompt is given in phonemes, said as they are (a voice that reads phonemes)')
+    p.add_argument('--phonemes-only', action='store_true', default=None, dest='phonemes_only',
+                   help='Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, '
+                        'a JSON file (a voice that reads phonemes)')
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
@@ -163,8 +178,9 @@ def _add_audio_speech_flags(p):
 
 
 def _add_stt_transcription_flags(p):
-    p.add_argument('--word-timestamps', action='store_true', default=None, dest='word_timestamps',
-                   help='Extract word-level timestamps (stt)')
+    p.add_argument('--word-timestamps', nargs='?', const=True, default=None, dest='word_timestamps', metavar='FILE',
+                   help='When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, '
+                        'with the text and the phonemes of what is said (a voice that reads phonemes)')
     p.add_argument('--output-format', default=None, dest='output_format',
                    choices=['txt', 'srt', 'vtt', 'tsv', 'json', 'all'],
                    help='Transcription output format: txt, srt, vtt, tsv, json, all (stt)')

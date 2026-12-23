@@ -344,8 +344,11 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/v1/audio/speech":
             body = self._json()
             self._require_slow_consent(body=body)
-            self._send_bytes(200, routes.audio_speech(door, self, body), "audio/wav")
-            return None
+            out = routes.audio_speech(door, self, body)
+            if isinstance(out, bytes):
+                self._send_bytes(200, out, "audio/wav")
+                return None
+            return out
         if path == "/v1/plan":
             return routes.plan(door, self, self._json(), from_query=False)
         if path == "/v1/videos/generations":

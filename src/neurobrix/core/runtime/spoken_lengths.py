@@ -81,6 +81,27 @@ def token_codec_shapes(topology: Mapping[str, Any], cache_path, comp: str) -> Di
     return {} if codec is None else {name: [1, codec.window_frames * len(places)] for name, places in codec.layout.items()}
 
 
+def spoken_frames(topology: Mapping[str, Any], cache_path, graph: Mapping[str, Any], request: Mapping[str, Any]) -> Dict[str, int]:
+    """{symbol id: the most frames a segment lasts} for the length a stage of a voice that reads phonemes makes, which its
+    container bounds by no expression of its inputs: it is as long as its longest token lasts at the slowest speed of the
+    request (contract `generation.max_frames_per_token`). Empty for any other graph."""
+    from neurobrix.core.components.speaking_rate import frames_per_token, rate_of
+    from neurobrix.core.components.text_to_phonemes import ENDS, front_end_of
+    from neurobrix.core.flow.spoken_request import reads_by_phonemes
+    from neurobrix.core.runtime.heard_sounds import container_defaults
+    from neurobrix.core.runtime.symbols import output_symbols, symbol_table
+    if not reads_by_phonemes(topology) or cache_path is None:
+        return {}
+    stages = {stage.get("component") for stage in (topology["flow"].get("audio") or {}).get("stages") or ()}
+    born = [sid for sid in output_symbols(graph) if symbol_table(graph)[sid]["constraints"]["max"] is None]
+    if not born or graph.get("component_name") not in stages:
+        return {}
+    defaults = container_defaults(cache_path)
+    most = rate_of(request.get("global.speed"), defaults).most_frames(front_end_of(topology, cache_path).max_phonemes, ENDS,
+                                                                      frames_per_token(defaults))
+    return dict.fromkeys(born, most)
+
+
 class _Speech(NamedTuple):
     topology: Mapping[str, Any]
     cache_path: Any

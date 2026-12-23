@@ -34,7 +34,8 @@
   (`core/flow/transducer.py`), whatever the extents their graphs were built at.
 * **A length another component makes** - a stage fed by a component that learns a length while it runs (a speech decoder,
   its frames summed from predicted durations) is sized at the greatest length the producer declares for this request
-  (`connections.lengths_fed`), as the producer itself is; a length no container bounds stays at the build's, and the plan
+  (`connections.lengths_fed`), as the producer itself is; a length no container bounds is the request's to bound
+  (`born_lengths`), else stays at the build's, and the plan
   says so (`symbols.unbounded_lengths`).
 * **A VACE control encoder's pair** - under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
@@ -438,6 +439,12 @@ class FlowBindings:
             out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
         return out
 
+    def born_lengths(self, dag: Dict[str, Any]) -> Dict[str, int]:
+        """{symbol id: extent} of the lengths `dag` makes as it runs and declares no greatest for, where the request
+        bounds them: the frames of a voice, by the speed asked (`core/runtime/spoken_lengths`)."""
+        from neurobrix.core.runtime.spoken_lengths import spoken_frames
+        return spoken_frames(self.topology, self.cache_path, dag, self.voice)
+
     def _received(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} of what `comp` is handed at this request: the lengths another component made, the sound of
         a first listening stage, and the inputs of a vision tower - every symbol of the tower's inputs, the patch-row
@@ -522,7 +529,7 @@ class FlowBindings:
             for sid, info in table.items():
                 if info.get("name") == "batch":
                     out[sid] = pair
-        out.update(self._own_rows(comp, table, input_config))
+        out.update({**self._own_rows(comp, table, input_config), **self.born_lengths(dag)})
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         if comp not in loop:
             return out

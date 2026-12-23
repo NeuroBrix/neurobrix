@@ -18,6 +18,7 @@ import contextlib
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
 from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -287,7 +288,7 @@ class InferenceEngine:
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
         from neurobrix.core.components.text_to_phonemes import longest_segment
         return InputConfig(
-            seq_len=longest_segment(_topology, cached_defaults, cache_path),
+            seq_len=longest_segment(_topology, cache_path),
             **served_plan_fields(cached_defaults, _topology, cache_path),
             height=height,
             width=width,
@@ -441,7 +442,9 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice",
+                        **{name: f"global.{name}" for name in SPOKEN},
+                        "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",

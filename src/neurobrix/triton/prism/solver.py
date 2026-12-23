@@ -3030,12 +3030,12 @@ class PrismSolver:
         # what each component's dtype is answered by, where it is not its creator's
         for _name, _alloc in plan.components.items():
             _alloc.dtype_reason = self._dtype_choices[_name].reason
-        _open = unbounded_lengths({_name: container.get_component(_name).graph for _name in plan.components})
+        _flow = getattr(input_config, "flow", None)
+        _open = unbounded_lengths({_n: container.get_component(_n).graph for _n in plan.components}, _flow and _flow.born_lengths)
         if _open:
             plan.selection_reason = f"{plan.selection_reason} - {_open}"
         # The components whose fed items the vendor's reference runs in separate passes: priced per pass above, run
         # per pass by the executor (the declaration is the container's, read through the request's flow bindings).
-        _flow = getattr(input_config, "flow", None)
         plan.batch_split_components = (_flow.split_batches(list(plan.components)) if _flow is not None else {})
         if self._cfg_split:
             plan.selection_reason = (

@@ -877,7 +877,7 @@ class ActivationProfiler:
             symbol_map[sid] = int(v)
         if getattr(input_config, "cut_extents", None):
             self._apply_cut_extents(symbol_map, syms, input_config)
-        size_output_symbols(self.dag, symbol_map)
+        size_output_symbols(self.dag, symbol_map, flow_ovr)
         return symbol_map
 
     def sample_symbol_map(self) -> Dict[str, int]:

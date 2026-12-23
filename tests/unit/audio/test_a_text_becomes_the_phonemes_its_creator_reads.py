@@ -17,7 +17,6 @@ from neurobrix.core.components import text_to_phonemes as brick
 BLOCK = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "b", "f"],
          "split_pattern": "\\n+", "max_phonemes": 10, "cut_marks": ["!.?", ":;", ","], "cut_closers": [")"],
          "chunk_chars": 12, "tagger": "text_tagger"}
-DEFAULTS = {"phoneme_lang": "a"}
 WORDS = {"attributes": ["NORM", "PREFIX", "SUFFIX", "SHAPE", "SPACY", "IS_SPACE"], "rows": [5000, 1000, 2500, 2500, 50, 50],
          "seeds": [8, 9, 10, 11, 12, 13], "labels": [".", "NN", "VB", "VBD"], "norms": {"1": "one"}}
 #: the rows of "Hello world!" in the creator's own network (en_core_web_sm 3.8.0)
@@ -32,7 +31,7 @@ def _facts(tmp_path, block=None, **changed):
     path = tmp_path / "components" / "text_tagger" / "words.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(WORDS))
-    return brick.front_end_of({"flow": {"text_front_end": {**(block or BLOCK), **changed}}}, DEFAULTS, tmp_path)
+    return brick.front_end_of({"flow": {"text_front_end": {**(block or BLOCK), **changed}}}, tmp_path)
 
 
 # ---- the settings ----
@@ -42,7 +41,7 @@ def test_each_setting_is_the_container_s_or_refused_by_its_name(tmp_path, key):
     block = copy.deepcopy(BLOCK)
     del block[key]
     with pytest.raises(RuntimeError, match=f"flow.text_front_end.*{key}"):
-        brick.front_end_of({"flow": {"text_front_end": block}}, DEFAULTS, tmp_path)
+        brick.front_end_of({"flow": {"text_front_end": block}}, tmp_path)
 
 
 @pytest.mark.parametrize("changed, said", [({"brick": "other"}, "brick"), ({"languages": ["a", "x"]}, "'x'"),
@@ -53,20 +52,17 @@ def test_a_setting_this_brick_cannot_follow_is_refused(tmp_path, changed, said):
         _facts(tmp_path, **changed)
 
 
-def test_the_language_is_the_request_s_by_its_name_or_its_letter_else_the_model_s(tmp_path):
+def test_a_language_is_asked_by_its_name_or_its_letter(tmp_path):
     facts = _facts(tmp_path)
-    assert [brick.language_asked(a, facts) for a in (None, "", "fr-fr", "FR-FR", "b", "en-gb")] == ["a", "a", "f", "f", "b", "b"]
+    assert [brick.language_asked(a, facts) for a in ("fr-fr", "FR-FR", "b", "en-gb")] == ["f", "f", "b", "b"]
     with pytest.raises(RuntimeError, match=r"--language 'es'.*en-us \(a\), en-gb \(b\), fr-fr \(f\)"):
         brick.language_asked("es", facts)
-    for unstated in ({}, {"phoneme_lang": "i"}):
-        with pytest.raises(RuntimeError, match="phoneme_lang"):
-            brick.front_end_of({"flow": {"text_front_end": BLOCK}}, unstated, tmp_path)
 
 
 def test_the_longest_segment_is_priced_with_its_two_pads(tmp_path):
     _facts(tmp_path)
-    assert brick.longest_segment({"flow": {"text_front_end": BLOCK}}, DEFAULTS, tmp_path) == 12
-    assert brick.longest_segment({"flow": {"type": "audio"}}, DEFAULTS, tmp_path) is None
+    assert brick.longest_segment({"flow": {"text_front_end": BLOCK}}, tmp_path) == 12
+    assert brick.longest_segment({"flow": {"type": "audio"}}, tmp_path) is None
 
 
 # ---- the cut ----
@@ -98,7 +94,7 @@ def _english(*words):
     ([("a", "a" * 14, "")], ["a" * 10]), ([("a", None, "")], []),
 ])
 def test_an_english_segment_is_cut_after_the_strongest_mark_it_holds(tmp_path, words, cut):
-    assert list(brick.segments("x", "a", _facts(tmp_path), _english(*words))) == cut
+    assert [s.phonemes for s in brick.segments("x", "a", _facts(tmp_path), _english(*words))] == cut
 
 
 def test_another_language_is_cut_after_its_sentences(tmp_path):
@@ -106,7 +102,7 @@ def test_another_language_is_cut_after_its_sentences(tmp_path):
     out = list(brick.segments("  un deux. trois!! quatre cinq six sept huit?\n\n \nneuf ", "f", _facts(tmp_path),
                               lambda text: read.append(text) or {"phonemes": text.replace(" ", "")}))
     assert read == ["un deux.", "trois!!", "quatre cinq six sept huit?", "neuf"]
-    assert out == ["undeux.", "trois!!", "quatrecinq", "neuf"]          # never past the model's length
+    assert [s.phonemes for s in out] == ["undeux.", "trois!!", "quatrecinq", "neuf"]          # never past the model's length
     read.clear()
     list(brick.segments("un. deux. ab. cd.", "f", _facts(tmp_path), lambda text: read.append(text) or {"phonemes": text}))
     assert read == ["un. deux.", "ab. cd."]                             # as many sentences as the piece holds
@@ -320,13 +316,13 @@ def test_the_creator_s_programs_read_a_sentence(tmp_path):
     def tag(rows):
         seen.append(rows)
         return [1] * len(rows)
-    said = list(brick.segments("Hello world!", "a", facts, lambda t: programs.read(t, "a", tag)))
+    said = list(s.phonemes for s in brick.segments("Hello world!", "a", facts, lambda t: programs.read(t, "a", tag)))
     assert said == ["h\u0259l\u02c8O w\u02c8\u025c\u0279ld!"]
     assert seen == [HELLO]
-    read = {label: list(brick.segments("I read it.", "a", facts, lambda t: programs.read(t, "a", lambda rows: [label] * len(rows))))
+    read = {label: list(s.phonemes for s in brick.segments("I read it.", "a", facts, lambda t: programs.read(t, "a", lambda rows: [label] * len(rows))))
             for label in (2, 3)}
     assert read == {2: ["\u02c8I \u0279\u02c8id \u026at"], 3: ["\u02c8I \u0279\u02c8\u025bd \u026at"]}      # to read, and what was read
-    assert list(brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
+    assert list(s.phonemes for s in brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
     programs.close()
     assert not programs.is_open and programs._process.returncode == 0          # it ended, it was not killed
 

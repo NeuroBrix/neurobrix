@@ -497,19 +497,36 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
     return {c for c in (flow.get("order") or []) if isinstance(c, str) and c not in named}
 
 
+def _audio_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
+                    inputs: Optional[frozenset] = None) -> set:
+    # A voice that reads phonemes: one network names the words of a text, the request's choice of two; none does where the
+    # phonemes are given. A request for the phonemes alone runs no stage (core/flow/spoken_text.py).
+    front = flow.get("text_front_end")
+    if front is None or served or inputs is None:
+        return set()
+    taggers = {front.get("tagger"), front.get("transformer_tagger")}
+    names_words = front.get("transformer_tagger" if "transformer_tagger" in inputs else "tagger")
+    out = taggers - (set() if "phonemes" in inputs else {names_words}) - {None}
+    if "phonemes_only" in inputs:
+        out |= {stage.get("component") for stage in (flow.get("audio") or {}).get("stages") or ()}
+    return out
+
+
 #: flow type -> the components a request of a given mode NEVER loads, for a single request or a
 #: served session. Prism prices none of them - not in a phase, not beside a streamed component, not in
 #: a sum. A flow type not here declares nothing: every component may be loaded.
 UNLOADED_BY_REQUEST = {
     "vlm": _vlm_unloaded,
     "autoregressive_generation": _autoregressive_unloaded,
+    "audio": _audio_unloaded,
 }
 
 
 def unloaded_by_request(topology: Dict[str, Any], mode: Optional[str] = None, served: bool = False,
                         inputs: Optional[frozenset] = None) -> set:
     """The components a request of output `mode` carrying the input modalities `inputs` ("image", "video",
-    "audio", "voice" for a sound to imitate; None: not known) never loads (`UNLOADED_BY_REQUEST`); empty when its flow
+    "audio", "voice" for a sound to imitate, "phonemes", "phonemes_only", "transformer_tagger" for what a voice that reads
+    phonemes is asked; None: not known) never loads (`UNLOADED_BY_REQUEST`); empty when its flow
     type declares none, or for a served session."""
     flow = (topology or {}).get("flow") or {}
     rule = UNLOADED_BY_REQUEST.get(flow.get("type"))
