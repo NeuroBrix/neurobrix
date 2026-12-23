@@ -9,6 +9,7 @@ component is handed and which of its vectors are kept are read here too. Host va
 """
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from neurobrix.core.module.vision.visual_facts import MEMBER, front_end
 
 DEFAULTS = "runtime/defaults.json"
 LM_CONFIG = f"{DEFAULTS} lm_config"
+_log = logging.getLogger(__name__)
 ORDER_WHERE = "topology.json flow.vlm"
 _MARKS = re.compile(r"\{(text|modality|audio)\}")
 #: the mark of the container's `prompt_template` that stands for each sense
@@ -374,7 +376,7 @@ def _through_its_chat_template(ctx, tokenizer, turns: Sequence[Mapping[str, Any]
         turns = [with_its_json_rewritten(turn) for turn in turns]
     asked = {"tools": resolved["global.tools"]} if resolved.get("global.tools") else {}
     creator_s = read_fact(facts.config, "chat_template_kwargs", where=facts.where, kind=dict, nullable=True) or {}
-    kwargs = {"add_generation_prompt": True, **creator_s, **asked, **vlm_thinking_template_kwargs(ctx, tokenizer)}
+    kwargs = {"add_generation_prompt": True, **creator_s, **asked, **vlm_thinking_template_kwargs(ctx, tokenizer), **_asked_of_its_template(ctx, tokenizer)}
     from jinja2.exceptions import TemplateError
     written = lambda turns: tokenizer.apply_chat_template(list(turns), **{**kwargs, "tokenize": False})   # noqa: E731
     try:
@@ -384,6 +386,18 @@ def _through_its_chat_template(ctx, tokenizer, turns: Sequence[Mapping[str, Any]
             return written([_as_a_text(turn) for turn in turns])
     except (TemplateError, TypeError) as refusal:
         raise ConversationRefused(f"this model's chat template refuses the conversation: {refusal}") from refusal
+
+
+def _asked_of_its_template(ctx, tokenizer) -> Dict[str, Any]:
+    """The variables of the chat template a request sets itself (`--template-arg`, `--documents`, `--citations`): what the
+    template does not read is said and left out."""
+    from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, resolve_template_kwargs, tokenizer_chat_template_text
+    template, asked = tokenizer_chat_template_text(tokenizer), ctx.variable_resolver.resolved
+    given, notes = resolve_template_kwargs(asked.get("global.chat_template_kwargs"), template, defaults=ctx.pkg.defaults)
+    notes = [*notes, *apply_document_kwargs(given, asked.get("global.documents"), asked.get("global.controls"), template)]
+    for note in notes:
+        _log.info(note)
+    return given
 
 
 def _as_a_text(turn: Mapping[str, Any]) -> Dict[str, Any]:

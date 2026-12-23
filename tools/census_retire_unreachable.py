@@ -177,9 +177,7 @@ def main_outside_the_table(args) -> int:
     for f, (doc, kept, _) in plan.items():
         doc = {**doc, "entries": kept}
         doc["format"] = C.format_for(kept)
-        tmp = f.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(doc, indent=1, default=str))
-        os.replace(tmp, f)
+        C.write_document(f, doc)
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     para = (f"\n## {when} - {before - after} certified entries retired, engine `{_engine_sha()}`\n\n"
             f"Not named by the census table `{args.table}` ({len(keys)} keys): certificates for shapes no "

@@ -163,6 +163,7 @@ neurobrix run [options]
 | `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
+| `--template-arg` `KEY=VALUE` | - | Chat template variable KEY=VALUE (JSON value or string; repeatable; ignored with a note if unread) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -447,6 +448,7 @@ neurobrix chat [options]
 | `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
+| `--template-arg` `KEY=VALUE` | - | Chat template variable KEY=VALUE (JSON value or string; repeatable; ignored with a note if unread) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
@@ -736,6 +738,7 @@ neurobrix calibrate [options]
 | `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
+| `--template-arg` `KEY=VALUE` | - | Chat template variable KEY=VALUE (JSON value or string; repeatable; ignored with a note if unread) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -949,6 +952,7 @@ neurobrix drift [options]
 | `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
 | `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
 | `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
+| `--template-arg` `KEY=VALUE` | - | Chat template variable KEY=VALUE (JSON value or string; repeatable; ignored with a note if unread) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |

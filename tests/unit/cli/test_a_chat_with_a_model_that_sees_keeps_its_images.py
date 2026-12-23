@@ -101,11 +101,8 @@ def test_a_file_that_is_not_there_is_said_and_adds_nothing(talk, tmp_path):
 
 def test_what_a_model_that_sees_reads_of_the_thinking_options(talk):
     daemon = Daemon()
-    import logging
-    logging.getLogger("neurobrix").setLevel(logging.INFO)
-    shown = talk(daemon, "hi", thinking=False, clear_thinking=True)
-    assert daemon.asked[0][1]["enable_thinking"] is False and "chat_template_kwargs" not in daemon.asked[0][1]
-    assert "clear_thinking: not read by a model that sees or hears, ignored" in shown
+    talk(daemon, "hi", thinking=False, clear_thinking=True)
+    assert daemon.asked[0][1]["enable_thinking"] is False and daemon.asked[0][1]["chat_template_kwargs"] == {"clear_thinking": True}
 
 
 def test_a_language_model_s_chat_is_the_daemon_s_own(talk, tmp_path):

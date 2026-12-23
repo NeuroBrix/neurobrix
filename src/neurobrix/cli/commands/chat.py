@@ -101,6 +101,18 @@ def _chat_gen_kwargs(args) -> dict:
             log.info("--citations / --hallucinations has no effect without --documents")
         else:
             ctk["controls"] = controls
+    from neurobrix.core.module.tokenizer.chat_template import check_template_arg_conflicts, parse_template_args
+    extra_ctk = parse_template_args(getattr(args, "template_args", None))
+    if extra_ctk:
+        check_template_arg_conflicts(
+            extra_ctk,
+            thinking=getattr(args, "thinking", None),
+            clear_thinking=getattr(args, "clear_thinking", None),
+            documents=getattr(args, "documents", None),
+            citations=bool(getattr(args, "citations", False)),
+            hallucinations=bool(getattr(args, "hallucinations", False)),
+        )
+        ctk.update(extra_ctk)
     if ctk:
         gen_kwargs["chat_template_kwargs"] = ctk
     if getattr(args, "accept_slow", False):
@@ -141,9 +153,7 @@ class _KeptChat:
         self._client, self._turns, self._media = client, [], []
         thinks = dict(gen_kwargs.pop("chat_template_kwargs", None) or {})
         told = {"enable_thinking": thinks.pop("enable_thinking")} if "enable_thinking" in thinks else {}
-        if thinks:
-            log.info(f"{', '.join(sorted(thinks))}: not read by a model that sees or hears, ignored")
-        self._asked = {**gen_kwargs, **told, **({"mode": mode} if mode else {})}
+        self._asked = {**gen_kwargs, **told, **({"chat_template_kwargs": thinks} if thinks else {}), **({"mode": mode} if mode else {})}
 
     def new(self) -> None:
         self._turns, self._media = [], []

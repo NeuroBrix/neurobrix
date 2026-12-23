@@ -3,6 +3,7 @@ request (`InferenceEngine.generate_steps`), over a container the test writes. Wh
 its weights: every message and every part in the order the caller wrote them, the functions it may call, and the grammar a
 forced call follows."""
 import base64
+import json
 import re
 import threading
 from types import SimpleNamespace
@@ -161,6 +162,14 @@ def test_a_refusal_of_the_model_s_own_template_is_a_400_in_its_words(make, tmp_p
     _srv, url = make(engine)
     status, body, _ = _asked(url, [{"role": "system", "content": "x"}, {"role": "user", "content": [_sound(b"x")]}])
     assert (status, body["error"]["code"]) == (400, "invalid_conversation") and "not yet allowed" in body["error"]["message"]
+
+
+def test_what_a_request_tells_the_template_reaches_it_and_the_rest_is_said(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path), template="{% if tone %}{{ tone }}{% endif %}{% for m in messages %}{{ m.content }}{% endfor %}")
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], chat_template_kwargs={"tone": "dry", "colour": 1})
+    assert status == 200 and engine.runs[0][0]["global.chat_template_kwargs"] == {"tone": "dry"}
+    assert "'colour' is not read by this model's chat template" in json.dumps(body)
 
 
 def test_two_conversations_at_once_each_see_their_own_image(make, tmp_path):   # noqa: F811

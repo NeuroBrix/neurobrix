@@ -55,11 +55,9 @@ def test_parse_chat_template_kwargs_accepts_declared_and_refuses_undeclared():
     }
 
     tpl_without = "{% for m in messages %}{{ m.content }}{% endfor %}"
-    with pytest.raises(errors.ApiError) as exc:
-        routes._parse_chat_template_kwargs({"chat_template_kwargs": {"enable_thinking": False}}, tpl_without)
-    assert exc.value.status == 400
-    assert exc.value.param == "chat_template_kwargs"
-    assert "enable_thinking" in exc.value.message
+    notes = []
+    assert routes._parse_chat_template_kwargs({"chat_template_kwargs": {"enable_thinking": False}}, tpl_without, notes_out=notes) == {}
+    assert any("enable_thinking" in n and "ignored" in n for n in notes)
 
 
 def test_parse_stop_validation():
@@ -191,10 +189,9 @@ def test_parse_chat_template_kwargs_rejects_string_literals_comments_and_jinja_b
     ) == {"enable_thinking": True}
 
     for non_var in ("literal_word", "hidden_comment"):
-        with pytest.raises(errors.ApiError) as exc:
-            routes._parse_chat_template_kwargs({"chat_template_kwargs": {non_var: True}}, tpl)
-        assert exc.value.status == 400
-        assert exc.value.param == "chat_template_kwargs"
+        notes = []
+        assert routes._parse_chat_template_kwargs({"chat_template_kwargs": {non_var: True}}, tpl, notes_out=notes) == {}
+        assert any(non_var in n and "ignored" in n for n in notes)
 
     for builtin in ("loop", "pad_token", "raise_exception"):
         with pytest.raises(errors.ApiError) as exc:

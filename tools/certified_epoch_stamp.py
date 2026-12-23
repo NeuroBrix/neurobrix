@@ -41,8 +41,6 @@ the replacement is whole or nothing (a copy beside it, renamed over it): a stop 
 import argparse
 import csv
 import json
-import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -185,15 +183,8 @@ def _upsert(path, cols, rows, key):
 
 
 def _replace(src, dst):
-    """`dst` becomes a copy of `src` whole or stays as it was: copied beside it, then renamed over it (a stop
-    mid-copy leaves the shipped file untouched, never truncated)."""
-    dst = Path(dst)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    try:
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, dst)
-    finally:
-        tmp.unlink(missing_ok=True)
+    """`dst` becomes the table `src` holds, whole or not at all: a stop leaves the shipped file untouched."""
+    C.write_document(Path(dst), json.loads(Path(src).read_text(encoding="utf-8")))
 
 
 def run(shipped, draft, table, recert_list, apply=False, say=print, retired=()):
@@ -265,17 +256,6 @@ def _add_one(entries, ktext, cert):
     return "variant"
 
 
-def _write_doc(doc, dst):
-    """`dst` becomes `doc` in the certifier's own format, whole or not at all (written beside it, renamed over it)."""
-    dst = Path(dst)
-    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-        os.replace(tmp, dst)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
 def add(shipped, drafts, table, apply=False, say=print):
     """Add every certification of the subset drafts to the shipped files (module docstring); returns the rows and the
     files written."""
@@ -313,7 +293,7 @@ def add(shipped, drafts, table, apply=False, say=print):
         say(f"{rel}: {n['added']} added, {n['variant']} beside the other class, {len(refused)} refused - "
             + ("READY" if ok else "NOT WRITTEN" + (f", gate: {problems[0]}" if problems else "")))
         if ok and apply:
-            _write_doc(merged, target)
+            C.write_document(target, merged)
             written.append(str(rel))
             say(f"  wrote {target}")
     return {"rows": rows, "written": written}

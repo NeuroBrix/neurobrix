@@ -42,6 +42,7 @@ inputs:
     - flag: "--top-p"
     - flag: "--repetition-penalty"
     - flag: "--presence-penalty"
+    - flag: "--template-arg"
     - flag: "--documents"
     - flag: "--citations"
     - flag: "--hallucinations"

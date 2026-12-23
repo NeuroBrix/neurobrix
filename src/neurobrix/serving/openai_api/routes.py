@@ -261,9 +261,10 @@ _MAX_CHAT_TEMPLATE_KWARGS_KEYS = 16
 _MAX_CHAT_TEMPLATE_KWARGS_BYTES = 4096
 
 
-def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str]) -> Dict[str, Any]:
+def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[str], *, notes_out: Optional[List[str]] = None,
+                                defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     from neurobrix.core.module.tokenizer.chat_template import (BUILTIN_TEMPLATE_VARS, TemplateNotAnalysable,
-                                                               declared_kwargs)
+                                                               declared_kwargs, template_uses_documents)
     raw = body.get("chat_template_kwargs")
     top_think = body.get("enable_thinking")
     if top_think is not None and not isinstance(top_think, bool):
@@ -286,12 +287,20 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     except (TypeError, ValueError):
         raise errors.ApiError(400, "`chat_template_kwargs` values must be JSON-serializable", param="chat_template_kwargs")
     try:
-        allowed = frozenset(declared_kwargs(template_text, strict=True))
+        allowed_set = set(declared_kwargs(template_text, strict=True))
     except TemplateNotAnalysable as exc:
         raise errors.ApiError(500, f"this model's chat template cannot be analysed, so `chat_template_kwargs` cannot "
                                    f"be checked against it ({exc})", param="chat_template_kwargs")
+    if isinstance(defaults, dict) and isinstance(defaults.get("chat_template_options"), dict):
+        allowed_set.update(k for k in defaults["chat_template_options"] if k not in BUILTIN_TEMPLATE_VARS)
+    if template_text and template_uses_documents(template_text):
+        allowed_set.add("documents")
+    allowed = frozenset(allowed_set)
+    notes: List[str] = []
     if top_think is not None and "enable_thinking" not in allowed and "enable_thinking" not in (body.get("chat_template_kwargs") or {}):
-        _log.info("enable_thinking is not read by this model's chat template: ignored")
+        _msg = "enable_thinking is not read by this model's chat template: ignored"
+        _log.info(_msg)
+        notes.append(_msg)
         del raw["enable_thinking"]
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
@@ -300,11 +309,13 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
         if k in BUILTIN_TEMPLATE_VARS:
             raise errors.ApiError(400, f"`chat_template_kwargs` cannot override reserved template parameter '{k}'", param="chat_template_kwargs")
         if k not in allowed:
-            raise errors.unsupported(
-                "chat_template_kwargs",
-                f"this model's chat template does not declare '{k}'",
-            )
+            _msg = f"chat_template_kwargs '{k}' is not read by this model's chat template: ignored"
+            _log.info(_msg)
+            notes.append(_msg)
+            continue
         cleaned[k] = v
+    if notes_out is not None:
+        notes_out.extend(notes)
     return cleaned
 
 
@@ -439,7 +450,8 @@ def _apply_documents_and_controls(raw_docs: Any, template: str, ctk: Dict[str, A
         raise errors.ApiError(400, str(exc), param="documents") from exc
 
 
-def _template_kwargs_and_notes(body: Dict[str, Any], template: str) -> Tuple[Dict[str, Any], List[str]]:
+def _template_kwargs_and_notes(body: Dict[str, Any], template: str,
+                               defaults: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], List[str]]:
     raw_docs = body.get("documents")
     parse_body = body
     raw_ctk = body.get("chat_template_kwargs")
@@ -450,8 +462,9 @@ def _template_kwargs_and_notes(body: Dict[str, Any], template: str) -> Tuple[Dic
         if raw_docs is None:
             raw_docs = ctk_docs
         parse_body = {**body, "chat_template_kwargs": {k: v for k, v in raw_ctk.items() if k != "documents"}}
-    ctk = _parse_chat_template_kwargs(parse_body, template)
-    return ctk, _apply_documents_and_controls(raw_docs, template, ctk)
+    ctk_notes: List[str] = []
+    ctk = _parse_chat_template_kwargs(parse_body, template, notes_out=ctk_notes, defaults=defaults)
+    return ctk, [*ctk_notes, *_apply_documents_and_controls(raw_docs, template, ctk)]
 
 
 def _template_messages(messages, template: str, family: str, content_of=_text_alone) -> List[Dict[str, Any]]:
@@ -665,22 +678,18 @@ def _calls_of(served, model, body, tokenizer, template, tools, choice):
     return tools, parser, _constrained(body, tokenizer, choice == "required" or named is not None, tools, parser, named, None)
 
 
-def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template=""):
+def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
     mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported else None)
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/chat/completions", model, served.family,
                                 served.refusal(mode) or "its family declares no chat or text-answer mode")
     tools, parser, grammar = _calls_of(served, model, body, tokenizer, template, tools, body.get("tool_choice"))
-    if body.get("chat_template_kwargs"):
-        raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
-    enable_thinking = body.get("enable_thinking")
-    if enable_thinking is not None and not isinstance(enable_thinking, bool):
-        raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
+    enable_thinking = ctk.pop("enable_thinking", None)
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         turns = _template_messages(body.get("messages"), template, served.family, lambda said, where: _parts_of(said, spool, where))
         params: Dict[str, Any] = {**(_one_question(turns, _creators_order(served.package)) or {"messages": turns}), **decode, **served.mode_arg(mode)}
-        for name, value in (("tools", tools), ("grammar", grammar), ("enable_thinking", enable_thinking)):
+        for name, value in (("tools", tools), ("grammar", grammar), ("enable_thinking", enable_thinking), ("chat_template_kwargs", ctk or None)):
             if value is not None:
                 params[name] = value
         _what_the_model_reads(door, params)
@@ -735,7 +744,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     stops = _parse_stop(body)
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
-    ctk, notes = _template_kwargs_and_notes(body, template)
+    ctk, notes = _template_kwargs_and_notes(body, template, defaults=getattr(engine, "defaults", None))
     if "agent" in served.supported:
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
@@ -767,7 +776,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
-        spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template)
+        handler.note, (spool, reader, work, tools) = "; ".join(notes) or None, _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk)
         again = None
 
     created = int(time.time())
