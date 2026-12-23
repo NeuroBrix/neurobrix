@@ -172,6 +172,9 @@ def test_every_mode_runs_it_on_a_chip_without_float64(request, tmp_path, mode, d
     built for, the float32 one elsewhere, and a request at another size between two at the same one."""
     if mode.startswith("triton"):
         request.getfixturevalue("declared_profile")
+    else:
+        from neurobrix import branch_door
+        branch_door.choose(mode)                       # the side a run would take, whose half of the vendor file is read
     import json
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     (tmp_path / "components" / "transformer").mkdir(parents=True)
