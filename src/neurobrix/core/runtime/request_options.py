@@ -216,9 +216,13 @@ def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
 def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "upscaler":
         return True
+    return _video_block(m) is not None
+
+
+def _video_block(m: Model) -> Optional[Mapping[str, Any]]:
+    """What the container states of how a model that answers about a video reads one, None for a model that reads none."""
     from neurobrix.core.module.vision.visual_facts import MEMBER
-    return bool(m.vlm) and read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict,
-                                     nullable=True) is not None
+    return read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict, nullable=True) if m.vlm else None
 
 
 def _hears(m: Model, given: Mapping[str, Any]) -> bool:
@@ -409,7 +413,11 @@ def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
-    return m.family == "video" or bool({"input_video", "messages"} & set(given))
+    if m.family == "video" or not m.vlm:
+        return m.family == "video" or "input_video" in given
+    from neurobrix.core.module.vision.visual_facts import MEMBER
+    block = _video_block(m) if {"input_video", "messages"} & set(given) else None
+    return block is not None and read_fact(block, "frame_sampling", where=f"{MEMBER} video", kind=str).startswith("fps_")
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
@@ -556,8 +564,9 @@ OF_A_TURN = ("prompt", "system", *ASKED_ABOUT)
 
 def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optional[list]:
     """The conversation a request asks a model that sees or hears to answer: the turns it states (`--messages`: a list of
-    them, or the file that holds it), or one turn of the user when it asks about several images, videos or sounds; None
-    for a request a prompt and one of each say. What the model neither sees nor hears is refused."""
+    them, or the file that holds it), or one turn of the user when it asks about several images, videos or sounds, or shows
+    something without a word; None for a prompt about one of them, and for a sound a model that only hears writes down.
+    What the model neither sees nor hears is refused."""
     from neurobrix.core.flow import conversation
     if kept.get("messages"):
         turns = conversation.stated(kept["messages"])
@@ -565,13 +574,13 @@ def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optio
             if conversation.media_of(turns, sense) and not reads(m, {}):
                 raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
         return turns
-    media = [(sense, kept.get(o)) for sense, o in zip(("image", "video", "audio"), ASKED_ABOUT)]
-    if not _converses(m, kept) or not any(isinstance(given, (list, tuple)) and len(given) > 1 for _sense, given in media):
+    media = [{"type": sense, "path": str(path)} for sense, o in zip(("image", "video", "audio"), ASKED_ABOUT) if (given := kept.get(o))
+             for path in (given if isinstance(given, (list, tuple)) else [given])]
+    if not _converses(m, kept) or not media or (len(media) == 1 and (kept.get("prompt") or not m.vlm)):
         return None
     from neurobrix.core.flow.placed_prompt import a_users_turn
     return a_users_turn(m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode},
-                        [{"type": sense, "path": str(path)} for sense, given in media if given
-                         for path in (given if isinstance(given, (list, tuple)) else [given])])
+                        media)
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:

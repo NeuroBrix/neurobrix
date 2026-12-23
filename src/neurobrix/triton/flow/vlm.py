@@ -54,7 +54,7 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact, read_member
-from neurobrix.core.flow.placed_prompt import LM_CONFIG, placed_prompt, read_request
+from neurobrix.core.flow.placed_prompt import LM_CONFIG, SIGHT, placed_prompt, read_request
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
@@ -207,9 +207,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         # ── Step 1: the request (its images or videos, or its sounds, in its turns; or the text alone) ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.sounds:
-            raise RuntimeError("ZERO FALLBACK: one modality per request - this flow reads the image or video and would "
-                               "leave the sound unread; provide --audio or --input-image / --input-video, not both.")
 
         # ── DeepStack detection (data-driven from the LM graph spec) ──
         # R30 mirror of pytorch/core/flow/vlm.py: a Qwen3-VL/omni-lineage LM graph
@@ -235,7 +232,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         deepstack_embeds: List[Tensor] = []
         if request.visuals:
             seen = visual_vectors(self, vlm, request.visuals, len(ds_input_names))
-            vectors[request.visuals[0].sense] = seen.main
+            vectors[SIGHT] = seen.main
             deepstack_embeds = [level.to(dtype) for level in seen.levels]
         heard, counts = sound_vectors(self, vlm, request.sounds, READERS[WHOLE]) if request.sounds else (None, [])
         if heard is not None:
@@ -470,7 +467,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
     def _posed(self, turn, token_rows, seen: Optional[Tensor], heard: Optional[Tensor], hidden: Tensor, dtype) -> Tensor:
         """The question [1, S, width] with the vectors [n, width] `seen` and `heard` at their places, in fp32, where the
         `hidden` rows are."""
-        vectors = {sense: rows.reshape((1, *rows.shape)) for sense, rows in (("image", seen), ("video", seen), ("audio", heard))
+        vectors = {sense: rows.reshape((1, *rows.shape)) for sense, rows in ((SIGHT, seen), ("audio", heard))
                    if rows is not None}
         posed = self._context_of(turn, token_rows, vectors, dtype).to(DType.float32)
         return transfer_tensor(posed, hidden.device.index) if needs_move(posed, hidden.device.index) else posed
@@ -518,9 +515,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         # ── Stage 1: the vectors of the image, the video or the sound; stage 2: the prompt that holds their places ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.sounds:
-            raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
-                               "--input-video, not both.")
         # a request for speech opens with the voice it speaks in: its sound is the first the model hears
         voice = reference_turn(self.ctx.pkg.topology, self.ctx.pkg.cache_path, resolved)
         vis_src = aud_src = None                     # [n, width], as the graph's masked_scatter reads them

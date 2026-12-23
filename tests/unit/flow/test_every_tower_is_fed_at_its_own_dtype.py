@@ -18,6 +18,8 @@ from tests.unit.flow._vlm_walk import APROJ, AUDIO, COMPONENTS, GRAPHS, H, HEARD
 from tests.unit.vlm_container import graph_of
 
 IMAGE, IMAGES = [("image", [4])], [("image", [4]), ("image", [2])]
+#: an image, a video, an image: the vectors of what is seen are one row, in the order of the prompt
+SEEN_MIXED, FILMED_MIXED = [*IMAGE, ("video", [2, 2]), ("image", [2])], [*IMAGE, ("video", [8]), ("image", [2])]
 FILM, FRAMES, SLICES = [("video", [8])], [("video", [2, 2])], [("image", [(2, 2, 2)])]
 
 #: creator, the request's images or video, a sound or none, what its language model reads (`*` a vector of the images or
@@ -36,6 +38,14 @@ REQUESTS = [
     ("qwen3_omni", IMAGES, False, "<user><i>****</i><i>**</i>say<bot>"),
     ("qwen3_omni", FILM, False, "<user><i>********</i>say<bot>"),
     ("qwen3_omni", [], True, "<user><a>~~~</a>say<bot>"),
+    ("glm", SEEN_MIXED, False, "<user><i>****</i><v><i>**</i>0<i>**</i>65</v><i>**</i>say<bot>"),
+    ("qwen3_vl", SEEN_MIXED, False, "<user><i>****</i><0.2 seconds><i>**</i><65.8 seconds><i>**</i><i>**</i>say<bot>"),
+    ("qwen3_omni", IMAGE, True, "<user><i>****</i><a>~~~</a>say<bot>"),
+    ("qwen3_omni", FILMED_MIXED, True, "<user><i>****</i><i>********</i><i>**</i><a>~~~</a>say<bot>"),
+    ("gemma", SEEN_MIXED, True, "<user><i>****</i>00:00 <i>**</i> 01:05 <i>**</i><i>**</i>say<a>~~~</a><bot>"),
+    ("minicpm", IMAGE, True, "<user><n>0</n><i>****</i>\n<a>~~</a>\nsay<bot>"),
+    ("minicpm", SEEN_MIXED, True, "<user><i>****</i>\n<i>**</i>\n<i>**</i>\n<i>**</i>\n<a>~~</a>\nsay<bot>"),
+    ("ming", FILMED_MIXED, True, "U<i>****</i>\n<v>********</v>\n<i>**</i>\nsay<a>~~~~~</a>A"),
     ("gemma", [], False, "<user>say<bot>"),
     ("gemma", IMAGE, False, "<user><i>****</i>say<bot>"),
     ("gemma", IMAGES, False, "<user><i>****</i><i>**</i>say<bot>"),
@@ -168,12 +178,6 @@ def _refused(walk, named, kind=RuntimeError):
 
 
 @SIDES
-@pytest.mark.parametrize("creator,visuals,sound", [("qwen3_omni", IMAGE, True), ("minicpm", IMAGE, True)])
-def test_a_sound_and_an_image_for_a_model_whose_flow_reads_one_are_refused(creator, visuals, sound, side, tmp_path, monkeypatch):
-    _refused(Walk(Side(side, monkeypatch), tmp_path, monkeypatch, creator, visuals, sound), "one modality per request")
-
-
-@SIDES
 @pytest.mark.parametrize("creator,visuals,sound,key", [
     ("glm", IMAGE, False, "vision_component"), ("qwen3_vl", IMAGE, False, "vision_projection_component"),
     ("qwen3_omni", [], True, "audio_component"), ("gemma", [], True, "audio_component"),
@@ -187,9 +191,9 @@ def test_a_fact_the_container_does_not_give_is_refused_by_name(creator, visuals,
 
 @SIDES
 @pytest.mark.parametrize("creator,visuals,sound,component,named", [
-    ("glm", IMAGE, False, VISION, "'vision' made 3 vectors for the 4 places this request's image"),
+    ("glm", IMAGE, False, VISION, "'vision' made 3 vectors for the 4 places of what this request sees"),
     ("gemma", IMAGE, False, PROJ, "'vision_proj' made 3 vectors for the 4 places"),
-    ("minicpm", FRAMES, False, PROJ, "made 2 vectors for the 4 places this request's video"),
+    ("minicpm", FRAMES, False, PROJ, "made 2 vectors for the 4 places of what this request sees"),
     ("ming", [], True, APROJ, "'audio_proj' made 4 vectors of a sound its tower's settings count 5 for"),
     ("qwen3_omni", [], True, AUDIO, "'audio' made 2 vectors of a sound")])
 def test_a_chain_that_gives_another_number_of_vectors_is_refused(creator, visuals, sound, component, named, side, tmp_path,

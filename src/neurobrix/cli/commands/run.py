@@ -1534,9 +1534,6 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
     inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), fps=getattr(args, "fps", None)))
     if not getattr(args, "input_video", None):
         return
-    if getattr(args, "input_image", None):
-        raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
-                           "not both.")
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
                                        fps=getattr(args, "fps", None)))
 

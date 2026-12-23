@@ -17,7 +17,7 @@ execution:
   flow_type: "autoregressive_generation"
 
 inputs:
-  required: [["--prompt", "--messages"]]
+  required: [["--prompt", "--input-image", "--input-video", "--audio", "--messages"]]     # a text, or something to look at or listen to
   optional:
     - flag: "--input-image"
       triggers_mode: "text"

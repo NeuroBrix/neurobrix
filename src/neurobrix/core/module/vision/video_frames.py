@@ -5,6 +5,8 @@ the instant of each group of them. numpy, for both branches.
 from __future__ import annotations
 
 import math
+import re
+import subprocess
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
@@ -168,6 +170,20 @@ def video_size(video_path: str, turned: bool) -> Tuple[int, int]:
     finally:
         stream.close()
     return int(height), int(width)
+
+
+def quarter_turns(video_path: str) -> int:
+    """The quarter turns, counter-clockwise, the file asks its frames to be shown with: its `rotate` label (degrees,
+    clockwise), else the angle of its display matrix, whose mirror, if it holds one, is not one."""
+    said = subprocess.run([ffmpeg_library().get_ffmpeg_exe(), "-hide_banner", "-i", str(video_path)], capture_output=True,
+                          stdin=subprocess.DEVNULL).stderr.decode("utf-8", "replace")
+    stream = re.search(r"Stream #[^\n]*: Video:.*?(?=\n  Stream #|\Z)", said, re.S)
+    if stream is None:
+        raise RuntimeError(f"ZERO FALLBACK: {str(video_path)!r} holds no video ffmpeg can name.")
+    label = re.search(r"^\s*rotate\s*:\s*(-?\d+)\s*$", stream[0], re.M | re.I)
+    matrix = re.search(r"display ?matrix: rotation of (-?[\d.]+) degrees", stream[0], re.I)
+    angle = -float(label[1]) if label else float(matrix[1]) if matrix else 0.0
+    return round(angle / 90) % 4
 
 
 def video_facts_of(video_path: str) -> VideoFacts:

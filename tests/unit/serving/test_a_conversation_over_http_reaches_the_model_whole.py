@@ -57,11 +57,11 @@ class Reads(FakeEngine):
 
 @pytest.fixture(autouse=True)
 def _on_the_host(monkeypatch):
-    from neurobrix.core.module.vision import input_processor
+    from neurobrix.core.module.vision import visual
     from neurobrix.serving import engine
     monkeypatch.setattr(engine, "device_sync", lambda device: None)
     monkeypatch.setattr(engine.InferenceEngine, "_extract_llm_output", lambda self, outputs: {})
-    monkeypatch.setattr(input_processor, "read_visual", lambda root, sense, path, fps=None: (sense, open(path, "rb").read()))
+    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, *_: (sense, open(path, "rb").read()))
 
 
 def _shown(root, **kw):
@@ -77,6 +77,10 @@ def _image(data):
 
 def _sound(data):
     return {"type": "input_audio", "input_audio": {"data": base64.b64encode(data).decode(), "format": "wav"}}
+
+
+def _video(data, part="video_url"):
+    return {"type": part, part: {"url": "data:video/mp4;base64," + base64.b64encode(data).decode()}}
 
 
 def _text(text):
@@ -121,6 +125,41 @@ def test_one_question_with_one_of_each_is_the_request_it_always_was(make, tmp_pa
         inputs = engine.runs.pop()[0]
         assert MESSAGES not in inputs and inputs.get("global.prompt") == prompt and inputs["global.system"] == "be brief"
         assert ("global.audio_path" in inputs) is (content != "why?")
+
+
+def test_the_videos_of_a_turn_reach_the_model_beside_its_image_at_the_rate_asked(make, tmp_path, monkeypatch):   # noqa: F811
+    from neurobrix.core.module.vision import visual
+    seen = []
+    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, fps=None, beside_a_video=False: seen.append((sense, open(path, "rb").read(), fps)))
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [
+        _video(b"one"), _text("then"), _image(b"two"), _video(b"three", "input_video"), _sound(b"four")]}], fps=1.5)
+    assert status == 200, body
+    (inputs, media, _grammar), = engine.runs
+    assert [part["type"] for part in inputs[MESSAGES][0]["content"]] == ["video", "text", "image", "video", "audio"]
+    assert media == [b"one", b"two", b"three", b"four"]
+    assert seen == [("video", b"one", 1.5), ("image", b"two", None), ("video", b"three", 1.5)]
+    assert not list(srv._door.spool_root.iterdir())
+
+
+@pytest.mark.parametrize("part,param", [
+    ({"type": "video_url", "video_url": {"url": "https://example.org/a.mp4"}}, "video_url"), ({"type": "input_video", "input_video": 3}, "input_video"),
+    ({"type": "video_url", "video_url": {"url": "data:video/mp4,plain"}}, "video_url"), ({"type": "video_url", "video_url": {"url": "data:video/mp4;base64,&"}}, "video_url"),
+    ({"type": "image_url", "image_url": "https://example.org/a.png"}, "image_url"), ({"type": "input_audio", "input_audio": "x"}, "input_audio")])
+def test_a_medium_the_server_cannot_read_is_a_400_naming_its_part(make, tmp_path, part, param):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [part]}])
+    assert status == 400 and not engine.runs and body["error"]["param"] == param, body
+
+
+@pytest.mark.parametrize("rate", [0, -1, "2"])
+def test_a_rate_that_is_none_is_a_400(make, tmp_path, rate):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_video(b"one")]}], fps=rate)
+    assert (status, body["error"]["param"]) == (400, "fps") and not engine.runs
 
 
 def test_a_text_written_before_the_sound_stays_before_it(make, tmp_path):   # noqa: F811

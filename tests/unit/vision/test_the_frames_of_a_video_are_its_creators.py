@@ -159,6 +159,57 @@ def test_a_file_with_no_frame_or_no_rate_is_refused(count, fps, monkeypatch):
         brick.video_facts_of("film.mkv")
 
 
+@pytest.fixture(scope="module")
+def shown(tmp_path_factory):
+    """(the four colours in the corners of a 128 x 64 frame, four of them; {what a file asks: the file}), the pictures stored
+    alike in each: turned by its display matrix, by a mirror beside it, by a `rotate` label."""
+    import subprocess
+    tool, root = [brick.ffmpeg_library().get_ffmpeg_exe(), "-y", "-v", "error"], tmp_path_factory.mktemp("shown")
+    frame = np.zeros((64, 128, 3), np.uint8)
+    frame[:32, :64], frame[:32, 64:], frame[32:, :64] = (250, 0, 0), (0, 240, 0), (0, 0, 230)
+    subprocess.run([*tool, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "128x64", "-r", "2", "-i", "-", "-c:v", "libx264rgb", "-qp", "0",
+                    str(root / "0.mp4")], input=frame.tobytes() * 4, check=True)
+    files = {"0": str(root / "0.mp4")}
+    for name, asks, says, kind in [*((str(a), ["-display_rotation", str(a)], [], "mp4") for a in (90, 180, 270)),
+                                   ("mirror 90", ["-display_rotation", "90", "-display_hflip"], [], "mp4"),
+                                   ("label 90", [], ["-metadata:s:v", "rotate=90"], "mkv")]:
+        files[name] = str(root / f"{name}.{kind}")
+        subprocess.run([*tool, *asks, "-i", files["0"], "-c", "copy", *says, files[name]], check=True)
+    return frame, files
+
+
+#: what a file asks -> the quarter turns, counter-clockwise, decord 0.6.0 gives its frames
+TURNS = [("0", 0), ("90", 1), ("180", 2), ("270", 3), ("mirror 90", 1), ("label 90", 3)]
+
+
+@pytest.mark.parametrize("asks,turns", TURNS)
+@pytest.mark.parametrize("turned", [True, False])
+def test_a_film_is_turned_where_its_creator_s_reader_turns_it(asks, turns, turned, shown, tmp_path, monkeypatch):
+    """Turned as the file asks, the mirror left out, before any size is computed; else its frames are taken as stored."""
+    frame, files = shown
+    read, own = [], visual._PREPARED["native_patch_grid_video"]
+    monkeypatch.setitem(visual._PREPARED, "native_patch_grid_video", lambda sense, frames, *a: read.extend(frames) or own(sense, frames, *a))
+    front_end(tmp_path, "qwen3_vl", video={"exif_transpose": turned})
+    seen = visual.read_visual(tmp_path, "video", files[asks])
+    want = np.rot90(frame, turns if turned else 0)
+    assert len(read) == 4 and all(np.array_equal(np.asarray(one), want) for one in read)
+    _t, high, wide = seen.passes[0].places[0].tolist()
+    assert (high > wide) == (want.shape[0] > want.shape[1])
+
+
+def test_the_stream_that_is_a_video_says_its_angle(monkeypatch):
+    """The words of ffmpeg 7 and of ffmpeg 9; an angle written for another stream is not the video's."""
+    told = []
+    monkeypatch.setattr(brick, "ffmpeg_library", lambda: SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg"))
+    monkeypatch.setattr(brick.subprocess, "run", lambda *a, **k: SimpleNamespace(stderr=told[0].encode()))
+    film, sound = "  Stream #0:0: Video: h264\n    Side data:\n      displaymatrix: rotation of -90.00 degrees\n", "  Stream #0:1: Audio: aac\n    Metadata:\n      rotate          : 180\n"
+    for told[:], turns in (([film + sound], 3), ([film.replace("displaymatrix", "Display Matrix")], 3), ([sound + film], 3), (["  Stream #0:0: Video: h264\n" + sound], 0)):
+        assert brick.quarter_turns("film.mp4") == turns
+    told[:] = [sound]
+    with pytest.raises(RuntimeError, match="holds no video"):
+        brick.quarter_turns("film.mp4")
+
+
 def _level(value, creator):
     mean, std = {"glm": (0.48145466, 0.26862954), "ming": (0.48145466, 0.26862954), "gemma": (0.0, 1.0)}.get(creator, (0.5, 0.5))
     return pytest.approx((3 * value / 255 - mean) / std, abs=1e-5)
@@ -227,7 +278,7 @@ def test_the_budget_of_a_film_is_shared_between_its_frames():
 
 @pytest.mark.parametrize("creator,key", [
     *(("glm", k) for k in ("frame_sampling", "fps", "max_duration", "frame_layout", "frame_separator", "frame_time",
-                           "placeholder", "min_pixels", "pre_resize")),
+                           "placeholder", "min_pixels", "pre_resize", "exif_transpose")),
     *(("qwen3_vl", k) for k in ("min_frames", "max_frames")), ("gemma", "num_frames"), ("minicpm", "max_frames")])
 def test_a_setting_of_a_video_is_never_the_images(creator, key, tmp_path):
     with pytest.raises(ContractRefusal, match=f"video has no '{key}'"):

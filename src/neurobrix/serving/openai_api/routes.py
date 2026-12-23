@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import base64
 import math
-import binascii
 import json
 import logging
 import shutil
@@ -42,7 +41,7 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "fps", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
@@ -358,37 +357,25 @@ def _spool(door, op_hint: str) -> Path:
     return path
 
 
+#: the parts of a message that are not text: the sense each is for, and the extension of a file whose type names none
+_MEDIA_PARTS = {"image_url": ("image", ".png"), "input_audio": ("audio", ".wav"),
+                "video_url": ("video", ".mp4"), "input_video": ("video", ".mp4")}
+
+
 def _media_part(part: Dict[str, Any], spool: Path, where: str) -> Dict[str, str]:
-    """An `image_url` (a data URL) or `input_audio` (base64 + format) part as the turn's own ({type, path}), written to the
-    request's spool under `where` it stands in the conversation."""
+    """An image or a video (a data URL: the server fetches nothing from the network) or a sound (base64 and its format) as
+    the turn's own part ({type, path}), written to the request's spool under `where` it stands in the conversation."""
+    from neurobrix.serving.openai_api.media_params import spool_data_url
     kind = part.get("type")
-    if kind == "image_url":
-        url = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else None
-        if not isinstance(url, str) or not url.startswith("data:"):
-            raise errors.unsupported("image_url", "only a data URL (data:image/...;base64,...) is read; the "
-                                     "server fetches nothing from the network")
-        head, _, data = url.partition(",")
-        if ";base64" not in head:
-            raise errors.ApiError(400, "an image data URL must be base64", param="image_url")
-        suffix = "." + head[5:].split(";")[0].split("/")[-1]
-        payload, sense = data, "image"
-    elif kind == "input_audio":
-        audio = part.get("input_audio") if isinstance(part.get("input_audio"), dict) else {}
-        payload, fmt = audio.get("data"), audio.get("format")
-        if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
-            raise errors.ApiError(400, "input_audio needs `data` (base64) and `format` (e.g. wav)", param="input_audio")
-        suffix, sense = "." + fmt, "audio"
-    elif kind in ("video_url", "input_video"):
-        raise errors.unsupported(kind, "video input is not wired on HTTP serving yet")
-    else:
-        raise errors.unsupported(f"content part type {kind!r}", "a part is text, image_url, input_audio, video_url or input_video")
-    try:
-        raw = base64.b64decode(payload, validate=True)
-    except (binascii.Error, ValueError):
-        raise errors.ApiError(400, f"the {kind} part is not valid base64", param=kind)
-    path = spool / f"{where}{suffix if suffix[1:].isalnum() else ''}"
-    path.write_bytes(raw)
-    return {"type": sense, "path": str(path)}
+    if kind not in _MEDIA_PARTS:
+        raise errors.unsupported(f"content part type {kind!r}", f"a part is text, {', '.join(_MEDIA_PARTS)}")
+    sense, extension = _MEDIA_PARTS[kind]
+    given = part.get(kind)
+    if sense != "audio" and isinstance(given, dict):
+        given = given.get("url")
+    elif sense == "audio" and not isinstance(given, dict):
+        given = {}
+    return {"type": sense, "path": str(spool_data_url(given, spool, kind=sense, param=kind, default_ext=extension, name=where))}
 
 
 def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
@@ -638,7 +625,7 @@ def _creators_order(package) -> Optional[List[str]]:
 def _one_question(turns, order: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """The request of a conversation that one prompt and one of each medium say: a single message of the user, after a
     system text or none, whose parts are one text and one image and one sound at most, in the `order` the model's creator
-    puts them in; None for any other, which keeps its turns as they were written."""
+    puts them in; None for any other (a video among them), which keeps its turns as they were written."""
     system = turns[0]["content"] if turns[0]["role"] == "system" else None
     asked = turns[1:] if system is not None else turns
     if [turn["role"] for turn in asked] != ["user"]:
@@ -646,7 +633,7 @@ def _one_question(turns, order: Optional[List[str]] = None) -> Optional[Dict[str
     parts = asked[0]["content"]
     parts = [{"type": "text", "text": parts}] if isinstance(parts, str) else parts
     kinds = [part["type"] for part in parts]
-    if len(set(kinds)) != len(kinds) or (order and [name for name in order if name in kinds] != kinds):
+    if "video" in kinds or len(set(kinds)) != len(kinds) or (order and [name for name in order if name in kinds] != kinds):
         return None
     text, media = _text_of(parts)
     if not isinstance(system or "", str):
@@ -729,6 +716,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     decode = _sampling(body)
     if max_tokens is not None:
         decode["max_tokens"] = max_tokens
+    fps = _number(body, "fps", float, 0)
+    if fps == 0:
+        raise errors.ApiError(400, "`fps` is the rate a video's frames are read at: more than 0", param="fps")
     tools = _tools(body)
     choice = body.get("tool_choice")
     named = (choice.get("function") or {}).get("name") if isinstance(choice, dict) else None
@@ -746,6 +736,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     template = engine.chat_template_text()
     ctk, notes = _template_kwargs_and_notes(body, template, defaults=getattr(engine, "defaults", None))
     if "agent" in served.supported:
+        if fps is not None:
+            notes.append("`fps` is not read by this model, which sees no video: ignored")
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
@@ -776,7 +768,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
-        handler.note, (spool, reader, work, tools) = "; ".join(notes) or None, _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk)
+        handler.note, (spool, reader, work, tools) = "; ".join(notes) or None, _prepare_non_agent_chat(
+            door, served, model, body, decode if fps is None else {**decode, "fps": fps}, tools, tokenizer, template, ctk)
         again = None
 
     created = int(time.time())

@@ -35,8 +35,17 @@ _MARKS = re.compile(r"\{(text|modality|audio)\}")
 TEMPLATE_MARKS = {"image": "modality", "video": "modality", "audio": "audio"}
 
 
+#: what a request sees, whose vectors are held end to end in the order the prompt meets them, a video among its images
+SIGHT = "sight"
+
+
+def _kind(sense: str) -> str:
+    return SIGHT if sense in SEEN else sense
+
+
 class PlacedRun(NamedTuple):
-    """An unbroken run of places [start, end): the vectors `at`, `at + end - start` of `sense`; `cells`, the
+    """An unbroken run of places [start, end) of `sense`: the vectors `at`, `at + end - start` of all the request sees
+    (its images and videos, one after the other) or hears; `cells`, the
     (time, height, width) they are laid on when the model counts positions on three planes, and `step`, the positions
     between two of them in time."""
     sense: str
@@ -60,10 +69,11 @@ class PlacedPrompt(NamedTuple):
         return rows
 
     def pieces(self) -> List[Tuple[str, int, int]]:
-        """The prompt in order: ("text", start, end) of its ids and (sense, start, end) of that sense's vectors."""
+        """The prompt in order: ("text", start, end) of its ids, and (`SIGHT` or "audio", start, end) of the vectors of what
+        it sees or hears."""
         out, at = [], 0
         for run in self.runs:
-            out += [("text", at, run.start), (run.sense, run.at, run.at + run.end - run.start)]
+            out += [("text", at, run.start), (_kind(run.sense), run.at, run.at + run.end - run.start)]
             at = run.end
         return [piece for piece in (*out, ("text", at, len(self.ids))) if piece[2] > piece[1]]
 
@@ -101,9 +111,6 @@ def read_request(ctx, vlm: Mapping[str, Any]) -> VLMRequest:
     if not isinstance(visuals, (tuple, list)) or not all(isinstance(v, Visual) for v in visuals):
         raise RuntimeError(f"ZERO FALLBACK: '{name}' carries an image or a video as the container prepares it "
                            f"(--input-image, --input-video), not {type(visuals).__name__}.")
-    if len({v.sense for v in visuals}) > 1:
-        raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
-                           "not both.")
     prompt = resolved.get(read_fact(vlm, "prompt_variable", where=ORDER_WHERE, kind=str))
     messages = conversation_of(ctx, vlm, prompt, visuals)
     if [part["type"] for part in media_of(messages, *SEEN)] != [v.sense for v in visuals]:
@@ -123,9 +130,10 @@ def conversation_of(ctx, vlm: Mapping[str, Any], prompt: Optional[str], visuals:
     if resolved.get(MESSAGES):
         return checked(resolved[MESSAGES])
     sounds = sounds_of(resolved)
-    if not prompt and not (_only_hears(vlm) and sounds):
-        raise RuntimeError("ZERO FALLBACK: vlm flow requires a text prompt.")
     media = [*({"type": v.sense} for v in visuals), *({"type": "audio"} for _ in sounds)]
+    if not prompt and not media:
+        raise RuntimeError("ZERO FALLBACK: a request asks something in words or shows something: pass --prompt, --input-image, "
+                           "--input-video, --audio or --messages.")
     return one_turn(*_order_of(ctx, vlm, media), str(prompt or ""), media, system_text(resolved))
 
 
@@ -492,8 +500,9 @@ def _runs(ids: Sequence[int], written: Sequence[Tuple[str, _Written]]) -> Tuple[
     for sense, item in written:
         for n, cells in item.runs:
             _, start, end = next(spots)
-            out.append(PlacedRun(sense, start, end, at.get(sense, 0), cells, item.step))
-            at[sense] = at.get(sense, 0) + n
+            kind = _kind(sense)
+            out.append(PlacedRun(sense, start, end, at.get(kind, 0), cells, item.step))
+            at[kind] = at.get(kind, 0) + n
     return tuple(out)
 
 
