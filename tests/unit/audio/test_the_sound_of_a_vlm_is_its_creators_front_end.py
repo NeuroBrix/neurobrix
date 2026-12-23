@@ -135,3 +135,23 @@ def test_every_fact_of_the_windows_is_refused_when_absent(key, tmp_path):
     front_end(tmp_path, "minicpm", audio={k: v for k, v in FRONT_ENDS["minicpm"]["audio"].items() if k != key})
     with pytest.raises(ContractRefusal, match=f"'{key}'"):
         whisper_windows(tmp_path, str(_clip(tmp_path)))
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_plan_sizes_the_tower_at_the_request_s_own_sound(branch, tmp_path):
+    """A tower whose graph leaves the time open was priced at its build's extent, whatever the sound given."""
+    import importlib
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    Bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
+    topology = {"flow": {"type": "vlm", "vlm": {"audio_component": "ears", "vision_component": None}}}
+    root, clip = _container(tmp_path, MEL), str(_clip(tmp_path))
+    member = root / "components" / "ears" / "graph.json"
+    member.parent.mkdir(parents=True)
+    member.write_text(json.dumps({"tensors": {"w": {"input_name": "samples", "is_input": True}}}))
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {
+        "input_features": (1, 21, 128), "input_features_mask": (1, 21)}
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("language_model") == {}
+    assert Bindings(topology, root, "m").sound_inputs("ears") == {}
+    _container(tmp_path, RAW)
+    assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {"samples": (1, 6, 640)}

@@ -169,7 +169,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "language", "task", "reference_audio"):
+    for name in ("speaker", "language", "task", "reference_audio", "reference_text"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
@@ -177,7 +177,7 @@ def _bind_audio_speech_inputs(args, inputs: dict) -> None:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
@@ -626,7 +626,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
-                          sound_path=getattr(args, "audio", None))
+                          sound_path=getattr(args, "audio", None),
+                          voice_path=getattr(args, "reference_audio", None))
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
@@ -911,7 +912,7 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
     read is taken off the request and said in one line (`core/runtime/request_options`); with `required`, an input the
     model cannot run without is refused by the name of its option. A request already settled comes out the same."""
     from neurobrix.core.runtime.output_dispatch import route_generic_input, validate_required_inputs
-    from neurobrix.core.runtime.request_options import refuse_a_missing_image, settle
+    from neurobrix.core.runtime.request_options import refuse_a_missing_input, settle
     if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
         log.info(f"--input is not read by {model.name}: ignored")
     settled = settle(model, vars(args))
@@ -921,7 +922,7 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
         log.info(settled.said)
     if required:
         validate_required_inputs(model.family, args, waived=waived)
-        refuse_a_missing_image(model, vars(args))
+        refuse_a_missing_input(model, vars(args))
     return settled.mode
 
 

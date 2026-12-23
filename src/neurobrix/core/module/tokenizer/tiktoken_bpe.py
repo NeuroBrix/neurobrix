@@ -4,7 +4,7 @@ PyTiktoken - pure-Python, stdlib-only replacement for the ``tiktoken`` library.
 
 Zero Outsider workstream (R34): the NeuroBrix runtime engine must not import any
 vendor ML library at inference time. ``tiktoken`` is the byte-level BPE
-tokenizer used by s1-mini (and other fish-speech / Qwen2-derived
+tokenizer used by s1-mini (and other fish-speech
 models). This module reproduces its ``encode`` / ``decode`` behaviour bit for
 bit using only the Python standard library.
 
@@ -25,16 +25,11 @@ Algorithm (standard tiktoken byte-level BPE):
    pair whose merged bytes have the lowest rank, until no mergeable pair
    remains. The resulting pieces map directly to ids via ``mergeable_ranks``.
 
-Resolved pre-tokenizer pattern for s1-mini
-----------------------------------------------------
-s1-mini's text tokenizer carries exactly 151643 base ranks - the
-Qwen2 BPE fingerprint - with semantic / control special tokens appended from
-rank 151643 upward. The source-true Qwen2 pre-tokenizer pattern is the GPT-4
-(cl100k) pattern with the digit clause ``\p{N}{1,3}`` reduced to a single
-``\p{N}``. Because the openaudio vocabulary contains **no multi-byte
-all-ASCII-digit merge token**, the ``\p{N}`` vs ``\p{N}{1,3}`` distinction is
-unobservable on this vocab (verified: 509/509 digit-heavy strings byte-identical
-through the full BPE). We use the source-true single-``\p{N}`` Qwen2 pattern.
+Pre-tokenizer pattern
+---------------------
+``PAT_STR`` is the pattern the creator of these files writes in its tokenizer (fish-speech@d3df5050
+``fish_speech/tokenizer.py:14-25``, ``FISH_TIKTOKEN_PATTERN``), clause for clause: each punctuation mark is a chunk of
+its own, and the clause ``\s+(\?!\S)`` matches a literal ``?!``, so a run of blanks stays one chunk.
 
 stdlib regex note
 -----------------
@@ -49,22 +44,22 @@ translation is validated to produce chunk-identical splits to the ``regex``
 module across an 8000-string Unicode fuzz battery.
 """
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence
 from neurobrix.core.module.tokenizer.json_bpe import CACHE_MAX_WORD_BYTES, CACHE_MAX_WORDS, translate_regex
 import base64
 import json
 import re
 
 
-# Source-true Qwen2 pre-tokenizer pattern (cl100k with single \p{N}). See the
-# module docstring for why this is the resolved s1-mini pat_str.
+# The creator's own pattern (see the module docstring), its literal `\?!` included.
 PAT_STR = (
     r"""(?i:'s|'t|'re|'ve|'m|'ll|'d)"""
+    r"""|\p{P}"""
     r"""|[^\r\n\p{L}\p{N}]?\p{L}+"""
     r"""|\p{N}"""
     r"""| ?[^\s\p{L}\p{N}]+[\r\n]*"""
     r"""|\s*[\r\n]+"""
-    r"""|\s+(?!\S)"""
+    r"""|\s+(\?!\S)"""
     r"""|\s+"""
 )
 

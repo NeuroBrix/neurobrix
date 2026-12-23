@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- s1-mini speaks in the voice of a recording: `--reference-audio FILE` with `--reference-text "..."`, the words it says
+  (`reference_audio` and `reference_text` on `/v1/audio/speech`), on both branches. One of the two alone is refused, naming
+  the other. The model's text is also cut into tokens where its creator cuts it: a run of blanks, two punctuation marks in
+  a row and an apostrophe between two words gave other tokens before.
+- A model that also reads images, given a sound, is planned at the length of that sound, not at the length its container
+  was built at.
 - **Kokoro reads a text as its creator does, in eight languages**: words, numbers, names and letters are turned into
   phonemes by the creator's own programs (misaki 0.9.4 and eSpeak NG 1.52.0), installed with neurobrix and run in a
   process of their own; the nature of each English word is named by the network the model carries. American and

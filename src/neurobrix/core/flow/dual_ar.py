@@ -1,13 +1,100 @@
-"""
-DualAR Engine - Fish-Speech/OpenAudio DualAR Flow
+"""The prompt a dual-AR slow model reads, in numpy, for both branches: a grid of columns `[id, code 1 .. code N]`, the
+turn of each reference voice of the request before the text to say (contract 2.6 `flow.dual_ar`).
 
-Handles DualAR architecture: backbone generates semantic tokens from
-3D input [B, N+1, T], then embeds tokens for codec decoder → waveform.
+A reference is a sound and the words it says. Its turn is the speaker tag, the words, one column per code frame of the
+sound, then `end_id`; the codes are given by the container's own encoder, `flow.dual_ar.reference.component`. Every
+value is the container's, refused by name when missing."""
+from __future__ import annotations
 
-ZERO SEMANTIC: No knowledge of "Fish-Speech" or "OpenAudio".
-ZERO HARDCODE: All parameters from NBX container.
-"""
-
-# The rule and its history live in core.runtime_values.
 import logging
+from typing import Any, Callable, List, Mapping, NamedTuple, Tuple
+
+import numpy as np
+
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.flow.audio_utils import _encode_no_special, reference_audio_path, request_voice_from_resolved, speaker_tag_ids
+from neurobrix.core.flow.speech_ref_dsp import bound_inputs, held_component
+from neurobrix.core.module.audio.sound_loading import read_sound, sound_loading
+
 log = logging.getLogger(__name__)
+
+WHERE = "topology.json flow.dual_ar"
+
+
+class ReferenceTurn(NamedTuple):
+    """The words a reference sound says and its codes [codebooks, frames]."""
+    words: str
+    codes: np.ndarray
+
+
+def _dual_ar(topology: Mapping[str, Any]) -> dict:
+    flow = read_fact(topology, "flow", where="topology.json", kind=dict)
+    return read_fact(flow, "dual_ar", where="topology.json flow", kind=dict)
+
+
+def reference_sound(path: str, topology: Mapping[str, Any], defaults: Mapping[str, Any]) -> np.ndarray:
+    """The sound at `path` as the encoder reads it, [1, 1, samples]: opened and brought to the container's rate by its
+    creator's tools, then zeros after it up to a whole number of code frames."""
+    facts, where = read_fact(_dual_ar(topology), "reference", where=WHERE, kind=dict), f"{WHERE}.reference"
+    rate = read_fact(defaults, "sample_rate", where="runtime/defaults.json", kind=int)
+    wave = read_sound(path, sound_loading(facts, where), rate)
+    per_frame = read_fact(facts, "frame_samples", where=where, kind=int)
+    most = read_fact(facts, "max_frames", where=where, kind=int)
+    frames = -(-len(wave) // per_frame)
+    if frames > most:
+        raise RuntimeError(f"ZERO FALLBACK: {path} lasts {len(wave) / rate:.1f} s, {frames} code frames; this model's "
+                           f"encoder reads {most} at most ({most * per_frame / rate:.1f} s, {where}.max_frames). Give a "
+                           f"shorter --reference-audio.")
+    return np.pad(wave, (0, frames * per_frame - len(wave)))[None, None]
+
+
+def reference_turns(ctx, run: Callable[[str, List[Tuple[str, np.ndarray, str]]], np.ndarray]) -> List[ReferenceTurn]:
+    """The request's reference voice as turns of the prompt, none without one. `run(component, inputs)` is the branch's
+    own: it runs the encoder on `inputs`, (name, array, dtype) each, and gives its codes back on the host."""
+    asked = ctx.variable_resolver.resolved
+    path, words = reference_audio_path(asked), asked.get("global.reference_text")
+    if path is None and not words:
+        return []
+    refuse_half_a_reference(path, words)
+    topology, defaults = ctx.pkg.topology, ctx.pkg.defaults
+    facts = read_fact(_dual_ar(topology), "reference", where=WHERE, kind=dict)
+    component = held_component(read_fact(facts, "component", where=f"{WHERE}.reference", kind=str), "reference encoder",
+                               ctx.executors)
+    codes = np.asarray(run(component, bound_inputs(component, ctx.executors[component],
+                                                   reference_sound(path, topology, defaults))), np.int64)
+    return [ReferenceTurn(words, codes[0])]
+
+
+def refuse_half_a_reference(path: Any, words: Any) -> None:
+    """The creator's prompt takes a reference sound and its words together; one alone would be left out unsaid."""
+    from neurobrix.core.runtime.request_options import MissingInput
+    for given, missing, flag, what in ((path, words, "--reference-text", "the words the recording says"),
+                                       (words, path, "--reference-audio", "the recording that says these words")):
+        if given and not missing:
+            raise MissingInput(flag, f"a voice is imitated from a recording and the words it says: pass {flag}, {what}.")
+
+
+def prompt_columns(ctx, prompt_ids: List[int], turns: List[ReferenceTurn], codebooks: int, semantic_begin_id: int
+                   ) -> List[List[int]]:
+    """The prompt's columns: `prompt_ids` (`dual_ar_prompt_ids`: the modality id, then the text's turn) with the
+    reference `turns` between the two. A code column carries `semantic_begin_id` plus its first code, then its codes;
+    every other column carries zeros after its id. A prompt past `max_prompt_tokens` is refused."""
+    block, defaults, tokenizer = _dual_ar(ctx.pkg.topology), ctx.pkg.defaults, ctx.modules.get("tokenizer")
+
+    def said(ids) -> List[List[int]]:
+        return [[int(i)] + [0] * codebooks for i in ids]
+    columns = said(prompt_ids[:1])
+    for turn in turns:
+        if turn.codes.shape[0] != codebooks:
+            raise ContractRefusal(f"ZERO FALLBACK: the reference encoder gave {turn.codes.shape[0]} codebooks and the "
+                                  f"slow model's grid carries {codebooks}.")
+        tag = speaker_tag_ids(tokenizer, request_voice_from_resolved(ctx.variable_resolver.resolved), defaults)
+        columns += said(tag + _encode_no_special(tokenizer, turn.words))
+        columns += [[semantic_begin_id + frame[0]] + frame for frame in turn.codes.T.tolist()]
+        columns += said([read_fact(block["reference"], "end_id", where=f"{WHERE}.reference", kind=int)])
+    columns += said(prompt_ids[1:])
+    most = read_fact(block, "max_prompt_tokens", where=WHERE, kind=int)
+    if len(columns) > most:
+        raise RuntimeError(f"ZERO FALLBACK: the prompt holds {len(columns)} positions, its reference voice included, and "
+                           f"this model takes {most} at most ({WHERE}.max_prompt_tokens).")
+    return columns

@@ -14,6 +14,7 @@ inputs:
   required: ["--prompt"]
   optional:
     - flag: "--reference-audio"
+    - flag: "--reference-text"    # the words that recording says
     - flag: "--speaker"
     - flag: "--language"
     - flag: "--temperature"

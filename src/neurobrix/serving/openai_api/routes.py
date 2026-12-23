@@ -47,7 +47,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", 
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "input_video", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "seed", "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "steps", "guidance_scale",
+_SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"}
@@ -979,8 +979,8 @@ def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
 def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     """The mode the request runs as on the served model, `params` left with what that model reads
     (`core/runtime/request_options`, the command line's own reader: the rest is ignored, said in one line of the
-    daemon's log). An image the model cannot do without is the client's error."""
-    from neurobrix.core.runtime.request_options import MissingInput, model_of, refuse_a_missing_image, settle
+    daemon's log). An input the model cannot do without, when absent, is the client's error."""
+    from neurobrix.core.runtime.request_options import MissingInput, model_of, refuse_a_missing_input, settle
     from neurobrix.serving.openai_api.media_params import served_package
     pkg = served_package(door)
     model = model_of(pkg.cache_path, pkg.manifest, pkg.topology, pkg.defaults)
@@ -990,9 +990,10 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     if settled.said:
         _log.info(settled.said)
     try:
-        refuse_a_missing_image(model, params)
+        refuse_a_missing_input(model, params)
     except MissingInput as exc:
-        raise errors.ApiError(400, f"`input_image` is required: {exc}", param="input_image") from exc
+        key = exc.flag.lstrip("-").replace("-", "_")
+        raise errors.ApiError(400, f"`{key}` is required: {exc}", param=key) from exc
     return settled.mode
 
 
@@ -1145,6 +1146,8 @@ def audio_speech(door, handler, body) -> bytes:
     spool = None
     if body.get("reference_audio") is not None:
         params["reference_audio"] = body["reference_audio"]
+    if body.get("reference_text") is not None:
+        params["reference_text"] = str(body["reference_text"])
     _what_the_model_reads(door, params)
     if "language" in params:
         from neurobrix.core.components.text_to_phonemes import front_end_of, language_asked

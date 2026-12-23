@@ -772,7 +772,7 @@ class TiktokenTokenizer:
 
         # R34 (Zero Outsider): pure-Python tiktoken BPE - no `tiktoken` lib.
         # PyTiktoken parses the .tiktoken ranks + special_tokens.json and runs
-        # the Qwen2 byte-level BPE, byte-exact vs tiktoken.
+        # the byte-level BPE over the creator's chunks, byte-exact vs tiktoken.
         from .tiktoken_bpe import PyTiktoken
         st_json = tokenizer_dir / "special_tokens.json"
         self._special_tokens = {}
