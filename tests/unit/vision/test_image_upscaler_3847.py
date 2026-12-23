@@ -260,7 +260,7 @@ def test_c13_c21_c22_c23_c24_upscale_tiling_io_and_video(tmp_path):
     np.testing.assert_allclose(run_over_patches(inp, {"mode": "patches", "size": 16, "padding": 4, "pad_size": 4}, 2, up2), ref, atol=1e-5)
     bad_cache = tmp_path / "bad_tile_cache"
     (bad_cache / "modules" / "processor").mkdir(parents=True)
-    (bad_cache / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None, "tiling": {"mode": "average_overlap", "window_size": 8, "default_overlap": 8}}))
+    (bad_cache / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None, "tiling": {"join": "average", "multiple_of": 8, "margin": 8, "pre_pad": None}}))
     with pytest.raises(Exception):
         resolve_tile_spec(bad_cache, {"global.tile": 18})
     # Prism planned_tile_hw matches tile size

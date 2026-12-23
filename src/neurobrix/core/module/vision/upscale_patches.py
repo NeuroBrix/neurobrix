@@ -39,7 +39,7 @@ def tiling_of(cache_path: Path) -> Optional[dict]:
 
 
 def resolve_tile_spec(cache_path: Path, resolved: Optional[Mapping[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """Resolve active tiling/patching spec from container facts and request overrides (C24)."""
+    """Resolve active tiling/patching spec from container facts (Amendment 66, section 2.5.3) and request overrides."""
     asked = resolved or {}
     patches = patches_of(cache_path)
     if patches is not None:
@@ -60,26 +60,27 @@ def resolve_tile_spec(cache_path: Path, resolved: Optional[Mapping[str, Any]] = 
     if tiling is None:
         from neurobrix.core.config.container_contract import ContractRefusal
         raise ContractRefusal("ZERO FALLBACK (red line 23): container declares no `tiling` block in preprocessor_config.json.")
-    mode = str(tiling.get("mode", ""))
-    if mode not in ("crop_margin", "average_overlap"):
-        from neurobrix.core.config.container_contract import ContractRefusal
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): unsupported tiling mode {mode!r} (expected crop_margin or average_overlap).")
-    win = tiling.get("window_size")
-    if win is not None and int(win) > 0 and tile % int(win) != 0:
-        raise ValueError(f"tile ({tile}) must be a multiple of window_size ({int(win)}).")
     from neurobrix.core.config.container_contract import read_fact
     where = "modules/processor/preprocessor_config.json tiling"
-    if mode == "crop_margin":
-        pad = (int(asked["global.tile_pad"]) if asked.get("global.tile_pad") is not None
-               else read_fact(tiling, "default_pad", where=where, kind=int))
+    join = read_fact(tiling, "join", where=where, kind=str, allowed=("crop", "average"))
+    mult = read_fact(tiling, "multiple_of", where=where, kind=int)
+    if mult < 1:
+        raise ValueError(f"{where} multiple_of must be >= 1, got {mult}")
+    if tile % mult != 0:
+        raise ValueError(f"tile ({tile}) must be a multiple of multiple_of ({mult}).")
+    default_margin = read_fact(tiling, "margin", where=where, kind=int)
+    pre_pad = read_fact(tiling, "pre_pad", where=where, kind=int, nullable=True)
+    if join == "crop":
+        pad = int(asked["global.tile_pad"]) if asked.get("global.tile_pad") is not None else default_margin
         if pad < 0:
-            raise ValueError(f"tile_pad must be >= 0, got {pad}")
-        return {"mode": "crop_margin", "tile": tile, "tile_pad": pad, "window_size": int(win) if win else 0}
-    overlap = (int(asked["global.tile_overlap"]) if asked.get("global.tile_overlap") is not None
-               else read_fact(tiling, "default_overlap", where=where, kind=int))
+            raise ValueError(f"tile_pad (margin) must be >= 0, got {pad}")
+        if pad % mult != 0:
+            raise ValueError(f"margin ({pad}) must be a multiple of multiple_of ({mult}) for join='crop'.")
+        return {"mode": "crop", "tile": tile, "tile_pad": pad, "multiple_of": mult, "pre_pad": pre_pad}
+    overlap = int(asked["global.tile_overlap"]) if asked.get("global.tile_overlap") is not None else default_margin
     if overlap < 0 or overlap >= tile:
-        raise ValueError(f"tile_overlap ({overlap}) must be in [0, tile={tile}).")
-    return {"mode": "average_overlap", "tile": tile, "tile_overlap": overlap, "window_size": int(win) if win else 0}
+        raise ValueError(f"tile_overlap (margin={overlap}) must be in [0, tile={tile}).")
+    return {"mode": "average", "tile": tile, "tile_overlap": overlap, "multiple_of": mult, "pre_pad": pre_pad}
 
 
 def patch_side(patches: dict) -> int:
@@ -93,7 +94,7 @@ def planned_tile_hw(spec: Mapping[str, Any], photo_hw: Optional[Tuple[int, int]]
     if mode == "patches":
         side = int(spec["size"]) + 2 * int(spec["padding"])
         return side, side
-    if mode == "crop_margin":
+    if mode in ("crop", "crop_margin"):
         side = int(spec["tile"]) + 2 * int(spec["tile_pad"])
         return (min(photo_hw[0], side), min(photo_hw[1], side)) if photo_hw else (side, side)
     side = int(spec["tile"])
@@ -155,12 +156,17 @@ def run_crop_margin_tiles(
 
 
 def run_average_overlap_tiles(
-    x: np.ndarray, tile: int, tile_overlap: int, scale: int, run: Callable[[np.ndarray], np.ndarray]
+    x: np.ndarray, tile: int, tile_overlap: int, scale: int, run: Callable[[np.ndarray], np.ndarray],
+    multiple_of: int = 1,
 ) -> np.ndarray:
-    """SwinIR, Swin2SR, and DRCT overlapping tile loop with overlap averaging (main_test_swinir.py L262-304)."""
+    """SwinIR, Swin2SR, and DRCT overlapping tile loop with overlap averaging (2.5.3, main_test_swinir.py L262-304)."""
     b, c, h, w = x.shape
     eff_tile = min(tile, h, w)
-    stride = max(1, eff_tile - tile_overlap)
+    if multiple_of > 1 and eff_tile % multiple_of != 0:
+        raise ValueError(f"effective tile ({eff_tile} = min({tile}, {h}, {w})) must be a multiple of multiple_of ({multiple_of}).")
+    if tile_overlap >= eff_tile:
+        raise ValueError(f"margin ({tile_overlap}) must be < effective tile ({eff_tile}).")
+    stride = eff_tile - tile_overlap
     h_idx_list = list(range(0, h - eff_tile, stride)) + [max(0, h - eff_tile)]
     w_idx_list = list(range(0, w - eff_tile, stride)) + [max(0, w - eff_tile)]
     acc = np.zeros((b, c, h * scale, w * scale), dtype=np.float32)
@@ -175,12 +181,18 @@ def run_average_overlap_tiles(
 
 
 def run_over_patches(x: np.ndarray, patches: dict, scale: int, run: Callable[[np.ndarray], np.ndarray]) -> np.ndarray:
-    """Dispatch to `patches` (ai-forever), `crop_margin` (Real-ESRGAN/HAT), or `average_overlap` (SwinIR/Swin2SR/DRCT)."""
+    """Dispatch to `patches` (ai-forever), `crop` (Real-ESRGAN/HAT), or `average` (SwinIR/Swin2SR/DRCT), section 2.5.3."""
     mode = patches.get("mode", "patches")
-    if mode == "crop_margin":
+    if mode in ("crop", "crop_margin"):
         return run_crop_margin_tiles(x, int(patches["tile"]), int(patches["tile_pad"]), scale, run)
-    if mode == "average_overlap":
-        return run_average_overlap_tiles(x, int(patches["tile"]), int(patches["tile_overlap"]), scale, run)
-    tiles, layout = split(x, int(patches["size"]), int(patches["padding"]))
+    if mode in ("average", "average_overlap"):
+        return run_average_overlap_tiles(
+            x, int(patches["tile"]), int(patches["tile_overlap"]), scale, run,
+            multiple_of=int(patches.get("multiple_of") or 1),
+        )
+    size = int(patches["size"])
+    if int(scale) == 2 and size % 2 != 0:
+        raise ValueError(f"patches size ({size}) must be even at scale 2 (ai-forever RealESRGAN).")
+    tiles, layout = split(x, size, int(patches["padding"]))
     outs = np.concatenate([np.asarray(run(tiles[i : i + 1]), dtype=np.float32) for i in range(tiles.shape[0])])
-    return stitch(outs, layout, int(patches["size"]), int(patches["padding"]), scale)
+    return stitch(outs, layout, size, int(patches["padding"]), scale)

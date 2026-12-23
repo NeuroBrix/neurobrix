@@ -139,12 +139,13 @@ def upscale_rgb_array(
     output_processor=None,
 ) -> np.ndarray:
     """Run upscaler on one RGB float32 `[0, 1]` image with pre_pad/pad_size (B7) and optional face-enhance (B6)."""
+    from neurobrix.core.module.vision.upscale_patches import tiling_of
     facts = dict(upscale_facts(cache_path))
-    if options.get("pre_pad") is not None:
-        pre_pad = int(options["pre_pad"])
-        if pre_pad < 0:
-            raise ValueError(f"pre_pad must be >= 0, got {pre_pad}")
-        facts["border_pad"] = pre_pad
+    tiling_cfg = tiling_of(cache_path) or {}
+    pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
+    pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
+    if pre_pad < 0:
+        raise ValueError(f"pre_pad must be >= 0, got {pre_pad}")
     if options.get("pad_size") is not None:
         ps = int(options["pad_size"])
         if ps < 0:
@@ -155,6 +156,8 @@ def upscale_rgb_array(
         facts.setdefault("pad_mode", "reflect")
     op = output_processor if output_processor is not None else _output_processor_of(cache_path)
     nchw, origin = upscale_array((np.clip(rgb_01, 0.0, 1.0) * 255.0).astype(np.float32), facts)
+    if pre_pad > 0:
+        nchw = np.ascontiguousarray(np.pad(nchw, ((0, 0), (0, 0), (0, pre_pad), (0, pre_pad)), mode="reflect"))
     raw = run_fn(nchw, extract_tile_overrides(options))
     out_rgb = _denorm_and_crop(raw, origin, net_scale, output_processor=op)
     if options.get("face_enhance"):

@@ -127,13 +127,13 @@ def test_upscaler_b1_b2_b3_b4_b7_b8_d1_d2_d3_d4_d7_d9(tmp_path):
     def _run_with_neg(arr, tile_ov):
         seen_shapes.append(arr.shape)
         up = np.repeat(np.repeat(arr, 2, axis=2), 2, axis=3).copy()
-        up[0, 0, 8, 8] = -0.25  # would turn entire image grey if guessed [-1, 1]
-        up[0, 0, 9, 9] = 100.9 / 255.0  # floor -> 100 (round would give 101)
+        up[0, 0, 0, 0] = -0.25  # would turn entire image grey if guessed [-1, 1]
+        up[0, 0, 1, 1] = 100.9 / 255.0  # floor -> 100 (round would give 101)
         return up
     saved = upscale_single_file(src_jpg, out_png, cache, 2, _run_with_neg, {"pre_pad": 4, "pad_size": 16})
     assert saved.name == "b.png" and saved.exists()
-    # B7: pre_pad=4 adds 8 to H,W (21+8=29, 27+8=35), pad_size=16 pads to (32, 48)
-    assert seen_shapes[0] == (1, 3, 32, 48)
+    # B7 + Amend 66 (2.5.3): pad_size=16 pads (21,27) -> (32,32), then pre_pad=4 adds right+bottom reflect -> (36,36)
+    assert seen_shapes[0] == (1, 3, 36, 36)
     written = cv2.imread(str(saved), cv2.IMREAD_UNCHANGED)[:, :, ::-1]
     assert written.shape == (42, 54, 3)
     assert int(written[0, 0, 0]) == 0      # clamped to 0, NOT shifted by [-1, 1]
@@ -178,10 +178,21 @@ def test_upscaler_b1_b2_b3_b4_b7_b8_d1_d2_d3_d4_d7_d9(tmp_path):
     with pytest.raises(ValueError, match="No supported image files"):
         run_upscale_path(empty_dir, tmp_path / "empty_out", cache, 2, _run_with_neg, {})
 
-    # B13: missing default_pad in tiling block raises ContractRefusal
-    cache_no_pad, _ = _write_upscaler_container(tmp_path / "nopad", tiling={"mode": "crop_margin"})
+    # B13 + Amend 66 (2.5.3): missing margin raises ContractRefusal + 3 QA named refusals
+    from neurobrix.core.module.vision.upscale_patches import run_over_patches
+    cache_no_pad, _ = _write_upscaler_container(tmp_path / "nopad", tiling={"join": "crop", "multiple_of": 16})
     with pytest.raises(ContractRefusal):
         resolve_tile_spec(cache_no_pad, {"global.tile": 16})
+    # Refusal 1: average effective tile = min(tile, h, w) not a multiple of multiple_of
+    with pytest.raises(ValueError, match="multiple_of"):
+        run_average_overlap_tiles(np.zeros((1, 3, 20, 20), np.float32), tile=32, tile_overlap=8, scale=2, run=_box_upscale_2x, multiple_of=8)
+    # Refusal 2: crop (HAT) margin not a multiple of multiple_of
+    cache_hat, _ = _write_upscaler_container(tmp_path / "hat", tiling={"join": "crop", "margin": 32, "multiple_of": 16, "pre_pad": None})
+    with pytest.raises(ValueError, match="margin"):
+        resolve_tile_spec(cache_hat, {"global.tile": 64, "global.tile_pad": 10})
+    # Refusal 3: ai-forever patches odd size at scale 2
+    with pytest.raises(ValueError, match="even"):
+        run_over_patches(np.zeros((1, 3, 16, 16), np.float32), {"mode": "patches", "size": 15, "padding": 2}, scale=2, run=_box_upscale_2x)
 
     # Mutant killer: multi-pixel 3x3 box upscaler proves tile_pad > 0 matches full image while tile_pad = 0 drifts
     rng = np.random.default_rng(42)
