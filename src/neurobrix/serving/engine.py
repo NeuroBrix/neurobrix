@@ -601,18 +601,12 @@ class InferenceEngine:
         adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
         needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
         if not needs_adv and Path(str(src)).is_file():
-            import numpy as np
-            try:
-                import cv2
-                _raw = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
-                needs_adv = _raw is not None and (_raw.dtype == np.uint16 or _raw.ndim == 2 or (_raw.ndim == 3 and _raw.shape[2] == 4))
-            except ImportError:
-                from PIL import Image
-                with Image.open(str(src)) as _im:
-                    needs_adv = _im.mode not in ("RGB",)
+            from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io
+            needs_adv = image_needs_advanced_io(Path(str(src)))
         if not needs_adv:
             return None
-        input_var = next((k for k in inputs if k.startswith("global.") and k not in ("global.mode",)), "global.pixel_values")
+        from neurobrix.cli.commands.upscale import find_input_variable
+        input_var = find_input_variable(self._pkg.topology)
         def _run_arr(arr_nchw, tile_ov):
             res = self._executor.execute({input_var: arr_nchw, **tile_ov})
             return extract_upscaler_output_np(res, self._executor, self._pkg)

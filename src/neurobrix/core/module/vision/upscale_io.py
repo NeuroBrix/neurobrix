@@ -27,6 +27,23 @@ class UpscaleImageMeta:
     source_ext: str
 
 
+
+def image_needs_advanced_io(image_path: str | Path) -> bool:
+    """Return True when an image file is 16-bit, grayscale, or has an alpha channel."""
+    p = Path(image_path)
+    if not p.is_file():
+        return False
+    try:
+        import cv2
+        raw = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
+        if raw is None:
+            return False
+        return bool(raw.dtype == np.uint16 or raw.ndim == 2 or (raw.ndim == 3 and raw.shape[2] in (1, 2, 4)))
+    except ImportError:
+        from PIL import Image
+        with Image.open(p) as im:
+            return im.mode not in ("RGB",)
+
 def read_upscale_source(image_path: str | Path, *, exif_transpose: bool = False) -> Tuple[np.ndarray, Optional[np.ndarray], UpscaleImageMeta]:
     """Load an image preserving alpha, grayscale, and 16-bit depth (Real-ESRGAN `realesrgan/utils.py` L194-215).
 
@@ -43,6 +60,10 @@ def read_upscale_source(image_path: str | Path, *, exif_transpose: bool = False)
             if orient != 1:
                 transposed = ImageOps.exif_transpose(im)
                 if transposed is not None:
+                    if transposed.mode == "CMYK":
+                        transposed = transposed.convert("RGB")
+                    elif transposed.mode == "P":
+                        transposed = transposed.convert("RGBA" if "transparency" in transposed.info else "RGB")
                     raw = np.asarray(transposed)
                     if raw.ndim == 3 and raw.shape[2] == 3:
                         raw = cv2.cvtColor(raw, cv2.COLOR_RGB2BGR)

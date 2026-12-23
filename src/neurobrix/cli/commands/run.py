@@ -765,7 +765,15 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     # An upscaler reads no size but its photo's: the network's own input for it, None while no request brings one.
     from neurobrix.core.module.vision.input_processor import is_upscaler, upscale_input_size
     if is_upscaler(cache_path):
-        return upscale_input_size(cache_path, _request_image_hw(args, cache_path)) or (None, None)
+        _up_hw = _request_image_hw(args, cache_path)
+        if _up_hw is None and getattr(args, "input_video", None):
+            from neurobrix.core.module.vision.upscale_pipeline import probe_video_hw
+            _up_hw = probe_video_hw(str(args.input_video))
+        _base_hw = upscale_input_size(cache_path, _up_hw)
+        if _base_hw is None:
+            return (None, None)
+        from neurobrix.core.module.vision.upscale_pipeline import compute_upscale_plan_hw
+        return compute_upscale_plan_hw(_base_hw[0], _base_hw[1], cache_path, vars(args) if hasattr(args, "__dict__") else {})
     topo_path = Path(cache_path) / "topology.json"
     if getattr(args, "video", None) and topo_path.exists():
         from neurobrix.core.module.vision.vace_inputs import vace_video_geometry

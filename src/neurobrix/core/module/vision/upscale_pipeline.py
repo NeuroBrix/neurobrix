@@ -84,23 +84,41 @@ def extract_tile_overrides(options: Mapping[str, Any]) -> Dict[str, Any]:
     return {f"global.{k}": options[k] for k in _TILE_KEYS if options.get(k) is not None}
 
 
+def probe_video_hw(video_path: str) -> Optional[Tuple[int, int]]:
+    """Return `(height, width)` of the first frame of a video file, or None."""
+    import cv2
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        ok, fr = cap.read()
+        if not ok or fr is None:
+            return None
+        return (int(fr.shape[0]), int(fr.shape[1]))
+    finally:
+        cap.release()
+
+
 def compute_upscale_plan_hw(
     in_h: int, in_w: int, cache_path: Path, options: Mapping[str, Any],
 ) -> Tuple[int, int]:
     """Return `(plan_h, plan_w)` for Prism given tiling spec and overrides (C24)."""
+    from neurobrix.core.module.vision.upscale_patches import tiling_of
     spec = resolve_tile_spec(cache_path, extract_tile_overrides(options))
-    return planned_tile_hw(spec, (in_h, in_w)) if spec is not None else (in_h, in_w)
+    if spec is not None:
+        return planned_tile_hw(spec, (in_h, in_w))
+    tiling_cfg = tiling_of(cache_path) or {}
+    pre_pad_val = options.get("pre_pad") if options.get("pre_pad") is not None else tiling_cfg.get("pre_pad")
+    pre_pad = int(pre_pad_val) if pre_pad_val is not None else 0
+    return (in_h + max(pre_pad, 0), in_w + max(pre_pad, 0))
 
 
 def _output_processor_of(cache_path: Path):
     import json
+    from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.core.module.output_processor import OutputProcessor
     dp = Path(cache_path) / "runtime" / "defaults.json"
     if not dp.is_file():
-        return None
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {dp} is missing (required for output_processing / output_range).")
     defaults = json.loads(dp.read_text(encoding="utf-8")) or {}
-    if "output_range" not in defaults or "output_processing" not in defaults:
-        return None
     return OutputProcessor.from_defaults(defaults, str(dp))
 
 
@@ -143,10 +161,9 @@ def upscale_rgb_array(
         if facts.get("patches") is not None:
             facts["border_pad"] = ps
         else:
-            facts["do_pad"] = ps > 0
-            facts["pad_size"] = ps
-            facts.setdefault("pad_when_aligned", False)
-            facts.setdefault("pad_mode", "reflect")
+            log.info("--pad-size=%d ignored: container declares no patches/border_pad.", ps)
+    if options.get("tile") is not None and facts.get("patches") is not None and not tiling_cfg:
+        log.info("--tile=%s ignored: container uses patches, not tiling.", options["tile"])
     op = output_processor if output_processor is not None else _output_processor_of(cache_path)
     nchw, origin = upscale_array((np.clip(rgb_01, 0.0, 1.0) * 255.0).astype(np.float32), facts)
     if pre_pad > 0:
@@ -174,6 +191,8 @@ def upscale_single_file(
     topology: Optional[Mapping[str, Any]] = None,
 ) -> Path:
     """Upscale one image file preserving alpha, grayscale, 16-bit depth, --outscale, and --ext (C21, C22)."""
+    if options.get("fps") is not None:
+        log.info("--fps=%s ignored: input is an image, not a video.", options["fps"])
     op = _output_processor_of(cache_path)
     rgb_01, alpha_01, meta = read_upscale_source(input_path, exif_transpose=bool(upscale_facts(cache_path)["exif_transpose"]))
     out_rgb = upscale_rgb_array(rgb_01, cache_path, net_scale, run_fn, options, topology, output_processor=op)

@@ -875,7 +875,15 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
     @staticmethod
     def _draw_run_stream_f16(shape, like):
         from neurobrix.pytorch import run_stream
-        return run_stream.normal(tuple(shape), torch.float16, like.device).detach().cpu().numpy()
+        return run_stream.next_normal(tuple(shape), torch.float16).detach().cpu().numpy()
+
+    @staticmethod
+    def _draw_run_stream_like(shape, like):
+        from neurobrix.pytorch import run_stream
+        return run_stream.next_normal(tuple(shape), like.dtype).to(device=like.device)
+
+    def _numpy_to_branch_tensor(self, arr):
+        return torch.from_numpy(arr).to(device=getattr(self.ctx, "primary_device", "cpu"))
 
     @staticmethod
     def _from_numpy_on_device(arr, like):

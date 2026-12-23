@@ -259,6 +259,8 @@ def test_c13_c21_c22_c23_c24_upscale_tiling_io_and_video(tmp_path):
     (cache / "modules" / "processor" / "preprocessor_config.json").write_text(
         json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None})
     )
+    (cache / "runtime").mkdir(parents=True, exist_ok=True)
+    (cache / "runtime" / "defaults.json").write_text(json.dumps({"output_range": [0.0, 1.0], "output_processing": {"clamp_before_normalize": True, "clamp_range": [0.0, 1.0], "normalize": True, "gamma_correction": 1.0, "rounding": "nearest_even"}}))
     saved_files = run_upscale_path(in_dir, out_dir, cache, net_scale=2, run_fn=lambda arr, ov: up2(arr), options={"ext": "png"})
     assert [p.name for p in saved_files] == ["a.png", "b.png"]
 
@@ -421,8 +423,11 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
         def __init__(self, vr, pkg):
             self.ctx = types.SimpleNamespace(variable_resolver=vr, pkg=pkg, modules={}, binned_request=None)
         @staticmethod
-        def _draw_seeded_batch_noise(seed, shape, like):
-            return np.random.default_rng(int(seed)).standard_normal(tuple(shape)).astype(np.float32)
+        def _draw_run_stream_like(shape, like):
+            return np.random.default_rng(99).standard_normal(tuple(shape)).astype(np.float32)
+        @staticmethod
+        def _numpy_to_branch_tensor(arr):
+            return np.asarray(arr, dtype=np.float32)
         @staticmethod
         def _from_numpy_on_device(arr, like):
             return np.asarray(arr, dtype=np.float32)
@@ -437,9 +442,8 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     pkg_empty = types.SimpleNamespace(defaults={}, topology={"flow": {"loop": {"components": []}}}, cache_path=tmp_path)
     s0 = _FakeHandler(_mk_vr(0), pkg_empty)._resolve_loop_state("global.latents")
     s1 = _FakeHandler(_mk_vr(1), pkg_empty)._resolve_loop_state("global.latents")
-    ref_batch = np.random.default_rng(42).standard_normal((2, 16, 8, 8)).astype(np.float32)
-    np.testing.assert_array_equal(s0, ref_batch[0:1])
-    np.testing.assert_array_equal(s1, ref_batch[1:2])
+    np.testing.assert_array_equal(s0, base_16ch)
+    assert s1.shape == base_16ch.shape and not np.array_equal(s0, s1)
     assert not np.allclose(s0, s1)
 
     # 3. C11 real path: _init_pixart_masked_start -> _condition_pixart_masked_latents -> _step_with_pixart_keep -> _crop_pixart_reference_if_needed
@@ -488,11 +492,13 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     (up_cache / "modules" / "processor" / "preprocessor_config.json").write_text(
         json.dumps({"type": "upscaler_image", "exif_transpose": False, "do_rescale": True, "rescale_factor": 1.0 / 255.0, "do_pad": False, "border_pad": 0, "patches": None})
     )
+    (up_cache / "runtime").mkdir(parents=True, exist_ok=True)
+    (up_cache / "runtime" / "defaults.json").write_text(json.dumps({"output_range": [0.0, 1.0], "output_processing": {"clamp_before_normalize": True, "clamp_range": [0.0, 1.0], "normalize": True, "gamma_correction": 1.0, "rounding": "nearest_even"}}))
     (up_cache / "components" / "sr").mkdir(parents=True)
     (up_cache / "components" / "sr" / "profile.json").write_text(json.dumps({"config": {"upscale": 2}}))
     eng = object.__new__(InferenceEngine)
     eng._family = "upscaler"
-    eng._pkg = types.SimpleNamespace(cache_path=up_cache, topology={"components": {"sr": {}}, "flow": {}})
+    eng._pkg = types.SimpleNamespace(cache_path=up_cache, topology={"components": {"sr": {}}, "flow": {}, "connections": [{"from": "global.pixel_values", "to": "sr.input"}]})
     class _FakeExec:
         def execute(self, inp):
             arr = next(iter(inp.values()))

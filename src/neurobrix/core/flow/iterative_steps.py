@@ -293,19 +293,17 @@ class IterativeSteps:
                 resolved[mask_var] = attention_mask
 
     def _resolve_loop_state(self, state_key: str):
-        """Resolve the loop state variable, slicing a single-seed batch noise draw when `global.num_images > 1` (C27)."""
+        """Resolve the loop state variable, slicing a single-seed batch noise draw from the active run stream when `global.num_images > 1` (C27)."""
         from neurobrix.core.runtime.resolution.list_batched_denoiser import resolve_state_variable_alias
         base = resolve_state_variable_alias(self.ctx, state_key)
         vr = self.ctx.variable_resolver
         n = int(vr.resolved.get("global.num_images") or 1)
         if n <= 1 or base is None:
             return base
-        from neurobrix.core.module.vision.image_guidance import batch_noise_chunks
-        seed = int(vr.resolved.get("global.seed") or 0)
-        shape = (n, *tuple(int(d) for d in base.shape[1:]))
-        chunks = batch_noise_chunks(n, 1, lambda _: self._draw_seeded_batch_noise(seed, shape, base))
+        row_shape = (1, *tuple(int(d) for d in base.shape[1:]))
+        rows = [base] + [self._draw_run_stream_like(row_shape, base) for _ in range(n - 1)]
         idx = int(vr.resolved.get("global.batch_image_index") or 0)
-        chosen = self._from_numpy_on_device(chunks[idx], base)
+        chosen = rows[idx]
         vr.set(state_key, chosen)
         sched = self.ctx.modules.get("scheduler")
         if sched is not None:
@@ -547,7 +545,7 @@ class IterativeSteps:
         resized = pil_img.resize((int(bhw[1]), int(bhw[0])), resample=Image.Resampling.LANCZOS)
         arr = (np.asarray(resized, dtype=np.float32) / 255.0) * 2.0 - 1.0
         nchw = np.ascontiguousarray(arr.transpose(2, 0, 1)[None])
-        self.ctx.variable_resolver.set("global.image", nchw)
+        self.ctx.variable_resolver.set("global.image", self._numpy_to_branch_tensor(nchw))
 
     def _condition_pixart_masked_latents(self, vae_latent, current_state, driver, strength: float, scale, state_key: str):
         """PixArt-XL `masked_start` conditioning (Amendment 59 C: `steps_less_kept`, save `init_latents` and `noise`)."""
@@ -657,18 +655,18 @@ class IterativeSteps:
             t_raw = float(ts[step_i]) if ts is not None and step_i < len(ts) else (sigma_t * n_train)
             if (n_train - t_raw) / n_train > float(trunc):
                 do_cfg = False
+        pag_scale, pag_skip_spec = None, None
+        skip_decl = cfg.get("self_attention_skip") if isinstance(cfg, dict) else None
+        pag = resolve_pag_config(defaults, vr.resolved, scheduler_name=sched_name) if (isinstance(skip_decl, dict) and skip_decl.get("input")) else None
         gi_decl = defaults.get("guidance_interval")
         req_gi = vr.resolved.get("global.guidance_interval")
-        if do_cfg and isinstance(gi_decl, dict):
+        if do_cfg and pag is None and isinstance(gi_decl, dict):
             bounds = parse_guidance_interval(req_gi, gi_decl.get("bounds", (0.0, 1.0)))
             if not guidance_interval_active(sigma_t, bounds, scheduler_name=sched_name, supported_schedulers=gi_decl.get("schedulers")):
                 do_cfg = False
-        pag_scale, pag_skip_spec = None, None
-        skip_decl = cfg.get("self_attention_skip") if isinstance(cfg, dict) else None
         if isinstance(skip_decl, dict) and skip_decl.get("input"):
             num_layers = (read_fact(skip_decl, "num_layers", where=f"{comp_where}.self_attention_skip", kind=int)
                           if "num_layers" in skip_decl else read_fact(cfg, "num_layers", where=comp_where, kind=int))
-            pag = resolve_pag_config(defaults, vr.resolved, scheduler_name=sched_name)
             if do_cfg and pag is not None and sigma_t >= pag["from_time"]:
                 pag_scale = float(pag["scale"])
                 pag_skip_spec = (skip_decl["input"], build_skip_self_attention_mask(3 * batch, num_layers, range(2 * batch, 3 * batch), pag["layers"]))
@@ -705,10 +703,13 @@ class IterativeSteps:
         lat_np = self._to_numpy_f32(lat)
 
         def _unet_fn(sample_np: np.ndarray, t_val: int) -> np.ndarray:
-            vr.set("consistency_decoder.sample", self._from_numpy_on_device(sample_np.astype(np.float16), lat))
+            s_t = self._from_numpy_on_device(sample_np.astype(np.float16), lat)
             t_ts = self._from_numpy_on_device(np.full((sample_np.shape[0],), int(t_val), dtype=np.int64), lat)
+            vr.set("consistency_decoder.sample", s_t)
+            vr.set("global.sample", s_t)
             vr.set("consistency_decoder.timestep", t_ts)
-            self._execute_component("consistency_decoder", "post_loop", t_ts)
+            vr.set("global.timestep", t_ts)
+            self._execute_component("consistency_decoder", "consistency_decode", t_ts)
             return self._to_numpy_f32(vr.resolved.get("consistency_decoder.output_0"))
 
         img_np = consistency_decode_loop(lat_np, cd_cfg, run_unet=_unet_fn, draw_noise_f16=lambda sh: self._draw_run_stream_f16(sh, lat))

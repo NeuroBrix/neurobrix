@@ -876,8 +876,24 @@ class TritonIterativeProcessHandler(IterativeSteps):
     @staticmethod
     def _draw_run_stream_f16(shape, like):
         from nbxtensor import DType
-        from neurobrix.triton import run_stream
-        return run_stream.normal(tuple(shape), DType.float16, like.device).numpy()
+        from nbxtensor.random import next_normal
+        return next_normal(tuple(shape), dtype=DType.float16)
+
+    @staticmethod
+    def _draw_run_stream_like(shape, like):
+        from nbxtensor import DType
+        from nbxtensor.random import next_normal
+        dt = getattr(like, "nbx_dtype", DType.float32)
+        arr = next_normal(tuple(shape), dtype=dt)
+        cls = type(like)
+        if cls is not Tensor and hasattr(cls, "from_numpy"):
+            return cls.from_numpy(arr)
+        return Tensor.from_numpy(arr, dtype=dt, device=like.device)
+
+    def _numpy_to_branch_tensor(self, arr):
+        dev = getattr(self.ctx, "primary_device", None)
+        dev_arg = getattr(dev, "index", dev) if dev is not None else None
+        return Tensor.from_numpy(arr, device=dev_arg)
 
     @staticmethod
     def _from_numpy_on_device(arr, like):

@@ -68,7 +68,7 @@ def _write_upscaler_container(tmp_path: Path, *, rounding: str = "nearest_even",
         comps["face_detector"] = {}
         comps["face_restorer"] = {}
         flow["face_enhance"] = {"detector": "face_detector", "restorer": "face_restorer"}
-    topo = {"flow": flow, "components": comps, "connections": []}
+    topo = {"flow": flow, "components": comps, "connections": [{"from": "global.pixel_values", "to": "upscaler.input"}]}
     (cache / "topology.json").write_text(json.dumps(topo), encoding="utf-8")
     return cache, topo
 
@@ -131,8 +131,8 @@ def test_upscaler_b1_b2_b3_b4_b7_b8_d1_d2_d3_d4_d7_d9(tmp_path):
         return up
     saved = upscale_single_file(src_jpg, out_png, cache, 2, _run_with_neg, {"pre_pad": 4, "pad_size": 16})
     assert saved.name == "b.png" and saved.exists()
-    # B7 + Amend 66 (2.5.3): pad_size=16 pads (21,27) -> (32,32), then pre_pad=4 adds right+bottom reflect -> (36,36)
-    assert seen_shapes[0] == (1, 3, 36, 36)
+    # B7 + Amend 66 (2.5.3): pad_size is ignored on non-patches container, pre_pad=4 adds right+bottom reflect (21,27) -> (25,31)
+    assert seen_shapes[0] == (1, 3, 25, 31)
     written = cv2.imread(str(saved), cv2.IMREAD_UNCHANGED)[:, :, ::-1]
     assert written.shape == (42, 54, 3)
     assert int(written[0, 0, 0]) == 0      # clamped to 0, NOT shifted by [-1, 1]
@@ -301,8 +301,12 @@ def test_real_image_loops_sana_flex_zimage_scheduler_isolation(tmp_path):
     vr.resolved["global.pag_scale"] = 2.0
     do_cfg, pag_s, pag_spec = h._prepare_step_guidance("transformer", state, True, 4.5)
     assert do_cfg is True and pag_s == 2.0 and pag_spec[1].shape == (3, 4) and pag_spec[1][2, 1] == 1
-    # Step 1 (sigma=0.40 outside (0.7, 0.95)) -> CFG OFF, global.skip_self_attention staged with 1 row (#1, #6)
+    # Step 1 (sigma=0.40 < from_time=0.5) with PAG active: guidance_interval does NOT turn off CFG (Defect #6)
     fake_solver._index = 1
+    do_cfg_pag, pag_s_off, _ = h._prepare_step_guidance("transformer", state, True, 4.5)
+    assert do_cfg_pag is True and pag_s_off is None
+    # Step 1 without PAG (classifier_free): guidance_interval turns CFG OFF, global.skip_self_attention has 1 row (#1, #6)
+    vr.resolved.pop("global.pag_scale", None)
     do_cfg, pag_s, pag_spec = h._prepare_step_guidance("transformer", state, True, 4.5)
     assert do_cfg is False and pag_s is None and "global.skip_self_attention" in vr.resolved and vr.resolved["global.skip_self_attention"].shape == (1, 4)
 
