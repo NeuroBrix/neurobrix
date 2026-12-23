@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version, and says so when it starts.
 - A component run in slices sums what each slice contributes in 32 bits from its first launch: the first slice ran once in
   half precision for nothing, under a setting no certificate covers.
+- What a model's creator computes in 64-bit floats is computed in 64 bits on every card that has them, on both engines:
+  the positions of Flex.1-alpha, Z-Image-Turbo, PixArt and Sana 4K, the rotation of Wan 2.1. On a chip without them (Apple's),
+  the table goes where its creator computes it, as the container says: on the processor, in 64 bits, or on the chip, in 32,
+  with a line that says so.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves

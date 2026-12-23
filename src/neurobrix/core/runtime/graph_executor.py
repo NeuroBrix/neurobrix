@@ -34,6 +34,9 @@ from typing import TYPE_CHECKING
 
 from neurobrix.core.runtime.host_held import decoded_constants_of
 from neurobrix.core.runtime.input_extents import refuse_other_extents
+from neurobrix.core.optim.passes import const_fold as _const_fold, dead_code as _dead_code
+from neurobrix.core.runtime import position_table as _position_table
+from neurobrix.core.config.container_contract import component_config
 from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
 import json
@@ -305,6 +308,7 @@ class GraphExecutor:
         self._op_followers: Dict[str, Callable] = {}
         self._triton_followers: Dict[str, Callable] = {}
         self._component_name = "unknown"
+        self._position_rule = self._position_tables = None    # set at load, on a chip without float64 (`position_table`)
         # POINT 2bis - cache_path of the .nbx archive this executor's
         # component lives in. Set by ExecutorFactory.create after
         # construction; None for manually-instantiated executors (tests).
@@ -1032,6 +1036,12 @@ class GraphExecutor:
         else:
             self._dtype_engine = None  # Triton uses TritonDtypeEngine in sequence.py
 
+        # A float64 table on a chip that holds none is the creator's to place (`position_table`): said now, done at the
+        # first run, once a streamed component is cut into its pieces
+        if _position_table.carries_double(self._dag) and not self._branch_side().holds_fp64(self):
+            self._position_config = component_config(self._cache_path, self._component_name)[0]
+            self._position_rule = _position_table.rule(self._position_config, self._component_name)
+
         # DAG loaded silently - stats available via _dag
 
         # Load constants embedded in graph (buffers like pos_embed)
@@ -1088,16 +1098,7 @@ class GraphExecutor:
         # (dag["_optim_const_fold"]) - each mode lowers at its own
         # compile/bind step.
         if os.environ.get("NBX_OPTIM_CONST_FOLD") == "1":
-            from neurobrix.core.optim.passes.const_fold import (
-                PLAN_KEY, plan_const_fold)
-            _cf_plan = plan_const_fold(self._dag)
-            if _cf_plan:
-                self._dag[PLAN_KEY] = _cf_plan
-                # Activation evidence for ON-vs-OFF gates: a gate run
-                # must PROVE the ON arm was on, never assume it.
-                _log.debug(f"[Optim] const_fold: {len(_cf_plan['op_uids'])} ops "
-                           f"-> {len(_cf_plan['frontier_tids'])} bind-time "
-                           f"constants ({self._component_name})")
+            _const_fold.annotate(self._dag, self._component_name)
 
         # State engine step 4: the inputs the container declares invariant for this component (topology.json `state`,
         # kind `invariant`), stamped on the dag for both engines' sequences to plan from at compile.
@@ -1111,19 +1112,7 @@ class GraphExecutor:
         # R19 - side-effecting ops and random draws are ROOTS, because
         # tid-reachability is not liveness.
         if os.environ.get("NBX_OPTIM_DEAD_CODE") == "1":
-            from neurobrix.core.optim.passes.dead_code import (
-                PLAN_KEY as _DC_KEY, plan_dead_code)
-            _dc_plan = plan_dead_code(self._dag)
-            if _dc_plan:
-                self._dag[_DC_KEY] = _dc_plan
-                _dc_order = [u for u in self._dag.get("execution_order", [])
-                             if u not in set(_dc_plan["dead_uids"])]
-                self._dag["execution_order"] = _dc_order
-                _log.debug(f"[Optim] dead_code: {_dc_plan['n_ops']} unreachable "
-                           f"ops left the sequence, retained "
-                           f"{_dc_plan['retained_writes']} in-place writes + "
-                           f"{_dc_plan['retained_rng']} random draws "
-                           f"({self._component_name})")
+            _dead_code.leave_out(self._dag, self._component_name)
 
         # Precision contract of THIS component - resolved AFTER every pass
         # that rewrites the graph (attention rescale normalisation, expert
@@ -1285,6 +1274,10 @@ class GraphExecutor:
                                f"{sorted(_branch_door.PYTORCH_MODES)}); mode {self.mode!r} runs the Triton branch")
         brick, _, sub = path.partition(".")
         return _branch_door.module(brick, sub, mode=self.mode)
+
+    def _branch_side(self):
+        """The executor's own half in the branch its mode runs."""
+        return self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
 
     def _triton_side(self):
         """The Triton branch's executor module `neurobrix.triton.core.runtime.graph_executor_triton` for this
@@ -2047,7 +2040,7 @@ class GraphExecutor:
             Output tensors
         """
         _save_inputs_if_asked(getattr(self, "_component_name", None) or "?", inputs, getattr(self, "mode", "?"))
-        inputs = self._take_handed_inputs(inputs)
+        inputs = self._with_position_tables(self._take_handed_inputs(inputs))
         self._take_the_component_moe_declaration()
         self._bind_tied_weights()          # every weight under its graph name, a declared tie beside its source
         # Explicit per-call callback wins over the persistent one
@@ -2071,6 +2064,18 @@ class GraphExecutor:
             # the arena in a clean state for the next call.
             if self._post_run_hook is not None:
                 self._post_run_hook()
+
+    def _place_position_tables(self) -> None:
+        """The graph this executor compiles and runs, its host tables taken out of it; once, before either."""
+        if self._position_rule is not None:
+            said, self._position_rule = self._position_rule, None
+            self._dag, self._position_tables = _position_table.hosted(
+                self._dag, said, self._position_config, *self._branch_side().host_table_tools(self))
+
+    def _with_position_tables(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """`inputs` and the position tables the host computes for this graph (`position_table`)."""
+        self._place_position_tables()
+        return inputs if self._position_tables is None else self._position_tables.feed(inputs)
 
     def _take_handed_inputs(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """The run's own dict of `inputs`, the handed-over ones (`_consumed_input_tids`) taken out of the caller's:
@@ -2187,6 +2192,7 @@ class GraphExecutor:
         return 0
 
     def _ensure_triton_compiled(self, device_idx: int):
+        self._place_position_tables()
         return self._triton_side().ensure_triton_compiled(self, device_idx)
 
     def _bind_triton_uid_interceptors(self) -> None:

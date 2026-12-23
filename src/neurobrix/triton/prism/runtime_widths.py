@@ -729,8 +729,7 @@ class _TritonRules(_Rules):
             n for n in _tdt.fp32_constant_names(self.dag, narrow, islands)}
 
     def complex_dtype(self, name: str) -> str:
-        # A complex output keeps the built complex type; NBX complex is complex64 at most
-        # (sequence.py:2688-2689; `_wrap_complex_output`, dtype.py:527-528, 624-654).
+        # A complex output keeps the built complex type, as this branch stores it (`_wrap_complex_output`).
         return _triton_remap(name, self.c, self.stores_fp64)
 
     def remap_explicit(self, name: str) -> str:

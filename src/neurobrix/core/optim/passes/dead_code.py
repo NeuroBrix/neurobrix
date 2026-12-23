@@ -48,7 +48,11 @@ deliberately stricter.
 
 from __future__ import annotations
 
+import logging
+
 from neurobrix.core.runtime.symbols import output_symbols, source_tensor
+
+_log = logging.getLogger(__name__)
 
 PLAN_KEY = "_optim_dead_code"
 PASS_NAME = "dead_code"
@@ -171,3 +175,14 @@ def plan_dead_code(dag: dict) -> dict | None:
         "retained_writes": len(retained_writes),
         "retained_rng": len(retained_rng),
     }
+
+
+def leave_out(dag: dict, component: str) -> None:
+    """The ops nothing reads taken out of `dag`'s execution order, the plan written on it, and said."""
+    plan = plan_dead_code(dag)
+    if plan:
+        dag[PLAN_KEY] = plan
+        dead = set(plan["dead_uids"])
+        dag["execution_order"] = [u for u in dag.get("execution_order", []) if u not in dead]
+        _log.debug(f"[Optim] dead_code: {plan['n_ops']} unreachable ops left the sequence, retained "
+                   f"{plan['retained_writes']} in-place writes + {plan['retained_rng']} random draws ({component})")
