@@ -10,7 +10,9 @@ from typing import Dict, List, Optional
 
 import nbxtensor as nt
 from nbxtensor import Tensor, device as _nbx_device
-from nbxtensor.nn import functional as _nt_F
+
+from neurobrix.core.runtime.kv_mask_facts import CAUSAL
+from neurobrix.core.state.price import spilled_chunk_rows
 
 
 class TritonLMSession:
@@ -27,8 +29,9 @@ class TritonLMSession:
                  position_ids_rank: int = 2,
                  visual_stub_specs: Optional[Dict[str, list]] = None,
                  recurrent_state=None,
-                 chunked_prefill_tokens: int = 0):
+                 chunked_prefill_tokens: int = 0, token_rows=None):
         self.executor = executor
+        self.token_rows = token_rows        # the table that feeds a graph taking `inputs_embeds`, None for one of ids
         self.kv_wrapper = kv_wrapper
         self.recurrent_state = recurrent_state
         self.chunked_prefill_tokens = int(chunked_prefill_tokens or 0)
@@ -281,8 +284,13 @@ class TritonLMSession:
         # page already written spills before a chunk, so a chunk at s writes at most the card's pages less the part of
         # a page the card's positions already fill - cut there, the older pages spilling as the chunks write
         bound = cache.card_pages * cache.page_tokens if getattr(cache, "host_spill", None) is not None else 0
+        windows = [mask.window for mask in set(self.kv_wrapper.masks) or {CAUSAL}]      # one mask a read pattern
         while s < total:
-            rows = min(rows_planned, bound - (s - cache.spilled) % cache.page_tokens) if bound else rows_planned
+            rows = rows_planned
+            if bound and chunk and (cache.spilled or s + rows > bound):
+                rows = spilled_chunk_rows(rows, cache.page_tokens, bound, windows)
+            if bound:
+                rows = min(rows, bound - (s - cache.spilled) % cache.page_tokens)
             (s, real, chunk_ids, pos), = chunk_rows(ids[:s + rows], s, rows, self.uses_absolute_position)
             _nbx_device.select(self.device_idx)
             input_ids = Tensor.from_numpy(np.asarray([chunk_ids], dtype=np.int64))
@@ -555,20 +563,8 @@ class TritonLMSession:
         return None
 
     def _embed_from_ids(self, input_ids: Tensor) -> Tensor:
-        """Lookup embedding for token IDs (or stream rows from disk when planned)."""
-        specs = getattr(self.executor, "disk_stream_specs", None)
-        strat = getattr(self.executor, "disk_stream_strategy", None)
-        if specs and strat is not None:
-            streamed = strat.run_disk_stream_embed(
-                specs, input_ids, device=getattr(self.executor, "device", "cpu"),
-                compute_dtype=getattr(self.executor, "dtype", None),
-            )
-            if streamed is not None:
-                return streamed
-        embed_weight = self.executor.get_embed_tokens()
-        if embed_weight is not None:
-            return _nt_F.embedding(input_ids, embed_weight)
-        raise RuntimeError("No embedding weight found for embed lookup.")
+        """The declared table's rows for `input_ids`."""
+        return self.token_rows(input_ids)
 
     # ── decode branches (two contexts on one LM, see kv_cache.KVBranch) ──
     def branch_state(self):

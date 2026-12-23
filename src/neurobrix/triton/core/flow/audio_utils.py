@@ -6,9 +6,7 @@ Used by encoder_decoder, audio_llm, dual_ar, and audio flows.
 ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
-import nbxtensor
 from pathlib import Path
-from typing import Optional
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
 
@@ -75,11 +73,10 @@ def postprocess_text_output(ctx: FlowContext) -> None:
         return
 
     tokenizer = ctx.modules.get("tokenizer")
-    if tokenizer is not None:
-        from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
-        text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
-    else:
-        text = str(generated_ids)
+    if tokenizer is None:
+        raise RuntimeError("ZERO FALLBACK: the container holds no tokenizer to write the text of the tokens with.")
+    from neurobrix.triton.core.module.audio.output_processor import AudioOutputProcessor
+    text = AudioOutputProcessor.decode_tokens(generated_ids, tokenizer)
 
     ctx.variable_resolver.resolved["global.transcription"] = text
     log.debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
@@ -150,18 +147,3 @@ def find_model_config_path(ctx: FlowContext) -> Path:
         "or `modules/tokenizer/` inside the .nbx. Re-import the model "
         "with the current builder which embeds these directories."
     )
-
-
-def get_embed_weight(ctx: FlowContext, comp_name: str) -> Optional[nbxtensor.Tensor]:
-    """Get embedding weight for weight-tied logits or text→embedding conversion."""
-    executor = ctx.executors.get(comp_name)
-    if executor is not None:
-        for key in executor._weights:
-            if "token_embed" in key or "embed" in key:  # NeuroTax standard
-                return executor._weights[key]
-    embed_executor = ctx.executors.get("embed_tokens")
-    if embed_executor is not None:
-        for key in embed_executor._weights:
-            if "weight" in key or "embed" in key:
-                return embed_executor._weights[key]
-    return None

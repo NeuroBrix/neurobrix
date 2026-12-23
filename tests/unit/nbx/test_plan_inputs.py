@@ -31,6 +31,10 @@ from neurobrix.nbx.plan_inputs import (
 from tests.unit.nbx._payload_plans import assert_the_same_plan
 
 
+def _sym(sid, built):
+    return {"type": "symbol", "id": sid, "trace": built}
+
+
 def _write_synthetic_llm_nbx(
     nbx_path: Path,
     *,
@@ -66,6 +70,7 @@ def _write_synthetic_llm_nbx(
             "order": ["model", "lm_head"],
             "generation": {"type": "autoregressive_text", "lm_component": "model", "head_component": "lm_head"},
         },
+        "connections": [{"from": "model.output_0", "to": "lm_head.input"}],
         "state": {
             "model": [{
                 "kind": "kv",
@@ -146,10 +151,10 @@ def _write_synthetic_llm_nbx(
             "op_0": {"op_uid": "op_0", "op_type": "aten::mm", "input_tensor_ids": ["input::input_ids", "p_0", "const_0"], "output_tensor_ids": ["hidden"]},
         },
         "tensors": {
-            "input::input_ids": {"shape": [1, 8], "symbolic_shape": ["s0", "s1"], "dtype": "int64"},
+            "input::input_ids": {"shape": [1, 8], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8)]}, "dtype": "int64"},
             "p_0": {"shape": [64, 64], "dtype": "bfloat16", "is_parameter": True, "weight_name": "layers.0.attn.q.weight"},
             "const_0": {"shape": [8, 32], "dtype": "float32", "constant": True, "constant_data": constant_data},
-            "hidden": {"shape": [1, 8, 64], "symbolic_shape": ["s0", "s1", 64], "dtype": "bfloat16"},
+            "hidden": {"shape": [1, 8, 64], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8), 64]}, "dtype": "bfloat16"},
         },
     }
     head_graph = {
@@ -165,9 +170,9 @@ def _write_synthetic_llm_nbx(
         "execution_order": ["op_h"],
         "ops": {"op_h": {"op_uid": "op_h", "op_type": "aten::linear", "input_tensor_ids": ["input::inp", "pw"], "output_tensor_ids": ["logits"]}},
         "tensors": {
-            "input::inp": {"shape": [1, 8, 64], "symbolic_shape": ["s0", "s1", 64], "dtype": "bfloat16"},
+            "input::inp": {"shape": [1, 8, 64], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8), 64]}, "dtype": "bfloat16"},
             "pw": {"shape": [128, 64], "dtype": "bfloat16", "is_parameter": True, "weight_name": "weight"},
-            "logits": {"shape": [1, 8, 128], "symbolic_shape": ["s0", "s1", 128], "dtype": "bfloat16"},
+            "logits": {"shape": [1, 8, 128], "symbolic_shape": {"dims": [_sym("s0", 1), _sym("s1", 8), 128]}, "dtype": "bfloat16"},
         },
     }
     profile_json = {"version": "2.0", "component": {"name": "model", "backbone_type": "transformers"}, "config": {"creator_dtype": "bfloat16"}}
@@ -202,7 +207,7 @@ def test_extract_plan_inputs_strips_weights_and_constant_data(tmp_path):
     assert pi["family"] == "llm"
     assert pi["total_weight_bytes"] >= 512_016_384
     assert pi["dtype_breakdown"] == {"bfloat16": 512_016_384}
-    assert {name: c["dtype"] for name, c in pi["components"].items()} == {"model": "bfloat16", "lm_head": "bfloat16"}
+    assert {name: c["weights_index"]["dtype"] for name, c in pi["components"].items()} == {"model": "bfloat16", "lm_head": "bfloat16"}
     assert pi["download_size_bytes"] == nbx_path.stat().st_size
     const_tensor = pi["components"]["model"]["graph"]["tensors"]["const_0"]
     assert const_tensor["constant_data"] == "1"

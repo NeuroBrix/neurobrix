@@ -4,14 +4,10 @@ Covers:
 1. `autoregressive_text` containers carrying unused vision components (Devstral-Small-2-24B, Qwen3.8-27B):
    `unloaded_by_request` skips components outside `{lm_component, head_component, codec.decoder}` in both
    single-run and served mode, while keeping `codec.decoder` (Orpheus SNAC) loaded.
-2. True `flow.type == "vlm"` containers in `serve_mode=True` whose vision tower declares `pixel_values`
-   with symbolic `height`/`width`:
-   - binds `height`/`width` from the container's one preprocessor, `modules/processor/preprocessor_config.json`
-     (contract 2.5, amendment 17: the `vision_image_size` copy is gone), via `FlowBindings` on BOTH PyTorch and
-     Triton without `MissingRuntimeValue`;
-   - still raises `MissingRuntimeValue` when it declares no extent, and refuses a missing file by name (strict
-     ZERO FALLBACK);
-   - non-VLM spatial graphs with missing `height`/`width` still raise `MissingRuntimeValue`.
+2. A served model that answers about images has no request image yet: a tower whose graph names `height` and `width`
+   is priced at the largest picture its container's preparation makes (`modules/processor/preprocessor_config.json`,
+   contract 2.5); a preparation whose size is the image's own, or a graph of another flow, leaves them unbound and
+   `MissingRuntimeValue` names them; a missing file is refused by name.
 3. Real `Devstral-Small-2-24B-Instruct-2512` container metadata CPU-only `solve_served` on both PyTorch
    (`mode="compiled"`) and Triton (`mode="triton"`), skipped cleanly if container is absent.
 """
@@ -26,6 +22,8 @@ import pytest
 
 from neurobrix.core.flow.base import unloaded_by_request
 from neurobrix.core.runtime_values import MissingRuntimeValue
+from tests.unit.decoder_facts import decoding
+from tests.unit.vlm_container import front_end
 
 
 def _vision_dag(comp: str = "model.vision_tower") -> dict:
@@ -34,7 +32,9 @@ def _vision_dag(comp: str = "model.vision_tower") -> dict:
         "tensors": {
             "input::pixel_values": {
                 "shape": [1, 3, 168, 532],
-                "symbolic_shape": ["s0", 3, "s1", "s2"],
+                "symbolic_shape": {"dims": [{"type": "symbol", "id": "s0", "trace": 1}, 3,
+                                            {"type": "symbol", "id": "s1", "trace": 168},
+                                            {"type": "symbol", "id": "s2", "trace": 532}]},
                 "dtype": "bfloat16",
             }
         },
@@ -54,21 +54,11 @@ def _vision_dag(comp: str = "model.vision_tower") -> dict:
 
 
 def _vlm_topology() -> dict:
-    return {
-        "flow": {
-            "type": "vlm",
-            "order": ["model.vision_tower", "model.multi_modal_projector", "model.language_model", "lm_head"],
-            "vlm": {
-                "vision_component": "model.vision_tower",
-                "vision_projection_component": "model.multi_modal_projector",
-                "lm_component": "model.language_model",
-                "head_component": "lm_head",
-            },
-        },
-        "connections": [
-            {"from": "global.pixel_values", "to": "model.vision_tower.pixel_values"},
-        ],
-    }
+    order = ["model.vision_tower", "model.multi_modal_projector", "model.language_model", "lm_head"]
+    topology = decoding("vlm", "model.language_model", head="lm_head", components=order[:2], order=order,
+                        vlm={"vision_component": order[0], "vision_projection_component": order[1]})
+    topology["connections"] = [{"from": "global.pixel_values", "to": "model.vision_tower.pixel_values"}]
+    return topology
 
 
 def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():
@@ -111,84 +101,42 @@ def test_autoregressive_text_unloads_unused_vision_components_and_keeps_codec():
         assert unloaded_by_request(orpheus_topo, "text", served=served) == set()
 
 
-@pytest.mark.parametrize("branch", ("pytorch", "triton"))
-def test_vlm_serve_binds_declared_preprocessor_config(branch, tmp_path):
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    proc_dir = tmp_path / "modules" / "processor"
-    proc_dir.mkdir(parents=True)
-    (proc_dir / "preprocessor_config.json").write_text(json.dumps({"size": {"shortest_edge": 384}, "crop_size": 384}))
-
-    topo = _vlm_topology()
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
-
-    smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
-    assert smap["s1"] == 384
-    assert smap["s2"] == 384
+def _bound(branch, root):
+    """{symbol: value} of the vision tower of a served plan, which has no request image yet."""
+    profiler = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
+    bindings = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
+    dag, topo = _vision_dag(), _vlm_topology()
+    graph = root / "components" / "model.vision_tower" / "graph.json"
+    graph.parent.mkdir(parents=True, exist_ok=True)
+    graph.write_text(json.dumps({"tensors": {"input::pixel_values": {
+        **dag["tensors"]["input::pixel_values"], "input_name": "pixel_values", "is_input": True}}}))
+    ic = profiler.InputConfig(batch_size=1, height=None, width=None, flow=bindings.FlowBindings(topo, root, "served"))
+    return profiler.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
-def test_vlm_serve_without_its_preprocessor_is_refused_by_name(branch, tmp_path):
+@pytest.mark.parametrize(("creator", "settings", "side"), (
+    ("janus", {}, 384), ("janus", {"image_size": 448}, 448),
+    ("devstral", {}, 1540), ("devstral", {"size": {"longest_edge": 1000}}, 1008)))
+def test_a_served_plan_prices_the_largest_picture_the_container_makes(branch, creator, settings, side, tmp_path):
+    front_end(tmp_path, creator, **settings)
+    bound = _bound(branch, tmp_path)
+    assert (bound["s1"], bound["s2"]) == (side, side)
+
+
+@pytest.mark.parametrize("branch", ("pytorch", "triton"))
+def test_a_served_vlm_without_its_preprocessor_is_refused_by_name(branch, tmp_path):
     from neurobrix.core.config.container_contract import ContractRefusal
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    topo = _vlm_topology()
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-undeclared-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
-
     with pytest.raises(ContractRefusal, match="preprocessor_config.json does not exist"):
-        profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
+        _bound(branch, tmp_path)
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
-@pytest.mark.parametrize(
-    ("pc_payload", "expected_hw"),
-    (
-        ({"size": {"longest_edge": 1540}}, (1540, 1540)),
-        ({"size": 448}, (448, 448)),
-        ({"crop_size": {"height": 336, "width": 448}}, (336, 448)),
-        ({"size": {"height": 512, "width": 640}}, (512, 640)),
-    ),
-)
-def test_vlm_serve_binds_preprocessor_size_variants(branch, pc_payload, expected_hw, tmp_path):
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    proc_dir = tmp_path / "modules" / "processor"
-    proc_dir.mkdir(parents=True)
-    (proc_dir / "preprocessor_config.json").write_text(json.dumps(pc_payload))
-
-    topo = _vlm_topology()
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-proc-variant-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
-
-    smap = profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
-    assert (smap["s1"], smap["s2"]) == expected_hw
-
-
-@pytest.mark.parametrize("branch", ("pytorch", "triton"))
-@pytest.mark.parametrize("pc_payload", ({}, {"min_pixels": 3136}))
-def test_vlm_serve_undeclared_preprocessor_config_refuses_zero_fallback(branch, pc_payload, tmp_path):
-    profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
-    fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
-
-    proc_dir = tmp_path / "modules" / "processor"
-    proc_dir.mkdir(parents=True)
-    (proc_dir / "preprocessor_config.json").write_text(json.dumps(pc_payload))
-
-    topo = _vlm_topology()
-    dag = _vision_dag()
-    fb = fb_mod.FlowBindings(topo, tmp_path, "vlm-empty-proc-test")
-    ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
-
+@pytest.mark.parametrize("creator", ("glm", "gemma", "minicpm"))
+def test_a_preparation_whose_size_is_the_image_s_own_gives_no_size(branch, creator, tmp_path):
+    front_end(tmp_path, creator)
     with pytest.raises(MissingRuntimeValue, match="height"):
-        profiler_mod.ActivationProfiler(dag).build_symbol_map(ic, placement_floor=True)
+        _bound(branch, tmp_path)
 
 
 @pytest.mark.parametrize("branch", ("pytorch", "triton"))
@@ -196,7 +144,8 @@ def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
     profiler_mod = __import__(f"neurobrix.{branch}.prism.profiler", fromlist=["ActivationProfiler", "InputConfig"])
     fb_mod = __import__(f"neurobrix.{branch}.prism.flow_bindings", fromlist=["FlowBindings"])
 
-    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}, "connections": []}
+    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}},
+            "components": {"transformer": {}}, "connections": []}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
     (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     dag = _vision_dag("transformer")

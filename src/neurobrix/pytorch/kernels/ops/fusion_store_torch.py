@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import torch
 import torch.nn.functional as F
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument, stated_argument
 from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
 
 _log = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def fused_residual_rms_norm(
     x: torch.Tensor,
     residual: torch.Tensor,
     weight: torch.Tensor,
-    eps: float = 1e-6,
+    eps: float,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Fused residual add + RMSNorm returning ``(normed, updated_residual)``."""
     res = torch.add(x, residual)
@@ -180,7 +180,7 @@ def resolve_fused_op(op_name: str, attrs: Dict[str, Any],
     if op_name in ("custom::indexed_bmm", "indexed_bmm"):
         return fused_indexed_bmm
     if op_name in ("custom::residual_rms_norm", "residual_rms_norm"):
-        eps = float(attrs.get("epsilon", attrs.get("kwargs", {}).get("epsilon", 1e-6)))
+        eps = float(stated_argument(attrs, "epsilon", op_name))
         if "residual_rms_norm" not in compiled:
             return lambda x, residual, weight, _e=eps: fused_residual_rms_norm(x, residual, weight, eps=_e)
         f = _fused("residual_rms_norm", compiled)
@@ -202,7 +202,7 @@ def _gelu_approximate(op_data: Dict[str, Any]) -> Optional[str]:
 
 
 def _rms_epsilon(op_data: Dict[str, Any]) -> float:
-    return float(graph_argument(op_data.get("attributes") or {}, "epsilon", None, 1e-6))
+    return float(stated_argument(op_data.get("attributes") or {}, "epsilon", "custom::rms_norm"))
 
 
 def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:

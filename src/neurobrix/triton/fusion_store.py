@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument
+from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument, stated_argument
 
 _log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def _resolve_fused_geglu(gate, up, approximate: str = "none"):
     return nbxtensor.fused_geglu(gate, up, approximate=approximate)
 
 
-def _resolve_fused_residual_rms_norm(x, residual, weight=None, epsilon: float = 1e-6):
+def _resolve_fused_residual_rms_norm(x, residual, weight, epsilon: float):
     import nbxtensor
 
     return nbxtensor.fused_residual_rms_norm(x, residual, weight, eps=float(epsilon))
@@ -400,8 +400,7 @@ def _build_residual_rms_op(
     rms_outs = rms_op["output_tensor_ids"]
     w_tid, norm_tid = rms_ins[1], rms_outs[0]
     x_dt = tensors.get(x_tid, {}).get("dtype")
-    raw_eps = graph_argument(rms_op.get("attributes") or {}, "epsilon", None, None)
-    eps = 1e-6 if raw_eps is None else float(raw_eps)
+    eps = float(stated_argument(rms_op.get("attributes") or {}, "epsilon", "custom::rms_norm"))
     return {
         "op_uid": "",
         "op_type": "custom::residual_rms_norm_fused",

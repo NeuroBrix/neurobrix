@@ -35,7 +35,9 @@ import nbxtensor
 from nbxtensor import DType, Tensor
 from nbxtensor.random import SeededDrawStream
 from nbxtensor.memory import needs_move, transfer_tensor
+from neurobrix.core.runtime.lm_facts import lm_component, token_table
 from neurobrix.core.runtime.run_seed import seed_of
+from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.flow.shared_steps import require_contract
 import logging
@@ -154,13 +156,9 @@ class SpeechLeg(FlowLeg):
 
         # ── 2. projections + special embeds ──────────────────────────
         # tts specials: thinker word embeds -> text_projection (vendor).
-        thinker_embed_w = self.engine._get_embed_weight(state["lm_name"])
-        if thinker_embed_w is None:
-            raise RuntimeError("ZERO FALLBACK: thinker embed weight not found.")
-        _w_dev = int(thinker_embed_w.device.index)
-        tts_embeds = nbxtensor.nn.functional.embedding(
-            Tensor.from_numpy(np.asarray([tts_ids], dtype=np.int64), device=_w_dev),
-            thinker_embed_w)
+        topology = self.ctx.pkg.topology
+        tts_embeds = TokenRows(self.ctx, self.engine._ensure_weights_loaded,
+                               token_table(topology, lm_component(topology)))([tts_ids])      # [1, 3, 2048]
         if needs_move(tts_embeds, self._dev):
             tts_embeds = transfer_tensor(tts_embeds, self._dev)
         # The thinker LM (the placement giant) is finished once its embed
@@ -168,7 +166,7 @@ class SpeechLeg(FlowLeg):
         # so the two never coexist in VRAM (compiled-leg idiom).
         if not self.ctx.persistent_mode:
             from nbxtensor.memory import release_flow_memory
-            self.engine._unload_component_weights(state["lm_name"])
+            self.engine._unload_component_weights(lm_component(topology))
             release_flow_memory(self.ctx.primary_device)
 
         tts_proj = self._run(c_tproj, hidden_state=tts_embeds)

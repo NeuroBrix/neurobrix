@@ -10,6 +10,7 @@ import pytest
 
 from neurobrix.cli.commands import run as run_mod
 from neurobrix.core.state.price import StateUndeclared, kv_cache_size
+from tests.unit.decoder_facts import decoding
 
 
 def _make_args(**kw):
@@ -45,7 +46,7 @@ def _make_args(**kw):
 
 def _topology_dict(*, window: int | None, with_components: bool = True) -> dict:
     topo = {
-        "flow": {"type": "tts_llm", "stages": [{"component": "t3", "execution": "autoregressive"}]},
+        **decoding("tts_llm", "t3", stages=[{"component": "t3", "execution": "autoregressive"}]),
         "state": {
             "t3": [
                 {
@@ -59,8 +60,8 @@ def _topology_dict(*, window: int | None, with_components: bool = True) -> dict:
             ]
         },
     }
-    if with_components:
-        topo["components"] = {"t3": {"role": "language_model"}}
+    if not with_components:
+        del topo["components"]
     return topo
 
 

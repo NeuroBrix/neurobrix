@@ -227,5 +227,5 @@ def test_runtime_executor_and_autoregressive_wiring_kills_mutants(monkeypatch):
     monkeypatch.setattr(rec_mod, "attach_triton_recurrent_state", lambda *a, **k: None)
     monkeypatch.setattr(ar_mod, "TritonLMSession", lambda **kw: SimpleNamespace(**kw))
     h_ok.ctx.chunked_prefill_tokens = 128
-    sess_out = h_ok._finalize_session(fake_exec, {}, None, None, 64, {}, False, True, 0, 2, [], lambda *a: None, "")
+    sess_out = h_ok._finalize_session(fake_exec, {}, None, None, 64, {}, False, True, 0, 2, [], lambda *a: None, "", None)
     assert sess_out.chunked_prefill_tokens == 128

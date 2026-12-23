@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
+from neurobrix.core.runtime.op_arguments import gated_delta_facts
+
 GDR_OP_TYPE = "custom::gated_delta_rule"
 _CONV_OP_TYPES = frozenset({"aten::convolution", "aten::_convolution", "aten::conv1d"})
 
@@ -34,7 +36,7 @@ class GdrOpSpec:
     op_uid: str
     qk_l2norm: bool
     eps: float
-    scale: Optional[float]
+    scale: float
 
 
 @dataclass(frozen=True)
@@ -297,15 +299,7 @@ def discover_recurrent_ops(dag: Dict[str, Any]) -> RecurrentGraphSpec:
         op = ops.get(uid)
         if not op or op.get("op_type") != GDR_OP_TYPE:
             continue
-        attrs = op.get("attributes") or {}
-        kw_attr = attrs.get("kwargs") or {}
-        scale_raw = attrs.get("scale", kw_attr.get("scale", None))
-        gdr_specs.append(GdrOpSpec(
-            op_uid=uid,
-            qk_l2norm=bool(attrs.get("qk_l2norm", kw_attr.get("qk_l2norm", True))),
-            eps=float(attrs.get("eps", kw_attr.get("eps", 1e-6))),
-            scale=float(scale_raw) if scale_raw is not None else None,
-        ))
+        gdr_specs.append(GdrOpSpec(uid, *gated_delta_facts(op.get("attributes") or {})))
         conv_specs.extend(_find_upstream_causal_convs(
             op_input_tids(op)[:3], ops, tensors, producer_of, consumers_of, seen_convs
         ))

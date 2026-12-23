@@ -1,9 +1,7 @@
 """Regression tests for PR #286:
 1. AutoregressiveHandler.execute (drain of execute_steps, which keeps @session_turn_steps) is a 0-arg call and calls kv_session.forget on failure.
 2. AutoregressiveHandler._request_steps drops prefill hidden tensor before decode ends (weakref).
-3. AudioLLMEngine._run_audio_ar_loop drops swapped embed_weight before loop ends (weakref).
-4. DualAREngine._setup_dual_ar breaks on the first matching `inp` tensor for n_rows.
-5. AudioLLMEngine.execute selects the last `autoregressive` stage.
+3. DualAREngine._setup_dual_ar breaks on the first matching `inp` tensor for n_rows.
 """
 from __future__ import annotations
 
@@ -91,7 +89,7 @@ def test_autoregressive_execute_runs_through_session_turn_steps(monkeypatch):
         create_generator=lambda *_a: fake_gen,
         process_output=lambda *_a: None,
     )
-    handler._create_session = lambda _g: fake_session
+    handler._create_session = lambda: fake_session
     handler._create_strategy = lambda _g, _s: fake_strat
     handler._request_steps = lambda *_a, **_kw: iter(())
 
@@ -164,66 +162,11 @@ def test_autoregressive_prefill_hidden_is_collected_before_decode_loop_ends(monk
         prepare_decode_input=lambda tok, _emb, _bs: (tok, None),
         process_output=lambda *_a: None,
     )
-    handler._create_session = lambda _g: fake_session
+    handler._create_session = lambda: fake_session
     handler._create_strategy = lambda _g, _s: fake_strat
 
     handler.execute()
     assert observed_collected_in_loop == [True]
-
-
-def test_audio_llm_old_embed_weight_is_collected_after_decoder_call_swap(monkeypatch):
-    from neurobrix.pytorch.core.flow import audio_llm as al_mod
-
-    class _Table:
-        """Weakref-capable embedding table wrapper."""
-        def __init__(self, val):
-            self.t = torch.full((8, 4), val)
-
-    orig_ref = None
-    swapped_table = _Table(2.0)
-    collected_inside_loop = []
-
-    monkeypatch.setattr("neurobrix.pytorch.core.flow.audio_utils.preprocess_audio_input", lambda *_a: None)
-    monkeypatch.setattr("neurobrix.pytorch.core.flow.audio_utils.postprocess_text_output", lambda *_a: None)
-    monkeypatch.setattr("neurobrix.core.flow.decoder_cache.open_decoder_cache", lambda *_a: None)
-    monkeypatch.setattr(al_mod, "log_topk", lambda *_a, **_k: None, raising=False)
-    monkeypatch.setattr("neurobrix.pytorch.core.flow.decode_topk.log_topk", lambda *_a, **_k: None)
-    monkeypatch.setattr("neurobrix.pytorch.core.module.autoregressive.samplers.sample_next_id", lambda *_a: 3)
-    monkeypatch.setattr(al_mod, "gather_rows", lambda tbl, ids, **_k: torch.zeros((1, len(ids[0]), 4)))
-    monkeypatch.setattr(al_mod.decode_stop, "requested", lambda _n: False)
-    monkeypatch.setattr(al_mod.decode_progress, "record", lambda *_a: None)
-
-    def _fake_decoder_call(_ctx, _exec_fn, _lm, current_tbl, _get_w):
-        if current_tbl is not swapped_table:
-            return swapped_table
-        gc.collect()
-        collected_inside_loop.append(orig_ref() is None)
-        return current_tbl
-
-    monkeypatch.setattr(al_mod, "decoder_call", _fake_decoder_call)
-
-    stages = [{"component": "lm", "execution": "autoregressive"}]
-    ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": stages}}}, defaults={}),
-        variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
-        persistent_mode=True,
-        primary_device="cpu",
-    )
-    noop = lambda *_a, **_k: None
-    engine = al_mod.AudioLLMEngine(ctx, noop, noop, noop, noop)
-    engine._run_audio_forward_windows = lambda *_a: None
-    def _prep(*_a):
-        nonlocal orig_ref
-        tbl = _Table(1.0)
-        orig_ref = weakref.ref(tbl)
-        return "lm", "lm_head", torch.float32, "cpu", 2, None, 99, tbl, torch.zeros((1, 2, 4))
-
-    engine._prepare_ar_decoder = _prep
-    engine._get_component_output = lambda _lm: torch.zeros((1, 1, 4))
-    engine._compute_logits = lambda *_a: torch.zeros((1, 1, 8))
-
-    engine.execute()
-    assert collected_inside_loop == [True]
 
 
 @pytest.mark.parametrize(
@@ -260,29 +203,3 @@ def test_dual_ar_n_rows_uses_first_matching_inp_tensor(tmp_path, monkeypatch, te
         return
     res = engine._setup_dual_ar([{"component": "model"}], defaults)
     assert res[10] == expected_codebooks
-
-
-def test_audio_llm_picks_last_autoregressive_stage(monkeypatch):
-    from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
-
-    stages = [
-        {"component": "enc", "execution": "forward"},
-        {"component": "lm_first", "execution": "autoregressive"},
-        {"component": "lm_last", "execution": "autoregressive"},
-    ]
-    ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology={"flow": {"audio": {"stages": stages}}}, defaults={}),
-        variable_resolver=SimpleNamespace(resolved={}, resolve_all=lambda: {}),
-        persistent_mode=True,
-        primary_device="cpu",
-    )
-    noop = lambda *_a, **_k: None
-    engine = AudioLLMEngine(ctx, noop, noop, noop, noop)
-    picked = []
-    monkeypatch.setattr("neurobrix.pytorch.core.flow.audio_utils.preprocess_audio_input", lambda *_a: None)
-    monkeypatch.setattr("neurobrix.pytorch.core.flow.audio_utils.postprocess_text_output", lambda *_a: None)
-    engine._run_audio_forward_windows = lambda *_a: None
-    engine._run_audio_ar_loop = lambda ar_stage, *_a: (picked.append(ar_stage["component"]) or ar_stage["component"], [3])
-
-    engine.execute()
-    assert picked == ["lm_last"]

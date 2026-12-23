@@ -26,7 +26,7 @@ def _png(tmp_path, h, w, seed):
     return p, a
 
 
-FIT = {"crop": "center", "resample": "linear", "antialias": True, "align_corners": True}
+FIT = {"exif_transpose": False, "crop": "center", "resample": "linear", "antialias": True, "align_corners": True}
 
 
 @pytest.mark.parametrize("src,dst", [((448, 448), (720, 1280)), ((300, 500), (90, 160)), ((720, 1280), (720, 1280)),
@@ -52,7 +52,8 @@ def test_the_fit_is_the_vendors(tmp_path, src, dst):
 def test_a_declared_stretch_is_the_declared_pil_filter(tmp_path, resample, pil):
     from PIL import Image
     path, a = _png(tmp_path, 40, 40, seed=3)
-    got = image_dsp.i2v_vae_condition_np(str(path), height=20, width=60, fit={"crop": "none", "resample": resample})
+    got = image_dsp.i2v_vae_condition_np(str(path), height=20, width=60,
+                                           fit={"exif_transpose": False, "crop": "none", "resample": resample})
     want = np.asarray(Image.fromarray(a).resize((60, 20), getattr(Image, pil)), dtype=np.float32) / 127.5 - 1.0
     np.testing.assert_array_equal(got[0, :, 0], want.transpose(2, 0, 1))
 

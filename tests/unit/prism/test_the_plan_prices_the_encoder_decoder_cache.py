@@ -2,7 +2,7 @@
 
 The encoder-decoder flow (whisper) built its decoder cache from the decoder's graph and max_tokens, and
 the plan priced none (`kv_cache: null`) - VibeVoice's class, small here (whisper-large-v3-turbo: 11.8 MB).
-Now `core.runtime.lm_facts.decode_lm_component` names the flow's autoregressive stage, so Prism prices
+Now `core.runtime.lm_facts.decode_lm_component` reads the decoder the flow names, so Prism prices
 its cache with the one LM-facts reader (`lm_config_of`, the decoder's extracted values - equal to the
 graph's self-attention geometry on both whispers, measured), and each flow takes the plan's cache
 (`decoder_cache_from_plan`), refusing a plan without one, of another geometry than its graph's
@@ -20,15 +20,16 @@ from types import SimpleNamespace
 import pytest
 
 from neurobrix.core.runtime import lm_facts as F
+from tests.unit.decoder_facts import decoding
 
 MODEL = "whisper-large-v3-turbo"
 
 
-def test_the_decoder_is_the_flows_autoregressive_stage():
-    topo = {"flow": {"type": "encoder_decoder", "stages": [
+def test_the_decoder_is_the_one_the_flow_names():
+    topo = decoding("encoder_decoder", "model.decoder", head="proj_out", components=["model.encoder"], stages=[
         {"component": "model.encoder", "execution": "forward"},
-        {"component": "model.decoder", "execution": "autoregressive", "cross_attention_from": "model.encoder"}]}}
-    assert F.decode_lm_component(topo, ["model.encoder", "model.decoder"]) == "model.decoder"
+        {"component": "model.decoder", "execution": "autoregressive", "cross_attention_from": "model.encoder"}])
+    assert F.decode_lm_component(topo) == "model.decoder"
 
 
 def test_the_plan_prices_the_decoders_cache_at_its_graphs_geometry(monkeypatch):

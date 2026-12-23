@@ -64,6 +64,19 @@ def test_a_missing_file_is_named_with_the_command_that_installs_it_again(tmp_pat
     assert "neurobrix remove Some-Image-Model && neurobrix import SomeOrg/Some-Image-Model" in text
 
 
+@pytest.mark.parametrize("fact", ["model_name", "origin"])
+def test_a_manifest_that_does_not_say_where_it_comes_from_gives_no_made_up_command(tmp_path, fact):
+    """The directory's name stood in for the model's, and `<org>/` for its repository's owner."""
+    c = _container(tmp_path)
+    (c / "modules" / "scheduler" / "scheduler_config.json").unlink()
+    manifest = _manifest(c)
+    del manifest[fact]
+    with pytest.raises(IncompleteContainer) as e:
+        refuse_incomplete(c, manifest)
+    text = str(e.value)
+    assert "neurobrix import" not in text and "`model_name`, `origin.repository`" in text and "scheduler_config.json" in text
+
+
 def test_every_missing_file_is_named_at_once(tmp_path):
     import shutil
     c = _container(tmp_path)

@@ -31,14 +31,14 @@ memory.deferred_drain_cliff_bytes:
   source: "derived from Volta: the V100's measured 2 GB drain cliff on its 16 GiB (2e9 / 17179869184)"
 
 memory.unified_expert_store_room_fraction:
-  # On unified-memory devices (e.g. Apple Silicon Metal/MPS), wired ExpertStore
+  # Read for a unified-memory device only (Apple silicon, an integrated GPU): there, wired ExpertStore
   # cache buffers share the same physical RAM pool as multi-turn KV growth,
   # SDPA command buffers, and OS headroom. Cap the ExpertStore cache at this
   # fraction of post-dense room (never below the store floor). Measured on
   # Apple M4 Pro 24 GB with DeepSeek-Coder-V2-Lite-Instruct: 6996 MB / 424
   # slots OOM'd at Turn 4 MLA SDPA; capping to 0.5 (~3498 MB / ~212 slots)
   # passed all 5 turns.
-  per_backend: {metal: 0.5}
+  value: 0.5
   source: "measured on Apple M4 Pro 24 GB (DeepSeek-Coder-V2-Lite-Instruct Turn-4 Metal OOM at 6996 MB ExpertStore; 0.5 post-dense room fraction preserves KV and command-buffer headroom, 2026-12-19)"
 
 memory.deferred_drain_pressure_reserve_bytes:

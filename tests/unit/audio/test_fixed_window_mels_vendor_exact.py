@@ -54,9 +54,9 @@ def test_fixed_window_mels_matches_the_vendor_extractor(tmp_path):
 
     # (2) The windows are exact slices of ONE whole-padded log-mel (the
     # floor is the recording's, not per window).
-    from neurobrix.core.module.audio.mel_dsp import _whisper_logmel, load_audio
+    from neurobrix.core.module.audio.mel_dsp import whisper_log_mel, load_audio
     padded = np.pad(load_audio(str(wav), sr), (0, 3 * cfg["chunk_length"] * sr - t.size))
-    full = _whisper_logmel(padded, sr, cfg["n_fft"], cfg["hop_length"], cfg["feature_size"])
+    full = whisper_log_mel(padded, sr, cfg["n_fft"], cfg["hop_length"], cfg["feature_size"])
     for i in range(3):
         np.testing.assert_array_equal(ours[i], full[:, i * 3000:(i + 1) * 3000])
 

@@ -14,7 +14,7 @@ import pytest
 
 from neurobrix.core.components import runtime_deps
 from tests.unit.child_env import child_env
-from neurobrix.core.module.vision import image_dsp
+from neurobrix.core.module.vision import video_frames
 from neurobrix.core.runtime import output_dispatch
 
 
@@ -271,7 +271,7 @@ def test_resolve_ffmpeg_exe_raises_when_all_missing_declined_or_non_tty(monkeypa
 
 
 # ---------------------------------------------------------------------------
-# Call-site wiring: output_dispatch + image_dsp + R33 torch-free
+# Call-site wiring: output_dispatch + video_frames + R33 torch-free
 # ---------------------------------------------------------------------------
 
 
@@ -300,13 +300,13 @@ def test_write_video_h264_uses_resolved_system_ffmpeg_without_imageio_ffmpeg(tmp
     assert seen_cmd and seen_cmd[0][0] == "/usr/bin/ffmpeg"
 
 
-def test_image_dsp_video_reader_uses_ensure_python_dep(monkeypatch):
+def test_the_video_reader_asks_for_its_decoder_by_name(monkeypatch):
     _clear_non_interactive_env(monkeypatch)
     _fake_tty(monkeypatch, stdin_tty=False, stderr_tty=False)
-    _block_import(monkeypatch, "imageio")
+    _block_import(monkeypatch, "imageio_ffmpeg")
 
-    with pytest.raises(RuntimeError, match=r"pip install imageio>=2\.30\.0"):
-        image_dsp.native_patch_grid_video_np("dummy.mp4", {})
+    with pytest.raises(RuntimeError, match=r"pip install imageio-ffmpeg>=0\.4\.0"):
+        video_frames.frame_count("dummy.mp4")
 
 
 def test_runtime_deps_imports_without_torch():

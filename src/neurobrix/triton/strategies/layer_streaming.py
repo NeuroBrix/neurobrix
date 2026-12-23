@@ -121,7 +121,7 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
     last = draws[-3:]
     rates = sorted(b / s for b, s in last)
     med = rates[1]
-    b, sec = sum(x[0] for x in last), sum(x[1] for x in last)
+    b = sum(x[0] for x in last)
     where = f"{os.path.basename(str(nbx_path))}:{component}"
     if rates[-1] - rates[0] > _ad.STEADY_SPREAD * med:
         if _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med,
@@ -183,6 +183,7 @@ class LayerStreamingStrategy(TritonStrategy):
         self._installed: set = set()
         self._cut_verified: set = set()
         self._non_block: Dict[str, set] = {}
+        self._read_by_the_flow: Optional[frozenset] = None      # `_flow_read`
         #: Per streamed component, the tids each piece's ops produce, in piece order.
         self._produced: Dict[str, List[set]] = {}
         self._last_read: Dict[str, Dict[str, int]] = {}   # component -> {input name: last piece reading it}
@@ -246,19 +247,23 @@ class LayerStreamingStrategy(TritonStrategy):
                 f"budgeted.")
         return dag
 
+    def _flow_read(self, nbx_path) -> frozenset:
+        """The components whose executor the flow reads outside a graph, read from the container once."""
+        if self._read_by_the_flow is None:
+            from neurobrix.core.runtime.flow_reads import components_read_by_the_flow, index_of
+            self._read_by_the_flow = components_read_by_the_flow(self.context.topology, index_of(nbx_path))
+        return self._read_by_the_flow
+
     def _ensure_flow_reads(self, component_name: str, base: Any) -> None:
-        """Hold the component's non-block weights on its BASE executor, once, when a flow reads
-        it by name (`flow_reads_by_name`: the flow embeds its tokens from this executor's table, or
-        projects its logits with this head's weight) -
+        """Hold the component's non-block weights on its BASE executor, once, when the flow reads a table, a tied
+        weight or its head there (`flow_reads.components_read_by_the_flow`, the plan's own reader) -
         what a whole executor holds and a streamed base did not: Apple silicon's 30 "requires
         embed_tokens weight" refusals. Prism budgets these bytes as resident beside the pieces. Idempotent (a held
         key is not reloaded), and called on every entry, so a base unloaded between phases gets
         them back."""
-        from neurobrix.triton.prism.layer_partition import flow_reads_by_name
-        if not flow_reads_by_name(component_name, getattr(base, "_dag", None),
-                                  getattr(self.context, "topology", None)):
-            return                    # no flow reads this component by name: nothing to hold
         nbx_path = self._nbx_path(component_name)
+        if component_name not in self._flow_read(nbx_path):
+            return                    # the flow reads nothing of this component: nothing to hold
         streamed_specs = (getattr(self.context, "disk_stream_tensors", None) or {}).get(component_name) or {}
         if component_name not in self._non_block:            # read once, not per step
             self._non_block[component_name] = base.non_block_keys(nbx_path, component_name)
@@ -280,7 +285,7 @@ class LayerStreamingStrategy(TritonStrategy):
         executor's OWN dag, a segment executor asks the loader for precisely
         its own weights with nothing further to arrange.
         """
-        from neurobrix.triton.prism.layer_partition import LayerPartitioner, build_segment_graph, Segment
+        from neurobrix.triton.prism.layer_partition import build_segment_graph, Segment
         base = self.context.component_executors.get(component_name)
         if base is None:
             raise RuntimeError(
@@ -307,8 +312,6 @@ class LayerStreamingStrategy(TritonStrategy):
                 f"{2 * len(bounds)} op ids absent, e.g. {missing[0]!r}). The "
                 f"graph was transformed after Prism read it; re-plan rather "
                 f"than execute boundaries that no longer mean what they meant.")
-
-        nbx_path = self._nbx_path(component_name)
 
         # A segment executor is the COMPONENT's executor with a different
         # graph. Built from the base executor's own resolved configuration

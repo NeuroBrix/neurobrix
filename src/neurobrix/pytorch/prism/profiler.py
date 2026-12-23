@@ -143,49 +143,6 @@ class InputConfig:
     # a VLM's vision tower loads only for a request with an image or a video). None: not known - every tower is priced.
     inputs: Optional[frozenset] = None
 
-    def positional_symbol_map(self) -> Dict[str, int]:
-        """The POSITIONAL base, which GUESSES what each symbol id means.
-
-        It assumes the image legacy - `s0` batch, `s1` latent height, `s2`
-        latent width - and that assumption is wrong for every graph that says
-        otherwise. A video graph declares `s1: time`; bound positionally, the
-        time axis takes a spatial extent and every activation is mis-sized.
-
-        **This is a base, not an answer. Call `ActivationProfiler.build_symbol_map`,
-        which lays the graph's own declared names over this.** The name carries
-        the hypothesis now because a docstring did not carry it: the warning
-        below was already written here in August, in the function nobody called,
-        and it did not reach the caller who called this one.
-        """
-        height = self.height
-        width = self.width
-        batch_size = self.batch_size
-        vae_scale = self.vae_scale
-
-        # A model without a VAE has no latent grid. Dividing by a literal 8
-        # invented one, and the symbols it produced were then matched against
-        # graphs that never had them.
-        latent_h = height // vae_scale if (height and vae_scale) else None
-        latent_w = width // vae_scale if (width and vae_scale) else None
-
-        # Every entry is OMITTED when its value does not exist, rather than
-        # filled with a literal. `seq_len or 128` stood here, and a map that
-        # answers 128 for a sequence nobody declared is a guess wearing an
-        # answer's clothes.
-        symbol_map = {}
-        for k, v in (("batch_size", batch_size), ("height", height),
-                     ("width", width), ("s0", batch_size),
-                     ("s1", latent_h), ("s2", latent_w),
-                     ("latent_h", latent_h), ("latent_w", latent_w),
-                     ("seq_len", self.seq_len), ("sequence_length", self.seq_len)):
-            if v is not None:
-                symbol_map[k] = v
-        if latent_h is not None and latent_w is not None:
-            symbol_map["s3"] = latent_h * latent_w          # flattened spatial
-            symbol_map["latent_hw"] = latent_h * latent_w
-
-        return symbol_map
-
 
 # ---------------------------------------------------------------------------
 # D2-ENCODER - linear-downscale graph classifier (shared Prism machinery)
@@ -766,7 +723,8 @@ class ActivationProfiler:
 
     def build_symbol_map(self, input_config: InputConfig,
                          placement_floor: bool = False, flow: bool = True) -> Dict[str, int]:
-        """Symbol map for THIS graph: positional base + name-driven overrides.
+        """{symbol id: extent} of THIS graph at the request: each symbol its table declares, bound by its NAME, then by
+        the request's flow. A symbol the table gives no build extent is refused by name.
 
         `placement_floor=True` (PLACEMENT estimates only - never the
         per-request paths): no symbol whose binding is a guess binds BELOW its
@@ -784,22 +742,12 @@ class ActivationProfiler:
         the container defaults (registry-driven) - is a build-toolchain
         contract evolution, filed separately; the floor removes the
         under-build class without inventing data.
-
-        The positional convention in InputConfig.positional_symbol_map (s1=latent_h,
-        s2=latent_w) is the image legacy. Graphs that carry a
-        `symbolic_context.symbols` table with NAMED symbols (video: s1=time,
-        s2=height, s3=width; image: height/width; LLM: seq_len) get each
-        symbol id bound by NAME from the runtime input config - the only
-        correct mapping for video, where the positional guess binds the time
-        axis to latent_h and mis-sizes every activation. Unnamed/legacy
-        graphs keep the positional map untouched (R23); for image graphs the
-        named values coincide with the positional ones, so the override is
-        value-identical there.
         """
-        symbol_map = input_config.positional_symbol_map()
+        symbol_map: Dict[str, int] = {}
         syms = (self.dag.get("symbolic_context") or {}).get("symbols") or {}
-        if not isinstance(syms, dict) or not syms:
+        if not syms:                                     # a graph of fixed extents
             return symbol_map
+        built_at = self.sample_symbol_map()
         vae_scale = input_config.vae_scale
         # A graph with NO vae_scale has no latent space, so its spatial symbols
         # ARE the pixel extents and bind to the request directly. They used to
@@ -850,10 +798,10 @@ class ActivationProfiler:
         pixel_space = is_downscale_graph(self.dag)
         born = output_symbols(self.dag)                  # sized last, from the request's own extents
         for sid, info in syms.items():
-            if not isinstance(info, dict) or sid in born:
+            if sid in born:
                 continue
             name = info.get("name")
-            built = info.get("trace_value")
+            built = built_at[sid]
             if pixel_space and name in ("time", "height", "width"):
                 if name == "time" and input_config.chunk_frames is not None:
                     symbol_map[sid] = int(input_config.chunk_frames)
@@ -861,11 +809,10 @@ class ActivationProfiler:
                 if name == "time" and input_config.num_frames:
                     symbol_map[sid] = input_config.num_frames
                     continue
-                if name == "height":
-                    symbol_map[sid] = input_config.height
-                    continue
-                if name == "width":
-                    symbol_map[sid] = input_config.width
+                if name != "time":
+                    if getattr(input_config, name) is None:
+                        self._raise_missing_axis(name)
+                    symbol_map[sid] = getattr(input_config, name)
                     continue
                 # "time" without a runtime num_frames: fall through to the
                 # standard binding below (build value).
@@ -875,10 +822,8 @@ class ActivationProfiler:
                 # CFG-built transformers batch=2). Binding the CFG batch here
                 # doubled every Sana 4Kpx VAE activation estimate and flipped
                 # its validated single_gpu+tiling plan to weight_sharding
-                # (R23 regression caught by the legacy-vs-new plan probe).
-                # Matches the legacy concrete-shape behavior exactly.
-                symbol_map[sid] = input_config.batch_size if sid in embeds_batch_sids else (
-                    built if isinstance(built, int) else input_config.batch_size)
+                # (R23 regression caught by a plan probe).
+                symbol_map[sid] = input_config.batch_size if sid in embeds_batch_sids else built
             elif name == "time" and input_config.chunk_frames is not None:
                 symbol_map[sid] = int(input_config.chunk_frames)
             elif name in ("time", "height", "width"):
@@ -888,11 +833,8 @@ class ActivationProfiler:
                 elif sid not in flow_ovr:
                     self._raise_missing_axis(name)
             elif name in ("seq_len", "sequence_length"):
-                symbol_map[sid] = input_config.seq_len or (
-                    built if isinstance(built, int) else 128)
-            elif isinstance(built, int):
-                # Unknown named symbol: build value (matches the build, never
-                # worse than the legacy positional guess).
+                symbol_map[sid] = input_config.seq_len or built
+            else:                                        # an input's value (`val_*`): the flow's map binds it below
                 symbol_map[sid] = built
             # The floor is for a binding that is a GUESS (a `seq_len` axis taking the global text
             # length, the 2026-08-10 case), never for an extent the request states: frames, height
@@ -901,7 +843,7 @@ class ActivationProfiler:
             # size, built at 480x832 - priced its width at the build's 104 latent columns where it
             # asked for 60: a 104x104 grid, the transformer 18.04 GiB instead of 10.41, and the plan
             # fell from lazy_sequential to cpu_streaming (2026-09-29).
-            if (placement_floor and isinstance(built, int)
+            if (placement_floor
                     and name not in ("time", "height", "width")
                     and sid not in embeds_batch_sids
                     and sid in symbol_map
@@ -929,26 +871,14 @@ class ActivationProfiler:
         build should cost about 4x, and when it does not, the difference is the
         finding.
 
-        REFUSES a graph that declares symbols without build values rather than
-        returning a partial map: a symbol missing from the map falls back to a
-        positional guess downstream, which is the failure this exists to remove.
+        A symbol the graph gives no build extent is refused by name.
         """
-        syms = (self.dag.get("symbolic_context") or {}).get("symbols") or {}
-        out, missing = {}, []
-        for sid, info in syms.items():
-            if not isinstance(info, dict):
-                continue
-            built = info.get("trace_value")
-            if isinstance(built, int):
-                out[sid] = built
-            else:
-                missing.append(f"{sid} '{info.get('name')}'")
-        if missing:
-            raise ValueError(
-                "REFUSED: this graph declares symbols with no build-time value "
-                f"({', '.join(missing)}). A partial symbol map is completed by a "
-                "positional guess downstream, and a guess is what this call "
-                "exists to avoid. Pass an explicit InputConfig.")
+        out = {}
+        for sid, info in ((self.dag.get("symbolic_context") or {}).get("symbols") or {}).items():
+            if not isinstance(info.get("trace_value"), int):
+                raise ValueError(f"ZERO FALLBACK: the graph's symbol {sid} ('{info.get('name')}') states no build "
+                                 "extent (symbolic_context.symbols, its trace_value)")
+            out[sid] = info["trace_value"]
         return out
 
 
@@ -1053,13 +983,8 @@ class ActivationProfiler:
 
     def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
         """`tid`'s shape bound by `symbol_map` (the walk's own resolution), for a reader that walks the graph its own
-        way (pytorch/prism/sequence_graph_reserve.py); a trusted dimension expression that does not evaluate at this
-        request is refused by name (`_resolve_shape(strict=True)`), never read at its build value."""
-        try:
-            return [int(d) for d in self._resolve_shape(self.tensors.get(tid, {}), symbol_map, strict=True)]
-        except ValueError as exc:
-            raise ValueError(f"ZERO FALLBACK: a dimension of {tid} is an expression that does not evaluate to a size at "
-                             f"this request ({exc}); its build value is not this request's") from exc
+        way (pytorch/prism/sequence_graph_reserve.py)."""
+        return self._resolve_shape(self.tensors[tid], symbol_map)
 
     @staticmethod
     def weight_transposes_free(input_config, comp_name: str) -> bool:
@@ -1165,25 +1090,11 @@ class ActivationProfiler:
         Returns:
             ActivationProfile with peak memory info
         """
-        # NO CONFIG MEANS THE BUILD, NOT A 1024x1024 BATCH-2 IMAGE REQUEST.
-        # `InputConfig()`'s defaults are a request the container never received,
-        # and binding them through the positional base put a video component's
-        # time axis on a spatial extent with nothing in the output saying so.
-        # The extents the graph was built at are the one configuration it is
-        # known to have witnessed, so that is what an unparameterised profile
-        # reports -- and the profile says which of the two it is.
-        binding = "request"
-        if input_config is None:
-            input_config = InputConfig()
-            binding = "build"
-
-        if binding == "build":
-            symbol_map = self.sample_symbol_map()
-        else:
-            # Build symbol map for shape resolution (positional base + this
-            # graph's name-driven symbol overrides - video time/height/width).
-            symbol_map = self.build_symbol_map(
-                input_config, placement_floor=placement_floor)
+        # No request: the extents the graph was built at, the one configuration it is known to have witnessed.
+        binding = "build" if input_config is None else "request"
+        symbol_map = (self.sample_symbol_map() if input_config is None else
+                      self.build_symbol_map(input_config, placement_floor=placement_floor))
+        input_config = input_config or InputConfig()
 
         # Initialize tracking
         peak_bytes = 0
@@ -1654,157 +1565,10 @@ class ActivationProfiler:
             live_before_op=live_before_op,
         )
 
-    def _resolve_shape(self, tensor_meta: Dict[str, Any], symbol_map: Dict[str, int], strict: bool = False) -> List[int]:
-        """
-        Resolve symbolic shape to concrete values. `strict`: a trusted dimension expression that does not evaluate
-        at `symbol_map` raises instead of taking the build value.
-
-        Handles:
-        - Symbolic dims: 's0', 's1', 'batch_size', etc.
-        - Integer dims: passed through
-        - String expressions: basic substitution
-
-        Example:
-            symbolic: ['s0', 4096, 's1', 's2']
-            symbol_map: {'s0': 2, 's1': 128, 's2': 128}
-            -> [2, 4096, 128, 128]
-        """
-        shape = tensor_meta.get("shape", [])
-
-        # Symbolic expression trees take precedence over the concrete shape.
-        # Graphs built with a frugal stimulus (video VAEs at [1,16,T0,h0,w0])
-        # store the TINY build values in `shape` and the real symbolic dims as
-        # expression trees in `symbolic_shape.dims` ({symbol,mul,add,floordiv,
-        # ...} nodes). Estimating from the concrete build shape made every
-        # video activation look like a few MB - the 23 GiB Wan f81 VAE
-        # upsample never reached overflow_ops and op-level tiling never
-        # fired. Per-dim fallback to the concrete value keeps non-symbolic
-        # graphs byte-identical (R23).
-        sym_shape = tensor_meta.get("symbolic_shape")
-        if isinstance(sym_shape, dict):
-            dims = sym_shape.get("dims")
-            if isinstance(dims, list) and dims:
-                resolved = []
-                for i, d in enumerate(dims):
-                    cv = shape[i] if i < len(shape) and isinstance(shape[i], int) else 1
-                    # TRUST GATE: an expression is only used if its own build
-                    # annotation reproduces the concrete build dim. Some image
-                    # graphs carry mis-associated product expressions (e.g. a
-                    # Sana _unsafe_view dim whose expr build is 8.4e14 against
-                    # a concrete dim of 1) - evaluating those exploded peak
-                    # estimates to absurdity. Self-consistency at build is the
-                    # discriminator: valid exprs (video frugal-build graphs)
-                    # evaluate at runtime dims; invalid or unannotated ones
-                    # fall back to the concrete value (legacy behavior, R23).
-                    if isinstance(d, dict):
-                        tv = d.get("trace", d.get("trace_value"))
-                        if not (isinstance(tv, int) and tv == cv):
-                            resolved.append(cv)
-                            continue
-                    elif isinstance(d, int) and not isinstance(d, bool) and d != cv:
-                        # A bare integer cannot vary with any symbol, so one
-                        # that differs from the witnessed build dim is a
-                        # corrupted annotation (2026-09-06: 98 component
-                        # graphs of the zoo carry another tensor's extent
-                        # in an output slot - Kokoro's decoder conv put its
-                        # input length, 15361, in the batch slot and was
-                        # sized at 19.2 GB, sending an 82M model to the host
-                        # on every 16 GB card). The build value is the truth.
-                        resolved.append(cv)
-                        continue
-                    try:
-                        v = self._eval_dim_expr(d, symbol_map, strict=strict)
-                    except Exception:
-                        if strict:
-                            raise
-                        v = None
-                    if not isinstance(v, int) or v < 0:
-                        if strict:
-                            raise ValueError(f"{d!r} evaluates to {v!r}")
-                        v = cv
-                    resolved.append(v)
-                return resolved
-
-        resolved = []
-        for dim in shape:
-            if isinstance(dim, int):
-                resolved.append(dim)
-            elif isinstance(dim, str) and (dim in symbol_map or dim.isdigit()):
-                resolved.append(symbol_map[dim] if dim in symbol_map else int(dim))
-            elif strict:
-                raise ValueError(f"the dimension {dim!r} is " + ("bound by no symbol of the request"
-                                                               if isinstance(dim, str) else "neither a size nor a symbol"))
-            elif isinstance(dim, str):
-                resolved.append(self._infer_symbol(dim, symbol_map))          # inferred from its pattern
-            else:
-                resolved.append(1)                                            # an unknown type: 1
-
-        return resolved
-
-    def _eval_dim_expr(self, node: Any, symbol_map: Dict[str, int], strict: bool = False) -> int:
-        """Evaluate one `symbolic_shape.dims` expression node, through the ONE evaluator every
-        runtime resolver uses (core/runtime/symexpr.py), in the shape slot (a real refuses).
-
-        A symbol absent from `symbol_map` answers its recorded build value, and a node outside
-        the vocabulary its own build value - profiling estimation only, as before; `strict`:
-        both raise instead (a reader that sizes this request's allocations, `tensor_shape`).
-        """
-        def symbol(sid, n):
-            if sid in symbol_map:
-                return int(symbol_map[sid])
-            if strict:
-                raise ValueError(f"unbound symbol {sid}")
-            if n is None:                       # a bare string leaf
-                return self._infer_symbol(sid, symbol_map)
-            tv = n.get("trace", n.get("trace_value"))
-            if isinstance(tv, int):
-                return tv
-            raise ValueError(f"unbound symbol {sid}")
-        try:
-            return _symexpr.evaluate(node, symbol, _symexpr.SHAPE)
-        except _symexpr.UnknownExpression:
-            tv = node.get("trace", node.get("trace_value")) if isinstance(node, dict) else None
-            if isinstance(tv, int) and not strict:
-                return tv
-            raise ValueError(f"unsupported dim expression node: {node!r}")
-
-    def _infer_symbol(self, symbol: str, symbol_map: Dict[str, int]) -> int:
-        """
-        Infer value for unknown symbol.
-
-        Patterns:
-        - s0, s1, s2, ... -> try symbol_map
-        - head*, num_heads -> default 8-32
-        - hidden*, dim -> default 1024-4096
-        """
-        # Conservative defaults for unknown symbols (profiling estimation only).
-        # These are intentionally small to avoid overestimating memory.
-        # Actual values are resolved from topology when available.
-        defaults = {
-            "num_heads": 1,
-            "head_dim": 1,
-            "hidden_dim": 1,
-            "embed_dim": 1,
-            "vocab_size": 1,
-        }
-
-        # Try pattern matching
-        lower = symbol.lower()
-
-        for pattern, value in defaults.items():
-            if pattern in lower:
-                return value
-
-        # Try s0, s1, s2 pattern
-        if symbol.startswith('s') and symbol[1:].isdigit():
-            idx = int(symbol[1:])
-            if f"s{idx}" in symbol_map:
-                return symbol_map[f"s{idx}"]
-
-        raise ValueError(
-            f"ZERO FALLBACK: Unknown symbol '{symbol}' in shape expression. "
-            f"Available symbols: {list(symbol_map.keys())}"
-        )
+    def _resolve_shape(self, tensor_meta: Dict[str, Any], symbol_map: Dict[str, int]) -> List[int]:
+        """The tensor's extents at the symbols `symbol_map` (`symexpr.tensor_extents`: an extent the graph does not
+        give is refused by name)."""
+        return _symexpr.tensor_extents(tensor_meta.get("tensor_id"), tensor_meta, symbol_map)
 
     def _compute_size(
         self,

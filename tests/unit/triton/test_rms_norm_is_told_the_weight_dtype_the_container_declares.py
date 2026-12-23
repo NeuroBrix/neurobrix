@@ -29,7 +29,8 @@ def _recorder():
     return rms_norm, seen
 
 
-RECORD = {"op_type": "custom::rms_norm", "input_dtypes": ["float32", "bfloat16"], "output_dtypes": ["bfloat16"]}
+RECORD = {"op_type": "custom::rms_norm", "input_dtypes": ["float32", "bfloat16"], "output_dtypes": ["bfloat16"],
+          "attributes": {"kwargs": {"epsilon": 1e-5}}}
 
 
 @pytest.mark.parametrize("declared,want", [("bfloat16", DType.bfloat16), ("torch.float16", DType.float16),

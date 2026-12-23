@@ -29,6 +29,11 @@ def _no_symbol(sid, node):
     raise symexpr.ExpressionError(f"a literal dim cannot name a symbol ({sid!r}): {node!r}")
 
 
+def declared_dims(spec: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """The dims a graph declares for one tensor: an int where it freezes the axis, None where it leaves it open."""
+    return tuple(_input_dim(dim) for dim in (spec.get("symbolic_shape") or {}).get("dims") or spec["shape"])
+
+
 def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[Optional[int], ...]]:
     """First input tensor shape of the component's graph (DATA-DRIVEN, both branches read it): an int per dim
     the graph freezes, None per dim it declares symbolic (a variable extent, whatever its trace value)."""
@@ -36,13 +41,12 @@ def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[O
         return None
     executor = ctx.executors.get(comp_name)
     dag = getattr(executor, "_dag", None) if executor is not None else None
-    if dag is None:
-        return None
-    for tid, spec in dag.get("tensors", {}).items():
-        if spec.get("type") == "input" or spec.get("input_name") is not None or tid.startswith("input::"):
-            dims = (spec.get("symbolic_shape") or {}).get("dims") or spec.get("shape", [])
-            return tuple(_input_dim(dim) for dim in dims)
-    return None
+    return None if dag is None else first_input_dims(dag)
+
+
+def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """`declared_dims` of the graph's first input, the one a front end feeds."""
+    return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -270,14 +274,18 @@ class AudioTokenCodec(NamedTuple):
         return sum(len(places) for places in self.layout.values())
 
 
-def auxiliary_weights(weights: Mapping[str, Any], declared: Mapping[str, str], where: str) -> Dict[str, Any]:
-    """The weights a stage's flow reads beside its component's graph, by the names the stage declares for them
-    (`auxiliary_weights`: name -> key of the component's store). A declared weight the store does not hold is refused
-    by name: a flow that went on without it would compute another model."""
-    missing = {name: key for name, key in declared.items() if key not in weights}
+def auxiliary_weights(executor, stage: Mapping[str, Any]) -> Dict[str, Any]:
+    """The weights a flow reads beside the graph of `stage`'s component, by the names the stage declares for them
+    (`auxiliary_weights`: name -> key of the component's store, contract 2.7.5). A declared weight the component's
+    `executor` does not hold is refused by name: a flow that went on without it would compute another model."""
+    from neurobrix.core.config.container_contract import read_fact
+    where = f"topology.json flow.audio.stages['{stage['component']}']"
+    declared = read_fact(stage, "auxiliary_weights", where=where, kind=dict)
+    held = {name: executor.held_weight(key) for name, key in declared.items()}
+    missing = {name: declared[name] for name, weight in held.items() if weight is None}
     if missing:
         raise RuntimeError(f"ZERO FALLBACK: {where} declares auxiliary weights its component does not hold: {missing}.")
-    return {name: weights[key] for name, key in declared.items()}
+    return held
 
 
 def speech_start_positions(defaults, where: str) -> List[int]:

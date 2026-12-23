@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.module.audio.vlm_sound import read_sound, sound_facts
+from neurobrix.core.module.audio.vlm_sound import FRAMES as FRAME_TYPES, one_window, read_sound, sound_facts, whisper_windows
+from tests.unit.vlm_container import FRONT_ENDS, front_end
 
 MEL = {"type": "semicausal_log_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 320, "hop_length": 160,
        "n_mels": 128, "dither": 0.0, "preemphasis": 0.0, "mel_floor": 0.001, "fmin": 0.0, "fmax": 8000.0,
@@ -42,7 +43,7 @@ def _clip(root, samples=SAMPLES):
 
 @pytest.mark.parametrize("side", ["right", "left"])
 def test_the_frames_and_their_mask_are_the_creators(side, tmp_path):
-    sound = read_sound(_clip(tmp_path), sound_facts(_container(tmp_path, {**MEL, "padding_side": side})))
+    sound = read_sound(_clip(tmp_path), sound_facts(_container(tmp_path, {**MEL, "padding_side": side}), FRAME_TYPES))
     assert sound.frames.shape == (1, 21, 128) and sound.frames.dtype == np.float32
     assert np.abs(sound.frames[0][np.ix_(*AT)] - np.array(FRAMES[side])).max() < 1e-4
     assert sound.real.dtype == bool and sound.real.tolist() == [[True] * 20 + [side == "left"]]
@@ -51,12 +52,12 @@ def test_the_frames_and_their_mask_are_the_creators(side, tmp_path):
 @pytest.mark.parametrize("samples,frames", [(640, 3), (641, 4), (768, 4)])
 def test_a_frame_is_cut_with_the_sample_after_it(samples, frames, tmp_path):
     """The creator cuts windows of one sample more than the frame, so a last frame that ends the sound is not one."""
-    facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 480000}))
+    facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 480000}), FRAME_TYPES)
     assert read_sound(_clip(tmp_path, samples), facts).frames.shape[1] == frames
 
 
 def test_a_long_sound_is_cut_at_the_container_s_bound(tmp_path):
-    facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 1600}))
+    facts = sound_facts(_container(tmp_path, {**MEL, "max_samples": 1600}), FRAME_TYPES)
     long, short = read_sound(_clip(tmp_path), facts), read_sound(_clip(tmp_path, 1600), facts)
     assert np.array_equal(long.frames, short.frames)
 
@@ -64,36 +65,72 @@ def test_a_long_sound_is_cut_at_the_container_s_bound(tmp_path):
 @pytest.mark.parametrize("change", [{"fmin": 300.0}, {"fmax": 4000.0}, {"mel_floor": 0.1}, {"n_fft": 1024}])
 def test_each_setting_of_the_mel_is_the_container_s(change, tmp_path):
     clip = _clip(tmp_path)
-    plain = read_sound(clip, sound_facts(_container(tmp_path, MEL))).frames
-    assert not np.allclose(plain, read_sound(clip, sound_facts(_container(tmp_path, {**MEL, **change}))).frames)
+    plain = read_sound(clip, sound_facts(_container(tmp_path, MEL), FRAME_TYPES)).frames
+    assert not np.allclose(plain, read_sound(clip, sound_facts(_container(tmp_path, {**MEL, **change}), FRAME_TYPES)).frames)
 
 
 def test_raw_samples_are_cut_in_rows_and_only_the_last_is_filled(tmp_path):
-    sound = read_sound(_clip(tmp_path), sound_facts(_container(tmp_path, RAW)))
+    sound = read_sound(_clip(tmp_path), sound_facts(_container(tmp_path, RAW), FRAME_TYPES))
     assert sound.real is None and sound.frames.shape == (1, 6, 640) and sound.frames.dtype == np.float32
     flat = sound.frames.reshape(-1)
     assert flat[SAMPLES - 1] != 0 and not flat[SAMPLES:].any()
-    assert read_sound(_clip(tmp_path, 1280), sound_facts(_container(tmp_path, RAW))).frames.shape == (1, 2, 640)
+    assert read_sound(_clip(tmp_path, 1280), sound_facts(_container(tmp_path, RAW), FRAME_TYPES)).frames.shape == (1, 2, 640)
 
 
 @pytest.mark.parametrize("audio", [MEL, RAW], ids=lambda a: a["type"])
 def test_every_fact_the_front_end_reads_is_refused_when_absent(audio, tmp_path):
     for key in audio:
         with pytest.raises(ContractRefusal, match=f"'{key}'"):
-            sound_facts(_container(tmp_path, {k: v for k, v in audio.items() if k != key}))
+            sound_facts(_container(tmp_path, {k: v for k, v in audio.items() if k != key}), FRAME_TYPES)
 
 
 @pytest.mark.parametrize("change", [{"type": "whisper_mel"}, {"hop_length": 0}, {"padding_side": "both"},
                                     {"dither": 0.0001}, {"preemphasis": 0.97}], ids=lambda c: next(iter(c)))
 def test_a_value_the_engine_does_not_compute_is_refused_by_name(change, tmp_path):
     with pytest.raises(ContractRefusal, match=f"'{next(iter(change))}'"):
-        sound_facts(_container(tmp_path, {**MEL, **change}))
+        sound_facts(_container(tmp_path, {**MEL, **change}), FRAME_TYPES)
 
 
 def test_a_model_that_takes_no_sound_and_a_sound_without_a_frame_are_refused(tmp_path):
     with pytest.raises(ContractRefusal, match="'audio' is null"):
-        sound_facts(_container(tmp_path, None))
+        sound_facts(_container(tmp_path, None), FRAME_TYPES)
     with pytest.raises(RuntimeError, match="no sample"):
-        read_sound(_clip(tmp_path, 0), sound_facts(_container(tmp_path, RAW)))
+        read_sound(_clip(tmp_path, 0), sound_facts(_container(tmp_path, RAW), FRAME_TYPES))
     with pytest.raises(RuntimeError, match="no frame"):
-        read_sound(_clip(tmp_path, 100), sound_facts(_container(tmp_path, MEL)))
+        read_sound(_clip(tmp_path, 100), sound_facts(_container(tmp_path, MEL), FRAME_TYPES))
+
+
+# -- Whisper's log-mel, against `transformers` 5.5.1 `WhisperFeatureExtractor` on the same clip -------------------------
+
+BINS, INSTANTS = (0, 3, 40, 79), (0, 1, 10, 19)
+WHISPER = {
+    "qwen3_omni": [[1.11325, 0.54048, -0.00637, -0.55521], [1.24073, 0.99549, 0.23283, -0.33352],
+                   [0.3203, -0.18739, -0.60727, -0.60727], [-0.02333, -0.02755, -0.0381, -0.03798]],
+    "minicpm": [[1.18901, 0.61624, 0.06939, -0.47945], [1.16625, 1.29133, 1.07554, 0.11768],
+                [0.02519, -0.48102, -0.68412, -0.68412], [-0.46239, -0.68412, -0.68412, -0.68412]]}
+
+
+@pytest.mark.parametrize("creator,samples,windows", [
+    ("qwen3_omni", 3340, [(128, 20)]), ("minicpm", 3340, [(80, 21)]), ("qwen3_omni", 700000, [(128, 4375)]),
+    ("minicpm", 700000, [(80, 3000), (80, 1375)]), ("minicpm", 480000, [(80, 3000)])])
+def test_a_sound_is_heard_whole_or_in_windows_as_its_creator_hears_it(creator, samples, windows, tmp_path):
+    """Over its own length the last piece of a frame is dropped; in a window filled with zeros it is one more frame."""
+    front_end(tmp_path, creator)
+    heard = whisper_windows(tmp_path, str(_clip(tmp_path, samples)))
+    assert [mel.shape for mel in heard] == windows and all(mel.dtype == np.float32 for mel in heard)
+    if samples == SAMPLES:
+        assert np.abs(heard[0][np.ix_(BINS, INSTANTS)] - np.array(WHISPER[creator])).max() < 1e-4
+
+
+def test_a_model_that_reads_one_window_refuses_two(tmp_path):
+    front_end(tmp_path, "minicpm")
+    assert one_window(tmp_path, str(_clip(tmp_path))).shape == (80, 21)
+    with pytest.raises(RuntimeError, match="makes 2 windows"):
+        one_window(tmp_path, str(_clip(tmp_path, 480001)))
+
+
+@pytest.mark.parametrize("key", ["type", "windowing", "sample_rate", "n_fft", "hop_length", "n_mels", "n_samples"])
+def test_every_fact_of_the_windows_is_refused_when_absent(key, tmp_path):
+    front_end(tmp_path, "minicpm", audio={k: v for k, v in FRONT_ENDS["minicpm"]["audio"].items() if k != key})
+    with pytest.raises(ContractRefusal, match=f"'{key}'"):
+        whisper_windows(tmp_path, str(_clip(tmp_path)))

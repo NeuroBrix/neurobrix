@@ -304,7 +304,6 @@ class GraphExecutor:
         self._op_uid_followers: Dict[str, Callable] = {}
         self._op_followers: Dict[str, Callable] = {}
         self._triton_followers: Dict[str, Callable] = {}
-        self._last_symbols = {}  # For CFG batch inference
         self._component_name = "unknown"
         # POINT 2bis - cache_path of the .nbx archive this executor's
         # component lives in. Set by ExecutorFactory.create after
@@ -490,7 +489,7 @@ class GraphExecutor:
         """
         pass
 
-    def set_moe_config(self, norm_topk_prob: bool = True) -> None:
+    def set_moe_config(self, norm_topk_prob: bool) -> None:
         """Set MoE routing configuration from lm_config.
 
         TIMING FIX: MoE fusion runs in __init__ (before this is called) and
@@ -1661,9 +1660,8 @@ class GraphExecutor:
         """Load the component's NON-BLOCK weights onto this executor, and nothing else.
 
         For a `layer_streaming` base executor: its pieces hold the weights their ops read, and
-        the flow reads the token embedding (and, per flow, a head or a norm) BY NAME from this
-        executor, outside the graph (`_get_embed_weight`, the audio-LLM stage, the triton
-        session). The loader's rule for a whole component already keeps every non-block key for
+        the flow reads the token table it declares, or a weight tied to it, from this
+        executor, outside the graph (`core/runtime/flow_reads.py`). The loader's rule for a whole component already keeps every non-block key for
         exactly that reader (`consumed_in_loader_space`); a weightless base broke it - the
         Mac's 30 "requires embed_tokens weight" refusals. `_load_args` is left unset on purpose,
         so a later rewrite (`set_moe_config`) does not load the whole component onto the base.
@@ -2230,74 +2228,8 @@ class GraphExecutor:
         # Avoid creating new TensorResolver for each input (was O(N) allocations)
         dtype_resolver = self._torch_side("core.runtime.graph.tensor_resolver").TensorResolver(ctx)
 
-        # Batch hint for rank alignment: the modal leading dim across the
-        # component's tensor inputs (CFG batching doubles dim0 EVERYWHERE, so
-        # any input whose alignment would break batch coherence is wrong).
-        _dim0s = [int(v.shape[0]) for v in inputs.values()
-                  if self._torch_side().is_torch_value(v) and v.ndim >= 1]
-        _batch_hint = max(set(_dim0s), key=_dim0s.count) if _dim0s else None
-
         for input_name, val in inputs.items():
             if self._torch_side().is_torch_value(val):
-                # Rank-align to the graph input contract. A custom component
-                # class may take an input with an extra STRUCTURAL unit dim vs
-                # the standard flow tensor (Allegro-TI2V caption_projection:
-                # encoder_hidden_states is [B, 1, S, D]; the flow provides the
-                # standard 3D [B, S, D]) - the vendor pipeline unsqueezes at
-                # the boundary and so must we. Data-driven from graph.json,
-                # zero model knowledge: insert a unit dim ONLY where the build
-                # shape is concretely 1 AND no shape symbol sources from that
-                # dim (symbol-sourced dims - batch, seq - legitimately vary
-                # and are never insertion points). Ambiguity (≠1 candidate)
-                # leaves the tensor untouched; the shape resolver then reports
-                # as before.
-                if self._dag is not None and val.ndim > 0:
-                    _spec = self._dag.get("tensors", {}).get(f"input::{input_name}")
-                    _sshape = _spec.get("shape") if isinstance(_spec, dict) else None
-                    if (isinstance(_sshape, list)
-                            and len(_sshape) == val.ndim + 1
-                            and self._shape_resolver is not None):
-                        _sym_dims = set()
-                        for _si in getattr(self._shape_resolver, "_symbols", {}).values():
-                            _src = _si.get("source", "")
-                            if _src.startswith(f"input::{input_name}::dim_"):
-                                try:
-                                    _sym_dims.add(int(_src.rsplit("dim_", 1)[1]))
-                                except ValueError:
-                                    pass
-                        _cands = []
-                        for _pos, _d in enumerate(_sshape):
-                            # A symbolized dim can still be a structural unit
-                            # (the builder symbolizes build-value-1 dims too);
-                            # candidacy is decided by the simulation checks
-                            # below (concrete-unit facing + batch coherence),
-                            # not by symbol presence alone.
-                            if _d != 1:
-                                continue
-                            # Simulate the insertion and validate against the
-                            # build shape: every spec dim that is CONCRETELY 1
-                            # must face a runtime 1 - a structural unit dim
-                            # never varies - EXCEPT position 0 (batch-first
-                            # convention: a batch built at 1 legitimately
-                            # becomes 2 under CFG batching). Symbolic/non-unit
-                            # dims vary freely. Exactly one surviving
-                            # candidate = unambiguous insertion.
-                            _sim = list(val.shape[:_pos]) + [1] + list(val.shape[_pos:])
-                            # Batch coherence: dim0 after insertion must match
-                            # the component-wide batch (CFG batches ALL inputs).
-                            if _batch_hint is not None and _sim[0] != _batch_hint:
-                                continue
-                            _ok = True
-                            for _i, _sd in enumerate(_sshape):
-                                if _i == _pos or _i in _sym_dims or _i == 0:
-                                    continue
-                                if _sd == 1 and _sim[_i] != 1:
-                                    _ok = False
-                                    break
-                            if _ok:
-                                _cands.append(_pos)
-                        if len(_cands) == 1:
-                            val = val.unsqueeze(_cands[0])
                 # Convert to expected dtype from graph; a built float64 is held as this device
                 # stores it (`DtypeEngine.storage_dtype`, the one owner of that narrowing)
                 expected_dtype = dtype_resolver.get_input_dtype(input_name)
@@ -2325,15 +2257,8 @@ class GraphExecutor:
         # Bind symbolic shapes from actual inputs
         if self._symbolic_shapes_enabled and self._shape_resolver:
             self._shape_resolver.bind_from_inputs(tensor_inputs)
-            bound = self._shape_resolver.get_bound_symbols()
-
-            if bound:
-                self._last_symbols = bound  # Store for CFG batch inference
-
 
         return ctx
-
-
 
     def _value_fingerprint(self, t):
         """Sample 5 values from a tensor (torch.Tensor or NBXTensor) at
@@ -2911,185 +2836,41 @@ class GraphExecutor:
         store = self._ctx.tensor_store if self._ctx is not None else {}
         return {t: store[t] for t in tids if store.get(t) is not None}
 
-    def get_hidden_states(
-        self,
-        expected_hidden_dim: int = 4096,
-        expected_batch_size: Optional[int] = None
-    ) -> Optional[Any]:
-        """
-        Extract hidden states from the last execution (for LLM models).
-
-        Two strategies (family-aware):
-        1. Graph output IS hidden_states (no lm_head in graph, e.g. DeepSeek MoE):
-           → Use graph output tensor directly if last dim == expected_hidden_dim
-        2. Graph includes lm_head (output is logits, e.g. Janus):
-           → Find last mm, get its first input (hidden_states before projection)
-
-        Args:
-            expected_hidden_dim: Expected hidden dimension (e.g., 4096 for 7B, 2048 for MoE)
-            expected_batch_size: Expected batch size (e.g., 2 for CFG). If None, inferred.
-
-        Returns:
-            Hidden states tensor [batch, seq_len, hidden_dim] or None
-        """
-        # Triton mode: tensor_store is not populated (execution lives in
-        # the TritonSequence arena, not self._ctx). Read the persistent
-        # tid's slot directly from the triton sequence's arena.
-        if self.mode in ("triton", "triton_sequential"):
-            return self._get_hidden_states_triton(
-                expected_hidden_dim, expected_batch_size)
-
-        # A streamed base reads what its pieces left (`_pieces_capture`); any
-        # other executor reads its own last run.
-        if self._pieces_capture is not None:
-            store = self._pieces_capture
-        elif self._ctx is not None:
-            store = self._ctx.tensor_store
-        else:
-            return None
-
-        # Strategy 1: Check graph output - if last dim matches hidden_dim,
-        # the graph outputs hidden_states directly (no lm_head in graph).
+    def get_hidden_states(self, expected_hidden_dim: int, expected_batch_size: int) -> Optional[Any]:
+        """The decoder's rows of the last run as [batch, sequence, `expected_hidden_dim`], in the branch's own tensor:
+        the graph's output of that width, else the first input of its last product (a graph that ends on its own head,
+        its capture armed by `enable_hidden_states_capture` before the first run). None when neither has that width:
+        the last product of a graph whose head is another component is a feed-forward layer of another width."""
         assert self._dag is not None
-        for tid in _primary_output_tids(self._dag):
-            tensor = store.get(tid)
-            if tensor is not None and tensor.shape[-1] == expected_hidden_dim:
-                result = self._reshape_hidden(tensor, expected_hidden_dim, expected_batch_size)
-                if result is not None:
-                    return result
+        pieces = self._pieces_capture           # a streamed base reads what its pieces left
 
-        # Strategy 2: Find last mm op (lm_head projection), get its input.
-        assert self._dag is not None
-        execution_order = self._dag.get("execution_order", [])
-        last_mm_uid = None
-        for op_uid in reversed(execution_order):
-            op_data = self._dag["ops"].get(op_uid, {})
-            if op_data.get("op_type") in ("aten::mm", "mm"):
-                last_mm_uid = op_uid
-                break
-
-        if not last_mm_uid:
+        def gather(tids):
+            return self.tensors_of_last_run(tids) if pieces is None else {t: pieces.get(t) for t in tids}
+        for tensor in gather(_primary_output_tids(self._dag)).values():
+            rows = None if tensor is None else self._rows_of_the_batch(tensor, expected_hidden_dim, expected_batch_size)
+            if rows is not None:
+                return rows
+        ops = self._dag["ops"]
+        product = next((ops[uid] for uid in reversed(self._dag["execution_order"])
+                        if ops[uid]["op_type"] in ("aten::mm", "mm")), None)
+        if product is None:
             return None
+        tid = product["input_tensor_ids"][0]
+        hidden = gather([tid]).get(tid)
+        return None if hidden is None else self._rows_of_the_batch(hidden, expected_hidden_dim, expected_batch_size)
 
-        assert self._dag is not None
-        op_data = self._dag["ops"][last_mm_uid]
-        input_ids = op_data.get("input_tensor_ids", [])
-        if len(input_ids) < 1:
+    def _rows_of_the_batch(self, hidden: Any, width: int, batch: int) -> Optional[Any]:
+        """`hidden` as [batch, sequence, width]: a flattened view of the rows (the graph's own reshape before its last
+        product) is cut back into the caller's batch. None when it is not of that width."""
+        if hidden.shape[-1] != width:
             return None
-
-        hidden_tid = input_ids[0]
-        hidden_tensor = store.get(hidden_tid)
-        if hidden_tensor is None:
-            return None
-
-        return self._reshape_hidden(hidden_tensor, expected_hidden_dim, expected_batch_size)
-
-    def _get_hidden_states_triton(
-        self,
-        expected_hidden_dim: int,
-        expected_batch_size: Optional[int],
-    ) -> Optional[Any]:
-        """Triton-mode hidden-states retrieval (both triton engines).
-
-        Mirrors the two-strategy cascade of the native `get_hidden_states`
-        but reads from the triton execution state: the TritonSequence arena
-        in compiled mode, or the per-run capture dict populated by
-        `_run_triton_sequential` in op-by-op mode (P-TRITON-IMAGE-AR - the
-        former `_triton_seq`-only read returned None in triton_sequential,
-        so the session's output-scan silently handed the text-vocab logits
-        to the image strategy as "hidden states"). Returns an NBXTensor -
-        callers on the triton path are already NBX-native (TritonLMSession).
-        """
-        assert self._dag is not None
-        triton_seq = getattr(self, "_triton_seq", None)
-        seq_captured = getattr(self, "_tritonseq_captured", None)
-        pieces = self._pieces_capture
-        if pieces is not None:
-            # A streamed base: what its pieces left (see `_pieces_capture`).
-            def _gather(tids):
-                return {t: pieces.get(t) for t in tids}
-        elif triton_seq is not None:
-            def _gather(tids):
-                return triton_seq.gather_outputs(list(tids))
-        elif seq_captured is not None:
-            def _gather(tids):
-                return {t: seq_captured.get(t) for t in tids}
-        else:
-            return None
-
-        # Strategy 1: declared graph output whose last dim matches hidden_dim
-        for tid, tensor in _gather(_primary_output_tids(self._dag)).items():
-            if tensor is not None and tensor.shape[-1] == expected_hidden_dim:
-                return tensor
-
-        # Strategy 2: pre-lm_head input (image-AR LLMs: graph output is
-        # text-vocab logits, hidden states are the first input to the
-        # last aten::mm). Requires that enable_hidden_states_capture()
-        # added hidden_tid to _persistent_tensor_ids BEFORE the first run -
-        # compiled mode threads it into the dag's declared outputs at
-        # _ensure_triton_compiled so the arena slot survives liveness GC;
-        # sequential mode protects the tid from eviction and captures it
-        # per run.
-        execution_order = self._dag.get("execution_order", [])
-        last_mm_uid = None
-        for op_uid in reversed(execution_order):
-            op_data = self._dag["ops"].get(op_uid, {})
-            if op_data.get("op_type") in ("aten::mm", "mm"):
-                last_mm_uid = op_uid
-                break
-        if not last_mm_uid:
-            return None
-        op_data = self._dag["ops"][last_mm_uid]
-        input_ids = op_data.get("input_tensor_ids", [])
-        if not input_ids:
-            return None
-        hidden_tid = input_ids[0]
-        hidden = _gather([hidden_tid]).get(hidden_tid)
-        if hidden is None:
-            return None
-        # Contract guard (ZERO FALLBACK): for text LLMs whose lm_head lives
-        # in a SEPARATE component, the last in-graph mm is an FFN projection
-        # - its input width is the FFN intermediate size, not the model
-        # width. Returning it would feed a mis-shaped tensor into the decode
-        # loop; refuse instead, so the caller's output-scan stays
-        # authoritative for those graphs.
-        if hidden.shape[-1] != expected_hidden_dim:
-            return None
-        # Unflatten: the pre-lm_head tensor is the (B*S, D) view per the
-        # built lm_head matmul. Restore (batch, seq, hidden) using the
-        # caller-provided batch (CFG image-AR runs at batch=2).
-        if hidden.ndim == 2:
-            total = hidden.shape[0]
-            bsz = expected_batch_size or 1
-            if bsz > 1 and total % bsz == 0:
-                return hidden.view(bsz, total // bsz, expected_hidden_dim)
-            return hidden.unsqueeze(0)
-        return hidden
-
-    def _reshape_hidden(
-        self,
-        tensor: Any,
-        expected_hidden_dim: int,
-        expected_batch_size: Optional[int] = None
-    ) -> Optional[Any]:
-        """Reshape hidden states tensor to [batch, seq, hidden_dim]."""
-        if tensor.dim() == 2:
-            total_tokens, hidden_dim = tensor.shape
-            if hidden_dim == expected_hidden_dim:
-                if expected_batch_size is not None and expected_batch_size > 1:
-                    batch_size = expected_batch_size
-                else:
-                    batch_size = self._last_symbols.get("s0", 1) if hasattr(self, "_last_symbols") else 1
-
-                if batch_size > 1 and total_tokens % batch_size == 0:
-                    seq_len = total_tokens // batch_size
-                    return tensor.view(batch_size, seq_len, hidden_dim)
-                else:
-                    return tensor.unsqueeze(0)
-        elif tensor.dim() == 3:
-            if tensor.shape[-1] == expected_hidden_dim:
-                return tensor
-        return None
+        if hidden.ndim != 2:
+            return hidden
+        rows = int(hidden.shape[0])
+        if rows % batch:
+            raise RuntimeError(f"ZERO FALLBACK: {rows} hidden rows of '{self._component_name}' do not divide into the "
+                               f"{batch} sequences of the batch it ran.")
+        return hidden.view(batch, rows // batch, width)
 
     # =========================================================================
     # Properties and Utilities
@@ -3107,25 +2888,10 @@ class GraphExecutor:
         """Get raw DAG dict (read-only access)."""
         return self._dag
 
-
-    def get_embed_tokens(self) -> "Optional[Any]":
-        """Get embedding weight tensor for token embedding (LLMs).
-
-        NeuroTax standard names: token_embed.weight, embed.weight
-        Some models prefix with 'model.': model.token_embed.weight
-        """
-        # Try exact NeuroTax names first
-        for pattern in ("token_embed.weight", "model.token_embed.weight",
-                        "embed.weight", "weight"):
-            if pattern in self._weights:
-                return self._weights[pattern]
-        # Fallback: find any 2D weight with 'embed' in key (NeuroTax standard)
-        for key, weight in self._weights.items():
-            if "embed" in key and weight.dim() == 2:
-                return weight
-        return None
-
-    get_embed_weight = get_embed_tokens
+    def held_weight(self, name: str) -> Any:
+        """The weight stored under `name` as this executor holds it, for a flow that reads it outside the graph; None
+        when it holds no such weight."""
+        return (self._weights or {}).get(name)
 
     def release_run_tensors(self) -> None:
         """Drop what the last run left in the arena - its inputs and its intermediates, outputs included - keeping

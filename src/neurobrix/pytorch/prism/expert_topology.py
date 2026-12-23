@@ -472,31 +472,6 @@ def explain_expert_store(alloc) -> List[str]:
     return lines
 
 
-def expert_store_to_dict(alloc) -> dict:
-    """Serialize `ComponentAllocation`'s expert-store fields into `ExecutionPlan.to_dict`."""
-    return {
-        "expert_cache_mb": alloc.expert_cache_mb,
-        "expert_host_pinned_mb": alloc.expert_host_pinned_mb,
-        "expert_host_homes": alloc.expert_host_homes,
-        "expert_frequency": alloc.expert_frequency,
-        "expert_cards": {k: dict(v) for k, v in (alloc.expert_cards or {}).items()},
-    }
-
-
-def expert_store_from_dict(comp: dict) -> dict:
-    """Deserialize `ComponentAllocation`'s expert-store fields from `ExecutionPlan.load`."""
-    homes = comp.get("expert_host_homes")
-    return {
-        "expert_cache_mb": float(comp.get("expert_cache_mb", 0.0)),
-        "expert_host_pinned_mb": comp.get("expert_host_pinned_mb"),
-        "expert_host_homes": (
-            {str(k): {int(e): v for e, v in hv.items()} for k, hv in homes.items()}
-            if homes is not None else None),
-        "expert_frequency": comp.get("expert_frequency"),
-        "expert_cards": {k: dict(v) for k, v in (comp.get("expert_cards") or {}).items()},
-    }
-
-
 def expert_store_floor(topologies: Mapping[str, ExpertTopology], name: str, weight_mb: float,
                        mult: float) -> Optional[Tuple[float, float, float]]:
     """(dense MB, floor MB, routed MB) of `name` served as an expert store at multiplier `mult`."""

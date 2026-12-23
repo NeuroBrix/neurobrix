@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.decoder_facts import decoding
+
 _TOOL = Path(__file__).resolve().parents[3] / "tools" / "fusion_census.py"
 _spec = importlib.util.spec_from_file_location("fusion_census", _TOOL)
 census = importlib.util.module_from_spec(_spec)
@@ -132,7 +134,7 @@ def _decoder(layers: int) -> dict:
 
 
 def _container(path: Path, layers: int = 2, state: bool = True) -> Path:
-    topology = {"flow": {"type": "autoregressive_generation", "generation": {"lm_component": "model"}},
+    topology = {**decoding("autoregressive_generation", "model"),
                 "state": {"model": [{"kind": "kv", "layers": layers, "kv_heads": KV_HEADS, "k_dim": HEAD_DIM,
                                      "v_dim": HEAD_DIM}]} if state else {}}
     with zipfile.ZipFile(path, "w") as z:

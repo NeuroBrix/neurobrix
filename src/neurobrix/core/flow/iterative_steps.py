@@ -113,29 +113,15 @@ class IterativeSteps:
         return comp_name in loop_def.get("components", [])
 
     def _setup_dual_denoiser(self, components: List[str], driver: Any) -> Optional[dict]:
-        """The two experts of a model that switches denoiser along its schedule (Wan2.2-A14B): {high, low, boundary},
-        None for a model of one denoiser.
-
-        The container says which it is (`boundary_ratio` of runtime/defaults.json, null for one denoiser) and which
-        expert is which (their topology roles): `denoiser` runs the timesteps from `boundary_ratio *
-        num_train_timesteps` up, `denoiser_low_noise` the ones below."""
-        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-        ratio = read_fact(self.ctx.pkg.defaults, "boundary_ratio", where="runtime/defaults.json", kind=float,
-                          nullable=True)
-        if ratio is None:
+        """{high, low, boundary} of a model that switches denoiser along its schedule, None for a model of one denoiser
+        (`request_runs.denoiser_experts`): `high` runs the timesteps from `boundary` up, `low` the ones below."""
+        from neurobrix.core.runtime.request_runs import denoiser_experts
+        experts = denoiser_experts(self.ctx.pkg.topology, self.ctx.pkg.defaults,
+                                   [comp for comp in components if self._is_loop_component(comp)])
+        if experts is None:
             return None
-        meta = self.ctx.pkg.topology.get("components", {})
-        of_role: Dict[Any, List[str]] = {}
-        for comp in components:
-            if self._is_loop_component(comp):
-                of_role.setdefault(meta.get(comp, {}).get("role"), []).append(comp)
-        experts = [of_role.get(role, []) for role in ("denoiser", "denoiser_low_noise")]
-        if any(len(found) != 1 for found in experts):
-            raise ContractRefusal(
-                f"ZERO FALLBACK (red line 23): runtime/defaults.json declares boundary_ratio = {ratio}, a model of two "
-                f"denoisers; its loop must hold one component of role 'denoiser' and one of role "
-                f"'denoiser_low_noise', and it holds {of_role}.")
-        return {"high": experts[0][0], "low": experts[1][0], "boundary": ratio * driver.num_train_timesteps}
+        high, low, ratio = experts
+        return {"high": high, "low": low, "boundary": ratio * driver.num_train_timesteps}
 
     @staticmethod
     def _pack_latents(latents):

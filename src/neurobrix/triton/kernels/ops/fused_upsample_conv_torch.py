@@ -96,12 +96,10 @@ def tiled_conv2d_spatial(
 
 def tiled_rms_norm_spatial(
     input_tensor,
-    weight=None,
-    eps: float = 1e-6,
-    tile_factor: int = 4,
-    *args,
+    weight,
+    eps: float,
+    tile_factor: int,
     weight_dtype=None,   # the weight's declared dtype (Triton branch: `with_declared_weight_dtype`), to the library
-    **kwargs,
 ):
     """RMS norm, the tiling engine's interceptor: on this branch the library's rms_norm, untiled.
 

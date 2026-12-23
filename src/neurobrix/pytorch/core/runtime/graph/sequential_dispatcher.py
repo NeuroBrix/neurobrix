@@ -20,6 +20,7 @@ from typing import List, Any, Dict, Optional
 from neurobrix.pytorch.core.dtype.config import parse_dtype
 from neurobrix.pytorch.core.dtype.engine import cpu_fp32_wrapper, cpu_lacks_half_kernel
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, stated_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 logger = logging.getLogger(__name__)
@@ -648,9 +649,7 @@ class NativeATenDispatcher:
         """Dispatch custom::rms_norm (pattern-reassembled RMSNorm)."""
         x = inputs[0]
         weight = inputs[1]
-        epsilon = attributes.get("epsilon", 1e-6)
-        if not epsilon:
-            epsilon = attributes.get("kwargs", {}).get("epsilon", 1e-6)
+        epsilon = float(stated_argument(attributes, "epsilon", "custom::rms_norm"))
         # fp32-variance RMSNorm; the dtype-upcast policy lives in the engine.
         from neurobrix.pytorch.core.dtype.engine import rms_norm_fp32
         return rms_norm_fp32(x, weight, epsilon)
@@ -661,12 +660,7 @@ class NativeATenDispatcher:
             execute_gated_delta_rule_torch,
         )
 
-        kw_attr = attributes.get("kwargs", {}) or {}
-        qk_l2norm = bool(attributes.get("qk_l2norm", kw_attr.get("qk_l2norm", True)))
-        eps = float(attributes.get("eps", kw_attr.get("eps", 1e-6)))
-        scale = attributes.get("scale", kw_attr.get("scale", None))
-        if scale is not None:
-            scale = float(scale)
+        qk_l2norm, eps, scale = gated_delta_facts(attributes)
         state = inputs[5] if len(inputs) > 5 else None
         return execute_gated_delta_rule_torch(
             inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], state,

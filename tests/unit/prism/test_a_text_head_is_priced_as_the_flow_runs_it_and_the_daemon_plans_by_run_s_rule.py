@@ -11,10 +11,12 @@ What this would do if the code were wrong: card memory reserved for nothing, few
 upscaler planned for two images."""
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from neurobrix.pytorch.prism.flow_bindings import FlowBindings
+from tests.unit.decoder_facts import decoding
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -22,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[3]
 def _bindings(tmp_path, gen):
     for name in ("language_model", "lm_head", "gen_head"):
         (tmp_path / "components" / name).mkdir(parents=True, exist_ok=True)
-    return FlowBindings({"flow": {"generation": gen}, "components": {}}, tmp_path, "m")
+    return FlowBindings(decoding("autoregressive_generation", "language_model", head=gen["head_component"],
+                                 generation=gen), tmp_path, "m")
 
 
 def test_only_the_text_generation_head_runs_without_amp(tmp_path):
@@ -30,18 +33,30 @@ def test_only_the_text_generation_head_runs_without_amp(tmp_path):
                               "head_component": "lm_head"})
     assert fb.head_runs_without_amp("lm_head") is True
     assert fb.head_runs_without_amp("language_model") is False
-    image = _bindings(tmp_path, {"type": "autoregressive_image", "lm_component": "language_model",
-                                 "head_component": "gen_head"})
-    assert image.head_runs_without_amp("gen_head") is False            # the flow leaves its AMP on
+    # an image generation of a model that also answers in text: its image head keeps its AMP, its text head does not
+    topology = decoding("autoregressive_generation", "language_model", head="gen_head", components=["lm_head"],
+                        generation={"type": "autoregressive_image"}, vlm={"head_component": "lm_head"})
+    image = FlowBindings(topology, tmp_path, "m")
+    assert image.head_runs_without_amp("gen_head") is False
+    assert image.head_runs_without_amp("lm_head") is True
     assert FlowBindings({"flow": {}}, tmp_path, "m").head_runs_without_amp("lm_head") is False
 
 
 def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
-    """The price reads a line of the flow: if the flow stops turning AMP off, this fails before a plan is wrong."""
-    src = (ROOT / "src/neurobrix/pytorch/core/flow/autoregressive.py").read_text()
-    at = src.index('if gen_type == "autoregressive_text":')
-    nxt = src.index("return TextStrategy(lm_head_executor, session)", at)
-    assert "lm_head_executor._dtype_engine.amp_enabled = False" in src[at:nxt]
+    """The price reads a line of the head every flow runs (`LogitsHead`): if it stops turning AMP off, this fails before
+    a plan is wrong."""
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.flow.logits_head import LogitsHead
+    engine, at_run = SimpleNamespace(amp_enabled=True), []
+
+    def run(inputs):
+        at_run.append(engine.amp_enabled)
+        return {"logits": inputs["h"]}
+    head = SimpleNamespace(dag={"input_tensor_ids": ["input::h"]}, run=run, _dtype_engine=engine, dtype="float16")
+    ctx = SimpleNamespace(executors={"lm_head": head}, compute_dtype=lambda component: torch.float16,
+                          persistent_mode=False)
+    LogitsHead(ctx, lambda component: None, "lm_head")(torch.zeros(1, 1, 4))
+    assert at_run == [False]
 
 
 @pytest.mark.parametrize("defaults", [{}, {"guidance_scale": 4.5}])   # a served LLM; a flow that guides no decode

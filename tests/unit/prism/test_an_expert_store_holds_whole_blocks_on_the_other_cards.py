@@ -66,17 +66,6 @@ def test_one_card_keeps_one_store(monkeypatch):
     assert a is not None and not a.expert_cards, (p.strategy, a and a.expert_cards)
 
 
-def test_the_cards_travel_with_the_plan(tmp_path):
-    from neurobrix.pytorch.prism.solver import ComponentAllocation, ExecutionPlan
-    cards = {"cuda:1": {"blocks": [40, 47], "cache_mb": 9000.0, "experts": 1024}}
-    alloc = ComponentAllocation(name="model", devices=["cuda:0"], dtype="float16", memory_mb=1.0, architecture="volta",
-                                vendor="nvidia", strategy="expert_store", expert_cards=cards)
-    plan = ExecutionPlan(components={"model": alloc}, target_dtype="float16", total_memory_mb=1.0, component_memory={},
-                         strategy="lazy_sequential")
-    plan.save(tmp_path / "plan.json")
-    assert ExecutionPlan.load(tmp_path / "plan.json").components["model"].expert_cards == cards
-
-
 def test_a_card_with_no_room_for_one_block_takes_none(monkeypatch):
     """Card 3 read with 1 000 MB free NOW, under one block's experts (1 152 MB at fp16) (another process holds the rest): the facts' plan puts blocks there, the
     execution door sees it (an expert card is not one of the plan's devices) and the busy re-plan - on what is free

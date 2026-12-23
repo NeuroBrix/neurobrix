@@ -8,7 +8,7 @@ Topology schema:
     flow.audio.direction: "stt" | "tts"
     flow.audio.input: {modality, preprocessing, variable}
     flow.audio.output: {modality, variable}
-    flow.audio.stages[]: {component, execution, cross_attention_from, logits_source, ...}
+    flow.audio.stages[]: {component, execution, cross_attention_from, ...}
 
 ZERO SEMANTIC: No knowledge of "Whisper", "Kokoro", etc.
 ZERO HARDCODE: All parameters from NBX container.

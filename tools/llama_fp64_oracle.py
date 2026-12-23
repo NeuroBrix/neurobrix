@@ -18,7 +18,6 @@ from __future__ import annotations
 import atelier as _atelier  # the workshop's roots (docs/internal/_atelier.md v2 §4)
 import argparse
 import json
-import os
 import struct
 from pathlib import Path
 
@@ -146,14 +145,9 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(args.model)
-    # The components are named by the model's own topology, not by this file:
-    # a llama-like is not obliged to call its decoder "model".
-    topo_path = root / "topology.json"
-    lm_name, head_name = "model", "lm_head"
-    if topo_path.exists():
-        gen = (json.loads(topo_path.read_text()).get("flow") or {}).get("generation") or {}
-        lm_name = gen.get("lm_component") or lm_name
-        head_name = gen.get("head_component") or head_name
+    # The components are named by the model's own topology, not by this file.
+    gen = json.loads((root / "topology.json").read_text())["flow"]["generation"]
+    lm_name, head_name = gen["lm_component"], gen["head_component"]
     profile = json.loads((root / "components" / lm_name / "profile.json").read_text())
     conf = profile.get("config", {})
     def _need(*names):

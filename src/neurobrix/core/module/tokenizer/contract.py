@@ -31,7 +31,7 @@ class TokenizerFacts:
     where: str
     config: Mapping[str, Any] = field(repr=False, compare=False)
     tokenizer_class: str
-    model_max_length: int
+    model_max_length: Optional[int]      # None: the creator sets its tokenizer no length
     bos_token: Optional[str]
     bos_token_id: Optional[int]
     eos_token: Optional[str]
@@ -154,8 +154,8 @@ def tokenizer_facts(config: Mapping[str, Any], where: str) -> TokenizerFacts:
     def r(key, kind, **kw):
         return read_fact(config, key, where=where, kind=kind, **kw)
 
-    max_len = r("model_max_length", int)
-    if not 1 <= max_len < 10 ** 9:
+    max_len = r("model_max_length", int, nullable=True)
+    if max_len is not None and not 1 <= max_len < 10 ** 9:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'model_max_length' = {max_len} is outside "
                               f"1 <= v < 1e9 (the encoder's capacity, never a sentinel).")
     eos_id = r("eos_token_id", (int, list), nullable=True)

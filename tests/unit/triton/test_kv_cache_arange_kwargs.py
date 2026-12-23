@@ -4,7 +4,7 @@ Caught on whisper-large-v3-turbo --triton (stat_runs 1363): ATen graphs emit
 aten::arange with ATen-only kwargs such as pin_memory=False and layout=None.
 Calling nbxtensor.arange directly raised TypeError because the public arange
 wrapper only accepts (start, end, step, dtype, device), whereas the ATen kernel
-resolved via kernel_for("aten::arange") takes ATen's own list: dtype, layout, device, pin_memory.
+resolved via kernel_for("aten::arange") accepts pin_memory and layout.
 """
 from __future__ import annotations
 

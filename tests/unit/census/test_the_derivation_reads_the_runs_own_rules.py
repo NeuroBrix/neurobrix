@@ -338,52 +338,21 @@ def test_a_prefill_through_the_kv_interceptor_sees_no_mask():
 def test_an_image_ar_generation_is_keyed_by_the_strategys_own_rules():
     """The image strategy's facts the census keys Janus from (25/25 walked keys): its fixed token
     count (image / patch)^2, the guidance cascade (CLI weight over package; the head's guidance_mode
-    and formula decide the batch-2 LM, amendment 14), the session's LM. Injections: the count as
-    image // patch, the cascade bypassed, the LM rule returning the first component - each RED."""
+    and formula decide the batch-2 LM, amendment 14), the declared decoder. Injections: the count as
+    image // patch, the cascade bypassed - each RED."""
     import ast
     import inspect
     import textwrap
     from neurobrix.triton.flow import autoregressive as AR
     d = {"image_size": 384, "patch_size": 16, "guidance_scale": 5.0}
     assert AR.image_token_count(d) == 576
-    assert AR.session_lm_name({"lm_component": "language_model"},
-                              ["vision_model", "language_model"]) == "language_model"
-    assert AR.session_lm_name({}, ["lm_head", "model"]) == "model"
-    for fn, name in ((AR.TritonAutoregressiveHandler._create_session, "session_lm_name"),
+    for fn, name in ((AR.TritonAutoregressiveHandler._create_session, "lm_component"),
                      (AR.TritonAutoregressiveHandler._create_strategy, "guidance_cascade"),
                      (AR.TritonAutoregressiveHandler._tokenize, "guidance_cascade"),
                      (AR.TritonImageStrategy.create_generator, "image_token_count")):
         tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
         assert name in {n.func.id for n in ast.walk(tree)
                         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}, fn.__name__
-
-
-class _TemplateTokenizer:
-    """A chat template that writes the image placeholder as a run of `run` ids between a user
-    header and the text, then an assistant header."""
-    def __init__(self, run):
-        self.run = run
-
-    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=True):
-        text = messages[0]["content"][1]["text"]
-        return [1, 2] + [9] * self.run + [len(w) for w in text.split()] + [3, 4]
-
-
-def test_the_vlm_context_is_the_template_around_the_modality_span():
-    """`tokenize_around_span` gives the flow's (prefix, suffix) around the placeholder run, whatever
-    its length in the template; the LM context is prefix + vision tokens + suffix (Qwen3-VL: 4 +
-    196 + 15 = 215, the walk's 224 class). Injection: the suffix taken from the first placeholder
-    -> RED."""
-    import ast
-    import inspect
-    import textwrap
-    from neurobrix.triton.flow import vlm as V
-    for run in (1, 5):
-        pre, suf = V.tokenize_around_span(_TemplateTokenizer(run), "a bb", 9, "image")
-        assert (pre, suf) == ([1, 2], [1, 2, 3, 4])
-    tree = ast.parse(textwrap.dedent(inspect.getsource(V.TritonVLMEngine._tokenize_around_span)))
-    assert "tokenize_around_span" in {n.func.id for n in ast.walk(tree)
-                                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
 
 
 def test_a_value_bound_symbol_is_read_from_the_feeds_value():

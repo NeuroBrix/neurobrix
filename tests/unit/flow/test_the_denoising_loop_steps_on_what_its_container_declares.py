@@ -6,6 +6,8 @@ What this file does if the code is wrong: the latents leave the loop in the dtyp
 width nobody declared is cut in silence; the wrong expert runs a step, the retired one keeps its weights, or two
 denoisers are recognised by anything but the container's roles and boundary; a resumed render starts again from the
 initial noise."""
+import importlib
+
 import numpy as np
 import pytest
 
@@ -181,6 +183,22 @@ def test_a_resumed_render_ends_on_the_bits_of_the_uncut_one(branch, tmp_path, mo
     resumed.checkpoint = _Checkpoint(saved=cut.checkpoint.saved)
     np.testing.assert_array_equal(numbers(resumed.run()), whole)
     assert len(resumed.calls) == 3 and resumed.checkpoint.cleared
+
+
+def test_a_solver_that_draws_at_each_step_saves_no_resume_point(branch, tmp_path):
+    """Its next draw is a value of the run's one stream, which a resumed process would start again from the seed."""
+    loop = Loop(branch, tmp_path, _half, start=tensor(branch, START), profile=_profile(),
+                scheduler=config("CogVideoXDPMScheduler"), steps=6)
+    loop.checkpoint = _Checkpoint(cut=3)
+    saved = []
+    loop.checkpoint.save = lambda *point: saved.append(point)
+    run_stream = importlib.import_module("neurobrix.pytorch.run_stream" if branch == "pytorch" else "nbxtensor.random")
+    run_stream.set_run_seed(3)
+    try:
+        loop.run()
+    finally:
+        run_stream.set_run_seed(None)
+    assert len(loop.calls) == 6 and not saved
 
 
 @pytest.mark.parametrize("conv", [NEGATED, PLAIN], ids=["negated", "plain"])

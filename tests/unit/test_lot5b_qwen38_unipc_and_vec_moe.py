@@ -1,10 +1,5 @@
-"""Unit tests for Qwen2VLImageProcessorFast and vectorized 3D index MoE detection."""
-from neurobrix.core.module.vision.input_processor import ImageInputProcessor
+"""Unit tests for vectorized 3D index MoE detection."""
 from neurobrix.core.runtime.graph.moe_fusion import unfused_routers
-
-
-def test_qwen2vl_image_processor_fast_is_supported():
-    assert "Qwen2VLImageProcessorFast" in ImageInputProcessor.SUPPORTED
 
 
 def test_unfused_routers_recognizes_vectorized_3d_index_bmm_moe():

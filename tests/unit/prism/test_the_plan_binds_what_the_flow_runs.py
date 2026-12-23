@@ -85,6 +85,7 @@ def test_the_vace_control_encoder_runs_the_pair(tmp_path):
     in its walk). No declaration, no pair. Injection: the rule removed from `overrides` -> RED."""
     topo = {"flow": {"type": "iterative_process", "pre_loop": ["text_encoder", "vae_encoder"],
                      "loop": {"components": ["transformer"]}, "post_loop": ["vae"]},
+            "components": {n: {} for n in ("text_encoder", "vae_encoder", "transformer", "vae")},
             "connections": [{"from": "global.image", "to": "vae_encoder.args"}]}
     profile = tmp_path / "components" / "transformer" / "profile.json"
     profile.parent.mkdir(parents=True)

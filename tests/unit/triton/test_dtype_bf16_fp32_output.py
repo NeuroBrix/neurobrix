@@ -169,7 +169,7 @@ REAL_G_PRODUCER_OPS = {
         "output_tensor_ids": ["custom.gated_delta_rule::0::out_0"],
         "input_dtypes": ["bfloat16", "bfloat16", "bfloat16", "float32", "bfloat16"],
         "output_dtypes": ["bfloat16"],
-        "attributes": {"args": [], "kwargs": {}},
+        "attributes": {"args": [], "kwargs": {"epsilon": 1e-5}},
     },
 }
 
@@ -341,7 +341,7 @@ def test_triton_dtype_engine_still_casts_back_bf16_built_amp_fp32_ops():
             seen.append(x.nbx_dtype)
             return _Fake(DType.float32)
 
-        rec_bf16 = {"input_dtypes": ["bfloat16"], "output_dtypes": ["bfloat16"]}
+        rec_bf16 = {"input_dtypes": ["bfloat16"], "output_dtypes": ["bfloat16"], "attributes": {"epsilon": 1e-5}}
         fn_bf16 = eng.wrap_op(op, _record_and_return_fp32, op_uid=f"aten.{op}::0", op_record=rec_bf16)
         assert fn_bf16(_Fake(DType.float32)).nbx_dtype == DType.bfloat16, op
         assert fn_bf16(_Fake(DType.bfloat16)).nbx_dtype == DType.bfloat16, op
@@ -400,7 +400,7 @@ def test_triton_sequential_tiled_rms_norm_on_bf16_input_predicts_bf16():
                     "output_tensor_ids": ["r0"],
                     "input_dtypes": ["bfloat16", "bfloat16"],
                     "output_dtypes": [built_out],
-                    "attributes": {"args": [], "kwargs": {}},
+                    "attributes": {"args": [], "kwargs": {"epsilon": 1e-5}},
                 }
             },
         }

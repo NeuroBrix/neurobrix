@@ -31,6 +31,7 @@ def test_a_mode_dependent_family_is_priced_at_its_dearest_format():
 def test_the_profiler_counts_its_graph_outputs_at_the_binding():
     sym = {"type": "symbol", "id": "s1", "trace": 23}
     dag = {"ops": {}, "execution_order": [], "output_tensor_ids": ["t0"],
+           "symbolic_context": {"symbols": {"s1": {"name": "height", "trace_value": 23}}},
            "tensors": {"t0": {"shape": [1, 3, 23, 23], "dtype": "float16",
                               "symbolic_shape": {"dims": [1, 3, sym, sym], "concrete": [1, 3, 23, 23]}}}}
     assert ActivationProfiler(dag).estimate_peak_memory(dtype_bytes=2).output_elements == 3 * 23 * 23

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **A mixture-of-experts model is planned on the expert layer it runs.** The time and hand-over estimates still read the
+  experts one by one as they were written at build time, and a short prompt was refused.
+- A model whose creator sets its tokenizer no length is read as such: its text is neither cut nor padded.
+- **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
+  the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
+  from the container like every other part.
+- **A photo is turned upright only when the model's creator turns it.** Pictures were turned by their camera's orientation
+  mark for every model; the model now says whether its creator does it, and a model that does not say is refused by name.
+- A model that makes a length while it runs (the frames of a voice, the rows a mask keeps) is planned and tuned at the
+  greatest length it declares. The size of the example it was built with is never used in its place.
+- A request that names no seed, on a model that names none, now tells the seed it drew: ask for that seed to make the
+  same picture or sound again.
+- **A norm run in bands keeps the model's own epsilon, and a plan measures the shapes the model states.** A large image
+  or video decoder whose normalization is cut into bands was computed with an epsilon of 1e-6 whatever its creator
+  wrote; it now uses the value of the model (1e-5 for Sana's image decoder), on both engines. The planner reads every
+  size of a request from the container and refuses by name a size it does not state, where it used to guess one from its
+  position. What a run goes back to at each step or each segment stays loaded, whatever its name.
+- **A model that answers about an image or a video sees it as its creator prepares it, on both engines.** The size, the resize function, the frames taken from a video, the patches, the sound's passes, the tokens written around each picture and the order of the picture, the sound and the text are read from the model file, one reader for every model. The engine used to carry a preparation of its own for each family and to fill in what a file left out, so some models saw a picture at another size, with other filters, or after the text instead of before it. A setting that is missing is now refused by name. `--fps` chooses the rate a video is read at, for a model whose creator reads by rate; a video handed to a model that takes none is refused.
+- **Every decoding model reads its words and gives its answer through the parts its model file names.** The decoder, the part that turns its last row into word scores, the table its words are looked up in and the factor its creator multiplies that table by are read from the model file, by one reader the memory plan, the streaming and every decoding path of both execution branches share. They used to be found by their names or their shapes, and some answers were computed from the word table rather than from the creator's own output layer. A model file that leaves one of them out is refused by name. The factor is applied as written, in whichever precision the table is held. The plan now counts the reading of a recording, then its answer, as two phases.
 - An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `81fe6971`; its native module is unchanged.
 - A plan on a card that computes in float16 counts the memory of a product the engine widens to float32 to keep it from overflowing: the square of a tensor (Triton engine) and a tensor times a number above 1 (both engines). It counted float16, half of what the step holds.
 - On a Mac, a new hardware profile measures the memory the PyTorch engine takes before any model with the GPU's own work in it, as on an NVIDIA card. It measured the imports alone, 162 MB instead of 289 MB on an M4 Pro. A profile already written keeps its figure.

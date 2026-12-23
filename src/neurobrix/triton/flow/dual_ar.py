@@ -173,76 +173,62 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # the slow head emits only the semantic codebook_size ids or a stop id (contract 2.7.5)
         sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
 
-        import os as _os_dbg
-        _fixed_codes_env = _os_dbg.environ.get("NBX_DUALAR_FIXED_CODES", "")
-
         grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
         acoustic_codes: List[List[int]] = []
         slow_history: List[int] = []
         residual_history: List[List[int]] = [[] for _ in range(num_codebooks)]   # index 0 unused: codebook 0 is derived
 
-        if _fixed_codes_env:
-            # Codec-isolation diagnostic: skip slow+fast AR; codes injected in Step 3.
-            # The codec path is then validated independently of the generation (the
-            # 4-mode kernel-oracle method - verify each half against its own oracle).
-            _log.debug(f"   [{comp_name}] FIXED codes mode - generation skipped (codec isolation).")
-        else:
-            # The slow decoder decodes on its KV cache (triton/flow/decoder_cache): the whole code
-            # grid at the prefill, the one new column afterwards, its position counted by the
-            # graph's cumsum and offset by the cache. NBX_KV_RECOMPUTE=1 keeps the whole-grid oracle.
-            from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
-            _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
-            for _ in range(max_tokens):
-                clen = len(grid_cols)
-                inp = np.zeros((1, n_rows, clen), dtype=np.int64)
-                for ci, col in enumerate(grid_cols):
-                    for ri, val in enumerate(col):
-                        inp[0, ri, ci] = val
-                feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
-                pos = feed.shape[2] - 1
-                _steps.before_run()
-                out = executor.run({"inp": Tensor.from_numpy(feed)})
-                _steps.after_run()
-                logits = out.get("logits") if isinstance(out, dict) else None
-                hidden = out.get("hidden_states") if isinstance(out, dict) else None
-                if logits is None or hidden is None:
-                    raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
-                logits_np = float32_host(logits)
-                hidden_np = float32_host(hidden)            # [1, clen, dim]
-                slow_logits = logits_np[0, pos, :].astype(np.float64)
-                from neurobrix.triton.flow.decode_topk import log_topk
-                log_topk(slow_logits, len(slow_history))
-                _dsl = _os_dbg.environ.get("NBX_DUALAR_DUMP_SLOGITS", "")
-                if _dsl and len(slow_history) == 0:
-                    np.save(_dsl, slow_logits)
-                slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p,
-                                                   sampling, slow_history, sampler_rng)
-                if _os_dbg.environ.get("NBX_DEBUG_DECODE") == "1" and len(slow_history) < 16:
-                    _log.debug(f"  [DBG-DUALAR] step={len(slow_history)} sem_token={int(slow_token)}")
-                if ends_turn(slow_token, stop_ids):
-                    break
-                slow_history.append(slow_token)
+        # The slow decoder decodes on its KV cache (triton/flow/decoder_cache): the whole code
+        # grid at the prefill, the one new column afterwards, its position counted by the
+        # graph's cumsum and offset by the cache. NBX_KV_RECOMPUTE=1 keeps the whole-grid oracle.
+        from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
+        for _ in range(max_tokens):
+            clen = len(grid_cols)
+            inp = np.zeros((1, n_rows, clen), dtype=np.int64)
+            for ci, col in enumerate(grid_cols):
+                for ri, val in enumerate(col):
+                    inp[0, ri, ci] = val
+            feed = _steps.feed(inp, np.ascontiguousarray(inp[:, :, -1:]))
+            pos = feed.shape[2] - 1
+            _steps.before_run()
+            out = executor.run({"inp": Tensor.from_numpy(feed)})
+            _steps.after_run()
+            logits = out.get("logits") if isinstance(out, dict) else None
+            hidden = out.get("hidden_states") if isinstance(out, dict) else None
+            if logits is None or hidden is None:
+                raise RuntimeError("ZERO FALLBACK: slow model must output logits + hidden_states.")
+            logits_np = float32_host(logits)
+            hidden_np = float32_host(hidden)            # [1, clen, dim]
+            slow_logits = logits_np[0, pos, :].astype(np.float64)
+            from neurobrix.triton.flow.decode_topk import log_topk
+            log_topk(slow_logits, len(slow_history))
+            slow_token = self._draw_slow_token(slow_logits, sem_lo, sem_hi, stop_ids, temperature, top_p,
+                                               sampling, slow_history, sampler_rng)
+            if ends_turn(slow_token, stop_ids):
+                break
+            slow_history.append(slow_token)
 
-                ctx = self._run_fast_codebooks(fast_exec, hidden_np[:, pos, :], slow_token, semantic_begin_id,
-                                               num_codebooks, temperature, top_p, sampler_rng, len(slow_history),
-                                               sampling=sampling, residual_history=residual_history)
-                acoustic_codes.append(ctx)
-                grid_cols.append([slow_token] + ctx)
-                # A census shadow walks the grid by bucket classes, not by columns (the
-                # positions up to the bucket's top produce this step's keys): triton/census.py.
-                _skip = min(_triton_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
-                if _skip:
-                    grid_cols.extend([[slow_token] + list(ctx)] * _skip)
-                    slow_history.extend([slow_token] * _skip)
-                    for k in range(1, num_codebooks):
-                        residual_history[k].extend([ctx[k]] * _skip)
-                    acoustic_codes.extend([list(ctx)] * _skip)
-                    if len(grid_cols) >= max_tokens:
-                        break
+            ctx = self._run_fast_codebooks(fast_exec, hidden_np[:, pos, :], slow_token, semantic_begin_id,
+                                           num_codebooks, temperature, top_p, sampler_rng, len(slow_history),
+                                           sampling=sampling, residual_history=residual_history)
+            acoustic_codes.append(ctx)
+            grid_cols.append([slow_token] + ctx)
+            # A census shadow walks the grid by bucket classes, not by columns (the
+            # positions up to the bucket's top produce this step's keys): triton/census.py.
+            _skip = min(_triton_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
+            if _skip:
+                grid_cols.extend([[slow_token] + list(ctx)] * _skip)
+                slow_history.extend([slow_token] * _skip)
+                for k in range(1, num_codebooks):
+                    residual_history[k].extend([ctx[k]] * _skip)
+                acoustic_codes.extend([list(ctx)] * _skip)
+                if len(grid_cols) >= max_tokens:
+                    break
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {elapsed:.0f}ms")
-        if not acoustic_codes and not _fixed_codes_env:
+        if not acoustic_codes:
             raise RuntimeError("ZERO FALLBACK: DualAR produced no audio frames.")
 
         # -- Step 3: acoustic codes -> codec.quantizer.decode (RVQ) -> features --
@@ -250,22 +236,11 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # residual-VQ decoder (R30 mirror of core/flow/dual_ar.py). Replaces the old
         # numpy embedding shortcut that fed *semantic embeddings* to the decoder
         # instead of true RVQ features - the root of the near-silent triton audio.
-        import os as _os_diag
         T = len(acoustic_codes)
         codes_np = np.zeros((1, num_codebooks, T), dtype=np.int64)
         for t, ac in enumerate(acoustic_codes):
             for r, v in enumerate(ac):
                 codes_np[0, r, t] = int(v)
-
-        _dump_codes = _os_diag.environ.get("NBX_DUALAR_DUMP_CODES", "")
-        if _dump_codes:
-            np.save(_dump_codes, codes_np)
-            _log.debug(f"   [diag] dumped codes {list(codes_np.shape)} -> {_dump_codes}")
-        _fixed_codes = _os_diag.environ.get("NBX_DUALAR_FIXED_CODES", "")
-        if _fixed_codes:
-            codes_np = np.load(_fixed_codes).astype(np.int64)
-            T = codes_np.shape[2]
-            _log.debug(f"   [diag] FIXED codes injected {list(codes_np.shape)} <- {_fixed_codes}")
 
         codec_q = "codec.quantizer"
         if codec_q not in self.ctx.executors:
@@ -283,7 +258,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
     def _decode_codes(self, codes_np: np.ndarray, comp_name: str, stages: list, max_tokens: int) -> None:
         """Steps 3 and 4: the acoustic code grid [1, num_codebooks, T] through the RVQ decode and the
         codec stages - at T, or, in a census shadow, at every key class of T up to max_tokens."""
-        import os as _os_diag
         codec_q = "codec.quantizer"
         T = codes_np.shape[2]
 
@@ -294,11 +268,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             if z is None:
                 raise RuntimeError("ZERO FALLBACK: codec.quantizer.decode produced no features.")
             _log.debug(f"   [{codec_q}] decode codes {list(codes.shape)} -> features {list(z.shape)}")
-
-            _dump_z = _os_diag.environ.get("NBX_DUALAR_DUMP_Z", "")
-            if _dump_z:
-                np.save(_dump_z, float32_host(z).astype(np.float32))
-                _log.debug(f"   [diag] dumped z {list(z.shape)} -> {_dump_z}")
 
             # Bind RVQ features to the decoder input (topology connects
             # model.output_0 -> codec.decoder.x; mirror the compiled binding set).

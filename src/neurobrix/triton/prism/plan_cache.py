@@ -104,31 +104,3 @@ def cached_device_sharing(solver: Any, dev_index: int, reader_fn: Callable[[int]
     if cache is not None:
         cache[dev_index] = reading
     return reading
-
-
-def resolve_lm_component(
-    lm_config: Optional[dict],
-    flow_topology: dict,
-    components: list,
-    needs_kv_cache: bool,
-) -> Optional[str]:
-    """Identify which component is the language model for KV cache budgeting."""
-    if not needs_kv_cache:
-        return None
-    lm_name = lm_config.get("component_name") if lm_config else None
-    if lm_name:
-        return lm_name
-    # The component the flow decodes with, read from the flow (`lm_facts.decode_lm_component`):
-    # an omni model's thinker (`thinker.model`) carried the KV plan under no name, so the plan
-    # charged its KV cache to nobody and the expert store's grant took that room
-    # (Qwen3-Omni-30B 32g triton, 2026-10-13). The historical names stay as the last reading.
-    from neurobrix.core.runtime.lm_facts import decode_lm_component
-
-    comp_names = [c.name for c in components]
-    lm_name = decode_lm_component(flow_topology, comp_names)
-    if lm_name:
-        return lm_name
-    for candidate in ("language_model", "model", "llm"):
-        if candidate in comp_names:
-            return candidate
-    return None

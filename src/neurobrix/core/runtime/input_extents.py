@@ -2,12 +2,13 @@
 
 A graph states each axis of an input as a symbol (any extent) or as a number (that extent alone). An input of another
 extent on a numbered axis is refused by name: cutting it into blocks of the number, or padding it up to it, runs
-another request than the one asked. Shapes only; no tensor library."""
+another request than the one asked. So is an input of another number of axes: where the missing one goes is the flow's
+to know, not this boundary's to guess. Shapes only; no tensor library."""
 from typing import Any, Mapping, Optional
 
 
 class InputExtentRefused(RuntimeError):
-    """An input carries another extent than the number its graph declares on that axis."""
+    """An input carries other axes than its graph declares, or another extent than the number on one of them."""
 
 
 def _handed(inputs: Mapping[str, Any], tid: str, name: str) -> Optional[Any]:
@@ -24,8 +25,7 @@ def _handed(inputs: Mapping[str, Any], tid: str, name: str) -> Optional[Any]:
 
 def refuse_other_extents(dag: Mapping[str, Any], inputs: Mapping[str, Any]) -> None:
     """Refuse the first input of `inputs` (by tensor id or by name) whose extent is not the number `dag` declares on that
-    axis. An input the run does not hand, or hands at another rank, is its
-    binder's to judge."""
+    axis, or that has another number of axes. An input the run does not hand is its binder's to judge."""
     tensors = dag["tensors"]
     for tid in dag["input_tensor_ids"]:
         spec = tensors[tid]
@@ -34,8 +34,12 @@ def refuse_other_extents(dag: Mapping[str, Any], inputs: Mapping[str, Any]) -> N
             continue
         dims = (spec.get("symbolic_shape") or {}).get("dims") or spec["shape"]
         shape = getattr(_handed(inputs, tid, name), "shape", None)
-        if shape is None or len(shape) != len(dims):
+        if shape is None:
             continue
+        if len(shape) != len(dims):
+            raise InputExtentRefused(
+                f"ZERO FALLBACK: input {name!r} of component {dag.get('component_name')!r} has the shape "
+                f"{[int(d) for d in shape]}, and its graph declares {len(dims)} axes: {list(dims)}.")
         for axis, (declared, handed) in enumerate(zip(dims, shape)):
             if type(declared) is int and int(handed) != declared:
                 raise InputExtentRefused(

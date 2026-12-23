@@ -12,9 +12,8 @@ import numpy as np
 import pytest
 import torch
 
-pytest.importorskip("diffusers")
-import diffusers  # noqa: E402
-from diffusers.schedulers.scheduling_dpm_cogvideox import CogVideoXDPMScheduler  # noqa: E402
+import diffusers  # no skip without it: this comparison is the proof (the `dev` extra installs it)
+from diffusers.schedulers.scheduling_dpm_cogvideox import CogVideoXDPMScheduler
 
 from nbxtensor import random as triton_stream  # noqa: E402
 

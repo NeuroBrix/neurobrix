@@ -27,6 +27,7 @@ import neurobrix.cli.utils as cli_utils
 import neurobrix.nbx as nbx
 import neurobrix.processors as processors
 from neurobrix.cli import create_parser
+from tests.unit.decoder_facts import decoding
 
 WINDOW = 8192
 
@@ -54,10 +55,8 @@ def stand_in(tmp_path, monkeypatch):
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({
         "type": "autoregressive_text", "max_tokens": 512, "lm_config": {"max_position_embeddings": WINDOW}}))
-    (tmp_path / "topology.json").write_text(json.dumps({
-        "flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_text",
-                                                                     "lm_component": "model"}},
-        "components": {}}))
+    (tmp_path / "topology.json").write_text(json.dumps(
+        decoding("autoregressive_generation", "model", head="lm_head", generation={"type": "autoregressive_text"})))
     asked = {}
 
     class _Solver:

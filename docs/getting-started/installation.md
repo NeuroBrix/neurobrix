@@ -83,8 +83,8 @@ shell that starts `neurobrix run` or `neurobrix serve` (works on Linux, macOS, a
 ## What gets installed
 
 `pip install neurobrix` installs nbxtensor, Triton (on Linux x86_64 and aarch64), numpy,
-safetensors, PyYAML, pydantic, packaging, Jinja2, Pillow, soundfile, imageio-ffmpeg, requests
-and tqdm, and the grammar engine `nbxgrammar` (on Linux x86_64 and aarch64, macOS arm64 and
+safetensors, PyYAML, pydantic, packaging, Jinja2, Pillow, opencv-python-headless, soundfile,
+imageio-ffmpeg, requests and tqdm, and the grammar engine `nbxgrammar` (on Linux x86_64 and aarch64, macOS arm64 and
 x86_64, Windows x86_64 and ARM64). PyTorch is not among them: `neurobrix setup`
 installs the PyTorch build matched to your hardware when you need the PyTorch engine. Tokenizers and audio front-ends are read from the model's container, so no
 vendor model library is needed to run a model.

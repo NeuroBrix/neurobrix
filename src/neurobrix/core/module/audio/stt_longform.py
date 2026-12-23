@@ -21,20 +21,10 @@ lists and the initial-timestamp cap come from generation_config.json,
 copied into defaults.json by the build toolchain. The seconds per
 timestamp index is `input_stride * hop / sr`, with `input_stride` the
 mel frames per encoder frame - both measured on the run, never assumed.
-
-RNNT class (`rnnt` flow) - buffered inference: overlapping windows, one
-greedy decode per window, tokens merged by the encoder frame they were
-emitted at. This is NeMo's own long-form recipe
-(examples/asr/asr_chunked_inference/rnnt/speech_to_text_buffered_infer_rnnt.py:
-overlapping buffers, decoder state per chunk, tokens kept by position).
-The kept ranges partition the encoder timeline exactly (unit-tested):
-no frame is decoded twice, none is dropped. The caller measures the
-overlap on the encoder's FRAME axis (the axis the decode walks), never
-on the feature axis.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -279,58 +269,3 @@ def whisper_advance_samples(advance_index: int, mel_frames_window: int,
             "stride is an integer by construction (conv strides).")
     input_stride = mel_frames_window // encoder_frames
     return advance_index * input_stride * hop
-
-
-# ---------------------------------------------------------------------------
-# RNNT class
-# ---------------------------------------------------------------------------
-def rnnt_window_plan(actual_frames: int, window_frames: int,
-                     overlap_frames: int) -> List[Tuple[int, int]]:
-    """`(start, valid)` per window over the mel timeline: consecutive
-    windows overlap by `overlap_frames`; the last one is shorter (the
-    flow pads it like a short clip). One window when it all fits."""
-    if actual_frames <= window_frames:
-        return [(0, actual_frames)]
-    if not 0 < overlap_frames < window_frames:
-        raise ValueError(
-            f"overlap {overlap_frames} must lie inside the window {window_frames}")
-    stride = window_frames - overlap_frames
-    n = -(-(actual_frames - overlap_frames) // stride)
-    return [(i * stride, min(window_frames, actual_frames - i * stride))
-            for i in range(n)]
-
-
-def rnnt_keep_range(i: int, n: int, window_enc: int,
-                    overlap_enc: int) -> Tuple[int, int]:
-    """Encoder-frame interval `[lo, hi)` (window-relative) whose tokens
-    window `i` of `n` contributes. The first window keeps its head, the
-    last its tail, and every shared edge is split so the kept intervals
-    tile the timeline with no gap and no double count:
-    window i ends at `W - ceil(ov/2)`, window i+1 starts at `floor(ov/2)`
-    - the two meet at the same absolute frame."""
-    lo = 0 if i == 0 else overlap_enc // 2
-    hi = window_enc if i == n - 1 else window_enc - (overlap_enc - overlap_enc // 2)
-    return lo, hi
-
-
-def rnnt_merge_window(tokens: Sequence[int], frames: Sequence[int],
-                      i: int, n: int, window_enc: int,
-                      overlap_enc: int) -> List[int]:
-    """Tokens of window `i` that fall inside its kept interval.
-    `window_enc` and `overlap_enc` count ENCODER FRAMES (the axis
-    `frames` indexes); `overlap_enc` must be shorter than the window."""
-    if n <= 1 or overlap_enc <= 0:
-        return list(tokens)
-    if len(tokens) != len(frames):
-        raise RuntimeError(
-            f"RNNT merge: {len(tokens)} tokens but {len(frames)} frame marks")
-    if not 0 < overlap_enc < window_enc:
-        raise RuntimeError(
-            f"RNNT merge: overlap {overlap_enc} frames does not fit the window "
-            f"of {window_enc} encoder frames (wrong axis?)")
-    if frames and max(frames) >= window_enc:
-        raise RuntimeError(
-            f"RNNT merge: a token was emitted at frame {max(frames)} beyond the "
-            f"window of {window_enc} encoder frames (wrong axis?)")
-    lo, hi = rnnt_keep_range(i, n, window_enc, overlap_enc)
-    return [t for t, f in zip(tokens, frames) if lo <= f < hi]

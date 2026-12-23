@@ -15,8 +15,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.unit import decoder_facts
+
 START, END, DIFF, EOS = 1, 2, 3, 4
 H = 8
+LM = "decoder"                                    # its graph gives the scores itself: they are its hidden rows here
 TABLE = np.eye(H, dtype=np.float32)               # token t's embedding is the axis t: a scripted hidden names its token
 
 
@@ -92,10 +95,11 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
         up, read = _host(monkeypatch, NTD)
     session = _Session(script, up, read)
     monkeypatch.setattr(Handler, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(Handler, "_create_session", lambda self, _stage: session)
+    monkeypatch.setattr(Handler, "_create_session", lambda self: session)
     flow = Engine.__new__(Engine)
-    flow.ctx = SimpleNamespace(primary_device="cpu", executors={
-        Engine.LM: SimpleNamespace(get_embed_tokens=lambda: up(TABLE.copy()))})
+    flow.ctx = SimpleNamespace(
+        primary_device="cpu", pkg=SimpleNamespace(topology=decoder_facts.decoding("next_token_diffusion", LM)),
+        executors={LM: decoder_facts.Executor(_weights={decoder_facts.TABLE: up(TABLE.copy())})})
     flow._execute_component = flow._ensure_weights_loaded = flow._unload_component_weights = None
     monkeypatch.setattr(Engine, "_guidance_formula", lambda self: "uncond_plus_scale_diff")
 
@@ -127,7 +131,11 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
 
 def _host(monkeypatch, NTD):
     """The Triton flow's few tensor calls outside its graphs, on numpy."""
+    import neurobrix.triton.flow.table_gather as brick
+
     class Host(np.ndarray):
+        device = SimpleNamespace(kind="cpu")
+
         @classmethod
         def from_numpy(cls, arr, device=None):
             return np.array(arr).view(cls)
@@ -154,14 +162,16 @@ def _host(monkeypatch, NTD):
             return np.reshape(np.asarray(self), shape[0]).view(Host) if isinstance(shape[0], tuple) \
                 else np.ndarray.view(self, *shape)
 
+        def unsqueeze(self, dim):
+            return np.expand_dims(np.asarray(self), dim).view(Host)
+
     monkeypatch.setattr(NTD, "Tensor", Host)
+    monkeypatch.setattr(brick, "Tensor", Host)
+    monkeypatch.setattr(brick, "nbxtensor", SimpleNamespace(nn=SimpleNamespace(functional=SimpleNamespace(
+        embedding=lambda ids, table: np.asarray(table)[np.asarray(ids)].view(Host)))))
     monkeypatch.setattr(NTD, "_to_numpy", np.asarray)
     monkeypatch.setattr(NTD, "_nbx_device", SimpleNamespace(select=lambda _i: None))
-    monkeypatch.setattr(NTD, "nbxtensor", SimpleNamespace(
-        nn=SimpleNamespace(functional=SimpleNamespace(
-            embedding=lambda ids, table: np.asarray(table)[np.asarray(ids)].view(Host))),
-        matmul=lambda a, b, contract_half: np.matmul(np.asarray(a), np.asarray(b)).view(Host),
-        argmax=lambda x, dim: np.argmax(np.asarray(x), axis=dim), add=lambda a, b: (a + b)))
+    monkeypatch.setattr(NTD, "nbxtensor", SimpleNamespace(add=lambda a, b: a + b))
     return Host.from_numpy, np.asarray
 
 
@@ -263,7 +273,7 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
     flow.ctx = SimpleNamespace(
         primary_device="cpu", executors={}, modules={"tokenizer": object()}, persistent_mode=True, open_stream=open_stream,
         compute_dtype=lambda _c: None, variable_resolver=SimpleNamespace(resolved={"global.prompt": "a", "global.seed": 1}),
-        pkg=SimpleNamespace(cache_path="c", manifest={}, topology={},
+        pkg=SimpleNamespace(cache_path="c", manifest={}, topology=decoder_facts.decoding("next_token_diffusion", LM),
                             defaults={"num_inference_steps": 2, "guidance_scale": 1.0}))
     flow._ensure_weights_loaded = lambda _c: None
     flow._resolved_with_the_prefilled_ids = lambda _ids: "done"

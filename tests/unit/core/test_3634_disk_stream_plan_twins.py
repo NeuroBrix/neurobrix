@@ -5,10 +5,11 @@ from types import SimpleNamespace
 
 from neurobrix.pytorch.prism import disk_stream_plan as pt_dsp
 from neurobrix.triton.prism import disk_stream_plan as tr_dsp
+from tests.unit.decoder_facts import decoding
 
 
 def test_streamable_non_block_sizes_matches_between_pytorch_and_triton(tmp_path):
-    (tmp_path / "topology.json").write_text(json.dumps({"flow": {"vlm": {"head_component": "lm_head"}}}), encoding="utf-8")
+    (tmp_path / "topology.json").write_text(json.dumps(decoding("vlm", "lm", head="lm_head")), encoding="utf-8")
     comp_dir = tmp_path / "components" / "lm"
     comp_dir.mkdir(parents=True)
     (comp_dir / "weights_index.json").write_text(json.dumps({

@@ -18,7 +18,7 @@ classes:
     _upsample_nearest_exact3d, acos, asin, batch_norm, binary_cross_entropy_with_logits, cdist, cosh,
     cosine_embedding_loss, cosine_similarity, cudnn_batch_norm, cumprod, cumsum, dist, erfinv, exp, expm1,
     frobenius_norm, group_norm, hinge_embedding_loss, huber_loss, instance_norm, kl_div, l1_loss, layer_norm,
-    linalg_matrix_norm, linalg_vector_norm, log, log10, log1p, log2, log_softmax, logsumexp, margin_ranking_loss,
+    linalg_matrix_norm, linalg_norm, linalg_vector_norm, log, log10, log1p, log2, log_softmax, logsumexp, margin_ranking_loss,
     mse_loss, multi_margin_loss, multilabel_margin_loss, native_batch_norm, native_group_norm, native_layer_norm,
     nll_loss, nll_loss2d, nuclear_norm, pdist, poisson_nll_loss, polar, pow, prod, reciprocal, renorm, rsqrt, sinh,
     smooth_l1_loss, soft_margin_loss, softmax, softplus, sum, tan, triplet_margin_loss, upsample_bicubic2d,

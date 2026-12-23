@@ -1528,7 +1528,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         down_weight_ids = attrs["expert_down_weight_ids"]
         top_k = attrs["top_k"]
         num_experts = attrs["num_experts"]
-        norm_topk_prob = attrs.get("norm_topk_prob", True)
+        norm_topk_prob = attrs["norm_topk_prob"]
         choice_routing, choice_bias_slot = resolve_choice_routing_slot(attrs, self._tensor_id_to_slot)
 
         # Resolve tensor IDs to arena slots (compile-time)

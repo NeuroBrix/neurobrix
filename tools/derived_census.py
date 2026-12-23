@@ -109,63 +109,82 @@ def derive_component(model: str, comp: str, cdtype: str, mode: str, symbols: dic
     `pins`: ops a sliced pass runs at the accumulator's width (`sliced_bindings`), launched as a
     contract island - their own operands only, the widths downstream unchanged.
 
-    A component holding a VALUE-DERIVED axis (`value_axes`) is derived at every key class of
-    that axis over its envelope at this binding: the ops outside the axis's cone once, the
-    cone's ops at each extent `census.bisect_extent` asks for - never at the build's value
-    alone, which is one draw of the values the run computes."""
-    from neurobrix.kernels import census as _census
+    A component that makes a LENGTH as it runs (`born_lengths`) is derived at every key class of that length, from one
+    to the greatest its container declares for this binding: every op at the greatest, then the ops that read the
+    length at each extent `census.bisect_extent` asks for - never at the one length the build happened to make."""
     g = sequence_graph(model, comp, cdtype, mode)
-    args = (model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
-            sdpa_max_chunks, unhandled, tiling, tiled_tf, decode_kv, frozenset(pins))
+
+    def at(syms, only=None, widths=None):
+        return _derive_at(model, comp, cdtype, mode, syms, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
+                          sdpa_max_chunks, unhandled, tiling, tiled_tf, decode_kv, frozenset(pins), only=only,
+                          out_dtypes=widths)
     if decode_kv is not None and decode_kv.get("continued"):
         # a session chunk's attention over the cache: only the attention calls change with the cache's length (every
         # other op of the chunk is the prefill's at the chunk's rows, keyed by the prompt-length site)
-        return _derive_at(*args, only=_sdpa_uids(g), out_dtypes=out_dtypes)
-    axes = value_axes(model, comp, cdtype, mode)
-    if not axes:
-        return _derive_at(*args, out_dtypes=out_dtypes)
-    groups = []
+        return at(symbols, only=_sdpa_uids(g), widths=out_dtypes)
     try:
-        shape0 = _shape_fn(g, comp, symbols, {}, {})
-        for grp in axes:
-            bounded = []
-            for ax in grp:
-                lo, hi = ax.extent_range(g, shape0)
-                bounded.append((ax, lo, hi))
-            groups.append(bounded)
-    except (ValueDerivedAxisRefused, AnnotationContradiction) as e:
-        # an axis with no derivable envelope: the component is derived at the build's extents
-        # and the model refused by name (a partial table would certify a partial model)
-        unhandled[f"{comp}: value-derived axis not classed - {e}"] += 1
-        return _derive_at(*args, out_dtypes=out_dtypes)
-    cone_ops = set().union(*(ax.cone_ops for grp in axes for ax in grp))
-    out = set(_derive_at(*args, skip=cone_ops, out_dtypes=out_dtypes))
-    for bounded in groups:
-        ops_ = set().union(*(ax.cone_ops for ax, _l, _h in bounded))
-        found = set()
-
-        def nest(i, vals, bounded=bounded, ops_=ops_, found=found):
-            if i == len(bounded):
-                got = set(_derive_at(*args, only=ops_, axis_values=vals, axes=[a for a, _l, _h in bounded]))
-                found.update(got)
-                return got
-            ax, lo, hi = bounded[i]
-            seen, here = {}, set()
-
-            def at(n):
-                if n not in seen:
-                    got = nest(i + 1, {**vals, ax.uid: n})     # every class of the inner axes at n
-                    here.update(got)
-                    seen[n] = frozenset((q_, k) for _u, q_, k in got)
-                return seen[n]
-            _census.bisect_extent(lo, hi, at)
-            if i == 0:
-                print(f"[derived] value axis {model}/{comp} {ax.uid} ({ax.kind}) {lo}..{hi}: "
-                      f"{len(set(seen.values()))} key class(es) in {len(seen)} derivation(s)", flush=True)
-            return here
-        nest(0, {})
-        out |= found
+        groups = born_lengths(model, comp, cdtype, mode)
+        greatest = {b.sid: b.greatest(symbols) for grp in groups for b in grp}
+    except LengthNotDeclared as e:
+        unhandled[f"{comp}: {e}"] += 1          # a partial table would certify a partial model
+        return []
+    top = {**symbols, **greatest}
+    out = set(at(top, widths=out_dtypes))
+    for grp in groups:
+        ops_ = frozenset().union(*(b.ops for b in grp))
+        out |= walked_lengths({b.sid: greatest[b.sid] for b in grp}, lambda at_n: at({**top, **at_n}, only=ops_),
+                              f"{model}/{comp}")
     return sorted(out, key=lambda t: (t[0] or "", t[1], repr(t[2])))
+
+
+def walked_lengths(greatest: dict, derive, what: str) -> set:
+    """The launches `derive({name: n})` gives at every key class of the lengths `greatest` {name: the greatest one}
+    bounds, each from 1, nested: `census.bisect_extent` on the first, every class of the others at each of its extents.
+    An extent below the greatest that the graph's own algebra does not admit (`NegativeExtent`) launches nothing."""
+    from neurobrix.kernels import census as _census
+    names, found = sorted(greatest), set()
+
+    def nest(i, chosen):
+        if i == len(names):
+            try:
+                return set(derive(dict(chosen)))
+            except NegativeExtent:
+                if chosen == greatest:
+                    raise
+                return set()
+        seen, here = {}, set()
+
+        def at(n):
+            if n not in seen:
+                got = nest(i + 1, {**chosen, names[i]: n})
+                here.update(got)
+                seen[n] = frozenset((q_, k) for _u, q_, k in got)
+            return seen[n]
+        _census.bisect_extent(1, max(1, greatest[names[i]]), at)
+        if i == 0:
+            print(f"[derived] length {what} {names[0]} 1..{greatest[names[0]]}: {len(set(seen.values()))} key "
+                  f"class(es) in {len(seen)} derivation(s)", flush=True)
+        return here
+    found.update(nest(0, {}))
+    return found
+
+
+def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str) -> set:
+    """The launches `derive(symbols)` gives a component at every length its producers may hand it. `fed`:
+    `connections.lengths_fed`; `made` {producer: its symbols' values, a length it makes at the greatest}; `symbols`: the
+    component's own values, those of `fed` replaced at each length walked (`walked_lengths`)."""
+    from neurobrix.core.runtime import symexpr
+    from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
+    greatest = {(producer, sid): made[producer][sid] for producer, extent in fed.values()
+                for sid in output_symbols(graph_of(producer)) if mentioned_symbols(extent, {sid})}
+
+    def at_lengths(at_n):
+        here = {**symbols}
+        for sid, (producer, extent) in fed.items():
+            known = {**made[producer], **{s: n for (of, s), n in at_n.items() if of == producer}}
+            here[sid] = symexpr.evaluate(extent, lambda s, _node=None, known=known: known[s], symexpr.SHAPE)
+        return derive(here)
+    return walked_lengths(greatest, at_lengths, what)
 
 
 def _fixed_tensors(g: dict) -> set:
@@ -216,11 +235,9 @@ def _args_carry_a_symbol(op: dict) -> bool:
 _FIXED = {}
 
 
-def _shape_fn(g: dict, comp: str, symbols: dict, carried: dict, axis_values: dict):
+def _shape_fn(g: dict, comp: str, symbols: dict):
     """The `shape(tid)` every key reads at one binding: a parameter's stored shape, a symbolic
-    dim resolved by the runtime's `SymbolResolver`, a literal as built - and a dim a
-    value-derived axis carries (`carried` {tid: {dim: (axis uid, fn)}}) at fn(the axis's extent)
-    when `axis_values` names that axis."""
+    dim resolved by the runtime's `SymbolResolver`, a literal as built."""
     from neurobrix.triton.symbols import SymbolResolver
     res = SymbolResolver(g.get("symbolic_context") or {})
     for sid, v in symbols.items():
@@ -251,9 +268,6 @@ def _shape_fn(g: dict, comp: str, symbols: dict, carried: dict, axis_values: dic
                 raise NegativeExtent(f"{comp}: {tid} resolves to {out} at {dict(symbols)}")
         else:
             out = list(T[tid]["shape"])
-        for dim, (ax, fn) in (carried.get(tid) or {}).items():
-            if ax in axis_values:
-                out[dim] = fn(axis_values[ax])
         return out
     return shape
 
@@ -381,20 +395,14 @@ def _sdpa_uids(g: dict) -> frozenset:
 
 def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_bytes, sdpa_min_rows,
                sdpa_max_chunks, unhandled, tiling=None, tiled_tf=None, decode_kv=None, pins=frozenset(),
-               skip=(), only=None, axis_values=None, axes=(), out_dtypes=None):
-    """`derive_component`'s body at one binding - and, when `axis_values` names value-derived
-    axes, at those extents (`only`: the ops to derive, `skip`: the ops not to)."""
+               only=None, out_dtypes=None):
+    """`derive_component`'s body at one binding (`only`: the ops to derive, every op when None)."""
     from neurobrix.triton.prism import runtime_widths as RW
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor import DType
     g = sequence_graph(model, comp, cdtype, mode)
     ops = g["ops"]
-    carried = {}
-    for ax in axes:
-        for tid, dims in ax.carry.items():
-            for d, fn in dims.items():
-                carried.setdefault(tid, {})[d] = (ax.uid, fn)
-    shape = _shape_fn(g, comp, symbols, carried, axis_values or {})
+    shape = _shape_fn(g, comp, symbols)
 
     contract = _contract(model, comp, cdtype)
     engine = "triton" if mode == "triton" else "triton_sequential"
@@ -453,7 +461,7 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
     out = []
     half = cdtype in ("float16", "bfloat16")
     for uid in g["execution_order"]:
-        if uid in skip or (only is not None and uid not in only):
+        if only is not None and uid not in only:
             continue
         o = ops[uid]
         kind = o["op_type"]
@@ -490,12 +498,12 @@ def _derive_at(model, comp, cdtype, mode, symbols, has_native_bf16, sdpa_budget_
             unhandled[f"{KEYLESS}{kind}"] += 1
         for q_, key in launches:
             out.append((uid, q_, key))
-    out += _elementwise_rows(g, ops, shape, skip, only, LK)
-    out += _widening_check_rows(g, ops, shape, dt, skip, only, LK)
+    out += _elementwise_rows(g, ops, shape, only, LK)
+    out += _widening_check_rows(g, ops, shape, dt, only, LK)
     return out
 
 
-def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
+def _widening_check_rows(g, ops, shape, dt, only, LK) -> list:
     """The magnitude check an integer tensor divided by a float runs on a backend with no fp64
     (`wrappers._int_division_widening_dtype`: amax of |x| in fp32 over the whole tensor, one row): keyed at each such
     division (`aten::floor_divide`, `aten::div` with a floor or trunc rounding mode), for its integer operand(s)."""
@@ -504,7 +512,7 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
     from nbxtensor.dtype import kind as dtype_kind
     rows = []
     for uid in g["execution_order"]:
-        if uid in skip or (only is not None and uid not in only):
+        if only is not None and uid not in only:
             continue
         o = ops[uid]
         kind = o["op_type"]
@@ -524,13 +532,13 @@ def _widening_check_rows(g, ops, shape, dt, skip, only, LK) -> list:
     return rows
 
 
-def _elementwise_rows(g, ops, shape, skip, only, LK) -> list:
+def _elementwise_rows(g, ops, shape, only, LK) -> list:
     """The element-wise classes this binding can launch (`launch_keys.elementwise_classes`): every class up to the
     most elements one tensor of the derived ops holds - read on each op's inputs and outputs (activations, weights,
     the values a flow reads after it), attributed to the op holding it."""
     largest, at = 0, None
     for uid in g["execution_order"]:
-        if uid in skip or (only is not None and uid not in only):
+        if only is not None and uid not in only:
             continue
         o = ops[uid]
         for tid in list(o.get("input_tensor_ids") or ()) + list(o.get("output_tensor_ids") or ()):
@@ -714,20 +722,17 @@ def sequence_graph(model: str, comp: str, cdtype: str, mode: str) -> dict:
 
 def declared_moe_lm(model: str):
     """The component a flow declares a MoE LM (`set_moe_config`, when the package's lm_config
-    names num_experts > 1): the vlm flow's `lm_component`, the decode session's LM."""
+    names num_experts > 1): the decoder its flow declares (`lm_facts.lm_component`)."""
     root = CACHE / model
     dp = root / "runtime" / "defaults.json"
     lmc = (json.loads(dp.read_text()) if dp.exists() else {}).get("lm_config") or {}
     if not (lmc.get("num_experts") or 0) > 1:
         return None
     topo = json.loads((root / "topology.json").read_text())
-    flow = topo.get("flow") or {}
-    if flow.get("type") == "vlm":
-        return (flow.get("vlm") or {}).get("lm_component")
-    if flow.get("type") == "autoregressive_generation":
-        from neurobrix.triton.flow.autoregressive import session_lm_name
-        return session_lm_name(flow.get("generation") or {}, list(topo.get("components") or {}))
-    return None
+    if (topo.get("flow") or {}).get("type") not in ("vlm", "autoregressive_generation"):
+        return None
+    from neurobrix.core.runtime.lm_facts import lm_component
+    return lm_component(topo)
 
 
 class AnnotationContradiction(ValueError):
@@ -767,371 +772,110 @@ def first_full_binding(model: str, comp: str, lo: int, hi: int, inputs_of) -> in
     raise NegativeExtent(f"{model}: {comp} holds no binding in {lo}..{hi} as full as its top")
 
 
-# ── Value-derived axes ─────────────────────────────────────────────────────────────────────────
-# An op whose OUTPUT extent is computed from its input's VALUES - `repeat_interleave` over
-# predicted repeats (a duration predictor's frames), the row count of `nonzero`, `masked_select`
-# or `unique` - leaves every dim downstream of it a literal at the build's draw: no symbol names
-# it. The library refuses an expand or a view whose literal disagrees with the actual extent, so
-# such a graph runs once its container is rebuilt with the axis named. The derivation classes such
-# an axis over its ENVELOPE, read from the graph alone:
-#   * the RANGE: `repeat_interleave`'s extent is the sum of its repeats, each repeat bounded by
-#     interval arithmetic over the ops that produce it (sigmoid in [0, 1], a sum over n elements
-#     n times its operand's range, a scalar division, round, clamp ...) - Kokoro's per-phoneme
-#     frames in [1, 50] from its 50-wide duration projection (the vendor's `max_dur`); a row
-#     count is in [1, numel(input)]. An unbounded range is refused by name, never guessed.
-#   * the CONE: every dim downstream that carries the axis, as a function of the extent - a dim
-#     equal to a carried input dim's built extent inherits it; a convolution, a scaled upsample
-#     and a concatenation carry it by their own arithmetic, checked against the build. A dim no
-#     rule explains in an extent-moving op, or a carried extent that collides with another
-#     input dim, is refused by name.
-# `derive_component` then derives the cone at every key class of the axis (`census.bisect_extent`).
+# ── The lengths a graph makes ───────────────────────────────────────────────────────────────────
+# An op whose OUTPUT extent is computed from its input's VALUES - `repeat_interleave` over predicted
+# repeats (a duration predictor's frames), the row count of `nonzero` or `masked_select` - makes a
+# length no input states. The container names it: a symbol whose source is an axis of that op's output,
+# with the greatest length possible for the request (`core/runtime/symbols.py`, `constraints.max`).
+# Every dim that carries it is an expression of that symbol, so a binding of it is a whole derivation.
 
-class ValueDerivedAxisRefused(ValueError):
-    """A value-derived axis the derivation cannot class: its envelope or its cone is not derivable
-    from the graph - named, and the model is not written."""
+class LengthNotDeclared(ValueError):
+    """A length a graph makes and its container does not bound, or does not name: its keys cannot be enumerated, and
+    the model is not written."""
 
 
 _VALUE_SIZED = ("aten::repeat_interleave", "aten::nonzero", "aten::masked_select", "aten::unique",
                 "aten::_unique", "aten::_unique2", "aten::unique_dim", "aten::unique_consecutive")
-# Ops whose value range is their first operand's (a reshape, a cast, a subset of its elements).
-_SAME_VALUES = ("aten::_to_copy", "aten::to", "aten::squeeze", "aten::unsqueeze", "aten::view",
-                "aten::reshape", "aten::_unsafe_view", "aten::clone", "aten::expand", "aten::permute",
-                "aten::transpose", "aten::t", "aten::contiguous", "aten::alias", "aten::detach",
-                "aten::flatten", "aten::slice", "aten::select", "aten::lift_fresh_copy")
-# Ops whose output extents may differ from every input extent: a dim of theirs no rule explains
-# cannot be told carried or not, so it is refused rather than read as a literal.
-_EXTENT_MOVING = ("aten::view", "aten::reshape", "aten::_unsafe_view", "aten::flatten", "aten::slice",
-                  "aten::narrow", "aten::constant_pad_nd", "aten::pad", "aten::reflection_pad1d",
-                  "aten::reflection_pad2d", "aten::replication_pad1d", "aten::replication_pad2d",
-                  "aten::unfold", "aten::stack", "aten::repeat", "aten::split", "aten::split_with_sizes",
-                  "aten::chunk", "aten::pixel_shuffle", "aten::pixel_unshuffle", "aten::im2col",
-                  "aten::col2im", "aten::max_pool1d", "aten::max_pool2d", "aten::avg_pool1d",
-                  "aten::avg_pool2d", "aten::max_pool2d_with_indices", "aten::adaptive_avg_pool1d",
-                  "aten::adaptive_avg_pool2d", "aten::arange", "aten::new_zeros", "aten::new_ones")
-# upsample kinds: the position of the first per-dim scale argument (after `output_size`, and
-# after `align_corners` for the interpolating ones)
-_UPSAMPLE_SCALES = {"aten::upsample_nearest1d": 2, "aten::upsample_nearest2d": 2,
-                    "aten::upsample_nearest3d": 2, "aten::_upsample_nearest_exact1d": 2,
-                    "aten::_upsample_nearest_exact2d": 2, "aten::_upsample_nearest_exact3d": 2,
-                    "aten::upsample_linear1d": 3, "aten::upsample_bilinear2d": 3,
-                    "aten::upsample_bicubic2d": 3, "aten::upsample_trilinear3d": 3}
 
 
-def _arg(o: dict, i: int, name: str = None):
-    """An op's built argument by position (its value for a scalar or a list), or by its
-    recorded attribute name; None when absent."""
+class BornLength:
+    """One length a graph makes: its symbol, the op that makes it, the greatest the container declares, the ops that
+    read it (`ops`, the maker among them)."""
+
+    def __init__(self, sid, uid, most, ops):
+        self.sid, self.uid, self.most, self.ops = sid, uid, most, frozenset(ops) | {uid}
+
+    def greatest(self, symbols: dict) -> int:
+        """The greatest length at the binding `symbols` of the graph's inputs."""
+        from neurobrix.core.runtime import symexpr
+        if self.most is None:
+            raise LengthNotDeclared(f"the length {self.sid} that {self.uid} makes has no greatest one "
+                                    f"(constraints.max is null): its keys have no end")
+        return symexpr.evaluate(self.most, lambda s, _node=None: symbols[s], symexpr.SHAPE)
+
+
+def _args_name_a_size(o: dict) -> bool:
+    """Whether a `repeat_interleave` is told its extent: an int repeat, or its `output_size`."""
     at = o.get("attributes") or {}
-    if name is not None and name in at:
-        v = at[name]
-        return v.get("value") if isinstance(v, dict) else v
-    a = at.get("args") or []
+    args = at.get("args") or []
+    size = (at.get("kwargs") or {}).get("output_size", args[3] if len(args) > 3 else None)
+    size = size.get("value") if isinstance(size, dict) and size.get("type") == "scalar" else size
+    by_tensor = any(isinstance(a, dict) and a.get("type") == "tensor" for a in args[:1] if len(args) == 1) or \
+        (len(args) > 1 and isinstance(args[1], dict) and args[1].get("type") == "tensor")
+    return size is not None or not by_tensor
+
+
+def _unnamed_length(g: dict, uid: str, fixed: set) -> bool:
+    """Whether op `uid` makes a length from values that the container writes as the build's number, and a keyed op runs
+    after it: its launches would be keyed at the one length the build happened to make."""
+    o = g["ops"][uid]
+    ins, outs = o.get("input_tensor_ids") or [], o.get("output_tensor_ids") or []
+    if o["op_type"] not in _VALUE_SIZED or not outs or outs[0] not in g["tensors"] or all(t in fixed for t in ins):
+        return False                         # a constant's values are the build's: its extent is too
+    if o["op_type"] == "aten::repeat_interleave" and _args_name_a_size(o):
+        return False
+    dims = (g["tensors"][outs[0]].get("symbolic_shape") or {}).get("dims") or g["tensors"][outs[0]]["shape"]
+    if any(isinstance(d, dict) for d in dims):
+        return False
+    order = g["execution_order"]
+    reach = set(outs)
+    for u in order[order.index(uid) + 1:]:
+        if any(t in reach for t in (g["ops"][u].get("input_tensor_ids") or [])):
+            reach.update(g["ops"][u].get("output_tensor_ids") or [])
+            if g["ops"][u]["op_type"] in _KEYED_KINDS:
+                return True
+    return False
+
+
+def born_lengths(model: str, comp: str, cdtype: str, mode: str) -> list:
+    """The lengths the component makes as it runs, grouped by the ops they share (a group is walked nested, groups
+    apart are walked apart), read on the graph the mode's sequence launches (`sequence_graph`), whose op uids the
+    derivation walks. A length the container writes as the build's number is refused by name."""
+    from neurobrix.core.runtime.symbols import op_symbols, output_symbols, symbol_table
+    key = (model, comp, str(cdtype), mode)
+    g = sequence_graph(model, comp, cdtype, mode)
+    if _BORN_LENGTHS.get(key, (None,))[0] is g:
+        return _BORN_LENGTHS[key][1]
+    fixed = _fixed_tensors(g)
+    unnamed = [uid for uid in g["execution_order"] if _unnamed_length(g, uid, fixed)]
+    if unnamed:
+        raise LengthNotDeclared(f"{unnamed[0]} ({g['ops'][unnamed[0]]['op_type']}) makes a length its container writes "
+                                f"as the build's number: it names no symbol for it")
+    born = output_symbols(g)
+    read = op_symbols(g, g["execution_order"]) if born else {}
+    groups = []
+    for sid, src in sorted(born.items()):
+        one = BornLength(sid, src.op_uid, symbol_table(g)[sid]["constraints"]["max"],
+                         [uid for uid, used in read.items() if sid in used])
+        joined = [grp for grp in groups if any(b.ops & one.ops for b in grp)]
+        groups = [grp for grp in groups if grp not in joined] + [[one] + [b for grp in joined for b in grp]]
+    _BORN_LENGTHS[key] = (g, groups)
+    return groups
+
+
+_BORN_LENGTHS = {}       # {(model, comp, cdtype, mode): (the graph, its groups)}
+
+
+def _arg(o: dict, i: int):
+    """An op's built argument by position (its value for a scalar or a list); None when absent."""
+    a = (o.get("attributes") or {}).get("args") or []
     if i < len(a) and isinstance(a[i], dict) and a[i].get("type") != "tensor":
         return a[i].get("value")
     return None
 
 
-def _producers(g: dict) -> dict:
-    hit = _PRODUCERS.get(id(g))
-    if hit is not None and hit[0] is g:
-        return hit[1]
-    prod = {t: u for u, o in g["ops"].items() for t in (o.get("output_tensor_ids") or [])}
-    _PRODUCERS[id(g)] = (g, prod)
-    return prod
-
-
-_PRODUCERS = {}
-
-
-def value_range(g: dict, tid: str, shape) -> tuple:
-    """(lo, hi) bounding every element of `tid`'s VALUES, by interval arithmetic over the ops that
-    produce it at the binding `shape` reads. Raises ValueDerivedAxisRefused naming the op with no
-    rule (a graph input, a parameter, a tensor-tensor arithmetic): an unbounded range is never
-    guessed."""
-    import math
-    ops = g["ops"]
-    u = _producers(g).get(tid)
-    if u is None:
-        raise ValueDerivedAxisRefused(f"{tid} is a graph input or a stored tensor: the graph does not "
-                                      f"bound its values")
-    o = ops[u]
-    k = o["op_type"]
-    ins = o.get("input_tensor_ids") or []
-    if k in _SAME_VALUES:
-        return value_range(g, ins[0], shape)
-    if k in ("aten::sigmoid", "aten::softmax", "aten::_softmax"):
-        return (0.0, 1.0)
-    if k == "aten::tanh":
-        return (-1.0, 1.0)
-    if k in ("aten::sum", "aten::mean"):
-        lo, hi = value_range(g, ins[0], shape)
-        if k == "aten::mean":
-            return (lo, hi)
-        x = shape(ins[0])
-        dims = _arg(o, 1, "dim")
-        dims = list(range(len(x))) if dims in (None, []) else ([dims] if isinstance(dims, int) else dims)
-        n = 1
-        for d in dims:
-            n *= x[int(d) % len(x)]
-        return (n * lo, n * hi)
-    if k in ("aten::div", "aten::mul", "aten::add", "aten::sub"):
-        if len(ins) != 1:
-            raise ValueDerivedAxisRefused(f"{u} ({k}) of two tensors: no interval rule")
-        c = _arg(o, 1)
-        if not isinstance(c, (int, float)) or isinstance(c, bool):
-            raise ValueDerivedAxisRefused(f"{u} ({k}): its scalar operand is not recorded")
-        lo, hi = value_range(g, ins[0], shape)
-        if k == "aten::div":
-            if c == 0:
-                raise ValueDerivedAxisRefused(f"{u}: a division by zero")
-            a, b = lo / c, hi / c
-        elif k == "aten::mul":
-            a, b = lo * c, hi * c
-        else:
-            alpha = _arg(o, 2, "alpha")
-            s = c * (1 if alpha is None else alpha) * (1 if k == "aten::add" else -1)
-            a, b = lo + s, hi + s
-        return (min(a, b), max(a, b))
-    if k in ("aten::round", "aten::floor", "aten::ceil", "aten::trunc"):
-        lo, hi = value_range(g, ins[0], shape)
-        return (math.floor(lo), math.ceil(hi))
-    if k in ("aten::clamp", "aten::clamp_min", "aten::clamp_max", "aten::relu"):
-        lo, hi = value_range(g, ins[0], shape)
-        mn = 0 if k == "aten::relu" else (_arg(o, 1, "min") if k != "aten::clamp_max" else None)
-        mx = None if k in ("aten::relu", "aten::clamp_min") else _arg(o, 2 if k == "aten::clamp" else 1, "max")
-        if mn is not None:
-            lo, hi = max(lo, mn), max(hi, mn)
-        if mx is not None:
-            lo, hi = min(lo, mx), min(hi, mx)
-        return (lo, hi)
-    raise ValueDerivedAxisRefused(f"{u} ({k}): no interval rule bounds its values")
-
-
-class ValueAxis:
-    """One value-derived axis: the op that sizes it (`uid`), the dim it sizes, its built extent,
-    the dims it carries downstream (`carry` {tid: {dim: fn(extent)}}) and the ops reading them
-    (`cone_ops`); `refused` names why it cannot be classed (then nothing else is trusted)."""
-
-    def __init__(self, uid, kind, out_tid, dim, built):
-        self.uid, self.kind, self.out_tid, self.dim, self.built = uid, kind, out_tid, dim, built
-        self.carry = {out_tid: {dim: (lambda n: n)}}
-        self.cone_ops = {uid}
-        self.outputs = []          # graph outputs that carry the axis
-        self.refused = None
-        self.inert = False         # no autotuned kernel downstream: it moves no key
-
-    def extent_range(self, g: dict, shape) -> tuple:
-        """(lo, hi) of the axis at the binding `shape` reads - its envelope."""
-        import math
-        if self.refused:
-            raise ValueDerivedAxisRefused(f"{self.uid}: {self.refused}")
-        o = g["ops"][self.uid]
-        ins = o.get("input_tensor_ids") or []
-        numel = lambda t: math.prod(shape(t)) if shape(t) else 1
-        if self.kind == "aten::repeat_interleave":
-            a = (o.get("attributes") or {}).get("args") or []
-            rep = a[1]["tensor_id"] if len(a) > 1 and isinstance(a[1], dict) and a[1].get("type") == "tensor" else ins[0]
-            lo, hi = value_range(g, rep, shape)
-            if not (math.isfinite(lo) and math.isfinite(hi)):
-                raise ValueDerivedAxisRefused(f"{self.uid}: repeats unbounded ({lo}, {hi})")
-            n = numel(rep)
-            if rep != ins[0] and n == 1:     # one repeat for every element along `dim`
-                n = shape(ins[0])[int(_arg(o, 2, "dim") or 0)]
-            return max(1, n * math.floor(lo)), max(1, n * math.ceil(hi))
-        # a row count of `nonzero` / `masked_select` / `unique`: from one row to every element
-        return 1, max(1, numel(ins[0]))
-
-
-def _value_sized(o: dict, fixed: set):
-    """(output tid, dim) whose extent `o` computes from its input's VALUES, or None."""
-    k = o["op_type"]
-    ins = o.get("input_tensor_ids") or []
-    outs = o.get("output_tensor_ids") or []
-    if k not in _VALUE_SIZED or not ins or not outs or all(t in fixed for t in ins):
-        return None                          # a constant's values are the build's: its extent is too
-    if k == "aten::repeat_interleave":
-        a = (o.get("attributes") or {}).get("args") or []
-        osz = ((o.get("attributes") or {}).get("kwargs") or {}).get("output_size")
-        osz = osz.get("value") if isinstance(osz, dict) else osz
-        if osz is None and len(a) > 3 and isinstance(a[3], dict):
-            osz = a[3].get("value")
-        if osz is not None:
-            return None                      # its output size is given: no value decides it
-        tensor_repeats = (len(a) == 1 and isinstance(a[0], dict) and a[0].get("type") == "tensor") or \
-                         (len(a) > 1 and isinstance(a[1], dict) and a[1].get("type") == "tensor")
-        if not tensor_repeats:
-            return None                      # an int repeat: the extent is the shape's multiple
-        dim = 0 if len(a) == 1 else int(_arg(o, 2, "dim") or 0)
-        return outs[0], dim
-    return outs[0], 0
-
-
-def _carry_op(ax: ValueAxis, g: dict, uid: str):
-    """Extend `ax.carry` through one op reading a carried tensor; raises ValueDerivedAxisRefused."""
-    T = g["tensors"]
-    o = g["ops"][uid]
-    k = o["op_type"]
-    ins = o.get("input_tensor_ids") or []
-    outs = o.get("output_tensor_ids") or []
-    probe = (ax.built + 1, 3 * ax.built + 7)          # two extents off the build: tells functions apart
-    tshape = lambda t: list(T[t]["shape"])
-
-    def checked(fn, extent, what):
-        if fn(ax.built) != extent:
-            raise ValueDerivedAxisRefused(f"{uid} ({k}): {what} gives {fn(ax.built)} at the build "
-                                          f"where the graph holds {extent}")
-        return fn
-    for oi, ot in enumerate(outs):
-        if ot not in T:
-            continue
-        oshape = tshape(ot)
-        dims = {}
-        for i, e in enumerate(oshape):
-            fn = None
-            if oi == 0 and k == "aten::convolution" and ins[0] in ax.carry and i >= 2 and \
-                    any(j >= 1 for j in ax.carry[ins[0]]):
-                xf = ax.carry[ins[0]]
-                if 1 in xf:
-                    raise ValueDerivedAxisRefused(f"{uid}: a convolution over carried channels")
-                if i in xf:
-                    s = (_arg(o, 3, "stride") or [1])[i - 2]
-                    p = (_arg(o, 4, "padding") or [0])[i - 2]
-                    dl = (_arg(o, 5, "dilation") or [1])[i - 2]
-                    tr = bool(_arg(o, 6, "transposed"))
-                    op_ = (_arg(o, 7, "output_padding") or [0] * 3)[i - 2] if tr else 0
-                    kk = tshape(ins[1])[i]
-                    f = xf[i]
-                    if tr:
-                        fn = (lambda n, f=f, s=s, p=p, dl=dl, kk=kk, op_=op_:
-                              (f(n) - 1) * s - 2 * p + dl * (kk - 1) + op_ + 1)
-                    else:
-                        fn = (lambda n, f=f, s=s, p=p, dl=dl, kk=kk:
-                              (f(n) + 2 * p - dl * (kk - 1) - 1) // s + 1)
-                    dims[i] = checked(fn, e, "the convolution's extent")
-                continue
-            if oi == 0 and k in _UPSAMPLE_SCALES and ins[0] in ax.carry and i >= 2:
-                if i in ax.carry[ins[0]]:
-                    sc = _arg(o, _UPSAMPLE_SCALES[k] + i - 2)
-                    if sc is None:
-                        raise ValueDerivedAxisRefused(f"{uid} ({k}): a carried extent upsampled to a "
-                                                      f"literal output size, no scale")
-                    f = ax.carry[ins[0]][i]
-                    fn = lambda n, f=f, sc=float(sc): int(f(n) * sc)
-                    dims[i] = checked(fn, e, "the upsample's scale")
-                continue
-            if oi == 0 and k == "aten::cat":
-                cd = int(_arg(o, 1, "dim") or 0) % len(oshape)
-                if i == cd and any(cd in ax.carry.get(t, {}) for t in ins):
-                    parts = [(ax.carry[t][cd] if cd in ax.carry.get(t, {}) else (lambda n, c=tshape(t)[cd]: c))
-                             for t in ins]
-                    fn = lambda n, parts=parts: sum(p(n) for p in parts)
-                    dims[i] = checked(fn, e, "the concatenation's extent")
-                    continue
-            if oi == 0 and k == "aten::constant_pad_nd" and i in ax.carry.get(ins[0], {}):
-                pad = list(_arg(o, 1, "pad") or [])       # (last-dim lo, hi, next-to-last lo, hi, ...)
-                j = len(oshape) - 1 - i
-                lo_hi = sum(pad[2 * j:2 * j + 2]) if 2 * j < len(pad) else 0
-                f = ax.carry[ins[0]][i]
-                dims[i] = checked(lambda n, f=f, d=int(lo_hi): f(n) + d, e, "the padding's extent")
-                continue
-            if oi == 0 and k == "aten::slice" and i in ax.carry.get(ins[0], {}) and \
-                    i == int(_arg(o, 1, "dim") or 0) % len(oshape):
-                st, en, sp = _arg(o, 2, "start"), _arg(o, 3, "end"), _arg(o, 4, "step")
-                f = ax.carry[ins[0]][i]
-                fn = (lambda n, f=f, st=st, en=en, sp=sp:
-                      len(range(f(n))[slice(None if st is None else int(st),
-                                            None if en is None else int(en), int(sp or 1))]))
-                dims[i] = checked(fn, e, "the slice's extent")
-                continue
-            # the generic rule: an output dim equal to a carried input dim's built extent carries it
-            cands = [ax.carry[t][j] for t in ins if t in ax.carry for j in ax.carry[t]
-                     if j < len(tshape(t)) and tshape(t)[j] == e]
-            free = {tshape(t)[j] for t in ins if t in T for j in range(len(tshape(t)))
-                    if j not in ax.carry.get(t, {})}
-            if cands:
-                if e != 1 and e in free:
-                    raise ValueDerivedAxisRefused(f"{uid} ({k}): output dim {i} ({e}) equals both a "
-                                                  f"carried extent and another input's dim")
-                if len({tuple(c(n) for n in probe) for c in cands}) > 1:
-                    raise ValueDerivedAxisRefused(f"{uid} ({k}): output dim {i} ({e}) matches two "
-                                                  f"carried extents that differ off the build")
-                dims[i] = cands[0]
-            elif k in _EXTENT_MOVING and e != 1 and e not in free:
-                raise ValueDerivedAxisRefused(f"{uid} ({k}): output dim {i} ({e}) moves a carried "
-                                              f"extent by no rule the derivation holds")
-        if dims:
-            ax.carry[ot] = dims
-
-
-def value_axes(model: str, comp: str, cdtype: str, mode: str) -> list:
-    """The component's value-derived axes, grouped by shared cone ops (a group is classed jointly,
-    nested; groups apart are classed apart), each with its cone - binding-free, computed once - on the graph the
-    mode's sequence launches (`sequence_graph`), whose op uids the derivation walks."""
-    key = (model, comp, str(cdtype), mode)
-    if key in _VALUE_AXES:
-        return _VALUE_AXES[key]
-    g = sequence_graph(model, comp, cdtype, mode)
-    T, ops = g["tensors"], g["ops"]
-    fixed = _fixed_tensors(g)
-    order = g["execution_order"]
-    axes = []
-    for pos, uid in enumerate(order):
-        hit = _value_sized(ops[uid], fixed)
-        if hit is None or hit[0] not in T:
-            continue
-        ot, dim = hit
-        ax = ValueAxis(uid, ops[uid]["op_type"], ot, dim, int(T[ot]["shape"][dim]))
-        reach = {ot}
-        keyed = False
-        for u in order[pos + 1:]:
-            if any(t in reach for t in (ops[u].get("input_tensor_ids") or [])):
-                reach.update(ops[u].get("output_tensor_ids") or [])
-                keyed = keyed or ops[u]["op_type"] in _KEYED_KINDS
-        if not keyed:
-            # nothing downstream launches an autotuned kernel: the axis moves no key (a vision
-            # tower's cu_seqlens from its grid, a row count only indexed) - inert, not classed
-            ax.inert = True
-            ax.outputs = [t for t in (g.get("output_tensor_ids") or []) if t in reach]
-        elif ax.built <= 1:
-            ax.refused = (f"built at {ax.built}: its carried dims cannot be told from a broadcast's")
-        else:
-            try:
-                for u in order[pos + 1:]:
-                    if any(t in ax.carry for t in (ops[u].get("input_tensor_ids") or [])):
-                        ax.cone_ops.add(u)
-                        _carry_op(ax, g, u)
-            except ValueDerivedAxisRefused as e:
-                ax.refused = str(e)
-            if not ax.refused and not any(ops[u]["op_type"] in _KEYED_KINDS for u in ax.cone_ops):
-                # its values reach a keyed op, its extent none: the carried dims move no key
-                ax.inert = True
-                ax.outputs = [t for t in (g.get("output_tensor_ids") or []) if t in ax.carry]
-        if not ax.inert:
-            ax.outputs = [t for t in (g.get("output_tensor_ids") or []) if t in ax.carry]
-        axes.append(ax)
-    # two axes reaching one dim are not two axes: refused jointly
-    seen = {}
-    for ax in axes:
-        for tid, dims in ax.carry.items():
-            for d in dims:
-                other = seen.setdefault((tid, d), ax)
-                if other is not ax and not ax.refused:
-                    ax.refused = f"its extent meets {other.uid}'s in {tid} dim {d}"
-    _INERT_AXES[key] = [ax for ax in axes if ax.inert]
-    groups = []
-    for ax in (a for a in axes if not a.inert):
-        joined = [gr for gr in groups if any(a.cone_ops & ax.cone_ops for a in gr)]
-        merged = [ax] + [a for gr in joined for a in gr]
-        groups = [gr for gr in groups if gr not in joined] + [merged]
-    _VALUE_AXES[key] = groups
-    return groups
-
-
-_VALUE_AXES = {}
-_INERT_AXES = {}         # {(model, comp, cdtype, mode): [the axes no autotuned kernel reads]} - listed, never classed
-
-
 # The op kinds `_op_launches` keys - the one list: an op of any other kind launches no autotuned
-# kernel, and a value-derived axis whose descendants hold none of these moves no key.
+# kernel, and a length made as the graph runs whose readers hold none of these moves no key.
 #: every SDPA spelling the graphs carry: each reaches `scaled_dot_product_attention_wrapper`
 _SDPA_KINDS = frozenset({"aten::scaled_dot_product_attention", "aten::_scaled_dot_product_attention",
                          "aten::_scaled_dot_product_efficient_attention", "aten::_scaled_dot_product_flash_attention",
@@ -1786,28 +1530,35 @@ class _Shape:
         return self._value
 
 
+class Outputs(dict):
+    """{output name: shape} of one run; `made`: the outputs that carry a length the run makes, at the greatest one."""
+
+    def __init__(self, shapes=(), made=()):
+        super().__init__(shapes)
+        self.made = set(made)
+
+
 def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, has_native_bf16: bool,
                   sdpa: tuple, unhandled: collections.Counter, tiling=None, tiled_tf=None,
-                  decode_kv=None, out_dtypes=None):
+                  decode_kv=None):
     """(launches, {output tensor id: shape}) of one component fed `inputs` {input name: shape}:
     its symbols bound by the RUNTIME's binder from those shapes (`bind_from_inputs`), its keys
-    derived, its outputs' shapes resolved at that binding - what the next stage of a flow reads."""
+    derived, its outputs' shapes resolved at that binding - what the next stage of a flow reads. An output that
+    carries a length the component makes is at the greatest one, and named in `Outputs.made`."""
+    from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols, size_output_symbols
     from neurobrix.triton.symbols import SymbolResolver
     g = raw_graph(model, comp)
     res = SymbolResolver(g.get("symbolic_context") or {})
     feed = {f"input::{k}": _Shape(v) for k, v in inputs.items()}
     res.bind_from_inputs(feed)
-    syms = dict(res.bindings)
-    launches = derive_component(model, comp, cdtype, mode, syms, has_native_bf16, *sdpa, unhandled,
-                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv, out_dtypes=out_dtypes)
-    outs = {}
-    for ax in [a for grp in value_axes(model, comp, cdtype, mode) for a in grp] + \
-            _INERT_AXES[(model, comp, str(cdtype), mode)]:
-        if ax.outputs and not ax.refused:
-            # the next stage would be fed this output at the build's extent: a value-derived
-            # extent crossing a stage boundary is not derived yet - named, never fed as built
-            unhandled[f"{comp}: value-derived axis {ax.uid} reaches its outputs "
-                      f"{', '.join(ax.outputs)} - a later stage fed from it is not derived"] += 1
+    launches = derive_component(model, comp, cdtype, mode, dict(res.bindings), has_native_bf16, *sdpa, unhandled,
+                                tiling=tiling, tiled_tf=tiled_tf, decode_kv=decode_kv)
+    born = output_symbols(g)
+    greatest = dict(res.bindings)
+    size_output_symbols(g, greatest)
+    for sid in born:
+        res._bind(sid, greatest[sid])
+    outs = Outputs()
     for i, tid in enumerate(g.get("output_tensor_ids") or []):
         meta = g["tensors"].get(tid) or {}
         ss = meta.get("symbolic_shape")
@@ -1815,6 +1566,8 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
                else list(meta["shape"]))
         # the executor stores an output under its name AND its position (`output_<i>`), and the
         # topology's connections use either
+        if born and mentioned_symbols(ss, born):
+            outs.made |= {f"output_{i}", meta.get("output_name")} - {None}
         outs[f"output_{i}"] = shp
         if meta.get("output_name"):
             outs[meta["output_name"]] = shp
@@ -1882,9 +1635,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # and the aligner on one token; the VQ decoder on the whole code sequence at the end.
     if flow.get("type") == "autoregressive_generation" and plan.get("kv_cache") and prompt:
         from neurobrix.core.runtime.decode_bound import decode_bound as _db
+        from neurobrix.core.runtime.lm_facts import lm_component
         from neurobrix.triton.flow import autoregressive as AR
         gen = flow.get("generation") or {}
-        lm = AR.session_lm_name(gen, [c for c in (topo.get("components") or {}) if c in comps])
+        lm = lm_component(topo)
         P = prompt_tokens(model, prompt)
         image_ar = gen.get("type") == "autoregressive_image"
         B = 2 if image_ar and AR.guidance_cascade(topo, defaults, {}, CACHE / model)[1] else 1
@@ -1926,9 +1680,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
+        from neurobrix.core.runtime.lm_facts import lm_component
         from neurobrix.triton.flow import next_token_diffusion as NTD
         from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
-        lm = NTD.TritonNextTokenDiffusionEngine.LM
+        lm = lm_component(topo)
         root = CACHE / model
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
@@ -1954,17 +1709,13 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         def decode(n, lm=lm, kvp=kvp):
             return [(lm, {"__decode__": {"len": n, "dtype": kvp["dtype"].name,
                                          "heads": kvp["num_kv_heads"]}})]
-        # every step projects the last hidden, in fp32, on the embedding rows of the valid next tokens
-        # (`_generate_kv`: [1, H] @ [H, n_valid], the flow's own `control_token_ids`)
-        n_valid = len(NTD.control_token_ids(tok, defaults)[4])
-        prefill.flow_launches = decode.flow_launches = _flow_logits(model, lm, (n_valid, dim, "float32"),
-                                                                     has_native_bf16)
         sites.append((f"{lm} prompt prefill", P, P, prefill))
         lo = P + 1
         if cfg != 1.0:
             sites.append((f"{lm} negative prefill", 1, 1, prefill))
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))
+        sites.extend(_text_head_sites(model, topo))
     # tts_llm (triton/flow/tts_llm.py): the speech LM on its KV cache - the prefill over the whole
     # context [cond, text, speech starts] (L0 = cond + text + starts: the conditioning encoder's output length, the
     # flow's own `tts_llm_text_ids`, one start token per declared position), then one position per speech token;
@@ -1972,29 +1723,19 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # the speech leg's token2wav (topology.flow.speech), which no site here derives.
     if flow.get("type") == "tts_llm" and prompt:
         sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req))
-    # vlm (triton/flow/vlm.py, the splice path): the image through the request's own preprocessing,
+    # vlm (triton/flow/vlm.py): the image through the container's own preparation,
     # the vision tower on its patch grid (value-bound symbols from the grid itself), then the LM
-    # over the WHOLE context every step - the chat-templated prompt around the modality span
-    # (`tokenize_around_span`) with the vision tokens spliced in: L0 .. L0 + max_tokens - 1.
+    # over the WHOLE context every step - the prompt with its places for the image's vectors
+    # (`placed_prompt`, the flow's own): L0 .. L0 + max_tokens - 1.
     if flow.get("type") == "vlm" and image_path and prompt:
-        _new = _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa)
-        # the flow's own logits after every LM step (`vlm._compute_logits`: the head's weight, cast to the hidden's
-        # dtype, over the last position) - the head component the topology names; a VLM without one ties the
-        # embedding, which no container here does: refused by name rather than guessed
-        _v = topo["flow"]["vlm"]
-        if not _v.get("head_component"):
-            raise SystemExit(f"{model}: a VLM with no head component - the tied-embedding logits are not derived")
-        _rows = _head_rows(model, None, _v["head_component"])
-        _fl = _flow_logits(model, _v["lm_component"], (_rows[0], _rows[1], None), has_native_bf16)
-        for _site in _new:
-            _site[3].flow_launches = _fl
-        sites.extend(_new)
+        sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
+        sites.extend(_text_head_sites(model, topo))
     # encoder_decoder (triton/flow/encoder_decoder.py `_decode_one_window`): the decoder runs ONE
     # token per step on the encoder's frames - its self-attentions through the KV cache (step 1 a
     # prefill of one token, then the cache's 2 .. max_tokens - 1), its cross-attentions native
     # (`decoder_self_attention_plan`, the flow's own split).
     if flow.get("type") == "encoder_decoder":
-        sites.extend(_encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16))
+        sites.extend(_encoder_decoder_sites(model, topo, defaults, plan))
     # audio_llm (triton/flow/audio_llm.py): the recording's features through the forward stages
     # (the frontend's own preprocessing choice and fit), their embeddings between the declared
     # prefix and suffix ids, then the language model over the WHOLE context every step - its
@@ -2002,6 +1743,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "audio_llm" and audio_path:
         sites.extend(_audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req,
                                       has_native_bf16, sdpa))
+        sites.extend(_text_head_sites(model, topo))
     return sites
 
 
@@ -2043,43 +1785,26 @@ class _Stub:
         self.__dict__.update(kw)
 
 
-def _flow_logits(model, lm, rows, has_native_bf16):
-    """What a flow launches itself after its LM, every step: its logits - the LM's last position [1, H] times the
-    `rows` [V, H] weight transposed, through `matmul_wrapper` (M = 1: the GEMV), the weight cast to the hidden's dtype
-    first (`vlm._compute_logits` / `audio_llm._compute_logits` `_proj`, `next_token_diffusion._generate_kv` in fp32) -
-    keyed at the dtypes the LM's step gives its output. `rows`: (V, H, the dtype both operands take, or None for the
-    LM output's own). A chain carries it as `flow_launches`; the extent loop asks it after the LM's derivation."""
-    from nbxtensor.ops import launch_keys as _LK
-    from nbxtensor import DType
-    out_tid = raw_graph(model, lm)["output_tensor_ids"][0]
-    V, H, fixed = rows
-
-    def launches(comp, dts):
-        if comp != lm:
-            return []
-        dt = DType[fixed] if fixed else DType[dts[out_tid]]
-        return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), dt, dt, has_native_bf16)]
-    return launches
+def _text_head_sites(model, topo):
+    """The site of the head a decoding flow runs after every step of its decoder (`triton/flow/logits_head.py`): the
+    component the container names, on the last position's row alone. None when the decoder's graph gives the logits."""
+    from neurobrix.core.runtime.lm_facts import head_component
+    head = head_component(topo)
+    if head is None:
+        return []
+    (spec,) = [t for t in raw_graph(model, head)["tensors"].values() if t.get("input_name")]
+    step = [(head, {spec["input_name"]: [1, 1, int(spec["shape"][-1])]})]
+    return [(f"{head} last position", 1, 1, lambda _n: step)]
 
 
-def _head_rows(model, _unused, head):
-    """(V, H) of the weight a flow's logits read from a head component: its first 2-D parameter, the flow's own rule
-    (it projects on the head executor's first 2-D weight)."""
-    g = raw_graph(model, head)
-    for t, m in g["tensors"].items():
-        shp = m.get("shape") or []
-        if t.startswith("param::") and len(shp) == 2:
-            return int(shp[0]), int(shp[1])
-    raise SystemExit(f"{model}: {head} holds no 2-D weight - the flow's logits have nothing to read")
-
-
-def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
+def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
     from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.runtime.lm_facts import lm_component
     stages = (topo.get("flow") or {}).get("stages") or []
     enc = next((st["component"] for st in stages if st.get("execution") == "forward"), None)
-    dec = next((st["component"] for st in stages if st.get("execution") == "autoregressive"), None)
-    if not enc or not dec:
+    dec = lm_component(topo)
+    if not enc:
         return []
     kvp = decoder_self_attention_plan(runtime_graph(model, dec))
     if kvp is None or not (kvp["arange_uids"] or kvp.get("position_slice_uids")):
@@ -2097,56 +1822,32 @@ def _encoder_decoder_sites(model, topo, defaults, plan, has_native_bf16):
         kv = ({"prefill": True, "uids": self_uids} if n == 1 else
               {"len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids})
         return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": kv})]
-    dec_stage = next(st for st in stages if st.get("component") == dec)
-    if dec_stage.get("logits_source", "embed_weight_tied") == "embed_weight_tied":
-        # the flow's weight-tied logits (triton/flow/encoder_decoder.py `_compute_logits`): the last position's hidden
-        # state [1, H] @ the token embedding transposed, through `mm` - at M = 1, the GEMV; the embedding by the flow's
-        # own rule (`tied_embedding_name`), both operands at the dtypes the decoder's step gives them
-        from nbxtensor.ops import launch_keys as _LK
-        from nbxtensor import DType
-        from neurobrix.triton.flow.encoder_decoder import tied_embedding_name
-        gdec = raw_graph(model, dec)
-        params = {t[len("param::"):]: m.get("shape") for t, m in gdec["tensors"].items() if t.startswith("param::")}
-        emb = tied_embedding_name(params)
-        out_tid = gdec["output_tensor_ids"][0]
-
-        def logits(comp, dts):
-            if comp != dec or emb is None:
-                return []
-            V, H = params[emb]
-            return [(None, q_, key) for q_, key in _LK.mm_launches(1, int(H), int(V), DType[dts[out_tid]],
-                                                                    DType[dts[f"param::{emb}"]], has_native_bf16)]
-        step.flow_launches = logits
-    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step)]
+    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step), *_text_head_sites(model, topo)]
 
 
 def vlm_contract(model: str, topo: dict):
     """The vlm flow's contract, by the flow's own detection (`TritonVLMEngine.execute`, in its
     order) on the graphs' declared inputs: "staged" when the vision graph declares
     `input::all_pixel_values` (`_execute_staged_splice`), "masked" when the LM graph declares
-    `input::image_pos_masks` (`_execute_mrope_masked_splice`), else "splice" (the legacy splice
-    path); None when the topology names no vision or LM component."""
+    `input::image_pos_masks` (`_execute_mrope_masked_splice`), else "splice" (the context handed
+    whole); None when the topology names no vision component."""
+    from neurobrix.core.runtime.lm_facts import lm_component
     v = (topo.get("flow") or {}).get("vlm") or {}
-    vis, lm = v.get("vision_component"), v.get("lm_component")
+    vis, lm = v.get("vision_component"), lm_component(topo)
     g = lambda c: raw_graph(model, c)
     if vis and "input::all_pixel_values" in g(vis)["tensors"]:
         return "staged"
-    if lm and "input::image_pos_masks" in g(lm)["tensors"]:
+    if "input::image_pos_masks" in g(lm)["tensors"]:
         return "masked"
-    return "splice" if vis and lm else None
+    return "splice" if vis else None
 
 
 def vlm_runs(model: str, topo: dict) -> set:
-    """The components a vlm image+text request runs, per contract: the vision tower, its
-    projection when the contract has one, the LM. The logits are the flow's own projection of
-    the last position (`_compute_logits`: one row through `matmul_wrapper`), never the head
-    component's graph; the audio and generative legs run only on their own requests."""
+    """The components a vlm image+text request runs: the vision tower, its projection when the container has one, the LM and the head of its text answers; the audio and
+    generative legs run only on their own requests."""
+    from neurobrix.core.runtime.lm_facts import head_component, lm_component
     v = topo["flow"]["vlm"]
-    c = vlm_contract(model, topo)
-    runs = {v["vision_component"], v["lm_component"]}
-    if c in ("staged", "masked"):
-        runs.add(v["vision_projection_component"])
-    return runs
+    return {v["vision_component"], v.get("vision_projection_component"), lm_component(topo), head_component(topo)} - {None}
 
 
 def vlm_legs_not_derived(request: list, args) -> list:
@@ -2163,62 +1864,104 @@ def vlm_legs_not_derived(request: list, args) -> list:
     return legs
 
 
-def _vlm_flow_stub(model: str):
-    """The attributes the vlm flow's id builders read (`ctx.modules["tokenizer"]`, the request's
-    resolved variables): the container's tokenizer, no request override of the template."""
-    return _Stub(ctx=_Stub(modules={"tokenizer": container_tokenizer(model)},
-                           variable_resolver=_Stub(resolved={})))
+def _vlm_context_stub(model: str, defaults: dict):
+    """The context `placed_prompt` reads: the container's files, defaults and tokenizer, no request override."""
+    return _Stub(pkg=_Stub(cache_path=CACHE / model, defaults=defaults), modules={"tokenizer": container_tokenizer(model)},
+                 variable_resolver=_Stub(resolved={}, get=lambda name, default=None: default))
+
+
+def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 1)):
+    """(the runs of the vision tower and of its projection for `visual`, as the flow feeds them - `visual.named_inputs`
+    by the names each graph gives - , the shapes of the vectors the language model reads, the tower's output shapes in
+    its last run). A chain that gives another number of vectors than the image's places is refused by name."""
+    import numpy as np
+    from neurobrix.core.module.vision.visual import graph_inputs, input_kinds, named_inputs
+    v = topo["flow"]["vlm"]
+    vis, proj = v["vision_component"], v.get("vision_projection_component")
+    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
+
+    def run(comp, shape, one):
+        """The output shapes of `comp` on vectors of `shape` and the places and mask of the pass `one`."""
+        ins = named_inputs(raw_graph(model, comp), comp, np.broadcast_to(np.float32(0), shape), one.places, one.mask)
+        fed = input_kinds(raw_graph(model, comp), comp)["vectors"]
+        steps.append((comp, {n: list(a.shape) if n == fed else a for n, a in ins.items()}))
+        return run_at_inputs(model, comp, dtypes[comp], "triton", steps[-1][1], has_native_bf16, sdpa,
+                             collections.Counter())[1]
+
+    def kept(outs):
+        """The vectors one pass gives: the tower's rows, or - a tower that keeps the rows its mask names learns their
+        number as it runs - an equal share of the image's places (one image, or frames prepared at one size)."""
+        out = [int(d) for d in outs["output_0"]]
+        if "output_0" not in outs.made:
+            return out
+        share, left = divmod(visual.count, len(visual.passes))
+        if left or share > rows(out):
+            raise SystemExit(f"{model}: {vis} keeps at most {rows(out)} vectors a pass, and {len(visual.passes)} pass(es) "
+                             f"are to fill the {visual.count} places of the prompt")
+        return [share, out[-1]]
+
+    rows = lambda shape: int(np.prod([int(d) for d in shape[:-1]]))
+    steps, made, outs = [], [], {}
+    for one in visual.passes:
+        outs = run(vis, one.pixels.shape, one)
+        out = kept(outs)
+        if proj:
+            fed = input_kinds(raw_graph(model, proj), proj)["vectors"]
+            flat = len(graph_inputs(raw_graph(model, proj))[fed]["shape"]) == 2
+            out = [int(d) for d in run(proj, (rows(out), out[-1]) if flat else (1, rows(out), out[-1]), one)["output_0"]]
+        elif rows(out) != visual.count and "output_1" in outs and rows(outs["output_1"]) == visual.count:
+            out = [int(d) for d in outs["output_1"]]           # a tower that gives its patches, then the merged ones
+        made.append((rows(out), out[-1]))
+    if sum(n for n, _ in made) != visual.count:
+        raise SystemExit(f"{model}: the visual chain gives {sum(n for n, _ in made)} vectors for the {visual.count} "
+                         f"places the image takes in the prompt")
+    return steps, (visual.count, made[0][1]), outs
 
 
 def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
                sdpa=(0, 1, 1)):
+    """The sites of an image+text request on each of the flow's contracts: the tower and its projection on the image as
+    the container's preparation makes it (`visual.read_visual`), then the LM over the prompt with its places for the
+    vectors (`placed_prompt`), fed as the contract's graph declares: the spliced graphs take the two [1, S, H] masks,
+    the image's rows and the audio's one-row zero stub; the others the context itself, with the levels of the tower
+    (deepstack) and the rows every layer reads (`per_layer_inputs`) where the graph asks for them."""
     contract = vlm_contract(model, topo)
-    if contract == "staged":
-        return _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req,
-                                 has_native_bf16, sdpa)
-    if contract == "masked":
-        return _vlm_masked_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req,
-                                 has_native_bf16, sdpa)
-    if contract != "splice":
+    if contract is None:
         return []
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
+    from neurobrix.core.flow.placed_prompt import placed_prompt
+    from neurobrix.core.module.vision.visual import read_visual
     from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import tokenize_around_span
-    v = topo["flow"]["vlm"]
-    vis, lm = v["vision_component"], v["lm_component"]
-    in_cfg = v.get("input") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    pix = ins[in_cfg.get("image_variable", "global.pixel_values")]
-    grid = np.asarray(ins[in_cfg.get("grid_variable", "global.image_grid_thw")])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    step = (vis, {"hidden_states": list(pix.shape), "grid_thw": grid})
-    _l, outs = run_at_inputs(model, vis, dtypes[vis], "triton", step[1], has_native_bf16, sdpa,
-                             collections.Counter())
-    emb = outs["output_0"]
-    n_modal = int(emb[-2]) if len(emb) >= 2 else int(emb[0])
-    t, h, w_ = (int(x) for x in grid.reshape(-1)[:3])
-    merge = int(v["spatial_merge_size"])
-    if n_modal != t * (h // merge) * (w_ // merge):
-        raise SystemExit(f"{model}: the vision tower gives {n_modal} tokens, the grid "
-                         f"{t}x{h}x{w_} / {merge} names {t * (h // merge) * (w_ // merge)}")
-    pre, suf = tokenize_around_span(container_tokenizer(model), prompt, v["image_token_id"], "image")
-    L0 = len(pre) + n_modal + len(suf)
+    from neurobrix.core.runtime.lm_facts import lm_component
+    v, lm = topo["flow"]["vlm"], lm_component(topo)
+    visual = read_visual(CACHE / model, "image", str(image_path))
+    steps, image, outs = _visual_steps(model, topo, plan, visual, has_native_bf16, sdpa)
+    L0 = len(placed_prompt(_vlm_context_stub(model, defaults), v, str(prompt), [visual]).ids)
     gl = raw_graph(model, lm)["tensors"]
     H = gl["input::inputs_embeds"]["shape"][-1]
-    ds = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
-                key=lambda n: int(n.rsplit(".", 1)[1]))
-    mask_rank = len((gl.get("input::visual_pos_masks") or {}).get("shape") or [])
+    planes = len(gl["input::position_ids"]["shape"]) == 3
+    mask = gl.get("input::visual_pos_masks")
+    levels = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
+                    key=lambda n: int(n.rsplit(".", 1)[1]))
+    ple = gl.get("input::per_layer_inputs")
     mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
 
     def feed(n):
-        inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n]}
-        if mask_rank:
-            inputs["visual_pos_masks"] = [1, n] if mask_rank == 2 else [1, n, H]
-        for i, name in enumerate(ds):
-            inputs[name] = outs[f"output_{i + 1}"]
+        inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n] if planes else [1, n]}
+        if contract == "masked":
+            inputs.update(image_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], image_embeds=list(image),
+                          audio_embeds=[1, H])
+        elif contract == "staged":
+            inputs.update(visual_pos_masks=[1, n, H], audio_pos_masks=[1, n, H], vision_hidden_states=list(image),
+                          audio_hidden_states=[1, H])
+        else:
+            if mask:
+                inputs["visual_pos_masks"] = [1, n] if len(mask["shape"]) == 2 else [1, n, H]
+            inputs.update({name: outs[f"output_{i + 1}"] for i, name in enumerate(levels)})
+            if ple:
+                inputs["per_layer_inputs"] = [1, n, *(int(d) for d in ple["shape"][2:])]
         return inputs
-    return [("vision tower", 1, 1, lambda _n, st=[step]: st),
+    return [("vision tower and projection" if v.get("vision_projection_component") else "vision tower", 1, 1,
+             lambda _n, st=steps: st),
             *_decoder_sites(model, lm, plan, L0, mt, feed)]
 
 
@@ -2286,129 +2029,19 @@ def _lm_prompt_feed(model, lm):
     return feed
 
 
-def _vlm_context_site(model, lm, plan, L0, mt, feed):
-    """The LM's sites of a vlm decode on its KV cache: the prefill over the templated prompt (`L0`
-    positions) and one decode position per generated token (`_decoder_sites`)."""
-    return _decoder_sites(model, lm, plan, L0, mt, feed)
-
-
-def _vlm_masked_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
-                      sdpa=(0, 1, 1)):
-    """The M-RoPE masked-splice contract (`TritonVLMEngine._execute_mrope_masked_splice`), image
-    request: the vision tower on the processor's patch grid, the projection on the tower's rows
-    (`vis_out.reshape(-1, D)`), the ids by the flow's own `_build_masked_splice_ids`, then the LM
-    over the whole context every step with the six splice inputs as the flow builds them -
-    rank-3 M-RoPE positions (`_build_mrope_positions_np`), the two [1, S, H] masks, the projected
-    image rows and the audio's one-row zero stub."""
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
-    from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import TritonVLMEngine as E
-    v = topo["flow"]["vlm"]
-    vis, vproj, lm = v["vision_component"], v["vision_projection_component"], v["lm_component"]
-    merge = int(v["spatial_merge_size"])
-    in_cfg = v.get("input") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    pix = ins[in_cfg.get("image_variable", "global.pixel_values")]
-    grid = np.asarray(ins[in_cfg.get("grid_variable", "global.image_grid_thw")])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    vstep = (vis, {"hidden_states": list(pix.shape), "grid_thw": grid})
-    _l, vouts = run_at_inputs(model, vis, dtypes[vis], "triton", vstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    vo = vouts["output_0"]
-    rows = 1
-    for d in vo[:-1]:
-        rows *= int(d)
-    pstep = (vproj, {"image_embeds": [rows, int(vo[-1])]})
-    _l, pouts = run_at_inputs(model, vproj, dtypes[vproj], "triton", pstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    po = pouts["output_0"]
-    n_img = 1
-    for d in po[:-1]:
-        n_img *= int(d)
-    t, h, w_ = (int(x) for x in grid.reshape(-1)[:3])
-    if n_img != t * (h // merge) * (w_ // merge):
-        raise SystemExit(f"{model}: the visual chain gives {n_img} tokens, the grid "
-                         f"{t}x{h}x{w_} / {merge} names {t * (h // merge) * (w_ // merge)}")
-    ids, img_span, aud_span = E._build_masked_splice_ids(
-        _vlm_flow_stub(model), str(prompt), v, v.get("preprocessing") or {},
-        v.get("audio_preprocessing") or {}, n_img, 0, False)
-    L0 = len(ids)
-    base, _next = E._build_mrope_positions_np(
-        E._mrope_segments(L0, img_span, aud_span, (t, h // merge, w_ // merge)))
-    gl = raw_graph(model, lm)["tensors"]
-    H = gl["input::inputs_embeds"]["shape"][-1]
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
-
-    def feed(n):
-        return {"inputs_embeds": [1, n, H], "position_ids": [*base.shape[:-1], n],
-                "image_pos_masks": [1, n, H], "audio_pos_masks": [1, n, H],
-                "image_embeds": [n_img, int(po[-1])], "audio_embeds": [1, H]}
-    return [("vision tower and projection", 1, 1, lambda _n, st=[vstep, pstep]: st),
-            *_vlm_context_site(model, lm, plan, L0, mt, feed)]
-
-
-def _vlm_staged_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
-                      sdpa=(0, 1, 1)):
-    """The staged-splice contract (`TritonVLMEngine._execute_staged_splice`), image request: the
-    vision tower on the processor's three outputs, the projection on the tower's hidden states
-    with the same `tgt_sizes`, the ids by the flow's own `_tokenize_with_placeholder_run`, then
-    the LM over the whole context every step - plain [1, S] positions, the two [1, S, H] masks,
-    the projected rows and the audio's one-row zero stub."""
-    import numpy as np
-    from neurobrix.core.module.vision.input_processor import prepare_image_inputs
-    from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.triton.flow.vlm import TritonVLMEngine as E
-    v = topo["flow"]["vlm"]
-    vis, proj, lm = v["vision_component"], v["vision_projection_component"], v["lm_component"]
-    pre = v.get("preprocessing") or {}
-    ins = prepare_image_inputs(topo, model, str(image_path), CACHE / model)
-    names = ("all_pixel_values", "patch_attention_mask", "tgt_sizes")     # the flow's own feeds
-    missing = [n for n in names if f"global.{n}" not in ins]
-    if missing:
-        raise SystemExit(f"{model}: the image processor produced no {missing} - the staged "
-                         f"flow refuses the request")
-    tgt = np.asarray(ins["global.tgt_sizes"])
-    dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
-    vstep = (vis, {n: np.asarray(ins[f"global.{n}"]) for n in names})
-    _l, vouts = run_at_inputs(model, vis, dtypes[vis], "triton", vstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    pstep = (proj, {"x": vouts["output_0"], "tgt_sizes": tgt})
-    _l, pouts = run_at_inputs(model, proj, dtypes[proj], "triton", pstep[1], has_native_bf16, sdpa,
-                              collections.Counter())
-    po = pouts["output_0"]
-    n_modal = 1
-    for d in po[:-1]:
-        n_modal *= int(d)
-    ids, _lo, _hi = E._tokenize_with_placeholder_run(
-        _vlm_flow_stub(model), str(prompt), "image",
-        (pre.get("image_start_token_id"), pre.get("image_end_token_id")), pre.get("unk_token_id"),
-        n_modal)
-    L0 = len(ids)
-    gl = raw_graph(model, lm)["tensors"]
-    H = gl["input::inputs_embeds"]["shape"][-1]
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
-
-    def feed(n):
-        return {"inputs_embeds": [1, n, H], "position_ids": [1, n],
-                "visual_pos_masks": [1, n, H], "audio_pos_masks": [1, n, H],
-                "vision_hidden_states": [n_modal, int(po[-1])], "audio_hidden_states": [1, H]}
-    return [("vision tower and projection", 1, 1, lambda _n, st=[vstep, pstep]: st),
-            *_vlm_context_site(model, lm, plan, L0, mt, feed)]
-
-
 def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
     from neurobrix.core.flow.audio_utils import get_component_input_shape
     from neurobrix.core.module.audio.mel_dsp import extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.runtime.lm_facts import lm_component
     from neurobrix.triton import audio_frontend as AF
     root = CACHE / model
     flow = topo.get("flow") or {}
     audio = flow.get("audio") or {}
     stages = audio.get("stages") or []
     fwd = [st["component"] for st in stages if st.get("execution", "forward") != "autoregressive"]
-    lm = next(st["component"] for st in stages if st.get("execution") == "autoregressive")
+    lm = lm_component(topo)
     graph = lambda c: json.loads((root / "components" / c / "graph.json").read_text())
     ctx = _Stub(executors={fwd[0]: _Stub(_dag=graph(fwd[0]))}, nbx_path_str=str(root))
     input_shape = get_component_input_shape(ctx, fwd[0])   # the one reader both branches import
@@ -2496,15 +2129,14 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                                 for sid, i in ((g.get("symbolic_context") or {})
                                                .get("symbols") or {}).items()}
                         d["dtype"] = DType[str(d["dtype"]).replace("torch.", "")]
-                        _dts = {}
                         launches = derive_component(model, comp, dtypes[comp], mode, syms,
                                                     has_native_bf16, *sdpa, unhandled, tiling=view,
-                                                    tiled_tf=tiled_tf, decode_kv=d, out_dtypes=_dts)
+                                                    tiled_tf=tiled_tf, decode_kv=d)
                         keys |= set(launches)
-                        _fl = getattr(chain, "flow_launches", None)
-                        if _fl is not None:
-                            keys |= set(_fl(comp, _dts))
                         continue
+                    if callable(feed) and outs.made:
+                        unhandled[f"{comp}: fed from {', '.join(sorted(outs.made))} of the stage before it, whose length "
+                                  f"that stage makes - keyed at the greatest one alone"] += 1
                     inputs = dict(feed(outs) if callable(feed) else feed)
                     kv = inputs.pop("__kv__", None)
                     pre = inputs.pop("__kv_prefill__", None)
@@ -2514,16 +2146,10 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                     if kv is not None and "dtype" in kv:
                         from nbxtensor import DType
                         kv = dict(kv, dtype=DType[str(kv["dtype"]).replace("torch.", "")])
-                    _dts = {}
                     launches, outs = run_at_inputs(model, comp, dtypes[comp], mode, inputs,
                                                    has_native_bf16, sdpa, unhandled, tiling=view,
-                                                   tiled_tf=tiled_tf, decode_kv=kv, out_dtypes=_dts)
+                                                   tiled_tf=tiled_tf, decode_kv=kv)
                     keys |= set(launches)
-                    # what the FLOW launches itself after this component, at this step (`flow_launches`: the
-                    # weight-tied logits of an encoder-decoder), read from the component's runtime dtypes
-                    _fl = getattr(chain, "flow_launches", None)
-                    if _fl is not None:
-                        keys |= set(_fl(comp, _dts))
                 found.update(keys)
                 seen[n] = frozenset((q_, k) for _u, q_, k in keys)
             return seen[n]
@@ -2557,8 +2183,7 @@ def _chunk_at(model, mode, lm, cdtype, feed, n, has_native_bf16, sdpa, unhandled
     (`kv_cache._prefill_over_pages`): its Q, K and V are not aligned to the cache's dtype as a one-pass prefill's are,
     and the attention answers in Q's dtype, so the ops downstream read what the graph wrote - derived with no cache
     dtype named (`_cache_reads`), never the one-pass prefill's keys at the same rows."""
-    # no op-level tiling and no flow launches, as the one-pass site passes them: a session's language model has no
-    # tiled op (convolutions) and no launch of its flow after it (an encoder-decoder's tied logits)
+    # no op-level tiling, as the one-pass site passes it: a session's language model has no tiled op (convolutions)
     launches, _ = run_at_inputs(model, lm, cdtype, mode, dict(feed(n)), has_native_bf16, sdpa, unhandled,
                                 decode_kv={"prefill": True})
     return frozenset(launches)
@@ -2684,6 +2309,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     from nbxtensor.ops import autotune_certified as C
     from neurobrix.triton import census as _triton_census
     from types import SimpleNamespace
+    from neurobrix.core.runtime.lm_facts import head_component
     a = SimpleNamespace(model=model, hardware=hardware, mode=mode)
     plan = plan_record(a.model, request, a.mode, a.hardware, rung)
     prof = load_profile(a.hardware)
@@ -2702,10 +2328,10 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     gen = flow.get("generation") or {}
     # The autoregressive text flow (triton/flow/autoregressive.py): the LM component runs the
     # prefill over the prompt's tokens; the HEAD component runs on the last position only -
-    # `TritonTextStrategy.get_logits` selects hidden[:, T-1] before `_head.run` - so its sequence
-    # symbol is 1. Both names are the topology's own (`lm_component`, `head_component`).
+    # `TritonTextStrategy.get_logits` hands `LogitsHead` hidden[:, -1:] - so its sequence
+    # symbol is 1. Both names are the topology's own (`lm_facts.decoder_names`).
     autoregressive_text = flow.get("type") == "autoregressive_generation"
-    head = gen.get("head_component", "lm_head") if autoregressive_text else None
+    head = head_component(topo) if autoregressive_text else None
     lm_batch, runs = 1, None
     if autoregressive_text:
         P = prompt_tokens(a.model, request[request.index("--prompt") + 1])
@@ -2723,6 +2349,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # through `ActivationProfiler.build_symbol_map` at the request (no placement floor).
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
+    from neurobrix.core.runtime.connections import lengths_fed
     from neurobrix.triton.prism.profiler import ActivationProfiler
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
@@ -2736,11 +2363,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         import dataclasses as _dc
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
-    if flow.get("type") == "rnnt":
-        # the rnnt flow executes its forward stages' graphs; the greedy decoder and the joint run from their
-        # weights one step at a time, outside their graphs - their launches are derived below (`derive_keys`)
-        runs = {st["component"] for st in ((flow.get("audio") or {}).get("stages") or [])
-                if st.get("execution", "forward") == "forward"}
     if flow.get("type") == "vlm" and vlm_contract(a.model, topo) is not None:
         runs = vlm_runs(a.model, topo)
         # The sites derive the image+text request; every other leg the flow takes is counted by
@@ -2752,7 +2374,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     _defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
         if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}
     # A component an extent site drives is derived at every class of that extent, not at the
-    # plan's one binding (which binds a value-derived axis to its build).
+    # plan's one binding.
     _audio = (REPO / request[request.index("--audio") + 1]) if "--audio" in request else None
     _mt_req = args.max_tokens if getattr(args, "max_tokens", None) is not None else None
     _image = getattr(args, "input_image", None)
@@ -2789,6 +2411,20 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             # InputConfig carries `triton.prism.flow_bindings.FlowBindings`, the plan's own rules.
         if len(syms) < len(((g.get("symbolic_context") or {}).get("symbols") or {})):
             continue
+        # An input axis whose length another component makes as it runs (the frames a duration predictor sums): the map
+        # holds the greatest one; every shorter one is keyed too.
+        fed = lengths_fed(topo, comp, lambda c_: raw_graph(a.model, c_))
+        if fed:
+            made = {p_: ActivationProfiler(raw_graph(a.model, p_)).build_symbol_map(ic, placement_floor=False)
+                    for p_, _e in fed.values()}
+
+            def at_symbols(here, comp=comp, c=c):
+                return derive_component(a.model, comp, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
+                                        max_chunks, unhandled, tiling=plan_tiling(plan, comp)[0],
+                                        tiled_tf=plan_tiling(plan, comp)[1])
+            derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
+                           walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
+                                              f"{a.model}/{comp}"))
         for comp_v, b in cut_bindings(a.model, comp, g, syms, plan):
             # A temporal stream's chunks run on piece executors that carry no op-level tiling (the plan's op-level
             # cut was sized on the clip's whole extent; the chunk is priced and run untiled): derived untiled too.
@@ -2814,42 +2450,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                        audio_path=_audio, max_tokens_req=_mt_req,
                                        image_path=_image):
         derived.add((uid, q_, C.key_repr(key)))
-    if flow.get("type") == "rnnt":
-        # the greedy decoder's LSTM runs through `lstm_wrapper` directly, one step at a time in
-        # float32 (`TritonRNNTEngine._run_lstm_np`: [T=1, B=1, I], the weights cast once) - its
-        # launches outside any op, its geometry the component's own built lstm
-        from nbxtensor.ops import launch_keys as LK_
-        from nbxtensor import DType as _Dt
-        for st in (flow.get("audio") or {}).get("stages") or []:
-            if st.get("execution") != "rnnt_greedy":
-                continue
-            g = runtime_graph(a.model, st["component"])
-            for o in (g.get("ops") or {}).values():
-                if o.get("op_type") != "aten::lstm":
-                    continue
-                ins_ = o.get("input_tensor_ids") or []
-                args_ = (o.get("attributes") or {}).get("args") or []
-                I_ = g["tensors"][ins_[0]]["shape"][-1]
-                H_ = g["tensors"][ins_[1]]["shape"][-1]
-                for q_, key in LK_.lstm_launches(1, 1, I_, H_, int(args_[4].get("value")),
-                                                 bool(args_[7].get("value")), _Dt.float32,
-                                                 prof.has_native_bf16):
-                    derived.add((None, q_, C.key_repr(key)))
-        # the joint network runs one encoder frame beside one predictor frame on the device through `linear_wrapper`
-        # (`TritonRNNTEngine._run_joint`: float32, one row): a launch per projection, the [N, K] weights its graph
-        # transposes (`aten::t`), each a [1, K] x [K, N] product
-        for st in (flow.get("audio") or {}).get("stages") or []:
-            if st.get("execution") != "rnnt_joint":
-                continue
-            g = runtime_graph(a.model, st["component"])
-            for o in (g.get("ops") or {}).values():
-                w_ = g["tensors"][(o.get("input_tensor_ids") or [None])[0]]["shape"] \
-                    if o.get("op_type") == "aten::t" else None
-                if not w_ or len(w_) != 2:
-                    continue
-                for q_, key in LK_.matmul_launches([1, w_[1]], [w_[1], w_[0]], _Dt.float32, _Dt.float32,
-                                                   prof.has_native_bf16):
-                    derived.add((None, q_, C.key_repr(key)))
     return derived, plan, P, unhandled
 
 

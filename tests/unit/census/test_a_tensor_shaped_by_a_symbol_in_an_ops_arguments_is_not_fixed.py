@@ -54,7 +54,7 @@ def test_a_query_repeated_by_a_symbol_argument_follows_the_request():
     fixed = D._fixed_tensors(g)
     assert "param::query" in fixed and "aten.unsqueeze::0::out_0" in fixed
     assert "aten.repeat::0::out_0" not in fixed and "aten.view::0::out_0" not in fixed
-    shape = D._shape_fn(g, "resampler", {"s0": 1, "s1": 1024}, {}, {})
+    shape = D._shape_fn(g, "resampler", {"s0": 1, "s1": 1024})
     assert shape("aten.view::0::out_0") == [64, 4096], shape("aten.view::0::out_0")
     assert shape("aten.repeat::0::out_0") == [64, 1, 4096]
 
@@ -63,7 +63,7 @@ def test_a_parameter_chain_without_a_symbol_argument_stays_fixed():
     g = _graph([1, 3, 1], [192, 4096])          # the same chain with literal arguments: fixed, the built shape
     fixed = D._fixed_tensors(g)
     assert {"aten.repeat::0::out_0", "aten.view::0::out_0", "aten.t::0::out_0"} <= fixed
-    shape = D._shape_fn(g, "resampler", {"s0": 1, "s1": 1024}, {}, {})
+    shape = D._shape_fn(g, "resampler", {"s0": 1, "s1": 1024})
     assert shape("aten.view::0::out_0") == [192, 4096] and shape("aten.t::0::out_0") == [4096, 4096]
 
 

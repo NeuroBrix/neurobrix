@@ -338,7 +338,6 @@ def _build_component_entry(
             wi["shards"] = {Path(k).name: int(v) for k, v in shard_sizes.items()}
             wi["total_bytes"] = max(int(wi.get("total_bytes") or 0), sum(wi["shards"].values()))
         entry["weights_index"] = wi
-        entry["dtype"] = wi["dtype"]        # the stored dtype; what the component computes in is its profile's to state
     elif shard_sizes:
         raise ValueError(f"components/{comp_name} holds weight files and no weights_index.json: their stored dtypes "
                          "cannot be read.")

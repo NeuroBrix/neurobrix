@@ -12,7 +12,7 @@ puts the lifecycle in the check). `core/flow/base.py _vlm_phases` reads the phas
 topology: each tower and projection alone, then {LM, head, every speech component}.
 
 A SERVED session differs (review of 785bc2b8, 2026-10-04): neither engine ever unloads the head
-(`_compute_logits` loads it) or a speech component (the legs unload only the model), and a served
+(`LogitsHead` loads it) or a speech component (the legs unload only the model), and a served
 plan that loads on demand is not persistent - so from its second request each tower and projection
 loads beside the head and the speech components the request before left loaded. Its tower phases
 hold them; the first form put each tower alone in a served session too, and its served cell pinned
@@ -32,21 +32,23 @@ from __future__ import annotations
 
 import pytest
 
+from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.base import resident_together
+from neurobrix.core.runtime.lm_facts import decoder_names
 from neurobrix.pytorch.prism import InputConfig, PrismSolver
 from neurobrix.pytorch.prism.solver import ComponentMemory
 from neurobrix.nbx import NBXContainer
+from tests.unit.decoder_facts import decoding
 from tests.unit.prism._pinned_machine import APPLE_M4_PRO, container_root, pin_host, profile
 
 MB = 1024 * 1024
 
 #: A staged omni VLM's flow, shaped as MiniCPM-o-4_5's topology declares it (keys only).
-FLOW = {"flow": {"type": "vlm",
-                 "vlm": {"vision_component": "vision", "vision_projection_component": "resampler",
-                         "audio_component": "audio", "audio_projection_component": "audio_proj",
-                         "lm_component": "lm", "head_component": "head"},
-                 "speech": {"components": {"backbone": "talker", "vocoder": "vocoder"},
-                            "condition_type": "hidden_text_merge"}}}
+FLOW = decoding("vlm", "lm", head="head",
+                vlm={"vision_component": "vision", "vision_projection_component": "resampler",
+                     "audio_component": "audio", "audio_projection_component": "audio_proj"},
+                speech={"components": {"backbone": "talker", "vocoder": "vocoder"},
+                        "condition_type": "hidden_text_merge"})
 WEIGHTS = {"vision": 800, "resampler": 300, "audio": 600, "audio_proj": 40,
            "lm": 13000, "head": 1200, "talker": 380, "vocoder": 90}
 
@@ -77,9 +79,10 @@ def test_a_served_session_s_towers_load_beside_what_the_request_before_left(engi
         + [["head", "lm", "talker", "vocoder"]]), phases
 
 
-def test_a_flow_that_names_no_language_model_declares_no_phases():
-    flow = {"flow": {"type": "vlm", "vlm": {"vision_component": "vision"}}}
-    assert resident_together(flow, "triton") is None
+def test_a_flow_that_names_no_language_model_is_refused_by_name():
+    flow = {"flow": {"type": "vlm", "vlm": {"vision_component": "vision"}, "generation": {"head_component": None}}}
+    with pytest.raises(ContractRefusal, match="lm_component"):
+        resident_together(flow, "triton")
 
 
 def test_a_streamed_lm_reserves_its_head_and_speech_leg_not_the_towers(monkeypatch):
@@ -126,9 +129,9 @@ def test_minicpm_streamed_lm_is_cut_beside_its_decode_phase_only(monkeypatch):
     c = NBXContainer.load(str(container_root("MiniCPM-o-4_5")))
     s.solve_smart(c, profile(APPLE_M4_PRO), InputConfig(batch_size=1), mode="triton")
     flow = s._flow_topology(c)["flow"]
-    vlm = flow["vlm"]
-    beside = {vlm["head_component"]} | set(flow["speech"]["components"].values())
-    got = s._resident_beside_streamed(c, sorted(seen.items()), {vlm["lm_component"]})
+    lm, head = decoder_names(flow)
+    beside = {head} | set(flow["speech"]["components"].values())
+    got = s._resident_beside_streamed(c, sorted(seen.items()), {lm})
     want = sum(seen[n].total_bytes for n in beside)
-    every = sum(m.total_bytes for n, m in seen.items() if n != vlm["lm_component"])
+    every = sum(m.total_bytes for n, m in seen.items() if n != lm)
     assert got == want < every, (got / MB, want / MB, every / MB)

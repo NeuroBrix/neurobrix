@@ -15,8 +15,12 @@ import copy
 import json
 from pathlib import Path
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
+from neurobrix.core.runtime.connections import index_connections
+from neurobrix.core.runtime.lm_facts import lm_component, reads_rows_at_every_layer
+from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.loader import RuntimePackage
+from neurobrix.core.runtime.tied_weights import bind_ties_across
 from neurobrix.core.runtime.resolution.variable_resolver import VariableResolver
 from neurobrix.core.runtime.factory import ExecutorFactory
 from neurobrix.nbx.cache import ensure_extracted
@@ -84,7 +88,7 @@ class RuntimeExecutor:
         """
         Args:
             runtime_package: Loaded NBX package (immutable).
-            execution_plan: Prism PipelineExecutionPlan (contains allocations).
+            execution_plan: Prism ExecutionPlan (contains allocations).
             mode: Execution engine mode, one of the PyTorch branch's:
                   - "compiled" (default): PyTorch fused (CompiledSequence + cuDNN)
                   - "sequential": PyTorch eager op-by-op
@@ -111,7 +115,7 @@ class RuntimeExecutor:
         self._nbx_path_str = str(self.pkg.root_path)
 
         # Index connections from topology.json for O(1) lookup
-        self._connections_index = self._index_connections()
+        self._connections_index = index_connections(self.pkg.topology)
 
         # ZERO HARDCODE: Get loop_id from variables contract
         self._loop_id = self._get_loop_id()
@@ -177,14 +181,13 @@ class RuntimeExecutor:
             if gen_type == "encoder_decoder_audio":
                 return "audio"
             # Modality-driven selection for multimodal understanding
-            # builds (Qwen3-Omni lineage): a vlm-typed topology whose
-            # generation block names a REAL component serves both
+            # builds (Qwen3-Omni lineage): a vlm-typed topology serves both
             # image+text (vlm flow) and pure-text requests - the latter
             # on the AR flow (KV-cached, the Stage-1-proven path) with
             # empty visual stubs. Request datum: the preprocessed image
-            # input's presence. Topologies whose generation block names
-            # a non-component (GLM's legacy 'language_model' alias) keep
-            # the plain vlm routing - behavior unchanged.
+            # input's presence. A language model fed rows of a table at
+            # every layer (gemma-4-E4B) stays on the vlm flow, the one
+            # that feeds them.
             if (flow_type == "autoregressive_generation"
                     and (flow.get("generation") or {}).get("type") == "autoregressive_image"
                     and flow.get("vlm")
@@ -192,13 +195,11 @@ class RuntimeExecutor:
                 if self.variable_resolver.resolved.get("global.mode") in ("text", "chat"):
                     return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
-                _gen_lm = flow.get("generation", {}).get("lm_component")
-                _img_var = (flow.get("vlm", {}).get("input", {})
-                            .get("image_variable", "global.pixel_values"))
+                _gen_lm = lm_component(self.pkg.topology)
+                _img_var = read_fact(flow.get("vlm"), "image_variable", where="topology.json flow.vlm", kind=str)
                 _resolved = self.variable_resolver.resolved
                 _has_modal = (
                     _resolved.get(_img_var) is not None
-                    or _resolved.get("global.pixel_values_videos") is not None
                     or _resolved.get("global.audio_path") is not None)
                 # In-graph-splice builds never take the AR shortcut: their
                 # LM graph's FIRST op is a mandatory bool-mask
@@ -240,9 +241,8 @@ class RuntimeExecutor:
                 _wants_speech = (
                     requests_speech(_resolved.get("global.mode"))
                     and bool(flow.get("speech")))
-                if (_gen_lm in (self.pkg.topology.get("components") or {})
-                        and not _has_modal and not _lm_splice
-                        and not _wants_speech):
+                if not (_has_modal or _lm_splice or _wants_speech
+                        or reads_rows_at_every_layer(self.pkg.topology, _gen_lm)):
                     return "autoregressive_generation"
             return flow_type
 
@@ -251,79 +251,6 @@ class RuntimeExecutor:
             "Expected: topology.flow.type\n"
             "Model data may use old schema. Rebuild the container."
         )
-
-    def _index_connections(self) -> Dict[str, Dict[str, List[str]]]:
-        """Index topology.json connections by target component."""
-        index: Dict[str, Dict[str, List[str]]] = {}
-        connections = self.pkg.topology.get("connections", [])
-
-        # Known component names for multi-dot resolution (e.g., "model.encoder")
-        known_components = set(self.pkg.topology.get("components", {}).keys())
-
-        for conn in connections:
-            from_port = conn.get("from", "")
-            to_port = conn.get("to", "")
-
-            if not to_port or "." not in to_port:
-                continue
-
-            # Match against known component names to handle dots in names
-            to_comp, to_input = self._split_port(to_port, known_components)
-
-            if to_comp not in index:
-                index[to_comp] = {}
-            if to_input not in index[to_comp]:
-                index[to_comp][to_input] = []
-
-            index[to_comp][to_input].append(from_port)
-
-        # Forward pass inference for models without connections
-        # Skip for flow types that manage their own data routing
-        if not connections:
-            flow = self.pkg.topology.get("flow", {})
-            flow_type = flow.get("type", "")
-            order = flow.get("order", [])
-            if order and flow_type not in ("tts_llm",):
-                for i in range(len(order) - 1):
-                    from_comp = order[i]
-                    to_comp = order[i + 1]
-                    if to_comp not in index:
-                        index[to_comp] = {}
-                    index[to_comp]["input"] = [f"{from_comp}.output_0"]
-                logger.debug(f"Inferred {len(order) - 1} connections from flow.order")
-
-        # Sort sources for state variables
-        loop_def = self.pkg.topology.get("flow", {}).get("loop", {})
-        state_variable = loop_def.get("state_variable", "")
-        state_input = loop_def.get("state_input", "")
-
-        for comp_name, inputs in index.items():
-            for input_name, sources in inputs.items():
-                if input_name == state_input and state_variable in sources:
-                    index[comp_name][input_name] = sorted(
-                        sources, key=lambda s: (0 if s == state_variable else 1, s)
-                    )
-                else:
-                    index[comp_name][input_name] = sorted(
-                        sources, key=lambda s: (1 if s.startswith("global.") else 0, s)
-                    )
-
-        return index
-
-    @staticmethod
-    def _split_port(port: str, known_components: set):
-        """Split a connection port into (component_name, input/output_name).
-
-        Handles multi-dot component names (e.g., "model.encoder.output_0")
-        by matching against known component names longest-first.
-        """
-        # Try known components longest-first
-        for comp in sorted(known_components, key=len, reverse=True):
-            if port.startswith(comp + "."):
-                return comp, port[len(comp) + 1:]
-        # Fallback: split on first dot
-        parts = port.split(".", 1)
-        return parts[0], parts[1] if len(parts) > 1 else ""
 
     def setup(self) -> None:
         """
@@ -1581,6 +1508,7 @@ class RuntimeExecutor:
         # time, never in its time to first output (core/runtime/run_timings.py).
         with load_span():
             self._load_component_weights_now(comp_name, executor)
+            bind_ties_across(self.pkg.topology, comp_name, self.executors, self._ensure_weights_loaded)
 
     def _load_component_weights_now(self, comp_name: str, executor) -> None:
         """The body of `_ensure_weights_loaded` once it is known the weights are absent."""

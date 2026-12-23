@@ -8,6 +8,8 @@ the run going with a component that would compute on whatever was in memory.
 The flag `_weights_loaded` is also fixed here: it is set by the loader itself
 rather than by whichever caller remembered to set it.
 """
+from types import SimpleNamespace
+
 import pytest
 
 from neurobrix import branch_door as _branch_door
@@ -31,6 +33,7 @@ def _runtime(executors, strategy=None):
     rt.executors = executors
     rt.strategy = strategy
     rt.plan = None
+    rt.pkg = SimpleNamespace(topology={"components": {name: {} for name in executors}})
     return rt
 
 

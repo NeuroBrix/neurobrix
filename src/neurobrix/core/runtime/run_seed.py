@@ -2,10 +2,13 @@
 that declares null leaves it to chance as its creator does: one is drawn for the request, and the run records it."""
 from __future__ import annotations
 
+import logging
 import secrets
 from typing import Any, Mapping, Optional
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+
+_log = logging.getLogger(__name__)
 
 
 def run_seed(inputs: Mapping[str, Any], defaults: Mapping[str, Any]) -> Optional[int]:
@@ -17,7 +20,12 @@ def run_seed(inputs: Mapping[str, Any], defaults: Mapping[str, Any]) -> Optional
     if "seed" not in defaults:
         return None
     declared = read_fact(defaults, "seed", where="runtime/defaults.json", kind=int, nullable=True)
-    return secrets.randbelow(2 ** 32) if declared is None else declared
+    if declared is not None:
+        return declared
+    drawn = secrets.randbelow(2 ** 32)
+    _log.info("[Seed] neither the request nor the model names a seed: this request runs under %d "
+              "(ask for seed %d to make the same output again)", drawn, drawn)
+    return drawn
 
 
 def seed_of(resolved: Mapping[str, Any]) -> int:

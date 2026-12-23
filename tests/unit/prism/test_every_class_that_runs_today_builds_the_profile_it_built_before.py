@@ -44,7 +44,10 @@ and with that one key put back it is equal to the figure main held, so no other 
 2026-12-22 (pin nbxtensor 68fc9c1): the OPEN row of every dimension ladder of a library device file (`up_to: null`) is
 a quarter-octave (`per_octave: 4`) instead of a fixed step for ever (library PR 192). The 45 entries it touched (41
 vendor, 4 active) are re-derived: the profiles of the former pin aa797ad, with those open rows alone rewritten, give
-exactly these figures, and unrewritten the figures stored before."""
+exactly these figures, and unrewritten the figures stored before.
+2026-12-23: `memory.unified_expert_store_room_fraction` (0.5) is a policy of every backend (config/vendors/policies.yml)
+where it was the Metal policy alone. Dropped on the classes that are not Apple's, each figure is the one stored: no
+other value moved."""
 import hashlib
 import json
 import subprocess
@@ -82,6 +85,8 @@ _DEAD_KEYS = ("sdpa_smem_safety", "gpu_family", "memory.compiled_conv3d_workspac
 #: - a key added to every class with the value that keeps what each one did: the streamed pieces a device holds at once
 #:   (`memory.layer_stream_prefetch_depth`, 1 everywhere: one piece at a time, as every streamed run loaded before).
 _ADDED_KEYS = ("memory.layer_stream_prefetch_depth",)
+#: - the share of unified memory an expert store may take: the policy of every backend, the Metal one before.
+_ROOM_SHARE = "memory.unified_expert_store_room_fraction"
 #: - the keys a class now resolves from a policy (config/vendors/policies.yml) or no longer states, by class: the
 #:   Volta queue figures copied into every AMD and Intel file are deleted (the policy holds them, as a fraction of the
 #:   device's memory), the release rule comes from the policy there; cuDNN's conv3d workspace (none) is the CUDA policy
@@ -167,6 +172,8 @@ def _vendor_fingerprint(vendor, arch):
         _drop(cfg, key)
     for key in _VOLTA_COPIES_DELETED.get((vendor, arch), ()):
         _drop(cfg, key)
+    if vendor != "apple":
+        _drop(cfg, _ROOM_SHARE)
     _one_figure_per_engine(cfg)
     return _sha({"config": cfg, "by_capability": by_capability, "arena": arena})
 

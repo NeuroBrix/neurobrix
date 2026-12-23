@@ -61,7 +61,7 @@ def _make_explicit_left_pad_recurrent_graph(include_gdr: bool = True):
             "op_type": "custom::gated_delta_rule",
             "input_tensor_ids": ["t_conv", "t_conv", "t_conv", "t_conv", "t_conv"],
             "output_tensor_ids": ["t_gdr"],
-            "attributes": {},
+            "attributes": {"kwargs": {"qk_l2norm": True, "eps": 1e-6, "scale": 0.25}},
         }
         ops["op_post"] = {
             "op_type": "aten::silu",
@@ -210,4 +210,4 @@ def test_triton_solver_passes_cached_keys_to_layer_partitioner(monkeypatch):
     assert lp._axis("S", 1).verdicts[1].kind == MIX
     import inspect
     src = inspect.getsource(solver_mod.PrismSolver._try_layer_streaming_against)
-    assert "cached_keys=(self._cached_keys(container, comp_name, self._input_config) is not None)" in src
+    assert "cached_keys=_decoder is not None and _decoder[0] == comp_name" in src

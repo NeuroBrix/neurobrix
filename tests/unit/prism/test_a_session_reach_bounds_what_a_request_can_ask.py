@@ -51,17 +51,6 @@ def test_the_plan_states_a_session_reach_beyond_the_run_cache(monkeypatch):
     assert kv.session_reach <= 2048                       # never beyond the declared window
 
 
-def test_a_kv_plan_survives_its_save_and_restore(monkeypatch, tmp_path):
-    from neurobrix.triton.prism.solver import ExecutionPlan
-    p = _plan(monkeypatch)
-    p.kv_cache_plan.initial_cache_len = 96               # a serve plan's first request size
-    p.save(tmp_path / "plan.json")
-    back = ExecutionPlan.load(tmp_path / "plan.json").kv_cache_plan
-    assert back.memory_bytes == p.kv_cache_plan.memory_bytes
-    assert back.initial_cache_len == 96
-    assert back.session_reach == p.kv_cache_plan.session_reach
-
-
 def test_the_census_keys_every_prompt_up_to_the_session_reach():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D

@@ -58,11 +58,11 @@ def synthetic(monkeypatch):
     from tests.unit._compute_kept import set_for_test
     set_for_test(monkeypatch, hardware_profile=load_profile("c4140-4xv100-16GB-nvlink"))  # as the census binds it
     monkeypatch.setattr(D, "_contract", lambda *a, **k: conservative_contract("the synthetic graph: no contract"))
-    for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
+    for cache in (D._RUNTIME_GRAPHS, D._BORN_LENGTHS):
         cache.pop((MODEL, COMP), None)
     D._RUNTIME_GRAPHS[(MODEL, COMP)] = graph()
     yield
-    for cache in (D._RUNTIME_GRAPHS, D._VALUE_AXES, D._INERT_AXES):
+    for cache in (D._RUNTIME_GRAPHS, D._BORN_LENGTHS):
         cache.pop((MODEL, COMP), None)
 
 

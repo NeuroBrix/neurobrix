@@ -14,6 +14,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 if str(REPO / "tools") not in sys.path:
     sys.path.insert(0, str(REPO / "tools"))
+from tests.unit.decoder_facts import decoding  # noqa: E402
 
 
 def _minimal_softmax_moe_dag() -> dict:
@@ -122,10 +123,7 @@ def _write_fake_model(root: Path, model: str, family: str, comp: str = "lm",
     (mdir / "manifest.json").write_text(json.dumps({"family": family}))
     (mdir / "components" / comp / "graph.json").write_text(json.dumps(_minimal_softmax_moe_dag()))
     if declared_moe:
-        (mdir / "topology.json").write_text(json.dumps({
-            "components": {comp: {}},
-            "flow": {"type": "vlm", "vlm": {"lm_component": comp}},
-        }))
+        (mdir / "topology.json").write_text(json.dumps(decoding("vlm", comp)))
         (mdir / "runtime" / "defaults.json").write_text(json.dumps({
             "lm_config": {"num_experts": 8, "norm_topk_prob": norm_topk_prob},
         }))

@@ -1,29 +1,8 @@
-"""
-Universal image input preprocessing (compiled mode).
+"""The images of a request, prepared as the container declares, as the ``global.*`` inputs of its flow.
 
-DATA-DRIVEN mirror of `core.module.audio.input_processor.AudioInputProcessor`:
-the preprocessing type is a topology/config-declared string, the DSP is the
-vendor-free numpy core `image_dsp` (shared with the triton path, R34), and
-the executor puts the arrays in the engine's container (R33: no torch here).
-ZERO FALLBACK: an unknown preprocessing type raises, never guesses.
-ZERO model-specific branches: the type string is the only discriminator.
-
-Supported preprocessing types:
-  i2v_vae_condition - video I2V conditioning clip [1,3,T,H,W] in [-1,1]
-  clip_centercrop   - CLIP view [1,3,cs,cs] from the embedded
-                      modules/image_processor/preprocessor_config.json
-  native_patch_grid - dynamic-resolution flattened patch grid
-                      (GLM-4.1V / Qwen-VL class); returns a dict
-                      {"pixel_values": [n_patches, C*Tp*P*P] float32,
-                       "image_grid_thw": [1, 3] int64} (vendor
-                      model_input_names, landed with GLM-4.1V)
-  minicpm_adaptive_slice - LLaVA-UHD adaptive-slice NaViT contract
-                      (MiniCPM-o class, landed with MiniCPM-o-4_5);
-                      returns a dict matching the built vpm graph's
-                      input names {"all_pixel_values": [1, N, C*p*p]
-                      float32, "patch_attention_mask": [1, 1, N] bool,
-                      "tgt_sizes": [[gh, gw]] int32}
-"""
+Data-driven (R34): the container says which preparation applies; an upscaler's image, the image or the video a model
+answers about (`visual.py`) and the conditioning image of a video model (`image_dsp`) share this one door for the CLI
+and for serving. Every value is host-side numpy; the executor puts it in the engine's container (R33: no torch here)."""
 
 import json
 from pathlib import Path
@@ -31,25 +10,16 @@ from typing import NamedTuple, Optional, Tuple
 
 import numpy as np
 
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.vision import image_dsp
+from neurobrix.core.module.vision.photo import photo_size, read_photo
+from neurobrix.core.module.vision.visual import read_visual
 
 
 class ImageInputProcessor:
-    """Routes to the correct image preprocessor based on declared type."""
+    """The two views of a conditioning image."""
 
-    SUPPORTED = ("i2v_vae_condition", "clip_centercrop", "pad_square_resize", "native_patch_grid",
-                 "native_patch_grid_video", "minicpm_adaptive_slice", "longest_edge_patch_grid",
-                 "patch_pos_grid", "Gemma4ImageProcessor", "Qwen2VLImageProcessorFast")
-    DICT_DSP = {
-        "minicpm_adaptive_slice": image_dsp.minicpm_adaptive_slice_np,
-        "longest_edge_patch_grid": image_dsp.longest_edge_patch_grid_np,
-        "patch_pos_grid": image_dsp.patch_pos_grid_np,
-        "Gemma4ImageProcessor": image_dsp.patch_pos_grid_np,
-    }
-    ARRAY_DSP = {
-        "clip_centercrop": image_dsp.clip_centercrop_np,
-        "pad_square_resize": image_dsp.pad_square_resize_np,
-    }
+    SUPPORTED = ("i2v_vae_condition", "clip_centercrop")
 
     @staticmethod
     def process(
@@ -60,19 +30,9 @@ class ImageInputProcessor:
         width: Optional[int] = None,
         pad_to_num_frames: int = 0,
         preprocessor_config: Optional[dict] = None,
-        fps: Optional[float] = None,
         fit: Optional[dict] = None,
-    ):
-        """Preprocess an image file into model input tensor(s).
-
-        Returns a float32 array for single-tensor types (i2v_vae_condition,
-        clip_centercrop - the values of the former inline CLI block), or a
-        dict of named arrays for multi-tensor types (native_patch_grid →
-        pixel_values + image_grid_thw, vendor model_input_names). Arrays
-        are the input boundary's container: the executor puts them in the
-        engine's own (torch on the ATen branch, NBXTensor on the Triton
-        branch - R33: no torch here) and the resolver owns placement.
-        """
+    ) -> np.ndarray:
+        """The float32 array of `preprocessing_type` for the image file at `image_path`."""
         if preprocessing_type not in ImageInputProcessor.SUPPORTED:
             raise RuntimeError(
                 f"ZERO FALLBACK: Unknown image preprocessing type "
@@ -82,58 +42,14 @@ class ImageInputProcessor:
             )
         if not Path(image_path).exists():
             raise FileNotFoundError(f"Image file not found: {image_path}")
-
-        if preprocessing_type in ImageInputProcessor.DICT_DSP:
-            if not isinstance(preprocessor_config, dict):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: {preprocessing_type} requires topology.flow.vlm.preprocessing dict."
-                )
-            out = ImageInputProcessor.DICT_DSP[preprocessing_type](str(image_path), preprocessor_config)
-            return {k: np.ascontiguousarray(v) for k, v in out.items()}
-
-        if preprocessing_type in ("native_patch_grid", "Qwen2VLImageProcessorFast"):
-            if not isinstance(preprocessor_config, dict):
-                raise RuntimeError(
-                    "ZERO FALLBACK: native_patch_grid requires the model's "
-                    "preprocessing config (dict) - registry/topology "
-                    "preprocessing block or the embedded "
-                    "preprocessor_config.json contents."
-                )
-            flat, grid = image_dsp.native_patch_grid_np(
-                str(image_path), preprocessor_config)
-            return {
-                "pixel_values": np.ascontiguousarray(flat),
-                "image_grid_thw": np.ascontiguousarray(grid),
-            }
-
-        if preprocessing_type == "native_patch_grid_video":
-            if not isinstance(preprocessor_config, dict):
-                raise RuntimeError(
-                    "ZERO FALLBACK: native_patch_grid_video requires the "
-                    "model's preprocessing config (dict) - registry/topology "
-                    "preprocessing block."
-                )
-            flat, grid, second_per_grid = image_dsp.native_patch_grid_video_np(
-                str(image_path), preprocessor_config, fps=fps)
-            return {
-                "pixel_values_videos": np.ascontiguousarray(flat),
-                "video_grid_thw": np.ascontiguousarray(grid),
-                "video_second_per_grid": np.asarray([second_per_grid], dtype=np.float32),
-            }
-
         if preprocessing_type == "i2v_vae_condition":
             arr = image_dsp.i2v_vae_condition_np(
                 str(image_path), height=height, width=width,
                 pad_to_num_frames=pad_to_num_frames, fit=fit)
         else:
             if not isinstance(preprocessor_config, dict):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: {preprocessing_type} requires the embedded "
-                    "preprocessor_config.json or topology.flow.vlm.preprocessing dict."
-                )
-            arr = ImageInputProcessor.ARRAY_DSP[preprocessing_type](
-                str(image_path), preprocessor_config)
-
+                raise RuntimeError(f"ZERO FALLBACK: {preprocessing_type} requires the embedded preprocessor_config.json.")
+            arr = image_dsp.clip_centercrop_np(str(image_path), preprocessor_config)
         return np.ascontiguousarray(arr)
 
 
@@ -181,7 +97,6 @@ def upscale_facts(cache_path: Path) -> dict:
     contract (2.5, amendment 11), refused by name when absent: the rescale, the alignment pad (its size, its mode,
     whether an aligned image still gets a window), the border the creator adds before anything else, and the patches
     the creator always runs the network over (null: the whole image)."""
-    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
     cp = Path(cache_path) / "modules" / "processor" / "preprocessor_config.json"
     where = "modules/processor/preprocessor_config.json"
     if not cp.is_file():
@@ -189,7 +104,8 @@ def upscale_facts(cache_path: Path) -> dict:
                               f"preprocessing facts there (contract 2.5). Rebuild the container.")
     cfg = json.loads(cp.read_text(encoding="utf-8"))
     read_fact(cfg, "type", where=where, kind=str, allowed=("upscaler_image",))
-    f = {"do_rescale": read_fact(cfg, "do_rescale", where=where, kind=bool),
+    f = {"exif_transpose": read_fact(cfg, "exif_transpose", where=where, kind=bool),
+         "do_rescale": read_fact(cfg, "do_rescale", where=where, kind=bool),
          "do_pad": read_fact(cfg, "do_pad", where=where, kind=bool),
          "border_pad": read_fact(cfg, "border_pad", where=where, kind=int),
          "patches": read_fact(cfg, "patches", where=where, kind=dict, nullable=True)}
@@ -236,30 +152,27 @@ def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrig
 
 
 def load_upscale_image(image_path: str, cache_path: Path) -> Tuple[np.ndarray, UpscaleOrigin]:
-    """PIL load, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
+    """The photo, then `upscale_array` by the container's facts (`upscale_facts`); a creator's patches are run by the
     forward_pass flow (`upscale_patches.py`). Returns the NCHW float32 array and
     where the image sits in it; the executor puts the array in the engine's container (R33: no torch here). Shared by
     `nbx upscale`, `run` and the serving warm path: one preprocessing, every entry point."""
-    from PIL import Image
     facts = upscale_facts(cache_path)
-    return upscale_array(np.asarray(Image.open(image_path).convert("RGB")), facts)
+    return upscale_array(np.asarray(read_photo(image_path, facts["exif_transpose"])), facts)
+
+
+def _reads_images(topology: dict) -> Optional[dict]:
+    """The `flow.vlm` block of a model that answers about an image or a video, None for any other."""
+    return ((topology or {}).get("flow") or {}).get("vlm")
 
 
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
-    """Whether an image this container is handed is an I2V conditioning image (`global.image`): not an
-    upscaler's input (manifest family=upscaler) and not a VLM's (topology.flow.vlm declares its own
-    preprocessing) - the branch order of :func:`prepare_image_inputs`."""
-    import json
+    """Whether an image this container is handed is an I2V conditioning image (`global.image`): neither an upscaler's
+    input (manifest family=upscaler) nor what a vision-language model answers about - the branch order of
+    :func:`prepare_image_inputs`."""
     manifest_file = Path(cache_path) / "manifest.json"
     if manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler":
         return False
-    vlm_blk = ((topology or {}).get("flow", {}) or {}).get("vlm") or {}
-    vlm_prep = vlm_blk.get("preprocessing")
-    has_vlm_prep = bool(
-        ((vlm_prep.get("type") or vlm_prep.get("image_processor_type")) if isinstance(vlm_prep, dict) else vlm_prep)
-        or (vlm_blk.get("input") or {}).get("preprocessing")
-    )
-    return not has_vlm_prep
+    return not _reads_images(topology)
 
 
 def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[int],
@@ -268,14 +181,34 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
     container's size policy (runtime/defaults.json, `core.runtime.size_policy.resolve_size`) over the request's
     size and the image's own (height, width) - the one reader every door asks (cli run, its plan, the daemon,
     the executor)."""
-    import json
-    from PIL import Image
-    from neurobrix.core.runtime.size_policy import resolve_size
+    from neurobrix.core.runtime.size_policy import condition_image_fit_of, resolve_size
     p = Path(cache_path) / "runtime" / "defaults.json"
     defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    with Image.open(image_path) as im:
-        image_hw = (int(im.height), int(im.width))
+    fit = condition_image_fit_of(read_member(Path(cache_path) / "topology.json"), str(cache_path))
+    image_hw = photo_size(image_path, read_fact(fit, "exif_transpose", where=f"{cache_path} condition_image_fit", kind=bool))
     return resolve_size(defaults, image_hw, height, width, where=str(p))
+
+
+def input_photo_size(cache_path: Path, image_path: str) -> Tuple[int, int]:
+    """The (height, width) of a photo an upscaler reads or a model answers about, turned as its creator turns it."""
+    where = "modules/processor/preprocessor_config.json"
+    return photo_size(image_path, read_fact(read_member(Path(cache_path) / where), "exif_transpose", where=where, kind=bool))
+
+
+def _visual_variable(vlm: dict) -> str:
+    """The variable of the flow that carries the image or the video (contract 2.6)."""
+    return read_fact(vlm, "image_variable", where="topology.json flow.vlm", kind=str)
+
+
+def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: str, cache_path: Path,
+                         fps: Optional[float] = None) -> dict:
+    """The video a model answers about, under the variable its container names; `fps`: the rate the request asks its
+    frames at."""
+    vlm = _reads_images(topology)
+    if not vlm:
+        raise RuntimeError(f"ZERO FALLBACK: {model_name or cache_path} answers about no video (its container declares no "
+                           f"flow.vlm).")
+    return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, fps)}
 
 
 def prepare_image_inputs(topology: dict, model_name: Optional[str],
@@ -296,8 +229,9 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     preparation; before this branch existed the warm path fell
     through to the video contract and the upscaler family broke on
     serve warm, both engines - S3_FINDING_SERVE_UPSCALER_WARM,
-    2026-08-26). A ``topology.flow.vlm`` block declares its own
-    preprocessing (dynamic-resolution VLM); otherwise the video
+    2026-08-26). A container with a ``topology.flow.vlm`` block
+    answers about the image: it travels whole (`visual.Visual`)
+    under the variable the block names; otherwise the video
     contract applies: ``global.image`` = I2V VAE-conditioning clip
     [1,3,T,H,W] in [-1,1] (T>1 zero-padded only when the topology's
     flow declares ``pad_image_to_num_frames`` - Wan-I2V
@@ -307,8 +241,6 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
-    import json
-
     manifest_file = cache_path / "manifest.json"
     if manifest_file.exists():
         family = (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family")
@@ -321,36 +253,14 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
                     "_upscale_orig_hw": orig_hw}
 
     inputs: dict = {}
-    vlm_blk = (topology.get("flow", {}) or {}).get("vlm") or {}
-    vlm_input, vlm_prep = vlm_blk.get("input", {}), vlm_blk.get("preprocessing") or {}
-    prep_type = (
-        (vlm_prep.get("type") or vlm_prep.get("image_processor_type"))
-        if isinstance(vlm_prep, dict) else None
-    ) or vlm_input.get("preprocessing")
-    if prep_type:
-        prep_cfg = {}
-        proc_json = Path(cache_path) / "modules" / "processor" / "processor_config.json"
-        if proc_json.exists():
-            _pdoc = json.loads(proc_json.read_text(encoding="utf-8")) or {}
-            if isinstance(_pdoc.get("image_processor"), dict):
-                prep_cfg.update(_pdoc["image_processor"])
-        if isinstance(vlm_prep, dict):
-            prep_cfg.update(vlm_prep)
-        if prep_type == "longest_edge_patch_grid" and "merge_size" not in prep_cfg and vlm_blk.get("spatial_merge_size"):
-            prep_cfg["merge_size"] = vlm_blk["spatial_merge_size"]
-        vis = ImageInputProcessor.process(prep_type, image_path, preprocessor_config=prep_cfg)
-        if isinstance(vis, dict):
-            for k, v in vis.items():
-                inputs[f"global.{k}"] = v
-        else:
-            inputs[vlm_input.get("image_variable",
-                                 "global.pixel_values")] = vis
+    vlm = _reads_images(topology)
+    if vlm:
+        inputs[_visual_variable(vlm)] = read_visual(cache_path, "image", image_path)
     else:
         # A clip zero-padded to the run's frames when the creator pads it (contract 2.6 flow.pad_image_to_num_frames,
         # the I2V video models); a run without frames has no temporal axis to pad.
         pad_nf = 0
         if num_frames is not None:
-            from neurobrix.core.config.container_contract import read_fact
             if read_fact(topology.get("flow") or {}, "pad_image_to_num_frames",
                          where=f"{model_name or cache_path} topology.json flow", kind=bool):
                 pad_nf = int(num_frames)
@@ -370,7 +280,6 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # The image view of an image encoder the topology feeds (`global.pixel_values`), through the container's
         # one preprocessor (contract 2.5, amendment 17); fed by the wiring, never by which files are present.
         if any(c.get("from") == "global.pixel_values" for c in topology.get("connections") or []):
-            from neurobrix.core.config.container_contract import read_member
             inputs["global.pixel_values"] = ImageInputProcessor.process(
                 "clip_centercrop", image_path,
                 preprocessor_config=read_member(cache_path / "modules" / "processor" / "preprocessor_config.json"))

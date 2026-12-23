@@ -207,12 +207,13 @@ def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
     g_cpu = _cpu_tensor((1, 4, 4))
     b_cpu = _cpu_tensor((1, 4, 4))
 
+    facts = {"qk_l2norm": True, "eps": 1e-6, "scale": 0.25}
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        execute_gated_delta_rule(q_cpu, k_cpu, v_cpu, g_cpu, b_cpu)
+        execute_gated_delta_rule(q_cpu, k_cpu, v_cpu, g_cpu, b_cpu, **facts)
 
     q_np, k_np, v_np, g_np, b_np = _make_inputs(1, 4, 2, 4, 16, 16, seed=11)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        execute_gated_delta_rule(q_np, k_np, v_np, g_np, b_np)
+        execute_gated_delta_rule(q_np, k_np, v_np, g_np, b_np, **facts)
 
     # Also refuse CPU state even when primary operands look like GPU Tensors
     gpu_q = SimpleNamespace(shape=(1, 4, 2, 16), is_cpu=False, _device="cuda")
@@ -222,7 +223,7 @@ def test_triton_refuses_cpu_nbxtensor_and_numpy_zero_fallback():
     gpu_b = SimpleNamespace(shape=(1, 4, 4), is_cpu=False, _device="cuda")
     s_cpu = _cpu_tensor((1, 4, 16, 16))
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b, s_cpu)
+        execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b, s_cpu, **facts)
 
 
 def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
@@ -244,7 +245,7 @@ def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
     gpu_b = SimpleNamespace(shape=(2, 19, 6), is_cpu=False, _device="cuda")
     gpu_s = SimpleNamespace(shape=(2, 6, 16, 16), is_cpu=False, _device="cuda")
 
-    out_only = execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b)
+    out_only = execute_gated_delta_rule(gpu_q, gpu_k, gpu_v, gpu_g, gpu_b, qk_l2norm=True, eps=1e-6, scale=0.5)
     assert out_only is sentinel_out
     assert len(calls) == 1
     args0, kw0 = calls[0]
@@ -252,7 +253,7 @@ def test_triton_delegates_to_nbxtensor_gated_delta_rule_op(monkeypatch):
     assert kw0 == {
         "qk_l2norm": True,
         "eps": 1e-6,
-        "scale": pytest.approx(16 ** -0.5),
+        "scale": 0.5,
         "compute_dtype": DType.float32,
     }
 

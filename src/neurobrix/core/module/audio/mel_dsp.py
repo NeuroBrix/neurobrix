@@ -190,25 +190,10 @@ def _whisper_mel(audio_path: str, p: dict) -> np.ndarray:
     audio = load_audio(audio_path, p["sample_rate"])
     nsamp = p["n_samples"]
     audio = audio[:nsamp] if len(audio) >= nsamp else np.pad(audio, (0, nsamp - len(audio)))
-    return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])[None]
+    return whisper_log_mel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])[None]
 
 
-# The keys a vlm's audio block (topology.flow.vlm.audio_preprocessing) gives its whisper mel.
-_VLM_MEL_FACTS = {"sample_rate": int, "n_fft": int, "hop_length": int, "n_mels": int}
-
-
-def vlm_audio_mel(audio_path: str, block: dict, where: str) -> np.ndarray:
-    """The whisper log-mel a vlm's audio tower reads, over the clip's own length (the creators' processors call
-    the extractor with `padding=True, truncation=False`), from the facts of the container's audio block `block`
-    (`where` names it); a missing or mistyped fact is refused by name (red line 23). [n_mels, frames]."""
-    from neurobrix.core.config.container_contract import read_fact
-    read_fact(block, "type", where=where, kind=str, allowed=("whisper_mel",))
-    p = _positive_facts(block, _VLM_MEL_FACTS, where)
-    audio = load_audio(audio_path, p["sample_rate"])
-    return _whisper_logmel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])
-
-
-def _whisper_logmel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
+def whisper_log_mel(audio: np.ndarray, sr: int, n_fft: int, hop: int,
                     n_mels: int) -> np.ndarray:
     """The Whisper log-mel core on one waveform: power STFT (last frame
     dropped), slaney mel, log10, the dynamic-range floor `max - 8`
@@ -370,6 +355,14 @@ def extract_features_np(front: dict, audio_path: str,
     return feats, time_extent(feats.shape, kind)
 
 
+def features_extent(front: dict, audio_path: str, input_shape: Optional[Tuple[int, ...]]) -> Tuple[int, ...]:
+    """The shape the features of one clip reach the first stage in: `extract_features_np`, then the zeros a graph that
+    freezes the time asks for."""
+    feats, _valid = extract_features_np(front, audio_path, input_shape)
+    pads = frozen_dim_padding(feats.shape, input_shape, front["type"])
+    return tuple(int(n) + pad for n, pad in zip(feats.shape, pads or [0] * feats.ndim))
+
+
 def time_extent(feats_shape, front_end: str) -> int:
     """The extent of `front_end`'s features along their time axis."""
     return int(feats_shape[_TIME_DIM[front_end]])
@@ -393,7 +386,7 @@ def whisper_seek_context(audio_path: str, p: dict) -> "Optional[dict]":
     # (openai `log_mel_spectrogram(audio, padding=N_SAMPLES)` then
     # `pad_or_trim`; transformers pads the feature slice the same way).
     padded = np.pad(audio, (0, nsamp))
-    mel_full = _whisper_logmel(padded, sr, p["n_fft"], hop, p["n_mels"])
+    mel_full = whisper_log_mel(padded, sr, p["n_fft"], hop, p["n_mels"])
     content = len(audio) // hop
     return {"audio": audio, "sr": sr, "nsamp": nsamp, "hop": hop,
             "chunk_s": float(p["chunk_length"]), "frames": nsamp // hop,
@@ -420,7 +413,7 @@ def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
         return None
     n_win = -(-len(audio) // nsamp)               # ceil: next multiple of one window
     padded = np.pad(audio, (0, n_win * nsamp - len(audio)))
-    mel_full = _whisper_logmel(padded, sr, p["n_fft"], hop, n_mels)
+    mel_full = whisper_log_mel(padded, sr, p["n_fft"], hop, n_mels)
     frames = nsamp // hop
     mel_full = mel_full[:, :n_win * frames]
     return np.ascontiguousarray(
@@ -561,5 +554,5 @@ def whisper_log_mel_ref_np(wav_path: str, cfg: dict) -> Tuple[np.ndarray, int]:
     max_sec = cfg.get("max_seconds")
     if max_sec is not None and float(max_sec) > 0:
         pcm = pcm[: int(round(float(max_sec) * sr))]
-    mel = _whisper_logmel(pcm, sr, n_fft, hop, mel_bins)
+    mel = whisper_log_mel(pcm, sr, n_fft, hop, mel_bins)
     return np.ascontiguousarray(mel[None], dtype=np.float32), int(mel.shape[1])
