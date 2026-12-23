@@ -549,17 +549,9 @@ def _request_decode_tokens(args, cached_defaults, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
-def request_input_config(args, manifest: dict, family, cache_path):
-    """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
-    the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
-    container's defaults, the container's own output size and VAE scale, the manifest's dtype - in
-    that order (`_rt`); never a family file. One implementation: `cmd_run` plans with it, and the
-    derived census (tools/derived_census.py) binds a component's symbols from it without running
-    anything."""
-    InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
-    defaults_path = cache_path / "runtime" / "defaults.json"
-    cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
-
+def planned_size(args, cached_defaults, cache_path) -> tuple:
+    """(height, width) a request is planned at, None for a model with no spatial extent: one rule for a run, for a
+    daemon at its load (a request that names nothing) and for each request a daemon serves (`serving/request_plan`)."""
     # Resolution for the Prism activation estimate MUST match the resolution the
     # executor actually generates at - otherwise Prism over/under-estimates the VAE
     # activation and mis-decides tiling/placement (a 1024x1024 estimate for a video
@@ -574,10 +566,6 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # - the same over-reach as demanding a VAE scale from a model with no VAE.
     # Where a spatial request exists the image supplies them, so they are never
     # silently absent for the models that need them.
-    # The topology as the executor reads it: the cache path's own file (the container
-    # object answers an empty topology for an extracted directory).
-    _topo_path = cache_path / "topology.json"
-    _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
     height = _rt("height", args, cached_defaults,
                  extra=[("the input image's height", _img_hw[0] if _img_hw else None)], default=None)
     width = _rt("width", args, cached_defaults,
@@ -587,8 +575,26 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # anything is sized (`executor._build_merged_defaults` -> `bin_request`), so the whole pipeline
     # runs at the bin. The plan is sized at the same bin, by the same function - Sana-1024 was
     # planned at 320 x 512 and ran at 768 x 1280 (the census walk, 2026-09-29).
-    if height is not None and width is not None and _topo_path.exists():
-        height, width = binned_size(args, _topo_path, height, width)
+    topo_path = Path(cache_path) / "topology.json"
+    if height is not None and width is not None and topo_path.exists():
+        height, width = binned_size(args, topo_path, height, width)
+    return height, width
+
+
+def request_input_config(args, manifest: dict, family, cache_path):
+    """The InputConfig Prism plans a request with: the request's own facts (--height, --width,
+    the input image's size, the prompt as a batch of one, guidance doubling the batch), then the
+    container's defaults, the container's own output size and VAE scale, the manifest's dtype - in
+    that order (`_rt`); never a family file. One implementation: `cmd_run` plans with it, and the
+    derived census (tools/derived_census.py) binds a component's symbols from it without running
+    anything."""
+    InputConfig = _branch_door.names("prism", "", "InputConfig")[0]
+    defaults_path = cache_path / "runtime" / "defaults.json"
+    cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
+
+    height, width = planned_size(args, cached_defaults, cache_path)
+    _topo_path = cache_path / "topology.json"
+    _topology = json.load(open(_topo_path, encoding="utf-8")) if _topo_path.exists() else {}
 
     # OPTIONAL by nature: a model without a VAE has no scale factor, a model without a temporal axis has no
     # compression. Both are the VAE components' declared `config.*` (contract 2.2, `resolution.container_size`, the

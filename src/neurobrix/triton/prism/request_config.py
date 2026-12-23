@@ -29,7 +29,7 @@ ENGINE_BATCH_SIZE = 1
 
 
 def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Optional[int],
-                  topology: Mapping[str, Any], cache_path: Any, served: bool = False) -> Tuple[int, Optional[int]]:
+                  topology: Mapping[str, Any], cache_path: Any) -> Tuple[int, Optional[int]]:
     """(batch_size, guidance_passes): the batch from the request (its explicit batch, then its single item,
     then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), or from
     an image-AR head's guidance decision on the request's then the container's `guidance_scale`. An image
@@ -53,14 +53,14 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
         # [uncond, cond]: the branches the CFG engines concatenate on the batch axis.
         guidance_passes = 2
         if flow.get("type") == DIFFUSION_FLOW:
-            image = served or any(getattr(request, name, None) for name in ("input_image", "last_image"))
-            guidance_passes = guidance_passes_of(cache_path, topology, bool(image))
+            image = any(getattr(request, name, None) for name in ("input_image", "last_image"))
+            guidance_passes = guidance_passes_of(cache_path, topology, image)
         batch_size *= guidance_passes
     return batch_size, guidance_passes
 
 
 def served_plan_fields(cached_defaults: Mapping[str, Any], topology: Mapping[str, Any], cache_path: Any) -> dict:
     """The same two, as `InputConfig` fields, for a serving session: no request states them and a served request
-    carries one item, and an image wherever the model takes one."""
-    batch_size, guidance_passes = request_batch(None, cached_defaults, 1, topology, cache_path, served=True)
+    carries one item. A request that gives an image is planned again with it (`serving/request_plan`)."""
+    batch_size, guidance_passes = request_batch(None, cached_defaults, 1, topology, cache_path)
     return {"batch_size": batch_size, "guidance_passes": guidance_passes}

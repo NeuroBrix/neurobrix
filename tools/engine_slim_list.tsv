@@ -2,69 +2,71 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 0aa112936a0bfa8b2578bcdd6c17c7a242d2a85d
-# engine_lines: 128904
-# findings: 134
+# nbxtensor: ee268b462b5cd9c783dbbf52129b55b867b60c14
+# engine_lines: 124560
+# findings: 133
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
 dead	src/neurobrix/nbx/cache.py	NBXCache.list_cached	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
-dead	src/neurobrix/nbx/names.py	container_files	the engine's one definition of an installed entry's files (its name record excluded, the record is not part of the container): the hub publishing tool, outside this repository since 2026-11-13, hashes an entry by it
 dead	src/neurobrix/pytorch/core/module/autoregressive/generator.py	AutoregressiveGenerator.num_generated	a test seam: read by tests/unit/serving/test_both_engines_read_the_stop_at_their_token_seam.py, nothing else
 dead	src/neurobrix/pytorch/core/state/mps_fence.py	MpsStateFence	a test seam: read by tests/unit/core/test_a_metal_page_comes_back_only_after_the_kernels_that_read_it.py, nothing else
 dead	src/neurobrix/pytorch/neurotax/__init__.py	NeuroTaxParser.normalize_parent_module	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
-dead	src/neurobrix/triton/prism/disk_stream_plan.py	has_promotable_beside	the Triton disk-stream port in flight (the PyTorch twin's DiskTensorStream members) brings its use or deletes it
-dead	src/neurobrix/triton/prism/disk_stream_plan.py	is_fully_disk_streamed	the Triton disk-stream port in flight (the PyTorch twin's DiskTensorStream members) brings its use or deletes it
-duplicate	src/neurobrix/core/module/autoregressive/samplers.py	validate	each config type's own entry point (SamplerConfig / SchedulerConfig): the same fill-in of its DEFAULTS today, two unrelated configs - a shared base for three lines would tie them
-duplicate	src/neurobrix/core/module/scheduler/config.py	validate	the scheduler config's entry point; same reason as SamplerConfig.validate
 duplicate	src/neurobrix/core/optim/passes/algebraic.py	scalar	nbxtensor's twin is a function local to its residual-chain reader: the library exposes nothing to import, and the library never imports the engine
-duplicate	src/neurobrix/pytorch/core/flow/forward_pass.py	execute	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) - the text is the same, the call is not
 duplicate	src/neurobrix/pytorch/core/flow/next_token_diffusion.py	_require_tensor	each branch tests its own tensor type for the primary output (torch.Tensor in the compiled engine, NBXTensor in the Triton one): the same text, two types
-duplicate	src/neurobrix/pytorch/core/flow/static_graph.py	_unload_component	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) - the text is the same, the call is not
-duplicate	src/neurobrix/pytorch/core/flow/vlm.py	_span	a function nested in the VLM decode, closing over that decode's own locals (its ids, its tokenizer); the same text in both branches, shared only by lifting it with its captured state as parameters - the VLM decode is the Dell's in flight (logits projection, 2026-11-02 01:29)
-duplicate	src/neurobrix/pytorch/core/flow/vlm.py	_tok_str	a function nested in the VLM decode, closing over that decode's own locals (its ids, its tokenizer); the same text in both branches, shared only by lifting it with its captured state as parameters - the VLM decode is the Dell's in flight (logits projection, 2026-11-02 01:29)
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__call__	each sampler class's own call (the dispatch picks a class by strategy); two classes' calls coincide today
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__init__	the compiled twin of triton/samplers.py's, which imports no torch (R33) and so cannot inherit from this module
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
+duplicate	src/neurobrix/pytorch/kernels/ops/fusion_store_torch.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/core/module/tiling_engine.py	_compute_axis_positions	the library's tile_starts is not yet public (nbxtensor _impl/ops/tiles.py): the next library lot exposes it and this calls it
-duplicate	src/neurobrix/triton/flow/forward_pass.py	execute	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) - the text is the same, the call is not
 duplicate	src/neurobrix/triton/flow/next_token_diffusion.py	_require	each branch tests its own tensor type for the primary output (torch.Tensor in the compiled engine, NBXTensor in the Triton one): the same text, two types
-duplicate	src/neurobrix/triton/flow/static_graph.py	_unload_component	each branch frees its own memory: the compiled one calls core/memory/manager.release_flow_memory, the Triton one nbxtensor.memory.memory_pool.release_flow_memory (two functions) - the text is the same, the call is not
-duplicate	src/neurobrix/triton/flow/vlm.py	_span	a function nested in the VLM decode, closing over that decode's own locals (its ids, its tokenizer); the same text in both branches, shared only by lifting it with its captured state as parameters - the VLM decode is the Dell's in flight (logits projection, 2026-11-02 01:29)
-duplicate	src/neurobrix/triton/flow/vlm.py	_tok_str	a function nested in the VLM decode, closing over that decode's own locals (its ids, its tokenizer); the same text in both branches, shared only by lifting it with its captured state as parameters - the VLM decode is the Dell's in flight (logits projection, 2026-11-02 01:29)
+duplicate	src/neurobrix/triton/fusion_store.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/i2v_conditioning.py	_to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/triton/samplers.py	__init__	the Triton branch's twin of core/module/autoregressive/samplers.py, which imports torch at module level (R33)
-duplicate	src/neurobrix/triton/scheduler/ddim.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
-duplicate	src/neurobrix/triton/scheduler/unipc_multistep.py	_init_step_index	the per-class hook the census shadows (kernels/census.py replaces `_init_step_index` on every scheduler class that defines it in its own body): one copy per scheduler class, by design
+fact	src/neurobrix/core/dtype/creator.py	dtype size table at line 29	the widths of the three number types the contract lets a creator state; core serves both branches and the PyTorch one never imports the library (R34), so it cannot ask it
 wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (the build stamp a comparison ignores), pinned by its test
 wrapper	src/neurobrix/cli/commands/registry.py	download_resumable(chunk_size)	a test seam: the download tests pass small chunks to exercise resumption without megabytes
 wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dimension (request -> container defaults -> family config -> refusal), 8 callers
 wrapper	src/neurobrix/cli/json_out.py	close	the writer's close of the JSON-lines protocol its callers hold
+wrapper	src/neurobrix/cli/utils.py	get_cache_dir	the command line's door to core.paths, asked at each call: a value frozen at import would miss a changed home
+wrapper	src/neurobrix/cli/utils.py	get_store_dir	the command line's door to core.paths, asked at each call: a value frozen at import would miss a changed home
+wrapper	src/neurobrix/core/config/container_contract.py	ContractRefusal	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/config/system.py	get_prism_defaults	a defensive copy of the defaults (3 callers): a caller editing it never edits the table
-wrapper	src/neurobrix/core/module/scheduler/config.py	SchedulerConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
-wrapper	src/neurobrix/core/module/tokenizer/factory.py	decode	the tokenizer protocol's decode, called by name on whichever tokenizer the container names
-wrapper	src/neurobrix/core/module/tokenizer/factory.py	encode	the tokenizer protocol's encode, called by name on whichever tokenizer the container names
+wrapper	src/neurobrix/core/flow/base.py	unload_component_weights	the public name the branches' flows call to free one component: the private method is the base flow's own
+wrapper	src/neurobrix/core/library_pin.py	identity_line(library_dir)	the test names the checkout it judges; a run passes none and judges the engine and the library it imports
+wrapper	src/neurobrix/core/library_pin.py	pin_refusal(engine_dir)	the test names the checkout it judges; a run passes none and judges the engine and the library it imports
+wrapper	src/neurobrix/core/library_pin.py	pin_refusal(library_dir)	the test names the checkout it judges; a run passes none and judges the engine and the library it imports
+wrapper	src/neurobrix/core/module/scheduler/base.py	noise_blend	what each branch's stepper asks of its scheduler: the solver behind it stays the scheduler's own
 wrapper	src/neurobrix/core/module/tokenizer/json_bpe.py	token_to_id	the tokenizer protocol's token lookup, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/module/tokenizer/sp_tokenizer.py	decode	the tokenizer protocol's decode, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/module/tokenizer/sp_tokenizer.py	token_bytes	polymorphic: every runtime tokenizer answers token_bytes (constrained decoding's vocabulary), the grammar engine calls it whatever the class (2026-11-09)
 wrapper	src/neurobrix/core/module/tokenizer/sp_tokenizer.py	vocab_size	the tokenizer protocol's vocabulary size, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_bytes	polymorphic: the tiktoken class's answer to token_bytes, its rank table read (2026-11-09)
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_to_id	the tokenizer protocol's token lookup, called by name on whichever tokenizer the container names
+wrapper	src/neurobrix/core/module/vision/video_frames.py	_ffmpeg	the one place this module names the tool it reads a video with and says so when it is absent
 wrapper	src/neurobrix/core/paths.py	InvalidPath	a named refusal: the CLI tells it from a missing configured location by its type (cli/__init__.py) and prints its own remedy
 wrapper	src/neurobrix/core/paths.py	installation_refusals(search_root)	the tests point it at a fake installation tree (tests/unit/triton/test_a_backend_built_on_ephemeral_storage_is_refused); the engine looks the package up on sys.path
 wrapper	src/neurobrix/core/runtime/graph/execution_context.py	get_tensor	the execution context's protocol, called by name on either branch's context
 wrapper	src/neurobrix/core/runtime/graph/moe_fusion.py	detect_and_fuse_moe(refusals)	the tests read the refusals it collects (tests/unit/runtime/test_a_stacked_expert_block_routed_softmax_first_is_fused)
 wrapper	src/neurobrix/core/runtime/graph_executor.py	GraphStructureError	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `Exception` would name nothing
 wrapper	src/neurobrix/core/runtime/graph_executor.py	execute	the executor interface's name (serving, strategies); run() takes a pre-op callback second, so it is not an alias of run
+wrapper	src/neurobrix/core/runtime/graph_executor.py	held_weight	the executor's public reader of a weight a flow reads outside the graph: its table stays private
+wrapper	src/neurobrix/core/runtime/input_extents.py	InputExtentRefused	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/runtime/lm_facts.py	decode_sequences(resolved)	the run's resolved values (a CLI cfg_scale) - the tests pass it (tests/unit/prism/test_the_plan_prices_every_cache_its_decoder_opens)
+wrapper	src/neurobrix/core/runtime/lm_facts.py	per_layer_token_table	names one fact of the contract: the caller says the table it wants, the key is written once
+wrapper	src/neurobrix/core/runtime/lm_facts.py	token_table	names one fact of the contract: the caller says the table it wants, the key is written once
 wrapper	src/neurobrix/core/runtime/nvidia_nvml.py	NvidiaProbeFailed	a typed refusal of the engine's error contract: a failed NVML probe is named in the traceback, never read as "no GPU" (a bare RuntimeError would name nothing)
 wrapper	src/neurobrix/core/runtime/phase_trace.py	first	the ledger's read door: _FIRST is the module's private state
+wrapper	src/neurobrix/core/runtime/resolution/container_size.py	vae_scale_factor	names one fact of the container's VAE: the caller says the fact it wants, the key is written once
+wrapper	src/neurobrix/core/runtime/resolution/container_size.py	vae_temporal_ratio	names one fact of the container's VAE: the caller says the fact it wants, the key is written once
 wrapper	src/neurobrix/core/runtime/symbols.py	UnboundSymbolError	a typed refusal of the engine's error contract (162 references): callers and tests name it, where a bare RuntimeError would name nothing
 wrapper	src/neurobrix/core/runtime/symbols.py	get	the symbol table's accessor (6 403 call sites): the bindings dict stays private, `is_bound` decides boundness
 wrapper	src/neurobrix/core/runtime/symexpr.py	RealInShapeSlot	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `ExpressionError` would name nothing
+wrapper	src/neurobrix/core/runtime/symexpr.py	UnknownExpression	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/runtime/tensor_compat.py	aten	a named question (is torch loaded?) asked by the engine's runtime before it chooses a code path, so the engine can answer without importing torch itself
+wrapper	src/neurobrix/core/runtime/tied_weights.py	TiedWeightsError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/serving/request_scope.py	MustWait	a named refusal serving/batch.py tells apart by isinstance on the error the scheduler kept (it is raised in a unit, where no except can hold the request): no standard exception says 'wait for a sibling to end', and RuntimeError would hold every failure
 wrapper	src/neurobrix/core/state/policy.py	StatePolicyRefused	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `RuntimeError` would name nothing
 wrapper	src/neurobrix/core/workspace.py	SnapshotNotPresent	a named refusal: a missing snapshot, told apart from any other error by its callers
@@ -80,20 +82,17 @@ wrapper	src/neurobrix/pytorch/core/flow/autoregressive.py	use_branch	the session
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/factory.py	AutoregressiveConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/generator.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
 wrapper	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/consistency/lcm.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/ddim.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/dpm_solver_pp.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/euler.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/diffusion/unipc_multistep.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/scheduler/flow/flow_euler.py	from_config	a scheduler / sampler / generator protocol's constructor from its config, called by name on whichever class the container names
-wrapper	src/neurobrix/pytorch/core/module/text/processor.py	tokenize_for_diffusion(encoder_name)	the encoder component the prompt is tokenized for; removing the parameter would only move the 'text_encoder' name into the body as a literal
+wrapper	src/neurobrix/pytorch/core/module/text/processor.py	_prompt_facts	three steps of the processor read the same facts under the same refusal, written once
 wrapper	src/neurobrix/pytorch/core/runtime/graph/device_attention.py	_plain	the plain-SDPA entry of the attention dispatch table, called positionally like its other entries
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	get_cache_len	the KV cache wrapper's protocol shared with the Triton cache, called by name on either
 wrapper	src/neurobrix/pytorch/core/runtime/graph/kv_cache_wrapper.py	intercept_attention(enable_gqa)	the graph's own SDPA kwarg, handed in by the op dispatch from the graph op's kwargs (chatterbox t3) - the scan sees no Python caller
 wrapper	src/neurobrix/pytorch/core/runtime/graph/sequence_graph.py	new_pool	in pytorch/core/runtime/graph/sequence_graph.py, which the quantized twin translation branch rewrites (its one shared pool): cured there
+wrapper	src/neurobrix/pytorch/core/runtime/runtime_quant.py	_quant_cache_root	names this branch's own folder once for the readers of this module
 wrapper	src/neurobrix/pytorch/prism/arena_probe.py	ProbeUncertified	the arena probe's child says by name that its request formed a key the certified directory does not serve - the measure's bound, crossing a process boundary as text; the library's KeyNotCertified is raised in the child (2026-11-07)
 wrapper	src/neurobrix/pytorch/prism/disk_stream_plan.py	resolve_flow_read_budget(budget_fraction)	in a file open PR 423 rewrites now: cured or kept there, so the two lots do not collide; its Triton twin is in the disk-stream port
 wrapper	src/neurobrix/pytorch/prism/runtime_widths.py	storage_dtype_name	the compiled rules' half of the storage-ceiling interface the Triton rules implement with their own fp64 fact: which ceiling a branch applies is the engine's decision
+wrapper	src/neurobrix/pytorch/prism/sequence_graph_reserve.py	decode_reserve	one of the two captured runs a sequence holds, named: the caller never passes the row count or the label
+wrapper	src/neurobrix/pytorch/prism/sequence_graph_reserve.py	prefill_reserve	one of the two captured runs a sequence holds, named: the caller never passes the row count or the label
 wrapper	src/neurobrix/pytorch/prism/solver.py	PlanNotComputable	a typed refusal of the engine's error contract: callers catch it or a traceback names it, where a bare `RuntimeError` would name nothing
 wrapper	src/neurobrix/pytorch/prism/solver.py	ProfileFactMissing	the refusal of a fact the profile lacks (rule 1) as its own type, so the device reading's handler (a reading that cannot be taken is a shared pool) lets it through instead of swallowing it
 wrapper	src/neurobrix/pytorch/prism/solver.py	_place_component(allow_whole)	in a file open PR 423 rewrites now: cured or kept there, so the two lots do not collide
@@ -109,12 +108,13 @@ wrapper	src/neurobrix/serving/client.py	shutdown	the daemon client's API (the CL
 wrapper	src/neurobrix/serving/client.py	status	the daemon client's API (the CLI and the serving tests call it): each method is one request of the protocol
 wrapper	src/neurobrix/serving/client.py	template	the daemon client's API (the CLI and the serving tests call it): each method is one request of the protocol
 wrapper	src/neurobrix/serving/protocol.py	endpoint	the module-level door to the daemon's one endpoint instance, used by the CLI and the serving tests
+wrapper	src/neurobrix/serving/server.py	served_name	the daemon's public name for the model it serves: the API's routes read it from the server, not from its engine
 wrapper	src/neurobrix/serving/server.py	slow_plan_consent_pending	the daemon's answer to the HTTP door (serving/openai_api/door.py calls it on whichever daemon it serves): the engine it reads is the daemon's private, replaced on a reload
 wrapper	src/neurobrix/serving/server.py	slow_plan_label	the daemon's face of its engine for the HTTP door (serving/openai_api/door.py reads daemon.slow_plan_label for the X-NeuroBrix-Slow-Plan header), as its sibling slow_plan_consent_pending: the engine it reads is the daemon's private, replaced on a reload
 wrapper	src/neurobrix/triton/_nbxtensor_host.py	active	a host service registered into nbxtensor.host: it imports its engine module when the library first calls it, not at registration (no engine import, no torch, at nbxtensor's load)
 wrapper	src/neurobrix/triton/_nbxtensor_host.py	record	a host service registered into nbxtensor.host: it imports its engine module when the library first calls it, not at registration (no engine import, no torch, at nbxtensor's load)
 wrapper	src/neurobrix/triton/_nbxtensor_host.py	service	a host service registered into nbxtensor.host: it imports its engine module when the library first calls it, not at registration (no engine import, no torch, at nbxtensor's load)
-wrapper	src/neurobrix/triton/flow/autoregressive.py	unit_context	in a file open PR 418 rewrites now: cured or kept there, so the two lots do not collide
+wrapper	src/neurobrix/triton/flow/autoregressive.py	get_logits_all	the public entry of the two callers that need every position: the scoring run and the speculative decoder
 wrapper	src/neurobrix/triton/generator.py	from_config	the factory interface every generator shares (core/module/autoregressive's generators and samplers have it): the flows construct through it
 wrapper	src/neurobrix/triton/kernels/autotune_certify.py	_contenders(factor)	a test seam: tests/unit/kernels/test_autotune_certify_windowed_oracle.py passes it to observe or replace what the run does
 wrapper	src/neurobrix/triton/kernels/autotune_certify.py	certify(bench)	a test seam: the certifier's tests (a stub bench: no card) passes it to observe or replace what the run does
@@ -124,13 +124,14 @@ wrapper	src/neurobrix/triton/kv_cache.py	replay_lens_restore	the KV wrapper is t
 wrapper	src/neurobrix/triton/kv_cache.py	replay_lens_snapshot	the KV wrapper is the handle the Triton flows hold (triton/flow/*); the paged cache behind it is the wrapper's to replace - a caller reaching `.cache` would bind to that internal
 wrapper	src/neurobrix/triton/kv_cache.py	replay_restore	the KV wrapper is the handle the Triton flows hold (triton/flow/*); the paged cache behind it is the wrapper's to replace - a caller reaching `.cache` would bind to that internal
 wrapper	src/neurobrix/triton/kv_cache.py	skip_positions	the KV wrapper is the handle the Triton flows hold (triton/flow/*); the paged cache behind it is the wrapper's to replace - a caller reaching `.cache` would bind to that internal
-wrapper	src/neurobrix/triton/prism/disk_stream_plan.py	resolve_flow_read_budget(defer_to_crowding)	the Triton disk-stream port in flight (the PyTorch twin's DiskTensorStream members) brings its use or deletes it
 wrapper	src/neurobrix/triton/sequence.py	_fuse_swiglu_ops	its one caller is the normalize pass list (triton/core/optim/passes/normalize.py), which open PR 405 rewrites: the pass calls fusion_store directly there
 wrapper	src/neurobrix/triton/sequential.py	bind_inputs	the interface every sequence implements (TritonSequence.bind_inputs, CompiledSequence.bind_inputs): the flows bind through it
+wrapper	src/neurobrix/triton/session.py	_embed_from_ids	the session's one step from ids to rows, under the name the PyTorch session gives it: its five passes call it
 wrapper	src/neurobrix/triton/session.py	prefill(chunk)	the Triton twin of the PyTorch flow's prefill(chunk), dropped together in the file open PR 418 rewrites
 wrapper	src/neurobrix/triton/session.py	prefill(ids)	the chunked prefill reads ids; dropped together with chunk once both twins move
 wrapper	src/neurobrix/triton/session.py	use_branch	the session is the flows' handle; the KV wrapper behind it is the session's to replace
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import ShardMaps	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import can_drop_pages	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
+wrapper	src/neurobrix/triton/vision_resize.py	bicubic	the resize the shared image code is handed by each branch: the Triton one is the library's, under the name both branches give it
 ## CALLER PENDING: a definition whose caller a named hand-in brings (written from the code's markers,
 ## never by hand; not a finding; EMPTY at the release gate: --release). pending, path, symbol, hand-in, date

@@ -156,7 +156,8 @@ def test_a_component_leaving_less_than_the_floor_is_not_held_whole_under_triton(
 
 def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monkeypatch):
     from neurobrix.triton.prism.memory_budget import deferred_drain_policy, deferred_drain_policy_of
-    from neurobrix.triton.sequence import TritonSequence, _resolve_drain_policy
+    from neurobrix.triton.deferred_drain import resolve_drain_policy
+    from neurobrix.triton.sequence import TritonSequence
 
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
     monkeypatch.delenv("NBX_DEFERRED_DRAIN_RESERVE", raising=False)
@@ -166,15 +167,15 @@ def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monke
     assert (prof_cliff, prof_floor) == deferred_drain_policy_of(get_vendor_config("nvidia", "volta")["memory"])[:2]
     planned = 904 * MB
     assert planned < prof_cliff
-    cliff, floor = _resolve_drain_policy(planned)[:2]
+    cliff, floor = resolve_drain_policy(planned)[:2]
     assert cliff == planned, "the hot loop drains at the profile's cliff, not the plan's"
     assert floor == min(prof_floor, planned)
-    assert _resolve_drain_policy(None)[:2] == (prof_cliff, prof_floor)
+    assert resolve_drain_policy(None)[:2] == (prof_cliff, prof_floor)
     # The sequence carries the plan's figure to both hot loops (and to its sub-sequences).
     seq = TritonSequence({"ops": {}, "tensors": {}}, stores_fp64=False, drain_cliff_bytes=planned)
     assert seq._planned_drain_cliff == planned
     monkeypatch.setenv("NBX_DEFERRED_DRAIN_BYTES", str(300 * MB))
-    assert _resolve_drain_policy(planned)[:2] == (300 * MB, 300 * MB), "the door no longer pins the cliff"
+    assert resolve_drain_policy(planned)[:2] == (300 * MB, 300 * MB), "the door no longer pins the cliff"
 
 
 def test_no_declared_profile_is_refused_by_name_not_a_silent_cliff(monkeypatch):

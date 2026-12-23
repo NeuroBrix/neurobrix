@@ -1,13 +1,13 @@
 """Each engine branch WRITES its measured records under its own branch's part of the engine store (A.3, #3657).
 
 The read side is proven elsewhere (each Prism twin reads its own branch's routing curve). This file proves the write
-side: an expert store of the PyTorch branch records its routing trace as "pytorch", the Triton one as "triton"; a
+side: an expert store of the PyTorch branch records its routing as "pytorch", the Triton one as "triton"; a
 measured precision record is written under the branch of the engine that MEASURED it (`write_measured(engine=...)`),
 never under the side the process happens to report. (`neurobrix calibrate` keys its store by `side_of(engine)` too;
 its engine is chosen by `engine_choice.choose_engine`, which calls `branch_door.choose(mode)` with that same mode, so
 the process side and the engine's side cannot differ there.)
 
-What this test would do if the code were wrong: a twin writing its trace under the other branch, which the other
+What this test would do if the code were wrong: a twin writing its record under the other branch, which the other
 Prism twin would then read (red), a record written under the process side instead of the measuring engine's (red)."""
 from __future__ import annotations
 

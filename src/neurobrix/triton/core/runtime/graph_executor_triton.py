@@ -360,7 +360,7 @@ def _load_constant_triton(self, b64_data: str, weight_name: str,
     """Legacy base64 pickle constant_data is retired in v0.2 containers (ZERO FALLBACK)."""
     raise RuntimeError(
         "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-        "rebuild via Forge two-tier constants.safetensors"
+        "rebuild the container, whose constants are in constants.safetensors"
     )
 
 
@@ -1203,7 +1203,7 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
             hidden_states=_to_card(hidden),
             gate_weights=_held[1][0], up_weights=_held[1][1], down_weights=_held[1][2],
             top_k=attrs["top_k"], num_experts=attrs["num_experts"],
-            norm_topk_prob=attrs.get("norm_topk_prob", True), cache_key=cache_key,
+            norm_topk_prob=attrs["norm_topk_prob"], cache_key=cache_key,
             topk_indices=_to_card(store.get(idx_tid)) if blended else None,
             topk_weights=_to_card(store.get(w_tid)) if blended else None,
             weights_per_call=False, expert_store=None, expert_layer=_layer,
@@ -1218,7 +1218,7 @@ def _execute_moe_fused_triton_sequential(self, attrs: dict, store: dict):
         down_weights=down_ws,
         top_k=attrs["top_k"],
         num_experts=attrs["num_experts"],
-        norm_topk_prob=attrs.get("norm_topk_prob", True),
+        norm_topk_prob=attrs["norm_topk_prob"],
         cache_key=cache_key,
         topk_indices=store.get(idx_tid) if blended else None,
         topk_weights=store.get(w_tid) if blended else None,

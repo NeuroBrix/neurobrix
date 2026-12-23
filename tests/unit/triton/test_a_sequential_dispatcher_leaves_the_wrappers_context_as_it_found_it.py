@@ -40,3 +40,15 @@ def test_the_context_is_restored_when_the_run_raises(monkeypatch):
         with disp:
             raise RuntimeError("op failed")
     assert P.compute().dtype is None
+
+
+def test_an_rms_norm_runs_at_the_epsilon_its_graph_states(monkeypatch):
+    """The wrapper's own default (1e-6) is not every model's: a graph that states none is refused, never run at it."""
+    from neurobrix.triton import sequential
+    disp = sequential.TritonSequentialDispatcher(0, DType.float32, stores_fp64=True)
+    monkeypatch.setattr(sequential, "kernel_dispatch", lambda name: lambda *fed, **stated: (name, fed, stated))
+    monkeypatch.setattr(disp._dtype_engine, "wrap_op", lambda name, func, op_record=None: func)
+    assert disp.dispatch("custom::rms_norm", ["x", "w"], {"kwargs": {"epsilon": 1e-5}}) == (
+        "rms_norm", ("x", "w"), {"epsilon": 1e-5})
+    with pytest.raises(KeyError, match="epsilon"):
+        disp.dispatch("custom::rms_norm", ["x", "w"], {"kwargs": {}})

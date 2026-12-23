@@ -7,6 +7,8 @@ What this test does if the code is wrong: the first cell fails when the daemon t
 and scale; the second when a from_image container is given a size it never declared."""
 import json
 
+from neurobrix.cli.commands.run import planned_size
+from neurobrix.core.runtime.resolution.container_size import vae_scale_factor
 from neurobrix.serving import engine
 
 
@@ -19,12 +21,12 @@ def _container(tmp_path, defaults, vae_config):
 def test_the_daemon_plans_at_the_declared_size_and_scale(tmp_path):
     defaults, cache = _container(tmp_path, {"size_policy": "default", "height": 480, "width": 720},
                                  {"vae_scale_factor": 8, "temporal_compression_ratio": 4})
-    assert engine._container_extent(defaults, cache) == (480, 720, 8)
+    assert (*planned_size(None, defaults, cache), vae_scale_factor(cache)) == (480, 720, 8)
     assert engine._temporal_axis({"num_frames": 81}, cache) == (81, 4)
 
 
 def test_a_from_image_container_is_planned_with_no_size(tmp_path):
     defaults, cache = _container(tmp_path, {"size_policy": "from_image", "max_area": 399360, "size_multiple": 16},
                                  {"vae_scale_factor": 8})
-    assert engine._container_extent(defaults, cache) == (None, None, 8)
+    assert (*planned_size(None, defaults, cache), vae_scale_factor(cache)) == (None, None, 8)
     assert engine._temporal_axis({}, cache) == (None, None)

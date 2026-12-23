@@ -43,6 +43,7 @@ def _engine() -> InferenceEngine:
     e._pkg = SimpleNamespace(manifest={"model_name": "org/m", "family": "image"}, defaults={},
                              topology={"flow": {"type": "iterative_process"}})
     e._plan = e._executor.plan = SimpleNamespace(strategy="single_gpu", primary_device="cpu", loading_mode="eager")
+    e._plan_for = lambda asked: None      # the plan of a request's size has its own test (a request of another size)
     return e
 
 

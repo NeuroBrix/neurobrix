@@ -62,6 +62,12 @@ class FakeEngine:
         self.active = 0
         self.max_active = 0
 
+    def one_name(self):
+        """The served name as the engine binds it (InferenceEngine.one_name): the entry's one name (nbx/names.py)."""
+        from neurobrix.core.paths import cache_dir
+        from neurobrix.nbx.names import name_of
+        return name_of(cache_dir(), self.model_name)
+
     def note(self, what):
         with self._log_lock:
             self.log.append((time.monotonic(), what))

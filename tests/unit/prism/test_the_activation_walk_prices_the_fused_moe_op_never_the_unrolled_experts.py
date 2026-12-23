@@ -1,6 +1,6 @@
 """The activation walk reads a declared MoE as the engines run it: the fused op, never the build's unrolled experts.
 
-A traced MoE layer holds the vendor's per-expert unroll: the routed rows sorted by expert (`aten::index`), then one
+A built MoE layer holds the vendor's per-expert unroll: the routed rows sorted by expert (`aten::index`), then one
 slice per expert whose bounds are the build's routing - frozen by design, since the runtime's declared-MoE fusion
 (`moe_fusion.detect_and_fuse_moe`) replaces the whole region with one `custom::moe_fused` op. The plan's activation
 walk read the container's graph and evaluated those slices at the request: at one decode token the last expert's rows
@@ -56,8 +56,8 @@ def _op(kind, ins, outs, parent="block.0.ffn", scalars=(), **attrs):
             "attributes": {"args": args, "kwargs": {}, **attrs}, "parent_module": parent}
 
 
-def _traced_moe_layer():
-    """One traced MoE layer as the vendor's per-expert loop leaves it: router, top-k, sort, the routed rows gathered,
+def _unrolled_moe_layer():
+    """One built MoE layer as the vendor's per-expert loop leaves it: router, top-k, sort, the routed rows gathered,
     one frozen slice and SwiGLU per expert, the scatter back and the weighted sum, then the residual add."""
     T, R = B0 * S0, B0 * S0 * K
     t = {"input::x": _t([B0, S0, H], [_sym("s0"), _sym("s1"), H], is_input=True),
@@ -155,7 +155,7 @@ def test_a_declared_moe_is_profiled_at_one_token_as_its_fused_op(branch, mode, m
     real_walk = P.ActivationProfiler.estimate_peak_memory
     monkeypatch.setattr(P.ActivationProfiler, "estimate_peak_memory",
                         lambda self, *a, **k: walked.append(list(self.execution_order)) or real_walk(self, *a, **k))
-    graph = _traced_moe_layer()
+    graph = _unrolled_moe_layer()
     comp = SimpleNamespace(graph=graph, weights_index={"tensors": {}}, name="model")
     s = S.PrismSolver()
     s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
@@ -179,7 +179,7 @@ def test_the_fused_op_holds_what_its_branch_executor_holds(branch, mode):
     S, P, _ = _branch(branch)
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
-    comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model")
+    comp = SimpleNamespace(graph=_unrolled_moe_layer(), weights_index=None, name="model")
     fused = s._graph_as_executed(comp, _Container()).graph
     op = fused["ops"]["moe_fused::block.0"]
     request = P.InputConfig(batch_size=1, seq_len=64)
@@ -252,7 +252,7 @@ def test_the_triton_grouped_passes_hold_the_aligned_rows_four_intermediates_the_
 
 def test_a_fused_op_with_no_dtype_at_the_request_is_refused_by_name():
     P = importlib.import_module("neurobrix.triton.prism.profiler")
-    graph = _traced_moe_layer()
+    graph = _unrolled_moe_layer()
     op = {"op_type": "custom::moe_fused", "output_tensor_ids": ["nodtype"], "attributes": {}}
     graph["tensors"]["nodtype"] = {"shape": [1, H]}
     prof = P.ActivationProfiler(graph)
@@ -275,7 +275,7 @@ def test_the_fused_op_is_written_at_its_experts_width_not_its_routing_scores(bra
     s = S.PrismSolver()
     s._mode = mode
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
-    comp = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+    comp = s._graph_as_executed(SimpleNamespace(graph=_unrolled_moe_layer(), weights_index=None, name="model"),
                                 _Container())
     op = comp.graph["ops"]["moe_fused::block.0"]
     assert any(comp.graph["tensors"][t]["dtype"] == "float32" for t in op["input_tensor_ids"]), "fp32 scores read"
@@ -293,7 +293,7 @@ def test_a_hidden_state_at_another_dtype_than_the_experts_is_priced_as_its_cast_
     s = S.PrismSolver()
     s._mode = mode
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
-    comp = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+    comp = s._graph_as_executed(SimpleNamespace(graph=_unrolled_moe_layer(), weights_index=None, name="model"),
                                 _Container())
     op = comp.graph["ops"]["moe_fused::block.0"]
     hidden = op["attributes"]["hidden_states_tid"]
@@ -324,7 +324,7 @@ def test_an_expert_card_reserve_reads_the_fused_op_s_activations_at_their_runtim
     S, P, _ = _branch(branch)
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
-    fused = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+    fused = s._graph_as_executed(SimpleNamespace(graph=_unrolled_moe_layer(), weights_index=None, name="model"),
                                  _Container()).graph
     op = fused["ops"]["moe_fused::block.0"]
     prof = P.ActivationProfiler(fused)
@@ -342,13 +342,13 @@ def test_an_expert_card_reserve_reads_the_fused_op_s_activations_at_their_runtim
 
 
 def _planned(branch, mode, monkeypatch):
-    """A solver with the traced layer as its one component, and the op orders every activation walk reads."""
+    """A solver with the unrolled layer as its one component, and the op orders every activation walk reads."""
     S, P, L = _branch(branch)
     walked = []
     real_walk = P.ActivationProfiler.estimate_peak_memory
     monkeypatch.setattr(P.ActivationProfiler, "estimate_peak_memory",
                         lambda self, *a, **k: walked.append(list(self.execution_order)) or real_walk(self, *a, **k))
-    comp = SimpleNamespace(graph=_traced_moe_layer(), weights_index={"tensors": {}}, name="model")
+    comp = SimpleNamespace(graph=_unrolled_moe_layer(), weights_index={"tensors": {}}, name="model")
     s = S.PrismSolver()
     s._mode, s._model_category, s._needs_kv_cache = mode, "llm", True
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
@@ -381,7 +381,7 @@ def test_an_expert_card_reserves_its_branch_executor_s_live_set(branch, mode):
     S, P, _ = _branch(branch)
     s = S.PrismSolver.__new__(S.PrismSolver)
     s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True}
-    fused = s._graph_as_executed(SimpleNamespace(graph=_traced_moe_layer(), weights_index=None, name="model"),
+    fused = s._graph_as_executed(SimpleNamespace(graph=_unrolled_moe_layer(), weights_index=None, name="model"),
                                  _Container()).graph
     smap = P.ActivationProfiler(fused).build_symbol_map(P.InputConfig(batch_size=1, seq_len=64))
     s._executed_graphs, s._request_sizing = {"model": fused}, {"model": (smap, 2, {})}
@@ -391,3 +391,35 @@ def test_an_expert_card_reserves_its_branch_executor_s_live_set(branch, mode):
     # [tokens, E], beside what its executor holds
     io = tokens * H * 2 * 2 + tokens * E * 4
     assert reserve * 2 ** 20 == io + _live_set(P, branch)(tokens, K, E, H, F, 2)
+
+
+@pytest.mark.parametrize("branch, mode", BRANCHES)
+def test_every_later_size_of_the_plan_is_read_on_the_fused_graph(branch, mode, monkeypatch):
+    """The list of components a solve keeps is the one its time estimate and its hand-over sizes read: on the unrolled
+    graph the last expert's rows are negative at one token, and the plan of a good container was refused."""
+    S, P, L = _branch(branch)
+    work = importlib.import_module(f"neurobrix.{branch}.prism.work")
+
+    class Listed(Exception):
+        pass
+
+    def stop(self, container):
+        raise Listed
+    monkeypatch.setattr(S.PrismSolver, "_declared_vae_scale", stop)       # the first step after the list is kept
+    unrolled = _unrolled_moe_layer()
+    container = _Container()
+    container.get_neural_components = lambda: [SimpleNamespace(graph=unrolled, weights_index=None, name="model")]
+    s = S.PrismSolver()
+    s._mode = mode
+    s._read_lm_config = lambda container: {"num_experts": E, "norm_topk_prob": True, "component_name": "model"}
+    request = P.InputConfig(batch_size=1, seq_len=1, max_tokens=8)
+    with pytest.raises(Listed):
+        s.solve(container, L.load_profile("v100-32g"), request)
+    s._input_config = request
+    smap = P.ActivationProfiler(unrolled).build_symbol_map(request)
+    assert s._component_output_bytes("model") == smap["s0"] * smap["s1"] * H * 2
+    works, runs, _prompt, err = work.build_estimate_works(
+        s, container, request, {"model": ("once", 1)}, None, None, [], set(), P.ActivationProfiler,
+        {"model": "float16"})
+    assert err is None and runs == {"model": 1} and works["model"].flops > 0
+    assert "aten.slice::1" in unrolled["execution_order"], "the container's graph is never mutated by the plan"

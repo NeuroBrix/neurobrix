@@ -451,3 +451,20 @@ def test_the_windows_lock_holds_the_first_byte_reports_busy_and_waits_out_its_re
         fh.seek(2)
         qcl.release_file_lock(fh)
     assert calls == [(2, 1, 0), (1, 1, 0), (1, 1, 0), (1, 1, 0), (0, 1, 0)]
+
+
+@pytest.mark.parametrize("nonblocking", [True, False])
+def test_a_windows_lock_that_fails_for_another_reason_says_it(tmp_path, monkeypatch, nonblocking):
+    """A failed read of the disk is not a busy lock: the caller sees it, whether or not it waits."""
+    import errno
+    import neurobrix.core.state.quant_cache_layout as qcl
+
+    def _locking(fd, mode, nbytes):
+        raise OSError(errno.EIO, "the disk")
+
+    monkeypatch.setattr(qcl, "_fcntl", None)
+    monkeypatch.setattr(qcl, "_msvcrt", SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=_locking),
+                        raising=False)
+    with (tmp_path / "l").open("a+", encoding="utf-8") as fh, pytest.raises(OSError) as raised:
+        qcl.acquire_file_lock(fh, exclusive=True, nonblocking=nonblocking)
+    assert raised.value.errno == errno.EIO

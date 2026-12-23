@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import os
 
-from typing import Mapping, Any, Callable, Dict, List, Optional
+from typing import Mapping, Any, Callable, Dict, List, Optional, Set
 
 from neurobrix.core.runtime.graph_executor import output_key
 from neurobrix.triton.strategies.base import TritonStrategy
@@ -53,6 +53,37 @@ def _piece_input(values: Dict[str, Any], name: str) -> Any:
         else:
             return _ABSENT
     return cur
+
+
+def _place_values(values: Dict[str, Any], seg_exec: Any, needed: List[str], final: Set[str]) -> None:
+    """Bring what a piece reads to its device and park every other value on the host, the component's own outputs
+    (`final`) excepted."""
+    from neurobrix.triton.strategies.value_parking import to_device, to_host
+    dev = getattr(seg_exec, "device", None)
+    # a sliced stretch reads some of its inputs only in slices: those stay on the host, each pass
+    # uploading its slice (`ChunkedPiece.sliced_input_names`, the rule Prism prices)
+    by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
+    reads = set(needed) - by_slice
+    for n in list(values):
+        values[n] = to_device(values[n], dev) if n in reads else (
+            values[n] if n in final else to_host(values[n]))
+
+
+def _declared_outputs(component_name: str, declared: List[str], tensors: Dict[str, Any],
+                      values: Dict[str, Any]) -> Dict[str, Any]:
+    """The component's outputs out of the values its pieces left; one no piece returned is refused by name."""
+    # The component's declared outputs, keyed as a whole run keys them (`output_name`,
+    # else the tid) - not the last piece's dict, which holds only what the last piece
+    # produced and, in the triton engine, the protected tids beside them.
+    result: Dict[str, Any] = {}
+    for tid in declared:
+        key = output_key(tensors.get(tid), tid)
+        if key not in values:
+            raise RuntimeError(
+                f"layer_streaming: '{component_name}' declares output {key!r} and no "
+                f"piece returned it")
+        result[key] = values[key]
+    return result
 
 
 def _reset_segment_peak(seg_exec) -> None:
@@ -131,12 +162,6 @@ def _note_reload(executor, nbx_path, component: str, reloaded_bytes: int, second
                        f" GB/s over the last three runs): kept at its low draw until a steady measure")
         return
     _ad.note_reload_rate(_ad.ACTIVE_HARDWARE_ID, engine, stored, b, b / med, f"{where}, median of 3 steady runs")
-
-def _triton_measured(base: Any, component_name: str, dag: Dict[str, Any]) -> bool:
-    from neurobrix.core.runtime.precision_contract import measured_by_this_run
-    return measured_by_this_run(
-        getattr(base, "_cache_path", None), component_name, dag, str(getattr(base, "dtype", "float32")))
-
 
 def _resolve_layer_fp32_op_uids(base: Any, component_name: str, dag: Dict[str, Any]):
     fp32_uids = getattr(getattr(base, "_dtype_engine", None), "fp32_op_uids", None)
@@ -221,6 +246,7 @@ class LayerStreamingStrategy(TritonStrategy):
         flow that fuses what the plan did not is refused rather than run on unfused pieces.
         """
         from neurobrix.core.optim.passes.normalize import graph_fingerprint
+        from neurobrix.core.runtime.precision_contract import measured_by_this_run
         from neurobrix.triton.core.optim.passes.normalize import normalize_for_branch, skip_fusion_store_for_component
         dag = getattr(base, "_dag", None)
         if not isinstance(dag, dict):
@@ -231,7 +257,8 @@ class LayerStreamingStrategy(TritonStrategy):
                                    .get(component_name),
                                    fp32_op_uids=_resolve_layer_fp32_op_uids(base, component_name, dag),
                                    skip_fusion_store=skip_fusion_store_for_component(component_name)
-                                   or _triton_measured(base, component_name, dag))
+                                   or measured_by_this_run(getattr(base, "_cache_path", None), component_name,
+                                                           dag, str(getattr(base, "dtype", "float32"))))
         planned = (getattr(self.context, "layer_graphs", None) or {}).get(component_name)
         here = graph_fingerprint(dag)
         if planned is None:
@@ -591,15 +618,7 @@ class LayerStreamingStrategy(TritonStrategy):
             sub = seg_exec._dag
             needed = sub.get("segment_input_names") or []
             if swapped:
-                from neurobrix.triton.strategies.value_parking import to_device, to_host
-                dev = getattr(seg_exec, "device", None)
-                # a sliced stretch reads some of its inputs only in slices: those stay on the host, each pass
-                # uploading its slice (`ChunkedPiece.sliced_input_names`, the rule Prism prices)
-                by_slice = set(seg_exec.sliced_input_names()) if hasattr(seg_exec, "sliced_input_names") else set()
-                reads = set(needed) - by_slice
-                for n in list(values):
-                    values[n] = to_device(values[n], dev) if n in reads else (
-                        values[n] if n in final else to_host(values[n]))
+                _place_values(values, seg_exec, needed, final)
             feed = {n: _piece_input(values, n) for n in needed}
             missing = [n for n, v in feed.items() if v is _ABSENT]
             if missing:
@@ -673,18 +692,7 @@ class LayerStreamingStrategy(TritonStrategy):
             for n in [n for n, j in last_read.items() if j == i and n in values and n not in final]:
                 del values[n]
 
-        # The component's declared outputs, keyed as a whole run keys them (`output_name`,
-        # else the tid) - not the last piece's dict, which holds only what the last piece
-        # produced and, in the triton engine, the protected tids beside them.
-        result: Dict[str, Any] = {}
-        for tid in declared:
-            key = output_key(tensors.get(tid), tid)
-            if key not in values:
-                raise RuntimeError(
-                    f"layer_streaming: '{component_name}' declares output {key!r} and no "
-                    f"piece returned it")
-            result[key] = values[key]
-        return result
+        return _declared_outputs(component_name, declared, tensors, values)
 
     def uninstall_for_executor(self, component_name: str, executor) -> None:
         """The component is released (`RuntimeExecutor._unload_component_weights`): its held pieces

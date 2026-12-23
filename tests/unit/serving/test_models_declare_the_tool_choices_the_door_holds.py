@@ -5,6 +5,8 @@ the server declares it: a model that writes its call outside its template's form
 (Qwen2.5-Coder-7B-Instruct writes a fenced JSON block) still calls."""
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from neurobrix.core.state import constraint
@@ -79,8 +81,26 @@ def test_before_the_model_is_loaded_nothing_is_declared(grammar):
 
 
 def test_the_installed_check_reads_this_machine():
-    import importlib.util
-    assert constraint.grammar_engine_installed() is (importlib.util.find_spec("nbxgrammar") is not None)
+    try:
+        import nbxgrammar  # noqa: F401
+        importable = True
+    except ImportError:
+        importable = False
+    assert constraint.grammar_engine_installed() is importable
+
+
+def test_a_grammar_engine_found_but_failing_to_import_is_missing(tmp_path, monkeypatch):
+    """Found on the path is not enough (CodeRabbit on PR 506): the compile path imports it, so a package that raises
+    ImportError is missing for the door too, and the withheld reason says it cannot be imported. Injection: the probe
+    back to find_spec - red."""
+    pkg = tmp_path / "nbxgrammar"; pkg.mkdir()
+    (pkg / "__init__.py").write_text("raise ImportError('a native part of the grammar engine is missing')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "nbxgrammar", raising=False)
+    assert constraint.grammar_engine_installed() is False
+    rec = routes.model_record(_door(_QWEN25_TOOLS))
+    assert rec["tool_choice"] == ["auto", "none"]
+    assert "cannot be imported" in rec["tool_choice_withheld"]["required"]
 
 
 def test_a_choice_withheld_for_want_of_the_grammar_engine_is_named(grammar):

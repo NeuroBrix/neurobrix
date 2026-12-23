@@ -43,7 +43,6 @@ def rig(monkeypatch, tmp_path):
     # this the membership cell wrote its artifact into the home's replay cache (the real one before the suite's home
     # isolation)
     monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
-    atc._TIMINGS.clear()
     return tuner, tmp_path
 
 

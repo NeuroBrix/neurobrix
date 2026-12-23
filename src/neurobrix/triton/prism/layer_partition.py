@@ -102,6 +102,12 @@ class Partition:
         return self.refusal is None
 
 
+def _refused_swapped(refusal: str) -> Partition:
+    """The answer of a cut that parks the values between its pieces and does not fit: no piece, and the reason."""
+    return Partition(segments=[], total_weight_bytes=0, peak_resident_bytes=0, peak_live_bytes=0, swapped=True,
+                     refusal=refusal)
+
+
 def piece_constant_bytes(graph: Dict[str, Any], part: Partition, price: Callable[[Dict[str, Any]], int],
                          compute: Optional[str] = None) -> int:
     """The host bytes of the graph constants `part`'s pieces keep DECODED on the host between their
@@ -666,11 +672,9 @@ class LayerPartitioner:
                 # its accumulators and its worst pass)
                 rw = sum(self._bytes_for(m) for m in region.weight_names)
                 if rw + region.peak_bytes > budget_bytes:
-                    return Partition(segments=[], total_weight_bytes=0, peak_resident_bytes=0, peak_live_bytes=0,
-                                     swapped=True,
-                                     refusal=(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
-                                              f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
-                                              f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget"))
+                    return _refused_swapped(f"the stretch {region.first_op!r}..{region.last_op!r} holds "
+                                            f"{(rw + region.peak_bytes) / _MB:.1f} MB in slices of {region.slice} "
+                                            f"with the values between pieces parked, over the {budget_bytes / _MB:.1f} MB budget")
                 segments.append(Segment(index=len(segments), first_op=region.first_op, last_op=region.last_op,
                                         op_count=region.last - region.first + 1, weight_names=set(region.weight_names),
                                         weight_bytes=rw, live_bytes_at_exit=0))
@@ -704,15 +708,12 @@ class LayerPartitioner:
                 arena_over = max_arena_bytes is not None and op_w > max_arena_bytes
                 if need > budget_bytes or arena_over:
                     if i == s:
-                        return Partition(
-                            segments=[], total_weight_bytes=0, peak_resident_bytes=0,
-                            peak_live_bytes=0, swapped=True,
-                            refusal=(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
-                                     f"between pieces parked (weights {op_w / _MB:.1f}, the inputs it reads "
-                                     f"{op_in / _MB:.1f}, its live set {(in_op + extra) / _MB:.1f}), over the "
-                                     f"{budget_bytes / _MB:.1f} MB budget"
-                                     + (f" (its weights over the device's largest allocation, "
-                                        f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else "")))
+                        return _refused_swapped(f"op {self.order[i]!r} holds {need / _MB:.1f} MB on its own with the values "
+                                                f"between pieces parked (weights {op_w / _MB:.1f}, the inputs it reads "
+                                                f"{op_in / _MB:.1f}, its live set {(in_op + extra) / _MB:.1f}), over the "
+                                                f"{budget_bytes / _MB:.1f} MB budget"
+                                                + (f" (its weights over the device's largest allocation, "
+                                                   f"{max_arena_bytes / _MB:.1f} MB)" if arena_over else ""))
                     break
                 names, wbytes, in_bytes, run_peak = op_names, op_w, op_in, max(run_peak, in_op + extra)
                 inputs.update(new_in)

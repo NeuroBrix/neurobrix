@@ -130,7 +130,7 @@ class TensorResolver:
         if tensor_data.get("constant") and tensor_data.get("constant_data"):
             raise RuntimeError(
                 "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-                "rebuild via Forge two-tier constants.safetensors"
+                "rebuild the container, whose constants are in constants.safetensors"
             )
 
         # 4. Runtime creation of constant empty tensors

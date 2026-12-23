@@ -54,14 +54,18 @@ def _special_ids(facts: TokenizerFacts, *fields: str) -> set:
     return out
 
 
-def frame_ids(content: List[int], facts: TokenizerFacts, max_length: int, padding: bool,
+def frame_ids(content: List[int], facts: TokenizerFacts, max_length: Optional[int], padding: bool,
               add_special_tokens: bool) -> dict:
     """The input ids and attention mask of a text's content ids, as the creator's tokenizer frames them: the BOS and
     EOS its `add_bos_token` / `add_eos_token` declare, the content truncated on its `truncation_side` so the special
-    tokens stay, then (when `padding`) padded to `max_length` with its pad id on its `padding_side`. Every tokenizer
-    class frames through here: one rule, read from the container's facts (contract 2.3)."""
+    tokens stay, then (when `padding`) padded to `max_length` with its pad id on its `padding_side`. A creator that sets
+    its tokenizer no length (`max_length` None) has nothing cut and nothing padded. Every tokenizer class frames through here: one rule, read from the container's
+    facts (contract 2.3)."""
     head = [facts.require_one("bos_token_id")] if add_special_tokens and facts.add_bos_token else []
     tail = [facts.require_one("eos_token_id")] if add_special_tokens and facts.add_eos_token else []
+    if max_length is None:
+        ids = head + list(content) + tail
+        return {"input_ids": ids, "attention_mask": [1] * len(ids)}
     room = max_length - len(head) - len(tail)
     if room < 0:
         raise ContractRefusal(f"{facts.where}: max_length {max_length} leaves no room for the special tokens "
@@ -141,8 +145,8 @@ class SPTokenizer:
         return self._bos_id
 
     @property
-    def max_length(self) -> int:
-        """Return max sequence length from config."""
+    def max_length(self) -> Optional[int]:
+        """The length the creator sets its tokenizer, None when it sets none."""
         return self._max_length
 
     def __call__(
@@ -388,8 +392,8 @@ class BPETokenizer:
         return self._unk_id
 
     @property
-    def max_length(self) -> int:
-        """Return max sequence length from config."""
+    def max_length(self) -> Optional[int]:
+        """The length the creator sets its tokenizer, None when it sets none."""
         return self._max_length
 
     def __call__(

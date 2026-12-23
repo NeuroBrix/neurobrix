@@ -71,7 +71,7 @@ def refuse_unplaceable(tid: str, record: Dict[str, Any]) -> None:
     if record.get("constant_data"):
         raise RuntimeError(
             "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-            "rebuild via Forge two-tier constants.safetensors"
+            "rebuild the container, whose constants are in constants.safetensors"
         )
     if not record.get("weight_name"):
         raise RuntimeError(f"ZERO FALLBACK: stored constant '{tid}' has no weight_name, the name it is placed under: "
@@ -189,7 +189,7 @@ def place_constants(executor: Any, weights: Dict[str, Any], records: Dict[str, D
         elif key is None:
             raise RuntimeError(
                 "ZERO FALLBACK: legacy base64 pickle constant_data is retired in v0.2 containers; "
-                "rebuild via Forge two-tier constants.safetensors"
+                "rebuild the container, whose constants are in constants.safetensors"
             )
         elif same in placed:
             weights[name] = weights[placed[same]]

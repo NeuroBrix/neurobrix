@@ -51,7 +51,7 @@ def test_the_status_carries_the_one_name(tmp_path, monkeypatch):
     (entry / "name.json").write_text(json.dumps({"name": "Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers"}))
     monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
     e = InferenceEngine.__new__(InferenceEngine)
-    e.model_name = entry.name
+    e.model_name, e._one_name = entry.name, None
     assert e.one_name() == "Efficient-Large-Model/Sana_1600M_1024px_MultiLing_diffusers"
 
 

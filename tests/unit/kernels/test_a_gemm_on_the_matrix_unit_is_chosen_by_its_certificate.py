@@ -23,6 +23,8 @@ tests); a unit choice without its tile, or whose deviation exceeds the tolerance
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -149,8 +151,7 @@ def test_the_certificate_is_read_once_per_key_and_class(monkeypatch):
     from nbxtensor.ops import autotune_certified as C
     from nbxtensor.ops import autotune_cache as atc
     reads = []
-    tuner = object()
-    monkeypatch.setattr(C, "_UNIT_QUALS", {id(tuner): "matmul"})
+    tuner = SimpleNamespace(__kernel_name__="matmul")
     monkeypatch.setattr(atc, "key_of", lambda t, a, k: (128, 256, 256))
     monkeypatch.setattr(C, "executing_memory_gb", lambda args=None, device_idx=None: 16)
     monkeypatch.setattr(C, "lookup", lambda q, t, k, memory_gb=None: (reads.append(k), {"unit": None})[1])

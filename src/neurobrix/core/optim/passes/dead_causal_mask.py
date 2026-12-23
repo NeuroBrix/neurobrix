@@ -39,7 +39,7 @@ _MASK_AT = 3                      # q, k, v, attn_mask: the mask's position amon
 _CAUSAL_AT = 5                    # ..., dropout_p, is_causal
 
 
-def _index(ops: Dict[str, Any], order: List[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+def producers_and_consumers(ops: Dict[str, Any], order: List[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
     """(producer of each tensor, consumers of each tensor) over the ops in `order`."""
     producer: Dict[str, str] = {}
     consumers: Dict[str, List[str]] = {}
@@ -188,7 +188,7 @@ def _rewrite_attention(od: Dict[str, Any]) -> None:
 
 def _dead(candidates: Set[str], ops: Dict[str, Any], order: List[str]) -> Set[str]:
     """The candidates whose every consumer is itself dropped, to a fixed point (dropping one may free its inputs)."""
-    _, consumers = _index(ops, order)
+    _, consumers = producers_and_consumers(ops, order)
     dead: Set[str] = set()
     changed = True
     while changed:
@@ -204,7 +204,7 @@ def _dead(candidates: Set[str], ops: Dict[str, Any], order: List[str]) -> Set[st
 def eliminate_dead_causal_mask_ops(ops: Dict[str, Any], order: List[str]) -> int:
     """Rewrite every attention fed by the causal-mask chain to its causal flag and drop the chain's ops from
     `order` (in place). Returns the number of attentions rewritten."""
-    producer, consumers = _index(ops, order)
+    producer, consumers = producers_and_consumers(ops, order)
     rewrites, candidates = [], set()
     for uid in order:
         if (ops.get(uid) or {}).get("op_type") != _SDPA:

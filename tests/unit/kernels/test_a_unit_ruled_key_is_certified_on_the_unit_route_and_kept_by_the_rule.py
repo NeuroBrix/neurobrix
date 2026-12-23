@@ -8,6 +8,7 @@ declared `matrix_unit.mm` rows (native and split), the sweep's results and timin
 certifier keeps is read back through the library's own `ruled_unit_tile`.
 """
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -36,10 +37,9 @@ TILE_SETS = _declared_unit_tile_sets()
 
 def _served_tile(monkeypatch, entry, rows):
     """The tile the library's runtime rule serves for a launch whose certificate is `entry`, and what it refused."""
-    tuner = object()
+    tuner = SimpleNamespace(__kernel_name__="matmul")
     C.reset_refused_unit_entries()
     C._UNIT_CHOICES.clear()
-    monkeypatch.setitem(C._UNIT_QUALS, id(tuner), "matmul")
     monkeypatch.setattr(ATC, "key_of", lambda *a, **k: ("a", "ruled", "key"))
     monkeypatch.setattr(C, "executing_memory_gb", lambda *a, **k: None)
     monkeypatch.setattr(C, "lookup", lambda *a, **k: entry)

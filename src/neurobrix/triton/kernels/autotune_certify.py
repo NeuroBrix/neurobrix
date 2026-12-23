@@ -1645,6 +1645,33 @@ def census_tuners(shapes) -> Dict[str, Any]:
     return {qual: t for qual, t in atc._autotuners() if qual in shapes}
 
 
+def _vendor_in_force(vendor: Optional[str], profile: str) -> str:
+    """The vendor directory this pass certifies (`vendor`, or the one in force when None); a machine that carries another
+    profile than the one named is refused."""
+    active = C.active_profile()
+    if active is None:
+        raise RuntimeError("no vendor profile is in force on this machine (the launcher resolved none)")
+    if vendor is None:
+        vendor = active[0]
+    if (vendor, profile) != active:
+        raise RuntimeError(f"this machine carries the profile {active[0]}/{active[1]}, not {vendor}/{profile}: a "
+                           f"certification is measured on the profile it names")
+    return vendor
+
+
+def _working_set_budget(working_set_mb: Optional[int], log) -> Tuple[Optional[int], int]:
+    """(budget, floor) in bytes of the working-set budget (`--working-set-mb`): what this run may hold, the figure its
+    guard kills at, and what the process holds now; (None, 0) = no price door (the operand bound alone)."""
+    if not working_set_mb:
+        return None, 0
+    from neurobrix.triton.prism.host_footprint import process_footprint_now     # the Triton branch's own Prism
+    budget_bytes, floor_bytes = int(working_set_mb) * 2**20, process_footprint_now()
+    log(f"[certify] working-set budget {budget_bytes / 2**20:.0f} MiB; the process's floor now "
+        f"{floor_bytes / 2**20:.0f} MiB, read again before every key; every key is priced by its "
+        f"phases before any draw")
+    return budget_bytes, floor_bytes
+
+
 def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[str] = None, bench=None,
             out: Optional[str] = None, kernels: Optional[List[str]] = None, limit: Optional[int] = None,
             only_missing: bool = False, log=None,
@@ -1692,14 +1719,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     # CLI because this is the narrowest point: the door then holds for every
     # caller, not only for the one that types the documented command.
     rig_protocol_refusal(allow_off_protocol=allow_off_protocol, say=log)
-    active = C.active_profile()
-    if active is None:
-        raise RuntimeError("no vendor profile is in force on this machine (the launcher resolved none)")
-    if vendor is None:
-        vendor = active[0]
-    if (vendor, profile) != active:
-        raise RuntimeError(f"this machine carries the profile {active[0]}/{active[1]}, not {vendor}/{profile}: a "
-                           f"certification is measured on the profile it names")
+    vendor = _vendor_in_force(vendor, profile)
     root = Path(out) if out else C.directory()
     shipped_root = shipped_coverage_root(root, only_missing, recertify_shipped)
     hw_id = _bind_hardware_profile()
@@ -1713,15 +1733,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     # on it could never say its class and would be served to no card.
     certifying_device = _certifying_device()
     certifying_class = C.memory_gb((certifying_device or {}).get("memory_mb"))
-    # The working-set budget (`--working-set-mb`): what this run may hold, the figure its guard
-    # kills at; None = no price door (the operand bound alone). The floor is the process now.
-    budget_bytes = int(working_set_mb) * 2**20 if working_set_mb else None
-    from neurobrix.triton.prism.host_footprint import process_footprint_now     # the Triton branch's own Prism
-    floor_bytes = process_footprint_now() if working_set_mb else 0
-    if budget_bytes is not None:
-        log(f"[certify] working-set budget {budget_bytes / 2**20:.0f} MiB; the process's floor now "
-            f"{floor_bytes / 2**20:.0f} MiB, read again before every key; every key is priced by its "
-            f"phases before any draw")
+    budget_bytes, floor_bytes = _working_set_budget(working_set_mb, log)
     if certifying_class is None:
         raise RuntimeError("the certifying card is not described by the hardware profile in force "
                            f"(device {certifying_device}): refused - a proof must say which card's memory it was made on")

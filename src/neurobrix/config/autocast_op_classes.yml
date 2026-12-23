@@ -7,7 +7,9 @@
 # AT_FORALL_LOWER_PRECISION_FP, AT_FORALL_PROMOTE), with the DtypeEngine's documented deviations: polar and
 # view_as_complex compute in float32 (complex32 does not exist); div computes in the lower precision class; the
 # scaled-dot-product attention ops are in no class (the attention chooses its operand dtypes); the high-level
-# RNN ops (lstm, gru, rnn_tanh, rnn_relu) are lower precision, their kernels accumulate in float32.
+# RNN ops (lstm, gru, rnn_tanh, rnn_relu) are lower precision, their kernels accumulate in float32. linalg_norm is not in
+# the tables: autocast reaches it through linalg_vector_norm or linalg_matrix_norm, both float32, and a built graph can
+# carry it whole.
 #
 # A test holds every class equal to the one the other branch computes with (tests/unit/dtype).
 

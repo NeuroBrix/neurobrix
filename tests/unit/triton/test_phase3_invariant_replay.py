@@ -81,6 +81,7 @@ def test_triton_sequence_run_refreshes_invariant_before_replay_signature(monkeyp
     seq.dag = {"component_name": "transformer"}
     seq.device_idx = 0
     seq._compute_dtype = None
+    seq._dtype_engine = SimpleNamespace(graph_dtype=None)
     seq._activations_fp16_safe = False
     seq._is_multi_device = False
     seq._replay_ineligible = False

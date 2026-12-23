@@ -7,6 +7,7 @@ that starts at another step, a pass fed the wrong text or the image it must not 
 order, all fail here."""
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import json
 import os
@@ -93,8 +94,29 @@ def test_the_plan_prices_the_pass_an_image_adds(tmp_path, branch):
     assert batch(pulled) == (2, 2)
     assert batch(pulled, input_image="a.png") == batch(pulled, last_image="b.png") == (3, 3)
     assert batch(plain, input_image="a.png") == (2, 2)
-    assert config.served_plan_fields(defaults, TOPOLOGY, pulled) == {"batch_size": 3, "guidance_passes": 3}
-    assert config.served_plan_fields(defaults, TOPOLOGY, plain) == {"batch_size": 2, "guidance_passes": 2}
+    assert config.served_plan_fields(defaults, TOPOLOGY, pulled) == {"batch_size": 2, "guidance_passes": 2}
+
+
+@pytest.mark.parametrize("image", ["image_path", "last_image_path"])
+def test_a_daemon_plans_again_for_a_request_with_an_image(tmp_path, monkeypatch, image):
+    from neurobrix.cli.commands import run
+    from neurobrix.serving import request_plan
+    monkeypatch.setattr(run, "planned_size", lambda asked, defaults, cache_path: (192, 336))
+
+    @dataclasses.dataclass
+    class Planned:
+        height: int = 192
+        width: int = 336
+        num_frames: int = 51
+        batch_size: int = 2
+        guidance_passes: int = 2
+    root = _container(tmp_path, image_guidance_schedule=RAMP)
+
+    def plan(**params):
+        return request_plan.input_config_of(params, Planned(), {"guidance_scale": 7.5, "num_frames": 51}, TOPOLOGY, root, False)
+    assert plan() is None
+    asked = plan(**{image: "a.png"})
+    assert (asked.batch_size, asked.guidance_passes) == (3, 3)
 
 
 class _Resolver:

@@ -87,3 +87,16 @@ def test_every_dtype_crosses_including_the_one_numpy_cannot_name():
 def test_bool_survives_the_crossing():
     b = nt.Tensor.from_numpy(np.array([[True, False], [False, True]]))
     assert _ti.nbx_to_torch(b).flatten().tolist() == [True, False, False, True]
+
+
+def test_a_tensor_of_no_element_crosses_as_one(monkeypatch):
+    """A mask that keeps no row makes a [0, 4] tensor: no byte to copy, its shape and its dtype still cross."""
+    from types import SimpleNamespace
+
+    import torch
+    monkeypatch.setattr(_nbx_runtime, "gpu_backend", lambda: "metal")
+    monkeypatch.setattr(_ti, "torch_device_str", lambda index: "cpu")
+    empty = SimpleNamespace(device=SimpleNamespace(index=0), nbx_dtype=_ti.DType.float16,
+                            nbytes=lambda: 0, shape=(0, 4))
+    out = _ti.nbx_to_torch(empty)
+    assert tuple(out.shape) == (0, 4) and out.dtype == torch.float16

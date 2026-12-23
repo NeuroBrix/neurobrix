@@ -50,11 +50,25 @@ def test_a_photo_no_camera_turned_reads_the_same_either_way(tmp_path):
     assert (one == other).all() and photo_size(tmp_path / "plain.png", True) == (4, 6)
 
 
+def test_the_transparent_part_of_a_photo_shows_the_colour_its_creator_lays_under(tmp_path):
+    from PIL import Image
+    pixels = np.zeros((1, 3, 4), np.uint8)
+    pixels[0] = [(10, 20, 30, 0), (10, 20, 30, 255), (0, 0, 0, 128)]
+    Image.fromarray(pixels, "RGBA").save(tmp_path / "glass.png")
+    got = np.asarray(read_photo(tmp_path / "glass.png", False, (255, 255, 255)))[0].tolist()
+    assert got == [[255] * 3, [10, 20, 30], [127] * 3]
+
+
 @pytest.mark.parametrize("turned", [True, False])
 def test_an_upscaler_reads_it_and_plans_it_as_its_creator_does(lying, tmp_path, turned):
     root = _container(tmp_path / "c", {**UPSCALER, "exif_transpose": turned})
     pixels, _ = input_processor.load_upscale_image(str(lying), root)
-    assert pixels.shape[2:] == ((6, 4) if turned else (4, 6)) == input_processor.input_photo_size(root, str(lying))
+    size = (6, 4) if turned else (4, 6)
+    assert pixels.shape[2:] == size == input_processor.input_photo_size(root, str(lying))
+    from types import SimpleNamespace
+    from neurobrix.cli.commands import run
+    (root / "manifest.json").write_text('{"family": "upscaler"}')
+    assert run._request_image_hw(SimpleNamespace(input_image=str(lying)), root) == size
 
 
 @pytest.mark.parametrize("turned", [True, False])

@@ -17,7 +17,7 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
     audio, vlm = flow.get("audio") or {}, flow.get("vlm") or {}
     listened = audio.get("input") or {}
     if heard and listened.get("modality") == "audio" and comp == audio["stages"][0]["component"]:
-        from neurobrix.core.flow.audio_utils import first_input_dims
+        from neurobrix.core.runtime.input_extents import first_input_dims
         from neurobrix.core.module.audio.mel_dsp import audio_front_end, features_extent
         shape = features_extent(audio_front_end(Path(cache_path) / "modules" / "processor"), str(heard),
                                 first_input_dims(graph(comp)))
