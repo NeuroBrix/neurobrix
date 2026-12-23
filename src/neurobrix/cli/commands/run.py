@@ -230,7 +230,16 @@ def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_h
     """Save 1 image, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
     if family != "image" or n <= 1:
-        saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+        from neurobrix.core.module.vision.upscale_pipeline import face_enhance_active as _fe_active
+        if family == "upscaler" and _fe_active(pkg.topology, {"face_enhance": getattr(args, "face_enhance", None)})[0] and str(output_path).lower().endswith((".jpg", ".jpeg")):
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="nbx_face_bg_") as _td:
+                _lossless = str(Path(_td) / "bg.png")
+                save_output(outputs, _lossless, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+                saved = _maybe_run_cold_face_enhance(args, pkg, family, _lossless, mode, final_path=output_path)
+        else:
+            saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+            _maybe_run_cold_face_enhance(args, pkg, family, saved, mode)
         print(f"SAVED: {saved}")
         return
     eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
@@ -430,7 +439,7 @@ def _try_warm_path(args) -> bool:
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
-                                                  "image_cfg", "control_scale", "temperature", "repetition_penalty",
+                                                  "image_cfg", "control_scale", "control_task", "face_enhance", "temperature", "repetition_penalty",
                                                   "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
               if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
@@ -777,6 +786,60 @@ def _request_decode_tokens(args, flow, mode):
     if _generates(flow) == "autoregressive_image" and not answers_in_words({"flow": flow.flow}, mode):
         return None
     return getattr(args, "max_tokens", None)
+
+
+def _maybe_run_cold_face_enhance(args, pkg, family, saved_path, execution_mode, *, final_path: Optional[str] = None) -> str:
+    target = final_path or saved_path
+    if family != "upscaler" or not getattr(args, "input_image", None):
+        return target
+    from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec, run_face_enhancement_companion
+    from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale
+    fe = parse_face_enhancement_spec(pkg.topology)
+    req = getattr(args, "face_enhance", None)
+    if fe is None or not (fe["default"] if req is None else bool(req)):
+        return target
+    import cv2
+    orig_bgr = cv2.imread(str(args.input_image), cv2.IMREAD_UNCHANGED)
+    if orig_bgr is None:
+        raise RuntimeError(f"ZERO FALLBACK: --face-enhance could not read input image {str(args.input_image)!r}.")
+    bg_bgr = cv2.imread(str(saved_path), cv2.IMREAD_UNCHANGED)
+    if bg_bgr is None:
+        raise RuntimeError(f"ZERO FALLBACK: --face-enhance could not read upscaled background {str(saved_path)!r}.")
+    outscale = float(args.outscale) if getattr(args, "outscale", None) is not None else float(container_upscale_scale(pkg.cache_path, pkg.topology))
+    res = run_face_enhancement_companion(
+        orig_bgr, bg_bgr, outscale, pkg.cache_path, pkg.topology,
+        requested=req, mode=execution_mode or "compiled", hardware_id=getattr(args, "hardware", None),
+        seed=getattr(args, "seed", None),
+    )
+    cv2.imwrite(str(target), res)
+    return str(target)
+
+
+def _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num_frames, execution_mode):
+    _fam = (pkg.manifest or {}).get("family")
+    _ft = (pkg.topology.get("flow") or {}).get("type")
+    if _fam in ("preparer", "restorer") or _ft in ("picture_preparation", "face_restoration"):
+        if getattr(args, "video", None):
+            inputs["global.video_path"] = args.video
+        if getattr(args, "input_image", None):
+            inputs["global.image_path"] = args.input_image
+        if getattr(args, "outscale", None) is not None:
+            inputs["global.outscale"] = float(args.outscale)
+    model = pkg.manifest.get("model_name") or "the container"
+    vace_vid = getattr(args, "video", None)
+    if getattr(args, "control_task", None):
+        from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task
+        vace_vid = apply_vace_control_task(
+            pkg.cache_path, pkg.topology, model, args.control_task, inputs,
+            video_path=vace_vid, image_path=getattr(args, "input_image", None),
+            mode=execution_mode, hardware_id=getattr(args, "hardware", None),
+        )
+    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
+    return prepare_vace_inputs(
+        pkg.cache_path, pkg.topology, cached_defaults, model, inputs,
+        height=height, width=width, num_frames=num_frames,
+        video_path=vace_vid, mask_path=getattr(args, "mask_image", None),
+    )
 
 
 def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, width, num_frames):
@@ -1634,11 +1697,7 @@ def cmd_run(args):
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
     # (the all-generate path); an image: V is its padded clip and its frame is the kept one.
     # Data-driven by the loop denoiser's declared vace_control_conditioning (contract 2.2).
-    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs as _prepare_vace
-    _vace_desc = _prepare_vace(
-        pkg.cache_path, pkg.topology, cached_defaults, pkg.manifest.get("model_name") or "the container", inputs,
-        height=height, width=width, num_frames=num_frames,
-        video_path=getattr(args, "video", None), mask_path=getattr(args, "mask_image", None))
+    _vace_desc = _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num_frames, execution_mode)
     if _vace_desc is not None:
         log.debug(f"   VACE control: pair {list(inputs['global.image'].shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(inputs['global.vace_pixel_mask'].shape)}")

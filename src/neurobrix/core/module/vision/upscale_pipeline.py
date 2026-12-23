@@ -75,7 +75,7 @@ def extract_upscaler_output_np(res: Any, executor: Any, pkg: Any) -> np.ndarray:
 def extract_upscale_options(args: Any) -> Dict[str, Any]:
     """Read upscaler CLI/HTTP options from an argparse Namespace or mapping."""
     get = args.get if isinstance(args, Mapping) else lambda k, d=None: getattr(args, k, d)
-    keys = (*_TILE_KEYS, "outscale", "alpha_upsampler", "ext", "fps", "input_video")
+    keys = (*_TILE_KEYS, "outscale", "alpha_upsampler", "ext", "fps", "input_video", "face_enhance", "seed")
     return {k: get(k, None) for k in keys if get(k, None) is not None}
 
 
@@ -191,6 +191,55 @@ def _resolve_output_with_ext(output_path: Path, resolved_ext: str) -> Path:
     return output_path
 
 
+
+def _rgb_to_bgr_preserve_alpha(arr: np.ndarray) -> np.ndarray:
+    if arr.ndim == 2:
+        return arr
+    if arr.shape[2] == 4:
+        return np.ascontiguousarray(np.concatenate([arr[:, :, 2::-1], arr[:, :, 3:4]], axis=2))
+    return np.ascontiguousarray(arr[:, :, ::-1])
+
+
+def face_enhance_active(topology: Optional[Mapping[str, Any]], options: Mapping[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    if not topology:
+        return False, None
+    from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec
+    fe = parse_face_enhancement_spec(topology)
+    req = options.get("face_enhance")
+    if fe is None:
+        if req:
+            log.info("Note: --face-enhance ignored (container declares no flow.face_enhancement).")
+        return False, None
+    return (bool(fe["default"]) if req is None else bool(req)), fe
+
+
+def _maybe_enhance_faces(
+    orig_bgr: np.ndarray,
+    bg_rgb: np.ndarray,
+    eff_outscale: float,
+    cache_path: Path,
+    topology: Optional[Mapping[str, Any]],
+    options: Mapping[str, Any],
+    face_session: Any = None,
+) -> np.ndarray:
+    active, _ = face_enhance_active(topology, options)
+    if not active:
+        return bg_rgb
+    bg_bgr = _rgb_to_bgr_preserve_alpha(bg_rgb)
+    if face_session is not None:
+        return _rgb_to_bgr_preserve_alpha(face_session.enhance(orig_bgr, bg_bgr, eff_outscale))
+    from neurobrix.core.module.vision.face_restoration import run_face_enhancement_companion
+    out_bgr = run_face_enhancement_companion(
+        orig_bgr, bg_bgr, eff_outscale, cache_path, topology,
+        requested=options.get("face_enhance"),
+        mode=str(options.get("mode") or "compiled"),
+        hardware_id=options.get("hardware_id"),
+        seed=options.get("seed"),
+        container_resolver=options.get("_face_container_resolver"),
+        run_container_fn=options.get("_face_run_container_fn"),
+    )
+    return _rgb_to_bgr_preserve_alpha(out_bgr)
+
 def upscale_single_file(
     input_path: Path,
     output_path: Path,
@@ -199,6 +248,7 @@ def upscale_single_file(
     run_fn: Callable[[np.ndarray, Dict[str, Any]], np.ndarray],
     options: Mapping[str, Any],
     topology: Optional[Mapping[str, Any]] = None,
+    face_session: Any = None,
 ) -> Path:
     """Upscale one image file preserving alpha, grayscale, 16-bit depth, --outscale, and --ext (C21, C22)."""
     if options.get("fps") is not None:
@@ -219,6 +269,11 @@ def upscale_single_file(
     arr, resolved_ext = finalize_upscale_image(
         out_rgb, out_alpha, meta, net_scale=net_scale, outscale=outscale, ext=req_ext, output_processor=op,
     )
+    if topology is not None and face_enhance_active(topology, options)[0]:
+        import cv2
+        orig_bgr = cv2.imread(str(input_path), cv2.IMREAD_UNCHANGED)
+        eff_scale = outscale if outscale is not None else float(net_scale)
+        arr = _maybe_enhance_faces(orig_bgr, arr, eff_scale, cache_path, topology, options, face_session=face_session)
     if not resolved_ext:
         if output_path.suffix:
             final_path = output_path.with_suffix(".png") if (out_alpha is not None and output_path.suffix.lower() in (".jpg", ".jpeg")) else output_path
@@ -239,34 +294,53 @@ def run_upscale_path(
     topology: Optional[Mapping[str, Any]] = None,
 ) -> List[Path]:
     """Dispatch single image, folder batch, or video file upscaling (C21, C22, C23)."""
+    def _open_face_session():
+        from contextlib import nullcontext
+        active, fe = face_enhance_active(topology, options)
+        if not active or fe is None or options.get("_face_run_container_fn") is not None:
+            return nullcontext(None)
+        from neurobrix.core.module.vision.face_restoration import FaceEnhancementSession
+        from neurobrix.core.module.vision.vace_prepare_chain import resolve_companion_container
+        resolver = options.get("_face_container_resolver") or resolve_companion_container
+        cpath = resolver(fe["container"], cache_path)
+        return FaceEnhancementSession(
+            cpath, mode=str(options.get("mode") or "compiled"),
+            hardware_id=options.get("hardware_id"), seed=options.get("seed"),
+        )
+
     if input_path.is_dir():
         images = collect_folder_images(input_path)
         if not images:
             raise ValueError(f"No supported image files found in folder: {input_path}")
         output_path.mkdir(parents=True, exist_ok=True)
-        return [
-            upscale_single_file(img, output_path / img.name, cache_path, net_scale, run_fn, options, topology)
-            for img in images
-        ]
+        with _open_face_session() as f_sess:
+            return [
+                upscale_single_file(img, output_path / img.name, cache_path, net_scale, run_fn, options, topology, face_session=f_sess)
+                for img in images
+            ]
     if input_path.suffix.lower() in VIDEO_EXTENSIONS or options.get("input_video"):
         outscale = float(options["outscale"]) if options.get("outscale") is not None else None
         if outscale is not None and outscale <= 0:
             raise ValueError(f"outscale must be > 0, got {outscale}")
         op = _output_processor_of(cache_path)
-        def _frame(rgb_u8: np.ndarray) -> np.ndarray:
-            rgb_f = rgb_u8.astype(np.float32) / 255.0
-            up = upscale_rgb_array(rgb_f, cache_path, net_scale, run_fn, options, topology, output_processor=op)
-            out_u8 = op.to_integers(up, 8) if op is not None else np.round(np.clip(up, 0.0, 1.0) * 255.0).astype(np.uint8)
-            if outscale is not None and abs(outscale - float(net_scale)) > 1e-6:
-                tw = int(rgb_u8.shape[1] * outscale)
-                th = int(rgb_u8.shape[0] * outscale)
-                out_u8 = apply_outscale_lanczos4(out_u8, target_w=tw, target_h=th)
-            return out_u8
-        out_vid = upscale_video_file(
-            input_path, output_path, upscale_frame_rgb=_frame,
-            fps=float(options["fps"]) if options.get("fps") is not None else None,
-        )
-        return [out_vid]
+        with _open_face_session() as f_sess:
+            def _frame(rgb_u8: np.ndarray) -> np.ndarray:
+                rgb_f = rgb_u8.astype(np.float32) / 255.0
+                up = upscale_rgb_array(rgb_f, cache_path, net_scale, run_fn, options, topology, output_processor=op)
+                out_u8 = op.to_integers(up, 8) if op is not None else np.round(np.clip(up, 0.0, 1.0) * 255.0).astype(np.uint8)
+                if outscale is not None and abs(outscale - float(net_scale)) > 1e-6:
+                    tw = int(rgb_u8.shape[1] * outscale)
+                    th = int(rgb_u8.shape[0] * outscale)
+                    out_u8 = apply_outscale_lanczos4(out_u8, target_w=tw, target_h=th)
+                if topology is not None and face_enhance_active(topology, options)[0]:
+                    eff_scale = outscale if outscale is not None else float(net_scale)
+                    out_u8 = _maybe_enhance_faces(rgb_u8[:, :, ::-1].copy(), out_u8, eff_scale, cache_path, topology, options, face_session=f_sess)
+                return out_u8
+            out_vid = upscale_video_file(
+                input_path, output_path, upscale_frame_rgb=_frame,
+                fps=float(options["fps"]) if options.get("fps") is not None else None,
+            )
+            return [out_vid]
     return [upscale_single_file(input_path, output_path, cache_path, net_scale, run_fn, options, topology)]
 
 

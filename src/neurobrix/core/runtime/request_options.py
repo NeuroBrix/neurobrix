@@ -57,7 +57,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
-         "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
+         "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale", "control_task": "--control-task", "face_enhance": "--face-enhance",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
@@ -109,7 +109,9 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
 
 
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
-    if _is_vace(m) and bool(given.get("video")):
+    if m.family in ("preparer", "restorer"):
+        return True
+    if _folds_a_clip(m) and bool(given.get("video")):
         return False
     if m.family == "upscaler":
         return True
@@ -122,7 +124,7 @@ def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
-    if _is_vace(m) and bool(given.get("video")):
+    if _folds_a_clip(m) and bool(given.get("video")):
         return False
     from neurobrix.core.runtime.resolution.i2v_spec import takes_a_last_image
     return takes_a_last_image(m.cache_path, m.topology, m.name)
@@ -135,6 +137,8 @@ def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family == "preparer" or m.flow.get("type") == "picture_preparation":
+        return True
     from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
     return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
 
@@ -144,20 +148,31 @@ def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
     return has_vae_encoder(m.topology) is not None
 
 
-def _is_vace(m: Model) -> bool:
+def _prepares_control(m: Model, _g: Mapping[str, Any]) -> bool:
+    if not m.cache_path or not m.topology:
+        return False
+    from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
+    decl = vace_declaration(m.cache_path, m.topology, m.name)
+    if decl is None:
+        return False
+    _, spec = decl
+    return bool(isinstance(spec.get("prepared_by"), Mapping) and spec["prepared_by"])
+
+
+def _folds_a_clip(m: Model) -> bool:
     from neurobrix.core.runtime.resolution.vace_spec import declaration
     return declaration(m.cache_path, m.topology, m.name) is not None
 
 
 def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
-    if has_inpaint_mask_input(m.topology) or (_is_vace(m) and bool(given.get("video"))):
+    if has_inpaint_mask_input(m.topology) or (_folds_a_clip(m) and bool(given.get("video"))):
         return True
     return _has_masked_start(m)
 
 
 def _reads_video_shape(m: Model, given: Mapping[str, Any]) -> bool:
-    return not (_is_vace(m) and bool(given.get("video")))
+    return not (_folds_a_clip(m) and bool(given.get("video")))
 
 
 def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
@@ -347,7 +362,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
-    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
+    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "control_task": _prepares_control, "face_enhance": lambda m, g: isinstance(m.flow.get("face_enhancement"), Mapping), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),

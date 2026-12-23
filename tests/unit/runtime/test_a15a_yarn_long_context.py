@@ -67,7 +67,6 @@ def _qwen25_coder_defaults() -> dict:
 
 def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     """Amendment 61 §4: bit-exact reproduction of all 6 table_sha256 hashes and float64 scales."""
-    import torch
     from neurobrix.core.runtime.long_context import yarn_inv_freq, yarn_scale
 
     assert math.isclose(yarn_scale(2.0), 1.0693147180559945, rel_tol=0.0, abs_tol=1e-15)
@@ -75,6 +74,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     assert math.isclose(yarn_scale(4.0), 1.138629436111989, rel_tol=0.0, abs_tol=1e-15)
     assert yarn_scale(4.0, attention_factor=1.25) == 1.25
 
+    torch = pytest.importorskip("torch")
     cases = [
         ("Qwen2.5-Coder", 128, 1_000_000.0, 32768, 4.0, "427ed49dc1d6e18683800eca336467c70fc6817bfdae8a61166cbc7e01b05cb1"),
         ("Qwen3-Coder", 128, 10_000_000.0, 262144, 4.0, "3d93ec356591e5333dcc6d9f07a981cc5fd6e7326083d6118c43b8e726252b95"),
@@ -85,7 +85,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     ]
     for name, d, theta, o, factor, want_sha in cases:
         base = (1.0 / (theta ** (torch.arange(0, d, 2, dtype=torch.int64).to(dtype=torch.float32) / d))).numpy()
-        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta)
+        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
         got_sha = hashlib.sha256(table.tobytes()).hexdigest()
         assert got_sha == want_sha, f"{name}: got {got_sha}, want {want_sha}"
 
@@ -189,7 +189,7 @@ def _make_rope_dag(base_inv_freq: np.ndarray) -> dict:
 
 def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     """QA sentences 1 & 4: DAG patch survives optimization passes on BOTH branches and matches transformers YaRN logits."""
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.runtime.graph_executor import GraphExecutor
 
@@ -202,7 +202,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
 
     patched = patch_yarn_dag(dag, plan)
     # 1. PyTorch compiled branch: real GraphExecutor load + optimization passes + actual constant placement
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     ge_pt = GraphExecutor(mode="compiled", device="cpu", family="llm", vendor="nvidia", arch="volta")
     ge_pt.load_graph_from_dict(patched)
     assert np.array_equal(ge_pt._weights["model.rotary_emb.inv_freq"].numpy(), want_inv)
@@ -235,7 +235,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     # Verify scaled inv_freq AND scale scalar survived optimization passes
     inv_rec = opt_dag["tensors"]["buffer::model.rotary_emb.inv_freq"]
     got_inv = np.frombuffer(base64.b64decode(inv_rec["constant_inline"]), dtype="<f4")
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     assert np.array_equal(got_inv, want_inv)
     for uid in ("aten.mul::0", "aten.mul::1"):
         op = opt_dag["ops"][uid]
@@ -492,7 +492,7 @@ def test_a15a_play_turn_conversation_crosses_native_without_compaction_and_repre
 def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     """QA sentences 1 & 4: (a) 4D rotate_half DAG triggers real custom::rope_fused carrying YaRN scale, fused == unfused,
     native untouched; (b) real transformers 5.2.0 Qwen2ForCausalLM final logits match PyTorch & Triton/NumPy patched YaRN."""
-    import torch
+    torch = pytest.importorskip("torch")
     from transformers import Qwen2Config, Qwen2ForCausalLM
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
@@ -590,7 +590,7 @@ def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     model_patched = Qwen2ForCausalLM(cfg_native).eval()
     model_patched.load_state_dict(model_yarn.state_dict(), strict=False)
     native_inv = model_patched.model.rotary_emb.inv_freq.detach().cpu().numpy()
-    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0)
+    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0, beta_fast=32.0, beta_slow=1.0)
     our_scale = yarn_scale(4.0)
     model_patched.model.rotary_emb.inv_freq.copy_(torch.from_numpy(our_inv))
     model_patched.model.rotary_emb.attention_scaling = our_scale

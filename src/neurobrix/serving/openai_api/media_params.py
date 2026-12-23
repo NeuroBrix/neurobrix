@@ -57,8 +57,20 @@ def spool_data_url(url: Any, spool: Path, *, kind: str, param: str, default_ext:
     head, _, payload = url.partition(",")
     if ";base64" not in head:
         raise errors.ApiError(400, f"`{param}` data URL must be base64-encoded", param=param)
-    mime_sub = head[5:].split(";")[0].split("/")[-1].strip()
-    suffix = "." + mime_sub if mime_sub and mime_sub.isalnum() else default_ext
+    mime = head[5:].split(";")[0].strip().lower()
+    mime_kind, _, mime_sub = mime.partition("/")
+    _MIME_EXTS = {
+        "x-matroska": ".mkv", "quicktime": ".mov", "x-msvideo": ".avi",
+        "x-ms-wmv": ".wmv", "svg+xml": ".svg", "jpeg": ".jpg",
+    }
+    if mime_sub in _MIME_EXTS:
+        suffix = _MIME_EXTS[mime_sub]
+    elif mime_sub and mime_sub.isalnum():
+        suffix = "." + mime_sub
+    elif mime_kind == "video":
+        suffix = ".mp4"
+    else:
+        suffix = default_ext
     try:
         raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):

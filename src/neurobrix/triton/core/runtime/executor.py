@@ -98,6 +98,9 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
                 "_loop_id")
 
 
+release_device_memory = _release_device_memory
+
+
 class RuntimeExecutor:
     """
     NeuroBrix Runtime Executor - Coordinator Only
@@ -708,6 +711,12 @@ class RuntimeExecutor:
         if flow_type == "next_token_diffusion":
             from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine
             return TritonNextTokenDiffusionEngine
+        if flow_type == "picture_preparation":
+            from neurobrix.triton.flow.picture_preparation import TritonPicturePreparationHandler
+            return TritonPicturePreparationHandler
+        if flow_type == "face_restoration":
+            from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
+            return TritonFaceRestorationHandler
         return None
 
     def _create_flow_handler(self, flow_type: str, ctx: FlowContext):

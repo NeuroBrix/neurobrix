@@ -27,6 +27,8 @@ def spec_of(cache_path: Any, component: str, model: str = "the container") -> Op
     spec["vace_layers"] = list(read_fact(config, "vace_layers", where=where, kind=list))
     if "source_clip" in raw:
         spec["source_clip"] = read_fact(raw, "source_clip", where=w, kind=dict)
+    if "prepared_by" in raw:
+        spec["prepared_by"] = read_fact(raw, "prepared_by", where=w, kind=dict)
     return spec
 
 

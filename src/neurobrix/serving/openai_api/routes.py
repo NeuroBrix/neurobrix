@@ -48,10 +48,10 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
-               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps", "face_enhance"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "strength", "size", "num_frames", "fps", "steps", "guidance_scale", "guidance_scale_2",
-               "image_guidance_scale", "control_scale", "seed", "response_format", "output_format", "user"}
+               "image_guidance_scale", "control_scale", "control_task", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
@@ -1020,6 +1020,13 @@ def _parse_size(body: Dict[str, Any], params: Dict[str, Any]) -> None:
         params["width"], params["height"] = w, h
 
 
+def _face_enhance(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    if body.get("face_enhance") is not None:
+        if not isinstance(body["face_enhance"], bool):
+            raise errors.ApiError(400, "`face_enhance` must be a boolean", param="face_enhance")
+        params["face_enhance"] = body["face_enhance"]
+
+
 def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
     neg = body.get("negative_prompt")
     if neg is None:
@@ -1092,7 +1099,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     _check_keys({k: v for k, v in body.items() if k != "n"}, _IMAGE_KEYS, "/v1/images/generations")
     model = _model(door, body)
     served = Served(door.daemon._engine)
-    if served.family != "upscaler" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
+    if served.family not in ("upscaler", "preparer", "restorer") and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     if body.get("response_format") not in (None, "b64_json"):
         raise errors.unsupported("response_format", "only b64_json: the server hosts no files to link to")
@@ -1125,6 +1132,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     if cfg is not None:
         params["cfg"] = cfg
     _negative_prompt(body, params)
+    _face_enhance(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
     check_strength(params)
     seed = _number(body, "seed", int)
@@ -1165,18 +1173,18 @@ def videos_generations(door, handler, body) -> Any:
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
-    if served.family != "video":
+    if served.family not in ("video", "preparer"):
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
     if body.get("input_video") is not None and body.get("video") is not None:
         raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
-    if not isinstance(body.get("prompt"), str) or not body["prompt"]:
+    if served.family != "preparer" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
     if fmt not in (None, "b64_json", "mp4"):
         raise errors.unsupported("response_format", "only b64_json or mp4")
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
-    params: Dict[str, Any] = {"prompt": body["prompt"]}
+    params: Dict[str, Any] = {"prompt": body.get("prompt") or ""}
     if body.get("strength") is not None:
         params["strength"] = body["strength"]
     media_in = [(k, dst, kind, ext) for k, dst, kind, ext in _VIDEO_MEDIA if body.get(k) is not None]
@@ -1192,6 +1200,11 @@ def videos_generations(door, handler, body) -> Any:
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
+    if "control_task" in body and body["control_task"] is not None:
+        ct = body["control_task"]
+        if not isinstance(ct, str) or not ct.strip():
+            raise errors.ApiError(400, "`control_task` must be a non-empty string", param="control_task")
+        params["control_task"] = ct
     _negative_prompt(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     check_strength(params)

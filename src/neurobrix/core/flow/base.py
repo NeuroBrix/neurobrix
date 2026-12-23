@@ -259,6 +259,8 @@ COMPILED_FLOW_MODULES: Dict[str, str] = {
     "tts_llm": "neurobrix.pytorch.core.flow.tts_llm",
     "next_token_diffusion": "neurobrix.pytorch.core.flow.next_token_diffusion",
     "rnnt": "neurobrix.pytorch.core.flow.rnnt",
+    "picture_preparation": "neurobrix.pytorch.core.flow.picture_preparation",
+    "face_restoration": "neurobrix.pytorch.core.flow.face_restoration",
 }
 
 

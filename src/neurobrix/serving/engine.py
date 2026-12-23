@@ -437,7 +437,7 @@ class InferenceEngine:
                         "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
-                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
+                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale", "face_enhance": "global.face_enhance",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
                         "rope_factor": "global.rope_factor", "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
                         "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
@@ -516,11 +516,32 @@ class InferenceEngine:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
             inputs["global.seed"] = kwargs["seed"]
+        self._attach_visual_request_inputs(inputs, kwargs, cache_path, _vid_path, _mask_path)
+        kwargs.refuse_unread(also_read=("prompt",))
+        return inputs, _upscale_orig_hw
+
+    def _attach_visual_request_inputs(self, inputs, kwargs, cache_path, _vid_path, _mask_path) -> None:
         from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
         _defaults = self._pkg.defaults or {}
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        _flow_t = (self._pkg.topology.get("flow") or {}).get("type")
+        if getattr(self, "_family", None) in ("preparer", "restorer") or _flow_t in ("picture_preparation", "face_restoration"):
+            if _vid_path:
+                inputs["global.video_path"] = _vid_path
+            if kwargs.get("image_path"):
+                inputs["global.image_path"] = kwargs["image_path"]
+            if kwargs.get("outscale") is not None:
+                inputs["global.outscale"] = float(kwargs["outscale"])
+            return
+        if kwargs.get("control_task"):
+            from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task
+            _vid_path = apply_vace_control_task(
+                cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container",
+                kwargs["control_task"], inputs, video_path=_vid_path, image_path=kwargs.get("image_path"),
+                mode=self.mode, hardware_id=self.hardware_id,
+            )
         _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
                                     self._pkg.manifest.get("model_name") or "the container", inputs,
                                     height=_h, width=_w, num_frames=_nf,
@@ -533,8 +554,6 @@ class InferenceEngine:
                 from neurobrix.core.runtime.size_policy import condition_image_fit_of
                 fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
                 inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
-        kwargs.refuse_unread(also_read=("prompt",))
-        return inputs, _upscale_orig_hw
 
     def _plan_for(self, params: Dict[str, Any]) -> None:
         """The plan of a request, before its first step: the one in force when the request's axes are its own, else the
@@ -598,14 +617,16 @@ class InferenceEngine:
         import tempfile
         from neurobrix.core.module.vision.upscale_patches import tiling_of
         from neurobrix.core.module.vision.upscale_pipeline import (
-            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, run_upscale_path,
+            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, face_enhance_active, run_upscale_path,
         )
         src = asked.get("input_video") or asked.get("image_path")
         if not src:
             return None
         opts = extract_upscale_options(asked)
+        opts["mode"] = getattr(self, "mode", "compiled")
+        opts["hardware_id"] = getattr(self, "hardware_id", None)
         adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
-        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
+        needs_adv = any(opts.get(k) is not None for k in adv_keys) or face_enhance_active(self._pkg.topology, opts)[0] or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
         if not needs_adv and Path(str(src)).is_file():
             from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io
             needs_adv = image_needs_advanced_io(Path(str(src)))

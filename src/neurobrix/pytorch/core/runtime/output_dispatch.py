@@ -196,6 +196,22 @@ def save_output(
 
     Used by both CLI cold path and serving warm path.
     """
+    if family == "restorer" or "global.restored_image" in outputs:
+        import cv2
+        img = outputs.get("global.restored_image")
+        if img is None:
+            raise RuntimeError("ZERO FALLBACK: restorer produced no global.restored_image to save.")
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(output_path), img)
+        return str(output_path)
+    if family == "preparer" or "global.prepared_frames" in outputs:
+        from neurobrix.core.module.vision.picture_preparation import write_preparation_media
+        frames = outputs.get("global.prepared_frames")
+        if frames is None:
+            raise RuntimeError("ZERO FALLBACK: preparer produced no global.prepared_frames to save.")
+        is_video = bool(outputs.get("global.preparation_is_video", False))
+        fps = outputs.get("global.preparation_fps")
+        return str(write_preparation_media(frames, output_path, fps=fps, is_video=is_video))
     fmt = get_output_format(family)
     if fmt == "mode_dependent":
         ext = default_extension_for_mode(family, mode)

@@ -61,6 +61,9 @@ _PER_REQUEST = ("variable_resolver", "_input_resolver", "_input_synthesizer", "_
 KV_MEMO, KV_TAKEN = "_kv_wrapper_memo", "_kv_wrapper_taken"
 
 
+release_device_memory = _release_device_memory
+
+
 def _kv_tensors(executor) -> list:
     """The tensors of the KV caches `executor` holds open (`core/flow/decoder_cache.open_decoder_cache`: its pages'
     pools, with their scales and zero points where the cache is quantized): its decoder's, a served autoregressive
@@ -676,6 +679,12 @@ class RuntimeExecutor:
         if flow_type == "next_token_diffusion":
             from neurobrix.pytorch.core.flow.next_token_diffusion import NextTokenDiffusionEngine
             return NextTokenDiffusionEngine
+        if flow_type == "picture_preparation":
+            from neurobrix.pytorch.core.flow.picture_preparation import PicturePreparationHandler
+            return PicturePreparationHandler
+        if flow_type == "face_restoration":
+            from neurobrix.pytorch.core.flow.face_restoration import FaceRestorationHandler
+            return FaceRestorationHandler
         return None
 
     def _create_flow_handler(self, flow_type: str, ctx: FlowContext):
