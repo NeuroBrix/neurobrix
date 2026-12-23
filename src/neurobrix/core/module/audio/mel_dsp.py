@@ -355,6 +355,14 @@ def extract_features_np(front: dict, audio_path: str,
     return feats, time_extent(feats.shape, kind)
 
 
+def features_extent(front: dict, audio_path: str, input_shape: Optional[Tuple[int, ...]]) -> Tuple[int, ...]:
+    """The shape the features of one clip reach the first stage in: `extract_features_np`, then the zeros a graph that
+    freezes the time asks for."""
+    feats, _valid = extract_features_np(front, audio_path, input_shape)
+    pads = frozen_dim_padding(feats.shape, input_shape, front["type"])
+    return tuple(int(n) + pad for n, pad in zip(feats.shape, pads or [0] * feats.ndim))
+
+
 def time_extent(feats_shape, front_end: str) -> int:
     """The extent of `front_end`'s features along their time axis."""
     return int(feats_shape[_TIME_DIM[front_end]])

@@ -22,10 +22,10 @@ from neurobrix.core.runtime.output_dispatch import container_upscale_factor, ups
 
 torch = pytest.importorskip("torch")
 
-_SWINIR = {"type": "upscaler_image", "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": True, "pad_size": 8,
+_SWINIR = {"type": "upscaler_image", "exif_transpose": True, "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": True, "pad_size": 8,
            "pad_mode": "symmetric", "pad_when_aligned": True, "border_pad": 0, "patches": None}
 _HAT = {**_SWINIR, "pad_size": 16, "pad_mode": "reflect", "pad_when_aligned": False}
-_AIF = {"type": "upscaler_image", "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": False, "border_pad": 15,
+_AIF = {"type": "upscaler_image", "exif_transpose": True, "do_rescale": True, "rescale_factor": 1 / 255, "do_pad": False, "border_pad": 15,
         "patches": None}
 
 
@@ -107,7 +107,7 @@ def test_the_processor_file_absent_is_refused(tmp_path):
         IP.upscale_facts(tmp_path)
 
 
-@pytest.mark.parametrize("key", ["type", "do_rescale", "do_pad", "border_pad", "patches", "rescale_factor",
+@pytest.mark.parametrize("key", ["type", "exif_transpose", "do_rescale", "do_pad", "border_pad", "patches", "rescale_factor",
                                  "pad_size", "pad_mode", "pad_when_aligned"])
 def test_every_fact_absent_is_refused_by_name(tmp_path, key):
     cfg = dict(_SWINIR)

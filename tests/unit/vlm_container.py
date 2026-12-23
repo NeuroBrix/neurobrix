@@ -1,5 +1,7 @@
 """What the tests of the models that answer about images, videos and sounds stand on: the preparation block of each
-creator (contract 2.5, the values of the model registry), and a tokenizer that knows their marks."""
+creator (contract 2.5, the values of the model registry), and a tokenizer that knows their marks. Every block resizes
+by PIL unless a test asks otherwise: the sizes and layouts are the same under each creator's own function, which
+`vision/test_a_picture_is_resized_by_its_creators_own_function.py` holds word by word."""
 import json
 import re
 from copy import deepcopy
@@ -123,8 +125,9 @@ def front_end(root, creator="qwen3_vl", **settings) -> None:
 
 
 def graph_of(inputs) -> dict:
-    """The tensors of a component's graph that takes `inputs`, {name: (dtype, shape)}."""
-    return {"tensors": {f"input::{name}": {"input_name": name, "dtype": f"torch.{dtype}", "shape": list(shape),
+    """The inputs of a component's graph and their tensors, {name: (dtype, shape)}, in the order given."""
+    return {"input_tensor_ids": [f"input::{name}" for name in inputs],
+            "tensors": {f"input::{name}": {"input_name": name, "dtype": f"torch.{dtype}", "shape": list(shape),
                                            "consumer_op_uids": [], "is_input": True}
                         for name, (dtype, shape) in inputs.items()}}
 

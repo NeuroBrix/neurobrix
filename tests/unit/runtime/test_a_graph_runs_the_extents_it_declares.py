@@ -49,11 +49,18 @@ def test_a_nested_input_is_read_where_the_run_hands_it():
         refuse_other_extents(dag, {"cond": {"resolution": np.zeros((1, 3))}})
 
 
+def test_an_input_of_another_number_of_axes_is_refused():
+    """Where the missing axis goes is not this boundary's to guess: [batch, 1, rows, width] handed as [batch, rows, width]."""
+    dag = _dag("s0", 1, "s1", 4096)
+    refuse_other_extents(dag, {"x": np.zeros((2, 1, 7, 4096))})
+    with pytest.raises(InputExtentRefused, match=r"'x' of component 'decoder' has the shape \[2, 7, 4096\].*4 axes"):
+        refuse_other_extents(dag, {"x": np.zeros((2, 7, 4096))})
+
+
 def test_what_the_run_does_not_hand_and_a_cut_graph_s_boundary_are_not_judged():
     dag = _dag("s0", 2)
     refuse_other_extents(dag, {})
     refuse_other_extents(dag, {"x": [1, 2, 3]})
-    refuse_other_extents(dag, {"x": np.zeros((1, 1, 3))})
     dag["tensors"]["aten.add::0::out_0"] = {"shape": [4]}
     dag["input_tensor_ids"].append("aten.add::0::out_0")
     refuse_other_extents(dag, {"aten.add::0::out_0": np.zeros(5)})

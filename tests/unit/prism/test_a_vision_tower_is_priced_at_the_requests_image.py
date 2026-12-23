@@ -38,7 +38,8 @@ def _bindings(branch, root, creator, image=True):
     names = {source: symbol for symbol, (source, _, _) in symbols.items()}
     dag = {"component_name": "vision", "tensors": {f"input::{name}": {
         "input_name": name, "is_input": True, "dtype": dtype, "shape": shape,
-        "symbolic_shape": [names.get(f"{name}::dim_{i}", n) for i, n in enumerate(shape)]}
+        "symbolic_shape": {"dims": [{"type": "symbol", "id": names[f"{name}::dim_{i}"], "trace": n} if f"{name}::dim_{i}" in names
+                                    else n for i, n in enumerate(shape)]}}
         for name, (dtype, shape) in inputs.items()},
         "symbolic_context": {"expressions": {}, "symbols": {
             s: {"name": source.replace("::", "_"), "trace_value": built, "source": f"input::{source}"}
@@ -49,7 +50,7 @@ def _bindings(branch, root, creator, image=True):
     front_end(root, creator)
     picture = root / "picture.png"
     Image.fromarray(np.full((448, 448, 3), 90, np.uint8)).save(picture)
-    topology = {"components": {"vision": {}, "lm": {}},
+    topology = {"components": {"vision": {}, "lm": {}}, "connections": [],
                 "flow": {"type": "vlm", "vlm": {"vision_component": "vision", "lm_component": "lm", "head_component": None,
                                                 "image_variable": "global.image"},
                          "generation": {"lm_component": "lm", "head_component": None}}}

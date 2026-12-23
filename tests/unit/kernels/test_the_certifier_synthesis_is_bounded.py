@@ -86,6 +86,7 @@ def test_arguments_only_draws_nothing_and_builds_no_oracle(fp16_out, without_mat
     for kernel, key in ((qual, (1 << 16, 4096, 4096, True, False, "fp16", "fp16", "fp16")),
                         ("conv2d.forward",
                          (1, 128, 2048, 1024, 128, 2048, 1024, 3, 3, 1, 1, 1, 1, 1, 1, 1, "fp16", "fp16"))):
+        H.synthesize(kernel, _Tuner(), key, _NoDraw(), values=False)      # what a first call imports is not the synthesis's
         tracemalloc.start()
         made = H.synthesize(kernel, _Tuner(), key, _NoDraw(), values=False)
         _, peak = tracemalloc.get_traced_memory()
@@ -117,7 +118,6 @@ def test_a_discrete_card_keeps_its_device_bound(fp16_out, monkeypatch, without_m
     qual = "matmul"
     key = (1 << 18, 4096, 4096, True, False, "fp16", "fp16", "fp16")
     elems = (1 << 18) * 4096 * 2 + 4096 * 4096
-    seen = {}
     monkeypatch.setattr(H, "draw", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("drawn")))
     with pytest.raises(RuntimeError, match="drawn"):
         AC.synthesize(qual, _Tuner(), key, np.random.default_rng(0), card_bytes=elems * 6)
@@ -126,8 +126,6 @@ def test_a_discrete_card_keeps_its_device_bound(fp16_out, monkeypatch, without_m
 def test_the_certifying_device_says_whether_its_memory_is_unified(monkeypatch):
     """The flag's source: the hardware profile's device (DeviceSpec.has_unified_memory)."""
     import types
-    from nbxtensor import tensor as nbx_tensor
-    import nbxtensor.memory.allocator as _nbx_allocator
     monkeypatch.setattr(_nbx_allocator.DeviceAllocator, "get_device", staticmethod(lambda: 0))
     for uni in (True, False):
         # The REAL DeviceSpec, whose has_unified_memory is a property: a SimpleNamespace stub

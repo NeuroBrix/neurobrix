@@ -65,7 +65,7 @@ def _choice_route_numpy(
         logits = logits.reshape(-1, logits.shape[-1])
     T, E = logits.shape
 
-    score_func = choice_routing.get("score_func")
+    score_func = choice_routing["score_func"]
     if score_func == "sigmoid":
         scores = (np.float32(1.0) / (np.float32(1.0) + np.exp(-logits))).astype(np.float32)
     elif score_func == "softmax":
@@ -83,10 +83,10 @@ def _choice_route_numpy(
     else:
         choice_scores = scores
 
-    n_group = int(choice_routing.get("n_group", 1))
-    topk_group = int(choice_routing.get("topk_group", 1))
-    group_topk_k = int(choice_routing.get("group_topk_k", 1))
-    mask_fill_value = float(choice_routing.get("mask_fill_value", 0.0))
+    n_group = int(choice_routing["n_group"])
+    topk_group = int(choice_routing["topk_group"])
+    group_topk_k = int(choice_routing["group_topk_k"])
+    mask_fill_value = float(choice_routing["mask_fill_value"])
 
     if n_group > 1 and topk_group < n_group:
         if E % n_group != 0:
@@ -108,12 +108,12 @@ def _choice_route_numpy(
 
     if norm_topk_prob:
         denom = np.sum(weights, axis=-1, keepdims=True, dtype=np.float32)
-        norm_eps = float(choice_routing.get("norm_eps", 0.0))
+        norm_eps = float(choice_routing["norm_eps"])
         if norm_eps != 0.0:
             denom = denom + np.float32(norm_eps)
         weights = (weights / denom).astype(np.float32)
 
-    scale = float(choice_routing.get("routed_scaling_factor", 1.0))
+    scale = float(choice_routing["routed_scaling_factor"])
     if scale != 1.0:
         weights = (weights * np.float32(scale)).astype(np.float32)
 
@@ -136,7 +136,7 @@ def _choice_route_cpu_tensor(gate_scores, top_k, norm_topk_prob, choice_routing,
 
 def _device_choice_scores(logits, choice_routing: dict, choice_bias, target_device):
     """Compute unbiased routing scores and bias-adjusted choice scores on device."""
-    score_func = choice_routing.get("score_func")
+    score_func = choice_routing["score_func"]
     if score_func == "sigmoid":
         scores = nt.sigmoid(logits)
     elif score_func == "softmax":
@@ -177,10 +177,10 @@ def choice_route_triton(
 
     scores, choice_scores = _device_choice_scores(logits, choice_routing, choice_bias, logits.device)
 
-    n_group = int(choice_routing.get("n_group", 1))
-    topk_group = int(choice_routing.get("topk_group", 1))
-    group_topk_k = int(choice_routing.get("group_topk_k", 1))
-    mask_fill_value = float(choice_routing.get("mask_fill_value", 0.0))
+    n_group = int(choice_routing["n_group"])
+    topk_group = int(choice_routing["topk_group"])
+    group_topk_k = int(choice_routing["group_topk_k"])
+    mask_fill_value = float(choice_routing["mask_fill_value"])
 
     if n_group > 1 and topk_group < n_group:
         if E % n_group != 0:
@@ -205,12 +205,12 @@ def choice_route_triton(
 
     if norm_topk_prob:
         denom = nt.sum(weights, dim=-1, keepdim=True)
-        norm_eps = float(choice_routing.get("norm_eps", 0.0))
+        norm_eps = float(choice_routing["norm_eps"])
         if norm_eps != 0.0:
             denom = nt.add(denom, norm_eps)
         weights = nt.div(weights, denom)
 
-    scale = float(choice_routing.get("routed_scaling_factor", 1.0))
+    scale = float(choice_routing["routed_scaling_factor"])
     if scale != 1.0:
         weights = nt.mul(weights, scale)
 

@@ -21,7 +21,7 @@ def choice_route_torch(
         logits = logits.reshape(-1, logits.size(-1))
     T, E = logits.shape
 
-    score_func = choice_routing.get("score_func")
+    score_func = choice_routing["score_func"]
     if score_func == "sigmoid":
         scores = torch.sigmoid(logits)
     elif score_func == "softmax":
@@ -53,14 +53,14 @@ def _apply_group_mask_torch(choice_scores, T: int, E: int, choice_routing: Dict[
     """Apply optional top-k group masking to choice scores."""
     import torch
 
-    n_group = int(choice_routing.get("n_group", 1))
-    topk_group = int(choice_routing.get("topk_group", 1))
+    n_group = int(choice_routing["n_group"])
+    topk_group = int(choice_routing["topk_group"])
     if not (n_group > 1 and topk_group < n_group):
         return choice_scores
     if E % n_group != 0:
         raise RuntimeError(f"ZERO FALLBACK: choice_routing n_group={n_group} does not divide E={E}")
-    group_topk_k = int(choice_routing.get("group_topk_k", 1))
-    mask_fill_value = float(choice_routing.get("mask_fill_value", 0.0))
+    group_topk_k = int(choice_routing["group_topk_k"])
+    mask_fill_value = float(choice_routing["mask_fill_value"])
     group_size = E // n_group
     grouped = choice_scores.view(T, n_group, group_size)
     group_scores = grouped.topk(group_topk_k, dim=-1).values.sum(dim=-1)
@@ -74,11 +74,11 @@ def _normalize_and_scale_torch(weights, norm_topk_prob: bool, choice_routing: Di
     """Optionally renormalise top-k weights and apply routed_scaling_factor."""
     if norm_topk_prob:
         denom = weights.sum(dim=-1, keepdim=True)
-        norm_eps = float(choice_routing.get("norm_eps", 0.0))
+        norm_eps = float(choice_routing["norm_eps"])
         if norm_eps != 0.0:
             denom = denom + norm_eps
         weights = weights / denom
-    scale = float(choice_routing.get("routed_scaling_factor", 1.0))
+    scale = float(choice_routing["routed_scaling_factor"])
     return weights * scale if scale != 1.0 else weights
 
 
@@ -103,5 +103,5 @@ def route_choice_on_device(
 def resolve_choice_routing_slot(attrs: Dict[str, Any], tid_to_slot: Dict[str, int]):
     """Return `(choice_routing, choice_bias_slot)` from fused MoE op attributes."""
     choice_routing = attrs.get("choice_routing")
-    tid = choice_routing.get("choice_bias_tid") if isinstance(choice_routing, dict) else None
+    tid = choice_routing["choice_bias_tid"] if isinstance(choice_routing, dict) else None
     return choice_routing, (tid_to_slot[tid] if tid is not None else None)

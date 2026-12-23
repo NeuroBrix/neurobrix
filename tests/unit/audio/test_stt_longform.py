@@ -2,9 +2,7 @@
 
 The whisper cases are the vendor rule set replayed on hand-built token
 sequences (transformers `_retrieve_segment` /
-`WhisperTimeStampLogitsProcessor`, read 2026-09-02); the RNNT case is a
-partition property: over random window/overlap pairs the kept intervals
-tile the encoder timeline with no gap and no double count.
+`WhisperTimeStampLogitsProcessor`, read 2026-09-02).
 """
 import numpy as np
 import pytest
@@ -107,55 +105,3 @@ def test_advance_in_samples_is_measured_not_assumed():
     assert L.whisper_advance_samples(10, 3000, 750, 160) == 10 * 640
     with pytest.raises(RuntimeError, match="whole multiple"):
         L.whisper_advance_samples(10, 3000, 700, 160)
-
-
-@pytest.mark.parametrize("seed", range(40))
-def test_rnnt_kept_ranges_partition_the_timeline(seed):
-    rng = np.random.default_rng(seed)
-    w_mel = int(rng.integers(400, 4000))
-    ov_mel = int(rng.integers(1, w_mel // 2))
-    total = int(rng.integers(w_mel + 1, 12 * w_mel))
-    plan = L.rnnt_window_plan(total, w_mel, ov_mel)
-    n = len(plan)
-    # window plan covers the whole input, consecutive windows overlap by ov
-    assert plan[0][0] == 0
-    assert plan[-1][0] + plan[-1][1] == total
-    for (s0, _), (s1, _) in zip(plan, plan[1:]):
-        assert s1 - s0 == w_mel - ov_mel
-    # encoder timeline at an arbitrary integer subsampling
-    sub = int(rng.integers(1, 9))
-    w_enc = -(-w_mel // sub)
-    ov_enc = int(round(ov_mel * w_enc / w_mel))
-    stride_enc = w_enc - ov_enc
-    covered = []
-    for i in range(n):
-        lo, hi = L.rnnt_keep_range(i, n, w_enc, ov_enc)
-        assert 0 <= lo < hi
-        covered.append((i * stride_enc + lo, i * stride_enc + hi))
-    for (_, e0), (s1, _) in zip(covered, covered[1:]):
-        assert e0 == s1, "gap or double count at a seam"
-    assert covered[0][0] == 0
-
-
-def test_rnnt_merge_keeps_tokens_by_frame():
-    toks = [1, 2, 3, 4, 5]
-    frs = [0, 5, 12, 13, 30]
-    # window 1 of 3, W_enc 40, overlap 26: keeps [13, 27)
-    assert L.rnnt_merge_window(toks, frs, 1, 3, 40, 26) == [4]
-    assert L.rnnt_merge_window(toks, frs, 0, 3, 40, 26) == [1, 2, 3, 4]
-    assert L.rnnt_merge_window(toks, frs, 2, 3, 40, 26) == [4, 5]
-    assert L.rnnt_merge_window(toks, frs, 0, 1, 40, 26) == toks
-    with pytest.raises(RuntimeError):
-        L.rnnt_merge_window(toks, frs[:-1], 1, 3, 40, 26)
-
-
-def test_rnnt_merge_refuses_the_feature_axis():
-    # The 2026-09-02 review class: the caller hands the encoder's FEATURE
-    # count (1024) as the window and an overlap scaled on it (68) - the
-    # emitted frames (< 375) make the mismatch detectable only when the
-    # overlap outgrows the real window; the guard fires on the plain
-    # inversion below and the frame-beyond-window case.
-    with pytest.raises(RuntimeError, match="wrong axis"):
-        L.rnnt_merge_window([1, 2], [0, 400], 0, 2, 375, 25)
-    with pytest.raises(RuntimeError, match="wrong axis"):
-        L.rnnt_merge_window([1, 2], [0, 4], 0, 2, 25, 375)

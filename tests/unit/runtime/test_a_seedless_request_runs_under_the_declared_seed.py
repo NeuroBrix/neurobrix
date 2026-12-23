@@ -29,6 +29,16 @@ def test_a_null_seed_is_drawn_for_each_request():
     assert len(drawn) > 1 and all(0 <= seed < 2 ** 32 for seed in drawn)
 
 
+def test_a_drawn_seed_is_told_to_the_user_and_no_other_is(caplog):
+    with caplog.at_level("INFO"):
+        drawn = RS.run_seed({}, {"seed": None})
+        assert f"seed {drawn} " in caplog.text
+        caplog.clear()
+        RS.run_seed({"global.seed": 7}, {"seed": None})
+        RS.run_seed({}, {"seed": 42})
+        assert not caplog.text
+
+
 def test_a_container_that_declares_no_seed_gives_the_run_none():
     assert RS.run_seed({"global.seed": None}, {}) is None
 

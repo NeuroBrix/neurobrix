@@ -132,3 +132,35 @@ def test_a_request_past_the_package_bound_is_not_cut_to_it():
     windowed = kv_cache_size(dict(KV, window=600), TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30,
                              floor_max_tokens=need - MARGIN)
     assert windowed["max_cache_len"] == 600, "never beyond the window"
+
+
+def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(tmp_path, monkeypatch):
+    from neurobrix.core.module.vision import visual
+    from neurobrix.core.runtime import prompt_length
+    asked = []
+    monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
+                        or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
+    monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({**TEXT, "max_tokens": PACKAGE_MAX}))
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "vlm": {
+        "lm_component": "lm", "head_component": None, "image_variable": "global.image", "vision_component": "vision"}}}))
+    manifest = {"family": "vlm", "model_name": "m", "modules": {"tokenizer": {}}}
+    args = {"prompt": "say", "max_tokens": ASKED}
+    assert run.request_input_config(SimpleNamespace(**args), manifest, "vlm", tmp_path).seq_len == 7
+    film = run.request_input_config(SimpleNamespace(**args, input_video="clip.mp4", fps=3.0), manifest, "vlm", tmp_path)
+    assert film.seq_len is None and film.inputs == {"video"} and film.max_tokens > ASKED + 40
+    assert asked == [("video", "clip.mp4", 3.0)]
+
+
+def test_a_run_reads_its_video_at_its_rate_and_takes_no_image_beside_it(monkeypatch, tmp_path):
+    from neurobrix.core.module.vision import input_processor
+    monkeypatch.setattr(input_processor, "prepare_video_inputs", lambda topology, name, path, cache, fps=None: {
+        "global.image": (topology, name, path, cache, fps)})
+    pkg, inputs = SimpleNamespace(topology={"flow": {}}, manifest={"model_name": "m"}), {}
+    run._attach_input_video(SimpleNamespace(input_video=None, input_image="cat.png"), pkg, inputs, tmp_path)
+    assert inputs == {}
+    run._attach_input_video(SimpleNamespace(input_video="clip.mp4", fps=3.0), pkg, inputs, tmp_path)
+    assert inputs == {"global.image": ({"flow": {}}, "m", "clip.mp4", tmp_path, 3.0)}
+    with pytest.raises(RuntimeError, match="--input-image or --input-video, not both"):
+        run._attach_input_video(SimpleNamespace(input_video="clip.mp4", input_image="cat.png"), pkg, {}, tmp_path)

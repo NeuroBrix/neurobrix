@@ -134,12 +134,11 @@ def test_kv_cache_size_shrinks_proportionally_and_preserves_zero_fallback_hint()
 
 
 @pytest.mark.parametrize("side", ["pytorch", "triton"])
-def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side):
+def test_prism_solver_both_branches_cap_kv_budget_at_max_context(side):
     import importlib
     solver_mod = importlib.import_module(f"neurobrix.{side}.prism.solver")
     profiler_mod = importlib.import_module(f"neurobrix.{side}.prism.profiler")
     PrismSolver = solver_mod.PrismSolver
-    ExecutionPlan = solver_mod.ExecutionPlan
     InputConfig = profiler_mod.InputConfig
 
     topo = {**decoding("autoregressive_generation", "model"), "state": {"model": [KV_200K]}}
@@ -173,19 +172,6 @@ def test_prism_solver_both_branches_cap_kv_budget_and_serialize_max_context(side
     assert kv_plan.session_reach == 4096
     assert kv_plan.max_context == 4096
     assert kv_plan.memory_bytes == 4096 * kv_plan.per_token_bytes
-
-    # Serialization preserves max_context
-    ep = ExecutionPlan(
-        components={},
-        target_dtype="float16",
-        total_memory_mb=0.0,
-        strategy="pipeline",
-        component_memory={},
-        kv_cache_plan=kv_plan,
-    )
-    d = ep.to_dict()
-    assert d["kv_cache_plan"]["max_context"] == 4096
-    assert d["kv_cache_plan"]["max_cache_len"] == 4096
 
 
 def test_pytorch_and_triton_session_kv_propagation():

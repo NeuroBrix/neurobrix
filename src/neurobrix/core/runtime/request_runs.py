@@ -34,7 +34,8 @@ def denoiser_experts(topology: Mapping[str, Any], defaults: Optional[Mapping[str
 
 def repeated_components(flow: Mapping[str, Any]) -> Tuple[str, Tuple[str, ...]]:
     """("loop", the components of a denoising loop), ("token", the decoder and its head, with the three
-    components an image generation runs at each of its codes) or ("once", ())."""
+    components an image generation runs at each of its codes, or a transducer's decoder and joint network) or
+    ("once", ())."""
     loop = tuple((flow.get("loop") or {}).get("components") or ())
     if loop:
         return "loop", loop
@@ -44,6 +45,10 @@ def repeated_components(flow: Mapping[str, Any]) -> Tuple[str, Tuple[str, ...]]:
             names += [read_fact(flow["generation"], role, where=GENERATION, kind=str)
                       for role in ("head_component", "embed_component", "aligner_component")]
         return "token", tuple(dict.fromkeys(name for name in names if name))
+    if flow.get("type") == "rnnt":
+        from neurobrix.core.flow.transducer import transducer_of
+        parts = transducer_of(flow)
+        return "token", (parts.decoder, parts.joint)
     return "once", ()
 
 

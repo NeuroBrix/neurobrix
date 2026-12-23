@@ -29,6 +29,11 @@ def _no_symbol(sid, node):
     raise symexpr.ExpressionError(f"a literal dim cannot name a symbol ({sid!r}): {node!r}")
 
 
+def declared_dims(spec: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """The dims a graph declares for one tensor: an int where it freezes the axis, None where it leaves it open."""
+    return tuple(_input_dim(dim) for dim in (spec.get("symbolic_shape") or {}).get("dims") or spec["shape"])
+
+
 def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[Optional[int], ...]]:
     """First input tensor shape of the component's graph (DATA-DRIVEN, both branches read it): an int per dim
     the graph freezes, None per dim it declares symbolic (a variable extent, whatever its build-time value)."""
@@ -36,13 +41,12 @@ def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[O
         return None
     executor = ctx.executors.get(comp_name)
     dag = getattr(executor, "_dag", None) if executor is not None else None
-    if dag is None:
-        return None
-    for tid, spec in dag.get("tensors", {}).items():
-        if spec.get("type") == "input" or spec.get("input_name") is not None or tid.startswith("input::"):
-            dims = (spec.get("symbolic_shape") or {}).get("dims") or spec.get("shape", [])
-            return tuple(_input_dim(dim) for dim in dims)
-    return None
+    return None if dag is None else first_input_dims(dag)
+
+
+def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """`declared_dims` of the graph's first input, the one a front end feeds."""
+    return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:

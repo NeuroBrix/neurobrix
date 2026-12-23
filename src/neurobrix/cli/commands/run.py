@@ -542,18 +542,18 @@ def _request_image_hw(args, cache_path):
     _img_path = getattr(args, 'input_image', None)
     if not _img_path:
         return None
-    from neurobrix.core.module.vision.input_processor import conditioning_image_size, is_conditioning_image
+    from neurobrix.core.module.vision.input_processor import (
+        conditioning_image_size, input_photo_size, is_conditioning_image,
+    )
     _topo_path = Path(cache_path) / "topology.json"
     if is_conditioning_image(json.loads(_topo_path.read_text(encoding="utf-8")) if _topo_path.exists() else {}, cache_path):
         return conditioning_image_size(cache_path, _img_path, getattr(args, 'height', None),
                                        getattr(args, 'width', None))
     if getattr(args, 'height', None) or getattr(args, 'width', None):
         return None
-    from PIL import Image as _PILImage
     try:
-        with _PILImage.open(_img_path) as _im:
-            return (_im.size[1], _im.size[0])       # PIL gives (W, H)
-    except Exception as _e:                         # noqa: BLE001
+        return input_photo_size(cache_path, _img_path)
+    except (OSError, ValueError) as _e:
         raise MissingRuntimeValue(
             f"the request names an input image the engine cannot read "
             f"({_img_path!r}: {type(_e).__name__}: {_e}), so its height and "
@@ -677,7 +677,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
-                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None))
+                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
+                          sound_path=getattr(args, "audio", None))
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
@@ -1106,6 +1107,18 @@ def _execute(executor, inputs, args):
         lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
+def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
+    """The video a request asks about (--input-video), its frames taken at the rate it names (--fps)."""
+    if not getattr(args, "input_video", None):
+        return
+    if getattr(args, "input_image", None):
+        raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
+                           "not both.")
+    from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+    inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
+                                       fps=getattr(args, "fps", None)))
+
+
 def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_frames) -> None:
     if args.prompt:
         inputs["global.prompt"] = args.prompt
@@ -1306,14 +1319,7 @@ def cmd_run(args):
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
-    if getattr(args, 'input_video', None):
-        if getattr(args, 'input_image', None):
-            raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
-                               "not both.")
-        from neurobrix.core.module.vision.input_processor import prepare_video_inputs
-        inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
-                                           fps=getattr(args, "fps", None)))
-
+    _attach_input_video(args, pkg, inputs, cache_path)
     _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair

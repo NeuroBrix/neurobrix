@@ -11,6 +11,7 @@ import numpy as np
 from neurobrix import branch_door
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.vision.video_frames import group_seconds, grouped, read_frames, sampled_frames, video_facts_of
+from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.visual_facts import (
     OPENCV_CUBIC, TORCHVISION_V1, TORCHVISION_V2, visual_facts, with_request_fps,
 )
@@ -65,7 +66,7 @@ def read_visual(cache_path, sense: str, path: str, fps: Optional[float] = None) 
     asks a video's frames at (None: the creator's)."""
     facts = with_request_fps(visual_facts(cache_path, sense), fps)
     if sense == "image":
-        frames, seconds = [_rgb_file(path, facts)], [None]
+        frames, seconds = [read_photo(path, facts["exif_transpose"], facts.get("background_color"))], [None]
     else:
         from PIL import Image
         video = video_facts_of(path)
@@ -73,21 +74,6 @@ def read_visual(cache_path, sense: str, path: str, fps: Optional[float] = None) 
         frames = [Image.fromarray(frame) for frame in read_frames(path, taken)]
         seconds = group_seconds(taken, video, facts)
     return _PREPARED[facts["type"]](sense, frames, seconds, facts)
-
-
-def _rgb_file(path: str, facts: Mapping[str, Any]):
-    """The image file in RGB: turned upright by the orientation its camera wrote when the creator does so, its
-    `background_color` under its transparent parts when the creator names one."""
-    from PIL import Image, ImageOps
-    img, background = Image.open(path), facts.get("background_color")
-    if facts["exif_transpose"]:
-        img = ImageOps.exif_transpose(img)
-    if background is None or img.mode == "RGB":
-        return img.convert("RGB")
-    img = img.convert("RGBA")
-    sheet = Image.new("RGB", img.size, tuple(background))
-    sheet.paste(img, mask=img.getchannel("A"))
-    return sheet
 
 
 def _resized(img, height: int, width: int, resample):
@@ -164,7 +150,8 @@ def _native_patch_grid(sense: str, frames: list, seconds: list, facts: Dict[str,
     if first := facts["pre_resize"]:
         size = _pre_resized_size(frames[0].height, frames[0].width, first, sense, len(frames))
         frames = [_resized(frame, *size, first["resample"]) for frame in frames]
-        if first["resample"] == TORCHVISION_V1:                        # its creators go on in float32
+        # after that function torchvision goes on in float32; a creator whose second resize is PIL's goes back to 8 bits
+        if first["resample"] == TORCHVISION_V1 and facts["resample"] in (TORCHVISION_V1, TORCHVISION_V2):
             frames = [np.asarray(frame, dtype=np.float32) for frame in frames]
     height, width = np.asarray(frames[0]).shape[:2]
     if facts["do_resize"]:
@@ -200,8 +187,6 @@ def _pooled_size(height: int, width: int, facts: Mapping[str, Any]) -> Tuple[int
         high, wide = 1, min(math.floor(width / height), most)
     elif not wide:
         high, wide = min(math.floor(height / width), most), 1
-    if high * wide > most:
-        _refuse_a_size(f"takes {high * wide} tokens of the {most} it may", height, width)
     return high * unit, wide * unit
 
 
