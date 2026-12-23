@@ -368,6 +368,7 @@ def test_a_model_told_a_part_of_a_video_starts_from_the_noise_alone(tmp_path, br
         held = {"global.mode": "v2v", "global.strength": 0.5, "vae_encoder.output_0": tensor(branch, np.full((1, 2, 2, 2, 2), 2., np.float32))}
         handler = object.__new__(Handler)
         handler.ctx = SimpleNamespace(
+            modules={},
             variable_resolver=SimpleNamespace(resolved=held, set=held.__setitem__, get=lambda k, default=None: held.get(k, default)),
             pkg=SimpleNamespace(topology=topology, manifest={"model_name": "some-video"}, cache_path=root, defaults={**FIXED, "strength": 0.5}))
         driver = stepper(branch, {**FLOW, "shift": 1.0})

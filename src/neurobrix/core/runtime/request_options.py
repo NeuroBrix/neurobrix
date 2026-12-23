@@ -73,7 +73,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "speed": "--speed", "split_pattern": "--split-pattern", "tagger": "--tagger", "phonemes": "--phonemes",
          "phonemes_only": "--phonemes-only", "as_made": "--stream",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
-         "num_images": "--num-images", "pag_scale": "--pag-scale", "guidance_mode": "--guidance-mode",
+         "num_images": "--num-images", "pag_scale": "--pag-scale", "guidance_type": "--guidance-type", "apg_mode": "--apg-mode", "stg_scale": "--stg-scale", "stg_layers": "--stg-layers", "step_spacing": "--step-spacing", "guidance_mode": "--guidance-mode",
          "decoder": "--decoder", "scheduler": "--scheduler", "flow_shift": "--flow-shift", "style": "--style",
          "cfg_normalization": "--cfg-normalization", "cfg_truncation": "--cfg-truncation",
          "guidance_interval": "--guidance-interval", "outscale": "--outscale",
@@ -426,6 +426,26 @@ def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 #: What the container decides beyond its family's list.
+def _reads_video_num_frames(m: Model, g: Mapping[str, Any]) -> bool:
+    if g.get("video"):
+        from neurobrix.core.flow.video_start import video_start
+        if video_start(m.cache_path, m.topology, m.name) is not None:
+            return False
+    return _reads_video_shape(m, g)
+
+
+def _reads_flow_shift(m: Model, _given: Mapping[str, Any]) -> bool:
+    if isinstance(m.defaults.get("schedulers"), Mapping):
+        return True
+    p = Path(m.cache_path) / "modules" / "scheduler" / "scheduler_config.json"
+    if p.is_file():
+        import json
+        cfg = json.loads(p.read_text(encoding="utf-8"))
+        if cfg.get("use_flow_sigmas") or (cfg.get("_class_name") == "FlowMatchEulerDiscreteScheduler" and not cfg.get("use_dynamic_shifting")):
+            return True
+    return False
+
+
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
     "documents": lambda m, g: g.get("chat_mode") is not False and _template_uses_documents(m),
@@ -438,7 +458,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
     "messages": _converses, "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
-    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
+    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_num_frames,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty")},
     "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages, "text_reading": _reads_a_text_in_several_ways,
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
@@ -458,14 +478,19 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
         "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma",
         "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha",
     )},
-    "reference_image": lambda m, g: m.family == "image" and _takes_a_mask(m, g),
+    "reference_image": lambda m, g: (m.family == "image" and _takes_a_mask(m, g)) or _folds_a_clip(m),
     "num_images": lambda m, g: m.family == "image",
     "batch_image_index": lambda m, g: m.family == "image",
     "pag_scale": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
+    "guidance_type": lambda m, g: isinstance(m.defaults.get("guidances"), Mapping),
+    "apg_mode": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("adaptive_projected"), Mapping),
+    "stg_scale": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
+    "stg_layers": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
+    "step_spacing": lambda m, g: isinstance(m.defaults.get("step_spacings"), Mapping),
     "guidance_mode": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("classifier_free"), Mapping),
     "decoder": lambda m, g: isinstance(m.defaults.get("decoders"), Mapping),
     "scheduler": lambda m, g: isinstance(m.defaults.get("schedulers"), Mapping),
-    "flow_shift": lambda m, g: m.family == "image",
+    "flow_shift": _reads_flow_shift,
     "style": lambda m, g: isinstance(m.defaults.get("styles"), (list, tuple)) and bool(m.defaults.get("styles")),
     "cfg_normalization": lambda m, g: "cfg_normalization" in m.defaults,
     "cfg_truncation": lambda m, g: "cfg_truncation" in m.defaults,

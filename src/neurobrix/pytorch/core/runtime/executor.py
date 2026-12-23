@@ -1813,7 +1813,7 @@ class RuntimeExecutor:
         if num_frames is not None and temporal_cr is not None:
             num_frames = int(num_frames)
             temporal_cr = int(temporal_cr)
-            latent_frames = (num_frames - 1) // temporal_cr + 1
+            latent_frames = (num_frames - 1) // temporal_cr + 1 + int(merged_defaults.get("vace_num_refs") or 0)
             merged_defaults["latent_frames"] = latent_frames
             logger.debug(f"Video latent frames: ({num_frames}-1)//{temporal_cr}+1 = {latent_frames}")
 

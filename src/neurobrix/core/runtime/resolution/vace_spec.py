@@ -27,7 +27,35 @@ def spec_of(cache_path: Any, component: str, model: str = "the container") -> Op
     spec["vace_layers"] = list(read_fact(config, "vace_layers", where=where, kind=list))
     if "source_clip" in raw:
         spec["source_clip"] = read_fact(raw, "source_clip", where=w, kind=dict)
+    if "reference_images" in raw:
+        spec["reference_images"] = read_fact(raw, "reference_images", where=w, kind=dict)
     return spec
+
+
+def reference_images_spec(spec: Mapping[str, Any], model: str = "the container") -> dict:
+    """Validated `config.vace_control_conditioning.reference_images` (Amendment 63 section 1), refused by name if absent."""
+    from neurobrix.core.config.container_contract import read_fact
+    w = f"{model} vace_control_conditioning"
+    ri = read_fact(spec, "reference_images", where=w, kind=dict)
+    wr = f"{w}.reference_images"
+    extra_ri = set(ri) - {"max", "place", "fit", "source"}
+    if extra_ri:
+        from neurobrix.core.config.container_contract import ContractRefusal
+        raise ContractRefusal(f"ZERO FALLBACK: unknown key(s) {sorted(extra_ri)} in {wr}.")
+    max_refs = read_fact(ri, "max", where=wr, kind=int, nullable=True)
+    place = read_fact(ri, "place", where=wr, kind=str, allowed=("before_the_clip",))
+    fit = read_fact(ri, "fit", where=wr, kind=dict)
+    wf = f"{wr}.fit"
+    fit_out = {
+        "exif_transpose": read_fact(fit, "exif_transpose", where=wf, kind=bool),
+        "crop": read_fact(fit, "crop", where=wf, kind=str, allowed=("fit_inside",)),
+        "fill": read_fact(fit, "fill", where=wf, kind=float),
+        "intermediate": read_fact(fit, "intermediate", where=wf, kind=str, allowed=("floor",)),
+        "resample": read_fact(fit, "resample", where=wf, kind=str, allowed=("linear", "bilinear")),
+        "antialias": read_fact(fit, "antialias", where=wf, kind=bool),
+        "align_corners": read_fact(fit, "align_corners", where=wf, kind=bool),
+    }
+    return {"max": max_refs, "place": place, "fit": fit_out}
 
 
 def source_clip_spec(spec: Mapping[str, Any], model: str = "the container") -> dict:

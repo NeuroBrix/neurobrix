@@ -202,7 +202,7 @@ def test_a_clip_is_read_as_the_condition_and_a_short_one_is_refused(monkeypatch)
     # M17 / 3424-13: streaming v2v_vae_condition_np normalization & short-clip refusal (imageio_ffmpeg runtime dep)
     frames = [np.full((32, 32, 3), 255, dtype=np.uint8).tobytes() for _ in range(5)]
 
-    def _fake_read_frames(_path, output_params=None):
+    def _fake_read_frames(_path, output_params=None, input_params=None):
         yield {"size": (32, 32)}
         for raw in frames:
             yield raw

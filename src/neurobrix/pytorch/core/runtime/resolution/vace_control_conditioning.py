@@ -44,7 +44,7 @@ SCALE_VAR = "global.control_hidden_states_scale"
 MASK_VAR = "global.vace_pixel_mask"
 
 
-def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
+def build_control(ctx: Any, spec: dict, encode_ref_fn: Any = None) -> Optional[torch.Tensor]:
     """Build control_hidden_states = cat([inactive, reactive, mask], dim=1) as the vendor does.
 
     The vae_encoder encoded the pair the CLI built (batch 0 = ``V * (1 - M)``, batch 1 =
@@ -84,6 +84,20 @@ def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
     pm = pixel_mask.detach().cpu().numpy() if isinstance(pixel_mask, torch.Tensor) else pixel_mask
     mask = torch.from_numpy(vace_fold_mask_np(pm, lt, lh, lw, int(spec["mask_channels"]))).to(
         device=device, dtype=dtype)
+    ref_images = ctx.variable_resolver.resolved.get("global.vace_reference_images")
+    if ref_images:
+        if encode_ref_fn is None:
+            raise RuntimeError("ZERO FALLBACK: VACE reference_images require encode_ref_fn to encode each reference frame alone.")
+        ref_latents = []
+        for ref_arr in ref_images:
+            rz = encode_ref_fn(cond_comp, ref_arr)
+            rz = to_channels_first(rz, latent_channels).to(device=device, dtype=dtype)
+            if mean is not None and std is not None:
+                rz = (rz - mean_t) * std_t
+            ref_latents.append(torch.cat([rz, torch.zeros_like(rz)], dim=1))
+        video_latents = torch.cat(ref_latents + [video_latents], dim=2)
+        zero_mask = torch.zeros((1, int(spec["mask_channels"]), len(ref_latents), lh, lw), device=device, dtype=dtype)
+        mask = torch.cat([zero_mask, mask], dim=2)
     control = torch.cat([video_latents, mask], dim=1)  # [1, 2*z_dim + mask_ch, ...]
 
     import os as _os

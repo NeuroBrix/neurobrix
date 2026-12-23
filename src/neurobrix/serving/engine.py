@@ -470,6 +470,9 @@ class InferenceEngine:
                         "num_images": "global.num_images", "pag_scale": "global.pag_scale",
                         "guidance_mode": "global.guidance_mode", "decoder": "global.decoder",
                         "scheduler": "global.scheduler", "flow_shift": "global.flow_shift",
+                        "guidance_type": "global.guidance_type", "apg_mode": "global.apg_mode",
+                        "stg_scale": "global.stg_scale", "stg_layers": "global.stg_layers",
+                        "step_spacing": "global.step_spacing",
                         "style": "global.style", "cfg_normalization": "global.cfg_normalization",
                         "cfg_truncation": "global.cfg_truncation", "guidance_interval": "global.guidance_interval",
                         "interval_guidance": "global.guidance_interval", "reference_image": "global.reference_image",
@@ -554,8 +557,9 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        _ref_imgs = kwargs.get("reference_images") or kwargs.get("reference_image")
         edited = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults, self._pkg.manifest.get("model_name") or "the container",
-                                     inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path)
+                                     inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path, reference_images=_ref_imgs)
         if edited is None and mask_path is not None:        # no video edited under a mask: the denoiser's own mask
             inputs["global.mask_path"] = mask_path
         kwargs.refuse_unread(also_read=("prompt",))

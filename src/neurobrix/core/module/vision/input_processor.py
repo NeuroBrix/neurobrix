@@ -236,10 +236,13 @@ def _told_video(topology: dict, model_name: Optional[str], cache_path: Path, vid
                 frames: Optional[int], height: int, width: int, num_frames: Optional[int], fit: dict) -> dict:
     """The video a request starts from: the part the model is told, under the variable of its place, else the whole
     video over the frames asked for."""
+    from neurobrix.core.flow.video_start import video_start
     told = told_clip(cache_path, topology, model_name, at, frames, num_frames)
     if told is None:
-        return {PLACES[0]: image_dsp.v2v_vae_condition_np(video_path, height=height, width=width, num_frames=num_frames,
-                                                          fit=fit)}
+        vs = video_start(cache_path, topology, model_name or str(cache_path))
+        eff_frames = None if vs is not None else num_frames
+        clip = image_dsp.v2v_vae_condition_np(video_path, height=height, width=width, num_frames=eff_frames, fit=fit)
+        return {PLACES[0]: clip, "global.num_frames": int(clip.shape[2])} if vs is not None else {PLACES[0]: clip}
     return {told.variable: image_dsp.told_frames_np(video_path, told.place, told.frames, height, width, told.fit)}
 
 

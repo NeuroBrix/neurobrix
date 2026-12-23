@@ -12,7 +12,7 @@ BRANCHES = {"pytorch": SchedulerFactory.create, "triton": TritonSchedulerFactory
 ALL = [(name, key) for name in CONFIGS for key in CONFIGS[name]]
 ON_REQUEST = [(name, asks, key) for (name, asks), keys in decl.ASKED.items() for key in keys]
 DYNAMIC = {"base_shift": 0.5, "max_shift": 1.15, "base_image_seq_len": 256, "max_image_seq_len": 4096,
-           "time_shift_type": "linear", "dynamic_shift_length": {"family": "total"}, "flow_shift": 3.0}
+           "time_shift_type": "linear", "dynamic_shift_length": {"family": "total"}, "flow_shift": 3.0, "flow_sigma_start": "last_train_step"}
 
 
 @pytest.fixture(params=sorted(BRANCHES))
