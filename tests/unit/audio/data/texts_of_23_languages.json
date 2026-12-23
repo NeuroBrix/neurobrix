@@ -1,6 +1,6 @@
 {
  "source": "resemble-ai/chatterbox@ab55923c src/chatterbox/models/tokenizers/tokenizer.py (MTLTokenizer.encode) and mtl_tts.py (punc_norm), executed on the processor with spacy-pkuseg 1.0.2, pykakasi 2.3.0 and add-stress-to-epub 9e064c81; for v3 the order of the V3 demonstration, b21d9d06",
- "text_rules": {"empty_text": "You need to add some text for me to talk.", "capitalize_first": true, "collapse_whitespace": true, "replacements": [["...", ", "], ["…", ", "], [":", ","], [" - ", ", "], [";", ", "], ["—", "-"], ["–", "-"], [" ,", ","], ["“", "\""], ["”", "\""], ["‘", "'"], ["’", "'"]], "sentence_enders": [".", "!", "?", "-", ",", "、", "，", "。", "？", "！"], "final_mark": "."},
+ "text_rules": {"empty_text": "You need to add some text for me to talk.", "capitalize_first": true, "collapse_whitespace": true, "replacements": [["...", ", "], ["…", ", "], [":", ","], [" - ", ", "], [";", ", "], ["\u2014", "-"], ["–", "-"], [" ,", ","], ["“", "\""], ["”", "\""], ["‘", "'"], ["’", "'"]], "sentence_enders": [".", "!", "?", "-", ",", "、", "，", "。", "？", "！"], "final_mark": "."},
  "language_rules": {"lowercase": true, "unicode_form": "NFKD", "steps": {"zh": "cangjie", "ja": "hiragana", "ko": "jamo", "ru": "russian_stress"}, "prefix": "[{language}]", "versions": {"spacy_pkuseg": "1.0.2", "pykakasi": "2.3.0"}, "before_unicode_form": {"v2": [], "v3": ["ru"]}, "tools": {"russian_stress": {"repository": "https://github.com/Vuizur/add-stress-to-epub", "revision": "9e064c815373ef6f0360dd97b0d0fc37b52d256f", "data": [], "packages": {"spacy": "3.8.21", "stressed-cyrillic-tools": "0.1.15"}}}},
  "texts": [
   ["ar", "v2", "مرحبًا، كيف حالك اليوم؟", "[ar]مرحبًا، كيف حالك اليوم؟."],
@@ -14,10 +14,10 @@
   ["de", "v2", "„Schön“, sagte er: „bis später…“", "[de]„schön\", sagte er, „bis später, \"."],
   ["el", "v2", "Καλημέρα, πώς είσαι σήμερα;", "[el]καλημέρα, πώς είσαι σήμερα,"],
   ["el", "v2", "Το τρένο φεύγει στις 18:20, από την πλατφόρμα 3.", "[el]το τρένο φεύγει στις 18,20, από την πλατφόρμα 3."],
-  ["el", "v2", "Ο ΟΔΥΣΣΕΑΣ γύρισε — επιτέλους!", "[el]ο οδυσσεας γύρισε - επιτέλους!"],
+  ["el", "v2", "Ο ΟΔΥΣΣΕΑΣ γύρισε \u2014 επιτέλους!", "[el]ο οδυσσεας γύρισε - επιτέλους!"],
   ["en", "v2", "The quick brown fox jumps over the lazy dog.", "[en]the quick brown fox jumps over the lazy dog."],
   ["en", "v2", "In 2026, 3.5 million people came; \"really?\" she asked...", "[en]in 2026, 3.5 million people came,  \"really?\" she asked,"],
-  ["en", "v2", "it's a well-known fact — isn't it", "[en]it's a well-known fact - isn't it."],
+  ["en", "v2", "it's a well-known fact \u2014 isn't it", "[en]it's a well-known fact - isn't it."],
   ["es", "v2", "¿Dónde está la niña del pingüino?", "[es]¿dónde está la niña del pingüino?"],
   ["es", "v2", "El 24 de mayo, a las 9:15, llegaron 1.200 personas.", "[es]el 24 de mayo, a las 9,15, llegaron 1.200 personas."],
   ["es", "v2", "¡Mañana será otro día!", "[es]¡mañana será otro día!"],
