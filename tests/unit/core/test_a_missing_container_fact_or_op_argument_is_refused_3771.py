@@ -309,17 +309,17 @@ def test_absent_and_null_keep_default_and_symbolic_is_never_a_number():
         _topk_selects_largest({"attributes": {"kwargs": {"largest": {"type": "symbol", "id": "s0"}}}})
     assert _topk_selects_largest({"attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "scalar", "value": 2}, {"type": "scalar", "value": -1}, None]}}) is True
 
-    # sequence_graph_reserve._view_args: null on defaulted arg ('dim'=0, 'step'=1 on slice) uses default;
+    # op_arguments.view_arguments: null on defaulted arg ('dim'=0, 'step'=1 on slice) uses default;
     # null or symbolic on required arg ('dim' on narrow, 'stride' on as_strided) refuses by name!
-    from neurobrix.pytorch.prism.sequence_graph_reserve import _view_args
+    from neurobrix.core.runtime.op_arguments import view_arguments
 
-    assert _view_args("u0", "aten::slice", {"args": [{"type": "tensor", "tensor_id": "x"}, None, None, None, {"type": "scalar", "value": None}]}) == {"dim": 0, "step": 1}
+    assert view_arguments("u0", "aten::slice", {"args": [{"type": "tensor", "tensor_id": "x"}, None, None, None, {"type": "scalar", "value": None}]}) == {"dim": 0, "step": 1}
     with pytest.raises(RuntimeError, match="not a number"):
-        _view_args("u1", "aten::narrow", {"args": [{"type": "tensor", "tensor_id": "x"}, None]})
+        view_arguments("u1", "aten::narrow", {"args": [{"type": "tensor", "tensor_id": "x"}, None]})
     with pytest.raises(RuntimeError, match="not a number"):
-        _view_args("u2", "aten::slice", {"kwargs": {"dim": {"type": "symbol", "id": "s0"}}})
+        view_arguments("u2", "aten::slice", {"kwargs": {"dim": {"type": "symbol", "id": "s0"}}})
     with pytest.raises(RuntimeError, match="not a number"):
-        _view_args("u3", "aten::as_strided", {"kwargs": {"stride": {"type": "list", "value": [16, {"type": "symbol", "id": "s1"}]}}})
+        view_arguments("u3", "aten::as_strided", {"kwargs": {"stride": {"type": "list", "value": [16, {"type": "symbol", "id": "s1"}]}}})
 
     # recurrent_spec: conv1d with kwargs/nulls discovers depthwise causal conv, symbolic groups rejected
     dag_kw = {

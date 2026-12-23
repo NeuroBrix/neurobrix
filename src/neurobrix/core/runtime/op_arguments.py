@@ -35,6 +35,39 @@ def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], de
     return default
 
 
+#: where each view's layout arguments sit: (name, position in the op's schema, default; None where the schema has none)
+VIEW_ARGS = {"aten::slice": (("dim", 1, 0), ("step", 4, 1)), "aten::narrow": (("dim", 1, None),),
+             "aten::split": (("dim", 2, 0),), "aten::split_with_sizes": (("dim", 2, 0),), "aten::chunk": (("dim", 2, 0),),
+             "aten::select": (("dim", 1, None),), "aten::unbind": (("dim", 1, 0),),
+             "aten::transpose": (("dim0", 1, None), ("dim1", 2, None)), "aten::permute": (("dims", 1, None),),
+             "aten::as_strided": (("stride", 2, None),)}
+
+
+def _number(v):
+    """An argument as the graph writes it (a bare value, `{"type": "scalar", "value": ...}`, `{"type": "list", ...}`)
+    as an int or a list of ints; None where it is not one (a symbol, a tensor)."""
+    if isinstance(v, dict):
+        v = v.get("value") if v.get("type") in ("scalar", "list") else None
+    if isinstance(v, list):
+        items = [_number(x) for x in v]
+        return items if all(isinstance(x, int) for x in items) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def view_arguments(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
+    """The layout arguments of the view `kind`, read where the graph keeps the op's call: its positional `args`, then
+    its `kwargs`, then the named attribute; an argument absent everywhere takes its schema default. One that is absent
+    with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
+    said: Dict[str, Any] = {}
+    for name, pos, default in VIEW_ARGS.get(kind, ()):
+        raw = graph_argument(attrs, name, pos, default)
+        said[name] = _number(raw)
+        if said[name] is None:
+            raise RuntimeError(f"ZERO FALLBACK: the view {uid} ({kind}) has the {name} {raw!r}, not a "
+                               f"number: its layout, and the copy a kernel makes of it, is not priced")
+    return said
+
+
 def positional_scalars(
     attrs: Dict[str, Any], limit: Optional[int] = None, *, kinds: Tuple[str, ...] = ("scalar",)
 ) -> Tuple[Any, ...]:

@@ -22,9 +22,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from neurobrix.core.aten_names import (
-    READ_STRETCHED_IN_PLACE, STORAGE_SHARERS, TORCH_COPIES_APART, TORCH_COPIES_STRETCHED, ZERO_ALLOC_OP_TYPES)
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.aten_names import STORAGE_SHARERS
+from neurobrix.core.runtime.operand_layout import LayoutRules, OperandLayouts
 
 
 def _collect(arg: Any, out: List[str]) -> None:
@@ -93,9 +92,6 @@ def dead_at_op(last: Mapping[Any, int], protected: Iterable[Any]) -> Dict[int, L
     return out
 
 
-#: the ops that cut their input along one dimension: its schema position
-_CUTS = {"aten::split": 2, "aten::split_with_sizes": 2, "aten::chunk": 2, "aten::unbind": 1, "aten::slice": 1,
-         "aten::select": 1, "aten::narrow": 1}
 #: the op uid of a temporal stream's state outputs (`stream.state_out::<k>`): the stream's own boundary, where a chunk's
 #: state is copied out (`core/module/temporal_stream_runner.materialize_state`) and what the chunk before made is dead
 STATE_OUT_PREFIX = "stream.state_out::"
@@ -112,22 +108,29 @@ class ViewStorage:
     """The bytes a walk of a graph holds for a storage read by views: both engines free it with the last tensor that
     reads it, so a value cut in two and dead by its name is held whole while one part lives. A walk counts each view at
     its own size once it is made; what the storage holds beyond the views left is added here once its owner is freed.
-    A stream's state is copied where it is made (`STATE_OUT_PREFIX`): no view. `alias`: {tensor: the buffer it lives
-    in}; `logs`: the walk's allocation logs."""
+    A stream's state is copied where it is made (`STATE_OUT_PREFIX`): no view. `rules`: what the walk's engine copies of a
+    value that does not lie row-major (`operand_layout.LayoutRules`); `alias`: {tensor: the buffer it lives in}; `logs`:
+    the walk's allocation logs."""
 
-    def __init__(self, alias: Mapping[Any, Any] = {}, logs: Iterable[Any] = ()) -> None:
+    def __init__(self, rules: LayoutRules, alias: Mapping[Any, Any] = {}, logs: Iterable[Any] = ()) -> None:
+        self.layouts = OperandLayouts(rules)
         self._alias, self._logs = alias, tuple(logs)
         self._source: Dict[Any, Any] = {}               # view -> the storage it reads
         self._views: Dict[Any, Dict[Any, int]] = {}     # storage -> {live view: its bytes}
-        self._strided: Dict[Any, int] = {}              # a part cut across the rows of its storage -> its bytes
-        self._stretched: Dict[Any, float] = {}          # a view longer than what it reads -> the bytes of a dense copy
         self._dead: Dict[Any, int] = {}
         self._held: Dict[Any, int] = {}
 
-    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int], shape_of: Any) -> None:
+    def laid(self, uid: str, op: Mapping[str, Any], out: Any, shape_of: Any) -> None:
+        """`op` made `out`: how it lies is kept for the ops that read it, counted here or not (a
+        weight, an input, a loop's state)."""
+        if not uid.startswith(STATE_OUT_PREFIX):
+            self.layouts.made(uid, op, out, shape_of)
+
+    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int]) -> None:
         """`op` made `view`, counted in `live` at its bytes: remembered when it reads the storage of a live tensor."""
-        kind, source = op.get("op_type"), (op.get("input_tensor_ids") or (None,))[0]
-        if kind not in STORAGE_SHARERS or view in self._alias or uid.startswith(STATE_OUT_PREFIX):
+        source = (op.get("input_tensor_ids") or (None,))[0]
+        if (op.get("op_type") not in STORAGE_SHARERS or view in self._alias or uid.startswith(STATE_OUT_PREFIX)
+                or self.layouts.is_copied_by(op)):
             return
         while source in self._alias:
             source = self._alias[source]
@@ -135,33 +138,6 @@ class ViewStorage:
             return
         root = self._source[view] = self._source.get(source, source)
         self._views.setdefault(root, {})[view] = live[view]
-        if source in self._strided or (kind in _CUTS and self._across_the_rows(kind, op.get("attributes") or {}, shape_of(source))):
-            self._strided[view] = live[view]
-        read, dense = math.prod(shape_of(source)), self._stretched.get(source, live[source])
-        if source in self._stretched or (kind in ZERO_ALLOC_OP_TYPES and math.prod(shape_of(view)) != read):
-            self._stretched[view] = dense * math.prod(shape_of(view)) / max(1, read)
-
-    @staticmethod
-    def _across_the_rows(kind: str, attrs: Dict[str, Any], shape: Sequence[int]) -> bool:
-        dim = int(graph_argument(attrs, "dim", _CUTS[kind], 0))
-        stepped = kind == "aten::slice" and graph_argument(attrs, "step", 4, 1) != 1
-        return stepped or any(int(n) != 1 for n in shape[:dim])
-
-    def copied(self, op: Mapping[str, Any]) -> int:
-        """The bytes a kernel of the tensor library copies while `op` runs: each part it reads that is cut across the rows
-        of its storage, brought to one run first, and each stretched one (`READ_STRETCHED_IN_PLACE`: but by these). A view
-        reads nothing."""
-        kind = op.get("op_type")
-        return 0 if kind in STORAGE_SHARERS else self._dense(op, True, kind not in READ_STRETCHED_IN_PLACE)
-
-    def copied_by_torch(self, op: Mapping[str, Any]) -> int:
-        """`copied`, of the PyTorch engine: its kernels read an operand with its strides, but for the ones named."""
-        kind = op.get("op_type")
-        return self._dense(op, kind in TORCH_COPIES_APART, kind in TORCH_COPIES_STRETCHED)
-
-    def _dense(self, op: Mapping[str, Any], cut: bool, stretched: bool) -> int:
-        reads = set(op.get("input_tensor_ids") or ())
-        return int(sum((self._strided.get(t, 0) if cut else 0) + (self._stretched.get(t, 0) if stretched else 0) for t in reads))
 
     def freed(self, tid: Any, size: int) -> int:
         """What the storage of `tid` adds to the live bytes (or gives back) once the walk frees `tid`, counted at `size`."""

@@ -117,9 +117,9 @@ def _block(graph="float32"):
          "p1": _t([1, 8, 4, 4]), "a0": _t([1, 8, 4, 4]), "c1": _t([1, 8, 4, 4]),
          "a1": _t([1, 8, 4, 4])}
     O = [_op("conv::0", "aten::convolution", ["input::z", "param::w"], ["c0"]),
-         _op("permute::0", "aten::permute", ["c0"], ["p0"]),
+         _op("permute::0", "aten::permute", ["c0"], ["p0"], dims=[0, 2, 3, 1]),
          _op("rms::0", "custom::rms_norm", ["p0", "param::nw"], ["r0"]),
-         _op("permute::1", "aten::permute", ["r0"], ["p1"]),
+         _op("permute::1", "aten::permute", ["r0"], ["p1"], dims=[0, 3, 1, 2]),
          _op("add::0", "aten::add", ["p1", "input::z"], ["a0"]),
          _op("conv::1", "aten::convolution", ["a0", "param::w"], ["c1"]),
          _op("add::1", "aten::add", ["c1", "a0"], ["a1"])]

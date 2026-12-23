@@ -375,7 +375,7 @@ def test_a_split_reads_its_dim_at_its_own_slot_past_the_split_size():
     strides = cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(size, 1)}, [4, 1024],
                                 cgr._dense([4, 1024]), [4, 512])
     assert strides == list(torch.zeros(4, 1024).split(512, 1)[0].stride())
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::split\) has the dim"):
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the view u \(aten::split\) has the dim"):
         cgr._view_strides("u", {"op_type": "aten::split", "attributes": _call(512, size)}, [4, 1024],
                           cgr._dense([4, 1024]), [4, 512])
 
@@ -422,7 +422,7 @@ def test_a_chain_of_views_is_read_at_the_strides_its_last_view_gives(src, views,
 
 
 def test_a_view_whose_layout_its_attributes_do_not_settle_is_refused_by_name():
-    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the captured step's view u \(aten::slice\) has the step "
+    with pytest.raises(RuntimeError, match=r"ZERO FALLBACK: the view u \(aten::slice\) has the step "
                                            r"\{'type': 'symbol'"):
         cgr._view_strides("u", {"op_type": "aten::slice", "attributes": {"dim": 0, "step": {"type": "symbol"}}},
                           [8, 4], [4, 1], [4, 4])

@@ -44,6 +44,7 @@ from nbxtensor.shape import numel as _numel
 
 from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime.liveness import ViewStorage
+from neurobrix.triton.prism.operand_rules import LibraryRules
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
 
@@ -377,7 +378,7 @@ class LayerPartitioner:
         # produced - and drove the curve negative, reporting a peak of 0 on a
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
-        storage = ViewStorage()
+        storage = ViewStorage(LibraryRules())
         for i, op_uid in enumerate(self.order):
             op = self.ops.get(op_uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
@@ -387,8 +388,9 @@ class LayerPartitioner:
                 if t is not None and not t.get("is_parameter") and tid not in alive:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
-                    storage.made(op_uid, op, tid, alive, self._shape)
-            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + storage.copied(op) + self._op_extra.get(op_uid, 0))
+                    storage.laid(op_uid, op, tid, self._shape)
+                    storage.made(op_uid, op, tid, alive)
+            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + storage.layouts.copied(op, self._shape, lambda tid: self._activation_bytes(tid, self.tensors[tid])) + self._op_extra.get(op_uid, 0))
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
             for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),

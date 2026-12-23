@@ -12,6 +12,7 @@ Key Innovation: Liveness Analysis + Symbolic Shape Resolution
 Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 """
 
+import math
 import os
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -24,6 +25,7 @@ from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
+from neurobrix.triton.prism.operand_rules import LibraryRules
 from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
@@ -1339,7 +1341,13 @@ class ActivationProfiler:
                 safety = _tuning.tiling_sizes().op_budget_fraction()
             overflow_threshold = int(vram_per_gpu_bytes * safety) - max(0, int(resident_bytes))
 
-        storage = ViewStorage(alias, (events, events_now))
+        storage = ViewStorage(LibraryRules(), alias, (events, events_now))
+
+        def bytes_of(tid: str) -> int:
+            if widths is not None and tid in widths:
+                return math.prod(_shape_of(tid)) * widths[tid]
+            return self._compute_size(_shape_of(tid), self.tensors.get(tid, {}))
+
         # Simulation loop
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
@@ -1376,8 +1384,6 @@ class ActivationProfiler:
             op_is_zero_alloc = (op_uid in zero_set or
                                 op.get("op_type") in ZERO_ALLOC_OP_TYPES)
             for out_tid in output_tids:
-                if out_tid in held_tids:
-                    continue                # the invariant state's: counted from the first op
                 tensor_meta = self.tensors.get(out_tid, {})
                 shape = _shape_of(out_tid)
                 if widths is not None:
@@ -1388,6 +1394,10 @@ class ActivationProfiler:
                 else:
                     size = self._compute_size(shape, tensor_meta)
 
+                storage.laid(op_uid, op, out_tid, _shape_of)
+                if out_tid in held_tids:
+                    continue                # the invariant state's: counted from the first op
+
                 # Zero-alloc op: output is a sentinel proxy / stride-0 view
                 # at runtime, not a real allocation. Liveness still tracks
                 # the entry (so del live_tensors[tid] works downstream) -
@@ -1396,14 +1406,15 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op_uid, op, out_tid, live_tensors, _shape_of)
+                storage.made(op_uid, op, out_tid, live_tensors)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
             in_op = (live_before_op[op_uid] if op.get("op_type") in VIEW_OP_TYPES
-                     else current_bytes) + storage.copied(op)
+                     else current_bytes) + storage.layouts.copied(
+                op, _shape_of, bytes_of, {ct: math.prod(_shape_of(ct)) * cw for ct, cw in op_casts.get(op_uid, ())})
             # the 3-D convolution's own workspace, on the input it convolves (at the width its cast gives it)
             if (conv3d_workspace is not None and not op_is_zero_alloc and op.get("op_type") == "aten::convolution"
                     and op.get("input_tensor_ids")):
