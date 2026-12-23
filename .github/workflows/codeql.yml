@@ -8,9 +8,9 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, draft/tables-final-base]
   push:
-    branches: [main]
+    branches: [main, draft/tables-final-base]
   schedule:
     - cron: "17 4 * * 1"
 
