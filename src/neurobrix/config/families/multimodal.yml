@@ -60,8 +60,6 @@ modes:
   default: null
   multimodal_strict: true
 
-tools:
-  in_a_conversation: true     # a function may be called from what is seen or heard, where the container's chat template writes calls
 
 output:
   default_extension_per_mode:

@@ -198,9 +198,9 @@ class Served:
         modes = cfg.get("modes") or {}
         self.supported: List[str] = list(modes.get("supported") or [])
         self.default_mode = modes.get("default")
-        #: a call to a function is a turn of its chat: the agent mode's, or a conversation the family's templates write
-        self.takes_tools = "agent" in self.supported or bool((cfg.get("tools") or {}).get("in_a_conversation"))
         self.strict = bool(modes.get("multimodal_strict"))
+        #: the mode a conversation runs in, None for a family that holds none; what it may call is its chat template's to say
+        self.converses_in = next((m for m in ("agent", "chat", *(["text"] if self.strict else [])) if m in self.supported), None)
         self.required: list = list((cfg.get("inputs") or {}).get("required") or [])     # a list: one of its flags
         self.ext: Dict[str, str] = dict((cfg.get("output") or {}).get("default_extension_per_mode") or {})
 
@@ -536,7 +536,7 @@ def held_tool_choices(engine, template: str) -> List[str]:
     from neurobrix.core.state.constraint import grammar_engine_installed
     from neurobrix.serving.tool_calls.parsers import select_parser
     served = Served(engine)
-    parser = select_parser(template, served.family) if served.takes_tools else None
+    parser = select_parser(template, served.family) if served.converses_in else None
     if parser is None:
         return []
     grammar = grammar_engine_installed()
@@ -655,14 +655,6 @@ def _calls_of(served, model, body, template, tools, choice):
     """(the tools a conversation about images and sounds states, the reader of their calls, the function it must call): what
     the family's chat template writes and reads, else a refusal by name."""
     from neurobrix.serving.tool_calls.parsers import select_parser
-    if not served.takes_tools:
-        if _constrained(body, None, False, None, None, None, None) is not None:
-            raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
-                                    "a grammar binds the agent path's decode; this family serves chat without it")
-        if tools:
-            raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                    "its family does not declare the agent mode")
-        return None, None, None
     parser = select_parser(template, served.family) if tools else None
     if tools and parser is None:
         raise errors.not_served("/v1/chat/completions with tools", model, served.family, "its chat template declares no tool-call format")
@@ -684,7 +676,7 @@ def _marks_of(served, tokenizer, params) -> Tuple[Any, bool]:
 
 
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
-    mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported else None)
+    mode = served.converses_in
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/chat/completions", model, served.family,
                                 served.refusal(mode) or "its family declares no chat or text-answer mode")
@@ -701,7 +693,7 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
         _what_the_model_reads(door, params)
         marks, opens = _marks_of(served, tokenizer, params)
         grammar = _constrained(body, tokenizer, choice == "required" or named is not None, tools, parser, named,
-                               marks.reasoning if opens else None) if served.takes_tools else None
+                               marks.reasoning if opens else None)
         if grammar is not None:
             params["grammar"] = grammar
     except Exception:
