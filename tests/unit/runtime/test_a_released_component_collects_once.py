@@ -13,11 +13,11 @@ from neurobrix import branch_door
 
 
 @pytest.mark.parametrize("mode,where", [("compiled", "neurobrix.core.memory.manager"),
-                                        ("triton", "nbxtensor.memory.memory_pool")])
+                                        ("triton", "nbxtensor.memory")])
 def test_a_component_release_runs_its_engines_flow_release_once(mode, where, monkeypatch):
     import importlib
     released = []
-    for mod in ("neurobrix.core.memory.manager", "nbxtensor.memory.memory_pool"):
+    for mod in ("neurobrix.core.memory.manager", "nbxtensor.memory"):
         m = importlib.import_module(mod)
         monkeypatch.setattr(m, "release_flow_memory", lambda d, _m=mod: released.append((_m, d)))
     unloads = []

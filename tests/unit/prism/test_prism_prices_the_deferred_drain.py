@@ -178,6 +178,21 @@ def test_the_hot_loop_drains_at_the_plans_cliff_and_the_door_still_pins_it(monke
     assert resolve_drain_policy(planned)[:2] == (300 * MB, 300 * MB), "the door no longer pins the cliff"
 
 
+def test_the_pressure_floor_never_passes_the_cliff(monkeypatch):
+    """A floor over the cliff disarms the pressure branch: a small planned queue would only drain at its cliff."""
+    from neurobrix.triton import deferred_drain
+    monkeypatch.delenv("NBX_DEFERRED_DRAIN_BYTES", raising=False)
+    monkeypatch.delenv("NBX_DEFERRED_DRAIN_RESERVE", raising=False)
+    monkeypatch.setattr(deferred_drain, "deferred_drain_policy", lambda: (2048 * MB, 512 * MB, 1024 * MB, 64))
+    ask = lambda planned: deferred_drain.resolve_drain_policy(planned)[:3]
+    assert ask(904 * MB) == (904 * MB, 512 * MB, 1024 * MB)
+    assert ask(100 * MB) == (100 * MB, 100 * MB, 1024 * MB)
+    monkeypatch.setenv("NBX_DEFERRED_DRAIN_RESERVE", str(8 * MB))          # it arms the branch again, under the cliff
+    assert ask(100 * MB) == (100 * MB, 100 * MB, 8 * MB)
+    monkeypatch.setattr(deferred_drain, "deferred_drain_policy", lambda: (2048 * MB, 2048 * MB, 0, 64))
+    assert ask(None) == (2048 * MB, 256 * MB, 8 * MB)
+
+
 def test_no_declared_profile_is_refused_by_name_not_a_silent_cliff(monkeypatch):
     """The library's reader this replaces returned a 2 GB cliff on no profile and on ANY exception (a ZERO FALLBACK
     breach). The engine's refuses by name."""

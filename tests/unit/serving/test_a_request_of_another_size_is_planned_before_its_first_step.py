@@ -60,7 +60,8 @@ def daemon(request, tmp_path, monkeypatch):
     ex._build_executor = lambda c: types.SimpleNamespace(built=ex.executors[c].built + 1, loaded=False,
                                                          _persistent=ex._persistent_mode)
     ex._init_strategy = lambda: setattr(ex, "strategy", ex._strategy_name)
-    ex._apply_plan_tiling = lambda components=None: None
+    ex.tiled_again = []
+    ex._apply_plan_tiling = lambda components=None: ex.tiled_again.append(components)
 
     def steps(inputs, **_):
         log.append(("step", ex.plan, dict(ex.plan.component_tiling)))
@@ -175,3 +176,79 @@ def test_a_decode_session_is_planned_again_only_for_a_larger_batch(daemon):
     assert ask(daemon._input_config, height=64, width=64) is None
     assert ask(dataclasses.replace(daemon._input_config, batch_size=4)) is None
     assert ask(dataclasses.replace(daemon._input_config, batch_size=1)).batch_size == 2
+
+
+@pytest.mark.parametrize("asked, batch", [({}, None), ({"cfg": 1.0}, None), ({"cfg": 5.0}, 2)])
+def test_a_request_that_guides_its_image_tokens_is_planned_at_two_passes(daemon, tmp_path, asked, batch):
+    """An image head whose container states the neutral scale is planned at one pass: the request's own scale makes two."""
+    import dataclasses
+    from neurobrix.serving import request_plan
+    (tmp_path / "components" / "gen_head").mkdir()
+    (tmp_path / "components" / "gen_head" / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"}}))
+    topology = {"flow": {"type": "autoregressive_generation",
+                         "generation": {"type": "autoregressive_image", "head_component": "gen_head"}}}
+    planned = dataclasses.replace(daemon._input_config, batch_size=1, guidance_passes=None)
+    config = request_plan.input_config_of(asked, planned, {"guidance_scale": 1.0}, topology, tmp_path, True)
+    assert (config and (config.batch_size, config.guidance_passes)) == (batch and (batch, 2))
+
+
+def test_an_enlarged_picture_is_planned_at_its_own_size(daemon, tmp_path):
+    """An upscaler's request names no size: it is its picture's."""
+    import dataclasses
+    from PIL import Image
+    from neurobrix.serving import request_plan
+    (tmp_path / "manifest.json").write_text(json.dumps({"family": "upscaler"}))
+    (tmp_path / "modules" / "processor").mkdir(parents=True)
+    (tmp_path / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"exif_transpose": False}))
+    topology = {"flow": {"type": "forward_pass"}}
+    (tmp_path / "topology.json").write_text(json.dumps(topology))
+    Image.new("RGB", (160, 112)).save(tmp_path / "photo.png")
+    planned = dataclasses.replace(daemon._input_config, height=64, width=64, num_frames=None, batch_size=1,
+                                  guidance_passes=None)
+    ask = lambda config: request_plan.input_config_of(
+        {"image_path": str(tmp_path / "photo.png")}, config, {"height": 64, "width": 64}, topology, tmp_path, False)
+    config = ask(planned)
+    assert (config.height, config.width) == (112, 160)
+    assert ask(config) is None, "the size now planned plans nothing"
+
+
+def test_the_new_plan_is_the_daemon_s_before_the_request_draws(daemon, monkeypatch):
+    """The seed goes to the device of the plan the request runs under, and that plan is the daemon's by its first step."""
+    seeded, seen = [], []
+    monkeypatch.setattr("neurobrix.serving.engine.device_seed", lambda device, seed: seeded.append((device, seed)))
+    steps = daemon._executor.execute_steps
+
+    def watched(inputs, **kwargs):
+        seen.append(daemon._plan is daemon._executor.plan)
+        return (yield from steps(inputs, **kwargs))
+    daemon._executor.execute_steps = watched
+
+    def moved(config):
+        plan = _plan(config)
+        plan.primary_device = "cuda:1"
+        return plan
+    daemon.answer = moved
+    daemon.generate(prompt="a wave", height=960, seed=7)
+    assert seeded == [("cuda:1", 7)] and seen == [True]
+
+
+def test_a_decode_session_gives_its_histories_back_before_it_is_planned_again(daemon):
+    """The caches kept between requests hold the card and the executors the new plan rebuilds."""
+    daemon._plan.kv_cache_plan = types.SimpleNamespace()
+    daemon._session = types.SimpleNamespace(clear=lambda: daemon.log.append("history"))
+    daemon._agent_kv, daemon._agent_folds = object(), [1]
+    daemon._executor.release_kept_kv_caches = lambda: daemon.log.append("kept caches")
+    daemon._input_config.batch_size = 1
+    daemon._plan_for({})
+    assert daemon.log[:2] == ["history", "kept caches"] and daemon.log[2][0] == "solve"
+    assert daemon._agent_kv is None and daemon._agent_folds == []
+
+
+def test_what_the_plan_moves_is_tiled_again_and_its_kept_size_forgotten(daemon, monkeypatch):
+    """The op tiling of the new plan, and on the Triton branch the slab size kept on disk for the former one."""
+    forgotten = []
+    monkeypatch.setattr("neurobrix.triton.replay.retire_component_size_cache", forgotten.append)
+    daemon.generate(prompt="a wave", height=960)
+    assert daemon._executor.tiled_again == [{"vae"}]
+    assert forgotten == (["vae"] if daemon.mode == "triton" else [])
