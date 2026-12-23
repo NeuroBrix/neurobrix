@@ -124,6 +124,33 @@ def test_the_pull_covers_each_position_of_the_packed_latents(tmp_path, branch):
         undeclared._image_pull("transformer", 0, 50)
 
 
+@pytest.mark.parametrize("flux,shape,info,prepared", [
+    (True, (1, C, T, H, W), {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5}, True),
+    (True, (1, C, H, W), {"channels": C, "height": H, "width": W}, False),
+    (False, (1, C, H, W), {"channels": C, "height": H, "width": W}, False),
+    (False, (1, C, T, H, W), None, False)])
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_the_latents_are_folded_as_their_denoiser_reads_them(tmp_path, monkeypatch, branch, flux, shape, info, prepared):
+    """A folded video is given its positions and its condition once folded; a picture is not; latents no denoiser reads
+    as tokens stay whole."""
+    flow, calls, images = _flow(branch, tmp_path, {}), [], {0: object()}
+    flow._flux_family, flow._image_latents = flux, images
+    monkeypatch.setattr(flow, "_pack_latents", lambda state: ("picture", state), raising=False)
+    monkeypatch.setattr(flow, "_pack_latents_5d", lambda state: ("video", state), raising=False)
+    monkeypatch.setattr(flow, "_detect_packing", lambda components: [1, 24, 8], raising=False)
+    state = torch.zeros(shape)
+    out = flow._pack_loop_state(state, "global.img", ["transformer"], lambda *given: calls.append(given))
+    assert flow._packing_info == info
+    if info is None:
+        assert out is state and "global.img" not in flow.ctx.variable_resolver.resolved and not calls
+        return
+    assert out == ("video" if "ndim" in info else "picture", state) == flow.ctx.variable_resolver.get("global.img")
+    assert calls == ([(flow.ctx, out, info, images, flow._pack_latents_5d)] if prepared else [])
+    monkeypatch.setattr(flow, "_detect_packing", lambda components: None)
+    whole = torch.zeros(1, C, H, W)
+    assert flow._pack_loop_state(whole, "global.img", ["transformer"], None) is whole and flow._packing_info is None
+
+
 def _latents(seed, frames=1, batch=1):
     return np.random.default_rng(seed).standard_normal((batch, C, frames, H, W), dtype=np.float32)
 

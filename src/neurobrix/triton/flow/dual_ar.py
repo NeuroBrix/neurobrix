@@ -163,8 +163,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
         # Tensors (R33 - the flow handler may use numpy, never torch).
-        n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
-        num_codebooks = n_rows - 1           # acoustic codebooks (codec quantizer)
+        num_codebooks = n_codebooks - 1      # the acoustic codebooks: the grid's rows hold one semantic row before them
 
         # The control ids: creator facts the container declares (contract 2.6 and 2.7.3, amendment 15).
         semantic_begin_id, modality_id, stop_ids = dual_ar_ids(self.ctx.pkg.topology, defaults, "dual_ar (triton)")
@@ -198,7 +197,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
         for _ in range(max_tokens):
             clen = len(grid_cols)
-            inp = np.zeros((1, n_rows, clen), dtype=np.int64)
+            inp = np.zeros((1, n_codebooks, clen), dtype=np.int64)
             for ci, col in enumerate(grid_cols):
                 for ri, val in enumerate(col):
                     inp[0, ri, ci] = val

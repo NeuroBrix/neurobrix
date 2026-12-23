@@ -2448,8 +2448,7 @@ class PrismSolver:
         self._component_tiling = {}
         self._tiling_exactness = {}
         # The components run in temporal chunks ({component: spec}) and why one was not (`_temporal_stream`).
-        self._component_stream = {}
-        self._component_tails = {}
+        self._component_stream, self._component_tails = {}, {}
         self._stream_declined = {}
         # The expert stores the lazy_sequential pass places on a unified device (`_place_component`).
         self._unified_expert_stores = {}
@@ -3115,17 +3114,14 @@ class PrismSolver:
             plan.component_tiling = dict(plan.component_tiling or {})
             plan.component_tiling.update({cn: spec for cn, spec in _host_t.items() if cn in plan.components
                                           and not (isinstance(spec, dict) and spec.get("stream"))})
-        plan.tiling_exactness = {cn: dict(v) for cn, v in (getattr(self, "_tiling_exactness", {}) or {}).items()
-                                 if cn in plan.components}
+        plan.tiling_exactness = self._of_components("_tiling_exactness", plan.components)
         # A component the layer-streaming rung runs in sliced stretches is run by its pieces over its WHOLE graph -
         # what that rung priced; a temporal stream left by an earlier rung would run its chunk graphs whole instead
         # (mochi-1-preview native at an 8 GB rung, 2026-10-27: the plan sliced the VAE along H/W at 7.4 GB and the run
         # took the stream's 1-frame chunks whole, OOM at aten.convolution::33).
         _sliced = set(getattr(plan, "layer_stream_chunks", None) or {})
-        plan.component_stream = {cn: dict(v) for cn, v in (getattr(self, "_component_stream", {}) or {}).items()
-                                 if cn in plan.components and cn not in _sliced}
-        plan.component_tails = {cn: dict(v) for cn, v in (getattr(self, "_component_tails", {}) or {}).items()
-                                if cn in plan.components}
+        plan.component_stream = self._of_components("_component_stream", [c for c in plan.components if c not in _sliced])
+        plan.component_tails = self._of_components("_component_tails", plan.components)
         plan.stream_declined = {cn: str(v) for cn, v in (getattr(self, "_stream_declined", {}) or {}).items()
                                 if cn in plan.components and cn not in plan.component_stream}
         self._assign_drain_cliffs(container, plan, devices)
@@ -4877,19 +4873,6 @@ class PrismSolver:
         """Return validated `--max-context` cap, or None."""
         return extract_max_context(getattr(self, "_input_config", None))
 
-    def _effective_prompt_margin(self, container, defaults: Dict[str, Any]) -> int:
-        """Single authority for prompt margin: the container's default, plus the places of an image of a model that
-        answers about images (`visual_facts.image_places`), and never less than the text a model carries from one
-        window of a recording to the next (`stt_longform.prompt_margin`)."""
-        from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
-        prompt_margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
-        if container is not None and ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
-            from neurobrix.core.module.vision.visual_facts import image_places
-            prompt_margin += image_places(container.cache_path)
-        from neurobrix.core.module.audio.stt_longform import prompt_margin as before_a_window
-        prompt_margin = max(prompt_margin, before_a_window(defaults))
-        return prompt_margin
-
     def _kv_dtype(self, declared) -> str:
         """The dtype of the decode cache: the one its decoder computes in (`declared`: `_kv_declared`'s entry)."""
         return self._run_dtype(declared[0])
@@ -4898,12 +4881,12 @@ class PrismSolver:
         """The KV bytes a strategy is priced for before the cache is sized (core/state/price.py): max_tokens + margin
         positions, else the declared window, at the compute dtype, across every sequence. 0 when the flow decodes
         nothing. The cache itself is sized later by `_compute_kv_cache_plan`, within the remaining budget."""
-        from neurobrix.core.state.price import kv_estimate_tokens
+        from neurobrix.core.state.price import kv_estimate_tokens, prompt_margin_of
         declared = self._kv_declared(container)
         if declared is None:
             return 0
         defaults = self._read_defaults(container) or {}
-        prompt_margin = self._effective_prompt_margin(container, defaults)
+        prompt_margin = prompt_margin_of(container, defaults)
         tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context())
         return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
@@ -4911,9 +4894,9 @@ class PrismSolver:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
         serving, 64 without max_tokens, bounded by --max-context when set. One authority: `_try_layer_streaming`
         reserves at least this beside its segments, or the plan it cuts is refused."""
-        from neurobrix.core.state.price import effective_kv_window, kv_min_tokens
+        from neurobrix.core.state.price import effective_kv_window, kv_min_tokens, prompt_margin_of
         defaults = self._read_defaults(container) or {}
-        prompt_margin = self._effective_prompt_margin(container, defaults)
+        prompt_margin = prompt_margin_of(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
         tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
         declared = self._kv_declared(container)
@@ -4992,7 +4975,7 @@ class PrismSolver:
         """The decode cache, sized from the container's declared KV state (core/state/price.py) within the remaining
         budget: as many positions as it affords, bounded by the request (run) or the declared window (serve), never
         beyond the window. None when the flow decodes nothing; refused by name below the minimum. ZERO FALLBACK."""
-        from neurobrix.core.state.price import kv_cache_size
+        from neurobrix.core.state.price import kv_cache_size, prompt_margin_of
         declared = self._kv_declared(container)
         if declared is None:
             return None
@@ -5000,7 +4983,7 @@ class PrismSolver:
         defaults = self._read_defaults(container) or {}
         kv_dtype = self._kv_dtype(declared)
         per_token_bytes = self._kv_token_bytes(container, kv_dtype)
-        prompt_margin = self._effective_prompt_margin(container, defaults)
+        prompt_margin = prompt_margin_of(container, defaults)
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
@@ -6399,12 +6382,15 @@ class PrismSolver:
             attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=self._conv3d_workspace(profile),
             op_workspace=self._op_workspace(profile)).peak_bytes)
 
+    def _of_components(self, held: str, names) -> Dict[str, Dict]:
+        """A copy of what the solve holds under `held` for the components of `names`, for the plan to carry."""
+        return {name: dict(v) for name, v in (self.__dict__.get(held) or {}).items() if name in names}
+
     def _tail_bytes(self, container, comp_name: str, whole: List[int], ends: int) -> int:
         """The bytes held while the component the vendor runs once on the output of `comp_name` runs: its weights and
         its run at the `whole` shape, beside the `ends` bytes of that output and of its input. 0 when the vendor runs
         none. The plan carries it (`ExecutionPlan.component_tails`)."""
-        decl = self._vendor_tiling_declaration(comp_name)
-        tail = decl["tail_component"] if decl is not None else None
+        tail = (self._vendor_tiling_declaration(comp_name) or {}).get("tail_component")
         if tail is None:
             return 0
         held = self.__dict__.get("_cut_basis", {})
@@ -6420,17 +6406,9 @@ class PrismSolver:
     def _ends_of_clip(self, comp_name: str) -> Tuple[List[int], int, int]:
         """(the shape of `comp_name`'s output, its bytes, the bytes of its inputs) for this request, run whole."""
         from neurobrix.triton.prism.profiler import ActivationProfiler
-        from neurobrix.core.runtime import symexpr as _symexpr
-        clip, width = self._clip_graph(comp_name), _itemsize.itemsize(self._run_dtype(comp_name))
-        smap = ActivationProfiler(clip).build_symbol_map(self._input_config)
-
-        def shape_of(tid):
-            return [int(_symexpr.evaluate(d, lambda sid, _n: smap[sid], _symexpr.SHAPE))
-                    for d in clip["tensors"][tid]["symbolic_shape"]["dims"]]
-
-        out = shape_of(clip["output_tensor_ids"][0])
-        fed = [t for t in clip.get("input_tensor_ids", []) if not clip["tensors"][t].get("is_parameter")]
-        return out, math.prod(out) * width, sum(math.prod(shape_of(t)) * width for t in fed)
+        clip = self._clip_graph(comp_name)
+        return vendor_cut.ends_of(clip, ActivationProfiler(clip).build_symbol_map(self._input_config),
+                                  _itemsize.itemsize(self._run_dtype(comp_name)))
 
     def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
         """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
@@ -9627,9 +9605,8 @@ def plan_record(plan: "ExecutionPlan") -> dict:
                for cn, tp in (plan.runtime_op_tiling or {}).items()},
            "component_tiling": {k: (v if isinstance(v, (dict, list, str, int, float)) else str(v))
                                 for k, v in (plan.component_tiling or {}).items()},
-           "tiling_exactness": {k: dict(v) for k, v in (getattr(plan, "tiling_exactness", None) or {}).items()},
-           "component_stream": {k: dict(v) for k, v in (getattr(plan, "component_stream", None) or {}).items()},
-           "component_tails": {k: dict(v) for k, v in (getattr(plan, "component_tails", None) or {}).items()},
+           **{name: {k: dict(v) for k, v in (getattr(plan, name, None) or {}).items()}
+              for name in ("tiling_exactness", "component_stream", "component_tails")},
            "stream_declined": dict(getattr(plan, "stream_declined", None) or {})}
     if plan.kv_cache_plan is not None:
         kv = plan.kv_cache_plan

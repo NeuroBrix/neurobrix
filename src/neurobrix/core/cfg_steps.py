@@ -203,6 +203,14 @@ class CFGSteps:
         (`ExecutionPlan.cfg_split_components`), never this engine's."""
         return frozenset(getattr(self._ctx.plan, "cfg_split_components", None) or ())
 
+    def combined_passes(self, comp_name: str, passes, guidance_scale: float, pull):
+        """(uncond, cond, the step's prediction) from the predictions of its passes, [uncond, cond] by the denoiser's
+        declared formula (contract 2.2), [blank, uncond, cond] with the image's `pull` by `apply_image_guidance`."""
+        *blank, uncond, cond = passes
+        if blank:
+            return uncond, cond, self.apply_image_guidance(cond, uncond, blank[0], guidance_scale, pull)
+        return uncond, cond, self.apply_guidance(cond, uncond, guidance_scale, self._cfg_formula(comp_name))
+
     @staticmethod
     def apply_image_guidance(cond_output, uncond_output, blank_output, guidance_scale: float, image_scale):
         """The three passes of a step guided by the prompt and by an image: `blank_output` is the negative prompt without

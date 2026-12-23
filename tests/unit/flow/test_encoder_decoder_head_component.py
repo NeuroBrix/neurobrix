@@ -233,10 +233,7 @@ def test_a_stage_that_does_not_say_how_it_runs_is_refused(branch, monkeypatch):
         engine.execute()
 
 
-@pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_the_plan_leaves_room_for_the_text_carried_between_windows(branch):
-    import importlib
-    solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver
-    engine = object.__new__(solver)
-    assert engine._effective_prompt_margin(None, declared()) == 1 + 223 + 1 + 3
-    assert engine._effective_prompt_margin(None, {"prompt_margin": 40}) == 40
+def test_the_plan_leaves_room_for_the_text_carried_between_windows():
+    from neurobrix.core.state.price import prompt_margin_of
+    assert prompt_margin_of(None, declared()) == 1 + 223 + 1 + 3
+    assert prompt_margin_of(None, {"prompt_margin": 40}) == 40

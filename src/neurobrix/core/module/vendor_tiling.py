@@ -30,11 +30,13 @@ Python float (1 - y / blend).
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Mapping, Sequence
 
 import numpy as np
 
 from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.runtime import symexpr
 
 ALWAYS = "always"
 LATENT_ABOVE_TILE = "latent_extent_above_tile"
@@ -98,6 +100,17 @@ def fed_symbols(clip: Mapping[str, Any], component: str, shape: Sequence[int]) -
         if (sid := _symbol(dim)) is not None:
             bound[table[sid]["name"]] = int(n)
     return bound
+
+
+def ends_of(clip: Mapping[str, Any], symbols: Mapping[str, int], width: int) -> tuple:
+    """(the shape of the output of the graph `clip` at the extents `symbols`, its bytes, the bytes of its inputs), an
+    element taking `width` bytes."""
+    def shape_of(tid):
+        return [int(symexpr.evaluate(d, lambda sid, _name: symbols[sid], symexpr.SHAPE))
+                for d in clip["tensors"][tid]["symbolic_shape"]["dims"]]
+    out = shape_of(clip["output_tensor_ids"][0])
+    fed = [t for t in clip["input_tensor_ids"] if not clip["tensors"][t].get("is_parameter")]
+    return out, math.prod(out) * width, sum(math.prod(shape_of(t)) * width for t in fed)
 
 
 def at(rank: int, axis: int, index) -> tuple:

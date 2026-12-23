@@ -165,6 +165,19 @@ def _add_diffusion_and_thinking_args(p):
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
 
 
+def _add_picture_flags(p):
+    p.add_argument('--input-image', default=None, dest='input_image',
+                   help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
+    p.add_argument('--last-image', default=None, dest='last_image',
+                   help='Image the video ends on, alone or with --input-image (a video model told its last image)')
+    p.add_argument('--input-video', default=None, dest='input_video',
+                   help='Input video path for understanding (vlm/multimodal)')
+    p.add_argument('--mask-image', default=None, dest='mask_image',
+                   help='Inpainting mask image path (image inpainting mode)')
+    p.add_argument('--reference-image', default=None, dest='reference_image',
+                   help='Style reference image (no model of this version reads one: ignored)')
+
+
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
@@ -207,17 +220,7 @@ def _add_run_arguments(p):
                                  'the session code the daemon runs: the KV cache is kept between turns and each turn '
                                  'prefills only its new tokens; each answer is printed (LLM only)')
 
-    # ── 9-family inputs ──
-    p.add_argument('--input-image', default=None, dest='input_image',
-                            help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
-    p.add_argument('--last-image', default=None, dest='last_image',
-                            help='Image the video ends on, alone or with --input-image (a video model told its last image)')
-    p.add_argument('--input-video', default=None, dest='input_video',
-                            help='Input video path for understanding (vlm/multimodal)')
-    p.add_argument('--mask-image', default=None, dest='mask_image',
-                            help='Inpainting mask image path (image inpainting mode)')
-    p.add_argument('--reference-image', default=None, dest='reference_image',
-                            help='Style reference image (no model of this version reads one: ignored)')
+    _add_picture_flags(p)
     _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')

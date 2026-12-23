@@ -163,15 +163,16 @@ def test_a_disk_stream_embed_ref_has_the_shape_of_its_table_twin_branches():
 def test_the_prompt_margin_holds_the_places_of_an_image_and_the_window_bounds_it(branch, tmp_path: Path):
     import importlib
     from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.state.price import prompt_margin_of
     from tests.unit.vlm_container import front_end
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver()
     answers = SimpleNamespace(cache_path=tmp_path, topology={"flow": {"vlm": {"image_variable": "global.image"}}})
     with pytest.raises(ContractRefusal, match="preprocessor_config.json"):
-        solver._effective_prompt_margin(answers, {})
+        prompt_margin_of(answers, {})
     front_end(tmp_path, "gemma", max_soft_tokens=1120)
-    assert solver._effective_prompt_margin(answers, {"prompt_margin": 64}) == 64 + 1120
+    assert prompt_margin_of(answers, {"prompt_margin": 64}) == 64 + 1120
     text = SimpleNamespace(cache_path=tmp_path, topology={"flow": {}})
-    assert solver._effective_prompt_margin(text, {"prompt_margin": 64}) == 64, "a model that reads no image"
+    assert prompt_margin_of(text, {"prompt_margin": 64}) == 64, "a model that reads no image"
 
     solver._serve_mode = True
     solver._read_defaults = lambda _c: {"max_tokens": 512, "prompt_margin": 64}

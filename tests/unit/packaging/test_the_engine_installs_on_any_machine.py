@@ -9,7 +9,6 @@ What this test does if the packaging were wrong: a dependency named by a path or
 one, is back - red at the first test; an empty file other than a package marker is shipped - red at the second."""
 from __future__ import annotations
 
-import importlib.metadata
 import re
 import pytest
 from pathlib import Path

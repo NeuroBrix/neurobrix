@@ -432,41 +432,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         current_state = self._resolve_loop_state(state_key).to(getattr(torch, driver.latents_dtype))
         self.ctx.variable_resolver.set(state_key, current_state)
 
-        # DATA-DRIVEN: Detect if Flux-style packing is needed
-        packing_shape = self._detect_packing(components)
-        if self._flux_family and current_state.dim() == 5:
-            # FLUX-video pack: [B,C,T,H,W] -> [B, T*(H/p)*(W/p), C*p^2]
-            self._packing_info = {
-                'channels': current_state.shape[1],
-                'frames': current_state.shape[2],
-                'height': current_state.shape[3],
-                'width': current_state.shape[4],
-                'ndim': 5,
-            }
-            current_state = self._pack_latents_5d(current_state)
-            self.ctx.variable_resolver.set(state_key, current_state)
-        elif packing_shape is not None and current_state.dim() == 4:
-            # Save original spatial dims for unpacking later
-            self._packing_info = {
-                'channels': current_state.shape[1],
-                'height': current_state.shape[2],
-                'width': current_state.shape[3],
-            }
-            current_state = self._pack_latents(current_state)
-            self.ctx.variable_resolver.set(state_key, current_state)
-        else:
-            self._packing_info = None
-
-        # FLUX-video positional ids + cond (Open-Sora T2V): synthesize img_ids /
-        # txt_ids / cond into the resolver now that the packed dims are known.
-        # 5D-pack ONLY (ndim==5 is set solely by the video branch above):
-        # FLUX-family IMAGE models (Flex.1) also declare img_ids and take the
-        # 4D pack - their conditioning comes from their own built path, and
-        # the video synthesis would KeyError on the frameless packing_info.
-        if (self._flux_family and self._packing_info is not None
-                and self._packing_info.get('ndim') == 5):
-            flux_video_conditioning.prepare(self.ctx, current_state, self._packing_info,
-                                            getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
+        current_state = self._pack_loop_state(current_state, state_key, components, flux_video_conditioning.prepare)
 
         # I2V latent channel-concat conditioning (data-driven, R23-gated). When
         # the denoiser's in_channels exceed the latent channels (Wan-I2V: 36 vs
@@ -925,11 +891,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 assert pi is not None  # Type guard for pyright
                 if pi.get('ndim') == 5:
                     # FLUX-video: 3D packed -> 5D [B, C, T, H, W]
-                    current_state = self._unpack_latents_5d(
-                        current_state, pi['frames'], pi['height'], pi['width'],
-                        pi['channels']
-                    )
-                    current_state = self._restored_images(current_state, flux_video_conditioning.restored)
+                    current_state = self._restored_images(
+                        self._unpack_latents_5d(current_state, pi['frames'], pi['height'], pi['width'], pi['channels']),
+                        flux_video_conditioning.restored)
                 else:
                     current_state = self._unpack_latents(
                         current_state, pi['height'], pi['width'], pi['channels']

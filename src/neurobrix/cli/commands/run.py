@@ -170,6 +170,16 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
 
+def _bind_draws(args, inputs: dict) -> None:
+    """What the request says of the draws and of the guidance, under the engine's names."""
+    for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
+                           ("repetition_penalty", "repetition_penalty"), ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
+        value = getattr(args, name, None)
+        if value is not None:
+            inputs[f"global.{variable}"] = value
+
+
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
     for name in ("speaker", "language", "task", "reference_audio", "reference_text"):
         value = getattr(args, name, None)
@@ -1333,22 +1343,7 @@ def cmd_run(args):
         log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
                   f"-> vae_encoder, pixel mask {list(_mask.shape)}")
 
-    if args.cfg is not None:
-        inputs["global.guidance_scale"] = args.cfg
-    if getattr(args, "image_cfg", None) is not None:
-        inputs["global.image_guidance_scale"] = args.image_cfg
-    if args.temperature is not None:
-        inputs["global.temperature"] = args.temperature
-    if args.repetition_penalty is not None:
-        inputs["global.repetition_penalty"] = args.repetition_penalty
-    if getattr(args, 'top_k', None) is not None:
-        inputs["global.top_k"] = args.top_k
-    if getattr(args, 'top_p', None) is not None:
-        inputs["global.top_p"] = args.top_p
-    if getattr(args, 'max_tokens', None) is not None:
-        inputs["global.max_tokens"] = args.max_tokens
-    if args.chat_mode is not None:
-        inputs["global.chat_mode"] = args.chat_mode
+    _bind_draws(args, inputs)
     # Resolved output mode travels to the flow handlers (the speech leg
     # activates on global.mode == "audio" + topology.flow.speech; every
     # other handler ignores the key). Speaker preset rides along for

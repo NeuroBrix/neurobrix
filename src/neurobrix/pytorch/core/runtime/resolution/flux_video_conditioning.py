@@ -57,7 +57,7 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict, images: di
     txt_seq = int(txt.shape[1]) if txt is not None else 0
     shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
                               int(packing_info["width"]), txt_seq)
-    p, lh, lw = shp["p"], shp["lh"], shp["lw"]
+    lh, lw = shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw).
     ids = torch.zeros(t, lh, lw, 3, device=device, dtype=torch.float32)

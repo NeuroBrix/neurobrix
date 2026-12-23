@@ -209,10 +209,7 @@ class CFGEngine(CFGSteps):
             raise RuntimeError("ZERO FALLBACK: 'state_variable' not defined in topology.flow.loop.")
 
         # Get mask
-        suffix = ""
-        if encoder_comp != "text_encoder" and encoder_comp.startswith("text_encoder_"):
-            suffix = "_" + encoder_comp.split("text_encoder_")[1]
-        mask_var = f"global.attention_mask{suffix}"
+        mask_var = "global.attention_mask" + encoder_comp.partition("text_encoder")[2]
 
         if pos_hidden.shape[1] != neg_hidden.shape[1]:
             raise RuntimeError(
@@ -337,13 +334,9 @@ class CFGEngine(CFGSteps):
                        _cfgb if _cfgb.endswith(".pt") else _cfgb + ".pt")
             _log.debug(f"[CFG-BATCH-DUMP] shape={tuple(noise_pred_batched.shape)} -> {_cfgb}")
 
-        *blank, noise_pred_uncond, noise_pred_cond = noise_pred_batched.chunk(n)
-        if blank:
-            pull = torch.from_numpy(image_pull).to(noise_pred_cond.device).view(1, -1, 1)
-            noise_pred = self.apply_image_guidance(noise_pred_cond, noise_pred_uncond, blank[0], guidance_scale, pull)
-        else:
-            noise_pred = self.apply_guidance(noise_pred_cond, noise_pred_uncond, guidance_scale,
-                                             self._cfg_formula(comp_name))      # contract 2.2, the denoiser's own
+        pull = None if image_pull is None else torch.from_numpy(image_pull).to(noise_pred_batched.device).view(1, -1, 1)
+        noise_pred_uncond, noise_pred_cond, noise_pred = self.combined_passes(
+            comp_name, noise_pred_batched.chunk(n), guidance_scale, pull)
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond={noise_pred_uncond.mean():.4f}, "

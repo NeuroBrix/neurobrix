@@ -64,7 +64,7 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict, images: dict, pa
     # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C)) - the one shape rule
     shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
                               int(packing_info["width"]), txt_seq)
-    p, lh, lw = shp["p"], shp["lh"], shp["lw"]
+    lh, lw = shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw). Built in
     # float32 then cast to the packed dtype - bit-mirror of the compiled path.

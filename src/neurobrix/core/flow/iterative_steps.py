@@ -117,6 +117,26 @@ class IterativeSteps:
             resolver.set(fed, first)
         return True
 
+    def _pack_loop_state(self, state, state_key: str, components, prepare):
+        """The latents as the loop's denoiser reads them, folded in patches when it reads tokens, with what `_packing_info`
+        keeps to unfold them. A video folded so is given its positions and its image condition by the branch's `prepare`
+        (`flux_video_conditioning`); a picture of the same family has its own built path for them."""
+        self._packing_info = None
+        if self._flux_family and state.dim() == 5:               # [B, C, T, H, W] -> [B, T*(H/p)*(W/p), C*p^2]
+            _, channels, frames, height, width = state.shape
+            self._packing_info = {"channels": channels, "frames": frames, "height": height, "width": width, "ndim": 5}
+            state = self._pack_latents_5d(state)
+        elif state.dim() == 4 and self._detect_packing(components) is not None:
+            _, channels, height, width = state.shape
+            self._packing_info = {"channels": channels, "height": height, "width": width}
+            state = self._pack_latents(state)
+        else:
+            return state
+        self.ctx.variable_resolver.set(state_key, state)
+        if "frames" in self._packing_info:
+            prepare(self.ctx, state, self._packing_info, getattr(self, "_image_latents", None) or {}, self._pack_latents_5d)
+        return state
+
     def _restored_images(self, latents, restore):
         """The denoised latents [B, C, T, H, W] with those of the request's images put back at their places by the
         branch's `restore`, where the creator does before the decoder (`restore_latents`)."""
