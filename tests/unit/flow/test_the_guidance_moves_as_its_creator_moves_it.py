@@ -71,3 +71,15 @@ def test_the_loop_guides_each_step_at_its_creator_s_scale(monkeypatch, unarmed, 
     loop.handler._execute_main_loop("scheduler", ["transformer"], do_cfg=False, guidance_scale=7.5)
     raw = [float(t) for t in loop.driver.timesteps]
     assert guided == [CREATORS[schedule](7.5, i, t, steps) for i, t in enumerate(raw)] and len(guided) == steps
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_loop_joins_its_image_once_before_its_first_step(monkeypatch, unarmed, tmp_path, branch):  # noqa: F811
+    put_under_the_triton_flows(monkeypatch)
+    did = []
+    loop = Loop(branch, tmp_path, lambda name, x, t: did.append("step") or {"output_0": x * 0.5}, steps=2,
+                start=tensor(branch, np.ones((1, 4, 2, 2), dtype=np.float32)),
+                profile={**PLAIN, "guidance_mode": "cfg", "guidance_schedule": GUIDANCE_SCHEDULES[0], "out_channels": 4})
+    monkeypatch.setattr(loop.handler, "_join_image_condition", lambda components, build: did.append((components, build.__name__)))
+    loop.run()
+    assert did == [(["transformer"], "build_condition"), "step", "step"]
