@@ -152,13 +152,13 @@ precision:
   # IEEE-754 binary64 in hardware on every CUDA device (CUDA C++ Programming Guide, arithmetic instructions); torch.float64 is native on cuda. Read by the DtypeEngine (`device_supports_fp64`):
   # false narrows float64/complex128 to float32/complex64 as the vendor's own code does on MPS.
   supports_fp64: true
-  # Whether each engine branch HOLDS float64 / complex128 tensors at that width where its kernels can
-  # -- a DtypeEngine POLICY, not a capability: the Triton branch is fp32-max (its elementwise and
-  # index kernels read at fp32 stride) and narrows them to float32 / complex64. Read by
-  # `config.device_supports_fp64` and `triton.dtype.triton_stores_fp64`; false narrows.
+  # Whether each engine branch HOLDS float64 / complex128 tensors at that width: a DtypeEngine POLICY. A device
+  # with float64 holds them, in both branches, as the model's creator computes them. Read by
+  # `config.device_supports_fp64` and `triton.dtype.triton_stores_fp64`; false narrows to
+  # float32 / complex64, and a position table goes where its creator computes it (`core/runtime/position_table.py`).
   stores_fp64:
     compiled: true
-    triton: false
+    triton: true
   # The fused ops this branch runs through Inductor (torch.compile), each measured BIT-EQUAL to its eager chain
   # and faster on this device (pytorch/kernels/ops/fusion_store_torch.py: inductor_fusions). None measured here.
   compiled_inductor_fusions: []

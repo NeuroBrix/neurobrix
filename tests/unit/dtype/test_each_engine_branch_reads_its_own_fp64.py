@@ -11,7 +11,7 @@ literal, in five places - the constant loader (`graph_executor_triton._load_cons
 attributes - and Prism's width pass copied the literal (`_triton_remap`). Beside them nbx_tensor
 kept its own table (`_BACKEND_HAS_FP64 = {cuda: True, hip: True, metal: False}`, `.get(..., True)`)
 for the integer-division widening and the cast door. Two facts, three owners: on a CUDA card the
-kernels compute fp64 (integer division widens through it) while the branch narrows constants. Each
+kernels computed fp64 (integer division widened through it) while the branch narrowed constants. Each
 is now one profile key, read by one reader per branch (Dell review of 5b88648d, 2026-10-08 21:26).
 
 Run: PYTHONPATH=src python -m pytest tests/unit/dtype/test_each_engine_branch_reads_its_own_fp64.py
@@ -76,7 +76,7 @@ def test_each_branch_reads_the_device_its_kernels_and_its_storage(monkeypatch, d
 
 
 _FULL = {"supports_fp64": True, "kernels_carry_fp64": {"compiled": True, "triton": True},
-         "stores_fp64": {"compiled": True, "triton": False}}
+         "stores_fp64": {"compiled": True, "triton": True}}
 
 
 def _without(key, branch=None):
@@ -105,14 +105,14 @@ def test_a_branch_whose_declaration_is_missing_is_refused(monkeypatch, precision
             _readers()[i]("v", "a")
 
 
-@pytest.mark.parametrize("vendor,arch", [("nvidia", "volta"), ("nvidia", "ampere"),
-                                         ("nvidia", "hopper"), ("amd", "cdna3")])
-def test_on_the_rack_the_triton_kernels_compute_fp64_and_the_branch_narrows_it(vendor, arch):
-    """Today's rack behaviour, kept: integer division widens through float64 (capability true)
-    and constants are narrowed (storage false)."""
-    _, tri_stores, tri_has = _readers()
-    assert tri_has(vendor, arch) is True
-    assert tri_stores(vendor, arch) is False
+@pytest.mark.parametrize("path", PROFILES, ids=lambda p: f"{p.parent.name}/{p.stem}")
+def test_a_chip_with_float64_holds_it_in_both_branches_and_one_without_in_neither(path):
+    """What a creator computes in float64 is computed in float64 wherever the chip can, whatever the branch and the
+    maker. Before, the Triton branch narrowed it on every chip (Wan's rotation, Flex's and Z-Image's positions)."""
+    precision = vendor_file(path)["precision"]
+    assert precision["stores_fp64"]["triton"] is precision["supports_fp64"]
+    core, tri_stores, _ = _readers()
+    assert core(path.parent.name, path.stem) is tri_stores(path.parent.name, path.stem) is precision["supports_fp64"]
 
 
 def test_on_apple_neither_branch_holds_fp64_and_the_triton_kernels_have_none():
@@ -131,10 +131,9 @@ def test_a_profile_whose_devices_disagree_is_refused_by_both_branches():
     from neurobrix.core.dtype.config import profile_device_supports_fp64
     from neurobrix.triton.dtype import profile_triton_has_fp64, profile_triton_stores_fp64
     mixed = _profile(("nvidia", "volta"), ("apple", "apple_silicon"))
-    for reader in (profile_device_supports_fp64, profile_triton_has_fp64):
+    for reader in (profile_device_supports_fp64, profile_triton_has_fp64, profile_triton_stores_fp64):
         with pytest.raises(ValueError, match="disagree"):
             reader(mixed)
-    assert profile_triton_stores_fp64(mixed) is False       # they agree there: both narrow
     assert profile_device_supports_fp64(_profile(("nvidia", "volta"), ("nvidia", "ampere"))) is True
 
 
