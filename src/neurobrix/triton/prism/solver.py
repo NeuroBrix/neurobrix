@@ -3796,10 +3796,9 @@ class PrismSolver:
         candidates: List[Tuple[str, int]] = []
         for uid in order:
             op = ops.get(uid, {})
-            if op.get("op_type") != "aten::add":
+            # the in-place kernel adds its input as it is: a + alpha * b takes a buffer of its own
+            if op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) != 1:
                 continue
-            if graph_argument(op.get("attributes") or {}, "alpha", 2, 1) != 1:
-                continue        # the in-place kernel adds its input as it is: a + alpha * b takes its own buffer
             in_tids = op.get("input_tensor_ids", [])
             ishapes = op.get("input_shapes", [])
             oshapes = op.get("output_shapes", [])

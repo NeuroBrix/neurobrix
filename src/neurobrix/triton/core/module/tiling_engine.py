@@ -1137,9 +1137,7 @@ class OpLevelTilingEngine:
             else:
                 continue
             # Sanity - merge must be AFTER chain_start in execution order
-            if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1):
-                continue
-            if not _adds_plainly(ops_by_uid[merge_uid]):
+            if exec_idx.get(merge_uid, -1) <= exec_idx.get(chain_start_uid, -1) or not _adds_plainly(ops_by_uid[merge_uid]):
                 continue
             # Walk the linear chain from chain_start. Each op must have
             # type in CHAIN_OP_TYPES and a single consumer (the next op).

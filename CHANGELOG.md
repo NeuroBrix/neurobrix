@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **A sum that scales one of its terms keeps the scale when it is written in place or cut into bands.** On large images
+  such a sum could lose its scale (`--triton`) or scale the wrong term (both engines), and nothing said so.
 - A served image or video request of another size, frame count or batch than the one the daemon planned is planned again before its first step, on both engines, or refused by name before it when no plan holds it. It used to run every step under the first plan and could be refused at the decoder. A request at the planned size plans nothing.
 - **A mixture-of-experts model is planned on the expert layer it runs.** The time and hand-over estimates still read the
   experts one by one as they were written at build time, and a short prompt was refused.

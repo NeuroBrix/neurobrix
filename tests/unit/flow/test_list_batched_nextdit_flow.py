@@ -375,6 +375,10 @@ def test_list_batched_denoiser_is_torch_free_at_import(monkeypatch):
     finally:
         if saved is not None:
             sys.modules[mod_name] = saved
+            parent, leaf = mod_name.rsplit(".", 1)
+            setattr(sys.modules[parent], leaf, saved)       # the import above left its own copy there
+
+
 def test_list_batched_denoiser_ast_has_zero_torch_imports():
     import ast
     mod_path = Path(__file__).resolve().parents[3] / "src/neurobrix/core/runtime/resolution/list_batched_denoiser.py"

@@ -60,7 +60,8 @@ def daemon(request, tmp_path, monkeypatch):
     ex._build_executor = lambda c: types.SimpleNamespace(built=ex.executors[c].built + 1, loaded=False,
                                                          _persistent=ex._persistent_mode)
     ex._init_strategy = lambda: setattr(ex, "strategy", ex._strategy_name)
-    ex._apply_plan_tiling = lambda components=None: None
+    ex.tiled_again = []
+    ex._apply_plan_tiling = lambda components=None: ex.tiled_again.append(components)
 
     def steps(inputs, **_):
         log.append(("step", ex.plan, dict(ex.plan.component_tiling)))
@@ -242,3 +243,12 @@ def test_a_decode_session_gives_its_histories_back_before_it_is_planned_again(da
     daemon._plan_for({})
     assert daemon.log[:2] == ["history", "kept caches"] and daemon.log[2][0] == "solve"
     assert daemon._agent_kv is None and daemon._agent_folds == []
+
+
+def test_what_the_plan_moves_is_tiled_again_and_its_kept_size_forgotten(daemon, monkeypatch):
+    """The op tiling of the new plan, and on the Triton branch the slab size kept on disk for the former one."""
+    forgotten = []
+    monkeypatch.setattr("neurobrix.triton.replay.retire_component_size_cache", forgotten.append)
+    daemon.generate(prompt="a wave", height=960)
+    assert daemon._executor.tiled_again == [{"vae"}]
+    assert forgotten == (["vae"] if daemon.mode == "triton" else [])
