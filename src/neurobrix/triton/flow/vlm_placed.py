@@ -95,11 +95,13 @@ def _merged(run: Sequence[Any], count: Optional[int]) -> Tensor:
     return second.reshape(1, *second.shape) if second.ndim == 2 else second
 
 
-def sound_vectors(flow, vlm: Mapping[str, Any], audio_path: str, read: SoundReader) -> Tensor:
-    """The vectors [1, N, width] of the sound at `audio_path`, in the passes `read` makes of it."""
+def sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[Any], read: SoundReader) -> List[Tensor]:
+    """The vectors [1, N, width] of each of `sounds` (a path, or samples at the model's rate), in the passes `read`
+    makes of it; the components are loaded once for all of them."""
     component = read_fact(vlm, "audio_component", where=ORDER_WHERE, kind=str)
     projection = read_fact(vlm, "audio_projection_component", where=ORDER_WHERE, kind=str, nullable=True)
-    passes = read(flow.ctx, str(audio_path))
+    of_each = [read(flow.ctx, sound) for sound in sounds]
+    passes = [one for of_one in of_each for one in of_one]
     made = [run[0] for run in _runs_of(flow, component, (one.inputs for one in passes))]
     if projection is not None:
         name = sole_input(flow.ctx.pkg.cache_path, projection)
@@ -108,7 +110,8 @@ def sound_vectors(flow, vlm: Mapping[str, Any], audio_path: str, read: SoundRead
         if int(vectors.shape[1]) != one.count:
             raise RuntimeError(f"ZERO FALLBACK: '{projection or component}' made {int(vectors.shape[1])} vectors of a "
                                f"sound its tower's settings count {one.count} for.")
-    return _joined(made, 1)
+    vectors = iter(made)
+    return [_joined([next(vectors) for _ in of_one], 1) for of_one in of_each]
 
 
 def _kept_sound_vectors(flow, vlm: Mapping[str, Any], audio_path: str) -> Tensor:

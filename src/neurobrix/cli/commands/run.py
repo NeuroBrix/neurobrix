@@ -414,6 +414,9 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None):
     unread = ('audio', 'reference_audio') + (('input_image', 'input_video') if flow is None else ())
     if not asked or any(getattr(args, a, None) for a in unread):
         return None
+    from neurobrix.core.flow.base import hears_its_voice
+    if hears_its_voice((getattr(flow, 'flow', None) or {}).get('speech'), _mode):      # the voice is a sound too
+        return None
     return (int(asked) + request_visual_positions(flow)
             + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system')))
 

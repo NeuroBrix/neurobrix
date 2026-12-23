@@ -77,8 +77,14 @@ def sound_facts(cache_path, types: Sequence[str]) -> dict:
     return facts
 
 
-def _samples(audio_path: str, facts: dict) -> np.ndarray:
-    return sound_file(str(audio_path), facts["sound_loading"], facts["sample_rate"])
+def _samples(audio, facts: dict) -> np.ndarray:
+    """The samples of the sound at the path `audio`, or `audio` itself when it is samples at the model's own rate."""
+    return audio if isinstance(audio, np.ndarray) else sound_file(str(audio), facts["sound_loading"], facts["sample_rate"])
+
+
+def named(audio) -> str:
+    """How a refusal names a sound: its path, or the voice whose samples it is."""
+    return "the voice's own sound" if isinstance(audio, np.ndarray) else str(audio)
 
 
 def read_sound(audio_path: str, facts: dict) -> Sound:
@@ -90,27 +96,27 @@ def read_sound(audio_path: str, facts: dict) -> Sound:
     return _semicausal_log_mel(audio, facts)
 
 
-def whisper_windows(cache_path, audio_path: str) -> List[np.ndarray]:
-    """The log-mel [n_mels, frames] of each window of the sound at `audio_path`: one over its own length, or one per
+def whisper_windows(cache_path, audio) -> List[np.ndarray]:
+    """The log-mel [n_mels, frames] of each window of the sound `audio` (a path, or samples at the model's rate): one over its own length, or one per
     `n_samples` samples, as the container's `audio` block says."""
     facts = sound_facts(cache_path, ("whisper_mel",))
-    audio = _samples(audio_path, facts)
+    said, audio = named(audio), _samples(audio, facts)
     mel = lambda samples: mel_dsp.whisper_log_mel(samples, *(facts[k] for k in _COUNTS["whisper_mel"]))
     hop = facts["hop_length"]
     if facts["windowing"] == "whole":
         if len(audio) < hop:
-            raise RuntimeError(f"ZERO FALLBACK: {audio_path} holds {len(audio)} samples, too short for a frame of {hop}.")
+            raise RuntimeError(f"ZERO FALLBACK: {said} holds {len(audio)} samples, too short for a frame of {hop}.")
         return [mel(audio)]
     size = facts["n_samples"]
     windows = [audio[at:at + size] for at in range(0, len(audio), size)]
     return [mel(np.pad(w, (0, size - len(w))))[:, :-(-len(w) // hop)] for w in windows]
 
 
-def one_window(cache_path, audio_path: str) -> np.ndarray:
+def one_window(cache_path, audio) -> np.ndarray:
     """The log-mel [n_mels, frames] of a sound its model reads in one pass."""
-    windows = whisper_windows(cache_path, audio_path)
+    windows = whisper_windows(cache_path, audio)
     if len(windows) != 1:
-        raise RuntimeError(f"ZERO FALLBACK: {audio_path} makes {len(windows)} windows, and this model's flow reads one.")
+        raise RuntimeError(f"ZERO FALLBACK: {named(audio)} makes {len(windows)} windows, and this model's flow reads one.")
     return windows[0]
 
 

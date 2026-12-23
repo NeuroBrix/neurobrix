@@ -14,7 +14,7 @@ import pytest
 
 from neurobrix.core.flow.base import SPEECH_MODE
 from tests.unit.flow._component_dtypes import SIDES, Side
-from tests.unit.flow._vlm_walk import H, LM, TAP, Walk
+from tests.unit.flow._vlm_walk import AUDIO, H, LM, TAP, Walk, clip_at
 
 A, B, END = 1097, 1098, 1                                          # `a`, `b`, the end of a turn
 OPENS, CLOSES = 4, 5                                               # a speech contract's two tokens
@@ -94,7 +94,8 @@ def _host(rows):
     return np.asarray(rows.numpy())[0, :, 0].tolist()
 
 
-CFM = {"speech": {"condition_type": "hidden_text_merge", "tts_bos_token_id": OPENS, "tts_eos_token_id": CLOSES}}
+CFM = {"speech": {"condition_type": "hidden_text_merge", "tts_bos_token_id": OPENS, "tts_eos_token_id": CLOSES,
+                  "reference_turn": {"before": "", "after": ""}}}
 SPEAKS = {"global.mode": SPEECH_MODE}
 
 
@@ -104,7 +105,9 @@ SPEAKS = {"global.mode": SPEECH_MODE}
 def test_a_leg_that_merges_the_hidden_rows_receives_one_a_position(sense, cached, side, tmp_path, monkeypatch):
     side = Side(side, monkeypatch)
     received = _speech(side, monkeypatch, "speech_cfm", "SpeechCFMLeg")
-    walk = _walk(side, tmp_path, monkeypatch, "minicpm", sense, topology=CFM, resolved=SPEAKS, max_tokens=5)
+    walk = _walk(side, tmp_path, monkeypatch, "minicpm", sense, topology=CFM, max_tokens=5,
+                 resolved={**SPEAKS, "global.reference_audio": clip_at(tmp_path)})
+    walk.counts[AUDIO] *= 2                                         # the voice is a sound too
     walk.decode(monkeypatch, [A, B, END], cached)
     (given,), count = received, walk.host("global.input_ids").shape[1]
     assert walk.steps[0][0].endswith("say<bot><o>")

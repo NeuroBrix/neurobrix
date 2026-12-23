@@ -55,6 +55,7 @@ from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow.placed_prompt import LM_CONFIG, ORDER_WHERE, placed_prompt, places_patches_and_sounds, read_request, time_scale
+from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import chunked_attention_passes, strided_projection_pass, windowed_stem_pass
 from neurobrix.core.runtime.decode_bound import decode_bound
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
@@ -239,7 +240,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(dtype) for level in seen.levels]
         elif request.audio_path is not None:
-            vectors["audio"] = sound_vectors(self, vlm, request.audio_path, windowed_stem_pass)
+            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], windowed_stem_pass)[0]
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
                              [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
 
@@ -504,15 +505,17 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals and request.audio_path is not None:
             raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
                                "--input-video, not both.")
+        # a request for speech opens with the voice it speaks in: its sound is the first the model hears
+        voice = reference_turn(self.ctx.pkg.topology, self.ctx.pkg.cache_path, resolved)
         vis_src = aud_src = None                     # [n, width], as the graph's masked_scatter reads them
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        elif request.audio_path is not None:
-            aud_src = sound_vectors(self, vlm, request.audio_path, chunked_attention_passes).to(dtype)
-            aud_src = aud_src.reshape(-1, aud_src.shape[-1])
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             () if aud_src is None else [int(aud_src.shape[0])])
+        sounds = [*([] if voice is None else [voice.sound]), *([] if request.audio_path is None else [request.audio_path])]
+        heard = sound_vectors(self, vlm, sounds, chunked_attention_passes) if sounds else []
+        if heard:
+            aud_src = nbxtensor.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(dtype)
+        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals, [int(one.shape[1]) for one in heard], voice)
         ids = list(turn.ids)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
@@ -689,7 +692,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
         if request.audio_path is not None:
-            aud_embeds = sound_vectors(self, vlm, request.audio_path, strided_projection_pass).to(dtype)
+            aud_embeds = sound_vectors(self, vlm, [request.audio_path], strided_projection_pass)[0].to(dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
         turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
                              () if aud_embeds is None else [int(aud_embeds.shape[0])])
