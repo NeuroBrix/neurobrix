@@ -141,5 +141,5 @@ def test_a_run_nobody_bounds_is_planned_and_a_prompt_past_the_window_refused(mon
     assert P.run_prompt_tokens(tmp_path, "x" * 1000, DEFAULTS, None) == 1000
     with pytest.raises(P.ContextLengthExceeded):
         P.run_prompt_tokens(tmp_path, "x" * 1000, DEFAULTS, 4000)
-    with pytest.raises(MissingRuntimeValue, match="leaves no room"):
+    with pytest.raises(P.ContextLengthExceeded, match="leaves none to generate"):
         P.run_prompt_tokens(tmp_path, "x" * 4096, DEFAULTS, None)

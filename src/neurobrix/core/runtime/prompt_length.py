@@ -254,21 +254,21 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
     flow = (topology.get("flow") or {}).get("type")
-    tok = container_tokenizer(root) if tokenizer is None else tokenizer
     seq_len: Optional[int] = None
     if flow == "next_token_diffusion":
         from neurobrix.core.flow.audio_utils import speaker_prompt_ids
-        seq_len = len(speaker_prompt_ids(tok, prompt, defaults))
+        seq_len = len(speaker_prompt_ids(container_tokenizer(root) if tokenizer is None else tokenizer, prompt, defaults))
     elif flow == "dual_ar":
         from neurobrix.core.flow.dual_ar import prompt_length
-        seq_len = prompt_length(topology, defaults, tok, {"global.prompt": prompt, **(voice or {})})
+        seq_len = prompt_length(topology, defaults, container_tokenizer(root) if tokenizer is None else tokenizer,
+                                {"global.prompt": prompt, **(voice or {})})
     else:
         gen = str(generation_type(root) or "")
         if not gen.startswith("autoregressive"):
             return None
         from neurobrix.core.flow.audio_utils import words_to_say
         seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system,
-                                chat_mode=chat_mode, tokenizer=tok)
+                                chat_mode=chat_mode, tokenizer=tokenizer)
     if check_window:
         refuse_past_window(seq_len, defaults, asked, max_context=max_context)
     return seq_len
