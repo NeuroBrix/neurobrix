@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from neurobrix.core.runtime.resolution.denoiser_step import timestep_in
 from neurobrix.core.runtime.run_seed import run_seed
 from tests.unit.decoder_facts import Executor
 
@@ -78,12 +79,17 @@ def _dag(names, embed_rows=None):
     return {"tensors": tensors}
 
 
-def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_outputs=3, resolved=None, decoder=None):
+def _engine(tmp_path, sp, to_np, from_np, dtype, enc_inputs=ENCODER_INPUTS, enc_outputs=3, resolved=None, decoder=None,
+            timestep_dtype="float32"):
     """A flow handler whose three speech components are numpy fakes recording what they receive (`decoder`: the
     flow decoder's output from its inputs, when given). The plan computes those three components in `dtype`, and no
     other: a dtype asked for a component the container does not name is a KeyError."""
     _write_constants(tmp_path)
     comps = sp["components"]
+    if timestep_dtype:
+        place = tmp_path / "components" / comps["flow_decoder"]
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "profile.json").write_text(json.dumps({"config": {"timestep_dtype": timestep_dtype}}))
     calls = {"enc": [], "dec": [], "voc": []}
     res = dict(resolved or {})
     executors = {comps["flow_encoder"]: types.SimpleNamespace(_dag=_dag(enc_inputs, 6561)),
@@ -371,6 +377,22 @@ def test_a_solver_step_moves_the_noise_by_the_cfg_combine_at_the_container_s_rat
 
 #: the sampling a T3 container declares (contract 2.7.3, min_p 2.7.3 amendment 6); the flows read it, never a literal
 _SAMPLING = {"temperature": 0.8, "top_p": 0.95, "min_p": 0.05, "repetition_penalty": 1.2}
+
+
+@BRANCHES
+def test_the_solver_s_step_takes_the_dtype_the_container_names(branch, monkeypatch, tmp_path):
+    """`config.timestep_dtype` of the flow decoder: its steps are the creator's cast of the grid."""
+    _resolved, calls = _speak(branch, monkeypatch, tmp_path, _speech(), timestep_dtype="bfloat16")
+    grid = [1.0 - np.cos(v * 0.5 * np.pi) for v in np.linspace(0.0, 1.0, len(calls["dec"]) + 1)][:-1]
+    fed = [float(c["t"][0]) for c in calls["dec"]]
+    assert fed == [timestep_in("bfloat16", t) for t in fed] and fed != [np.float32(t) for t in grid]
+    np.testing.assert_allclose(fed, grid, rtol=2 ** -8)
+
+
+@BRANCHES
+def test_a_flow_decoder_that_names_no_step_dtype_is_refused(branch, monkeypatch, tmp_path):
+    with pytest.raises(RuntimeError, match="profile.json"):
+        _speak(branch, monkeypatch, tmp_path, _speech(), timestep_dtype=None)
 
 
 def _tts_ctx(tmp_path, resolved, speech=True, defaults=None, persistent=True):

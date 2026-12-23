@@ -50,7 +50,7 @@ from neurobrix.core.dtype.entry_width import enters_at_built_width
 from neurobrix.triton.prism.layer_partition import is_seam_tensor
 from neurobrix.kernels.classification import canonical_aten
 from neurobrix.triton import dtype as _tdt
-from neurobrix.core.dtype.built_island import is_built_fp32_island   # the engines' one predicate
+from neurobrix.core.dtype.built_island import is_built_fp32_island, is_built_fp64   # the engines' one predicate
 from neurobrix.core.dtype.op_classes import fp16_gemm_ops, fp16_need_fp32_ops
 from neurobrix.triton.weight_loader import stored_dtype_in_compute
 import nbxtensor.dtype.itemsize as _itemsize
@@ -195,8 +195,8 @@ class PrecisionContract:
     amp: bool = True
 
 
-def conservative_contract(why: str) -> PrecisionContract:
-    return PrecisionContract(False, frozenset(), frozenset(), why)
+def conservative_contract(why: str, pins: frozenset = frozenset()) -> PrecisionContract:
+    return PrecisionContract(False, pins, frozenset(), why)
 
 
 def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, Any]],
@@ -221,13 +221,15 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
         # priced for a copy no run makes - the reference GPU host's reading, 2026-11-10 18:16)
         return PrecisionContract(False, frozenset(), frozenset(), "the flow runs this head with AMP off", amp=False)
     c = str(compute_dtype).replace("torch.", "")
-    if c != "float16":                                   # precision_contract.py:231-233
-        return conservative_contract(f"compute dtype {c}: the contract exists for float16 only")
-    from neurobrix.core.runtime import precision_contract as _pc
     from neurobrix.core.dtype import calibration as _cal
+    pins = _cal.fp32_contract_op_uids(dag)               # the islands the ops state themselves, whatever the record
+    if c != "float16":                                   # precision_contract.py:231-233
+        return conservative_contract(f"compute dtype {c}: the contract exists for float16 only",
+                                     pins if c == "bfloat16" else frozenset())
+    from neurobrix.core.runtime import precision_contract as _pc
     forced = _pc._env_force()                            # :234-236
     if forced is False:
-        return conservative_contract(f"{_pc.FLAG_ENV}=0")
+        return conservative_contract(f"{_pc.FLAG_ENV}=0", pins)
     record = _pc.load_calibration(cache_path, component_name, None)
     why_none = "no calibration record"
     if record is not None and (record.passes < 1 or not record.max_abs):
@@ -237,13 +239,13 @@ def plan_time_contract(cache_path, component_name: str, dag: Optional[Dict[str, 
                                   f"graph than this one")
     if record is None:
         if forced is True:                               # :238-243
-            return PrecisionContract(True, frozenset(), _pc.narrowable_op_uids(dag),
+            return PrecisionContract(True, pins, _pc.narrowable_op_uids(dag) - pins,
                                      f"{_pc.FLAG_ENV}=1 with {why_none}")
-        return conservative_contract(why_none)
+        return conservative_contract(why_none, pins)
     if forced is not True and any(v == "conservative" for v in (record.prefer or {}).values()):
         return conservative_contract(
             f"calibration {record.graph_signature} prefers the conservative path on "
-            f"{sorted(k for k, v in record.prefer.items() if v == 'conservative')}")
+            f"{sorted(k for k, v in record.prefer.items() if v == 'conservative')}", pins)
     import os
     from neurobrix.core.config.loader import get_precision_calibration_policy
     headroom = os.environ.get(_pc.HEADROOM_ENV)          # :263-266
@@ -458,7 +460,8 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                 out[tid] = (seams or {}).get(tid, name)
             else:
                 out[tid] = (_cached_storage_dtype(name, stores_fp64)
-                            if enters_at_built_width(_cached_itemsize(name), _cached_itemsize(c), tensors, _cached_itemsize) else c)
+                            if enters_at_built_width(_cached_itemsize(name), _cached_itemsize(c), tensors, _cached_itemsize,
+                                                     meta) else c)
         else:
             out[tid] = rule.weight_dtype(tid, name)
 
@@ -660,9 +663,8 @@ class _Rules:
     def embedded_constant(self, tid: str) -> bool:
         """A constant embedded in graph.json (`GraphExecutor._load_constants_from_graph`), bound by
         the engine's constant rule rather than its weight loader; a computable one is computed."""
-        meta = self.tensors.get(tid) or {}
-        from neurobrix.core.runtime.stored_constants import carries_constant
-        return bool(meta.get("constant") and carries_constant(meta) and not meta.get("is_computable"))
+        from neurobrix.core.runtime.stored_constants import embedded_constant
+        return embedded_constant(self.tensors.get(tid))
 
     def mm_store(self, a: str, b: str, m: Optional[int], force: bool = False) -> str:
         """The Triton mm/addmm store dtype - `mm` operand alignment (wrappers.py:2178-2224)
@@ -808,6 +810,8 @@ class _TritonRules(_Rules):
         # triton_sequential wraps `custom::rms_norm` with no op_uid (sequential.py:176-179):
         # islands and the narrow set never reach it there.
         seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
+        if self.half and is_built_fp64(op):
+            return _cached_storage_dtype("float64", self.stores_fp64)
         if self.half and not seq_rms and uid in self.contract.fp32_op_uids:
             return "float32"
         if (self.half and not seq_rms and uid in self.contract.narrow_op_uids
@@ -835,6 +839,8 @@ class _TritonRules(_Rules):
         if not fl or name in _CASTS or name == "gated_delta_rule":
             return []
         seq_rms = self.tseq and op.get("op_type") == "custom::rms_norm"
+        if self.half and is_built_fp64(op):
+            return [(t, "float32") for t, d in fl if d in _HALF]
         if self.half and not seq_rms and (uid in self.contract.fp32_op_uids or (
                 uid in self.contract.narrow_op_uids and name in _tdt.AMP_FP32_OPS)):
             return self._copies(fl, "float32")
@@ -1030,7 +1036,7 @@ class _AtenRules(_Rules):
         return _cached_storage_dtype(name, False)
 
     def complex_dtype(self, name: str) -> str:
-        # `_make_complex_output_wrapper` is a floor, never a leveller (engine.py:859-887):
+        # `_make_floor_wrapper` is a floor, never a leveller (engine.py:859-887):
         # the built complex type is kept, complex128 included.
         return name
 
@@ -1068,6 +1074,8 @@ class _AtenRules(_Rules):
 
         def to(target):
             return [(t, target) for t, d in fl if d != target]
+        if is_built_fp64(op):           # `_make_floor_wrapper`: a half operand raised, a wider one read as it is
+            return [(t, "float32") for t, d in fl if d in _HALF]
         if uid in self.contract.fp32_op_uids:                               # :851-854
             return to("float32")
         if name == "rms_norm":
@@ -1114,6 +1122,8 @@ class _AtenRules(_Rules):
                                      or name.startswith("new_")
                                      or name in ATEN_AMP_CREATION_FILL_OPS):
             return self.remap_explicit(explicit)                            # :700-701
+        if is_built_fp64(op):
+            return "float64"                # `_make_floor_wrapper`: the operands' width kept, whatever the class
         if uid in self.contract.fp32_op_uids:                               # :708-711
             return "float32"
         r = self._class_rule(uid, op, name, fl, ins)

@@ -362,21 +362,22 @@ def _reads_key(reads: dict):
 def built_island_uids(ops: dict, graph_dtype, cdtype) -> frozenset:
     """The ops `TritonDtypeEngine.wrap_op` wraps fp32 for the BUILD's own fp32 island (core/dtype/built_island,
     2026-10-25) - in wrap_op's order: under a half compute dtype, an op that is no self-managed wrapper, in the
-    AMP_FP16 class, whose built floating inputs and output are all float32 inside a half graph. The wrap is the one a
+    AMP_FP16 class, whose built floating inputs and output are all float32 inside a half graph; or any op the build ran
+    in float64 (`is_built_fp64`), which wrap_op wraps the same way ahead of every class. The wrap is the one a
     contract island gets (`_wrap_fp32`: every float operand cast to fp32, `_NBX_COMPUTE_DTYPE` fp32 for the call), so
     the launcher forms the same keys for both - the key derivation reads them through one set. Allegro-TI2V's
     conditioning conv and CogVideoX's (aten.convolution, built fp32 in a float16 graph) were keyed half here while
     the launcher formed depthwise_conv2d_kernel fp32 (chain52, 2026-10-25 08:25; the Apple class alike)."""
     if cdtype not in ("float16", "bfloat16"):
         return frozenset()
-    from neurobrix.core.dtype.built_island import is_built_fp32_island
+    from neurobrix.core.dtype.built_island import is_built_fp32_island, is_built_fp64
     from neurobrix.triton import dtype as _tdt
     out = set()
     for uid, op in ops.items():
         name = op.get("op_type", "").split("::")[-1].split(".")[0]
-        if name in _tdt._SELF_MANAGED_OPS or name not in _tdt.AMP_FP16_OPS:
-            continue
-        if is_built_fp32_island(op, graph_dtype):
+        island = (name in _tdt.AMP_FP16_OPS and name not in _tdt._SELF_MANAGED_OPS
+                  and is_built_fp32_island(op, graph_dtype))
+        if island or is_built_fp64(op):
             out.add(uid)
     return frozenset(out)
 

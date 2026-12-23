@@ -492,7 +492,7 @@ class TritonDtypeEngine:
             # throughout is at its width, not wider (orpheus-3b, 2026-10-18).
             from neurobrix.core.dtype.entry_width import enters_at_built_width
             if not enters_at_built_width(_itemsize.itemsize(graph_dt), _itemsize.itemsize(self.compute_dtype),
-                                          graph_tensors, _itemsize.itemsize):
+                                          graph_tensors, _itemsize.itemsize, meta):
                 return self.compute_dtype
             return self.storage_dtype(graph_dt)
         return graph_dt
@@ -563,8 +563,8 @@ class TritonDtypeEngine:
             return False
         if op_uid is not None and op_uid in getattr(self, "_fp32_op_uids", ()):
             return False
-        from neurobrix.core.dtype.built_island import is_built_fp32_island
-        return not is_built_fp32_island(op_record, self.graph_dtype)
+        from neurobrix.core.dtype.built_island import is_built_fp32_island, is_built_fp64
+        return not (is_built_fp32_island(op_record, self.graph_dtype) or is_built_fp64(op_record))
 
     @property
     def fp32_op_uids(self):
@@ -606,6 +606,11 @@ class TritonDtypeEngine:
         # The calibration record's islands come FIRST: a pinned op computes
         # in fp32 and keeps its fp32 output whatever its AMP class - a
         # self-managed conv included (its wrapper follows the fp32 inputs).
+        # An op the build ran in float64 computes and stores at the widest float this branch holds, ahead of the
+        # record's narrow set and of the classes.
+        from neurobrix.core.dtype.built_island import is_built_fp64
+        if is_built_fp64(op_record) and self.compute_dtype in (DType.float16, DType.bfloat16):
+            return self._wrap_complex_output(func) if self.stores_fp64 else self._wrap_fp32(func)
         if op_uid is not None and self.compute_dtype in (DType.float16, DType.bfloat16):
             if op_uid in getattr(self, "_fp32_op_uids", ()):
                 return self._wrap_fp32(func)

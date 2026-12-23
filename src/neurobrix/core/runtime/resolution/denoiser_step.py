@@ -42,6 +42,14 @@ def timestep_in(dtype: str, timestep: float) -> float:
     return struct.unpack(code, struct.pack(code, timestep))[0]
 
 
+def creator_timestep_dtype(cache_path: Any, component: str) -> str:
+    """The dtype the creator gives the step `component` receives (`config.timestep_dtype`), refused by name when absent
+    or outside its closed set: an image or video denoiser, a speech head's, a sound flow decoder's."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    return read_fact(config, "timestep_dtype", where=where, kind=str, allowed=TIMESTEP_DTYPES)
+
+
 def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
     """The step convention `component` declares: `timestep_dtype`, `timestep_scale`, `timestep_convention`,
     `output_sign`, `cfg_formula`, each refused by name when absent, mistyped or outside its closed set."""
@@ -57,7 +65,7 @@ def denoiser_step_convention(cache_path: Any, component: str) -> Dict[str, Any]:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} declares timestep_convention "
                               f"one_minus_t_over_1000 with timestep_scale {scale!r}; the contract requires 1.0 with it.")
     return {
-        "timestep_dtype": read_fact(config, "timestep_dtype", where=where, kind=str, allowed=TIMESTEP_DTYPES),
+        "timestep_dtype": creator_timestep_dtype(cache_path, component),
         "timestep_scale": scale,
         "timestep_convention": convention,
         "output_sign": read_fact(config, "output_sign", where=where, kind=int, allowed=OUTPUT_SIGNS),

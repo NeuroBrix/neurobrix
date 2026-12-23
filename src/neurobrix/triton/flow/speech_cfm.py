@@ -42,6 +42,7 @@ from nbxtensor.random import SeededDrawStream, seeded_gaussian
 from nbxtensor.memory import needs_move, transfer_tensor
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
+from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
     ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
     is_causal_backbone_dag, speaker_key, speech_contract,
@@ -306,7 +307,7 @@ class SpeechCFMLeg(FlowLeg):
         x = Tensor.from_numpy(
             seeded_gaussian(seed, (1, mel_bins, _Tm)).astype(np.float32),
             device=self._dev)
-        ts = cfm_time_grid(voc, n_steps)
+        ts, t_dtype = cfm_time_grid(voc, n_steps), creator_timestep_dtype(self.ctx.pkg.cache_path, slots["flow_decoder"])
         spk_f = spk_p.to(DType.float32)
         mu_in = nbxtensor.cat(
             [mu, nbxtensor.zeros(tuple(mu.shape), dtype=mu.dtype)], dim=0)
@@ -321,7 +322,7 @@ class SpeechCFMLeg(FlowLeg):
         for stp in range(1, n_steps + 1):
             x_in = nbxtensor.cat([x, x], dim=0)
             t_in = Tensor.from_numpy(
-                np.full((2,), float(t_cur), dtype=np.float32), device=self._dev)
+                np.full((2,), timestep_in(t_dtype, float(t_cur)), dtype=np.float32), device=self._dev)
             dphi = self._run(
                 slots["flow_decoder"], x=x_in, mask=mask_in,
                 mu=mu_in, t=t_in,
