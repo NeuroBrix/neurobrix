@@ -77,6 +77,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
+from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
@@ -6741,7 +6742,7 @@ class PrismSolver:
             # model cannot have is not a refusal, it is a wrong question.
             latent_h, latent_w = _h, _w
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # The fixed rule: the activation per latent pixel is the component's own constant (the
         # estimate at this request divided by its latent area), and the tile is the largest
         # square whose activation fits the rung's tile budget - independent of the request's
@@ -6749,8 +6750,7 @@ class PrismSolver:
         frac = budget_bytes / full_act
         bytes_per_pixel = full_act / float(max(1, latent_h * latent_w))
         tile_size = int(math.sqrt(budget_bytes / bytes_per_pixel))
-        if window_alignment > 1:
-            tile_size = (tile_size // window_alignment) * window_alignment
+        tile_size = (tile_size // window_alignment) * window_alignment if window_alignment > 1 else tile_size
         # THE LADDER'S OTHER HALF (2026-09-21): the extent handed to the kernels is snapped
         # DOWN onto the vendor profile's tile lattice (`tiling.extent_lattice`, 16 on Volta -
         # the measurement is beside the value in volta.yml: 457 → 717.9 s, 448 → 40.9 s under
@@ -6968,7 +6968,7 @@ class PrismSolver:
                 comp_name, f"the request {num_frames}x{height}x{width} is off the lattice its tiles are "
                            f"placed on ({sp_ratio} pixels" + ("" if causal else f", {t_ratio} frames") + ")")
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # Spatial tile lattice: multiples of the compression ratio (latent
         # grid exactness) and of any window alignment.
         lat = sp_ratio * window_alignment // math.gcd(sp_ratio, window_alignment)
@@ -8737,9 +8737,7 @@ class PrismSolver:
                         _man = getattr(container, _attr, None) or {}
                         if isinstance(_man, dict):
                             _family = str(_man.get("family") or "")
-                    if not _family:
-                        _topo = getattr(container, "topology", None) or {}
-                        _family = str(_topo.get("family") or "")
+                    # manifest.family is required by contract (no legacy topology.family fallback)
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
                 # A MoE LM packaged under another family is fused by the runtime once its flow

@@ -136,7 +136,7 @@ def _dense(shape) -> List[int]:
     return strides
 
 
-def _view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
+def view_strides(uid: str, op: Dict[str, Any], src, src_strides: Optional[List[int]], out) -> Optional[List[int]]:
     """The strides of the view `op`'s output `out` (its shape at the request), from its input's (`src`, `src_strides`)
     and the op's own arguments (`view_arguments`, which refuses a view whose arguments do not settle its layout); None where
     they cannot be followed: a reshape of a strided input, or an input whose strides are not known."""
@@ -196,7 +196,7 @@ def _layout_kind(shape, strides: Optional[List[int]]) -> Optional[str]:
 def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Dict[str, Optional[str]], Dict[str, str]]:
     """({op uid: its segment, None for an eager op}, {tensor: the step's buffer it lives in, None for none}, {a view
     that is not contiguous: its layout, `_layout_kind`}): a view lives in its input's buffer, a captured op's other
-    outputs in their own and dense. A view's strides follow its chain of views (`_view_strides`): a later view that
+    outputs in their own and dense. A view's strides follow its chain of views (`view_strides`): a later view that
     gives a dense layout back is read dense."""
     seg_of: Dict[str, Optional[int]] = {}
     root: Dict[str, Optional[str]] = {}
@@ -216,7 +216,7 @@ def _segments(profiler, eager, symbol_map) -> Tuple[Dict[str, Optional[int]], Di
             if view:
                 src = profiler.tensor_shape(ins[0], symbol_map)
                 out = profiler.tensor_shape(t, symbol_map)
-                strides[t] = _view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
+                strides[t] = view_strides(uid, op, src, strides.get(ins[0], _dense(src)), out)
                 if kind := _layout_kind(out, strides[t]):
                     layout[t] = kind
         made.update(outs)

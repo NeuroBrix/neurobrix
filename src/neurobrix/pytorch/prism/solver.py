@@ -71,8 +71,9 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
+from neurobrix.core.config.container_contract import window_alignment_of
 from neurobrix.core.runtime.first_measure import naming, unmeasured_said
-from neurobrix.core.runtime.op_arguments import adds_unscaled, graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, op_argument
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from neurobrix.pytorch import tiling_sizes as _tiling   # the PyTorch branch's own tiling rules (pytorch/tiling.yml)
@@ -3087,10 +3088,10 @@ class PrismSolver:
             if len(w) != 5 or len(x) != 5:
                 continue
             at = op.get("attributes") or {}
-            if graph_argument(at, "transposed", 6, False):
+            if op_argument(at, "transposed", 6, op="aten::convolution", when_none=False):
                 continue
-            need, _frame = _tiling.conv3d_need(x, w, graph_argument(at, "stride", 3, 1), graph_argument(at, "padding", 4, 0),
-                                           graph_argument(at, "dilation", 5, 1), dtype_bytes, dtype_bytes)
+            need, _frame = _tiling.conv3d_need(x, w, op_argument(at, "stride", 3, op="aten::convolution", when_none=1), op_argument(at, "padding", 4, op="aten::convolution", when_none=0),
+                                           op_argument(at, "dilation", 5, op="aten::convolution", when_none=1), dtype_bytes, dtype_bytes)
             if need and need > budget_bytes:
                 out.append(uid)
         return out
@@ -6141,7 +6142,7 @@ class PrismSolver:
             # model cannot have is not a refusal, it is a wrong question.
             latent_h, latent_w = _h, _w
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # The fixed rule: the activation per latent pixel is the component's own constant (the
         # estimate at this request divided by its latent area), and the tile is the largest
         # square whose activation fits the rung's tile budget - independent of the request's
@@ -6149,8 +6150,7 @@ class PrismSolver:
         frac = budget_bytes / full_act
         bytes_per_pixel = full_act / float(max(1, latent_h * latent_w))
         tile_size = int(math.sqrt(budget_bytes / bytes_per_pixel))
-        if window_alignment > 1:
-            tile_size = (tile_size // window_alignment) * window_alignment
+        tile_size = (tile_size // window_alignment) * window_alignment if window_alignment > 1 else tile_size
         # THE LADDER'S OTHER HALF (2026-09-21): the extent handed to the kernels is snapped
         # DOWN onto the vendor profile's tile lattice (`tiling.extent_lattice`, 16 on Volta -
         # the measurement is beside the value in volta.yml: 457 → 717.9 s, 448 → 40.9 s under
@@ -6367,7 +6367,7 @@ class PrismSolver:
                 comp_name, f"the request {num_frames}x{height}x{width} is off the lattice its tiles are "
                            f"placed on ({sp_ratio} pixels" + ("" if causal else f", {t_ratio} frames") + ")")
 
-        window_alignment = config.get("window_size", 1) or 1
+        window_alignment = window_alignment_of(config)
         # Spatial tile lattice: multiples of the compression ratio (latent
         # grid exactness) and of any window alignment.
         lat = sp_ratio * window_alignment // math.gcd(sp_ratio, window_alignment)
@@ -7994,9 +7994,7 @@ class PrismSolver:
                         _man = getattr(container, _attr, None) or {}
                         if isinstance(_man, dict):
                             _family = str(_man.get("family") or "")
-                    if not _family:
-                        _topo = getattr(container, "topology", None) or {}
-                        _family = str(_topo.get("family") or "")
+                    # manifest.family is required by contract (no legacy topology.family fallback)
                 except Exception:  # noqa: BLE001 - a container without a family still plans
                     _family = ""
                 # A MoE LM packaged under another family is fused by the runtime once its flow

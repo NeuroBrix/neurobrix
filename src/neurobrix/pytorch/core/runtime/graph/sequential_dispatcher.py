@@ -376,60 +376,7 @@ class NativeATenDispatcher:
                         and inputs[3].dtype != q.dtype):
                     inputs[3] = inputs[3].to(q.dtype)
 
-        # [MULTI-RESOLUTION FIX] Upsample ops have hardcoded output_size from build time.
-        # When scale factors (scales_h, scales_w) are available, recompute output_size
-        # from actual input tensor dimensions to support multi-resolution inference.
-        if base_name in ("upsample_nearest2d", "upsample_bilinear2d", "upsample_bicubic2d",
-                         "_upsample_nearest_exact2d"):
-            # inputs[0] = input tensor
-            # inputs[1] = output_size (hardcoded from build time)
-            # inputs[2] = scales_h (if available)
-            # inputs[3] = scales_w (if available)
-            # _upsample_nearest_exact2d shares this exact arg layout.
-            if len(inputs) >= 4 and isinstance(inputs[0], torch.Tensor):
-                input_tensor = inputs[0]
-                scales_h = inputs[2]
-                scales_w = inputs[3]
-
-                # If scale factors are available and valid, recompute output_size
-                if scales_h is not None and scales_w is not None:
-                    if isinstance(scales_h, (int, float)) and isinstance(scales_w, (int, float)):
-                        # Get actual input spatial dimensions
-                        h_in = input_tensor.shape[2]
-                        w_in = input_tensor.shape[3]
-
-                        # Compute correct output size from actual input
-                        new_h = int(h_in * scales_h)
-                        new_w = int(w_in * scales_w)
-
-                        # Replace hardcoded output_size with computed value
-                        inputs[1] = [new_h, new_w]
-
-        # [MULTI-RESOLUTION FIX - 1D] Same for 1D upsample (Kokoro prosody
-        # predictor F0/N branches upsample the duration-expanded sequence x2).
-        # The built output_size froze 2*build_len (e.g. [68]); at a different
-        # runtime sum(durations) the frozen size mismatches the actual input
-        # (124 vs 68 → add broadcast crash). The compiled/triton paths already
-        # resolve the length from the actual tensor; recompute here from the
-        # scale so the op-by-op pytorch oracle matches them (R30 parity).
-        # aten::upsample_nearest1d(input, output_size, scales).
-        if base_name in ("upsample_nearest1d", "upsample_linear1d",
-                         "_upsample_nearest_exact1d"):
-            if len(inputs) >= 3 and isinstance(inputs[0], torch.Tensor) and inputs[0].dim() >= 3:
-                input_tensor = inputs[0]
-                # arg layouts differ: nearest1d(input, output_size, scales) →
-                # scale at idx 2; linear1d(input, output_size, align_corners,
-                # scales) → idx 2 is the align_corners BOOL, scale at idx 3. Pick
-                # the trailing NUMERIC (non-bool) scalar so both layouts work and
-                # fractional (downsample, e.g. 1/300) scales are honoured.
-                scale = None
-                for a in inputs[2:]:
-                    if isinstance(a, (int, float)) and not isinstance(a, bool):
-                        scale = a
-                if scale is not None and scale > 0:
-                    new_l = int(round(input_tensor.shape[2] * scale))
-                    if new_l > 0:
-                        inputs[1] = [new_l]
+        # Symbolic output_size from the graph is passed directly to ATen without recomputation.
 
         # An expand size that does not broadcast its input is a dimension frozen in the container: refused by
         # name (core/runtime/expand_size.py), never repaired with the input's own extent.
@@ -516,46 +463,13 @@ class NativeATenDispatcher:
                 inputs = ([inputs[0], inputs[1], inputs[2], _n, _c, _hxw]
                           + list(inputs[6:]))
 
-            # [DERIVED SIZES] upsample ops built from F.interpolate(scale_factor=)
-            # carry output_size=None + scale factors; the raw aten op resolves the
-            # null size to 0 ("input (W: 49920) and output (W: 0)"). Recompute the
-            # size from the LIVE input × scale - the sequential mirror of compiled
-            # _make_upsample (Kokoro F0 / HiFT SineGen resample class). Scales take
-            # precedence over a recorded size, exactly like the compiled wrapper
-            # (a baked build size must not survive at other lengths).
+            # ATen .vec overload (output_size=None + scale_factors list from F.interpolate(scale_factor=...))
             if (base_name.startswith(("upsample_", "_upsample_"))
-                    and inputs and isinstance(inputs[0], torch.Tensor)):
-                _x = inputs[0]
-                _rest = list(inputs[1:])
-                import os as _os_up
-                if _os_up.environ.get("NBX_DEBUG") == "1":
-                    logger.debug(f"[UPSAMPLE-DBG] {base_name} rest="
-                                 f"{[type(a).__name__ + ':' + repr(a)[:40] for a in _rest]}")
-                _scales = []
-                for _a in _rest[1:]:
-                    if isinstance(_a, (list, tuple)):
-                        _scales += [float(_s) for _s in _a
-                                    if isinstance(_s, (int, float))
-                                    and not isinstance(_s, bool)]
-                    elif (isinstance(_a, (int, float))
-                          and not isinstance(_a, bool)):
-                        _scales.append(float(_a))
-                _nsp = _x.dim() - 2
-                if _scales and _nsp >= 1 and len(_scales) >= _nsp:
-                    _sz = [int(round(_x.shape[2 + _i] * _scales[_i]))
-                           for _i in range(_nsp)]
-                    # aten's nearest overloads require EXACTLY ONE of
-                    # output_size/scales - null the scale-like args (bools =
-                    # align_corners stay), mirroring compiled's
-                    # F.interpolate(size=...) call form.
-                    _tail = [
-                        (None if (isinstance(_a, (list, tuple))
-                                  or (isinstance(_a, (int, float))
-                                      and not isinstance(_a, bool)))
-                         else _a)
-                        for _a in _rest[1:]
-                    ]
-                    inputs = [_x, _sz] + _tail
+                    and len(inputs) >= 3 and isinstance(inputs[0], torch.Tensor)
+                    and inputs[1] is None):
+                _vec_fn = getattr(getattr(torch.ops.aten, base_name, None), "vec", None)
+                if _vec_fn is not None:
+                    op_fn = _vec_fn
 
             # [UNIVERSAL KWARGS] Extract kwargs from graph attributes (SOURCE OF TRUTH)
             # This handles dtype, device, layout, memory_format for ALL ops universally

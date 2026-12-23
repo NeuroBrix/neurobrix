@@ -59,11 +59,12 @@ def _outdated(target: str, why: str, need: str, model_ref: str, hub_name: Option
     """The refusal of a container older than this engine reads: the running engine by its version, and the commands
     that replace the container - by the hub name it was installed under, or, unknown, by its model name."""
     from neurobrix import __version__
+    from neurobrix.core.config.container_contract import ContractRefusal
     fix = (f"    neurobrix remove {hub_name} && neurobrix import {hub_name}" if hub_name else
            f"    neurobrix remove {model_ref}\n"
            f"  then import it again from the hub (neurobrix import with the name the hub lists it under)")
-    return RuntimeError(f"NBX CONTAINER VERSION: container {target!r} {why}; NeuroBrix {__version__} requires "
-                        f"{need}.\n  FIX: Update / re-download the model container:\n{fix}")
+    return ContractRefusal(f"NBX CONTAINER VERSION: container {target!r} {why}; NeuroBrix {__version__} requires "
+                           f"{need}.\n  FIX: Update / re-download the model container:\n{fix}")
 
 
 def refuse_unsupported_nbx_container_version(
@@ -361,10 +362,10 @@ def get_nbx_op(onnx_op: str) -> str:
 
 # Required keys in manifest.json
 MANIFEST_REQUIRED_KEYS = [
-    "format_version",
+    "nbx_container_version",
     "model_name",
+    "family",
     "created_at",
-    "framework_source",
 ]
 
 # Required keys in graph.json (TensorDAG format)

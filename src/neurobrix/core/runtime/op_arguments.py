@@ -1,14 +1,13 @@
 """An op's call arguments, read where a built graph keeps them, for both engine branches.
 
 A built op records its call three ways: the positional `args`, the `kwargs` dict, and each argument again as a named
-attribute of the op. An argument is read at its schema position first, then in `kwargs`, then as the named attribute;
-absent everywhere, or recorded as None, it takes its schema default. A value the graph wraps
-(`{"type": "scalar", "value": v}`, `{"type": "list", "value": [...]}`,
+attribute of the op. An argument is read at its schema position first, then in `kwargs`, then as the named attribute.
+A value the graph wraps (`{"type": "scalar", "value": v}`, `{"type": "list", "value": [...]}`,
 `{"type": "dtype", "value": "torch.float32"}`) is read as `v`.
 
-The flags of an op whose kernel takes them as Python values are read here once per op, at compile time, so both
-branches hand their kernel the same values whatever form the graph recorded them in (a keyword-only flag recorded
-positionally, or carried only as a named attribute, reaches the kernel all the same).
+Absent and explicit `None` are distinct:
+- An argument absent everywhere is refused by name (`RuntimeError`).
+- An argument explicitly recorded as `None` (the ATen schema value for an optional parameter) returns `when_none`.
 
 Torch-free and library-free: plain graph data.
 """
@@ -16,23 +15,72 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
 
-# aten::bucketize.Tensor(Tensor self, Tensor boundaries, *, bool out_int32=False, bool right=False):
-# (name, schema position, default) of each flag.
-BUCKETIZE_FLAGS: Tuple[Tuple[str, int, bool], ...] = (("out_int32", 2, False), ("right", 3, False))
+# aten::bucketize.Tensor(Tensor self, Tensor boundaries, *, bool out_int32, bool right):
+# (name, schema position) of each flag (no default table).
+BUCKETIZE_POSITIONS: Tuple[Tuple[str, int], ...] = (("out_int32", 2), ("right", 3))
+
+_WRAPPED_TYPES = ("scalar", "list", "dtype", "layout", "device", "memory_format")
+_ABSENT = object()
 
 
-def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], default: Any) -> Any:
-    """The argument `name` (schema position `position`, None when it is keyword-only) of the op whose graph attributes
-    are `attrs`: its positional arg, else its kwarg, else its named attribute, else `default`; a scalar,
-    list or dtype wrapper unwrapped, None read as absent."""
+def _unwrap(raw: Any) -> Any:
+    if isinstance(raw, dict) and raw.get("type") in _WRAPPED_TYPES:
+        return raw.get("value")
+    return raw
+
+
+def _locate_argument(attrs: Dict[str, Any], name: str, position: Optional[int]) -> Any:
+    """Return the unwrapped argument value (including explicit None), or _ABSENT when absent everywhere."""
     args = attrs.get("args") or []
     kwargs = attrs.get("kwargs") or {}
-    for raw in (args[position] if position is not None and position < len(args) else None, kwargs.get(name), attrs.get(name)):
-        if isinstance(raw, dict) and raw.get("type") in ("scalar", "list", "dtype"):
-            raw = raw.get("value")
-        if raw is not None:
-            return raw
-    return default
+    saw_none = False
+    if position is not None and position < len(args):
+        v = _unwrap(args[position])
+        if v is not None:
+            return v
+        saw_none = True
+    if name in kwargs:
+        v = _unwrap(kwargs[name])
+        if v is not None:
+            return v
+        saw_none = True
+    if name in attrs:
+        v = _unwrap(attrs[name])
+        if v is not None:
+            return v
+        saw_none = True
+    return None if saw_none else _ABSENT
+
+
+def op_argument(
+    attrs: Dict[str, Any],
+    name: str,
+    position: Optional[int],
+    *,
+    op: str,
+    when_none: Any = None,
+) -> Any:
+    """Read mandatory ATen schema argument `name` at `position`, else `kwargs`, else named attribute.
+
+    Absent everywhere -> raises `RuntimeError` naming `op` and `name`.
+    Explicitly recorded as `None` -> returns `when_none` (ATen schema behavior for Optional args).
+    """
+    val = _locate_argument(attrs, name, position)
+    if val is _ABSENT:
+        raise RuntimeError(
+            f"ZERO FALLBACK: {op} is missing required argument {name!r} (pos={position}); "
+            f"this container is from an older format or incomplete - re-download it with "
+            f"`neurobrix remove <model> && neurobrix import <model>`."
+        )
+    if val is None:
+        return when_none
+    return val
+
+
+def optional_argument(attrs: Dict[str, Any], name: str, position: Optional[int]) -> Any:
+    """Read an optional (non-mandatory) argument, returning None when absent or explicitly None."""
+    val = _locate_argument(attrs, name, position)
+    return None if val is _ABSENT else val
 
 
 #: where each view's layout arguments sit: (name, position in the op's schema, default; None where the schema has none)
@@ -60,7 +108,8 @@ def view_arguments(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]
     with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
     said: Dict[str, Any] = {}
     for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = graph_argument(attrs, name, pos, default)
+        raw = optional_argument(attrs, name, pos)
+        raw = default if raw is None else raw
         said[name] = _number(raw)
         if said[name] is None:
             raise RuntimeError(f"ZERO FALLBACK: the view {uid} ({kind}) has the {name} {raw!r}, not a "
@@ -97,15 +146,17 @@ def mul_has_large_scalar(attrs: Dict[str, Any]) -> bool:
 def adds_unscaled(op: Dict[str, Any]) -> bool:
     """False for an add or a sub that scales its second operand (`alpha` other than 1): a pass that absorbs the op, or
     writes it into that operand, computes a + b."""
-    return graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
+    op_name = op.get("op_type") or op.get("op") or "aten::add"
+    return op_argument(op.get("attributes") or {}, "alpha", 2, op=op_name, when_none=1) == 1
 
 
 def stated_argument(attrs: Dict[str, Any], name: str, op: str) -> Any:
-    """The keyword argument `name` the graph states for its op `op` (`graph_argument`'s reading); an op that does not
-    state it is refused by name."""
-    value = graph_argument(attrs, name, None, None)
-    if value is None:
-        raise KeyError(f"ZERO FALLBACK: the graph's {op} states no '{name}' (it states {sorted(attrs.get('kwargs') or attrs)})")
+    """The keyword argument `name` the graph states for its op `op`; absent or None is refused by name."""
+    value = _locate_argument(attrs, name, None)
+    if value is _ABSENT or value is None:
+        raise KeyError(
+            f"ZERO FALLBACK: the graph's {op} states no '{name}' (it states {sorted(attrs.get('kwargs') or attrs)})"
+        )
     return value
 
 
@@ -120,15 +171,20 @@ def asks_only_a_dtype(attrs: Dict[str, Any]) -> bool:
     """An `aten::_to_copy` whose every argument beside `dtype` asks nothing: null, or a flag that is false. A device, a
     layout or a memory format it names makes it a transfer."""
     kwargs = attrs.get("kwargs") or {}
-    return all(graph_argument({"kwargs": kwargs}, name, None, False) is False for name in kwargs if name != "dtype")
+    for name in kwargs:
+        if name == "dtype":
+            continue
+        val = optional_argument({"kwargs": kwargs}, name, None)
+        if val is not None and val is not False:
+            return False
+    return True
 
 
 def bucketize_flags(attrs: Dict[str, Any]) -> Tuple[bool, bool]:
-    """(out_int32, right) of an `aten::bucketize` op. A flag that is not a bool is refused by name: the index each
-    element gets, or its dtype, would not be the build's."""
+    """(out_int32, right) of an `aten::bucketize` op. Absent or non-bool flags are refused by name."""
     flags = []
-    for name, position, default in BUCKETIZE_FLAGS:
-        value = graph_argument(attrs, name, position, default)
+    for name, position in BUCKETIZE_POSITIONS:
+        value = op_argument(attrs, name, position, op="aten::bucketize", when_none=None)
         if not isinstance(value, bool):
             raise ValueError(f"ZERO FALLBACK: aten::bucketize's {name} is {value!r}, not a bool")
         flags.append(value)

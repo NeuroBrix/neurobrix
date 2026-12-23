@@ -104,7 +104,7 @@ def test_prism_adds_the_scores_to_the_attentions_in_op_figure():
                          "o": {"shape": [1, 2, 64, 16], "dtype": "float32", "producer_op_uid": "aten.sdpa::0"}},
              "ops": {"aten.sdpa::0": {"op_type": "aten::scaled_dot_product_attention",
                                       "input_tensor_ids": ["q", "k", "v"], "output_tensor_ids": ["o"],
-                                      "attributes": {"args": []}}},
+                                      "attributes": {"args": [], "kwargs": {"is_causal": False}}}},
              "execution_order": ["aten.sdpa::0"], "input_tensor_ids": ["q", "k", "v"], "output_tensor_ids": ["o"]}
     base = ActivationProfiler(graph).estimate_peak_memory(dtype_bytes=4).peak_bytes
     with_scores = ActivationProfiler(graph).estimate_peak_memory(
@@ -182,7 +182,7 @@ def test_the_compiled_resolvers_attention_op_reaches_the_cut(monkeypatch):
     q = torch.empty(2, 24, 4096, 64, device="meta", dtype=torch.float16)
     r = CompiledOpResolver(torch.device("meta"), torch.float16, hardware=("apple", "apple_m4_pro"),
                            attention_budget=2 * 24 * 4096 * 4096 * 4 // 8)
-    fn = r.get_op_func("_scaled_dot_product_efficient_attention", {"args": []})
+    fn = r.get_op_func("_scaled_dot_product_efficient_attention", {"args": [], "kwargs": {"is_causal": False}})
     fn(q, q, q, None, False)
     assert seen, "the resolver's attention ran whole on a device that writes its scores, over the plan's budget"
 

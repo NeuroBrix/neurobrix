@@ -164,7 +164,7 @@ def _op_level_graph():
         "rms": {"op_type": "custom::rms_norm", "input_tensor_ids": ["s_out"], "output_tensor_ids": ["r_out"]},
         "rms2": {"op_type": "custom::rms_norm", "input_tensor_ids": ["s2_out"], "output_tensor_ids": ["r2_out"]},
         "vconv": {"op_type": "aten::convolution", "input_tensor_ids": ["v_in", "v_w"], "output_tensor_ids": ["v_out"],
-                  "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1]}},
+                  "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "transposed": False, "groups": 1}},
     }
     return {"tensors": tensors, "ops": ops, "execution_order": list(ops)}
 

@@ -7,7 +7,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from nbxtensor import tuning
 from nbxtensor.shape import contiguous_strides, is_contiguous
 
-from neurobrix.core.runtime.op_arguments import graph_argument, view_arguments
+from neurobrix.core.runtime.op_arguments import op_argument, optional_argument, view_arguments
 from neurobrix.core.runtime.operand_layout import Laid, Numbers
 
 #: the functions that run along axes, and where their schema writes them
@@ -35,8 +35,8 @@ class LibraryRules:
 
     def copied(self, op: Mapping[str, Any], operands: Sequence[Laid]) -> Iterable[int]:
         op_type, attrs = op["op_type"], op.get("attributes") or {}
-        turned = op_type == "aten::convolution" and bool(graph_argument(attrs, "transposed", 6, False))
-        axes = graph_argument(attrs, "dim", _AXES[op_type], None) if op_type in _AXES else None
+        turned = op_type == "aten::convolution" and bool(op_argument(attrs, "transposed", 6, op=op_type, when_none=False))
+        axes = optional_argument(attrs, "dim", _AXES[op_type]) if op_type in _AXES else None
         if axes is not None:
             axes = None if isinstance(axes, bool) else [int(d) for d in (axes if isinstance(axes, (list, tuple)) else (axes,))]
         return tuning.copied_operands(_SPELT.get(op_type, op_type), [tuning.OperandSpec(*one, _ANY_WIDTH) for one in operands],

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from neurobrix.pytorch.rng_pin import pinned_seed, pinned_normal, pinned_uniform
 from neurobrix.pytorch.core.runtime.graph.attribute_bound_ops import bound_op
 from neurobrix.core.optim.passes.dead_causal_mask import CAUSAL_FROM_MASK
-from neurobrix.core.runtime.op_arguments import gated_delta_facts, graph_argument, stated_argument
+from neurobrix.core.runtime.op_arguments import gated_delta_facts, op_argument, stated_argument
 from neurobrix.core.runtime.expand_size import expand_refusal   # a frozen expand size is refused by name
 
 
@@ -326,8 +326,8 @@ class CompiledOpResolver:
         if "scaled_dot_product" in op_name and "attention" in op_name:
             return self._make_attention(op_name, attrs, op_uid=op_uid)
         if op_name in ("upsample_nearest2d", "upsample_bilinear2d", "upsample_bicubic2d",
-                       "upsample_nearest1d", "upsample_linear1d",
-                       "_upsample_nearest_exact2d", "_upsample_nearest_exact1d"):
+                       "upsample_nearest1d", "upsample_linear1d", "upsample_nearest3d",
+                       "_upsample_nearest_exact2d", "_upsample_nearest_exact1d", "_upsample_nearest_exact3d"):
             return self._make_upsample(op_name)
         if op_name == "roll":
             return self._make_roll()
@@ -678,7 +678,7 @@ class CompiledOpResolver:
         # built attribute - otherwise a causal attention silently runs bidirectional
         # (future-token leakage). Mask-based models build is_causal=None and keep the
         # explicit-mask path below; non-causal encoders build is_causal=None too.
-        _attr_is_causal = _safe_is_causal(graph_argument(attrs, "is_causal", 5, False))
+        _attr_is_causal = _safe_is_causal(op_argument(attrs, "is_causal", 5, op="aten::scaled_dot_product_attention", when_none=False))
         _causal_from_mask = bool(attrs.get(CAUSAL_FROM_MASK))
 
         if base_name == "_scaled_dot_product_flash_attention_for_cpu":
@@ -787,72 +787,42 @@ class CompiledOpResolver:
         return standard_attention
 
     def _make_upsample(self, op_name: str) -> Callable:
-        """
-        Create upsample function with multi-resolution fix.
-
-        Graph contains hardcoded output_size from build time. When scale factors
-        are available, we recompute output_size from actual input dimensions.
-        """
+        """Dispatch upsample ops using the graph's resolved `output_size` directly (no recomputation),
+        or native ATen `.vec` / `F.interpolate(scale_factor=...)` when `output_size is None`."""
         raw_op = F.interpolate
         is_1d = op_name.endswith("1d")
-        # "_upsample_nearest_exact{1,2}d" → F.interpolate mode "nearest-exact"
-        # (half-pixel source sampling). For integer ×2 (every Wan VAE upsample)
-        # nearest and nearest-exact are bit-identical; they only diverge for
-        # non-integer scales - but routing to the faithful mode keeps parity.
+        is_3d = op_name.endswith("3d")
         if "nearest_exact" in op_name:
             mode = "nearest-exact"
         elif "nearest" in op_name:
             mode = "nearest"
-        elif "linear" in op_name:  # upsample_linear1d or upsample_bilinear2d
-            mode = "linear" if is_1d else "bilinear"
-        else:  # upsample_bicubic2d
+        elif "linear" in op_name:
+            mode = "linear" if is_1d else ("trilinear" if is_3d else "bilinear")
+        else:
             mode = "bicubic"
-        # Both nearest modes reject align_corners; linear/bicubic require it.
         _is_nearest = mode.startswith("nearest")
 
-        if is_1d:
-            # The build bakes a fixed output_size that won't track a dynamic input
-            # length (Kokoro F0/N prosody + decoder resample on the variable
-            # acoustic frame axis). Recompute the length from the LIVE input ×
-            # scale, mirroring the 2D fix below. The scale's arg position differs:
-            #   nearest1d(input, output_size, scales)             → scales = arg[2]
-            #   linear1d (input, output_size, align_corners, scales) → scales = arg[3]
-            nearest = _is_nearest
-
-            def upsample_wrapper_1d(input_tensor, output_size=None, a2=None, a3=None, *args, **kwargs):
-                if nearest:
-                    scales, align = a2, None
-                else:
-                    scales, align = a3, a2  # a2 is align_corners (a bool)
-                # bool is an int subclass - exclude it so align_corners can't be
-                # mistaken for a scale (that produced int(W*False)=0).
-                if isinstance(scales, (int, float)) and not isinstance(scales, bool):
-                    size = int(round(input_tensor.shape[-1] * scales))
-                elif isinstance(output_size, (list, tuple)):
-                    size = output_size[0]
-                else:
-                    size = output_size
-                ac = None if nearest else bool(align) if align is not None else False
-                if size is not None and size > 0:
-                    return raw_op(input_tensor, size=size, mode=mode, align_corners=ac)
-                return raw_op(input_tensor, scale_factor=scales, mode=mode, align_corners=ac)
-            return upsample_wrapper_1d
-
-        def upsample_wrapper(input_tensor, output_size=None, scales_h=None, scales_w=None, *args, **kwargs):
-            # Multi-resolution fix: if scales are provided, recompute output_size
-            if scales_h is not None and scales_w is not None:
-                if isinstance(scales_h, (int, float)) and isinstance(scales_w, (int, float)):
-                    h_in = input_tensor.shape[2]
-                    w_in = input_tensor.shape[3]
-                    output_size = (int(h_in * scales_h), int(w_in * scales_w))
-
-            if output_size is not None:
-                return raw_op(input_tensor, size=output_size, mode=mode,
-                             align_corners=None if _is_nearest else False)
+        def upsample_wrapper(input_tensor, output_size=None, *rest, **kwargs):
+            if _is_nearest:
+                ac = None
+                scale_args = rest
             else:
-                # Fallback: use scale_factor
-                return raw_op(input_tensor, scale_factor=(scales_h, scales_w), mode=mode,
-                             align_corners=None if _is_nearest else False)
+                ac = bool(rest[0]) if rest and rest[0] is not None else False
+                scale_args = rest[1:]
+            if output_size is not None:
+                size = list(output_size) if isinstance(output_size, (list, tuple)) else [int(output_size)]
+                if any(isinstance(s, (int, float)) and not isinstance(s, bool) for s in scale_args):
+                    aten_fn = getattr(torch.ops.aten, op_name, None)
+                    if aten_fn is not None:
+                        return aten_fn(input_tensor, size, *rest)
+                return raw_op(input_tensor, size=tuple(size), mode=mode, align_corners=ac)
+            if len(scale_args) == 1 and isinstance(scale_args[0], (list, tuple)):
+                sf = tuple(float(s) for s in scale_args[0])
+            else:
+                sf = tuple(float(s) for s in scale_args if isinstance(s, (int, float)) and not isinstance(s, bool))
+            if is_1d and len(sf) == 1:
+                sf = sf[0]
+            return raw_op(input_tensor, scale_factor=sf, mode=mode, align_corners=ac)
         return upsample_wrapper
 
     def _make_unfold_backward(self) -> Callable:

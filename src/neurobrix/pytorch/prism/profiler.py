@@ -24,7 +24,7 @@ from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
 from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
 from neurobrix.pytorch.prism.operand_rules import TorchRules
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
 
@@ -959,8 +959,8 @@ class ActivationProfiler:
         width = (widths[out_tid] if widths is not None and out_tid in widths
                  else self._compute_size([1], self.tensors.get(out_tid, {})))
         attrs = op.get("attributes") or {}
-        return int(tiled_conv2d_band_bytes(x_shape, w_shape, graph_argument(attrs, "stride", 3, 1),
-                                           graph_argument(attrs, "padding", 4, 0), graph_argument(attrs, "dilation", 5, 1),
+        return int(tiled_conv2d_band_bytes(x_shape, w_shape, op_argument(attrs, "stride", 3, op="aten::convolution", when_none=1),
+                                           op_argument(attrs, "padding", 4, op="aten::convolution", when_none=0), op_argument(attrs, "dilation", 5, op="aten::convolution", when_none=1),
                                            int(factor), int(width), int(width)))
 
     def tensor_shape(self, tid: str, symbol_map: Dict[str, int]) -> List[int]:
@@ -1288,7 +1288,7 @@ class ActivationProfiler:
             return self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
 
         def bytes_of(tid: str) -> int:
-            if widths is not None and tid in widths:
+            if widths is not None:
                 return math.prod(shape_of(tid)) * widths[tid]
             return self._compute_size(shape_of(tid), self.tensors.get(tid, {}))
 
@@ -1296,14 +1296,7 @@ class ActivationProfiler:
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
             for tid in deferred_at.get(op_uid, ()):     # a parked input, bound right before its first reader
-                shape = self._resolve_shape(self.tensors.get(tid, {}), symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[tid]
-                else:
-                    size = self._compute_size(shape, self.tensors.get(tid, {}))
+                size = bytes_of(tid)
                 live_tensors[tid] = size
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", tid, size)
@@ -1328,15 +1321,7 @@ class ActivationProfiler:
             op_is_zero_alloc = (op_uid in zero_set or
                                 op.get("op_type") in ZERO_ALLOC_OP_TYPES)
             for out_tid in output_tids:
-                tensor_meta = self.tensors.get(out_tid, {})
-                shape = self._resolve_shape(tensor_meta, symbol_map)
-                if widths is not None:
-                    numel = 1
-                    for dim in shape:
-                        numel *= dim
-                    size = numel * widths[out_tid]
-                else:
-                    size = self._compute_size(shape, tensor_meta)
+                size = bytes_of(out_tid)
 
                 storage.laid(op_uid, op, out_tid, shape_of)
                 if out_tid in held_tids:

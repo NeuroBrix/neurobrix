@@ -56,15 +56,16 @@ def _branch(ops, side, x, cos, sin, left_end=HALF, slice_dim=3, cat_dim=-1, add_
     p = f"t::{side}"
     ops[f"aten.mul::{side}c"] = _op("aten::mul", [x, cos], f"{p}_xc")
     ops[f"aten.slice::{side}l"] = _op("aten::slice", [x], f"{p}_l",
-                                      args=[_t(x), _s(slice_dim), _s(0), _s(left_end)])
+                                      args=[_t(x), _s(slice_dim), _s(0), _s(left_end), _s(1)])
     ops[f"aten.slice::{side}r"] = _op("aten::slice", [x], f"{p}_r",
-                                      args=[_t(x), _s(slice_dim), _s(right_start), _s(INT64_MAX)])
+                                      args=[_t(x), _s(slice_dim), _s(right_start), _s(INT64_MAX), _s(1)])
     ops[f"aten.neg::{side}"] = _op("aten::neg", [f"{p}_r"], f"{p}_n")
     ops[f"aten.cat::{side}"] = _op("aten::cat", [f"{p}_n", f"{p}_l"], f"{p}_rot",
                                    args=[{"type": "tensor_tuple", "tensor_ids": [f"{p}_n", f"{p}_l"]}, _s(cat_dim)])
     ops[f"aten.mul::{side}s"] = _op("aten::mul", [f"{p}_rot", sin], f"{p}_rs")
     ops[f"aten.add::{side}"] = _op("aten::add", [f"{p}_xc", f"{p}_rs"], f"{p}_out",
-                                   args=[_t(f"{p}_xc"), _t(f"{p}_rs")] + list(add_args))
+                                   args=[_t(f"{p}_xc"), _t(f"{p}_rs")] + list(add_args),
+                                   kwargs=({} if add_args else {"alpha": 1}))
     return f"{p}_out"
 
 
@@ -265,7 +266,7 @@ def _interleaved_dag():
         ops[f"aten.view::{side}"] = _op("aten::view", [f"{p}_st"], f"{p}_rot",
                                         args=[_t(f"{p}_st"), {"type": "list", "value": [B, -1, S, D]}])
         ops[f"aten.mul::{side}s"] = _op("aten::mul", [f"{p}_rot", "input::sin0"], f"{p}_rs")
-        ops[f"aten.add::{side}"] = _op("aten::add", [f"{p}_xc", f"{p}_rs"], f"{p}_out")
+        ops[f"aten.add::{side}"] = _op("aten::add", [f"{p}_xc", f"{p}_rs"], f"{p}_out", kwargs={"alpha": 1})
         outs.append(f"{p}_out")
     dag = _dag()
     dag.update(ops=ops, execution_order=list(ops), output_tensor_ids=outs)

@@ -65,8 +65,8 @@ class TorchRules:
         if op_type in ("aten::view", "aten::_unsafe_view"):
             strides = _viewed(*operands[0], shape)
         elif op_type in STORAGE_SHARERS:
-            from neurobrix.pytorch.prism.sequence_graph_reserve import _view_strides
-            strides = _view_strides(uid, op, *operands[0], shape)
+            from neurobrix.pytorch.prism.sequence_graph_reserve import view_strides
+            strides = view_strides(uid, op, *operands[0], shape)
         else:
             strides = _term_by_term(tuple(operands[:2])) if op_type in _TERM_BY_TERM else None
         return None if strides is None or _is_row_major(shape, tuple(strides)) else Laid(shape, tuple(strides))

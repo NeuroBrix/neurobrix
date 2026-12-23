@@ -117,7 +117,7 @@ def _dag():
                                                                       "kwargs": {}},
                                 "input_tensor_ids": ["input::c", "param::w"], "output_tensor_ids": ["t::k"]},
                 "aten::add::1": {"op_type": "aten::add", "attributes": {"args": [_T("input::x"), _T("t::k")],
-                                                                        "kwargs": {}},
+                                                                        "kwargs": {"alpha": 1}},
                                  "input_tensor_ids": ["input::x", "t::k"], "output_tensor_ids": ["t::y"]}},
         "execution_order": ["aten::mm::0", "aten::add::1"],
         DAG_KEY: ["input::c"],

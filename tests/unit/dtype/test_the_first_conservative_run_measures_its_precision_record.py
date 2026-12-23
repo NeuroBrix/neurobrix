@@ -49,7 +49,7 @@ def _dag(component, fusable=False):
     if fusable:
         ops = {
             "op_add": {"op_type": "aten::add", "input_tensor_ids": ["x", "r"], "output_tensor_ids": ["h"],
-                       "attributes": {"args": [t("x"), t("r")]}},
+                       "attributes": {"args": [t("x"), t("r")], "kwargs": {"alpha": 1}}},
             "op_norm": {"op_type": "custom::rms_norm", "input_tensor_ids": ["h", "param::w"],
                         "output_tensor_ids": ["n"], "attributes": {"args": [t("h"), t("param::w")], "epsilon": 1e-6}},
             "op_silu": {"op_type": "aten::silu", "input_tensor_ids": ["n"], "output_tensor_ids": ["s"],
@@ -63,7 +63,7 @@ def _dag(component, fusable=False):
             "op_mm": {"op_type": "aten::mm", "input_tensor_ids": ["x", "param::w"], "output_tensor_ids": ["h"],
                       "attributes": {"args": [t("x"), t("param::w")]}},
             "op_add": {"op_type": "aten::add", "input_tensor_ids": ["h", "r"], "output_tensor_ids": ["n"],
-                       "attributes": {"args": [t("h"), t("r")]}},
+                       "attributes": {"args": [t("h"), t("r")], "kwargs": {"alpha": 1}}},
             "op_mul": {"op_type": "aten::mul", "input_tensor_ids": ["n", "x"], "output_tensor_ids": ["y"],
                        "attributes": {"args": [t("n"), t("x")]}},
         }
@@ -366,7 +366,7 @@ def _decode_dag(component="model"):
         return {"type": "tensor", "tensor_id": tid}
     ops = {
         "op_add": {"op_type": "aten::add", "input_tensor_ids": ["input::x", "input::r"], "output_tensor_ids": ["h"],
-                   "attributes": {"args": [t("input::x"), t("input::r")]}},
+                   "attributes": {"args": [t("input::x"), t("input::r")], "kwargs": {"alpha": 1}}},
         "op_norm": {"op_type": "custom::rms_norm", "input_tensor_ids": ["h", "param::w"], "output_tensor_ids": ["n"],
                     "attributes": {"args": [t("h"), t("param::w")], "epsilon": 1e-6}},
         "op_silu": {"op_type": "aten::silu", "input_tensor_ids": ["n"], "output_tensor_ids": ["s"],

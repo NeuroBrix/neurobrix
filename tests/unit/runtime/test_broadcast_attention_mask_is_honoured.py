@@ -24,7 +24,7 @@ B, H, S, D = 2, 3, 9, 4          # S != D: the K layout is unambiguous from the 
 def _attention():
     resolver = CO.CompiledOpResolver(torch.device("cpu"), torch.float32)
     return resolver.get_op_func("scaled_dot_product_attention",
-                                {"args": [], "kwargs": {}, "nbx_k_pre_transposed": False})
+                                {"args": [], "kwargs": {"is_causal": False}, "nbx_k_pre_transposed": False})
 
 
 def _qkv(seed=0):

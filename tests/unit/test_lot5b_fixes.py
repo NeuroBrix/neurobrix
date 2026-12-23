@@ -71,7 +71,7 @@ def test_indexed_bmm_fusion_rewrites_and_covers_router():
                 "op_type": "aten::topk",
                 "input_tensor_ids": ["logits"],
                 "output_tensor_ids": ["topk_v", "topk_i"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "logits"}, {"type": "scalar", "value": 8}]},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "logits"}, {"type": "scalar", "value": 8}, {"type": "scalar", "value": -1}, {"type": "scalar", "value": True}, {"type": "scalar", "value": True}]},
             },
             "aten.view::0": {
                 "op_uid": "aten.view::0",

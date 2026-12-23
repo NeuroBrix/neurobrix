@@ -116,9 +116,9 @@ def test_compiled_sequence_residual_rms_norm_multi_consumer(monkeypatch):
     # add(x, res) -> res_next, consumed by custom::rms_norm AND downstream add(res_next, normed)
     dag = _make_base_dag(
         ops={
-            "op_add": {"op_type": "aten::add", "input_tensor_ids": ["x", "res"], "output_tensor_ids": ["res_next"], "args": [], "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}]}},
+            "op_add": {"op_type": "aten::add", "input_tensor_ids": ["x", "res"], "output_tensor_ids": ["res_next"], "args": [], "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}], "kwargs": {"alpha": 1}}},
             "op_norm": {"op_type": "custom::rms_norm", "input_tensor_ids": ["res_next", "param::w"], "output_tensor_ids": ["normed"], "args": [], "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "param::w"}], "epsilon": 1e-5}},
-            "op_out": {"op_type": "aten::add", "input_tensor_ids": ["res_next", "normed"], "output_tensor_ids": ["y"], "args": [], "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "normed"}]}},
+            "op_out": {"op_type": "aten::add", "input_tensor_ids": ["res_next", "normed"], "output_tensor_ids": ["y"], "args": [], "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "normed"}], "kwargs": {"alpha": 1}}},
         },
         execution_order=["op_add", "op_norm", "op_out"],
         tensors={
@@ -197,7 +197,7 @@ def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
                 "input_tensor_ids": ["x", "res"],
                 "output_tensor_ids": ["res_next"],
                 "args": [],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}]},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}], "kwargs": {"alpha": 1}},
             },
             "op_cast": {
                 "op_type": "aten::_to_copy",
@@ -224,7 +224,7 @@ def test_compiled_sequence_norm_cast_elision_and_residual_rms_norm(monkeypatch):
                 "input_tensor_ids": ["res_next", "normed"],
                 "output_tensor_ids": ["y"],
                 "args": [],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "normed"}]},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "res_next"}, {"type": "tensor", "tensor_id": "normed"}], "kwargs": {"alpha": 1}},
             },
         },
         execution_order=["op_add", "op_cast", "op_norm", "op_out"],
@@ -430,7 +430,7 @@ def test_compiled_sequence_fusion_wiring_guards():
                 "op_type": "aten::add",
                 "input_tensor_ids": ["x", "res"],
                 "output_tensor_ids": ["sum"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}]},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "res"}], "kwargs": {"alpha": 1}},
             },
             "op_norm": {
                 "op_type": "custom::rms_norm",
@@ -512,7 +512,7 @@ def test_compiled_sequence_skips_fusion_store_during_active_calibration():
                 "op_type": "aten::add",
                 "input_tensor_ids": ["x", "r"],
                 "output_tensor_ids": ["h"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "r"}]},
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "x"}, {"type": "tensor", "tensor_id": "r"}], "kwargs": {"alpha": 1}},
             },
             "op_norm": {
                 "op_type": "custom::rms_norm",

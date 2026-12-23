@@ -15,7 +15,7 @@ Called BEFORE CompiledSequence.compile() to transform the DAG in-place.
 
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from ..op_arguments import graph_argument, positional_scalars
+from ..op_arguments import op_argument, positional_scalars
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
     resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs, topk_k,
@@ -1890,9 +1890,9 @@ def _topk_selects_largest(op: Dict[str, Any]) -> bool:
     args = attrs.get("args") or []
     if args and not (isinstance(args[0], dict) and args[0].get("type") == "tensor"):
         vals = _scalar_args(op)
-        v = vals[2] if len(vals) > 2 and vals[2] is not None else graph_argument(attrs, "largest", None, True)
+        v = vals[2] if len(vals) > 2 and vals[2] is not None else op_argument(attrs, "largest", None, op="aten::topk", when_none=True)
     else:
-        v = graph_argument(attrs, "largest", 3, True)
+        v = op_argument(attrs, "largest", 3, op="aten::topk", when_none=True)
     if not isinstance(v, bool):
         raise ValueError(f"ZERO FALLBACK: aten::topk largest is {v!r}, not a bool")
     return v

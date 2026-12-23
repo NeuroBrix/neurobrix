@@ -24,9 +24,11 @@ def _graph(*ops):
     tensors, table = {"input::x": {"shape": ROWS, "dtype": "float16", "is_input": True, "input_name": "x"}}, {}
     for i, (kind, reads, arguments, makes) in enumerate(ops):
         tensors.update({t: {"shape": s, "dtype": "float16"} for t, s in makes.items()})
+        kw = {"alpha": 1} if kind == "add" else ({"approximate": "none"} if kind == "gelu" else ({"step": 1} if kind == "slice" and len(arguments) == 3 else {}))
         table[f"op{i}"] = {"op_type": f"aten::{kind}", "input_tensor_ids": reads, "output_tensor_ids": list(makes),
                            "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in reads]
-                                          + [{"type": "list" if isinstance(a, list) else "scalar", "value": a} for a in arguments]}}
+                                          + [{"type": "list" if isinstance(a, list) else "scalar", "value": a} for a in arguments],
+                                          "kwargs": kw}}
     return {"tensors": tensors, "ops": table, "execution_order": list(table),
             "input_tensor_ids": ["input::x"], "output_tensor_ids": [next(iter(ops[-1][3]))]}
 

@@ -10,7 +10,7 @@ from typing import Any, Callable, Collection, Dict, FrozenSet, List, Mapping, Op
 
 import nbxtensor.dtype.itemsize as _itemsize
 
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 
 #: a graph's convolution writes its arguments in this order after its input, its weight and its bias
 _ARGUMENTS = (("stride", 3, 1), ("padding", 4, 0), ("dilation", 5, 1), ("groups", 8, 1))
@@ -37,7 +37,7 @@ class DeclaredWorkspace:
         from nbxtensor.tuning import OperandSpec, conv3d_chunked_cost, conv3d_cost
         x_shape, w_shape, attrs, x_width, out_width = asked
         x, w = (OperandSpec(s, contiguous_strides(s), self._names[int(x_width)]) for s in (x_shape, w_shape))
-        stride, padding, dilation, groups = (graph_argument(attrs, *one) for one in _ARGUMENTS)
+        stride, padding, dilation, groups = (op_argument(attrs, n, pos, op="aten::convolution", when_none=d) for n, pos, d in _ARGUMENTS)
         cost = conv3d_chunked_cost if in_chunks else conv3d_cost
         priced = [cost(x, w, stride, padding, dilation, int(groups), bool(attrs.get("has_bias")),
                        self._names[int(out_width)], unit) for unit in self._units]
@@ -47,7 +47,7 @@ class DeclaredWorkspace:
         """The convolutions met that hold as much as `uid` or more when they run whole, and less in chunks; empty when
         `uid` is none of them."""
         def saved(one):
-            return not graph_argument(self._asked[one][2], "transposed", 6, False) and \
+            return not op_argument(self._asked[one][2], "transposed", 6, op="aten::convolution", when_none=False) and \
                 self._bytes(self._asked[one], True) < self._bytes(self._asked[one], False)
         if uid not in self._asked or uid in self._chunked or not saved(uid):
             return frozenset()
@@ -79,12 +79,12 @@ def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes:
         op = ops.get(uid, {})
         ins, at = op.get("input_tensor_ids") or [], op.get("attributes") or {}
         if ("convolution" not in op.get("op_type", "") or len(ins) < 2 or any(t not in tensors for t in ins[:2])
-                or graph_argument(at, "transposed", 6, False)):
+                or op_argument(at, "transposed", 6, op="aten::convolution", when_none=False)):
             continue
         x, w = (profiler._resolve_shape(tensors[t], symbols) for t in ins[:2])
         if len(w) != 5 or len(x) != 5:
             continue
-        stride, padding, dilation, _groups = (graph_argument(at, *one) for one in _ARGUMENTS)
+        stride, padding, dilation, _groups = (op_argument(at, n, pos, op="aten::convolution", when_none=d) for n, pos, d in _ARGUMENTS)
         need, _frame = conv3d_need(x, w, stride, padding, dilation, dtype_bytes, dtype_bytes)
         if need > budget_bytes:
             out.append(uid)
