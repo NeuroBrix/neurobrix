@@ -13,6 +13,7 @@ import shutil
 import stat
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -223,7 +224,6 @@ def _bar(args, event):
     `event` NDJSON lines under --json."""
     from neurobrix.cli.json_out import wants_json, NdjsonProgress
     if wants_json(args):
-        from functools import partial
         return partial(NdjsonProgress, event=event)
     from tqdm import tqdm
     return tqdm
@@ -233,28 +233,47 @@ def install_dictionaries(args, names) -> list:
     """Install each dictionary of `names` that is absent, its size said before its first byte; the refusals of those that
     could not be."""
     from neurobrix.core.components import dictionaries
+    return _install_each(args, "dictionary", ((name, partial(dictionaries.entry_of, name), partial(dictionaries.install, name))
+                                              for name in dictionaries.missing(names)))
+
+
+def install_programs(args, programs) -> list:
+    """`install_dictionaries` of the programs of other authors a container asks for (`core/components/outside_programs`)."""
+    absent = {program.name: program for program in programs if program.missing()}
+    return _install_each(args, "program", ((name, program.entry, program.install) for name, program in absent.items()))
+
+
+def _install_each(args, kind, asked) -> list:
+    """Each of `asked`, (its name, what gives its entry of the table, what installs it): the refusals."""
     refused = []
-    for name in dictionaries.missing(names):
+    for name, entry_of, install in asked:
         try:
-            entry = dictionaries.entry_of(name)
-            log.info(f"Installing the dictionary {name}: {format_size(entry['archive_bytes'])} to download, "
+            entry = entry_of()
+            log.info(f"Installing the {kind} {name}: {format_size(entry['archive_bytes'])} to download, "
                      f"{format_size(entry['installed_bytes'])} on the disk...")
-            bar = _opened_bar(_bar(args, "dictionary"), entry["archive_bytes"], name)
+            bar = _opened_bar(_bar(args, kind), entry["archive_bytes"], name)
             try:
-                dictionaries.install(name, bar.update)
+                install(bar.update)
             finally:
                 bar.close()
         except (RuntimeError, OSError) as refusal:
-            refused.append(f"the dictionary {name} is not installed: {refusal}")
+            refused.append(f"the {kind} {name} is not installed: {refusal}")
     return refused
 
 
+def read_with(cache_path) -> tuple:
+    """(the dictionaries, the programs) the languages of the container installed at `cache_path` are read with."""
+    from neurobrix.core.components import dictionaries, language_steps
+    topology = json.loads((Path(cache_path) / "topology.json").read_text(encoding="utf-8"))
+    names, programs = language_steps.read_with(topology, cache_path)
+    return [*dictionaries.asked_by(topology), *names], programs
+
+
 def _install_what_it_reads_with(args, cache_path) -> None:
-    """The dictionaries the languages of the container just installed are read with. One that cannot be fetched leaves the
-    model installed: its other languages are spoken, and a request in this one names the command that installs it."""
-    from neurobrix.core.components.dictionaries import asked_by
-    asked = asked_by(json.loads((Path(cache_path) / "topology.json").read_text(encoding="utf-8")))
-    for refusal in install_dictionaries(args, asked):
+    """What the languages of the container just installed are read with. One that cannot be fetched leaves the model
+    installed: its other languages are spoken, and a request in this one names the command that installs it."""
+    names, programs = read_with(cache_path)
+    for refusal in install_dictionaries(args, names) + install_programs(args, programs):
         print(f"WARNING: {refusal}\n         Install it with: neurobrix setup", file=sys.stderr)
         _ev(args, "warning", message=refusal)
 

@@ -267,7 +267,8 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
                       documents=None, controls=None, rope_factor: Optional[float] = None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
-    variables), or for a next-token diffusion (its speakers' lines and voices); None for another flow. Prism's `seq_len`; any
+    variables), for a speech-token voice (its rows before the first code), or for a next-token diffusion (its speakers' lines
+    and voices); None for another flow. Prism's `seq_len`; any
     prompt and its decode bound past the model's context window (`lm_config.max_position_embeddings`) are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
@@ -281,6 +282,9 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
         from neurobrix.core.flow.dual_ar import prompt_length
         seq_len = prompt_length(topology, defaults, container_tokenizer(root) if tokenizer is None else tokenizer,
                                 {"global.prompt": prompt, **(voice or {})})
+    elif flow == "tts_llm":
+        from neurobrix.core.flow.tts_llm import prompt_length
+        seq_len = prompt_length(topology, defaults, root, {"global.prompt": prompt, **(voice or {})})
     else:
         gen = str(generation_type(root) or "")
         if not gen.startswith("autoregressive"):

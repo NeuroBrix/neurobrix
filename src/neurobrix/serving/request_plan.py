@@ -28,9 +28,9 @@ from neurobrix import branch_door as _branch_door
 from neurobrix.core.runtime_values import resolve
 
 #: the flows that read their whole prompt in one pass, whatever the chunk a session's plan priced
-ONE_PASS = ("dual_ar", "next_token_diffusion")
+ONE_PASS = ("dual_ar", "next_token_diffusion", "tts_llm")
 #: what a request says of the text to speak and of the voices to speak it in, as the run's variables
-VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text")
+VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text", "language", "tts_model")
 #: the request's axes: the `InputConfig` field, and how a refusal names it
 AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_size": "batch"}
 
@@ -89,10 +89,10 @@ def _slower_config(params, planned, topology, cache_path) -> Optional[Any]:
     return asked if _outgrows(asked, planned, topology) else None
 
 
-def _flow_of(voice, planned, topology, cache_path) -> Any:
-    """The bindings of a request that says `voice`; the graphs are read once a load, not once a request."""
+def _flow_of(voice, planned, topology, cache_path, sound: Optional[str] = None) -> Any:
+    """The bindings of a request that says `voice`, or `sound` again in it; the graphs are read once a load, not once a request."""
     flow = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0](
-        topology, cache_path, getattr(planned.flow, "container_name", None), voice=voice)
+        topology, cache_path, getattr(planned.flow, "container_name", None), voice=voice, sound_path=sound)
     flow.graph = planned.flow.graph
     return flow
 
@@ -108,14 +108,22 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
     if not (one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
     voice = {f"global.{name}": params[name] for name in VOICE if params.get(name)}
-    asked = dataclasses.replace(planned, flow=_flow_of(voice, planned, topology, cache_path), decode_tokens=params.get("max_tokens") or planned.decode_tokens)
+    asked = dataclasses.replace(planned, flow=_flow_of(voice, planned, topology, cache_path, params.get("audio_path") if kind == "tts_llm" else None),
+                                decode_tokens=params.get("max_tokens") or planned.decode_tokens)
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
         window = defaults["lm_config"]["max_position_embeddings"]
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again
         asked = dataclasses.replace(asked, seq_len=max(planned.seq_len or 0, min(causal_ar_bucket(rows), window)))
-    return asked if _outgrows(asked, planned, topology) else None
+    return asked if _another_decoder(asked, planned) or _outgrows(asked, planned, topology) else None
+
+
+def _another_decoder(asked: Any, planned: Any) -> bool:
+    """Whether the request decodes on another speech model than the one the cache of the plan in force is on."""
+    from neurobrix.core.runtime.lm_facts import decode_lm_component
+    decoder = decode_lm_component(asked.flow.topology)
+    return decoder is not None and decoder != decode_lm_component(planned.flow.topology)
 
 
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:

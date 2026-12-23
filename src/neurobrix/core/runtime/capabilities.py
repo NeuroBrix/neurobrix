@@ -254,6 +254,8 @@ def _required_inputs_for_mode(family_cfg: Dict[str, Any], default_mode: Optional
             req_flags = declared_flags(mode_req)
     req: List[str] = []
     for f in req_flags:
+        if f == "--audio" and "--prompt" in req_flags:       # one or the other: a text is what every model of the family reads
+            continue
         mod = _FLAG_TO_MODALITY.get(f)
         if mod and mod not in req:
             req.append(mod)
@@ -277,7 +279,8 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
     text_ok = ("--prompt" in all_flags) or ("--turns" in all_flags)
     image_ok = ("--input-image" in all_flags and (family != "image" or "img2img" in supported_modes)) or has_vision
     video_ok = ("--input-video" in all_flags) or ("v2v" in supported_modes)
-    audio_ok = ("--audio" in all_flags) or has_audio_enc
+    from neurobrix.core.runtime.speech_model import says_a_sound_again
+    audio_ok = says_a_sound_again(topology) if family == "tts" else ("--audio" in all_flags) or has_audio_enc
 
     return {
         "text": bool(text_ok),
@@ -291,15 +294,20 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
 
 
 def _speech_capabilities(topology: Dict[str, Any], root: Path, defaults: Dict[str, Any]) -> Dict[str, Any]:
-    """What a request may say of its speech to a voice that reads phonemes (`core/flow/spoken_request`)."""
+    """What a request may say of its speech to a voice that reads phonemes (`core/flow/spoken_request`), or to one that
+    draws the codes of its sound (`core/runtime/speech_model`)."""
     from neurobrix.core.components.text_to_phonemes import front_end_of
     from neurobrix.core.components.word_times import clock_of
     from neurobrix.core.flow.spoken_request import OPTIONS, makes_its_sound_in_pieces, reads_by_phonemes
     stream = makes_its_sound_in_pieces(topology, defaults)
     if not reads_by_phonemes(topology):
-        return {"options": [], "languages": [], "taggers": [], "word_timestamps": [], "max_phonemes": None, "stream": stream}
+        from neurobrix.core.runtime import speech_model
+        by_codes, many = topology["flow"].get("type") == "tts_llm", speech_model.of_many_languages(topology) or {}
+        return {"options": [o for o in speech_model.OPTIONS if by_codes and (many or o != "tts_model")],
+                "languages": list(many.get("languages") or ()), "speech_models": list(many.get("models") or ()), "taggers": [],
+                "word_timestamps": [], "max_phonemes": None, "stream": stream}
     facts = front_end_of(topology, root)
-    return {"options": list(OPTIONS), "languages": list(facts.languages),
+    return {"options": list(OPTIONS), "languages": list(facts.languages), "speech_models": [],
             "taggers": ["default", *(["transformer"] if facts.transformer_tagger else [])],
             "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes, "stream": stream}
 

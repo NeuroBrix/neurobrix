@@ -12,7 +12,7 @@ import json
 import numpy as np
 import pytest
 
-from neurobrix.core.components import text_to_phonemes as brick
+from neurobrix.core.components import program_apart as apart, text_to_phonemes as brick
 
 BLOCK = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "b", "f"],
          "split_pattern": "\\n+", "max_phonemes": 10, "cut_marks": ["!.?", ":;", ","], "cut_closers": [")"],
@@ -188,8 +188,8 @@ def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, 
     monkeypatch.setenv("SAID_BY_THE_CHILD", str(tmp_path / "said"))
     shared = tmp_path / "shared"
     shared.mkdir()
-    monkeypatch.setattr(brick.tempfile, "tempdir", str(shared))
-    monkeypatch.setattr(brick, "FAREWELL", 20.0 if last else 0.5)
+    monkeypatch.setattr(apart.tempfile, "tempdir", str(shared))
+    monkeypatch.setattr(apart, "FAREWELL", 20.0 if last else 0.5)
     stays = "\nimport time\n" + CHILD.replace('if asked["text"] == "wait": sys.stdin.read()', 'if asked["text"] == "wait for ever": time.sleep(600)')
     (child("0.9.4") / "misaki_process.py").write_text(LEAVES + stays % "0.9.4")
     programs = brick.Misaki(_facts(tmp_path), patience=20.0 if last else 1.0)
@@ -208,8 +208,8 @@ def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, 
 def test_another_version_is_refused_and_leaves_no_process(tmp_path, child, monkeypatch):
     child("0.9.5")
     opened = []
-    real = brick.subprocess.Popen
-    monkeypatch.setattr(brick.subprocess, "Popen", lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
+    real = apart.subprocess.Popen
+    monkeypatch.setattr(apart.subprocess, "Popen", lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
     with pytest.raises(RuntimeError, match="misaki 0.9.4, and misaki 0.9.5"):
         brick.Misaki(_facts(tmp_path))
     assert opened[0].poll() is not None
@@ -232,7 +232,7 @@ def test_a_process_that_ends_or_does_not_answer_is_said(tmp_path, child):
 @pytest.mark.parametrize("key", sorted(WORDS))
 def test_an_empty_table_of_the_tagger_is_refused_before_any_process(tmp_path, monkeypatch, key):
     facts = _facts(tmp_path)
-    monkeypatch.setattr(brick.subprocess, "Popen", lambda *a, **k: pytest.fail("a process was started"))
+    monkeypatch.setattr(apart.subprocess, "Popen", lambda *a, **k: pytest.fail("a process was started"))
     facts.words.write_text(json.dumps({**WORDS, key: type(WORDS[key])()}))
     with pytest.raises(RuntimeError, match=f"words.json '{key}' is empty"):
         brick.Misaki(facts)
@@ -304,9 +304,9 @@ def test_the_process_opens_no_window_on_windows(platform, tmp_path, monkeypatch)
 
     def popen(*_a, **said):
         raise Opened(said.get("creationflags"))
-    monkeypatch.setattr(brick, "sys", SimpleNamespace(platform=platform, executable="python"))
-    monkeypatch.setattr(brick.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-    monkeypatch.setattr(brick.subprocess, "Popen", popen)
+    monkeypatch.setattr(apart, "sys", SimpleNamespace(platform=platform, executable="python"))
+    monkeypatch.setattr(apart.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(apart.subprocess, "Popen", popen)
     with pytest.raises(Opened) as opened:
         brick.Misaki(_facts(tmp_path))
     assert opened.value.args == ((0x08000000,) if platform == "win32" else (None,))
@@ -369,7 +369,7 @@ def test_japanese_is_refused_without_its_dictionary_and_another_language_is_not(
 def test_the_program_is_told_the_folder_of_the_dictionary(tmp_path, monkeypatch):
     monkeypatch.setattr(brick.dictionaries, "installed", lambda name: Path("/d") / name)
     asked = object.__new__(brick.Misaki)
-    asked._dictionaries, asked._asked = {"j": "unidic-3.1.0"}, lambda question: question
+    asked._dictionaries, asked.ask = {"j": "unidic-3.1.0"}, lambda question: question
     assert asked.read("t", "j", None) == {"text": "t", "language": "ja", "dictionary": "/d/unidic-3.1.0"}
     assert asked.read("t", "f", None) == {"text": "t", "language": "fr-fr"}
 

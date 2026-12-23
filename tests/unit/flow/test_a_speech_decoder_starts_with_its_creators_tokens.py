@@ -51,7 +51,7 @@ def _speech_flow(side, tmp_path, monkeypatch, positions, declared=AUX, held=tupl
     if side.name == "pytorch":
         import neurobrix.pytorch.core.flow.tts_llm as module
         flow = object.__new__(module.TTSLLMEngine)
-        flow._tokenize_tts_prompt = lambda defaults, device: side.tensor(np.array([[2, 3]]))
+        flow._tokenize_tts_prompt = lambda *_: side.tensor(np.array([[2, 3]]))
         flow._build_conditioning = lambda *a, **k: side.tensor(np.full((1, 1, 2), -1, F32))
     else:
         import neurobrix.triton.flow.tts_llm as module
@@ -131,15 +131,18 @@ def test_positions_that_are_not_positions_are_refused(positions):
 
 
 @pytest.mark.parametrize("places", [[0, 0], [0]])
-def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkeypatch, places):
+def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkeypatch, tmp_path, places):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D
     from neurobrix.core.flow import tts_llm
-    graphs = {tts_llm.COND_ENCODER: {"tensors": {"out": {"shape": [1, 34, 8]}}, "output_tensor_ids": ["out"]},
-              "t3": {"tensors": {"input::inputs_embeds": {"shape": [2, 9, 8]}}}}
-    monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
-    monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
-    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults, _container: [5] * 7)
+    from neurobrix.core.runtime.speech_model import COND_ENCODER
+    graph = tmp_path / "speaker" / "components" / COND_ENCODER / "graph.json"
+    graph.parent.mkdir(parents=True)
+    graph.write_text(json.dumps({"tensors": {"out": {"shape": [1, 34, 8]}}, "output_tensor_ids": ["out"]}), encoding="utf-8")
+    monkeypatch.setattr(D, "CACHE", tmp_path)
+    monkeypatch.setattr(D, "raw_graph", lambda _model, comp: {"tensors": {"input::inputs_embeds": {"shape": [2, 9, 8]}}})
+    monkeypatch.setattr("neurobrix.core.module.tokenizer.sp_tokenizer.load_tokenizer_from_path", lambda *_: None)
+    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda *_: [5] * 7)
     monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, _shapes: (lm, first))
     topo = {"flow": {"stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
                                            {"component": "t3", "execution": "autoregressive", "role": "speech_lm"}]}}

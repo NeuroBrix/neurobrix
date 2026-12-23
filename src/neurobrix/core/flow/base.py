@@ -512,6 +512,13 @@ def _audio_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
     return out
 
 
+def _speech_unloaded(flow: Dict[str, Any], mode: Optional[str], served: bool,
+                     inputs: Optional[frozenset] = None) -> set:
+    # The speech models the request did not choose, all of them for a sound said again in another voice
+    # (`speech_model.as_asked`, which writes them in the flow it gives the plan).
+    return set() if served else set(flow.get("not_run") or ())
+
+
 #: flow type -> the components a request of a given mode NEVER loads, for a single request or a
 #: served session. Prism prices none of them - not in a phase, not beside a streamed component, not in
 #: a sum. A flow type not here declares nothing: every component may be loaded.
@@ -519,6 +526,8 @@ UNLOADED_BY_REQUEST = {
     "vlm": _vlm_unloaded,
     "autoregressive_generation": _autoregressive_unloaded,
     "audio": _audio_unloaded,
+    "tts_llm": _speech_unloaded,
+    "voice_conversion": _speech_unloaded,
 }
 
 

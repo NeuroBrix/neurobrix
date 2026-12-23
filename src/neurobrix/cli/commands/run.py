@@ -177,7 +177,7 @@ def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
     for name, variable in (("cfg", "guidance_scale"), ("cfg_2", "guidance_scale_2"), ("image_cfg", "image_guidance_scale"), ("control_scale", "control_scale"), ("temperature", "temperature"),
                            ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
-                           ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("top_k", "top_k"), ("top_p", "top_p"), ("min_p", "min_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
         value = getattr(args, name, None)
         if value is not None:
@@ -191,7 +191,8 @@ def _bind_draws(args, inputs: dict) -> None:
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
-    for name in (*SPOKEN, "speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+    for name in (*SPOKEN, *SPEECH, "speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = _said_of(name, value)
@@ -239,12 +240,13 @@ def _cli_documents_and_controls(args) -> tuple:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
+    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
     for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = str(Path(val).resolve())
-    for attr, key in (*((name, name) for name in SPOKEN), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (*((name, name) for name in (*SPOKEN, *SPEECH)), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
@@ -407,7 +409,7 @@ def _try_warm_path(args) -> bool:
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
                                                   "image_cfg", "control_scale", "temperature", "repetition_penalty",
-                                                  "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+                                                  "presence_penalty", "top_k", "top_p", "min_p", "max_tokens", "chat_mode")
               if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
@@ -894,7 +896,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cache_path)
     _voice = {f"global.{name}": getattr(args, name, None)
-              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed")}
+              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", "language", "tts_model")}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 

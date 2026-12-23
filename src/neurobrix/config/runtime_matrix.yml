@@ -970,6 +970,28 @@ dictionaries:
     - licenses/COPYING
     - licenses/GPL
     - licenses/LGPL
+  # the model spacy-pkuseg 1.0.2 cuts with when it is asked for none (its config.py `model_urls`, `model_hash`)
+  spacy_pkuseg-1.0.2:
+    url: https://github.com/explosion/spacy-pkuseg/releases/download/v0.0.26/spacy_ontonotes.zip
+    sha256: b216e7f92de7ae285aeab8feba2faa8ea8216e5995ff6fb3d391cc8356db1bfe
+    archive_bytes: 34567143
+    installed_bytes: 60193935
+    root: ''
+    files:
+    - features.msgpack
+    - weights.npz
+# The programs of other authors a container may ask for (core/components/outside_programs.py). files_sha256: the sha256 of
+# the lines "<sha256 of a file>  <its path>" of the commit, in the order of the paths. The bytes count the data and the
+# packages the container names beside it.
+programs:
+  add-stress-to-epub-9e064c815373:
+    repository: https://github.com/Vuizur/add-stress-to-epub
+    revision: 9e064c815373ef6f0360dd97b0d0fc37b52d256f
+    url: https://codeload.github.com/Vuizur/add-stress-to-epub/tar.gz/9e064c815373ef6f0360dd97b0d0fc37b52d256f
+    files_sha256: facd0c5bbb93a14c01b9f54ba88d73d5d5a9b3306ce49aff9b374ff7749ed559
+    archive_bytes: 372205486
+    installed_bytes: 1750000000
+    data_folder: russian_text_stresser
 windows_vc_runtime:
   verified_date: '2026-12-03'
   signer_organization: Microsoft Corporation

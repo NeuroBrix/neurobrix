@@ -51,7 +51,8 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
                "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
                "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "input_type", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
+_SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "top_p", "top_k", "min_p",
+                "repetition_penalty", "max_tokens", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
@@ -1037,7 +1038,7 @@ def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
 
 
 #: the key of a served body for an option the command line names otherwise
-_BODY_KEYS = {"--speaker": "voice", "--phonemes": "input"}
+_BODY_KEYS = {"--speaker": "voice", "--phonemes": "input", "--audio": "input_audio"}
 
 
 def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
@@ -1277,9 +1278,12 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         params["phonemes"] = True
     if body.get("speed") is not None:
         params["speed"] = body["speed"]
-    for key in ("language", "split_pattern", "tagger", "reference_text"):
+    for key in ("language", "tts_model", "split_pattern", "tagger"):
         if body.get(key) is not None:
             params[key] = str(body[key])
+    if body.get("reference_text") is not None:
+        words = [str(one) for one in _each(body["reference_text"])]
+        params["reference_text"] = words if len(words) > 1 else words[0]
 
 
 def _sound_as_it_is_made(door, handler, defaults, params) -> None:
@@ -1303,7 +1307,9 @@ def audio_speech(door, handler, body) -> Any:
     if mode is None:
         raise errors.not_served("/v1/audio/speech", model, served.family,
                                 "its family has no prompt-only mode that writes audio")
-    if not isinstance(body.get("input"), str) or not body["input"]:
+    from neurobrix.core.runtime.speech_model import says_a_sound_again
+    said_again = body.get("input_audio") is not None and says_a_sound_again(served.package.topology)
+    if not said_again and (not isinstance(body.get("input"), str) or not body["input"]):
         raise errors.ApiError(400, "`input` is required", param="input")
     if body.get("response_format") not in (None, "wav"):
         raise errors.unsupported("response_format", "only wav: the engine ships no audio encoder")
@@ -1311,9 +1317,11 @@ def audio_speech(door, handler, body) -> Any:
     if body.get("voice") is None and (voices := voices_to_choose(served.package.cache_path, served.package.defaults)):
         raise errors.ApiError(400, f"`voice` is required: this model ships {len(voices)} voices and declares none as "
                                    f"its default: {', '.join(voices)}", param="voice")
-    params: Dict[str, Any] = {"prompt": body["input"], **served.mode_arg(mode)}
+    params: Dict[str, Any] = {**served.mode_arg(mode), **({"prompt": body["input"]} if body.get("input") else {})}
     for key, dst, kind, lo in (
-        ("seed", "seed", int, None), ("temperature", "temperature", float, None),
+        ("seed", "seed", int, None), ("temperature", "temperature", float, None), ("top_p", "top_p", float, 0),
+        ("top_k", "top_k", int, 0), ("min_p", "min_p", float, None), ("repetition_penalty", "repetition_penalty", float, 0),
+        ("max_tokens", "max_tokens", int, 1), ("exaggeration", "exaggeration", float, None),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
     ):
         v = _number(body, key, kind, lo)
@@ -1321,6 +1329,8 @@ def audio_speech(door, handler, body) -> Any:
             params[dst] = v
     if body.get("reference_audio") is not None:
         params["reference_audio"] = body["reference_audio"]
+    if body.get("input_audio") is not None:
+        params["audio_path"] = body["input_audio"]
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         _spoken_params(body, params, spool)
@@ -1332,6 +1342,10 @@ def audio_speech(door, handler, body) -> Any:
                 (folder := spool / str(n)).mkdir()
                 sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
             params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
+        if "audio_path" in params:
+            from neurobrix.serving.openai_api.media_params import spool_data_url
+            (folder := spool / "again").mkdir()
+            params["audio_path"] = str(spool_data_url(params["audio_path"], folder, kind="audio", param="input_audio", default_ext=".wav"))
         if params.pop("as_made", None):
             return _sound_as_it_is_made(door, handler, served.package.defaults, params)
         if not (params.get("phonemes_only") or params.get("word_timestamps")):

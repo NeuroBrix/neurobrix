@@ -35,9 +35,38 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
                         _projection_passes(cache_path, comp, graph(vlm["audio_component"]), passes))
     if flow.get("type") == "next_token_diffusion":
         return {}                     # its voices, one a speaker of the text: `spoken_lengths.next_token_shapes`
+    if comp == ((flow.get("dual_ar") or {}).get("reference") or {}).get("component"):
+        return _longest(_recordings(topology, cache_path, comp, graph, voice))
     from neurobrix.core.flow.audio_utils import reference_audio_path
     imitated = reference_audio_path(dict(voice))
-    return {} if imitated is None else _longest(_encoder_passes(topology, cache_path, comp, graph, imitated))
+    passes = [] if imitated is None else _encoder_passes(topology, cache_path, comp, graph, imitated)
+    return _longest([*passes, *([] if not heard else _said_again(topology, comp, graph, heard))])
+
+
+def _recordings(topology, cache_path, comp, graph, voice) -> List[Mapping[str, np.ndarray]]:
+    """The pass of a dual-AR prompt's encoder on each recording of the voices to imitate."""
+    from neurobrix.core.flow.dual_ar import reference_sound, references_asked
+    from neurobrix.core.flow.speech_ref_dsp import bound_inputs
+    held, defaults = SimpleNamespace(_dag=graph(comp)), container_defaults(cache_path)
+    return [{name: array for name, array, _ in bound_inputs(comp, held, reference_sound(path, topology, defaults))}
+            for path, _ in references_asked(voice)]
+
+
+def _said_again(topology, comp, graph, heard: str) -> List[Mapping[str, np.ndarray]]:
+    """The pass of the speech tokenizer on the sound another voice says again; none for any other component or flow."""
+    from neurobrix.core.runtime.speech_model import VOICE_CONVERSION
+    from neurobrix.core.flow.speech_ref_dsp import source_token_mel, token_mel_inputs
+    flow = topology.get("flow") or {}
+    if flow.get("type") != VOICE_CONVERSION or comp != flow["speech"]["components"].get("speech_tokenizer"):
+        return []
+    held = SimpleNamespace(_dag=graph(comp))
+    return [{name: array for name, array, _ in token_mel_inputs(comp, held, source_token_mel(heard, topology))}]
+
+
+def codes_said_again(topology, graph, heard: str) -> int:
+    """The codes the speech tokenizer makes of the sound another voice says again."""
+    comp = topology["flow"]["speech"]["components"]["speech_tokenizer"]
+    return int(np.prod(_first_output(graph(comp), _said_again(topology, comp, graph, heard)[0])))
 
 
 def _longest(passes: Iterable[Mapping[str, np.ndarray]]) -> Dict[str, Any]:
@@ -100,17 +129,13 @@ def _projection_passes(cache_path, projection: str, tower: Mapping[str, Any], pa
 
 
 def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Mapping[str, np.ndarray]]:
-    """The passes of the encoders a voice to imitate goes through: the one of a dual-AR prompt, or those of a speech leg
-    (its fingerprint, its codes, and the windows of a speech model that hears the voice too)."""
+    """The passes of the encoders of a speech leg a voice to imitate goes through (its fingerprint, its codes, and the windows of a speech model that hears the voice too)."""
     from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, token_mel_inputs
     flow, held = topology.get("flow") or {}, SimpleNamespace(_dag=None)
 
     def handed(bind, *arrays) -> Dict[str, np.ndarray]:
         held._dag = graph(comp)
         return {name: array for name, array, _ in bind(comp, held, *arrays)}
-    if comp == ((flow.get("dual_ar") or {}).get("reference") or {}).get("component"):
-        from neurobrix.core.flow.dual_ar import reference_sound
-        return [handed(bound_inputs, reference_sound(imitated, topology, container_defaults(cache_path)))]
     parts, speaks = (flow.get("speech") or {}).get("components") or {}, flow.get("type") == "tts_llm"
     if comp == parts.get("speaker_encoder"):
         return [handed(bound_inputs, ReferenceVoice(imitated, topology, cache_path).fingerprint_features())]
@@ -118,7 +143,7 @@ def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Ma
         voice = ReferenceVoice(imitated, topology, cache_path)
         return [handed(token_mel_inputs, mel) for mel in (*voice.token_mels(), *([voice.prompt_mel()[0]] if speaks else []))]
     if speaks:
-        from neurobrix.core.flow.tts_llm import tts_llm_stages
+        from neurobrix.core.runtime.speech_model import tts_llm_stages
         if comp == tts_llm_stages(topology)[0]["component"]:
             return [handed(bound_inputs, ReferenceVoice(imitated, topology, cache_path).voice_windows())]
     return []

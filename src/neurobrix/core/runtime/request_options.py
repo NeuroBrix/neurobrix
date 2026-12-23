@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
+from neurobrix.core.flow import spoken_request
+from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
 from neurobrix.core.runtime_values import set_value
 
@@ -57,7 +59,7 @@ class MissingInput(RefusedInput):
 #: engine, the placement) is not among them.
 FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_mode": "--chat/--no-chat",
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
-         "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
+         "min_p": "--min-p", "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
          "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
          "clear_thinking": "--clear-thinking/--no-clear-thinking", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
@@ -65,7 +67,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "video_frames": "--video-frames", "picture_first": "--picture-first",
          "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
-         "speaker": "--speaker", "no_voice": "--no-voice", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "speaker": "--speaker", "no_voice": "--no-voice", "exaggeration": "--exaggeration", "tts_model": "--tts-model", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
@@ -94,8 +96,10 @@ MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "n
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
-#: What may be given several times, a voice for each speaker of the text.
-SEVERAL = ("speaker", "reference_audio")
+#: What a sound said again in another voice reads: its words are its own, and no speech model draws them.
+SOUND_SAID_AGAIN_OPTIONS = ("audio", "reference_audio", "steps")
+#: What may be given several times: a voice for each speaker of the text, or the recordings of one with their words.
+SEVERAL = ("speaker", "reference_audio", "reference_text")
 
 
 def model_of(cache_path: Any, manifest: Mapping[str, Any], topology: Mapping[str, Any],
@@ -201,7 +205,7 @@ def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _hears(m: Model, given: Mapping[str, Any]) -> bool:
-    if m.family in ("stt", "audio_llm"):
+    if m.family in ("stt", "audio_llm") or says_a_sound_again(m.topology):
         return True
     return bool(m.vlm) and read_fact(m.vlm, "audio_component", where="topology.json flow.vlm", kind=str,
                                      nullable=True) is not None
@@ -225,6 +229,12 @@ def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
 def _speaks_for_several(m: Model, given: Mapping[str, Any]) -> bool:
     """A text of several speakers, each in a voice of its own, or in the ones the model finds alone."""
     return m.flow.get("type") == "next_token_diffusion"
+
+
+def _reads_each_of(m: Model, option: str) -> bool:
+    """Whether what is given several times for `option` is read each time: a voice a speaker, or, for a voice copied from
+    recordings and the words they say, one turn a recording."""
+    return _speaks_for_several(m, {}) or (option != "speaker" and m.flow.get("type") == "dual_ar")
 
 
 def _finds_its_voices_alone(m: Model, given: Mapping[str, Any]) -> bool:
@@ -274,8 +284,18 @@ def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
     if _reads_by_phonemes(m):
         return not given.get("phonemes")
+    if _reads_many_languages(m, given):
+        return True
     stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
     return m.flow.get("type") == "encoder_decoder" and (bool(stt["languages"]) or stt["supports_auto_language"])
+
+
+def _reads_many_languages(m: Model, given: Mapping[str, Any]) -> bool:
+    return of_many_languages(m.topology) is not None
+
+
+def _speaks_by_codes(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "tts_llm"
 
 
 def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
@@ -350,7 +370,7 @@ def _denoises(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_guided(m: Model, given: Mapping[str, Any]) -> bool:
-    return _denoises(m, given) or (m.flow.get("generation") or {}).get("type") == "autoregressive_image"
+    return _denoises(m, given) or _speaks_by_codes(m, given) or (m.flow.get("generation") or {}).get("type") == "autoregressive_image"
 
 
 def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
@@ -385,7 +405,8 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
-    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
+    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty")},
+    "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages,
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
     "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,
@@ -432,16 +453,21 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]
+    said_again = says_a_sound_again(model.topology) and "audio" in kept
+    if said_again:
+        unread += [o for o in kept if o in FLAGS and o not in (*SOUND_SAID_AGAIN_OPTIONS, *unread)]
     if "strength" in kept and not _starts_from_noised_latents(model, mode):
         unread.append("strength")
     unread.sort(key=asked.index)
     said = []
-    first = {} if _speaks_for_several(model, given) else {
-        o: kept[o][0] for o in SEVERAL if o in kept and o not in unread and isinstance(kept[o], (list, tuple))}
+    first = {o: kept[o][0] for o in SEVERAL if o in kept and o not in unread and isinstance(kept[o], (list, tuple))
+             and not _reads_each_of(model, o)}
     if more := [FLAGS[o] for o in first if len(kept[o]) > 1]:
         said.append(f"{model.name} speaks in one voice: the first {' and the first '.join(more)} is read, the others are ignored")
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
+    if said_again:
+        said.append(f"{model.name} says the sound again, as it is said, in {'the voice given' if 'reference_audio' in kept else 'its own voice'}")
     if unread:
         one = len(unread) == 1
         said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
@@ -472,8 +498,8 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
-    from neurobrix.core.flow.spoken_request import refused_value
-    if wrong := refused_value(model.topology, model.cache_path, given):
+    if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
+            model.topology, model.cache_path, given):
         raise RefusedInput(FLAGS[wrong[0]], wrong[1])
     if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "picture_first")):
         return

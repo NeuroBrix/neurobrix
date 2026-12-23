@@ -50,6 +50,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from neurobrix.core.runtime.speech_model import as_asked, speech_models
 from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
 
 
@@ -94,7 +95,9 @@ class FlowBindings:
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
                  fps: Optional[float] = None, sound_path: Optional[str] = None,
                  voice: Optional[Dict[str, Any]] = None):
-        self.topology = topology or {}
+        # as this request runs it: of a voice that holds several speech models, the one asked (`core/runtime/speech_model`)
+        self.asked = {**(voice or {}), "global.audio_path": sound_path}
+        self.topology = as_asked(topology or {}, self.asked)
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
         self.image_path, self.video_path, self.fps = image_path, video_path, fps
         # the sound the request gives to listen to (`--audio`), and what it says of the voice to
@@ -129,7 +132,7 @@ class FlowBindings:
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
         Janus-Pro-7B, built at 704 positions (576 image tokens + 128), priced its text logits over 5 x 704 rows,
         687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the reference GPU host's split on a V100, 2026-10-28)."""
-        if self.cache_path is None or decode_lm_component(self.topology) != comp:
+        if self.cache_path is None or comp not in {decode_lm_component(self.topology), *speech_models(self.topology)}:
             return None
         asked = getattr(input_config, "seq_len", None) if input_config is not None else None
         if asked:
@@ -457,7 +460,7 @@ class FlowBindings:
         from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
         out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
                                                          self.request_visual(), self.sound_path, self.voice)))
-        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
+        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.asked,
                                                        getattr(input_config, "decode_tokens", None),
                                                        self.prompt_prefill_length(decode_lm_component(self.topology), input_config))))
         out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))

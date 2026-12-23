@@ -2,7 +2,7 @@
 
 The voice draws its codes until it ends them, or its creator's most (contract 2.6 `flow.speech.max_new_token`, or
 `talker_sampling.max_new_tokens` of a talker that draws its codes a frame at a time; the request's `max_tokens` where the
-language model itself draws them). The text and the codes of the answer are not known before the run: each length is the
+language model itself draws them; the codes of the sound itself where another voice says it again). The text and the codes of the answer are not known before the run: each length is the
 greatest the run may reach. One is not: a talker of a whole question draws GROUPS of codes, a few of them far longer than a
 sound ever repeats one, so its sound is counted at the slowest pace of the voices. Pure Python, for both branches."""
 from __future__ import annotations
@@ -31,14 +31,19 @@ def spoken_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Cal
     `prompt_rows`: the rows of the question, which a talker that draws a frame at a time, or one conditioned on the whole
     question, reads again before the answer."""
     from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
+    from neurobrix.core.runtime.speech_model import SPEAKS_CODES, VOICE_CONVERSION
     flow = topology["flow"]
     speech = flow.get("speech") or {}
-    parts, draws = speech.get("components") or {}, flow.get("type") == "tts_llm"
+    parts, draws = speech.get("components") or {}, flow.get("type") in SPEAKS_CODES
     handed = _SAID_WHOLE if answers_a_whole_prompt(speech) else _TALKED if "predictor" in parts else _HANDED
     role = next((name for name, held in parts.items() if held == comp and name in handed), None)
     if role is None or not (draws or voice.get("global.mode") in (None, "audio")):
         return {}
-    said = _answer(speech, cache_path, draws, decode_tokens)
+    if flow["type"] == VOICE_CONVERSION:
+        from neurobrix.core.runtime.heard_sounds import codes_said_again
+        said = SpokenAnswer(None, codes_said_again(topology, graph, voice["global.audio_path"]))
+    else:
+        said = _answer(speech, cache_path, draws, decode_tokens)
     return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows), comp)
 
 

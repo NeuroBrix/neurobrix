@@ -66,7 +66,7 @@ neurobrix run [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | The sound to read: the speech to write down, the sound to answer about, or, for a voice that can say it again, the one to say in the voice of --reference-audio, in place of --prompt |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -84,6 +84,7 @@ neurobrix run [options]
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
 | `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
 | `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--min-p` `MIN_P` | - | Drop the tokens less probable than this part of the likeliest one, from 0 to 1 (0 = disabled; a model that takes it) |
 | `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
@@ -103,11 +104,13 @@ neurobrix run [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
-| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
@@ -625,7 +628,7 @@ neurobrix calibrate [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | The sound to read: the speech to write down, the sound to answer about, or, for a voice that can say it again, the one to say in the voice of --reference-audio, in place of --prompt |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -643,6 +646,7 @@ neurobrix calibrate [options]
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
 | `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
 | `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--min-p` `MIN_P` | - | Drop the tokens less probable than this part of the likeliest one, from 0 to 1 (0 = disabled; a model that takes it) |
 | `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
@@ -662,11 +666,13 @@ neurobrix calibrate [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
-| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
@@ -835,7 +841,7 @@ neurobrix drift [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | The sound to read: the speech to write down, the sound to answer about, or, for a voice that can say it again, the one to say in the voice of --reference-audio, in place of --prompt |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -853,6 +859,7 @@ neurobrix drift [options]
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none, 1.1-1.5 recommended) |
 | `--top-k` `TOP_K` | - | Keep only the k highest-probability tokens (0 = disabled) |
 | `--top-p` `TOP_P` | - | Nucleus sampling: keep the smallest set of tokens whose probability sums to p (1.0 = disabled) |
+| `--min-p` `MIN_P` | - | Drop the tokens less probable than this part of the likeliest one, from 0 to 1 (0 = disabled; a model that takes it) |
 | `--set` `KEY=VALUE` | - | Set arbitrary runtime variable (e.g., --set global.cfg=7.5) |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
 | `--sequential` | off | PyTorch eager op-by-op (no fusion, ATen dispatcher). Useful for debugging individual ATen ops. Slower than --compiled. |
@@ -872,11 +879,13 @@ neurobrix drift [options]
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
-| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
+| `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |

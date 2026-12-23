@@ -465,10 +465,10 @@ def _tts_flow(which):
         pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.speech_cfm as p_leg
         import neurobrix.pytorch.core.flow.tts_llm as p_tts
-        return p_tts.TTSLLMEngine, p_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, "cpu")
+        return p_tts.TTSLLMEngine, p_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, "cpu", 0)
     import neurobrix.triton.flow.speech_cfm as t_leg
     import neurobrix.triton.flow.tts_llm as t_tts
-    return t_tts.TritonTTSLLMEngine, t_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, 4)
+    return t_tts.TritonTTSLLMEngine, t_leg, lambda f, g, t, seed=3: f._speak(g, t, seed, 4, 0)
 
 
 @pytest.mark.parametrize("which", [0, 1], ids=["pytorch", "triton"])
@@ -480,7 +480,7 @@ def test_the_tts_flow_hands_its_filtered_codes_to_the_leg_s_token2wav(which, tmp
         def __init__(self, engine):
             self.engine = engine
 
-        def token2wav(self, codes, seed, device, span_ids):
+        def token2wav(self, codes, seed, device, span_ids, dropped=0):
             heard.append((codes, seed, span_ids))
 
     monkeypatch.setattr(leg_mod, "SpeechCFMLeg", _Leg)
@@ -505,7 +505,7 @@ def _leg_recorder(rec):
         def __init__(self, engine):
             self.engine = engine
 
-        def token2wav(self, codes, seed, device, span_ids):
+        def token2wav(self, codes, seed, device, span_ids, dropped=0):
             rec["log"].append("token2wav")
             rec["leg"].append((codes, seed))
     return _Leg
@@ -534,9 +534,9 @@ def _pytorch_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persist
     flow.ctx = _tts_ctx(tmp_path, resolved, speech, defaults, persistent)
     flow.ctx.compute_dtype = {"t3_cfg": torch.float32}.__getitem__
     flow.ctx.primary_device = "cpu"
-    flow._tokenize_tts_prompt = lambda d, dev: rec["tok"].append(1) or torch.tensor([[255, 9, 0]])
+    flow._tokenize_tts_prompt = lambda *_: rec["tok"].append(1) or torch.tensor([[255, 9, 0]])
     flow._run_voice_encoder = lambda st: None
-    flow._resolve_t3_sampling_and_cfg = lambda lm, d: (4, 0.8, 0.95, 0.05, 1.2, 6562, 6561, False, 1.0, None, None)
+    flow._resolve_t3_sampling_and_cfg = lambda *_: (4, 0.8, 0.95, 0.05, 1.2, 6562, 6561, False, 1.0, None, None)
     flow._ensure_weights_loaded = lambda c: None
     flow._build_t3_contexts = lambda *a: (torch.zeros(1, 3, 4), None, torch.zeros(6563, 4), None,
                                           torch.zeros(6563, 4))
@@ -568,7 +568,7 @@ def _triton_run(tmp_path, monkeypatch, resolved, defaults, speech=True, persiste
     flow._unload_component_weights = lambda c: rec["log"].append(("unload", c))
     monkeypatch.setattr(t_tts, "_nbx_device", types.SimpleNamespace(select=lambda i: None))
     monkeypatch.setattr(t_tts, "Tensor", _T)
-    monkeypatch.setattr(t_tts, "tts_llm_text_ids", lambda tok, prompt, d, container: rec["tok"].append(1) or [255, 9, 0])
+    monkeypatch.setattr(t_tts, "tts_llm_text_ids", lambda *_: rec["tok"].append(1) or [255, 9, 0])
     monkeypatch.setattr(t_tts, "float32_host", np.asarray)
     monkeypatch.setattr(t_tts, "_get_component_output", lambda ctx, c: np.zeros((1, 1, 4)))
     monkeypatch.setattr(t_tts, "_project_speech_logits_host", lambda out, w: np.zeros((1, 1, 6563)))

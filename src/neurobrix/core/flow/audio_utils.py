@@ -101,12 +101,28 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
     return chosen
 
 
+#: the voice of a request that names none on purpose, unless one of the container's bears this name
+NO_VOICE = "none"
+
+
+def _without_its_voice(tts_template: str) -> str:
+    """The template as its creator writes it with no voice: the text alone between the marks, what introduces the voice
+    left out with it."""
+    before, _, after = tts_template.partition("{voice}")
+    if "{text}" not in after:
+        raise RuntimeError(f"ZERO FALLBACK: --speaker {NO_VOICE}: the container writes its voice after the text "
+                           f"({tts_template!r}): name one.")
+    return before + after[after.index("{text}"):]
+
+
 def apply_tts_template(prompt: str, tts_template: Optional[str], *,
                        voice: Optional[str] = None,
                        defaults: Optional[Dict[str, Any]] = None) -> str:
     """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
-    validating `voice` against `defaults.voices` when declared."""
+    validating `voice` against `defaults.voices` when declared; `NO_VOICE` writes the text without one."""
     needs_voice = bool(tts_template and "{voice}" in tts_template)
+    if needs_voice and str(voice or "").strip().lower() == NO_VOICE and NO_VOICE not in (v.lower() for v in _declared_names(defaults)):
+        tts_template, needs_voice, voice = _without_its_voice(tts_template), False, None
     resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
     if not tts_template:
         return prompt

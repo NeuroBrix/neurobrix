@@ -47,6 +47,7 @@ from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure r
     ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
     is_causal_backbone_dag, speaker_key, speech_contract, start_noise, watermarked,
 )
+from neurobrix.core.runtime.speech_model import spoken_samples
 from neurobrix.core.flow.speech_ref_dsp import COPIED, ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
 from neurobrix.triton.flow.speech import _require
 import logging
@@ -370,15 +371,15 @@ class SpeechCFMLeg(FlowLeg):
         pmel, ptoks = voice.fitted_mel(voice.joined_tokens([codes.numpy() for codes in runs]))
         return xvec, ptoks, pmel
 
-    def token2wav(self, codes: List[int], seed: int, dev: int, span_ids: List[int]) -> None:
+    def token2wav(self, codes: List[int], seed: int, dev: int, span_ids: List[int], dropped: int = 0) -> None:
         """The token2wav section, on speech codes (this leg's codec AR, or a speech-token TTS flow's speech LM): the
         speaker constants -> flow_encoder -> CFM -> vocoder on device `dev`; the waveform bound as
         `global.output_audio`, its rate as `global.audio_sample_rate`. `span_ids` are the text ids the codes speak
-        (the diagnostic dump's)."""
+        (the diagnostic dump's); the sound of the `dropped` last codes is not given."""
         self._dev = dev
         sp = speech_contract(self.ctx)
         voice = self._voice(sp)
-        self._bind_wave(sp, self._wave(sp, codes, voice, seed, span_ids))
+        self._bind_wave(sp, self._wave(sp, codes, voice, seed, span_ids)[:spoken_samples(sp["vocoder"], len(codes), dropped)])
 
     def _voice(self, sp, text: Optional[str] = None):
         """(fingerprint, codes [1, T], mel [frames, mel_bins], name) of the voice to speak in: the request's sound (its

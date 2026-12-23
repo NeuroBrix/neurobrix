@@ -18,6 +18,7 @@ import contextlib
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
 from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
 from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
@@ -443,9 +444,9 @@ class InferenceEngine:
     #: A request key that rides to the executor as the input of the same name; a key left out of the request is not sent.
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
-                        "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
+                        "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p", "min_p": "global.min_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice",
-                        **{name: f"global.{name}" for name in SPOKEN},
+                        **{name: f"global.{name}" for name in (*SPOKEN, *SPEECH)},
                         "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
@@ -814,7 +815,7 @@ class InferenceEngine:
                               fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
             seq_len = fb.prompt_rows(inputs)
         elif prompt:
-            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice")
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice", "language", "tts_model")
                      if asked.get(name) is not None}
             tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
             seq_len = run_prompt_tokens(
