@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- `neurobrix autotune certify`, stopped before it proved its keys under the second code generator and started again, now
+  proves them there too: a key found done already is checked under every generator, and a pass that leaves one owed ends
+  in error.
 - An upscaler runs again on both engines: its plan took it for an image encoder and refused it, and before that sized it for
   a 224x224 image whatever the one given. It is planned at the size of its own image.
 - A component too large to have its weights streamed around it on a card is cut in slices there too: on the Triton engine

@@ -1450,7 +1450,8 @@ def sliced_bindings(model: str, comp: str, syms: dict, plan: dict, unhandled) ->
     ops of the stretch's SLICED passes (`plan_region` on the graph the executor runs), at each
     length a slice READS (`slice_reads` over the slice count - the runtime's own split, widened by the stretch's
     halo). A pass
-    that does not touch the axis runs once at the request's binding, already derived. One entry
+    that does not touch the axis runs once at the request's binding, already derived; an op listed here never
+    does (`launched_whole_or_sliced`), a slice that reads the whole axis being listed at that length. One entry
     per binding, its ops every stretch's at it ({op uid: pinned at the accumulator's width}): the
     component is derived once per length (SANA's 40 stretches take 4)."""
     from neurobrix.triton.prism.chunked_region import (
@@ -1493,9 +1494,19 @@ def sliced_bindings(model: str, comp: str, syms: dict, plan: dict, unhandled) ->
         total = int(syms[sym]) // unit
         for length in sorted({n for *_o, _s, n in slice_reads(total, -(-total // int(ch["slice"])), rp.margin,
                                                                getattr(rp, "cyclic", False))}):
-            if length != total:
-                out.setdefault((sym, length * unit), {}).update(ops_)
+            out.setdefault((sym, length * unit), {}).update(ops_)
     return [(ops_, {**syms, sym: length}) for (sym, length), ops_ in sorted(out.items())]
+
+
+def launched_whole_or_sliced(launches, comp: str, comp_v: str, b: dict, sliced: list):
+    """The (op uid, launch, key) of a component at the request's binding `b`, `launches(component, binding, pins)` deriving
+    them: an op of a stretch the plan runs in slices (`sliced_bindings`) launches at the lengths its slices read and
+    never at the request's, every other op at the request's alone. The chunk variant `comp_v` of a temporal stream runs
+    whole on its own pieces."""
+    in_slices = {u for ops_, _b in sliced for u in ops_} if comp_v == comp else ()
+    yield from (one for one in launches(comp_v, b) if one[0] not in in_slices)
+    for ops_, b_ in sliced:
+        yield from (one for one in launches(comp, b_, frozenset(u for u, p in ops_.items() if p)) if one[0] in ops_)
 
 
 def plan_tiling(plan: dict, comp: str):
@@ -2427,20 +2438,12 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
             # A temporal stream's chunks run on piece executors that carry no op-level tiling (the plan's op-level
             # cut was sized on the clip's whole extent; the chunk is priced and run untiled): derived untiled too.
             view, tiled_tf = plan_tiling({} if VARIANT in comp_v else plan, comp)
-            for uid, q_, key in derive_component(a.model, comp_v, c["dtype"], a.mode, b,
-                                                prof.has_native_bf16, budget, min_rows, max_chunks,
-                                                unhandled, tiling=view, tiled_tf=tiled_tf):
-                derived.add((uid, q_, C.key_repr(key)))
-            # A stretch the plan runs in slices of a token axis (`layer_stream_chunks`): its sliced
-            # passes' ops launch at each slice's length, not the request's.
-            for ops_, b_ in sliced_bindings(a.model, comp, b, plan, unhandled):
-                for uid, q_, key in derive_component(a.model, comp, c["dtype"], a.mode, b_,
-                                                    prof.has_native_bf16, budget, min_rows,
-                                                    max_chunks, unhandled, tiling=view,
-                                                    tiled_tf=tiled_tf,
-                                                    pins=frozenset(u for u, p in ops_.items() if p)):
-                    if uid in ops_:
-                        derived.add((uid, q_, C.key_repr(key)))
+
+            def launches(comp_, here, pins=frozenset(), c=c, view=view, tiled_tf=tiled_tf):
+                return derive_component(a.model, comp_, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
+                                        max_chunks, unhandled, tiling=view, tiled_tf=tiled_tf, pins=pins)
+            derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in launched_whole_or_sliced(
+                launches, comp, comp_v, b, sliced_bindings(a.model, comp, b, plan, unhandled)))
     defaults = json.loads((CACHE / a.model / "runtime" / "defaults.json").read_text()) \
         if (CACHE / a.model / "runtime" / "defaults.json").exists() else {}
     for uid, q_, key in derive_extents(a.model, a.mode, topo, defaults, plan, prof.has_native_bf16,
