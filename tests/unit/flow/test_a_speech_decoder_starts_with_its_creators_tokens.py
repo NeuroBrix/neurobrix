@@ -140,11 +140,11 @@ def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkey
     monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
     monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
     monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults, _container: [5] * 7)
-    monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, most, _shapes: (lm, first, most))
+    monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, _shapes: (lm, first))
     topo = {"flow": {"stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
                                            {"component": "t3", "execution": "autoregressive", "role": "speech_lm"}]}}
-    site = D._tts_llm_sites("speaker", topo, {"speech_start_positions": places}, {}, "hello", 50)
-    assert site[:2] == ("t3", 34 + 7 + len(places))
+    site = D._tts_llm_sites("speaker", topo, {"speech_start_positions": places}, {}, "hello")
+    assert site == ("t3", 34 + 7 + len(places))
 
 
 def _spoken(side, tmp_path, monkeypatch, drawn, most, **census):
