@@ -496,7 +496,7 @@ class InferenceEngine:
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
                 kwargs.pop("image_path", None), self._container._cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
-                num_frames=resolve("num_frames", None, self._pkg.defaults or {},
+                num_frames=resolve("num_frames", None, self._pkg.defaults,
                                    extra=[("the request", kwargs.get("num_frames"))], default=None),
                 last_image_path=kwargs.pop("last_image_path", None), video_path=kwargs.pop("video", None),
                 video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None)))
@@ -507,7 +507,7 @@ class InferenceEngine:
             from neurobrix.core.flow.latent_conditioning import validate_strength
             from neurobrix.core.flow.picture_start import zero_is_a_strength
             inputs["global.strength"] = validate_strength(kwargs["strength"], zero=zero_is_a_strength(
-                self._container.cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container"))
+                self._container.cache_path, self._pkg.topology, self._pkg.manifest["model_name"]))
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]

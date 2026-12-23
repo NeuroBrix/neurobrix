@@ -53,6 +53,11 @@ def test_a_setting_this_brick_cannot_follow_is_refused(tmp_path, changed, said):
         _facts(tmp_path, **changed)
 
 
+def test_each_letter_is_the_language_of_its_creator():
+    """hexgrad/kokoro `pipeline.py` LANG_CODES, and the names misaki gives its Japanese and Mandarin."""
+    assert brick.LANGUAGES == dict(a="en-us", b="en-gb", e="es", f="fr-fr", h="hi", i="it", j="ja", p="pt-br", z="cmn")
+
+
 def test_the_language_is_the_request_s_by_its_name_or_its_letter_else_the_model_s(tmp_path):
     facts = _facts(tmp_path)
     assert [brick.language_asked(a, facts) for a in (None, "", "fr-fr", "FR-FR", "b", "en-gb")] == ["a", "a", "f", "f", "b", "b"]

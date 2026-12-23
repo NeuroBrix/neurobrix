@@ -211,7 +211,7 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
         door, _, _ = _fake_door(tmp_path / name, family=family, **kw)
         eng = InferenceEngine.__new__(InferenceEngine)
         eng._family, eng._pkg = family, door.daemon._engine.package
-        eng._container = SimpleNamespace(_cache_path=eng._pkg.cache_path)
+        eng._container = SimpleNamespace(_cache_path=eng._pkg.cache_path, cache_path=eng._pkg.cache_path)
         return eng
 
     inp, _ = _real("img", "image", topology=_diffusion(("dit", "vae_encoder"), "cfg"))._request_inputs(

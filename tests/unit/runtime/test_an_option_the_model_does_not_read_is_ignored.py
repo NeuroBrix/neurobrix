@@ -397,6 +397,56 @@ def test_the_video_route_ignores_media_a_text_model_does_not_read(monkeypatch, t
     assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
 
 
+def test_the_video_route_reads_a_video_where_the_model_makes_one_from_it(monkeypatch, tmp_path):
+    """An encoder that serves its images is no way in for a video (`capabilities`): the video is left, never tried."""
+    from neurobrix.serving.openai_api import errors, media_params, routes
+    door, seen = _http(monkeypatch, tmp_path, _diffusion(tmp_path, "video", components=("vae_encoder",)))
+    body = {"model": "m", "prompt": "waves", "input_video": PNG.replace("image/png", "video/mp4")}
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "i2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "v2v"]}})
+    routes.videos_generations(door, None, {**body, "strength": 0.5})
+    assert seen[1][0] == "v2v" and seen[1][1]["video"].endswith(".mp4") and seen[1][1]["strength"] == 0.5
+    with pytest.raises(errors.ApiError, match="`strength`") as refused:
+        routes.videos_generations(door, None, {**body, "strength": 9})
+    assert refused.value.status == 400 and len(seen) == 2
+
+
+def test_a_family_s_required_inputs_decide_what_a_prompt_alone_reaches():
+    from neurobrix.serving.openai_api.routes import Served
+    assert Served(SimpleNamespace(family="audio")).required == []
+    listens = Served(SimpleNamespace(family="stt"))
+    assert listens.mode_with(".txt", prompt_only=True) is None and listens.mode_with(".txt", prompt_only=False) == listens.default_mode
+
+
+def test_a_value_given_several_times_to_a_model_of_one_voice_is_its_first(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import routes
+    speech = {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}, "speakers": ["Ana"]}
+    model = _container(tmp_path, "tts", {"type": "tts_llm", "speech": speech}, components=("ve", "tok"))
+    door, _ = _http(monkeypatch, tmp_path, model)
+    params = {"prompt": "a", "speaker": ["Ana", "Bob"], "language": "fr"}
+    routes._what_the_model_reads(door, params)
+    assert params == {"prompt": "a", "speaker": "Ana"}
+
+
+def test_a_transcription_is_refused_by_a_model_that_hears_nothing_and_takes_a_file_without_a_name(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, routes
+    form = {"model": "m", "file": ("", b"RIFF")}
+    for family in ("tts", "llm"):
+        door, _ = _http(monkeypatch, tmp_path / family, _container(tmp_path / family, family, LLM))
+        with pytest.raises(errors.ApiError) as refused:
+            routes.audio_transcriptions(door, None, form)
+        assert refused.value.status == 409
+    door, _ = _http(monkeypatch, tmp_path / "hears", _hearing(tmp_path / "hears"))
+    monkeypatch.setattr(routes, "_run", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):                                       # read, and handed to the engine
+        routes.audio_transcriptions(door, None, form)
+    with pytest.raises(errors.ApiError) as refused:
+        routes.audio_transcriptions(door, None, {"model": "m"})
+    assert refused.value.status == 400
+
+
 def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypatch, tmp_path):
     from neurobrix.serving.openai_api import errors, routes
     body = {"model": "m", "input": "hi", "reference_audio": "data:audio/wav;base64,AAAA"}
@@ -579,5 +629,6 @@ def test_the_speech_route_takes_a_voice_for_each_speaker(monkeypatch, tmp_path):
     routes.audio_speech(door, None, {"model": "m", "input": "hi", "no_voice": False})
     assert seen[2] == ("audio", {"prompt": "hi"})
     for wrong in ({"voice": ["Ana", 3]}, {"no_voice": "yes"}):
-        with pytest.raises(errors.ApiError, match=next(iter(wrong))):
+        with pytest.raises(errors.ApiError, match=next(iter(wrong))) as refused:
             routes.audio_speech(door, None, {"model": "m", "input": "hi", **wrong})
+        assert refused.value.status == 400

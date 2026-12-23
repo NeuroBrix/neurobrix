@@ -173,7 +173,7 @@ class _Asked:
         def execute(component, *_):
             ran.append(component)
             if component == "ear":
-                resolved["ear.output_0"] = self.side.tensor(np.full((1, 2, 4), -1.0, np.float32), "float32")
+                resolved["ear.output_0"] = self.side.tensor(np.full((1, 6, 4), -1.0, np.float32), "float32")
                 return
             embeds = resolved["inputs_embeds"]
             assert resolved["global.inputs_embeds"] is embeds and self.side.dtype_of(embeds) == self.plan[LM]
@@ -201,7 +201,7 @@ def _float32():
 def test_a_served_model_is_asked_a_sound_then_a_text_then_a_sound(side, tmp_path, monkeypatch):
     """The scale and the prompt are those of each request, at its first pass and at every one after."""
     model = _Asked(side, tmp_path, monkeypatch)
-    heard = [5, 6, -1, -1, 7, 8]
+    heard = [5, 6, *[-1] * 6, 7, 8]
     said = _ids("<user>why?<bot>")
     for asked, rows, scale, parts in ((SOUND, heard, 2.0, ["ear"]), ({"global.prompt": "why?"}, said, 0.0, []), (SOUND, heard, 2.0, ["ear"])):
         model.read.clear()
@@ -217,7 +217,7 @@ def test_a_served_model_is_asked_a_sound_then_a_text_then_a_sound(side, tmp_path
 def test_a_question_about_a_sound_is_answered_with_the_adapter_and_the_values_of_an_answer(side, tmp_path, monkeypatch):
     model = _Asked(side, tmp_path, monkeypatch, suppress_tokens=[PLACE])
     passes, _ = model.ask({**SOUND, "global.prompt": "why?"})
-    assert passes[0][0] == [-1 if i == PLACE else i for i in _ids("<user><sound><sound>why?<bot>")] and passes[0][1] == [[2.0], [2.0]]
+    assert passes[0][0] == [-1 if i == PLACE else i for i in _ids("<user>" + "<sound>" * 6 + "why?<bot>")] and passes[0][1] == [[2.0], [2.0]]
     drawn = model.read[-1]
     assert (drawn["temperature"], drawn["top_p"], drawn["suppress_tokens"]) == (0.2, 0.9, (PLACE,))
 

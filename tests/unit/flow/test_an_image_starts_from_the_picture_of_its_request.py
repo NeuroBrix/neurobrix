@@ -193,9 +193,31 @@ def test_a_request_that_gives_no_strength_takes_the_container_s(branch, tmp_path
 def test_a_cut_render_is_known_by_what_its_request_gives():
     def said(**asked):
         return asked_of(SimpleNamespace(get=lambda key, default=None: asked.get(key.partition(".")[2], default)), np.asarray)
+    assert said(prompt="a fox", seed=1) == {"global.prompt": "a fox", "global.seed": 1}
+    assert said(prompt=["a", "fox"], negative_prompt=None) == {}
     first = said(prompt="a fox", strength=0.8, seed=1, image=np.zeros((1, 3, 2, 2)))
     assert first == said(prompt="a fox", strength=0.8, seed=1, image=np.zeros((1, 3, 2, 2)))
     for other in (said(prompt="a cat", strength=0.8, seed=1, image=np.zeros((1, 3, 2, 2))),
                   said(prompt="a fox", strength=0.7, seed=1, image=np.zeros((1, 3, 2, 2))),
                   said(prompt="a fox", strength=0.8, seed=1, image=np.ones((1, 3, 2, 2))), said(prompt="a fox", seed=1)):
         assert other != first
+
+
+@pytest.mark.parametrize("name,engine", [("pytorch", "compiled"), ("triton", "triton")])
+def test_each_branch_knows_its_cut_render_by_the_request_and_by_itself(name, engine, monkeypatch):
+    from neurobrix.core.runtime import render_checkpoint
+    if name == "triton":
+        from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as Handler
+    else:
+        from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler as Handler
+    import torch
+    monkeypatch.setattr(render_checkpoint.RenderCheckpoint, "from_env", staticmethod(lambda **told: told))
+    handler, picture = object.__new__(Handler), np.ones((1, 3, 2, 2), np.float32)
+    handler._progress_label = lambda: "m"
+    told = []
+    for image in (picture, torch.from_numpy(picture)):
+        asked = {"global.prompt": "a fox", "global.image": image}
+        handler.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(get=lambda key, default=None: asked.get(key, default)))
+        told.append(handler._open_checkpoint(8))
+    assert told[0] == told[1] == {"model": "m", "num_steps": 8, "extra": {"engine": engine, **asked_of(
+        SimpleNamespace(get=lambda key, default=None: {"global.prompt": "a fox", "global.image": picture}.get(key)), np.asarray)}}

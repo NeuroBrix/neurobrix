@@ -116,6 +116,20 @@ def test_a_video_asked_for_holds_the_part_it_is_told(tmp_path):
         assert _told(*held, None, frames, least).frames == frames
         with pytest.raises(RuntimeError, match=rf"{frames} frames of the given video fill .* at least --num-frames {least}\."):
             _told(*held, None, frames, least - 1)
+    with pytest.raises(RuntimeError, match="fill 3 latent frames and a video of 5 frames has 2: ask for"):
+        _told(*held, None, 9, 5)
+    root, topology = held
+    (root / "components/vae/profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")
+    (root / "components/vae_encoder/profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")
+    assert _told(root, topology, None, 9, 1).frames == 9                           # no ratio of times: nothing to count by
+
+
+def test_the_part_is_told_by_the_denoiser_of_the_loop_that_declares_it(tmp_path):
+    root, topology = _container(tmp_path)
+    (root / "components/first").mkdir()
+    (root / "components/first/profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")
+    topology["flow"]["loop"]["components"] = ["first", "transformer"]
+    assert _told(root, topology).frames == 5
 
 
 @pytest.mark.parametrize("key", list(i2v_spec.CLIP_KINDS))
@@ -161,6 +175,16 @@ def test_an_image_given_by_a_video_is_its_first_or_its_last_frame(tmp_path, vide
     inputs = prepare_image_inputs(topology, "some-video", path, root, num_frames=17, last_image_path=path)
     np.testing.assert_allclose(inputs["global.image"], _creators(frames[:1], 16, 24), rtol=0, atol=4e-6)
     np.testing.assert_allclose(inputs["global.last_image"], _creators(frames[-1:], 16, 24), rtol=0, atol=4e-6)
+    from PIL import UnidentifiedImageError
+    root, topology = _container(tmp_path / "untold", clip=None)
+    with pytest.raises(UnidentifiedImageError):                                    # its creator opens a picture
+        prepare_image_inputs(topology, "some-video", path, root, num_frames=17)
+
+
+def test_a_model_told_a_video_is_given_a_picture_too(tmp_path):
+    root, topology = _container(tmp_path / "c")
+    inputs = prepare_image_inputs(topology, "some-video", _picture(tmp_path / "a.png", 255), root, num_frames=17)
+    np.testing.assert_array_equal(inputs["global.image"], np.ones((1, 3, 1, 16, 24), np.float32))
 
 
 def test_the_size_of_a_video_answers_for_a_size_taken_from_the_image(tmp_path, video):
@@ -179,11 +203,37 @@ def test_a_video_stored_on_its_side_is_read_as_it_is_stored(tmp_path):
     subprocess.run([*tool, "-display_rotation", "90", "-i", str(plain), "-c", "copy", str(turned)], check=True)
     assert video_frames.video_size(str(turned), turned=True) == (64, 32)
     assert video_frames.video_size(str(turned), turned=False) == (32, 64)
+    assert video_frames.read_frames(str(turned), [0])[0].shape[:2] == (64, 32)
     clip = image_dsp.told_frames_np(str(turned), 0, 2, 32, 64, FIT)
     assert clip[0, 0, :, :, :24].min() > 0.8 and clip[0, 0, :, :, 40:].max() < -0.8
     size = {"size_policy": "from_image", "max_area": 2048, "size_multiple": 2}
     assert conditioning_image_size(_container(tmp_path / "told", defaults=size)[0], str(turned), None, None) == (32, 64)
     assert conditioning_image_size(_container(tmp_path / "whole", defaults=size, clip=None)[0], str(turned), None, None) == (64, 32)
+    upright = {**CLIP, "fit": {**FIT, "exif_transpose": True}}
+    assert conditioning_image_size(_container(tmp_path / "up", defaults=size, clip=upright)[0], str(turned), None, None) == (64, 32)
+
+
+def test_a_file_that_is_no_video_is_refused_and_the_reader_is_closed(tmp_path, monkeypatch):
+    closed = []
+
+    def reader(first):
+        def read(path, wanted=None, turned=True):
+            try:
+                yield first()
+                yield 0, None
+            finally:
+                closed.append(path)
+        return read
+
+    def broken():
+        raise ValueError("no stream")
+    monkeypatch.setattr(video_frames, "decode_frames", reader(broken))
+    with pytest.raises(RuntimeError, match="could not decode video 'a.mp4' \\(no stream\\)"):
+        video_frames.video_size("a.mp4", turned=True)
+    kept = reader(lambda: {"size": (30, 20)})("b.mp4")
+    monkeypatch.setattr(video_frames, "decode_frames", lambda path, turned: kept)
+    assert video_frames.video_size("b.mp4", turned=True) == (20, 30) and closed == ["a.mp4", "b.mp4"]
+    assert video_frames.is_a_video(_picture(tmp_path / "a.png", 0)) is False
 
 
 def test_a_model_told_no_part_starts_from_the_whole_video(tmp_path, video):
@@ -196,6 +246,15 @@ def _picture(path, value):
     from PIL import Image
     Image.new("RGB", (24, 16), (value,) * 3).save(path)
     return str(path)
+
+
+def test_a_padded_clip_of_two_frames_is_one_clip_and_of_one_a_picture(tmp_path):
+    root, topology = _container(tmp_path / "c", clip=None, pad=True, fit={**PICTURE, "crop": "none"})
+    first, end = _picture(tmp_path / "a.png", 255), _picture(tmp_path / "b.png", 0)
+    two = prepare_image_inputs(topology, "some-video", first, root, num_frames=2, last_image_path=end)
+    assert two["global.image"][0, 0, :, 0, 0].tolist() == [1, -1] and two[i2v_spec.GIVEN_PLACES] == (0, -1)
+    one = prepare_image_inputs(topology, "some-video", first, root, num_frames=1)
+    assert one["global.image"].shape == (1, 3, 1, 16, 24) and i2v_spec.GIVEN_PLACES not in one
 
 
 @pytest.mark.parametrize("last", [False, True])
@@ -222,6 +281,7 @@ def test_the_options_of_a_video_are_read_by_a_model_told_one(tmp_path):
     assert told.mode == "v2v" and told.unread == ()
     assert unread("told", {**asked, "strength": 0.5}).unread == ("strength",)
     assert unread("told", {"prompt": "waves", "video_at": "end", "video_frames": 9}).unread == ("video_at", "video_frames")
+    assert unread("told", {"prompt": "waves", "image_cfg": 2.0}).unread == ("image_cfg",)
     assert unread("apart", asked, clip=None).unread == ("video", "video_at", "video_frames", "image_cfg")
     assert unread("noised", asked, clip=None, spec={**SPEC, "style": "wan"}).unread == ("video_at", "video_frames", "image_cfg")
 
@@ -272,3 +332,15 @@ def test_every_door_plans_the_part_told(tmp_path, monkeypatch, branch):
     monkeypatch.setattr(loop_state, "refuse_a_state_the_loop_cannot_keep", lambda *a: None)
     config = run.request_input_config(request, {"family": "video", "model_name": "some-video"}, "video", root)
     assert (config.told_frames, config.batch_size) == (9, 3)
+
+
+@pytest.mark.parametrize("fit", [{"exif_transpose": up, "crop": "none", "resample": "linear", "antialias": True, "align_corners": corners}
+                                 for up in (True, False) for corners in (True, False)]
+                         + [{"exif_transpose": True, "crop": crop, "resample": pil} for crop in ("none", "center", "fill_center")
+                            for pil in ("lanczos", "bicubic")] + [{"exif_transpose": False, "crop": "none", "resample": "nearest"}])
+def test_each_fit_a_creator_makes_is_accepted_and_another_is_refused(tmp_path, fit):
+    path = _picture(tmp_path / "a.png", 255)
+    for keep in (True, False):
+        np.testing.assert_allclose(image_dsp.picture_np(path, 8, 8, fit, keep_size=keep), 1.0, atol=1e-6)
+        with pytest.raises(RuntimeError, match="declares no .'crop'"):
+            image_dsp.picture_np(path, 8, 8, {k: v for k, v in fit.items() if k != "crop"}, keep_size=keep)

@@ -804,7 +804,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         seq_len = _rows_seen_or_heard(args, _flow, cached_defaults)
 
     from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
-    told_frames = frames_told_of(args, cache_path, _topology, manifest.get("model_name") or str(cache_path), num_frames)
+    told_frames = frames_told_of(args, cache_path, _topology, manifest["model_name"], num_frames)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.

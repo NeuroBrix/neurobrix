@@ -1373,8 +1373,8 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     if not isinstance(upload, tuple):
         raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
     filename, raw = upload
-    read = {name: value for name, value in (("audio_path", filename or "file"), ("prompt", prompt), ("language", language),
-                                            ("task", task)) if value}
+    read = {"audio_path": "file", **{name: value for name, value in (("prompt", prompt), ("language", language), ("task", task))
+                                     if value}}
     _what_the_model_reads(door, read)
     spoken = {name: read[name] for name in ("language", "task") if name in read}
     if default_task and "task" not in spoken:

@@ -84,8 +84,10 @@ def _plan(held):
     return SimpleNamespace(kv_cache_plan=SimpleNamespace(max_cache_len=held))
 
 
-def test_a_null_bound_stops_where_the_plan_s_cache_ends():
-    assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
+def test_a_null_bound_stops_where_the_plan_s_cache_ends(caplog):
+    with caplog.at_level("INFO"):
+        assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
+    assert "the answer stops after 500 tokens at most" in caplog.text
     assert window_bound(DEFAULTS, 1000, plan=_plan(4000)) == 3000
     assert window_bound(DEFAULTS, 1000, plan=_plan(4500)) == window_bound(DEFAULTS, 1000, plan=_plan(9000)) == 3096
     assert window_bound(DEFAULTS, 1000, plan=_plan(1001)) == 1

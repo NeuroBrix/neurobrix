@@ -267,8 +267,8 @@ def test_a_picture_and_latents_of_another_shape_are_refused():
     assert list(image_places({0: latents, -1: latents}, C, T, H, W)) == [0, T - 1]
     with pytest.raises(RuntimeError, match=r"one latent frame.*--num-frames"):
         image_places({0: latents}, C, 1, H, W)
-    for wrong in ((1, C, 1, H, W + 2), (1, C, T + 1, H, W), (2, C, 1, H, W), (1, C, H, W)):
-        with pytest.raises(RuntimeError, match="at place -1"):
+    for wrong in ((1, C, 1, H, W + 2), (1, C, T + 1, H, W), (2, C, 1, H, W), (1, C, H, W), (C,)):
+        with pytest.raises(RuntimeError, match=rf"at place -1 and this video is \(1, {C}, {T}, {H}, {W}\)"):
             image_places({-1: torch.zeros(wrong)}, C, T, H, W)
 
 

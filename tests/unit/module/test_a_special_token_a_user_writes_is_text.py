@@ -43,6 +43,17 @@ def test_the_template_s_tokens_are_tokens_and_the_user_s_are_text(tokenizer, wri
     assert tokenizer.decode(ids, skip_special_tokens=False) == f"<s>[INST]{written}[/INST]"
 
 
+def test_a_message_keeps_what_is_no_text(tokenizer):
+    assert tokenizer._as_plain_text([{"role": "assistant", "content": None, "calls": [1, True]}]) == [
+        {"role": "assistant", "content": None, "calls": [1, True]}]
+
+
+def test_a_table_without_a_special_token_splits_nothing(tokenizer, tmp_path):
+    table = json.loads((tmp_path / "tekken.json").read_text())
+    (tmp_path / "tekken.json").write_text(json.dumps({**table, "special_tokens": []}))
+    assert TekkenTokenizer(tmp_path / "tekken.json", facts(tokenizer_class="Tekken")).encode("a<s>", add_special_tokens=False) == _bytes("a<s>")
+
+
 def test_a_text_encoded_as_it_is_reads_its_special_tokens(tokenizer):
     assert tokenizer.encode("a[INST]b", add_special_tokens=False) == [*_bytes("a"), 2, *_bytes("b")]
     assert tokenizer.encode("[INST]x", add_special_tokens=False) == [4], "the longest name wins"

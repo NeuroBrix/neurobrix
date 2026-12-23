@@ -866,7 +866,7 @@ class TekkenTokenizer(_ChatTemplated):
             if isinstance(value, str):
                 return self._specials.sub(lambda m: m[0][0] + _PLAIN + m[0][1:], value.replace(_PLAIN, _PLAIN * 2))
             if isinstance(value, dict):
-                return {key: item if key in ("role", "type") else plain(item) for key, item in value.items()}
+                return {key: plain(item) for key, item in value.items()}
             return [plain(item) for item in value] if isinstance(value, list) else value
         return plain(messages)
 
@@ -879,8 +879,7 @@ class TekkenTokenizer(_ChatTemplated):
         ids, at = [], 0
         for found in (*self._specials.finditer(text), None):
             words = text[at:found.start() if found else len(text)]
-            if words:
-                ids += self._inner.encode(re.sub(f"{_PLAIN}({_PLAIN}?)", r"\1", words))
+            ids += self._inner.encode(re.sub(f"{_PLAIN}({_PLAIN}?)", r"\1", words))
             if found:
                 ids.append(self._special_tokens[found[0]])
                 at = found.end()

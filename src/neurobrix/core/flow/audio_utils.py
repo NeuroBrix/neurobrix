@@ -400,7 +400,7 @@ def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     `runtime/defaults.json` voice, else its index's. None for a container that has no voices. A
     `runtime/defaults.json` voice that is not listed is refused by name: it is never advertised, nor replaced."""
     from neurobrix.core.module.audio.voice_index import index_of
-    declared = declared_voice(defaults or {})
+    declared = declared_voice(defaults)
     index = index_of(nbx_path)
     names = _declared_names(defaults) if index is None else index.names
     if not names:
@@ -475,7 +475,7 @@ def has_reference_audio_cloning(topology: Dict[str, Any], components) -> bool:
     flow = (topology or {}).get("flow") or {}
     if ((flow.get("dual_ar") or {}).get("reference") or {}).get("component") in comp_set:
         return True
-    if ((flow.get("next_token_diffusion") or {}).get("components") or {}).get("acoustic_encoder") in comp_set:
+    if flow.get("next_token_diffusion", {}).get("components", {}).get("acoustic_encoder") in comp_set:
         return True
     speech = flow.get("speech") or {}
     sp_comps = speech.get("components") or {}

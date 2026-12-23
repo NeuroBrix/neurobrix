@@ -44,3 +44,10 @@ def test_raise_exception_is_the_templates_own_refusal():
     with pytest.raises(jinja2.exceptions.TemplateError, match="no system role here"):
         t.apply_chat_template([{"role": "system", "content": "x"}], tokenize=False)
     assert t.apply_chat_template([{"role": "user", "content": "x"}], tokenize=False) == "ok"
+
+
+def test_the_rendered_turns_are_encoded_without_a_token_added():
+    """The template writes the tokens it wants: the tokenizer's own framing is off, and the ids come back as they are."""
+    t, asked = _renderer("<s>{{ messages[0]['content'] }}"), []
+    t._tokenizer = type("T", (), {"encode": staticmethod(lambda text, add_special_tokens: asked.append((text, add_special_tokens)) or _Enc())})()
+    assert t.apply_chat_template([{"role": "user", "content": "x"}]) == [1, 2, 3] and asked == [("<s>x", False)]

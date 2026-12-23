@@ -141,7 +141,7 @@ def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
-    if m.family == "video" and _is_told_a_video(m):
+    if _is_told_a_video(m):
         return True
     return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
 
@@ -223,7 +223,7 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
-        return ("audio" in given and not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
+        return (not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
     if m.flow.get("text_front_end") is not None:
         return True

@@ -115,7 +115,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         reads_at = device if heard is None else heard.device
         parts = [token_rows([prompt.ids[start:end]], device=reads_at, dtype=dtype) if sense == "text" else heard[:, start:end]
                  for sense, start, end in prompt.pieces()]
-        context_embeds = torch.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        context_embeds = torch.cat(parts, dim=1)
         adapter = adapter_scale(defaults, heard is not None)
         if adapter is not None:
             scale = torch.tensor([adapter.value], dtype=self.ctx.compute_dtype(adapter.component), device=reads_at)

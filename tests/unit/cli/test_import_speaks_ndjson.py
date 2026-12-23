@@ -49,7 +49,7 @@ def _archive(tmp_path: Path, manifest=None) -> bytes:
     with zipfile.ZipFile(p, "w") as zf:
         zf.writestr("manifest.json", json.dumps(manifest or {"model_name": NAME, "name": NAME, "family": "llm"}))
         zf.writestr("components/x/graph.json", "{}")
-        zf.writestr("topology.json", "{}")
+        zf.writestr("topology.json", json.dumps({"flow": {"type": "autoregressive_generation"}}))
     return p.read_bytes()
 
 
@@ -106,6 +106,13 @@ def test_the_lifecycle_is_one_event_per_phase_and_nothing_else_on_stdout(tmp_pat
     assert f"Installed {ORG}/{NAME} · run: " in err          # the human lines went to stderr
     assert (tmp_path / "cache" / NAME / "manifest.json").exists()
     assert not reg.installing_path(tmp_path / "cache" / NAME).exists()
+
+
+def test_what_the_model_reads_with_is_installed_after_it(tmp_path, monkeypatch, capsys):
+    _wire(monkeypatch, tmp_path, _archive(tmp_path))
+    seen = []
+    monkeypatch.setattr(reg, "_install_what_it_reads_with", lambda args, path: seen.append((path, (path / "manifest.json").is_file())))
+    assert _run(capsys, _args())[0] == 0 and seen == [(tmp_path / "cache" / NAME, True)]
 
 
 def test_the_model_is_visible_under_its_name_only_after_extraction_succeeded(tmp_path, monkeypatch, capsys):

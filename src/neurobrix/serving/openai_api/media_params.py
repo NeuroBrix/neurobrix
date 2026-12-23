@@ -75,7 +75,7 @@ def check_strength(door, params: Dict[str, Any]) -> None:
     if params.get("strength") is None:
         return
     pkg = served_package(door)
-    zero = zero_is_a_strength(pkg.cache_path, pkg.topology, (pkg.manifest or {}).get("model_name") or "the container")
+    zero = zero_is_a_strength(pkg.cache_path, pkg.topology, pkg.manifest["model_name"])
     try:
         params["strength"] = validate_strength(params["strength"], zero=zero)
     except ValueError as exc:

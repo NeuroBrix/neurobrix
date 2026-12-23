@@ -47,7 +47,7 @@ class FirstPicture(NamedTuple):
 def facts_of(topology: Mapping[str, Any]) -> Optional[Facts]:
     """The block of a container whose creator has the first image drawn by another model, None for any other."""
     from neurobrix.core.runtime.resolution.i2v_spec import PLACES
-    flow = (topology or {}).get("flow") or {}
+    flow = topology["flow"]
     if "picture_first" not in flow:
         return None
     block = read_fact(flow, "picture_first", where="topology.json flow", kind=dict)
