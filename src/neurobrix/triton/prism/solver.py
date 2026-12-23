@@ -725,9 +725,8 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
 
     `GraphExecutor._load_constants_from_graph` loads every tensor carrying
     `constant: True` and its bytes (`constant_key`, `constant_inline` or `constant_data`), each in the dtype its branch
-    STORES it in: a store without fp64 (`stores_fp64` False - the Triton engine,
-    `triton.dtype.stores_fp64`; a device whose profile declares no fp64 under the
-    DtypeEngine) holds a float64 as float32 and a complex128 as complex64. The
+    STORES it in: a device whose profile declares no fp64 (`stores_fp64` False)
+    holds a float64 as float32 and a complex128 as complex64. The
     width priced is the dtype table's for that stored dtype
     (`nbxtensor.dtype.itemsize.storage_dtype`), so the figure is what stays resident
     rather than what the graph declares. The caller answers `stores_fp64` from
