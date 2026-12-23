@@ -507,7 +507,7 @@ class InferenceEngine:
             from neurobrix.core.flow.latent_conditioning import validate_strength
             from neurobrix.core.flow.picture_start import zero_is_a_strength
             inputs["global.strength"] = validate_strength(kwargs["strength"], zero=zero_is_a_strength(
-                self._container._cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container"))
+                self._container.cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container"))
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]

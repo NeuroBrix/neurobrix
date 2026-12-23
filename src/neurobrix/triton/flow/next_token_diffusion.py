@@ -99,8 +99,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     def _components(self, voices: bool = True) -> List[str]:
         """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors, and
         the encoder of the voices when it speaks in some."""
-        parts = [c for role, c in self._parts._asdict().items() if voices or role != "acoustic_encoder"]
-        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *parts) if c is not None]
+        unused = None if voices else self._parts.acoustic_encoder
+        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *self._parts) if c not in (None, unused)]
 
     def _logits_head(self) -> LogitsHead:
         return LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
@@ -223,8 +223,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         fed_token, fed_embed, neg_reopens = speech_start_id, None, True
         embeds = self._with_the_voices(script, lambda: token_rows([prompt_ids]), scaling, bias)
         last_hidden = self._last_hidden(session.prefill(ids(prompt_ids), 1, ids=prompt_ids, embeds=embeds))   # [1,H]
-        seq = len(prompt_ids)
-        dummy = ids([0])
+        seq, dummy = len(prompt_ids), ids([0])
         for step in range(max_steps):
             # the creator's constraint (VibeVoiceTokenConstraintProcessor): every other token's score is minus infinity
             logits = _to_numpy(logits_of(last_hidden.unsqueeze(1)))[0, -1]                    # [vocabulary]

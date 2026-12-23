@@ -23,6 +23,7 @@ def daemon(monkeypatch, tmp_path):
     log, topology = [], _topology()
     engine.hardware_id, engine.mode, engine._accept_slow, engine._slow_consent_granted = "v100-16g", "triton", False, True
     engine._is_loaded, engine._device, engine._family, engine._executor = True, "cuda:0", "video", None
+    engine.max_context = None
     engine._pkg = SimpleNamespace(topology=topology, defaults=DEFAULTS, manifest={"family": "video", "model_name": "V"})
 
     def unload():

@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Added
+- **A voice for each speaker of a script**: `--reference-audio` and `--speaker` are repeated, one a speaker in the order
+  of their numbers, on the command line and over HTTP; without one, the voices the model ships are taken as its creator
+  takes them, and `--no-voice` speaks in none.
+- **A model that hears answers a text alone**, a question about a sound, or transcribes the sound, as its creator's
+  program does; the part of the model that serves the sound is set aside for a text.
+- **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
+  where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
+  (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+- **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
+  it (`neurobrix setup --dictionary` installs it later).
+- **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
 - **Past-turn reasoning, document RAG, and presence penalty** on both branches, CLI (`run`, `chat`), and HTTP serving:
   assistant `reasoning_content` is preserved across multi-turn chats and `clear_thinking` can be controlled when the
   chat template declares it; document-capable templates receive `documents` plus `citations` and `hallucinations`
@@ -21,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thinking is disabled.
 
 ### Fixed
+- A video file's rotation is applied only where the model's creator applies it, and a clip padded to the model's length
+  keeps each image at its own place.
+- A plan counts the guidance passes the engine makes: a scale that guides nothing makes one. It no longer prints lines
+  about inputs the request did not give, and a spoken question is planned at the pace of the voice asked.
+- A model that answers with no limit asked says where its answer stopped when the room for it ended.
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
   `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,
   `topology.flow.type`, family contract, or component `weights_index.json` by name instead of substituting empty

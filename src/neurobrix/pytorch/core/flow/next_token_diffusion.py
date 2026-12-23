@@ -68,8 +68,8 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     def _components(self, voices: bool = True) -> List[str]:
         """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors, and
         the encoder of the voices when it speaks in some."""
-        parts = [c for role, c in self._parts._asdict().items() if voices or role != "acoustic_encoder"]
-        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *parts) if c is not None]
+        unused = None if voices else self._parts.acoustic_encoder
+        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *self._parts) if c not in (None, unused)]
 
     def _logits_head(self) -> LogitsHead:
         return LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
@@ -116,10 +116,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # defaults.json guidance_scale (required - ZERO FALLBACK). Its prediction
         # head's neutral scale (cfg_steps.NEUTRAL_SCALE) leaves the negative context irrelevant.
         _cfg_override = _ov.get("global.guidance_scale")
-        if _cfg_override is not None:
-            cfg_scale = float(_cfg_override)
-        else:
-            cfg_scale = float(_require_default(defaults, "guidance_scale"))
+        cfg_scale = float(_require_default(defaults, "guidance_scale") if _cfg_override is None else _cfg_override)
         vae_dim, scaling, bias = speech_latent_facts(
             self.ctx.pkg.cache_path, self._parts.acoustic_tokenizer, self.ctx.pkg.manifest.get("model_name") or "")
 
@@ -216,10 +213,9 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         # reopens on it: the creator empties it at every speech_start (modeling_vibevoice_inference.py L547-564)
         fed_token, fed_embed, neg_reopens = speech_start_id, None, True
         with torch.no_grad():
-            embeds = self._with_the_voices(script, lambda: token_rows([prompt_ids], device=device, dtype=dtype), scaling, bias)
-            last_hidden = last(session.prefill(ids(prompt_ids), 1, embeds=embeds))           # [1,H]
-        seq = len(prompt_ids)
-        dummy = ids([0])
+            last_hidden = last(session.prefill(ids(prompt_ids), 1, embeds=self._with_the_voices(          # [1,H]
+                script, lambda: token_rows([prompt_ids], device=device, dtype=dtype), scaling, bias)))
+        seq, dummy = len(prompt_ids), ids([0])
         for step in range(max_steps):
             with torch.no_grad():
                 logits = logits_of(last_hidden.unsqueeze(1))[0, -1]                          # [vocabulary]

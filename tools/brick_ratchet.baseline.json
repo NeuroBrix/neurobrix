@@ -511,8 +511,8 @@
     5
    ],
    "src/neurobrix/triton/flow/audio_llm.py::TritonAudioLLMEngine.execute": [
-    115,
-    3
+    84,
+    2
    ],
    "src/neurobrix/triton/flow/autoregressive.py::TritonAutoregressiveHandler._create_session": [
     66,

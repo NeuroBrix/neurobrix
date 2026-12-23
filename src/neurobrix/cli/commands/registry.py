@@ -464,6 +464,12 @@ def _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size):
 CONTAINER_DIR_MODE = 0o755
 
 
+def installed_model_dirs() -> list:
+    """The cache entries that count as models, by name."""
+    folder = _cache_dir()
+    return [d for d in (sorted(folder.iterdir()) if folder.is_dir() else ()) if is_installed_model_dir(d)]
+
+
 def is_installed_model_dir(d) -> bool:
     """A cache entry that counts as a model: a directory with a manifest that is
     none of the things an install leaves beside the final name - a staging tree,
@@ -858,9 +864,8 @@ def _import_body(args):
     _ev(args, "installed", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), already=False)
     archive = _settle_archive(args, store_path, given, actual_size)
     _install_what_it_reads_with(args, cache_path)
-    log.debug(f"Installed in the cache entry {_declared}, named {hub_name} (recorded beside its manifest)")
+    log.debug(f"Installed in the cache entry {_declared}, named {hub_name}. Remove with: neurobrix remove {_declared}")
     print(_installed_line(hub_name, f"{org}/{name}", cache_path))
-    log.debug(f"Remove with: neurobrix remove {_declared}")
     _ev(args, "done", model=f"{org}/{name}", installed_as=_declared, cache=str(cache_path), **archive)
 
 
@@ -1023,7 +1028,7 @@ def list_record(args) -> dict:
     models = []
     if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
-                [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
+                installed_model_dirs()):
             manifest = installed_manifest(model_dir, one_name)
             models.append({"name": one_name, "entry": model_dir.name, "name_recorded": note is None, "note": note,
                            "family": manifest.get("family", "?"),
@@ -1074,7 +1079,7 @@ def cmd_list(args):
 
     if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
-                [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
+                installed_model_dirs()):
             from neurobrix.core.runtime.capabilities import installed_manifest
             manifest = installed_manifest(model_dir, one_name)
             models.append({

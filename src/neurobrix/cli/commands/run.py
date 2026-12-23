@@ -1183,7 +1183,7 @@ def plan_container(
 def _plan_settled(container, manifest: dict, family: str, mode, args, execution_mode: str, neural_components, context,
                   hw_profile, replan: bool, check_execution_door: bool) -> dict:
     """`plan_container` of a request already settled on its model: the hardware, the request's sizes, the plan."""
-    cache_path = container._cache_path
+    cache_path = container.cache_path
     log.debug(f"   Components: {[c.name for c in neural_components]}")
 
     log.debug("[2/4] Solving hardware allocation...")
@@ -1309,6 +1309,20 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
     from neurobrix.core.module.vision.input_processor import prepare_video_inputs
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
                                        fps=getattr(args, "fps", None)))
+
+
+def _consent_and_first_picture(args, planned: dict, execution_mode: str) -> None:
+    """The consent a slow plan asks for, the image model's own included, then the picture that model draws before the
+    video is loaded."""
+    from neurobrix.cli.slow_consent import gate_run_plan
+    gate_run_plan(args, planned["execution_plan"], planned["hw_profile"], tokens=getattr(args, "max_tokens", None), steps=args.steps)
+    first = planned.get("first_picture")
+    if first is None:
+        return
+    gate_run_plan(first.request, first.planned["execution_plan"], first.planned["hw_profile"], steps=first.request.steps)
+    first.draw(planned["hw_profile"].id, execution_mode)
+    from neurobrix.core.runtime import run_timings
+    run_timings.open_container()                         # the video's own ledger starts here
 
 
 def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
@@ -1451,21 +1465,13 @@ def cmd_run(args):
         return _say_the_plan(args, planned)
 
     # 3. Slow-plan consent gate + Load RuntimePackage
-    from neurobrix.cli.slow_consent import gate_run_plan
-    gate_run_plan(args, execution_plan, hw_profile, tokens=getattr(args, "max_tokens", None), steps=args.steps)
-    first_picture = planned.get("first_picture")
-    if first_picture is not None:
-        gate_run_plan(first_picture.request, first_picture.planned["execution_plan"], first_picture.planned["hw_profile"],
-                      steps=first_picture.request.steps)
-        first_picture.draw(hw_profile.id, execution_mode)
-        run_timings.open_container()                     # the video's own ledger starts here
+    _consent_and_first_picture(args, planned, execution_mode)
     pkg = NBXRuntimeLoader().load(str(nbx_path))
 
     # 4. Build Universal Inputs Dictionary
     log.debug("[4/4] Preparing inputs...")
 
-    inputs = {}
-    upscale_orig_hw = None
+    inputs, upscale_orig_hw = {}, None
 
     if args.steps is not None:
         inputs["global.num_inference_steps"] = args.steps

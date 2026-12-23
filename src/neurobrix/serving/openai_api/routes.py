@@ -1244,8 +1244,7 @@ def audio_speech(door, handler, body) -> bytes:
     _what_the_model_reads(door, params)
     if "language" in params:
         from neurobrix.core.components.text_to_phonemes import front_end_of, language_asked
-        package = served.package
-        facts = front_end_of(package.topology, package.defaults, package.cache_path)
+        facts = front_end_of(served.package.topology, served.package.defaults, served.package.cache_path)
         try:
             language_asked(params["language"], facts)
         except RuntimeError as exc:

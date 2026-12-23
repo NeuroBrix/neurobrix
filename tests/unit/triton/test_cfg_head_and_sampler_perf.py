@@ -103,6 +103,7 @@ def test_sample_next_id_passes_context_ids_directly_without_from_numpy(monkeypat
     def _sampler(row, input_ids=None, generated_ids=None):
         seen_input_ids.append(input_ids)
         return SimpleNamespace(item=lambda: 7)
+    _sampler.suppress_tokens = ()
 
     assert samplers_mod.sample_next_id(_sampler, _FakeRow(), [1, 9, 3, 4]) == 7
     assert samplers_mod.sample_next_id(_sampler, _FakeRow(), []) == 7
