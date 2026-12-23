@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **Ming-Lite-Omni 1.5 answers aloud** (`--mode audio`), on both engines: its talker hears the whole question, the image and
+  the sound with it, and says the answer in the voice of its language, or in the one `--speaker` names. Its answers never
+  write the same run of ten tokens twice, those of the question counted, as its creator has it.
 - A recording sampled slower, or lasting longer, than the creator of a voice model takes to copy a voice is refused, with both
   figures.
 - **Ming-Lite-Omni 1.5's voice has its text front end**: numbers, dates, hours and amounts are read in the Chinese words its

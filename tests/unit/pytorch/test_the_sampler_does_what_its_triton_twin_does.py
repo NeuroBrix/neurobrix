@@ -46,6 +46,14 @@ def test_greedy_applies_the_repetition_penalty_first() -> None:
     assert got.tolist() == [[1]]   # 4.0 / 2.0 = 2.0 < 3.5
 
 
+def test_a_token_a_step_refuses_is_never_drawn_and_the_logits_stay_the_model_s() -> None:
+    logits = torch.tensor([[[0.1, 3.0, -2.0, 2.9]]])
+    kept = logits.clone()
+    assert s_mod.sample_next_id(_sampler(), logits, [], [1]) == 3
+    assert s_mod.sample_next_id(_sampler(temperature=1.0), logits, [], [1, 3, 0]) == 2
+    assert torch.equal(logits, kept)
+
+
 def test_a_flow_step_uploads_no_ids_when_no_penalty_reads_them(monkeypatch) -> None:
     logits = torch.tensor([[[0.1, 3.0, -2.0, 2.9]]])
     calls = []

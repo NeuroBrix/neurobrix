@@ -169,3 +169,28 @@ def sampler_config(resolver, container_defaults, site: str) -> dict:
     resolved parameters (resolve_sampling) and the top token always kept (min_tokens_to_keep 1, the HF convention: a
     top-p cut never empties the candidate set)."""
     return dict(resolve_sampling(resolver, container_defaults, site), min_tokens_to_keep=1)
+
+
+class NoRepeatedRun:
+    """`no_repeat_ngram_size` (contract 2.7.3), the rule the container writes for its answers: no run of that many tokens is
+    written twice, those of the question counted (the places of an image or a sound are tokens of it). A value absent or
+    not above zero is refused by name."""
+
+    def __init__(self, container_defaults, question_ids, site: str):
+        from neurobrix.core.config.container_contract import read_count
+        self._keep = read_count(container_defaults, "no_repeat_ngram_size", f"sampling: {site} runtime/defaults.json") - 1
+        self._read, self._ends = 0, {}
+        self._last: tuple = ()
+        self._follow(question_ids)
+
+    def _follow(self, ids) -> None:
+        for token in ids:
+            if len(self._last) == self._keep:
+                self._ends.setdefault(self._last, []).append(int(token))
+            self._last = (*self._last, int(token))[-self._keep:] if self._keep else ()
+
+    def refused(self, generated_ids) -> list:
+        """The tokens that would end, after `generated_ids`, a run already there."""
+        self._follow(generated_ids[self._read:])
+        self._read = len(generated_ids)
+        return self._ends.get(self._last, []) if len(self._last) == self._keep else []

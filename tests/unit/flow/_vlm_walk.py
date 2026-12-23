@@ -82,6 +82,8 @@ CLIP = 3340                                                   # samples; 21 fram
 HEARD_COUNTS = {"qwen3_omni": 3, "ming": 5, "minicpm": 2, "gemma": 5, "gemma_12b": 6}
 KEPT = [True, False, True, True, False]
 DEFAULTS = {"max_tokens": 2, "temperature": 0.0, "top_k": 1, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "seed": 0}
+#: what a container writes beside them
+OWN_DEFAULTS = {"ming": {"no_repeat_ngram_size": 10}}
 
 
 def _cells(count):
@@ -175,7 +177,7 @@ class Walk:
         self.flow.ctx = side.context(
             root, self.plan, decoding("vlm", LM, layer_rows=table(LM, LAYER_TABLE) if layered else None,
                                       vlm={k: v for k, v in block.items() if v is not ...}, **(topology or {})),
-            self.graphs, held, {**DEFAULTS, "prompt_template": template,
+            self.graphs, held, {**DEFAULTS, **OWN_DEFAULTS.get(creator, {}), "prompt_template": template,
                                 "lm_config": {k: v for k, v in said.items() if v is not ...}, **defaults})
         self.tokenizer = self.flow.ctx.modules["tokenizer"] = MarkTokenizer(MARKS, parts)
         rows = np.arange(1200, dtype=F32)[:, None]
@@ -269,7 +271,8 @@ class Walk:
 
     def decode(self, monkeypatch, sampled, cached=True):
         """Run the whole request, the ids `sampled` one a step; `steps` holds (what the language model reads, the
-        positions it is handed) at each of its runs, whose row at position p is p, and TAP + p in its `hidden_tap`."""
+        positions it is handed) at each of its runs, whose row at position p is p, and TAP + p in its `hidden_tap`;
+        `held_back` the tokens each draw was refused."""
         if self.side.name == "pytorch":
             import neurobrix.pytorch.core.flow.audio_utils as output
             import neurobrix.pytorch.core.module.autoregressive.samplers as samplers
@@ -278,8 +281,12 @@ class Walk:
             import neurobrix.triton.audio_frontend as output
             import neurobrix.triton.flow.vlm as samplers
             written = "postprocess_text_output_np"
-        ids = iter(sampled)
-        monkeypatch.setattr(samplers, "sample_next_id", lambda *_a: next(ids))
+        ids, self.held_back = iter(sampled), []
+
+        def draw(_sampler, _logits, _written, refused=()):
+            self.held_back.append(sorted(set(refused)))
+            return next(ids)
+        monkeypatch.setattr(samplers, "sample_next_id", draw)
         monkeypatch.setattr(output, written, lambda ctx: None)
         self.cache, self.decodes = _Cache() if cached else None, True
         self.flow.execute()

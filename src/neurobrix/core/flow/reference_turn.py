@@ -15,10 +15,9 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.flow.audio_utils import reference_audio_path
 from neurobrix.core.flow.base import hears_its_voice
-from neurobrix.core.flow.speech_cfm import speaker_key
+from neurobrix.core.flow.speech_cfm import CONSTANTS, speaker_key, speech_constant
 
 WHERE = "topology.json flow.speech"
-CONSTANTS = "runtime/speech_constants.safetensors"
 
 
 class ReferenceTurn(NamedTuple):
@@ -51,22 +50,11 @@ def _provided_sound(speech: Mapping[str, Any], cache_path, resolved: Mapping[str
     if not path.is_file():
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): the container holds no {CONSTANTS}, the voices its creator "
                               f"provides.")
-    header, start = read_safetensors_header(str(path))
-    name = f"{speaker_key(speech, resolved, header)[0]}.sound"
-    if name not in header:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {CONSTANTS} has no '{name}', the sound the language model "
-                              f"hears before it speaks in this voice.")
-    entry = header[name]
-    if entry["dtype"] != "I16" or len(entry["shape"]) != 1:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {CONSTANTS} '{name}' is {entry['dtype']} {entry['shape']}; a "
-                              f"voice's sound is I16 [samples].")
+    name = f"{speaker_key(speech, resolved, read_safetensors_header(str(path))[0])[0]}.sound"
+    samples = speech_constant(cache_path, name, "I16", 1)
     where = f"{WHERE}.speaker_encoder_dsp"
     own = read_fact(read_fact(speech, "speaker_encoder_dsp", where=WHERE, kind=dict), "sample_rate", where=where, kind=int)
     if (heard := loading_of(cache_path)[1]) != own:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): '{name}' is at {own} Hz ({where}) and the model hears at "
                               f"{heard} Hz; the container names no resampler between the two.")
-    at, end = entry["data_offsets"]
-    with open(path, "rb") as held:
-        held.seek(start + at)
-        samples = np.frombuffer(held.read(end - at), "<i2")
     return samples.astype(np.float32) / 32768.0

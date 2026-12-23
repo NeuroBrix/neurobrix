@@ -32,7 +32,7 @@ Every quantity from topology.flow.speech / pkg.defaults - ZERO
 FALLBACK on missing contract keys; no model names anywhere.
 """
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 import numpy as np
 import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
@@ -41,9 +41,9 @@ from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
     CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
     cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
-    speech_contract, watermarked,
+    speech_contract, start_noise, watermarked,
 )
-from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
+from neurobrix.core.flow.speech_ref_dsp import COPIED, ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
 
 
 class SpeechCFMLeg(FlowLeg):
@@ -162,10 +162,23 @@ class SpeechCFMLeg(FlowLeg):
 
     def _generate_codec_codes(self, codec_eos: int, min_new: int, max_new: int, samp_vals, slots,
                               prefix: torch.Tensor, seed: int, device) -> List[int]:
-        """Run the full-context codec AR loop using SeededDrawStream."""
-        c_bb, c_head, c_cemb = slots["backbone"], slots["codec_head"], slots["codec_embedding"]
+        """The codes the ChatTTS-class draw of the request's seed gives, at least `min_new` of them."""
         stream = SeededDrawStream(seed)
         temp, top_p, top_k, min_keep, rep, rep_win = samp_vals
+
+        def draw(z, codes):
+            return stream.draw_chattts(z, temp, top_p, top_k, min_tokens_to_keep=min_keep, seen_ids=codes, repetition_penalty=rep,
+                                       penalty_window=rep_win, eos_masked=(len(codes) < min_new), eos_id=codec_eos)
+        codes = self._drawn_tokens(slots, prefix, draw, codec_eos, max_new, device)
+        if not codes:
+            raise RuntimeError("ZERO FALLBACK: the codec AR emitted no speech codes.")
+        return codes
+
+    def _drawn_tokens(self, slots, prefix: torch.Tensor, draw: Callable, end: int, max_new: int, device,
+                      beside: Optional[torch.Tensor] = None) -> List[int]:
+        """The full-context codec AR loop: the tokens `draw(logits [V] in fp64, the tokens so far)` gives after `prefix`,
+        until `end` or `max_new` of them. `beside` [1, 1, H]: the row added to each drawn token's own."""
+        c_bb, c_head, c_cemb = slots["backbone"], slots["codec_head"], slots["codec_embedding"]
         codes: List[int] = []
         dtype = self.ctx.compute_dtype(c_bb)   # the context is the backbone's input
         context = prefix.to(dtype)
@@ -175,7 +188,7 @@ class SpeechCFMLeg(FlowLeg):
         max_pos = causal_backbone_max_positions(bb_dag) if use_buckets else None
         pos_cache: Dict[int, torch.Tensor] = {}
         log.debug(
-            f"   [speech_cfm] codec AR start (min {min_new}, max {max_new}, "
+            f"   [speech_cfm] codec AR start (max {max_new}, "
             f"causal_buckets={use_buckets}, max_pos={max_pos})..."
         )
         # Full-context re-run per step (the validated omni-leg brick,
@@ -184,17 +197,16 @@ class SpeechCFMLeg(FlowLeg):
         # see zero context (degenerate repetitive codes, adjudicated by
         # vendor token2wav replay 2026-08-02). For the last-row read the
         # growing-context forward is exactly the vendor's KV decode.
-        for t in range(max_new):
+        for _ in range(max_new):
             last = self._run_codec_backbone_step(c_bb, context, use_buckets, pos_cache, device, max_pos)
             logits = self._run(c_head, input=last)
             z = logits.reshape(-1).float().cpu().numpy().astype(np.float64)
-            code = stream.draw_chattts(z, temp, top_p, top_k, min_tokens_to_keep=min_keep, seen_ids=codes, repetition_penalty=rep, penalty_window=rep_win, eos_masked=(t < min_new), eos_id=codec_eos)
-            if code == codec_eos:
+            code = draw(z, codes)
+            if code == end:
                 break
             codes.append(code)
-            context = torch.cat([context, self._run(c_cemb, input=torch.tensor([[code]], dtype=torch.long, device=device)).to(dtype)], dim=1)
-        if not codes:
-            raise RuntimeError("ZERO FALLBACK: the codec AR emitted no speech codes.")
+            row = self._run(c_cemb, input=torch.tensor([[code]], dtype=torch.long, device=device))
+            context = torch.cat([context, (row if beside is None else row.float() + beside).to(dtype)], dim=1)
         log.debug(f"   [speech_cfm] {len(codes)} speech codes")
         return codes
 
@@ -234,7 +246,9 @@ class SpeechCFMLeg(FlowLeg):
         # CFM Euler on the t_scheduler grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
-        x = torch.from_numpy(seeded_gaussian(seed, (1, mel_bins, int(h.shape[1])))).to(device=device, dtype=torch.float32)  # [1, 80, Tm]
+        noise = start_noise(self.ctx, mel_bins, int(h.shape[1]))
+        noise = seeded_gaussian(seed, (1, mel_bins, int(h.shape[1]))) if noise is None else noise
+        x = torch.from_numpy(noise).to(device=device, dtype=torch.float32)  # [1, 80, Tm]
         ts = cfm_time_grid(voc, n_steps)
         mu_in = torch.cat([mu, torch.zeros_like(mu)], dim=0)
         spks_in = torch.cat([spk_p.float(), torch.zeros_like(spk_p.float())], dim=0)
@@ -281,31 +295,40 @@ class SpeechCFMLeg(FlowLeg):
         speaker constants -> flow_encoder -> CFM -> vocoder; the waveform bound as `global.output_audio`, its rate
         as `global.audio_sample_rate`. `span_ids` are the text ids the codes speak (the diagnostic dump's)."""
         sp = speech_contract(self.ctx)
-        comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
-        slots = {k: require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
+        voice = self._voice(sp, device)
+        self._bind_wave(sp, self._wave(sp, codes, voice, seed, device, span_ids), device)
+
+    def _voice(self, sp, device, text: Optional[str] = None):
+        """(fingerprint, codes [1, T], mel [frames, mel_bins], name) of the voice to speak in: the request's sound (its
+        name is `COPIED`), else the container's voice asked, or the one the language of the `text` to say has."""
         voice = reference_voice(self.ctx)
         if voice is not None:
-            req_spk = "reference_audio"
-            xvec, ptoks, pmel = self._encode_reference_audio(sp, voice, device)
-        else:
-            consts = self._load_speaker_constants()
-            kb, req_spk = speaker_key(sp, self.resolved, consts)
-            xvec = consts[f"{kb}.xvector"].to(device=device)
-            ptoks = consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long)
-            pmel = consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32)
+            return (*self._encode_reference_audio(sp, voice, device), COPIED)
+        consts = self._load_speaker_constants()
+        kb, req_spk = speaker_key(sp, self.resolved, consts, text)
+        return (consts[f"{kb}.xvector"].to(device=device), consts[f"{kb}.prompt_tokens"].to(device=device, dtype=torch.long),
+                consts[f"{kb}.prompt_mel"].to(device=device, dtype=torch.float32), req_spk)
+
+    def _wave(self, sp, codes: List[int], voice, seed: int, device, span_ids: List[int]) -> np.ndarray:
+        """The sound [samples] of speech codes said in `voice` (`_voice`)."""
+        comps, voc = require(sp, "components", "functional component slots"), require(sp, "vocoder", "vocoder contract")
+        slots = {k: require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
+        xvec, ptoks, pmel, name = voice
         all_tok = torch.cat([ptoks, torch.tensor([codes], dtype=torch.long, device=device)], dim=1)  # [1, Tp+Tg]
         mel = self._solve_cfm_mel(slots, voc, all_tok, xvec, pmel, seed, device)  # [1, 80, Tg*up]
         wav = self._run(slots["vocoder"], speech_feat=mel)
         wave = (wav[0] if isinstance(wav, (tuple, list)) else wav).detach().reshape(-1).float().cpu().numpy()
-        dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), wave, req_spk)
+        dump_leg(span_ids, codes, mel.detach().float().cpu().numpy(), wave, name)
+        return wave
 
+    def _bind_wave(self, sp, wave: np.ndarray, device) -> None:
         def marked(component, sound):
             out = self._run(component, _direct=True, **{
                 name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt))
                 for name, a, dt in bound_inputs(component, self.ctx.executors[component], sound)})
             return out.detach().float().cpu().numpy()
         self.resolved["global.output_audio"] = torch.from_numpy(watermarked(self.ctx, wave, marked)).to(device)
-        self.resolved["global.audio_sample_rate"] = int(require(voc, "sample_rate", "vocoder output"))
+        self.resolved["global.audio_sample_rate"] = int(require(require(sp, "vocoder", "vocoder contract"), "sample_rate", "vocoder output"))
 
     def run(self, state: Dict[str, Any]) -> None:
         sp = speech_contract(self.ctx)

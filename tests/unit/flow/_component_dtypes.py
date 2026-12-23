@@ -145,6 +145,7 @@ def host_tensors(monkeypatch):
     monkeypatch.setattr(Tensor, "from_numpy", staticmethod(host))
     monkeypatch.setattr(nbxtensor, "cat", cat)
     monkeypatch.setattr(nbxtensor, "add", add)
+    monkeypatch.setattr(Tensor, "__add__", add)
     monkeypatch.setattr(nbxtensor, "index_select", lambda t, dim, index: host(np.take(t.numpy(), index.numpy(), dim)))
     monkeypatch.setattr(nbxtensor, "zeros", zeros)
     monkeypatch.setattr(nbxtensor.nn.functional, "embedding", lambda ids, table: host(table.numpy()[ids.numpy()]))
