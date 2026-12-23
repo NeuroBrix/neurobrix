@@ -42,7 +42,6 @@ inert:
   - .gitlab-ci.yml
   - .coderabbit.yaml
   - .gitignore
-  - .gitattributes
   - CHANGELOG.md
   - CITATION.cff
   - CODE_OF_CONDUCT.md
