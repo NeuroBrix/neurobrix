@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 from neurobrix.core.aten_names import is_metadata_op
+from neurobrix.core.dtype.weight_free import weight_free_op_uids
 from neurobrix import branch_door
 
 _log = logging.getLogger(__name__)
@@ -163,6 +164,9 @@ def fp32_contract_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     Walks backward from each protected input slot through non-pinnable
     metadata/view ops so the upstream compute producer is pinned regardless of
     observed magnitude or whether a calibration record exists.
+
+    With them, the ops that read no weight, no image and no cached state (`weight_free.weight_free_op_uids`): the
+    creator's tables stay in the dtype the graph states.
     """
     ops = (dag or {}).get("ops") or {}
     if not ops:
@@ -203,7 +207,7 @@ def fp32_contract_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
                 prod = producer_of.get(tid)
                 if prod is not None and prod not in seen:
                     worklist.append(prod)
-    return frozenset(pinned)
+    return frozenset(pinned) | weight_free_op_uids(dag)
 
 
 def islands_from_calibration(dag: Dict[str, Any], max_abs: Dict[str, float],

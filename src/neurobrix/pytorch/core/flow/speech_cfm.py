@@ -38,6 +38,7 @@ import torch
 from neurobrix.pytorch.seeded_draw import SeededDrawStream, seeded_gaussian
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
+from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
     CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
     cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
@@ -249,7 +250,7 @@ class SpeechCFMLeg(FlowLeg):
         noise = start_noise(self.ctx, mel_bins, int(h.shape[1]))
         noise = seeded_gaussian(seed, (1, mel_bins, int(h.shape[1]))) if noise is None else noise
         x = torch.from_numpy(noise).to(device=device, dtype=torch.float32)  # [1, 80, Tm]
-        ts = cfm_time_grid(voc, n_steps)
+        ts, t_dtype = cfm_time_grid(voc, n_steps), creator_timestep_dtype(self.ctx.pkg.cache_path, slots["flow_decoder"])
         mu_in = torch.cat([mu, torch.zeros_like(mu)], dim=0)
         spks_in = torch.cat([spk_p.float(), torch.zeros_like(spk_p.float())], dim=0)
         cond_in = torch.cat([conds, torch.zeros_like(conds)], dim=0)
@@ -258,7 +259,7 @@ class SpeechCFMLeg(FlowLeg):
         for stp in range(1, n_steps + 1):
             dphi = self._run(
                 slots["flow_decoder"], x=torch.cat([x, x], dim=0), mask=mask_in,
-                mu=mu_in, t=torch.full((2,), float(t_cur), device=device, dtype=torch.float32),
+                mu=mu_in, t=torch.full((2,), timestep_in(t_dtype, float(t_cur)), device=device, dtype=torch.float32),
                 spks=spks_in, cond=cond_in,
             )
             dphi = (dphi[0] if isinstance(dphi, (tuple, list)) else dphi).float()

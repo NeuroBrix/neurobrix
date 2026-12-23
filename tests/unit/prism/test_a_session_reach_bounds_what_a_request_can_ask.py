@@ -55,7 +55,7 @@ def test_the_census_keys_every_prompt_up_to_the_session_reach():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D
     plan = {"kv_cache": {"max_cache_len": 640, "session_reach": 2048, "dtype": "float16", "num_kv_heads": 4}}
-    sites = D._decoder_sites(MODEL, "model", plan, 25, 32, lambda n: {})
+    sites = D._decoder_sites(MODEL, "model", plan, 25, lambda n: {})
     prefill = [s for s in sites if "prefill" in s[0]][0]
     decode = [s for s in sites if "decode" in s[0]][0]
     assert (prefill[1], prefill[2]) == (1, 2047), prefill[:3]

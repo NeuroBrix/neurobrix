@@ -19,15 +19,13 @@ def test_triton_convert_constant_matches_compiled_constant_dtype():
         def to(self, target):
             return _FakeTensor(target)
 
-    # graph_dtype=float32, compute_dtype=float16 -> float32 constant converts to float16
-    eng = TritonDtypeEngine(DType.float16, graph_dtype="float32", stores_fp64=False)
-    out = eng.convert_constant(_FakeTensor(DType.float32))
-    assert out.nbx_dtype == DType.float16
+    for graph in ("float32", "float16", "bfloat16"):     # a float32 constant (an inv_freq, a window) is a table: kept
+        eng = TritonDtypeEngine(DType.float16, graph_dtype=graph, stores_fp64=False)
+        assert eng.convert_constant(_FakeTensor(DType.float32)).nbx_dtype == DType.float32
 
-    # graph_dtype=float16, compute_dtype=float16 -> float32 constant (e.g. inv_freq) is preserved
-    eng_half_graph = TritonDtypeEngine(DType.float16, graph_dtype="float16", stores_fp64=False)
-    kept = eng_half_graph.convert_constant(_FakeTensor(DType.float32))
-    assert kept.nbx_dtype == DType.float32
+    # a half constant of the graph's dtype follows the compute dtype
+    eng = TritonDtypeEngine(DType.float16, graph_dtype="bfloat16", stores_fp64=False)
+    assert eng.convert_constant(_FakeTensor(DType.bfloat16)).nbx_dtype == DType.float16
 
 
 def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
@@ -58,15 +56,10 @@ def test_load_constant_triton_uses_compiled_constant_dtype(monkeypatch):
     raw_f32 = np.zeros(2, dtype=np.float32).tobytes()
     fetch = lambda _read, _width: StoredConstant(raw=raw_f32, dtype="float32", shape=(2,))
 
-    # graph torch_dtype=float32, compute=float16 -> float32 constant converts to float16
-    ex._dag = {"torch_dtype": "float32"}
-    ex._triton_side().load_stored_constant(ex, fetch, "c0")
-    assert ex._weights["c0"].nbx_dtype == DType.float16
-
-    # graph torch_dtype=float16, compute=float16 -> float32 constant preserved
-    ex._dag = {"torch_dtype": "float16"}
-    ex._triton_side().load_stored_constant(ex, fetch, "c1")
-    assert ex._weights["c1"].nbx_dtype == DType.float32
+    for graph in ("float32", "float16"):                 # a float32 constant is kept, whatever the graph's dtype
+        ex._dag = {"torch_dtype": graph}
+        ex._triton_side().load_stored_constant(ex, fetch, graph)
+        assert ex._weights[graph].nbx_dtype == DType.float32
 
 
 def test_triton_prefill_sdpa_aligns_qkv_to_cache_dtype(monkeypatch):

@@ -35,6 +35,12 @@ def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], de
     return default
 
 
+def adds_unscaled(op: Dict[str, Any]) -> bool:
+    """False for an add or a sub that scales its second operand (`alpha` other than 1): a pass that absorbs the op, or
+    writes it into that operand, computes a + b."""
+    return graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1
+
+
 def stated_argument(attrs: Dict[str, Any], name: str, op: str) -> Any:
     """The keyword argument `name` the graph states for its op `op` (`graph_argument`'s reading); an op that does not
     state it is refused by name."""

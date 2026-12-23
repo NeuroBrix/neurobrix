@@ -30,29 +30,35 @@ def runtime_dtypes(dag, c, engine, *a, **kw):
 NONE = conservative_contract("test: no contract")
 
 
-def _meta(dtype, params=None):
-    """The input `t` and, when given, the graph's parameters built at `params`: the width the input is measured
+def _meta(dtype, params=None, shape=(2, 8)):
+    """The input `t` (a value per position, unless `shape` says one per row) and, when given, the graph's parameters built at `params`: the width the input is measured
     against (core/dtype/entry_width); without parameters the compute dtype is the measure."""
-    meta = {"input::t": {"dtype": dtype, "shape": [2], "is_input": True, "input_name": "t"}}
+    meta = {"input::t": {"dtype": dtype, "shape": list(shape), "is_input": True, "input_name": "t"}}
     if params:
         meta["param::w"] = {"dtype": params, "shape": [2, 2], "is_parameter": True}
     return meta
 
 
-@pytest.mark.parametrize("built,params,compute,wide", [
+@pytest.mark.parametrize("built,params,compute,shape,wide", [(*c[:3], (2, 8), c[3]) for c in [
     ("float32", "bfloat16", "bfloat16", True),    # Allegro's timestep: wider than the bf16 weights
     ("float32", "float32", "float16", False),     # orpheus: built float32 throughout, run at fp16 - the model's width
     ("float64", "float32", "float16", True),      # wider than fp32 weights
     ("float16", "float32", "float16", False),
+]] + [
+    ("float32", "float32", "float16", (2,), True),      # PixArt's, Sana's step: 987.3 entered fp16 as 987.5
+    ("float32", "float32", "bfloat16", (), True),
+    ("float32", "float32", "float32", (2,), False),
+    ("float16", "float32", "float16", (2,), False),
+    ("float32", "bfloat16", "bfloat16", (2,), True),
 ])
-def test_wider_means_wider_than_the_graph_s_own_parameters(built, params, compute, wide):
+def test_wider_means_wider_than_the_graph_s_own_parameters(built, params, compute, shape, wide):
     from neurobrix.core.dtype.entry_width import enters_at_built_width, built_parameter_width
     from nbxtensor.dtype.itemsize import itemsize
-    meta = _meta(built, params)
+    meta = _meta(built, params, shape)
     from neurobrix.pytorch.torch_dtypes import itemsize as torch_itemsize
     for reader in (itemsize, torch_itemsize):      # each branch hands in its own width reader: one answer
         assert built_parameter_width(meta, reader) == reader(params)
-        assert enters_at_built_width(reader(built), reader(compute), meta, reader) is wide
+        assert enters_at_built_width(meta["input::t"], reader(compute), meta, reader) is wide
     # the compiled resolver hands the built dtype (the executor stores it through the DtypeEngine); the Triton
     # engine hands the dtype as its branch stores it (no fp64 here)
     from neurobrix.core.runtime.graph.execution_context import ExecutionContext
@@ -67,16 +73,19 @@ def test_wider_means_wider_than_the_graph_s_own_parameters(built, params, comput
     assert eng._target_dtype_for_input("input::t", meta) == DType[stored if wide else compute]
 
 
-def test_prism_prices_the_orpheus_input_at_the_compute_dtype():
-    """A model built float32 throughout and run at fp16: its input seed is fp16, as its weights are."""
-    meta = _meta("float32", "float32")
+@pytest.mark.parametrize("shape,expected", [((2, 8), "float16"), ((2,), "float32")])
+@pytest.mark.parametrize("engine", ["compiled", "triton"])
+def test_prism_prices_the_orpheus_input_at_the_compute_dtype(engine, shape, expected):
+    """A model built float32 throughout and run at fp16: its input seed is fp16, as its weights are; a step, one
+    number per row, stays float32."""
+    meta = _meta("float32", "float32", shape)
     dag = {"tensors": {**meta, "o": {"dtype": "float32", "shape": [2]}},
            "ops": {"neg::0": {"op_type": "aten::neg", "input_tensor_ids": ["input::t"], "output_tensor_ids": ["o"],
                               "attributes": {"args": [{"type": "tensor", "tensor_id": "input::t"}]}}},
            "execution_order": ["neg::0"], "input_tensor_ids": ["input::t"], "output_tensor_ids": ["o"], "torch_dtype": "float32"}
-    got = runtime_dtypes(dag, "float16", "compiled", attention_operands="narrowest", has_native_bf16=False, contract=NONE,
+    got = runtime_dtypes(dag, "float16", engine, attention_operands="narrowest", has_native_bf16=False, contract=NONE,
                          stores_fp64=False)
-    assert got["input::t"] == "float16"
+    assert got["input::t"] == expected
 
 
 @pytest.mark.parametrize("built,compute,stores_fp64,expected", [

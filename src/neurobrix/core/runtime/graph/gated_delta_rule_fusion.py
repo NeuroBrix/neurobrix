@@ -15,6 +15,7 @@ import logging
 import math
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.state.recurrent_spec import (
     arg_scalar,
     arg_tensor_id,
@@ -167,7 +168,7 @@ def _unwrap_l2norm(
         if not r_in:
             continue
         auid = producer_of.get(r_in)
-        if not auid or ops[auid].get("op_type") != "aten::add":
+        if not auid or ops[auid].get("op_type") != "aten::add" or not adds_unscaled(ops[auid]):
             continue
         aargs = _op_args(ops[auid])
         if len(aargs) < 2:
@@ -307,7 +308,7 @@ def _find_decay_mask(
     sub_tid: Optional[str] = None
     for cuid in consumers_of.get(unsq_m1, []):
         op = ops[cuid]
-        if op.get("op_type") == "aten::sub":
+        if op.get("op_type") == "aten::sub" and adds_unscaled(op):
             args = _op_args(op)
             if len(args) >= 2 and arg_tensor_id(args[0]) == unsq_m1 and arg_tensor_id(args[1]) == unsq_m2:
                 outs = op_output_tids(op, cuid, tensors)

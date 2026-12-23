@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
-- **The cut of a spoken text is held at its edges by tests.** A later sentence shorter than the first, a point after a figure, a short end, a comma cut off alone; and a constant read at its own place in its file (#3819).
-- **Two one-line wrappers left the engine.** The phoneme process is closed by its own finalizer, and the sentences of a spoken text are joined where they are returned (#3819).
-- **Speech recognition and phonemes: five rules now have their own test.** A repetitive window in which nobody speaks, a retry at exactly the hottest temperature that keeps the text, two texts read by one phoneme process, the label a word takes, and the process that opens no window on Windows (#3811).
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves
@@ -96,6 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PyTorch engine no longer carries checks for a tensor of the other engine, which it never receives.
 - **A sum that scales one of its terms keeps the scale when it is written in place or cut into bands.** On large images
   such a sum could lose its scale (`--triton`) or scale the wrong term (both engines), and nothing said so.
+  Nor is it absorbed any more by an operation that adds its terms as they are: a mixture-of-experts router with such a
+  sum is refused by name, and a gated recurrent layer keeps it in its graph.
+- **The position tables and the steps of a model keep their creator's precision on every card.** Flex.1-alpha, PixArt,
+  Sana 4K and Z-Image compute the frequencies of their positions in double precision, and Sana, Wan, PixArt, VibeVoice and
+  MiniCPM-o those of a sampling step in single precision; both engines brought part of these computations down to half
+  precision, which moved the positions and the steps. What reads no weight, no image and no text state now keeps the
+  precision its creator wrote (the widest an engine holds, for double precision), a step enters the model with the
+  precision its creator gives it, and the memory plan counts it so. The speech decoder of Chatterbox and MiniCPM-o takes
+  that precision from its container, and refuses a container that does not name it.
 - A served image or video request of another size, frame count or batch than the one the daemon planned is planned again before its first step, on both engines, or refused by name before it when no plan holds it. It used to run every step under the first plan and could be refused at the decoder. A request at the planned size plans nothing.
 - **A mixture-of-experts model is planned on the expert layer it runs.** The time and hand-over estimates still read the
   experts one by one as they were written at build time, and a short prompt was refused.

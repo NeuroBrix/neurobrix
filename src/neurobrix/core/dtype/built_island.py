@@ -17,10 +17,23 @@ from typing import Any, Mapping, Optional
 _HALF = ("float16", "bfloat16", "half")
 _FLOATING = ("float16", "bfloat16", "float32", "float64", "half", "float", "double")
 _FP32 = ("float32", "float")
+_FP64 = ("float64", "double")
 
 
 def _name(d: Any) -> str:
     return str(d or "").replace("torch.", "")
+
+
+def is_built_fp64(op_record: Optional[Mapping[str, Any]]) -> bool:
+    """True when the first floating output of `op_record` was built float64: the vendor computed it in double
+    precision (the frequencies and angles of a position table), in a graph of ANY dtype and from ANY input, an integer
+    range included. Such an op never comes down to a half dtype, whatever its autocast class - torch's own autocast
+    leaves a double operand alone (ATen/autocast_mode.h `is_eligible`). Each branch computes it at the widest float it
+    holds. Seen: `div`, `pow` and `reciprocal` of Z-Image's rotary
+    frequencies ran in bf16 on bf16 hardware, and its angles were off by up to 1.6 rad."""
+    if not op_record:
+        return False
+    return next((_name(d) in _FP64 for d in (op_record.get("output_dtypes") or ()) if _name(d) in _FLOATING), False)
 
 
 def is_built_fp32_island(op_record: Optional[Mapping[str, Any]], graph_dtype: Optional[str]) -> bool:

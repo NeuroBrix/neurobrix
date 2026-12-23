@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, Iterable, NamedTuple, Optional, Tuple
 CONSTANTS_FILE = "constants.safetensors"
 
 __all__ = ["CONSTANTS_FILE", "StoredConstant", "StoredConstants", "as_recorded", "carries_constant", "constants_file",
+           "embedded_constant",
            "inline_constant", "place_constants", "spec_constant", "spec_float32_array"]
 
 #: the real dtype a complex constant's real view is stored in (`constant_encoding: "view_as_real"`)
@@ -49,6 +50,12 @@ def carries_constant(record: Optional[Dict[str, Any]]) -> bool:
     bytes inline, or an embedded archive (an older container's)."""
     return bool(record and (record.get("constant_key") or record.get("constant_inline") is not None
                             or record.get("constant_data")))
+
+
+def embedded_constant(record: Optional[Dict[str, Any]]) -> bool:
+    """Whether a tensor record is a constant the container embeds, bound by the engines' constant rule and not by
+    their weight loader; a computable one is computed."""
+    return bool(record and record.get("constant") and carries_constant(record) and not record.get("is_computable"))
 
 
 def shared_placement(record: Dict[str, Any]) -> Optional[Tuple[str, Any, Any, str]]:

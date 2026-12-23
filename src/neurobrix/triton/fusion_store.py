@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from neurobrix.core.runtime.op_arguments import asks_only_a_dtype, graph_argument, stated_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, asks_only_a_dtype, graph_argument, stated_argument
 
 _log = logging.getLogger(__name__)
 
@@ -103,10 +103,6 @@ def _is_pure_fp32_cast(op_data: Dict[str, Any]) -> bool:
         return False
     attrs = op_data.get("attributes") or {}
     return asks_only_a_dtype(attrs) and graph_argument(attrs, "dtype", None, None) in ("torch.float32", "float32")
-
-
-def _add_alpha_is_one(op_data: Dict[str, Any]) -> bool:
-    return graph_argument(op_data.get("attributes") or {}, "alpha", 2, 1) == 1
 
 
 def _has_intervening_mutation(
@@ -443,7 +439,7 @@ def _match_residual_rms_pair(
     add_op = ops_metadata.get(add_uid)
     if add_op is None or add_op.get("op_type") != "aten::add" or add_uid in used_ops or add_uid in fp32_op_uids:
         return None
-    if not _add_alpha_is_one(add_op):
+    if not adds_unscaled(add_op):
         return None
     add_ins, add_outs = add_op.get("input_tensor_ids", []), add_op.get("output_tensor_ids", [])
     if len(add_ins) != 2 or len(add_outs) != 1:

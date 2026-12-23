@@ -36,12 +36,13 @@ def compiled_weight_dtype(stored: str, compute: str) -> str:
 
 def compiled_constant_dtype(built: str, compute: str, graph: Optional[str]) -> str:
     """The dtype (a name) the COMPILED engine binds a constant embedded in graph.json in
-    (`DtypeEngine.convert_constant`, which calls this): a floating constant whose dtype is the
-    component's GRAPH dtype `graph` (or any floating one when the graph states none) is converted
-    to the compute dtype; a floating constant in another dtype is the vendor's own choice (an fp32
-    `inv_freq` in a half graph) and is kept; a non-floating one is kept. `built` is the dtype as
+    (`DtypeEngine.convert_constant`, which calls this): a half constant whose dtype is the
+    component's GRAPH dtype `graph` (or any half one when the graph states none) is converted to the
+    compute dtype; one in another dtype is the vendor's own choice and is kept. A float32 or float64
+    constant is a table of the creator's (an `inv_freq`, a window, a mask) and is kept whatever the
+    graph: it depends on no weight (`weight_free`). A non-floating one is kept. `built` is the dtype as
     the device stores it (the caller narrows float64 where the device has no fp64)."""
-    if not is_floating_name(built) or built == compute:
+    if not is_floating_name(built) or built in ("float32", "float64"):
         return built
     if graph is not None and built != graph:
         return built
