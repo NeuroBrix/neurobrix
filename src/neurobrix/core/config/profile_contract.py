@@ -109,7 +109,7 @@ READ_WITH_A_DEFAULT: Tuple[Tuple[str, str, str], ...] = (
     ("memory.compiled_allocator_settings", "neurobrix/pytorch/core/runtime/torch_allocator.py", "torch's own"),
     ("memory.compiled_allocator_memory_fraction", "neurobrix/pytorch/core/runtime/torch_allocator.py",
      "torch's own"),
-    ("memory.compiled_private_reserve_mb", "neurobrix/pytorch/prism/solver.py:_prepare_devices", "0"),
+    ("memory.compiled_private_reserve_mb", "neurobrix/pytorch/prism/solver.py:_unified_capacity_mb", "0"),
     ("memory.compiled_sequence_graph_driver_mb", "neurobrix/pytorch/prism/sequence_graph_reserve.py",
      "unpriced, said by the plan: measured once per card model at the first --compiled launch"),
     ("memory.compiled_sequence_graph_driver_kb_per_node", "neurobrix/pytorch/prism/sequence_graph_reserve.py",
