@@ -1,7 +1,7 @@
 """Pure-Python specification and coordinate-grid builders for guidance-embedding denoisers.
 
 Handles txt_ids / img_ids coordinate grids and guidance-embedding component lookup
-(FLUX.1 / Flex.1 / FLUX.2 style denoisers). Zero torch or nbxtensor dependency.
+from the container's `config.latent_packing` contract. Zero torch or nbxtensor dependency.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -9,15 +9,17 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from neurobrix.core.cfg_steps import guidance_embedding_component
+from neurobrix.core.runtime.resolution.packed_latent_spec import POS_ID_LAYOUTS
 
 
-def txt_ids_carry_a_sequence_axis(shape: Any) -> bool:
-    """Whether the declared text-id width holds a text-sequence axis beyond (t, h, w).
-
-    Four channels carry L in the last channel (FLUX.2 convention); three channels are
-    all zeros for every text token (FLUX.1 / Flex.1 convention).
-    """
-    return int(shape[-1]) >= 4
+def txt_ids_carry_a_sequence_axis(packing: Optional[Dict[str, Any]]) -> bool:
+    """Whether the declared `config.latent_packing.pos_id_layout` carries a text-sequence axis."""
+    layout = packing.get("pos_id_layout") if isinstance(packing, dict) else None
+    if layout not in POS_ID_LAYOUTS:
+        raise RuntimeError(
+            f"ZERO FALLBACK: config.latent_packing.pos_id_layout must be in {POS_ID_LAYOUTS}, got {layout!r}."
+        )
+    return layout == "txt_ids_4ch_sequence"
 
 
 def resolve_guidance_embedding_spec(topology: Dict[str, Any]) -> Optional[Tuple[str, List[str], Dict[str, Any]]]:
@@ -31,10 +33,10 @@ def resolve_guidance_embedding_spec(topology: Dict[str, Any]) -> Optional[Tuple[
     return comp_name, comp_inputs, comp_shapes
 
 
-def build_txt_ids_array(shape: Any) -> np.ndarray:
-    """Build the int64 txt_ids coordinate array for a declared txt_ids shape."""
+def build_txt_ids_array(shape: Any, packing: Optional[Dict[str, Any]]) -> np.ndarray:
+    """Build the int64 txt_ids coordinate array for a declared txt_ids shape and latent_packing contract."""
     arr = np.zeros(tuple(int(d) for d in shape), dtype=np.int64)
-    if txt_ids_carry_a_sequence_axis(shape):
+    if txt_ids_carry_a_sequence_axis(packing):
         if len(shape) == 3:
             arr[0, :, -1] = np.arange(int(shape[1]), dtype=np.int64)
         else:
@@ -44,7 +46,7 @@ def build_txt_ids_array(shape: Any) -> np.ndarray:
 
 def build_img_ids_array(
     img_shape: Any,
-    comp_shapes: Dict[str, Any],
+    packing: Optional[Dict[str, Any]],
     latent_h_rt: Any,
     latent_w_rt: Any,
 ) -> np.ndarray:
@@ -54,17 +56,17 @@ def build_img_ids_array(
     else:
         n_dims = int(img_shape[1]) if len(img_shape) > 1 else 3
 
-    comp_hs_shape = comp_shapes.get("hidden_states", [])
-    packing = len(comp_hs_shape) == 3
-    if latent_h_rt is None or latent_w_rt is None or not packing:
+    is_packed = isinstance(packing, dict) and bool(packing.get("packed"))
+    if latent_h_rt is None or latent_w_rt is None or not is_packed:
         raise RuntimeError(
-            "ZERO FALLBACK: the FLUX image position ids need the request latent "
-            f"height and width (got latent_height={latent_h_rt!r}, "
-            f"latent_width={latent_w_rt!r}, packing={packing}); a square grid guessed "
+            "ZERO FALLBACK: packed image position ids need the request latent "
+            f"height and width and config.latent_packing.packed=true (got latent_height={latent_h_rt!r}, "
+            f"latent_width={latent_w_rt!r}, packing={packing!r}); a square grid guessed "
             "from the token count is wrong for every non-square request"
         )
-    latent_h = int(latent_h_rt) // 2
-    latent_w = int(latent_w_rt) // 2
+    patch_size = int(packing["patch_size"])
+    latent_h = int(latent_h_rt) // patch_size
+    latent_w = int(latent_w_rt) // patch_size
 
     ids = np.zeros((latent_h, latent_w, n_dims), dtype=np.float32)
     for row in range(latent_h):

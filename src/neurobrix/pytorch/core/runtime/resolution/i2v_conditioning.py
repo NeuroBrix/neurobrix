@@ -72,13 +72,13 @@ def build_condition(ctx: Any, spec: dict, num_frames: int) -> Optional[torch.Ten
     resolved.
     """
     if spec.get("style") == "cogvideox":
-        return _build_condition_cogvideox(ctx, spec)
+        return _build_condition_channel_padded_latent(ctx, spec)
     if spec.get("style") == "state_video_mask":
         return _build_condition_state_video_mask(ctx, spec, num_frames)
-    return _build_condition_wan(ctx, spec, num_frames)
+    return _build_condition_masked_latent(ctx, spec, num_frames)
 
 
-def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
+def _build_condition_channel_padded_latent(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
     """CogVideoX-I2V conditioning: the encoded image latent, temporally padded
     (frame 0 = image, rest zeros) to the denoiser's latent frame count, NO mask,
     frames-first [B, T, C, H, W]. Mirrors CogVideoXImageToVideoPipeline.prepare_latents
@@ -197,7 +197,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     return condition
 
 
-def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[torch.Tensor]:
+def _build_condition_masked_latent(ctx: Any, spec: dict, num_frames: int) -> Optional[torch.Tensor]:
     """Build the per-step-invariant conditioning tensor (channels dim 1).
 
     condition = cat([frame_mask(mask_channels), normalized_vae_latent(C)], dim=1)

@@ -128,18 +128,18 @@ def build_condition(ctx: Any, spec: dict, num_frames: int) -> Optional[Tensor]:
     vae_encoder output is not yet resolved.
     """
     if spec.get("style") == "cogvideox":
-        return _build_condition_cogvideox(ctx, spec)
+        return _build_condition_channel_padded_latent(ctx, spec)
     if spec.get("style") == "state_video_mask":
         return _build_condition_state_video_mask(ctx, spec, num_frames)
-    return _build_condition_wan(ctx, spec, num_frames)
+    return _build_condition_masked_latent(ctx, spec, num_frames)
 
 
-def _build_condition_cogvideox(ctx: Any, spec: dict) -> Optional[Tensor]:
+def _build_condition_channel_padded_latent(ctx: Any, spec: dict) -> Optional[Tensor]:
     """CogVideoX-I2V conditioning (Tensor): the encoded image latent (the
     vae_encoder graph already applies scaling_factor; never scaled again here),
     temporally padded (frame 0 = image, rest zeros) to the denoiser's latent
     frame count, NO mask, frames-first [B, T, C, H, W]. R33-pure mirror of the
-    compiled _build_condition_cogvideox.
+    compiled _build_condition_channel_padded_latent.
     """
     cond_comp = spec["condition_component"]
     res = ctx.variable_resolver.resolved
@@ -221,7 +221,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
     return nt.cat([latent, mask_t], dim=1)  # [B, C + ratio, T, lh, lw]
 
 
-def _build_condition_wan(ctx: Any, spec: dict, num_frames: int) -> Optional[Tensor]:
+def _build_condition_masked_latent(ctx: Any, spec: dict, num_frames: int) -> Optional[Tensor]:
     """Build the 20ch per-step-invariant condition (channels at dim 1) as Tensor.
 
     condition = cat([frame_mask(mask_channels), normalized_vae_latent(C)], dim=1)

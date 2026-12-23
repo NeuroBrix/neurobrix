@@ -32,7 +32,7 @@ def _half(name, latents, t):
 
 
 def _profile(conv=PLAIN, out_channels=4):
-    return {**conv, "out_channels": out_channels}
+    return {**conv, "out_channels": out_channels, "latent_packing": None}
 
 
 def _stepped(steps=4, factor=0.5, latent=START):

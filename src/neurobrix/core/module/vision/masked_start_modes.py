@@ -12,7 +12,7 @@ import numpy as np
 
 # ---- C11: PixArt-XL inpainting & reference double-width canvas (Amendment 59 C) ----
 
-def resolve_pixart_image_mode(
+def resolve_masked_start_mode(
     *,
     has_input_image: bool,
     has_mask_image: bool,
@@ -36,7 +36,7 @@ def resolve_pixart_image_mode(
     return "text_to_image"
 
 
-def prepare_pixart_mask(
+def prepare_inpaint_mask(
     mask_img,
     *,
     bucket_hw: Tuple[int, int],
@@ -59,7 +59,7 @@ def prepare_pixart_mask(
     return lat_mask[None, None, :, :]
 
 
-def prepare_pixart_reference_canvas(
+def prepare_reference_canvas(
     ref_img,
     *,
     requested_hw: Tuple[int, int],
@@ -84,7 +84,7 @@ def prepare_pixart_reference_canvas(
     return canvas_fit, mask, (bucket_h, bucket_w)
 
 
-def crop_pixart_reference_right_half(image_rgb, *, requested_hw: Tuple[int, int]):
+def crop_reference_right_half(image_rgb, *, requested_hw: Tuple[int, int]):
     """Resize decoded reference canvas back to `(H, 2*W)` and return its right half `(H, W)`."""
     from PIL import Image
     req_h, req_w = int(requested_hw[0]), int(requested_hw[1])

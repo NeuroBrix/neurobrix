@@ -66,7 +66,7 @@ def combine_pag_guidance(v_uncond: np.ndarray, v_cond: np.ndarray, v_pag: np.nda
 
 # ---- C10: Flex.1-alpha guidance embedder bypass + true CFG (Amendment 59 B) ----
 
-def resolve_flex_guidance(
+def resolve_embedded_or_cfg_guidance(
     defaults: Mapping[str, Any],
     asked: Mapping[str, Any],
 ) -> Dict[str, Any]:
@@ -99,7 +99,7 @@ def resolve_flex_guidance(
 
 # ---- C28: Z-Image-Turbo CFG with normalization and truncation (Tongyi-MAI/Z-Image@26f23eda) ----
 
-def apply_zimage_cfg(
+def apply_truncated_norm_cfg(
     pos: np.ndarray,
     neg: Optional[np.ndarray],
     *,

@@ -147,7 +147,7 @@ def test_non_vlm_spatial_graph_without_height_still_refuses(branch, tmp_path):
     topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}},
             "components": {"transformer": {}}, "connections": []}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
-    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {"latent_packing": None}}))
     dag = _vision_dag("transformer")
     fb = fb_mod.FlowBindings(topo, tmp_path, "diff-test")
     ic = profiler_mod.InputConfig(batch_size=1, height=None, width=None, flow=fb)
