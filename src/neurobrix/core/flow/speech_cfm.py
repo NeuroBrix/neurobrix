@@ -118,9 +118,9 @@ def speaker_key(sp: Dict[str, Any], resolved: Dict[str, Any], names, text: Optio
     if asked is None:
         raise RuntimeError(f"ZERO FALLBACK: this model has no voice of its own: name one with --speaker ({declared}) or "
                            f"give one to copy with --reference-audio.")
-    speaker = str(asked).lower()
-    if speaker not in declared:
-        raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{speaker}' - declared speakers: {declared}.")
+    speaker = next((name for name in declared if name.lower() == str(asked).lower()), None)
+    if speaker is None:
+        raise RuntimeError(f"ZERO FALLBACK: unknown speaker '{asked}' - declared speakers: {declared}.")
     return f"{prefix}.{speaker}", speaker
 
 
@@ -142,6 +142,15 @@ def speech_constant(cache_path, name: str, dtype: str, rank: int) -> np.ndarray:
     with open(path, "rb") as held:
         held.seek(start + at)
         return np.frombuffer(held.read(end - at), {"I16": "<i2", "F32": "<f4"}[dtype]).reshape(entry["shape"])
+
+
+def constant_shapes(cache_path) -> Dict[str, List[int]]:
+    """{name: shape} of the container's speech constants."""
+    from neurobrix.nbx.weight_presence import read_safetensors_header
+    path = Path(cache_path) / CONSTANTS
+    if not path.is_file():
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): the container holds no {CONSTANTS}.")
+    return {name: entry["shape"] for name, entry in read_safetensors_header(str(path))[0].items() if name != "__metadata__"}
 
 
 def start_noise(ctx, mel_bins: int, frames: int) -> Optional[np.ndarray]:
@@ -580,3 +589,16 @@ def causal_ar_bucket(seq_len: int, min_bucket: int = CAUSAL_AR_MIN_BUCKET) -> in
     while b < n:
         b <<= 1
     return b
+
+
+def backbone_extent(seq_len: int, use_buckets: bool, max_pos: Optional[int]) -> int:
+    """The rows one step of the codec decoder runs at for a context of `seq_len`: a causal one's bucket, the context's own
+    where the bucket goes past the `max_pos` positions it knows, or the decoder is not causal."""
+    bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
+    return seq_len if max_pos is not None and bucket > max_pos else bucket
+
+
+def backbone_rows(dag, seq_len: int) -> int:
+    """`backbone_extent` of the decoder whose graph is `dag`."""
+    causal = is_causal_backbone_dag(dag)
+    return backbone_extent(seq_len, causal, causal_backbone_max_positions(dag) if causal else None)

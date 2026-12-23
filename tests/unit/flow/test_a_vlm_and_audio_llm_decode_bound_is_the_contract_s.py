@@ -7,7 +7,9 @@ number: Voxtral, granite-speech, Janus, Ming, Qwen3.8, canary) is the window the
 """
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from neurobrix.core.runtime_values import MissingRuntimeValue, max_tokens_of, window_bound
@@ -52,6 +54,9 @@ def test_no_flow_reads_an_alias_or_an_engine_number(name):
         literals = [n.value for n in ast.walk(site.value) if isinstance(n, ast.Constant)
                     and isinstance(n.value, int) and id(n) not in indices]
         assert literals == [], (name, site.lineno, literals)
+        axes = [s.slice.value for s in ast.walk(site.value) if isinstance(s, ast.Subscript)
+                and isinstance(s.value, ast.Attribute) and s.value.attr == "shape"]
+        assert set(axes) <= {1}, (name, site.lineno, axes)          # [1, rows, width]: the prompt's rows
 
 
 DEFAULTS = {"max_tokens": None, "lm_config": {"max_position_embeddings": 4096}}
@@ -73,3 +78,68 @@ def test_a_declared_bound_is_read():
 def test_a_prompt_that_fills_the_window_is_refused_by_name():
     with pytest.raises(MissingRuntimeValue, match="max_position_embeddings"):
         max_tokens_of({}, DEFAULTS, open_bound=lambda: window_bound(DEFAULTS, 4096))
+
+
+def _plan(held):
+    return SimpleNamespace(kv_cache_plan=SimpleNamespace(max_cache_len=held))
+
+
+def test_a_null_bound_stops_where_the_plan_s_cache_ends():
+    assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
+    assert window_bound(DEFAULTS, 1000, plan=_plan(4000)) == 3000
+    assert window_bound(DEFAULTS, 1000, plan=_plan(4500)) == window_bound(DEFAULTS, 1000, plan=_plan(9000)) == 3096
+    assert window_bound(DEFAULTS, 1000, plan=_plan(1001)) == 1
+    assert window_bound(DEFAULTS, 1000, plan=SimpleNamespace(kv_cache_plan=None)) == 3096
+    assert window_bound(DEFAULTS, 1000, times=2, plan=_plan(3500)) == 2000
+    with pytest.raises(RuntimeError, match="fills the 1000 positions the plan's cache holds"):
+        window_bound(DEFAULTS, 1000, plan=_plan(1000))
+
+
+class _Reached(Exception):
+    pass
+
+
+def _bound_a_text_decode_runs_with(branch, defaults, kind="autoregressive_text", **asked):
+    """The `global.max_tokens` the flow holds when it opens its session, its prompt being 30 tokens."""
+    if branch == "pytorch":
+        torch = pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler as Handler
+        rows = torch.zeros((1, 30), dtype=torch.long)
+    else:
+        from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler as Handler
+        rows = np.zeros((1, 30), dtype=np.int64)
+    flow = Handler.__new__(Handler)
+    resolved = {f"global.{name}": value for name, value in asked.items()}
+    flow.ctx = SimpleNamespace(kv_session=None, primary_device="cuda:0", plan=_plan(2000), variable_resolver=SimpleNamespace(resolved=resolved),
+                               pkg=SimpleNamespace(defaults=defaults, topology={"flow": {"generation": {"type": kind}}}))
+    flow._tokenize = lambda *_a: rows
+    flow._read_ids_to_list = lambda ids: ids[0].tolist()
+
+    def opened():
+        raise _Reached
+    flow._create_session = opened
+    with pytest.raises(_Reached):
+        list(flow.execute_steps())
+    return resolved.get("global.max_tokens")
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_text_decode_nobody_bounds_runs_to_the_end_of_its_cache(branch):
+    run = lambda *a, **k: _bound_a_text_decode_runs_with(branch, *a, **k)
+    assert run(DEFAULTS) == 1970
+    assert run(DEFAULTS, max_tokens=7) == 7                      # the request's
+    assert run({**DEFAULTS, "max_tokens": 64}) is None           # the creator's, read where it always was
+    assert run({"lm_config": DEFAULTS["lm_config"]}) is None     # a container without the key: refused where it is read
+    assert run(DEFAULTS, score_mode=1) is None                   # a text scored is never answered
+    assert run(DEFAULTS, kind="autoregressive_image") is None    # an image is as long as its grid
+
+
+def test_a_run_nobody_bounds_is_planned_and_a_prompt_past_the_window_refused(monkeypatch, tmp_path):
+    from neurobrix.core.runtime import prompt_length as P
+    (tmp_path / "topology.json").write_text('{"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_text"}}}')
+    monkeypatch.setattr(P, "prompt_tokens", lambda root, text, *_a, **_k: len(text))
+    assert P.run_prompt_tokens(tmp_path, "x" * 1000, DEFAULTS, None) == 1000
+    with pytest.raises(P.ContextLengthExceeded):
+        P.run_prompt_tokens(tmp_path, "x" * 1000, DEFAULTS, 4000)
+    with pytest.raises(MissingRuntimeValue, match="leaves no room"):
+        P.run_prompt_tokens(tmp_path, "x" * 4096, DEFAULTS, None)

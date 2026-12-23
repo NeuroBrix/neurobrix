@@ -148,7 +148,7 @@ def _decode(monkeypatch, table, context_device, script):
             topology=decoding("audio_llm", "language_model", audio={"stages": stages}),
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0,
                       "max_tokens": 8,
-                      "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3]},
+                      "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3], "stt_suffix_tail_ids": [9], "stt_language_text": None, "stt_system_ids": None},
             manifest={}),
         variable_resolver=_Resolver(resolved),
         executors={"language_model": Executor(

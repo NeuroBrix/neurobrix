@@ -1,4 +1,5 @@
-"""Unit tests for NeuroTax 5.4 vocabulary additions (#3597): dense-Swin RDG adjust1..5 and swin1..5 stems, fixed-point, sha256 pin & twin identity."""
+"""The names NeuroTax 5.4 and 5.5 add: the dense-Swin stems adjust1..5 and swin1..5; the two matrices of an adapter
+beside a linear, and a picture classifier. Each is a fixed point; both copies are the one pinned file."""
 from __future__ import annotations
 
 import hashlib
@@ -7,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-CANONICAL_SHA256 = "5fa5ff56e7537ed6a650930cf91a4df8392178850cc66f7070deb35ec2b18984"
+CANONICAL_SHA256 = "a91f19318e32e436ec3f1fef5184e4d18615971af6a3900eb96c721a9ab755f1"
 
-EXPECTED_5_4 = {
+EXPECTED = {
     "adjust1": "adjust_conv1",
     "adjust2": "adjust_conv2",
     "adjust3": "adjust_conv3",
@@ -20,19 +21,23 @@ EXPECTED_5_4 = {
     "swin3": "swin_block3",
     "swin4": "swin_block4",
     "swin5": "swin_block5",
+    "lora_A": "adapter_down",
+    "lora_B": "adapter_up",
+    "cls_token": "cls_embed",
 }
 
 
 def _check_module(mod):
-    assert mod.NEUROTAX_VERSION == "5.4"
-    for vendor, canon in EXPECTED_5_4.items():
+    assert mod.NEUROTAX_VERSION == "5.5"
+    for vendor, canon in EXPECTED.items():
         key = f"block.0.{vendor}.weight"
         got = mod.normalize_tensor_name_strict(key)
         assert got == f"block.0.{canon}.weight", (vendor, got)
         assert mod.normalize_tensor_name_strict(got) == got, (vendor, got)
+    assert mod.normalize_tensor_name_strict("vit.encoder.weight").startswith("model.")
 
 
-def test_triton_neurotax_5_4_vocabulary_and_sha256_pin():
+def test_triton_neurotax_5_5_vocabulary_and_sha256_pin():
     from neurobrix.triton import neurotax as tr_nt
     _check_module(tr_nt)
     raw = Path(tr_nt.__file__).read_bytes()
@@ -40,7 +45,7 @@ def test_triton_neurotax_5_4_vocabulary_and_sha256_pin():
     assert hashlib.sha256(raw).hexdigest() == CANONICAL_SHA256
 
 
-def test_pytorch_neurotax_5_4_vocabulary_and_twin_bytes():
+def test_pytorch_neurotax_5_5_vocabulary_and_twin_bytes():
     if importlib.util.find_spec("torch") is None:
         pytest.skip("torch not installed")
     from neurobrix.pytorch import neurotax as pt_nt

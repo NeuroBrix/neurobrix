@@ -14,7 +14,7 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
-from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
+from neurobrix.core.flow.audio_utils import pooled_frames_shape, resolve_audio_llm_prompt_ids
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -140,7 +140,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # long-form transcript (2026-09-03 gate).
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
-                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
+                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
 
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
@@ -267,16 +267,3 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             resolved[src_key] = reshaped
             _log.debug(f"   [Reshape] {comp_name}: [{B}, {T}, {D}] "
                        f"→ [{B}, {new_T}, {target_feat}]")
-
-
-def pooled_frames_shape(src_shape, target_feat: int):
-    """The frame pooling between an audio tower and a projector that expects `target_feat`
-    features: [B, T, D] -> [B, T // p, D * p] with p = target_feat / D (the tail frames that do
-    not fill a group dropped), or None when the widths already agree or do not divide. The flow
-    reshapes by it; the derived census binds the projector with it."""
-    if len(src_shape) != 3:
-        return None
-    B, T, D = src_shape
-    if target_feat == D or not (target_feat > D and target_feat % D == 0):
-        return None
-    return [B, T // (target_feat // D), target_feat]

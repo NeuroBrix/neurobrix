@@ -955,7 +955,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
         under several names is restored once); none at that extent is refused."""
         br = self.ctx.binned_request
-        if br is None or not post_loop:
+        if br is None or not br.contract.restores or not post_loop:
             return
         import torch.nn.functional as F
         from neurobrix.core.runtime.resolution.resolution_binning import restore_fold, restore_plan

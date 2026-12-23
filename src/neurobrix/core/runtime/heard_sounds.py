@@ -26,6 +26,9 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
                                 first_input_dims(graph(comp)))
         return {edge["to"].partition(".")[2]: shape for edge in topology["connections"]
                 if edge["from"] == listened["variable"] and edge["to"].partition(".")[0] == comp}
+    if heard and flow.get("type") == "audio_llm" and comp in [stage["component"] for stage in audio["stages"][1:]]:
+        from neurobrix.core.runtime.prompt_rows import listened_stages
+        return listened_stages(topology, cache_path, graph, heard)[0].get(comp, {})      # the language model: none
     if comp in (vlm.get("audio_component"), vlm.get("audio_projection_component")):
         passes = _tower_passes(topology, cache_path, graph, heard, voice)
         return _longest(passes if comp == vlm["audio_component"] else
@@ -41,37 +44,57 @@ def _longest(passes: Iterable[Mapping[str, np.ndarray]]) -> Dict[str, Any]:
     return {name: array if array.dtype.kind in "iu" else array.shape for name, array in largest.items()}
 
 
-def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str, np.ndarray]]:
-    """The passes of the tower of a model that also sees: on the voice it speaks in, then on the sound it is asked about."""
-    from neurobrix.core.flow.placed_prompt import sound_inputs
+def _tower_context(topology, cache_path, graph, heard, voice):
+    """(the form in which the language model of a model that also sees receives a sound, the context its readers read,
+    the sounds it hears in order: the voice it speaks in, then the one it is asked about)."""
     from neurobrix.core.flow.reference_turn import reference_turn
-    from neurobrix.core.flow.sound_passes import POSED, READERS, form_of
+    from neurobrix.core.flow.sound_passes import form_of
     from neurobrix.core.runtime.lm_facts import lm_component
     turn = reference_turn(topology, cache_path, voice)
     sounds = [*([] if turn is None else [turn.sound]), *([heard] if heard else [])]
     if not sounds:
-        return []
-    vlm = topology["flow"]["vlm"]
-    ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=_defaults(cache_path)))
-    form = form_of(vlm, lm_component(topology), lambda name: graph(name)["tensors"], cache_path)
+        return None, None, []
+    ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=container_defaults(cache_path)))
+    return (form_of(topology["flow"]["vlm"], lm_component(topology), lambda name: graph(name)["tensors"], cache_path),
+            ctx, sounds)
+
+
+def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str, np.ndarray]]:
+    """The passes of the tower of a model that also sees: on the voice it speaks in, then on the sound it is asked about."""
+    from neurobrix.core.flow.placed_prompt import sound_inputs
+    from neurobrix.core.flow.sound_passes import POSED, READERS
+    form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
     if form == POSED:
-        return [sound_inputs(ctx, vlm, sound) for sound in sounds]
+        return [sound_inputs(ctx, topology["flow"]["vlm"], sound) for sound in sounds]
     return [one.inputs for sound in sounds for one in READERS[form](ctx, sound)]
+
+
+def tower_vectors(topology, cache_path, graph, heard, voice) -> List[int]:
+    """The vectors the language model of a model that also sees reads of each sound it hears, in their order. A tower that
+    marks the ones to keep learns their number as it runs: the most it can keep."""
+    from neurobrix.core.flow.sound_passes import POSED, READERS
+    form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
+    if form != POSED:
+        return [sum(one.count for one in READERS[form](ctx, sound)) for sound in sounds]
+    vlm = topology["flow"]["vlm"]
+    tower, projection = graph(vlm["audio_component"]), vlm.get("audio_projection_component")
+    made = _tower_passes(topology, cache_path, graph, heard, voice)
+    if projection is not None:
+        made, tower = _projection_passes(cache_path, projection, tower, made), graph(projection)
+    return [_first_output(tower, inputs)[-2] for inputs in made]
+
+
+def _first_output(graph: Mapping[str, Any], inputs: Mapping[str, np.ndarray]) -> List[int]:
+    from neurobrix.core.runtime.connections import output_extents
+    return output_extents(graph, "output_0", inputs, "output_0")
 
 
 def _projection_passes(cache_path, projection: str, tower: Mapping[str, Any], passes) -> List[Mapping[str, np.ndarray]]:
     """What the projection after a tower is handed for each of the tower's `passes`: the tower's vectors [1, N, width],
     at the extents its graph declares for its first output. Their values are not known before the tower ran."""
     from neurobrix.core.flow.placed_prompt import sole_input
-    from neurobrix.core.runtime.symbols import SymbolResolver
-    from neurobrix.core.runtime.symexpr import tensor_extents
-    made, handed = SymbolResolver(tower.get("symbolic_context")), []
-    for inputs in passes:
-        made.bind_from_inputs({f"input::{name}": array for name, array in inputs.items()})
-        first = tower["output_tensor_ids"][0]
-        vectors = tensor_extents(first, tower["tensors"][first], made.bindings)
-        handed.append({sole_input(cache_path, projection): np.broadcast_to(np.float32(0), (1, *vectors)[-3:])})
-    return handed
+    name = sole_input(cache_path, projection)
+    return [{name: np.broadcast_to(np.float32(0), (1, *_first_output(tower, inputs))[-3:])} for inputs in passes]
 
 
 def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Mapping[str, np.ndarray]]:
@@ -85,7 +108,7 @@ def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Ma
         return {name: array for name, array, _ in bind(comp, held, *arrays)}
     if comp == ((flow.get("dual_ar") or {}).get("reference") or {}).get("component"):
         from neurobrix.core.flow.dual_ar import reference_sound
-        return [handed(bound_inputs, reference_sound(imitated, topology, _defaults(cache_path)))]
+        return [handed(bound_inputs, reference_sound(imitated, topology, container_defaults(cache_path)))]
     parts, speaks = (flow.get("speech") or {}).get("components") or {}, flow.get("type") == "tts_llm"
     if comp == parts.get("speaker_encoder"):
         return [handed(bound_inputs, ReferenceVoice(imitated, topology, cache_path).fingerprint_features())]
@@ -99,5 +122,15 @@ def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Ma
     return []
 
 
-def _defaults(cache_path) -> Mapping[str, Any]:
+def code_counts(topology, graph, voice) -> List[int]:
+    """The codes the tokenizer of a speech leg makes of each of its runs on `voice` (`speech_ref_dsp.ReferenceVoice`)."""
+    from neurobrix.core.flow.speech_ref_dsp import token_mel_inputs
+    comp = topology["flow"]["speech"]["components"]["speech_tokenizer"]
+    held = SimpleNamespace(_dag=graph(comp))
+    return [int(np.prod(_first_output(graph(comp), {name: array for name, array, _ in token_mel_inputs(comp, held, mel)})))
+            for mel in voice.token_mels()]
+
+
+def container_defaults(cache_path) -> Mapping[str, Any]:
+    """The values a container gives a request that names none (`runtime/defaults.json`)."""
     return read_member(Path(cache_path) / "runtime" / "defaults.json")

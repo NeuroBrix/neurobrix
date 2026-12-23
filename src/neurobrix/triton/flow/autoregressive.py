@@ -22,7 +22,7 @@ from neurobrix.triton.session import TritonLMSession
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.runtime_values import max_tokens_of, state_the_open_bound
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 # the LM facts and the session's LM: one reader for the plan and both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of as session_lm_config, token_table
@@ -30,11 +30,11 @@ from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
 # the guidance scale and decision: one cascade for both engines and Prism (core/guidance_cascade.py)
 from neurobrix.core.guidance_cascade import guidance_cascade
-from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component
+from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component, image_token_count
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import (
-    _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids, sft_generation_ids,
+    _flatten_tokenizer_output, declared_chat_mode, image_creation_ids, prompt_token_ids,
 )
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
@@ -91,12 +91,6 @@ def _phase_mem_note() -> str:
                         for sz, n in sorted(hist.items(), key=lambda kv: -kv[0] * kv[1])[:6])
         note += f" | {len(blocks)} live blocks: {top}"
     return note
-
-
-def image_token_count(defaults: Dict) -> int:
-    """The VQ image's token count - the image-AR generator's fixed length: (image / patch)^2."""
-    num_patches = defaults["image_size"] // defaults["patch_size"]
-    return num_patches * num_patches
 
 
 def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any]:
@@ -277,6 +271,13 @@ class TritonAutoregressiveHandler:
 
         self._private_kv = None
         self._primary_kv_cache = None
+        device_idx = parse_device_idx(self.ctx.primary_device)
+        input_ids = self._tokenize(gen_info, device_idx)
+        batch_size = input_ids.shape[0]
+        prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
+        _phase_mark("flow.tokenized", None, _mem_note)
+        if gen_info.get("type") == "autoregressive_text":        # an image is as long as its grid
+            state_the_open_bound(self.ctx, len(prompt_ids))
         session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -286,14 +287,7 @@ class TritonAutoregressiveHandler:
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
 
-        device_idx = parse_device_idx(self.ctx.primary_device)
         generator.set_generation_params(device_idx=device_idx)
-
-        input_ids = self._tokenize(gen_info, device_idx)
-        batch_size = input_ids.shape[0]
-        _phase_mark("flow.tokenized", None, _mem_note)
-
-        prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
         generator.set_prompt_ids(prompt_ids)
         self._refuse_oversized_reservation(len(prompt_ids))
 
@@ -464,7 +458,7 @@ class TritonAutoregressiveHandler:
         """Tokenize prompt → Tensor of token IDs.
 
         Priority cascade mirrors native TextProcessor.tokenize:
-          1. SFT format (Janus-style image AR)   - defaults.sft_format set
+          1. The creation turn (Janus image AR)   - `image_creation_ids`
           2. HuggingFace chat_template            - LLM chat path
           3. Basic encode                         - fallback
 
@@ -513,13 +507,8 @@ class TritonAutoregressiveHandler:
         # different prefill → garbage decode. Was the orpheus triton bug.
         chat_mode = declared_chat_mode(defaults, self.ctx.variable_resolver.resolved.get("global.chat_mode"))
 
-        if defaults.get("tts_prompt_template") or defaults.get("voices"):
-            from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
-            prompt = apply_tts_template(
-                prompt, defaults.get("tts_prompt_template"),
-                voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
-                defaults=defaults,
-            )
+        from neurobrix.core.flow.audio_utils import words_to_say
+        prompt = words_to_say(prompt, defaults, self.ctx.variable_resolver.resolved)
         enable_thinking = self.ctx.variable_resolver.resolved.get("global.enable_thinking")
         token_ids = prompt_token_ids(
             tokenizer, prompt, defaults, is_image_ar, chat_mode, enable_thinking=enable_thinking,
@@ -538,7 +527,8 @@ class TritonAutoregressiveHandler:
                                           self.ctx.pkg.cache_path)
 
         if use_cfg:
-            token_ids_un = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=True)
+            token_ids_un = image_creation_ids(tokenizer, prompt, defaults, self.ctx.variable_resolver.resolved.get("global.system"),
+                                              is_unconditional=True)
             token_ids_un = _flatten_tokenizer_output(token_ids_un)
             ids_np_uncond = np.array([token_ids_un], dtype=np.int64)
             if ids_np_uncond.shape[1] != ids_np_cond.shape[1]:

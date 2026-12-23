@@ -57,6 +57,7 @@ def test_the_read_patterns_are_counted_from_the_declared_layers():
     assert mask_patterns({"num_hidden_layers": 22}, "here") == 1                     # no key window declared: causal
     assert mask_patterns(SLIDING, "here") == 2
     assert mask_patterns({**SLIDING, "layer_types": ["sliding_attention"] * 5}, "here") == 1
+    assert mask_patterns(None, "here") == 1          # an encoder-decoder describes no decoder: causal, one mask
 
 
 @pytest.mark.parametrize("branch,mode,width", [("pytorch", "compiled", 2), ("triton", "triton", 4)])
@@ -74,6 +75,18 @@ def test_a_decoder_of_two_read_patterns_is_priced_two_masks(monkeypatch, branch,
         cfg = dataclasses.replace(cfg, seq_len=512, prefill_keys=2048, prefill_key_dtype="float16")
         return solver.solve_smart(c, prof, cfg, serve_mode=True, mode=mode).component_memory["model"].activation_bytes
     assert decoder_bytes(SLIDING) - decoder_bytes({}) == 512 * 2048 * width
+
+
+@pytest.mark.parametrize("branch,mode,width", [("pytorch", "compiled", 2), ("triton", "triton", 4)])
+def test_a_served_encoder_decoder_is_priced_its_one_mask(branch, mode, width):
+    """Whisper could not be served: its package holds no `lm_config`, and the price of its chunk read one."""
+    import importlib
+    from types import SimpleNamespace
+    mem = SimpleNamespace(weight_bytes=1, activation_bytes=5, overhead_bytes=7, activation_profiled=True)
+    asked = SimpleNamespace(seq_len=8, prefill_keys=448, prefill_key_dtype="float16")
+    importlib.import_module(f"neurobrix.{branch}.prism.served_prefill").price_chunk_mask(
+        {"model.decoder": mem}, ("model.decoder", {}), asked, mode, lambda *_a: 9, lambda: None)
+    assert (mem.activation_bytes, mem.overhead_bytes) == (5 + 8 * 448 * width, 9)
 
 
 @pytest.mark.parametrize("mode,itemsize", [("compiled", 2), ("triton", 4)])

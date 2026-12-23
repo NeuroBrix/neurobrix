@@ -290,7 +290,7 @@ def test_a_contraction_s_slices_are_summed_in_the_engine_s_accumulator(mode, mon
     Injections (seen red, then restored green):
       2026-10-05: `ChunkedPiece.run` takes the partial's dtype as the accumulator instead of asking the
         executor -> the accumulator assertion red.
-      2026-10-21: no pin (`_pins_of` returns nothing) -> bf16 partials summed -> the partial-dtype
+      2026-10-21: no pin (`_settle_sums` pins nothing) -> bf16 partials summed -> the partial-dtype
         assertion red in both engines; before the pin existed the value assertion was red in
         sequential (max 0.0957 > 0.05)."""
     from neurobrix.pytorch.core.dtype import engine as DE
@@ -460,6 +460,14 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
     to64 = (lambda t: t.numpy().astype("float64")) if mode.startswith("triton") else (lambda t: t.double().numpy())
     import numpy as np
     np.testing.assert_allclose(to64(after), to64(before), rtol=2e-2, atol=2e-2)
+    # what a mode builds and keeps (a sequence in the compiled modes, nothing in the sequential ones)
+    built = lambda: (id(getattr(e, "_triton_seq", None)), id(getattr(e, "_compiled_seq", None)), e._interceptors_dirty)
+    before = built()
+    e.pin_fp32_ops({FIRST})                                      # the same pins: nothing is built again
+    assert built() == before
+    e.pin_fp32_ops(())                                           # a request whose ops need none
+    e.run({"hidden_states": x})
+    assert name(e.tensors_of_last_run([q])[q].dtype) == half
 
 
 def _linear_graph(name, make):
@@ -474,7 +482,7 @@ def _linear_graph(name, make):
 
 @pytest.mark.parametrize("mode", ["sequential", "compiled"])
 def test_the_precision_pin_of_a_sliced_stretch_never_reaches_an_op_that_reads_a_weight(mode, monkeypatch):
-    """The pin a sliced stretch sets (`ChunkedPiece._pins_of`) names the producers of the contractions
+    """The pin a sliced stretch sets (`ChunkedPiece._settle_sums`) names the producers of the contractions
     it sums over the token slices. A contraction over the axis reads two operands that carry it
     (`chunked_region._rule_matmul`); a weight never does, so a linear over a weight is sliced, never summed, and
     never pinned. A quantized weight (`--quantize-weights`) therefore never receives the fp32 activation of that pin;

@@ -17,7 +17,8 @@ re-codes a vendor table:
      "restore": "cover_resize_center_crop",
      "interpolate": {"mode": "bilinear", "align_corners": false}}
 
-A pipeline whose default is False and whose build never binned carries only `default` and `source`.
+A pipeline whose default is False and whose build never binned carries only `default` and `source`. One that hands the
+picture out at its bin, with no way back to the size asked, carries `restore` and `interpolate` at null.
 
 This is the shared half, and it is torch-free (R33): reading the contract, classifying a request, and planning
 the restore. The restore runs in each branch's flow on its own container, torch in `core/flow` and NBXTensor in
@@ -41,6 +42,8 @@ before the latents are prepared, and the decoded image is restored before post-p
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from neurobrix.core.config.container_contract import read_fact
+
 # The vocabularies the engine executes. the container builder writes what it SAW; a word outside these is a
 # contract this engine cannot honour, and it is refused, never approximated (ZERO FALLBACK).
 _CLASSIFY = ("nearest_ratio",)
@@ -58,6 +61,7 @@ class BinningContract:
     bins: Tuple[Tuple[str, int, int], ...]   # (ratio key verbatim, h, w), in the vendor's table order
     mode: str
     align_corners: bool
+    restores: bool = True      # False: the creator hands the picture out at the bin
 
 
 @dataclass(frozen=True)
@@ -103,14 +107,16 @@ def read_contract(topology: Mapping[str, Any]) -> Optional[BinningContract]:
             raise _refuse(f"'default' is true but no 'bins' were recorded (source {source!r})")
         return BinningContract(False, source, (), "", False)
     classify = field.get("classify")
-    restore = field.get("restore")
-    interp = field.get("interpolate") or {}
-    mode, align = interp.get("mode"), interp.get("align_corners")
+    restore, interpolate = (read_fact(field, key, where=f"topology.json flow.{FIELD}", kind=kind, nullable=True)
+                            for key, kind in (("restore", str), ("interpolate", dict)))
+    mode, align = (interpolate or {}).get("mode"), (interpolate or {}).get("align_corners")
     if classify not in _CLASSIFY:
         raise _refuse(f"classify {classify!r} is not executed by this engine (known: {_CLASSIFY})")
-    if restore not in _RESTORE:
+    if restore is not None and restore not in _RESTORE:
         raise _refuse(f"restore {restore!r} is not executed by this engine (known: {_RESTORE})")
-    if (mode, align) not in _INTERPOLATE:
+    if restore is None and interpolate is not None:
+        raise _refuse(f"interpolate {interpolate!r} with no restore: nothing is resized")
+    if restore is not None and (mode, align) not in _INTERPOLATE:
         raise _refuse(f"interpolate mode={mode!r} align_corners={align!r} is not executed by this engine "
                       f"(known: {_INTERPOLATE})")
     if not isinstance(raw_bins, Mapping) or not raw_bins:
@@ -123,7 +129,7 @@ def read_contract(topology: Mapping[str, Any]) -> Optional[BinningContract]:
             bins.append((str(key), int(h), int(w)))
         except (TypeError, ValueError) as exc:
             raise _refuse(f"bin {key!r}: {hw!r} is not '<ratio>': [h, w] ({exc})") from None
-    return BinningContract(field["default"], source, tuple(bins), mode, align)
+    return BinningContract(field["default"], source, tuple(bins), mode, align, restore is not None)
 
 
 def is_active(contract: Optional[BinningContract], requested: Any = None) -> bool:
@@ -191,12 +197,13 @@ def restore_plan(orig_h: int, orig_w: int, new_h: int, new_w: int,
 
 def binning_line(binned: Optional[BinnedRequest]) -> Optional[str]:
     """The one launch line a request that resolution binning resizes is shown with: the size asked, the bin it is
-    generated at, resized back. None when the request does not run binned or its bin is the size asked. The vendor's
-    default is a DEFAULT, said, never a lock: `--no-resolution-binning` runs the size asked (orders 23/11/2026)."""
+    generated at, and whether it is resized back. None when the request does not run binned or its bin is the size
+    asked. The vendor's default is a DEFAULT, said, never a lock: `--no-resolution-binning` runs the size asked (orders 23/11/2026)."""
     if binned is None or tuple(binned.requested) == tuple(binned.binned):
         return None
     (rh, rw), (bh, bw) = binned.requested, binned.binned
-    return (f"resolution binning (vendor default): {rw}x{rh} asked, generated at {bw}x{bh}, resized back "
+    back = ", resized back" if binned.contract.restores else ""
+    return (f"resolution binning (vendor default): {rw}x{rh} asked, generated at {bw}x{bh}{back} "
             f"(--no-resolution-binning generates at the size asked)")
 
 

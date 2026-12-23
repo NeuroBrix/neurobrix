@@ -306,7 +306,6 @@ class InferenceEngine:
         """
         from neurobrix.nbx import NBXContainer
         from neurobrix.core.runtime.loader import NBXRuntimeLoader
-        RuntimeExecutor = _branch_door.module("core.runtime", "executor").RuntimeExecutor
         from neurobrix.cli.utils import find_model
 
         t_start = time.time()
@@ -327,32 +326,57 @@ class InferenceEngine:
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
         self._hw_profile = hw_profile
-        self._topo_path = _topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
+        self._topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
+        self._pkg = NBXRuntimeLoader().load(str(nbx_path))
 
+        # A model whose input size only a request brings (an upscaler's photo) has no plan to ask for yet: its first
+        # request is planned at its own size, before its first step (`_plan_for`).
+        from neurobrix.serving.request_plan import waits_for_a_request
+        waits = waits_for_a_request(input_config, cache_path)
+        if not waits:
+            self._stand_up(input_config, self._plan_and_gate_slow)
+
+        t_load = time.time() - t_start
+        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
+        self._is_loaded = True
+        from neurobrix.core.workspace import weight_reader_said
+        launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
+        _read = weight_reader_said()
+        if _read is not None:                # a cold-serving plan reads at its first request: said there by its loads
+            launch_lines.say("loaded", _read)
+
+        if waits:
+            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first image")
+            return
+        _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
+
+        if not self._warm_serving:
+            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
+
+    def _stand_up(self, input_config, plan_at) -> None:
+        """The plan at `input_config` (`plan_at`: the load's planner or a request's) and the executor that serves under
+        it, its weights loaded where the plan keeps them. Nothing is built when the plan is refused."""
+        hw_profile = self._hw_profile
         # the session's plan, its prefill chunk raised while the plan holds (pytorch/prism/served_prefill.py)
-        self._plan, self._input_config = self._plan_and_gate_slow(hw_profile, input_config)
+        self._plan, self._input_config = plan_at(hw_profile, input_config)
 
-        # 3b. Resolve primary device from plan
+        # Resolve primary device from plan
         self._device = self._plan.primary_device
 
-        # 3c. Apply CPU optimizations from hardware profile
+        # Apply CPU optimizations from hardware profile
         if hw_profile.cpu:
             apply_cpu_config = _branch_door.names("prism", "cpu_config", "apply_cpu_config")[0]
             apply_cpu_config(cpu=hw_profile.cpu, strategy=self._plan.strategy, device_count=hw_profile.device_count,
                              mode=self.mode)
 
-        # 4. Determine warm serving compatibility
+        # Determine warm serving compatibility
         # loading_mode is set by Prism solver based on strategy type:
         #   eager = weights stay in VRAM (single_gpu, pp, fgp, tp)
         #   lazy  = weights reload per request (pp_lazy, lazy_sequential, zero3)
-        self._warm_serving = self._resolve_warm_serving(self._plan, _topo_path)
+        self._warm_serving = self._resolve_warm_serving(self._plan, self._topo_path)
 
-        # 5. Load RuntimePackage
-        loader = NBXRuntimeLoader()
-        self._pkg = loader.load(str(nbx_path))
-
-        # 6. Create RuntimeExecutor and run one-time setup
+        # Create RuntimeExecutor and run one-time setup
         # Data-driven hardware capability surface for Triton kernel wrappers. Gated on the Triton
         # engines (the solver's own set), as `cli/commands/run.py` gates on the mode: the ATen path never touches it, and it reads the Triton
         # branch's fp64 key, which refuses a device-less or mixed profile.
@@ -361,7 +385,8 @@ class InferenceEngine:
             _branch_door.module("dtype", mode="triton").declare_hardware_profile(hw_profile)
         from neurobrix.cli.commands.run import growth_baseline
         self._growth = growth_baseline(self.mode, hw_profile)        # read before the executor exists, as `run` does
-        self._executor = self._build_serving_executor(RuntimeExecutor)
+        self._executor = self._build_serving_executor(
+            _branch_door.module("core.runtime", "executor").RuntimeExecutor)
         self._executor.kv_tier, tier_note = self._build_kv_tier(hw_profile, TRITON_ENGINES)
         _log.debug(f"[NeuroBrix] {tier_note}")
         if self.holds_decode_session():
@@ -374,22 +399,8 @@ class InferenceEngine:
 
         self._executor.setup()
 
-        # 7. Pre-warm weights for warm strategies (deferred when waiting for HTTP slow-plan consent)
+        # Pre-warm weights for warm strategies (deferred when waiting for HTTP slow-plan consent)
         self._maybe_prewarm()
-
-        t_load = time.time() - t_start
-        self._one_name = self._name_on_disk()          # the name of the artefact just loaded, bound with it
-        self._is_loaded = True
-        from neurobrix.core.workspace import weight_reader_said
-        launch_lines = _branch_door.names("prism", "", "launch_lines")[0]
-        _read = weight_reader_said()
-        if _read is not None:                # a cold-serving plan reads at its first request: said there by its loads
-            launch_lines.say("loaded", _read)
-
-        _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
-
-        if not self._warm_serving:
-            _log.debug("[NeuroBrix] Cold serving - weights reload per request, setup/context persists")
 
     def _prewarm(self) -> None:
         """Step 7 of `load`: a warm strategy loads its weights into VRAM now, not on the first request."""
@@ -486,11 +497,16 @@ class InferenceEngine:
         decodes = self.holds_decode_session()
         asked = request_plan.input_config_of(params, self._input_config, self._pkg.defaults or {}, topology, cache_path,
                                              decodes)
-        if asked is None:
+        if asked is None and self._executor is not None:
             return
+        asked = asked or self._input_config
         if asked.flow is not None:
             refuse_a_state = _branch_door.names("prism", "loop_state", "refuse_a_state_the_loop_cannot_keep")[0]
             refuse_a_state(asked.flow.topology, asked.flow.graph, asked, self.model_name)
+        if self._executor is None:              # the load had no size to plan at (`request_plan.waits_for_a_request`)
+            self._stand_up(asked, self._plan_asked)
+            _log.info(f"[NeuroBrix] planned for this request: {request_plan.said(asked)}")
+            return
         if decodes:                             # the histories kept beside the executors a new plan rebuilds
             self.new_conversation()
             self._agent_kv, self._agent_folds = None, []
@@ -498,16 +514,7 @@ class InferenceEngine:
         solved = {}
 
         def solve():
-            try:
-                plan, solved["config"] = self._solve_served(self._hw_profile, asked)
-            except RuntimeError as refusal:
-                raise RuntimeError(f"this request ({request_plan.said(asked)}) is not the size the daemon planned "
-                                   f"({request_plan.said(self._input_config)}), and planned again no plan holds it; "
-                                   f"nothing ran:\n{refusal}") from refusal
-            if getattr(plan, "execution_door", None):
-                raise RuntimeError(f"this request ({request_plan.said(asked)}) does not fit; nothing ran:\n"
-                                   f"{plan.execution_door}")
-            self._gate_slow(plan, self._hw_profile)
+            plan, solved["config"] = self._plan_asked(self._hw_profile, asked)
             return plan
         changed = self._executor.replan_between_requests(
             solve, persistent=lambda plan: self._resolve_warm_serving(plan, self._topo_path))
@@ -516,12 +523,31 @@ class InferenceEngine:
                   + (f"; re-placed {', '.join(changed)}" if changed else "; every component stays as it was placed"))
         self._adopt_plan(self._executor.plan)
 
+    def _plan_asked(self, hw_profile, asked):
+        """(plan, input config) of a request at its own axes `asked`, or its refusal by name before anything runs: no plan
+        holds it, the plan's execution door is closed, or it is slow and the user has not consented."""
+        from neurobrix.serving import request_plan
+        try:
+            plan, config = self._solve_served(hw_profile, asked)
+        except RuntimeError as refusal:
+            before = (":" if self._plan is None else
+                      f" is not the size the daemon planned ({request_plan.said(self._input_config)}), and planned again")
+            raise RuntimeError(f"this request ({request_plan.said(asked)}){before} no plan holds it; nothing ran:\n"
+                               f"{refusal}") from refusal
+        if getattr(plan, "execution_door", None):
+            raise RuntimeError(f"this request ({request_plan.said(asked)}) does not fit; nothing ran:\n"
+                               f"{plan.execution_door}")
+        assessment = self._gate_slow(plan, hw_profile)
+        if self._plan is None:
+            self._plan_loaded(assessment)
+        return plan, config
+
     def generate_steps(self, prompt: str = "", **kwargs):
         """`generate` as the units of its request (a generator that returns the result dict): what a worker that
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        asked, kwargs = dict(kwargs), _ReadKeys(kwargs)
+        asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
         inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
         self._plan_for(asked)
         if "global.seed" in inputs:

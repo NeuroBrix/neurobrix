@@ -67,6 +67,11 @@ def image_ar_component(gen_info: Dict, role: str) -> str:
     return read_fact(gen_info, role, where="topology.json flow.generation", kind=str)
 
 
+def image_token_count(defaults: Dict) -> int:
+    """The VQ image's token count, the fixed length of an image generation: (image / patch)^2."""
+    return (defaults["image_size"] // defaults["patch_size"]) ** 2
+
+
 def build_generator_config(defaults: Dict, resolver: Any, gen_type: str, eos_token_id: Any) -> Dict:
     """Build generator config from defaults + CLI overrides. `eos_token_id` is the stop the decode ends on: the
     tokenizer's contract fact (2.3) for text, None for a VQ image decode (a fixed token count, no EOS)."""
@@ -84,8 +89,7 @@ def build_generator_config(defaults: Dict, resolver: Any, gen_type: str, eos_tok
                     f"ZERO FALLBACK: {required} not found in defaults for autoregressive_image."
                 )
         if max_tokens is None:
-            assert image_size is not None and patch_size is not None  # guaranteed by check above
-            max_tokens = (image_size // patch_size) ** 2
+            max_tokens = image_token_count(defaults)
 
     config = {
         "_class_name": "VQImageGenerator" if gen_type == "autoregressive_image" else "AutoregressiveGenerator",

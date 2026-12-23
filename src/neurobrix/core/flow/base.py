@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TYPE_CHECKIN
 from neurobrix import branch_door
 from neurobrix.core.flow.audio_utils import audio_code_stages
 from neurobrix.core.flow.autoregressive import image_ar_component
-from neurobrix.core.runtime.lm_facts import decoder_names
+from neurobrix.core.runtime.lm_facts import answers_in_words, decoder_names
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.loader import RuntimePackage
@@ -481,7 +481,7 @@ def _autoregressive_unloaded(flow: Dict[str, Any], mode: Optional[str], served: 
         if flow.get("vlm"):
             if served:
                 return set()
-            if mode in ("text", "chat"):
+            if answers_in_words({"flow": flow}, mode):
                 vlm_out = _vlm_unloaded(flow, mode, served, inputs)
                 vlm_blk = flow.get("vlm") or {}
                 vlm_names = {v for v in vlm_blk.values() if isinstance(v, str)}

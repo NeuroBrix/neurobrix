@@ -109,12 +109,23 @@ def require_max_tokens(defaults, open_bound=None):
                    why="It bounds this generation.")
 
 
-def window_bound(defaults, prompt_length, times=None):
+def state_the_open_bound(ctx, prompt_length):
+    """The bound of a text decode nobody fixes, neither the request nor the creator (`max_tokens: null`), stated as the
+    request's once its prompt is read: what sizes the cache and what ends the decode read the same number."""
+    resolved, defaults = ctx.variable_resolver.resolved, ctx.pkg.defaults
+    if resolved.get("global.score_mode"):                      # a text scored is never answered
+        return
+    if resolved.get("global.max_tokens") is None and "max_tokens" in defaults and defaults["max_tokens"] is None:
+        resolved["global.max_tokens"] = window_bound(defaults, prompt_length, plan=ctx.plan)
+
+
+def window_bound(defaults, prompt_length, times=None, plan=None):
     """The bound of a generation whose creator fixes no number (`max_tokens: null`, contract 2.7.3, amendment 7):
     the tokens the LM window `lm_config.max_position_embeddings` leaves after a prompt of `prompt_length` tokens,
     tightened to `times * prompt_length` when the creator also bounds it by the prompt (`max_length_times`,
-    VibeVoice `modeling_vibevoice_inference.py:368,371,420`). Refused by name when the window is not declared or
-    leaves nothing to generate."""
+    VibeVoice `modeling_vibevoice_inference.py:368,371,420`), and to what the cache of the request's `plan` holds: a
+    window of 262144 tokens is more than a card keeps. Refused by name when the window is not declared or leaves nothing
+    to generate."""
     from neurobrix.core.config.container_contract import read_fact
     where = "runtime/defaults.json lm_config"
     lm_config = read_fact(defaults or {}, "lm_config", where="runtime/defaults.json", kind=dict)
@@ -128,4 +139,10 @@ def window_bound(defaults, prompt_length, times=None):
             f"ZERO FALLBACK (red line 23): a prompt of {n} tokens leaves no room in the declared window "
             f"lm_config.max_position_embeddings = {window}" + (f" (max_length_times {times})" if times is not None
                                                               else "") + "; nothing can be generated.")
-    return bound
+    held = getattr(getattr(plan, "kv_cache_plan", None), "max_cache_len", None)
+    if held is None:
+        return bound
+    if held <= n:
+        raise RuntimeError(f"ZERO FALLBACK: a prompt of {n} tokens fills the {held} positions the plan's cache holds; "
+                           f"nothing can be generated.")
+    return min(bound, held - n)

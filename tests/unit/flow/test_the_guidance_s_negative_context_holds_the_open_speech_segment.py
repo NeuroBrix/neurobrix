@@ -253,13 +253,12 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
         monkeypatch.setattr(NTD, "_nbx_device", SimpleNamespace(select=lambda _i: None))
         monkeypatch.setattr(NTD, "parse_device_idx", lambda _d: 0)
         monkeypatch.setattr(NTD, "control_token_ids", lambda *_a: (START, END, DIFF, EOS, [START, END, DIFF, EOS]))
-        monkeypatch.setattr(NTD, "speaker_prompt_ids", lambda *_a: [START])
     import neurobrix.core.module.tokenizer.contract as contract
     monkeypatch.setattr(contract, "facts_of", lambda *_a: SimpleNamespace(require_one=lambda _k: EOS, bos_token_id=None))
     monkeypatch.setattr(NTD, "speech_diffusion_ids", lambda *_a: (START, END, DIFF))
-    monkeypatch.setattr(NTD, "speech_diffusion_prompt_ids", lambda *_a: [START])
+    monkeypatch.setattr(NTD, "speaker_prompt_ids", lambda *_a: [START])
     monkeypatch.setattr(NTD, "speech_latent_facts", lambda *_a: (4, 1.0, 0.0))
-    monkeypatch.setattr(NTD, "max_tokens_of", lambda *_a, **_k: 8)
+    monkeypatch.setattr(NTD, "most_spoken_steps", lambda *_a: 8)
     log = []
 
     @contextmanager

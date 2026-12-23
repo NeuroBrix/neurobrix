@@ -52,10 +52,13 @@ def layer_masks(lm_config: Mapping[str, Any], num_layers: int, where: str) -> Tu
     return tuple(sliding if kind == "sliding_attention" else CAUSAL for kind in kinds)
 
 
-def mask_patterns(lm_config: Mapping[str, Any], where: str) -> int:
+def mask_patterns(lm_config: Optional[Mapping[str, Any]], where: str) -> int:
     """How many different read patterns the decoder's layers have. An engine's prefill chunk holds one dense mask per
     pattern for the whole pass (its layers alternate them), so the plan prices that many. The layers are the declared
-    ones: the opener of the cache is the one that holds them against the graph's (`layer_masks`)."""
+    ones: the opener of the cache is the one that holds them against the graph's (`layer_masks`). None: an
+    encoder-decoder, whose package describes no decoder; every layer of it is causal (`lm_facts.decoder_masks`)."""
+    if lm_config is None:
+        return 1
     return len(set(layer_masks(lm_config, len(lm_config.get("layer_types") or ()) or 1, where)))
 
 

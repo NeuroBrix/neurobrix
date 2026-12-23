@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- An upscaler is planned at the size its network receives: the image with the border its creator adds, or the creator's
+  patch when the network runs over patches. `serve` loads one: no image is known at that moment, and it was refused for
+  want of a size. Each image is now planned at its own size, the first one included, before anything runs.
+- A model that sees or hears is planned at the length its language model reads, the text and what stands for the image,
+  the video or the sound together: an image alone can take twice the room that was counted. Whisper's decoder is planned
+  at the length of its encoder's window, and a video that starts from an image at the one image its encoder receives,
+  when the model's file says so.
+- A part of a model is no longer sent to the processor because the plan that keeps it on the card had no time to be
+  compared with: Sana 4K on a 32 GB V100 is planned on the card. `--explain-plan` says which measure a plan's time lacks.
+- A text model whose creator fixes no answer length runs without `--max-tokens`: it answers to the end of its window, or of
+  the memory its plan keeps for the conversation. Such a request was refused.
+- The memory kept for a conversation counts the whole prompt - what stands for an image or a sound with the text - and the
+  `--max-tokens` asked for; a long prompt could leave no room for the answer.
+- The parts that turn an answer into speech are planned at the longest answer the request allows, Qwen3-Omni's among them;
+  a served request that gives a longer recording to imitate is planned again before it runs.
+- Janus-Pro is planned for what it is asked: an image it draws, or an answer about one, each with its own length and
+  guidance. Ming-Lite-Omni 1.5's picture is planned at the size its creator rounds it to.
+- `--speaker` finds a voice whatever the case of its name.
+- A model run in slices gives a short request and the longer one after it the same care: the second was refused when the
+  first had four rows or fewer.
+- The licence accepted at an import is read in the folder in use at that moment, when `NEUROBRIX_HOME` changes.
 - **A setting proven on one card of a kind is proven for every card of that kind**, whatever its memory: `neurobrix autotune
   certify` on a 16 GB V100 no longer searches again for what a 32 GB V100 has proven, also after a change of Triton
   version, and says so when it starts.

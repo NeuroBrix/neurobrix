@@ -160,6 +160,21 @@ def configured_decoder(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
     return decode_lm_component(topology)
 
 
+def answers_in_words(topology: Mapping[str, Any], mode: Optional[str]) -> bool:
+    """Whether the request makes a model that creates images answer in text (its `flow.vlm`), as `mode` asks."""
+    flow = topology.get("flow") or {}
+    return ((flow.get("generation") or {}).get("type") == "autoregressive_image" and bool(flow.get("vlm"))
+            and mode in ("text", "chat"))
+
+
+def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, Any], mode: Optional[str]) -> Dict[str, Any]:
+    """The container's generation values for a request: those of `understanding` (contract 2.7.3) over the root's, which
+    are the creation of an image's, when a model that does both answers in text; the root's otherwise."""
+    if not answers_in_words(topology, mode):
+        return dict(defaults)
+    return {**defaults, **read_fact(defaults, "understanding", where="runtime/defaults.json", kind=dict)}
+
+
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
                      resolved: Optional[Mapping[str, Any]] = None, cache_path: Any = None) -> int:
     """How many sequences the decode cache holds at once: an image-AR generation under guidance
@@ -177,7 +192,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         return 2 if guided else 1
     if kind == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image":
-        if flow.get("vlm") and (resolved or {}).get("global.mode") in ("text", "chat"):
+        if answers_in_words(topology, (resolved or {}).get("global.mode")):
             return 1
         from neurobrix.core.guidance_cascade import guidance_cascade
         _, guided = guidance_cascade(topology, defaults, resolved, cache_path)

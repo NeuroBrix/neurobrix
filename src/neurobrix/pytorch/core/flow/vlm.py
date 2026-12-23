@@ -287,7 +287,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan)))
 
         # The positions take the form the LM graph declares (rank 2: one
         # index per token over the whole context; rank 3: the M-RoPE planes).
@@ -547,7 +547,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan)))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling).
         from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
@@ -773,7 +773,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan)))
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
@@ -1081,7 +1081,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
         # contract deletes, and 128 was a number of the engine.
-        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan)))
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")

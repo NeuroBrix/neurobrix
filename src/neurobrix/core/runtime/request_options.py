@@ -192,6 +192,8 @@ def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import writes_a_system_text
     if m.family == "audio_llm":
         return True
+    if "system_prompt" in m.defaults:                # the container places it before its own template
+        return True
     if "turns" not in given and not _through_its_chat_template(m, given):
         return False
     return writes_a_system_text(m.cache_path)
@@ -279,7 +281,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     several = bool((get_family_config(model.family).get("modes") or {}).get("multimodal_strict"))
     mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**kept))
     if several and mode is not None:
-        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))]
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))
+                   and not (o == "system" and "system_prompt" in model.defaults)]
     given_text = mode == "audio" and "reference_audio" in kept and _says_a_text_in_a_recorded_voice(model)
     if given_text:
         unread += [o for o in kept if o in FLAGS and o not in (*GIVEN_TEXT_OPTIONS, *unread)]

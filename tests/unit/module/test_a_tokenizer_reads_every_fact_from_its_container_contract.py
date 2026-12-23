@@ -4,15 +4,18 @@
 What this would catch: a key read with a default again (a missing `pad_token_id` padding with 0, a missing
 `padding_side` padding right), a runner chosen by which files happen to be in the folder instead of the declared
 `tokenizer_class`, a special token whose text and id disagree reconciled silently, the framing dropping the creator's
-EOS on truncation, an SFT prompt built without its image-start id."""
+EOS on truncation, an image's prompt built without its image-start id."""
+import importlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.tokenizer.contract import tokenizer_facts
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer, frame_ids, load_tokenizer_from_path
-from neurobrix.core.runtime.prompt_length import sft_generation_ids
+from neurobrix.core.runtime.prompt_length import image_creation_ids
+from tests.unit.decoder_facts import decoding
 from tests.unit.tokenizer_facts import BASE, config, facts
 
 #: null at the contract: the keys the base writes null, and the length of a tokenizer its creator sets none
@@ -153,31 +156,64 @@ def test_the_missing_config_file_is_refused(tmp_path):
         load_tokenizer_from_path(folder)
 
 
-class _Sft(HFTokenizer):
-    """format_generation_prompt over a fixed content encoding (BOS added by the facts)."""
+class _Turn(HFTokenizer):
+    """One id a character, and the texts it was asked."""
 
     def __init__(self, f):
-        self._facts, self._max_length = f, f.model_max_length
+        self._facts, self._max_length, self.said = f, f.model_max_length, []
 
     def encode(self, text, max_length=None, padding=True, add_special_tokens=True):
-        return frame_ids([31, 32, 33], self._facts, self._max_length, padding, add_special_tokens)["input_ids"]
+        self.said.append(text)
+        return frame_ids([ord(c) for c in text], self._facts, self._max_length, padding, add_special_tokens)["input_ids"]
 
 
 JANUS = facts(bos_token="<s>", bos_token_id=100000, pad_token_id=100015, add_bos_token=True)
+CREATES = {"prompt_template": "U: {text}\n\nA:", "system_prompt": "", "lm_config": {"image_start_token_id": 100016}}
 
 
-def test_the_sft_prompt_ends_with_the_image_start_id_and_its_cfg_twin_pads_between():
-    defaults = {"sft_format": "deepseek", "lm_config": {"image_start_token_id": 100016}}
-    tok = _Sft(JANUS)
-    assert sft_generation_ids(tok, "p", defaults, is_unconditional=False) == [100000, 31, 32, 33, 100016]
-    assert sft_generation_ids(tok, "p", defaults, is_unconditional=True) == [100000] + [100015] * 3 + [100016]
+def test_an_image_s_prompt_is_the_container_s_turn_closed_by_its_start_id_and_its_cfg_twin_pads_between():
+    tok = _Turn(JANUS)
+    turn = [ord(c) for c in "U: a fox\n\nA:"]
+    assert image_creation_ids(tok, "a fox", CREATES) == [100000, *turn, 100016]
+    assert image_creation_ids(tok, "a fox", CREATES, is_unconditional=True) == [100000, *[100015] * len(turn), 100016]
+    no_bos = _Turn(facts(bos_token="<s>", bos_token_id=100000, pad_token_id=100015, add_bos_token=False))
+    assert image_creation_ids(no_bos, "a fox", CREATES) == [*turn, 100016], "a creator that writes no BOS"
 
 
-@pytest.mark.parametrize("defaults,named", [
-    ({"sft_format": "deepseek", "lm_config": {}}, "image_start_token_id"),
-    ({"sft_format": "deepseek"}, "lm_config"),
-    ({"sft_format": "llama", "lm_config": {"image_start_token_id": 1}}, "sft_format"),
-])
-def test_an_sft_format_without_its_ids_or_outside_its_set_is_refused(defaults, named):
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("scale", [1.0, 5.0], ids=["one pass", "guided"])
+def test_the_flow_that_creates_an_image_prefills_its_turn_and_when_guided_the_one_without_its_prompt(branch, scale, tmp_path, monkeypatch):
+    (tmp_path / "components" / "gen_head").mkdir(parents=True)
+    (tmp_path / "components" / "gen_head" / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"}}))
+    asked = {"global.prompt": "a fox", "global.guidance_scale": scale, "global.system": "Be brief."}
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler as engine
+    else:
+        module = importlib.import_module("neurobrix.triton.flow.autoregressive")
+        engine = module.TritonAutoregressiveHandler
+        monkeypatch.setattr(module._nbx_device, "select", lambda device: None)
+        monkeypatch.setattr(module, "Tensor", SimpleNamespace(from_numpy=lambda ids: ids))
+    flow = object.__new__(engine)
+    flow.ctx = SimpleNamespace(
+        modules={"tokenizer": _Turn(JANUS)}, variable_resolver=SimpleNamespace(resolved=asked, get=lambda key, default=None: asked.get(key, default)),
+        pkg=SimpleNamespace(defaults={**CREATES, "chat_mode": False}, cache_path=tmp_path, topology=decoding(
+            "autoregressive_generation", "lm", generation={"type": "autoregressive_image", "head_component": "gen_head"})))
+    turn = [ord(c) for c in "Be brief.\n\nU: a fox\n\nA:"]
+    rows = [[100000, *turn, 100016], [100000, *[100015] * len(turn), 100016]]
+    assert flow._tokenize({"type": "autoregressive_image"}, "cpu" if branch == "pytorch" else 0).tolist() == rows[:1 + (scale != 1.0)]
+
+
+def test_an_image_s_prompt_opens_with_the_system_text_the_request_gives_or_its_container_s():
+    tok = _Turn(JANUS)
+    image_creation_ids(tok, "p", {**CREATES, "system_prompt": "Be kind."})
+    image_creation_ids(tok, "p", {**CREATES, "system_prompt": "Be kind."}, system="Be brief.")
+    assert tok.said == ["Be kind.\n\nU: p\n\nA:", "Be brief.\n\nU: p\n\nA:"]
+
+
+@pytest.mark.parametrize("key,named", [("lm_config", "lm_config"), ("prompt_template", "prompt_template"), ("start", "image_start_token_id")])
+def test_an_image_s_prompt_without_its_facts_is_refused(key, named):
+    defaults = {k: v for k, v in CREATES.items() if k != key} if key != "start" else {**CREATES, "lm_config": {}}
     with pytest.raises(ContractRefusal, match=named):
-        sft_generation_ids(_Sft(JANUS), "p", defaults, is_unconditional=False)
+        image_creation_ids(_Turn(JANUS), "p", defaults)

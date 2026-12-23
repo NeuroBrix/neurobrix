@@ -22,6 +22,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 from neurobrix.core.cfg_steps import (
     DIFFUSION_FLOW, component_guides, guidance_mode_of, guidance_passes_of, guided_decode_component)
+from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import resolve
 
 #: the batch a request that states none is planned with (contract 2.8, an engine setting: one item)
@@ -42,7 +43,8 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
     if flow.get("type") == DIFFUSION_FLOW:
         guided = guidance_mode_of(cache_path, topology) == "cfg"
     elif flow.get("type") == "autoregressive_generation" and \
-            (flow.get("generation") or {}).get("type") == "autoregressive_image":
+            (flow.get("generation") or {}).get("type") == "autoregressive_image" and \
+            not answers_in_words(topology, getattr(request, "mode", None)):
         # None is a legitimate answer here: a head whose guidance_mode is not cfg reads no scale
         guidance = resolve("guidance_scale", request, cached_defaults, default=None)
         guided = component_guides(cache_path, guided_decode_component(topology), guidance)

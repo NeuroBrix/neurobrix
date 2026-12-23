@@ -114,12 +114,11 @@ def test_stop_waits_while_a_thread_of_the_daemon_outlives_its_main_thread(monkey
 
 @pytest.mark.skipif(not _LINUX, reason="reads the process state from /proc")
 def test_a_zombie_counts_as_gone():
-    """A zombie that is not this process's child: `sh` forks a short `sleep`, then becomes a long `sleep`
-    that never reaps it."""
-    # the short child blocks on a read of the test's pipe until the live check is done (fd 3: a background job's own
-    # stdin is /dev/null in a non-interactive shell)
-    proc = subprocess.Popen(["sh", "-c", "exec 3<&0; (read _ <&3; exit 0) & echo $!; exec sleep 60"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, text=True)
+    """A zombie that is not this process's child: a process forks one that waits for a line, and never reaps it (a shell
+    would: it looks at its background jobs between two commands)."""
+    proc = subprocess.Popen([sys.executable, "-c", "import os, sys, time\nchild = os.fork()\nif not child:\n"
+                             "    os.read(0, 1); os._exit(0)\nprint(child, flush=True); time.sleep(60)"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         child = int(proc.stdout.readline())
         assert DaemonClient.process_alive(child) is True

@@ -19,7 +19,8 @@ A, B, C = OFFSET + 6, OFFSET + 2, OFFSET + 4         # the tokens of the codes [
 
 
 class Leg:
-    """The leg of `branch` saying a text; `drawn` holds the tokens the head prefers (or the two it does), one list a piece."""
+    """The leg of `branch` saying a text; `drawn` holds the tokens the head prefers (or the two it does, or the set it likes the same),
+    one list a piece."""
 
     def __init__(self, branch, monkeypatch, root, drawn, **changed):
         make = cfm._torch_leg if branch == "pytorch" else cfm._triton_leg
@@ -60,8 +61,11 @@ class Leg:
         else:
             line = self.lines[0]
             out = np.zeros((1, 1, VOCAB), np.float32)
-            liked, next_liked = line[0] if isinstance(line[0], tuple) else (line[0], 0)
-            out[0, 0, [next_liked, liked]] = 5, 90
+            if isinstance(line[0], set):
+                out[0, 0, sorted(line[0])] = 90
+            else:
+                liked, next_liked = line[0] if isinstance(line[0], tuple) else (line[0], 0)
+                out[0, 0, [next_liked, liked]] = 5, 90
             line.pop(0)
             if not line:
                 self.lines.pop(0)
@@ -119,6 +123,15 @@ def test_the_pieces_of_a_text_are_said_one_after_the_other_in_the_voice_of_its_l
     waves = [c["speech_feat"].reshape(-1) for c in leg.calls["voc"]]
     assert len(waves) == 2 and np.array_equal(leg.wave, np.concatenate(waves))
     assert np.array_equal(leg.read[0][3], leg.read[3][3])                           # the same condition for each
+
+
+@BRANCHES
+def test_a_piece_goes_on_with_the_draws_of_the_piece_before_it(branch, monkeypatch, tmp_path):
+    text = "\u4eca\u5929\u5929\u6c14\u5f88\u597d\u6211\u4eec\u53bb\u516c\u56ed\u770b\u82b1\u3002\u597d"
+    alike = [{A, B, C}] * 8 + [END]
+    leg = Leg(branch, monkeypatch, tmp_path, [alike, alike], talker_sampling={**SPEECH["talker_sampling"], "top_k": 3})
+    first, second = (c["token"].tolist() for c in leg.say(text, np.zeros((1, 1, WIDTH))).calls["enc"])
+    assert first != second                                                          # the same choices, other draws
 
 
 @BRANCHES

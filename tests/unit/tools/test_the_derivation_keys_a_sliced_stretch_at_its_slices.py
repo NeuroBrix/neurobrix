@@ -56,7 +56,7 @@ def test_a_stretch_the_executed_graph_plans_otherwise_is_named(monkeypatch):
 
 def test_a_contraction_s_producer_is_derived_pinned_on_its_sliced_pass(monkeypatch):
     """The runtime computes a contraction's partial at the accumulator's width on its sliced pass
-    (`ChunkedPiece._pins_of` -> `GraphExecutor.pin_fp32_ops`), so the census derives that op's launch
+    (`ChunkedPiece._settle_sums` -> `GraphExecutor.pin_fp32_ops`), so the census derives that op's launch
     as an island; its reader, fed the sum stored back in the op's own dtype, is derived as it is.
 
     Injection (seen red, then restored green, 2026-10-21): `producers` emptied -> K^T V derived

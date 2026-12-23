@@ -1,4 +1,4 @@
-"""`pytorch.prism.flow_bindings.FlowBindings` - the per-component bindings no symbol NAME carries, which
+"""`prism.flow_bindings.FlowBindings` of both branches - the per-component bindings no symbol NAME carries, which
 the plan prices with and the derived census keys with (one map for both):
 
 * the loop denoiser runs the CFG batch (2 under guidance), nothing else does - unless it embeds the
@@ -10,11 +10,23 @@ the plan prices with and the derived census keys with (one map for both):
 Measured before: Wan2.1-T2V's denoiser priced at batch 1 while the CFG engine runs 2; Open-Sora's T5
 priced at 31 tokens while it runs 512. Injections: the CFG block removed from `overrides` -> the batch
 case RED; the name-based text rebinding restored -> the image-token case RED."""
+import importlib
 import json
+from types import SimpleNamespace
 
-from neurobrix.pytorch.prism.flow_bindings import FlowBindings
+import pytest
+
 from tests.unit.tokenizer_facts import diffusion_config
-from neurobrix.pytorch.prism.profiler import ActivationProfiler, InputConfig
+
+
+@pytest.fixture(params=["pytorch", "triton"])
+def prism(request):
+    """The bindings and the profiler of one branch."""
+    if request.param == "pytorch":
+        pytest.importorskip("torch")
+    profiler = importlib.import_module(f"neurobrix.{request.param}.prism.profiler")
+    return SimpleNamespace(FlowBindings=importlib.import_module(f"neurobrix.{request.param}.prism.flow_bindings").FlowBindings,
+                           ActivationProfiler=profiler.ActivationProfiler, InputConfig=profiler.InputConfig)
 
 
 def _graph(name, syms):
@@ -39,6 +51,9 @@ def _container(tmp_path, guidance_input=False):
         "s0": {"name": "batch", "trace_value": 1, "source": "input::hidden_states::dim_0"},
         "s1": {"name": "seq_len", "trace_value": 60, "source": "input::hidden_states::dim_1"},
         "s2": {"name": "seq_len", "trace_value": 31, "source": "input::encoder_hidden_states::dim_1"}})
+    length = {"type": "symbol", "id": "s1", "trace": 31}
+    te.update(output_tensor_ids=["out"], tensors={"out": {
+        "output_name": "last_hidden_state", "shape": [1, 31, 8], "symbolic_shape": {"dims": [1, length, 8]}}})
     for name, g in (("text_encoder", te), ("transformer", tr)):
         (tmp_path / "components" / name).mkdir(parents=True)
         (tmp_path / "components" / name / "graph.json").write_text(json.dumps(g))
@@ -54,31 +69,31 @@ def _tokenizer(root, max_sequence_length=512):
         json.dumps(diffusion_config(max_sequence_length=max_sequence_length)))
 
 
-def test_the_loop_denoiser_runs_the_cfg_batch_and_the_encoder_its_tokenized_length(tmp_path):
+def test_the_loop_denoiser_runs_the_cfg_batch_and_the_encoder_its_tokenized_length(prism, tmp_path):
     topo, te, tr = _container(tmp_path)
-    ic = InputConfig(batch_size=2, seq_len=None, flow=FlowBindings(topo, tmp_path))
-    m_te = ActivationProfiler(te).build_symbol_map(ic)
-    m_tr = ActivationProfiler(tr).build_symbol_map(ic)
+    ic = prism.InputConfig(batch_size=2, seq_len=None, flow=prism.FlowBindings(topo, tmp_path))
+    m_te = prism.ActivationProfiler(te).build_symbol_map(ic)
+    m_tr = prism.ActivationProfiler(tr).build_symbol_map(ic)
     assert m_te["s1"] == 512 and m_te["s0"] == 1          # the encoder: its length, no CFG batch
     assert m_tr["s0"] == 2                                 # the loop denoiser: the CFG batch
     assert m_tr["s2"] == 512                               # its text axis, by source
     assert m_tr["s1"] == 60                                # its image tokens NOT rebound by name
 
 
-def test_a_guidance_embedding_denoiser_runs_no_cfg_batch(tmp_path):
+def test_a_guidance_embedding_denoiser_runs_no_cfg_batch(prism, tmp_path):
     topo, te, tr = _container(tmp_path, guidance_input=True)
-    ic = InputConfig(batch_size=2, seq_len=None, flow=FlowBindings(topo, tmp_path))
-    assert ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
+    ic = prism.InputConfig(batch_size=2, seq_len=None, flow=prism.FlowBindings(topo, tmp_path))
+    assert prism.ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
 
 
-def test_without_a_flow_the_map_is_the_name_driven_one(tmp_path):
+def test_without_a_flow_the_map_is_the_name_driven_one(prism, tmp_path):
     topo, te, tr = _container(tmp_path)
-    ic = InputConfig(batch_size=2, seq_len=None)
-    assert ActivationProfiler(te).build_symbol_map(ic)["s1"] == 31
-    assert ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
+    ic = prism.InputConfig(batch_size=2, seq_len=None)
+    assert prism.ActivationProfiler(te).build_symbol_map(ic)["s1"] == 31
+    assert prism.ActivationProfiler(tr).build_symbol_map(ic)["s0"] == 1
 
 
-def test_the_vace_control_encoder_runs_the_pair(tmp_path):
+def test_the_vace_control_encoder_runs_the_pair(prism, tmp_path):
     """Under the loop denoiser's declared `config.vace_control_conditioning` (contract 2.2, amendment 18) the CLI
     feeds the component the image input reaches the (inactive, reactive) pair - batch 2,
     `image_dsp.VACE_CONTROL_CLIPS` - and the plan was sized at 1 (the rebuilt VACE's encoder at 162 = 2 x 81 frames
@@ -92,10 +107,10 @@ def test_the_vace_control_encoder_runs_the_pair(tmp_path):
     spec = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 2}
     profile.write_text(json.dumps({"config": {"vace_control_conditioning": spec, "vace_layers": [0, 2]}}))
     _tokenizer(tmp_path)
-    fb = FlowBindings(topo, tmp_path, "m")
+    fb = prism.FlowBindings(topo, tmp_path, "m")
     enc = _graph("vae_encoder", {"s0": {"name": "batch", "source": "input::args::dim_0"},
                                  "s1": {"name": "time", "source": "input::args::dim_2"}})
-    ic = InputConfig(batch_size=1)
+    ic = prism.InputConfig(batch_size=1)
     assert fb.overrides(enc, ic) == {"s0": 2}
     assert fb.vace_control_batch("vae") is None
     profile.write_text(json.dumps({"config": {}}))
