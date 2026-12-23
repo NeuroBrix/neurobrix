@@ -18,6 +18,14 @@ log = logging.getLogger(__name__)
 OPTIONS = ("speed", "split_pattern", "tagger", "phonemes", "phonemes_only")
 
 
+def makes_its_sound_in_pieces(topology: Mapping[str, Any], defaults: Mapping[str, Any]) -> bool:
+    """Whether a flow gives its sound as it makes it, as its creator does: a segment of the text at a time, a window of the
+    audio tokens drawn, or the sound of one token. Every other voice makes its sound at once, after the last token."""
+    from neurobrix.core.flow.audio_utils import AUDIO_TOKEN_OUTPUT
+    return (reads_by_phonemes(topology) or (topology.get("flow") or {}).get("type") == "next_token_diffusion"
+            or defaults.get("audio_output_type") == AUDIO_TOKEN_OUTPUT)
+
+
 def reads_by_phonemes(topology: Mapping[str, Any]) -> bool:
     return (topology.get("flow") or {}).get("text_front_end") is not None
 

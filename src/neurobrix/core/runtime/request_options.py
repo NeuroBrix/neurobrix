@@ -70,7 +70,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
          "speed": "--speed", "split_pattern": "--split-pattern", "tagger": "--tagger", "phonemes": "--phonemes",
-         "phonemes_only": "--phonemes-only",
+         "phonemes_only": "--phonemes-only", "as_made": "--stream",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
          "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
          "length_penalty": "--length-penalty",
@@ -258,6 +258,11 @@ def _is_said_aloud(m: Model, given: Mapping[str, Any]) -> bool:
     return _reads_by_phonemes(m) and not given.get("phonemes_only")
 
 
+def _is_heard_as_it_is_made(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.flow.spoken_request import makes_its_sound_in_pieces
+    return makes_its_sound_in_pieces(m.topology, m.defaults) and not given.get("phonemes_only")
+
+
 def _is_read_as_a_text(m: Model, given: Mapping[str, Any]) -> bool:
     """What says how a text becomes phonemes, which a request that gives them does not need."""
     return _reads_by_phonemes(m) and not given.get("phonemes")
@@ -384,6 +389,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
     "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,
+    "as_made": _is_heard_as_it_is_made,
     "phonemes": lambda m, g: _reads_by_phonemes(m), "phonemes_only": lambda m, g: _reads_by_phonemes(m),
     "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
     **{opt: _is_encoder_decoder for opt in (

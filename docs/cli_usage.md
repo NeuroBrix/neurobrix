@@ -155,6 +155,7 @@ A voice that reads phonemes (Kokoro) takes more of the request:
 | `--tagger transformer` | the larger network that names the nature of each English word |
 | `--phonemes` | the prompt is given in phonemes |
 | `--phonemes-only` | the phonemes of the text, and no sound |
+| `--stream` | the file is written while the sound is made (Kokoro, Orpheus, VibeVoice); the other voices write it at the end |
 | `--word-timestamps [FILE]` | a JSON file beside the sound, or at FILE: the text, the phonemes and, in English, when each word is said |
 
 `--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording. A model that reads the

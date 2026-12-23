@@ -200,6 +200,10 @@ class TritonGenerator:
         """Return generated token IDs as Python list."""
         return list(self._state.generated_tokens)
 
+    def generated_since(self, count: int) -> List[int]:
+        """The tokens generated after the first `count`."""
+        return self._state.generated_tokens[count:]
+
     @property
     def is_done(self) -> bool:
         return self._state.is_done

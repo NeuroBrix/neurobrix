@@ -31,6 +31,8 @@ from neurobrix.triton.flow.table_gather import TokenRows
 # the guidance scale and decision: one cascade for both engines and Prism (core/guidance_cascade.py)
 from neurobrix.core.guidance_cascade import guidance_cascade
 from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component, image_token_count
+from neurobrix.core.flow.spoken_tokens import SpeaksItsTokens
+from neurobrix.triton.core.flow.shared_steps import float32_host
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import (
@@ -210,7 +212,7 @@ def _start_speculation(ctx, session, strategy, generator, prompt_ids, hidden, ba
                                _first_logits_sink(dump_path))
 
 
-class TritonAutoregressiveHandler:
+class TritonAutoregressiveHandler(SpeaksItsTokens):
     """Zero-torch autoregressive generation handler.
 
     Coordinates: tokenize → prefill → decode loop → output.
@@ -322,7 +324,7 @@ class TritonAutoregressiveHandler:
             # Decode loop (core/runtime/steps: the token-by-token generator, run whole by a request that owns the device)
             steps = self._decode_steps(session, strategy, generator, hidden, batch_size, prompt_ids)
             del hidden                 # the prefill's rows are the generator's alone: its first decode step frees them
-            yield from steps
+            yield from self._speaking(steps, generator)
 
         self._primary_kv_cache = None
         self._private_kv = None
@@ -426,31 +428,24 @@ class TritonAutoregressiveHandler:
         resolved["global.attention_mask"] = Tensor.from_numpy(np.ones(tuple(input_ids.shape), dtype=np.int64))
         return self.ctx.variable_resolver.resolve_all()
 
-    def _decode_audio_tokens(self, generated_tokens) -> None:
-        """Speak the generated audio tokens through the container's own codec, window by window as its creator does
-        (`audio_utils.audio_code_windows`), and bind the kept samples, in order, as `global.output_audio`. A container
-        that generates no audio token leaves here at once."""
-        from neurobrix.core.flow.audio_utils import audio_code_windows, audio_token_codec
+    def _window_of_a_shadow(self, codec) -> Optional[Dict[str, List[int]]]:
+        """Every window has one extent: one meets the codec's keys."""
         from neurobrix.kernels import census as _census
-        codec = audio_token_codec(self.ctx.pkg.defaults, self.ctx.pkg.topology, self.ctx.executors,
-                                  self.ctx.pkg.manifest.get("model_name") or "")
-        if codec is None:
-            return
+        return ({name: [1] * (codec.window_frames * len(places)) for name, places in codec.layout.items()}
+                if _census.active() else None)
+
+    def _codec_sound(self, codec, window: Dict[str, List[int]]) -> Tensor:
         rv, (lo, hi) = self.ctx.variable_resolver.resolved, codec.keep_samples
-        # A census shadow draws no audio token; every window has one extent, so one window meets the codec's keys.
-        windows = ([{name: [1] * (codec.window_frames * len(places)) for name, places in codec.layout.items()}]
-                   if _census.active() else audio_code_windows(generated_tokens, codec))
-        if not windows:
-            raise RuntimeError(f"ZERO FALLBACK: the {len(generated_tokens)} generated tokens hold no window of "
-                               f"{codec.window_frames} audio frames the codec can decode: there is no sound to give.")
-        self._ensure_weights_loaded(codec.component)     # this branch loads a component's weights on demand
-        kept = []
-        for window in windows:
-            for name, codes in window.items():
-                rv[name] = rv[f"{codec.component}.{name}"] = Tensor.from_numpy(np.array([codes], dtype=np.int64))
-            self._execute_component(codec.component, "forward", None)
-            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # a view would keep the whole window alive
-        rv["global.output_audio"] = nbxtensor.cat(kept, dim=-1)
+        for name, codes in window.items():
+            rv[name] = rv[f"{codec.component}.{name}"] = Tensor.from_numpy(np.array([codes], dtype=np.int64))
+        self._execute_component(codec.component, "forward", None)
+        return rv[f"{codec.component}.output_0"][..., lo:hi].clone()         # a view would keep the whole window alive
+
+    _host_sound = staticmethod(float32_host)
+
+    @staticmethod
+    def _joined(sounds: List[Tensor]) -> Tensor:
+        return nbxtensor.cat(sounds, dim=-1)
 
     # ─── SETUP ────────────────────────────────────────────────────────
 

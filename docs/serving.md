@@ -462,6 +462,12 @@ A voice that reads phonemes takes, in `POST /v1/audio/speech`:
 
 `GET /v1/capabilities` says in `speech` which of them the loaded model reads. The other models ignore them.
 
+`stream: true` sends the WAV while it is made, for a voice whose creator gives its sound piece by piece (`speech.stream` in
+the capabilities): Kokoro a segment of the text at a time, Orpheus a window of its audio tokens, VibeVoice the sound of each
+token. The samples are the whole file's own; the header leaves the length open, and a sound that goes past full scale is cut
+there where the whole file is brought down to it. The other voices make their sound at once and answer the whole file. With
+`word_timestamps` or `phonemes_only`, whose answer is JSON, it is refused (400).
+
 Every request names the loaded model in `model`; another name answers 404 `model_not_found`. The response header
 `X-NeuroBrix-Op-Id` carries the request's operation id (a client may choose it by sending the same header): the
 socket's `cancel` stops it, and a client that disconnects stops it at the next token (`orphaned`).

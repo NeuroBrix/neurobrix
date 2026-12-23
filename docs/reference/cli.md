@@ -113,6 +113,7 @@ neurobrix run [options]
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
+| `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
@@ -671,6 +672,7 @@ neurobrix calibrate [options]
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
+| `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
@@ -880,6 +882,7 @@ neurobrix drift [options]
 | `--tagger` `{default,transformer}` | - | The network that names the nature of each English word, which decides how some are said (a voice that reads phonemes) |
 | `--phonemes` | - | The --prompt is given in phonemes, said as they are (a voice that reads phonemes) |
 | `--phonemes-only` | - | Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, a JSON file (a voice that reads phonemes) |
+| `--stream` | - | Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` `FILE` | - | When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, with the text and the phonemes of what is said (a voice that reads phonemes) |
 | `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |

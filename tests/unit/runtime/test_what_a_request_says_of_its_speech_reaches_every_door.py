@@ -199,7 +199,7 @@ def test_the_capabilities_say_what_the_voice_reads(voice, tmp_path):
     clock = {"method": "predicted_durations", "samples_per_frame": 600, "lead_frames": 3, "languages": ["a"]}
     assert _speech_capabilities(voice.topology, tmp_path, {**DEFAULTS, "word_timestamps": clock}) == {
         "options": ["speed", "split_pattern", "tagger", "phonemes", "phonemes_only"], "languages": ["a", "f"],
-        "taggers": ["default", "transformer"], "word_timestamps": ["a"], "max_phonemes": BLOCK["max_phonemes"]}
+        "taggers": ["default", "transformer"], "word_timestamps": ["a"], "max_phonemes": BLOCK["max_phonemes"], "stream": True}
     assert _speech_capabilities({"flow": {"type": "tts_llm"}}, tmp_path, {})["options"] == []
 
 
@@ -207,7 +207,7 @@ def test_the_capabilities_say_what_the_voice_reads(voice, tmp_path):
     ({"phonemes_only": True}, {"spoken": {"segments": [1]}}, b""), ({}, {"output_path": "out.wav", "spoken": {}}, b"snd")])
 def test_the_file_of_an_answer_is_read_where_there_is_one(tmp_path, monkeypatch, asked, answer, given):
     from neurobrix.serving.openai_api import errors, routes
-    monkeypatch.setattr(routes, "_run", lambda door, handler, method, call: (None, call()))
+    monkeypatch.setattr(routes, "_run", lambda door, handler, method, call, hear=None: (None, call()))
 
     def engine(method, params):
         if "output_path" in answer:

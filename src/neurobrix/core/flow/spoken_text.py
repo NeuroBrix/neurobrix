@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
 
+from neurobrix import decode_progress
 from neurobrix.core.components import spoken_report
 from neurobrix.core.components.speaking_rate import rate_of
 from neurobrix.core.components.text_to_phonemes import (LANGUAGES, FrontEnd, Misaki, Segment, front_end_of, given_phonemes,
@@ -163,7 +164,7 @@ class SpokenText:
                 for component in stages:
                     sound = self._run(component)
                     self._leave(component)
-                sounds.append(self._host(sound))
+                sounds.append(decode_progress.emit_sound(self._host(sound)))
                 if told is not None:
                     start, samples = samples, samples + sounds[-1].shape[-1]
                     segments_told.append(spoken_report.timed(segment, start / told.sample_rate, samples / told.sample_rate,

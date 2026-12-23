@@ -24,6 +24,7 @@ inputs:
     - flag: "--phonemes"
     - flag: "--phonemes-only"
     - flag: "--word-timestamps"
+    - flag: "--stream"    # the sound given as it is made
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
     - flag: "--top-k"

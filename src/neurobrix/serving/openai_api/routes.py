@@ -51,7 +51,7 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
                "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
                "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "input_type", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
+_SPEECH_KEYS = {"model", "input", "input_type", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
@@ -302,7 +302,7 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     return cleaned
 
 
-def _run(door, handler, method: str, work, deliver=None, on_op=None, *, prefix_key=None) -> Tuple[Any, Dict[str, Any]]:
+def _run(door, handler, method: str, work, deliver=None, on_op=None, *, prefix_key=None, hear=None) -> Tuple[Any, Dict[str, Any]]:
     """One operation of the daemon for this HTTP request: admitted under the queue bound, run on the worker,
     watched for a vanished client; returns (op, the result) or raises the OpenAI error."""
     daemon = door.daemon
@@ -318,7 +318,7 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None, *, prefix_k
     if on_op is not None:
         on_op(op)
     door.watch(handler, op)
-    state, result = daemon.run_operation(op, work, deliver, prefix_key=prefix_key)
+    state, result = daemon.run_operation(op, work, deliver, prefix_key=prefix_key, **({} if hear is None else {"hear": hear}))
     snap = daemon._ops.snapshot(op)
     if snap["state"] == "failed":
         if snap.get("slow_consent"):    # a slower plan asked mid-request: the structured slow-plan answer (409)
@@ -1000,13 +1000,13 @@ def _binary(door, handler, endpoint, mode, params, ext) -> bytes:
     return _binary_and_told(door, handler, endpoint, params, ext)[0]
 
 
-def _binary_and_told(door, handler, endpoint, params, ext) -> Tuple[bytes, Dict[str, Any]]:
+def _binary_and_told(door, handler, endpoint, params, ext, hear=None) -> Tuple[bytes, Dict[str, Any]]:
     """(the bytes of the file of the family's own format, the engine's answer beside it); no byte for a request of the
-    phonemes alone, which makes no file."""
+    phonemes alone, which makes no file. `hear` is given each piece of its sound as it is made."""
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         params = dict(params, output_path=str(spool / f"out{ext}"))
-        op, result = _run(door, handler, "generate", lambda: door.daemon._call_engine("generate", params))
+        op, result = _run(door, handler, "generate", lambda: door.daemon._call_engine("generate", params), hear=hear)
         if params.get("phonemes_only"):
             return b"", result
         saved = result.get("output_path")
@@ -1263,11 +1263,14 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
     if body.get("voice") is not None:
         voices = [_voice_asked(voice, spool) for voice in _each(body["voice"])]
         params["speaker"] = voices if isinstance(body["voice"], list) else voices[0]
-    for key in ("no_voice", "phonemes_only", "word_timestamps"):
+    for key, dst in (("no_voice",) * 2, ("phonemes_only",) * 2, ("word_timestamps",) * 2, ("stream", "as_made")):
         if body.get(key) is not None and not isinstance(body[key], bool):
             raise errors.ApiError(400, f"`{key}` must be true or false", param=key)
         if body.get(key):
-            params[key] = True
+            params[dst] = True
+    if body.get("stream") and (body.get("phonemes_only") or body.get("word_timestamps")):
+        raise errors.ApiError(400, "`stream` gives the sound alone, as it is made; `word_timestamps` and `phonemes_only` answer "
+                                   "in JSON: ask for one or the other", param="stream")
     if body.get("input_type") not in (None, "text", "phonemes"):
         raise errors.ApiError(400, "`input_type` is text or phonemes", param="input_type")
     if body.get("input_type") == "phonemes":
@@ -1279,8 +1282,19 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
             params[key] = str(body[key])
 
 
+def _sound_as_it_is_made(door, handler, defaults, params) -> None:
+    """The WAV sent piece by piece, as the voice makes them; a request that fails before the first is answered by its error."""
+    from neurobrix.core.config.container_contract import read_count
+    from neurobrix.core.module.audio.sound_as_made import SoundAsMade
+    answer = handler.start_sound()
+    sound = SoundAsMade(answer.send, read_count(defaults, "sample_rate", "runtime/defaults.json"))
+    _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav", hear=sound.hear)
+    sound.tell()
+    answer.done()
+
+
 def audio_speech(door, handler, body) -> Any:
-    """`POST /v1/audio/speech`: the sound, as a WAV file; a JSON object that holds it (`audio`, in base64) with the text,
+    """`POST /v1/audio/speech`: the sound, as a WAV file, sent as it is made for `stream`; a JSON object that holds it (`audio`, in base64) with the text,
     the phonemes and the times of what is said for `word_timestamps`; the phonemes alone for `phonemes_only`."""
     _check_keys(body, _SPEECH_KEYS, "/v1/audio/speech")
     model = _model(door, body)
@@ -1318,6 +1332,8 @@ def audio_speech(door, handler, body) -> Any:
                 (folder := spool / str(n)).mkdir()
                 sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
             params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
+        if params.pop("as_made", None):
+            return _sound_as_it_is_made(door, handler, served.package.defaults, params)
         if not (params.get("phonemes_only") or params.get("word_timestamps")):
             return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
         sound, answer = _binary_and_told(door, handler, "/v1/audio/speech", params, ".wav")

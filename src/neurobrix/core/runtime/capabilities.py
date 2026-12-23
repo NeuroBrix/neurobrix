@@ -294,13 +294,14 @@ def _speech_capabilities(topology: Dict[str, Any], root: Path, defaults: Dict[st
     """What a request may say of its speech to a voice that reads phonemes (`core/flow/spoken_request`)."""
     from neurobrix.core.components.text_to_phonemes import front_end_of
     from neurobrix.core.components.word_times import clock_of
-    from neurobrix.core.flow.spoken_request import OPTIONS, reads_by_phonemes
+    from neurobrix.core.flow.spoken_request import OPTIONS, makes_its_sound_in_pieces, reads_by_phonemes
+    stream = makes_its_sound_in_pieces(topology, defaults)
     if not reads_by_phonemes(topology):
-        return {"options": [], "languages": [], "taggers": [], "word_timestamps": [], "max_phonemes": None}
+        return {"options": [], "languages": [], "taggers": [], "word_timestamps": [], "max_phonemes": None, "stream": stream}
     facts = front_end_of(topology, root)
     return {"options": list(OPTIONS), "languages": list(facts.languages),
             "taggers": ["default", *(["transformer"] if facts.transformer_tagger else [])],
-            "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes}
+            "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes, "stream": stream}
 
 
 def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bool) -> Dict[str, Any]:

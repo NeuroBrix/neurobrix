@@ -177,6 +177,8 @@ def _add_audio_speech_flags(p):
     p.add_argument('--phonemes-only', action='store_true', default=None, dest='phonemes_only',
                    help='Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, '
                         'a JSON file (a voice that reads phonemes)')
+    p.add_argument('--stream', action='store_true', default=None, dest='as_made',
+                   help='Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts)')
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')

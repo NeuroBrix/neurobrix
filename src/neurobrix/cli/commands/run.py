@@ -246,7 +246,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
             kwargs[key] = str(Path(val).resolve())
     for attr, key in (*((name, name) for name in SPOKEN), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
-                      ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
+                      ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
                       ('length_penalty', 'length_penalty'),
                       ('condition_on_previous_text', 'condition_on_previous_text'),
@@ -1426,6 +1426,17 @@ def refuse_profile_kernels_for_pytorch(mode: str, args) -> None:
 
 
 def _execute(executor, inputs, args):
+    """`_run_the_request`, its sound written to its file as it is made for `--stream`."""
+    if not getattr(args, "as_made", None):
+        return _run_the_request(executor, inputs, args)
+    from neurobrix.core.module.audio.sound_as_made import written_as_made
+    from neurobrix.core.runtime.output_dispatch import resolve_mode, resolve_output_path
+    family = executor.pkg.manifest["family"]
+    with written_as_made(resolve_output_path(args.output, args.model, family, resolve_mode(family, args)), executor.pkg.defaults):
+        return _run_the_request(executor, inputs, args)
+
+
+def _run_the_request(executor, inputs, args):
     """The request's execution; asked with --profile-kernels [JSON] (Triton modes only; refused by name on PyTorch
     modes), inside the library's kernel-time session (nbxtensor.profile.kernel_times), its table printed (and
     written as JSON to the path given)."""

@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table by length; several voices mixed, or one in a file; `--split-pattern`; `--tagger transformer`; a text given in
   phonemes, or its phonemes alone; and when each word is said (`--word-timestamps`). Without `--language`, the text is read
   in the language of its voice. Its plan holds the longest sound the speed asked can give.
+- **A sound given while it is made**: `--stream` writes its file, and `stream: true` sends it over HTTP, piece by piece, for
+  the voices whose creators give theirs so: a segment, a window of audio tokens or a token at a time. The samples are the
+  whole sound's own.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
