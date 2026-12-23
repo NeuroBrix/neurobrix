@@ -39,14 +39,16 @@ def read_upscale_source(image_path: str | Path, *, exif_transpose: bool = False)
     if exif_transpose and raw.dtype == np.uint8:
         from PIL import Image, ImageOps
         with Image.open(p) as im:
-            transposed = ImageOps.exif_transpose(im)
-            if transposed is not None and transposed.size != (raw.shape[1], raw.shape[0]):
-                raw = np.asarray(transposed)
-                if raw.ndim == 3 and raw.shape[2] == 3:
-                    raw = cv2.cvtColor(raw, cv2.COLOR_RGB2BGR)
-                elif raw.ndim == 3 and raw.shape[2] == 4:
-                    raw = cv2.cvtColor(raw, cv2.COLOR_RGBA2BGRA)
-    bit_depth = 16 if (raw.dtype == np.uint16 or float(np.max(raw)) > 256.0) else 8
+            orient = im.getexif().get(274, 1)
+            if orient != 1:
+                transposed = ImageOps.exif_transpose(im)
+                if transposed is not None:
+                    raw = np.asarray(transposed)
+                    if raw.ndim == 3 and raw.shape[2] == 3:
+                        raw = cv2.cvtColor(raw, cv2.COLOR_RGB2BGR)
+                    elif raw.ndim == 3 and raw.shape[2] == 4:
+                        raw = cv2.cvtColor(raw, cv2.COLOR_RGBA2BGRA)
+    bit_depth = 16 if (raw.dtype == np.uint16 and float(np.max(raw)) > 256.0) else 8
     max_range = 65535.0 if bit_depth == 16 else 255.0
     arr = raw.astype(np.float32) / np.float32(max_range)
     is_gray = arr.ndim == 2 or (arr.ndim == 3 and arr.shape[2] == 1)
@@ -95,7 +97,7 @@ def upscale_alpha_channel(
         raise ValueError(f"Unsupported alpha_upsampler {alpha_upsampler!r} (expected 'realesrgan' or 'bicubic').")
     if mode == "bicubic":
         h, w = alpha_01.shape[:2]
-        return np.clip(cv2.resize(alpha_01, (w * net_scale, h * net_scale), interpolation=cv2.INTER_CUBIC), 0.0, 1.0)
+        return np.clip(cv2.resize(alpha_01, (w * net_scale, h * net_scale), interpolation=cv2.INTER_LINEAR), 0.0, 1.0)
     alpha_rgb = np.stack([alpha_01, alpha_01, alpha_01], axis=-1)
     out_rgb = np.clip(run_rgb_01(alpha_rgb), 0.0, 1.0)
     return cv2.cvtColor(out_rgb.astype(np.float32), cv2.COLOR_RGB2GRAY)
@@ -109,41 +111,43 @@ def finalize_upscale_image(
     net_scale: int,
     outscale: Optional[float] = None,
     ext: str = "auto",
+    output_processor=None,
 ) -> Tuple[np.ndarray, str]:
-    """Combine RGB + optional alpha, apply `outscale` (LANCZOS4), restore gray & 16-bit, resolve extension (C21+C22).
-
-    Returns `(image_array_for_cv2_or_pil, resolved_ext)` where RGB channels are in RGB/RGBA/L order."""
+    """Combine RGB + optional alpha, convert via contract 2.7 rounding, apply `outscale` (LANCZOS4, truncated int),
+    restore gray & 16-bit, resolve extension (C21+C22)."""
     import cv2
     rgb = np.clip(rgb_01, 0.0, 1.0)
     alpha = np.clip(alpha_01, 0.0, 1.0) if alpha_01 is not None else None
-    if outscale is not None and abs(float(outscale) - float(net_scale)) > 1e-6:
-        if float(outscale) <= 0:
-            raise ValueError(f"outscale must be > 0, got {outscale}")
-        tw, th = int(round(meta.width * float(outscale))), int(round(meta.height * float(outscale)))
-        rgb = np.clip(apply_outscale_lanczos4(rgb, target_w=tw, target_h=th), 0.0, 1.0)
-        if alpha is not None:
-            alpha = np.clip(apply_outscale_lanczos4(alpha, target_w=tw, target_h=th), 0.0, 1.0)
+    if outscale is not None and float(outscale) <= 0:
+        raise ValueError(f"outscale must be > 0, got {outscale}")
 
     max_range = 65535.0 if meta.bit_depth == 16 else 255.0
     dtype = np.uint16 if meta.bit_depth == 16 else np.uint8
+
+    def _to_int(arr01: np.ndarray) -> np.ndarray:
+        if output_processor is not None:
+            return output_processor.to_integers(arr01, meta.bit_depth)
+        return np.round(np.clip(arr01, 0.0, 1.0) * max_range).astype(dtype)
+
     if meta.is_gray:
         gray = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2GRAY)
         if alpha is not None:
-            out = np.round(np.stack([gray, gray, gray, alpha], axis=-1) * max_range).astype(dtype)
+            out = _to_int(np.stack([gray, gray, gray, alpha], axis=-1))
         else:
-            out = np.round(gray * max_range).astype(dtype)
+            out = _to_int(gray)
     elif alpha is not None:
-        out = np.round(np.concatenate([rgb, alpha[:, :, None]], axis=-1) * max_range).astype(dtype)
+        out = _to_int(np.concatenate([rgb, alpha[:, :, None]], axis=-1))
     else:
-        out = np.round(rgb * max_range).astype(dtype)
+        out = _to_int(rgb)
+
+    if outscale is not None and abs(float(outscale) - float(net_scale)) > 1e-6:
+        tw, th = int(meta.width * float(outscale)), int(meta.height * float(outscale))
+        out = apply_outscale_lanczos4(out, target_w=tw, target_h=th)
 
     req_ext = (ext or "auto").strip().lower().lstrip(".")
-    resolved_ext = meta.source_ext if req_ext == "auto" else req_ext
+    resolved_ext = "" if req_ext == "auto" else req_ext
     if resolved_ext in ("jpg", "jpeg") and alpha is not None:
         log.info("Output format jpg does not support transparency; switching to png.")
-        resolved_ext = "png"
-    if resolved_ext in ("jpg", "jpeg") and meta.bit_depth == 16:
-        log.info("Output format jpg does not support 16-bit depth; switching to png.")
         resolved_ext = "png"
     return out, resolved_ext
 
@@ -174,6 +178,21 @@ def collect_folder_images(folder: str | Path) -> List[Path]:
     return sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in _IMAGE_EXTS)
 
 
+def _resolve_video_fps(cap, video_path, fps: Optional[float]) -> float:
+    import cv2
+    if fps is not None:
+        val = float(fps)
+        if val <= 0.0:
+            cap.release()
+            raise ValueError(f"fps must be > 0, got {fps}")
+        return val
+    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    if src_fps <= 0.0:
+        cap.release()
+        raise ValueError(f"Could not determine FPS of video {video_path}; pass --fps explicitly.")
+    return src_fps
+
+
 def upscale_video_file(
     video_path: str | Path,
     output_path: str | Path,
@@ -183,14 +202,15 @@ def upscale_video_file(
 ) -> Path:
     """Upscale a video frame-by-frame via FFmpeg, preserving original audio stream when present (C23)."""
     import cv2
-    import imageio_ffmpeg
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    from neurobrix.core.components.ffmpeg import ffmpeg_library
+    ffmpeg = ffmpeg_library().get_ffmpeg_exe()
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise FileNotFoundError(f"Could not open video: {video_path}")
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    out_fps = float(fps) if fps is not None else float(src_fps)
+    out_fps = _resolve_video_fps(cap, video_path, fps)
     out_p = Path(output_path)
+    if not out_p.suffix:
+        out_p = out_p.with_suffix(".mp4")
     out_p.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         raw_out = Path(tmp) / "video_only.mp4"
@@ -208,21 +228,22 @@ def upscale_video_file(
                         [ffmpeg, "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "bgr24",
                          "-s", f"{w}x{h}", "-r", f"{out_fps}", "-i", "-",
                          "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_out)],
-                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     )
                 writer.stdin.write(np.ascontiguousarray(up_bgr, dtype=np.uint8).tobytes())
         finally:
             cap.release()
             if writer is not None:
                 writer.stdin.close()
-                if writer.wait() != 0:
-                    raise RuntimeError(f"FFmpeg video encode failed: {writer.stderr.read().decode(errors='replace')}")
+                rc = writer.wait()
+                if rc != 0:
+                    raise RuntimeError(f"FFmpeg video encode failed (exit {rc}).")
         if not raw_out.exists():
             raise RuntimeError(f"Video {video_path} had no readable frames.")
-        # Mux original audio stream (if present) into output_path
+        # Mux original audio stream (if present) into output_path without -shortest (B11)
         mux = subprocess.run(
             [ffmpeg, "-y", "-i", str(raw_out), "-i", str(video_path),
-             "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", "-shortest", str(out_p)],
+             "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "copy", str(out_p)],
             capture_output=True, text=True,
         )
         if mux.returncode != 0:

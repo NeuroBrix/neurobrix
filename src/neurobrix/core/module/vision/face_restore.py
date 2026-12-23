@@ -1,4 +1,4 @@
-"""Face restoration orchestration for upscalers (`--face-enhance`, C13, xinntao/Real-ESRGAN + GFPGAN v1.3).
+"""Face restoration alignment and paste-back for upscalers (`--face-enhance`, C13, xinntao/Real-ESRGAN + GFPGAN v1.3).
 
 Pure numpy + OpenCV, zero Torch, shared by both branches. Reads declared components from container topology
 (`face_detector`, `face_restorer`) and refuses by name when absent."""
@@ -36,20 +36,33 @@ def restore_faces_paste_back(
     *,
     detect_landmarks: Callable[[np.ndarray], Sequence[np.ndarray]],
     restore_face_512: Callable[[np.ndarray], np.ndarray],
+    orig_rgb_01: np.ndarray = None,
+    upscale_factor: float = 1.0,
 ) -> np.ndarray:
-    """Detect faces, align to 512x512, restore via `restore_face_512`, and paste back onto `bg_rgb_01` [H, W, 3]."""
+    """Detect faces on `orig_rgb_01` (or `bg_rgb_01`), align to 512x512 with GFPGAN/facexlib constants
+    (eye dist >= 5, border (135, 133, 132)), restore via `restore_face_512`, and paste back onto `bg_rgb_01`."""
     import cv2
     out = bg_rgb_01.astype(np.float32).copy()
     h, w = out.shape[:2]
-    landmarks_list = detect_landmarks(out)
+    src = orig_rgb_01.astype(np.float32) if orig_rgb_01 is not None else out
+    scale = float(upscale_factor) if orig_rgb_01 is not None else 1.0
+    border_rgb = (135.0 / 255.0, 133.0 / 255.0, 132.0 / 255.0)
+    landmarks_list = detect_landmarks(src)
     for lm5 in landmarks_list:
         pts = np.asarray(lm5, dtype=np.float32).reshape(5, 2)
+        if float(np.linalg.norm(pts[0] - pts[1])) < 5.0:
+            continue
         affine, _ = cv2.estimateAffinePartial2D(pts, _TEMPLATE_512, method=cv2.LMEDS)
         if affine is None:
             continue
-        cropped = cv2.warpAffine(out, affine, (512, 512), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0.5, 0.5, 0.5))
+        cropped = cv2.warpAffine(
+            src, affine, (512, 512), flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT, borderValue=border_rgb,
+        )
         restored = np.clip(np.asarray(restore_face_512(cropped), dtype=np.float32), 0.0, 1.0)
-        inv_affine = cv2.invertAffineTransform(affine)
+        scaled_affine = affine.copy()
+        scaled_affine[:, :2] /= scale
+        inv_affine = cv2.invertAffineTransform(scaled_affine)
         inv_face = cv2.warpAffine(restored, inv_affine, (w, h), flags=cv2.INTER_LINEAR)
         mask = np.ones((512, 512), dtype=np.float32)
         inv_mask = cv2.warpAffine(mask, inv_affine, (w, h), flags=cv2.INTER_LINEAR)

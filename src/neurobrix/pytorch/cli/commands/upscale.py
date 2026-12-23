@@ -99,7 +99,7 @@ def cmd_upscale(args, execution_mode: str):
     _in_p = _Path(args.input)
     _use_adv = (
         _in_p.is_dir() or _in_p.suffix.lower() in VIDEO_EXTENSIONS
-        or any(_up_opts.get(k) is not None for k in ("outscale", "alpha_upsampler", "ext", "face_enhance", "fps", "input_video"))
+        or any(_up_opts.get(k) is not None for k in ("outscale", "alpha_upsampler", "ext", "face_enhance", "fps", "input_video", "pre_pad", "pad_size"))
     )
     log.debug(f"[4/4] Running upscale ({execution_mode})...")
     outputs = None
@@ -120,11 +120,10 @@ def cmd_upscale(args, execution_mode: str):
     # points (D-UPSCALE-SERVING-CROP); this caller only passes the
     # original size it owns.
     if _use_adv:
-        from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale, make_face_callbacks
+        from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale, extract_upscaler_output_np, make_face_callbacks
         def _run_arr(arr_nchw, tile_ov):
             res = executor.execute({input_var: arr_nchw, **tile_ov})
-            val = next(iter(res.values()))
-            return val.detach().cpu().numpy() if hasattr(val, "detach") else val.numpy()
+            return extract_upscaler_output_np(res, executor, pkg)
         _scale = container_upscale_scale(pkg.cache_path, pkg.topology)
         _faces = make_face_callbacks(executor, pkg.topology) if _up_opts.get("face_enhance") else None
         saved_list = run_upscale_path(_in_p, _Path(args.output), pkg.cache_path, _scale, _run_arr, _up_opts, topology=pkg.topology, face_callbacks=_faces)

@@ -533,6 +533,7 @@ class RuntimeExecutor:
         # Inject user inputs
         for name, value in inputs.items():
             self.variable_resolver.set(name, value)
+        self.variable_resolver.explicit_keys = frozenset(inputs.keys())
 
         # The container's generation values as global.* variables where the request set none
         _global_default_keys = ("num_inference_steps", "guidance_scale", "height", "width",

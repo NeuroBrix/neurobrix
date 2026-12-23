@@ -1046,7 +1046,7 @@ def _image_mode(served: Served, model: str, params: Dict[str, Any], settled: Opt
     """The mode an image request runs as, once what the model does not read is off it."""
     if served.family == "upscaler" and "image_path" not in params and "input_video" not in params:
         raise errors.ApiError(400, "`input_image` or `input_video` is required for an upscaler model", param="input_image")
-    mode = settled if "image_path" in params else served.mode_with(".png", prompt_only=True)
+    mode = settled if ("image_path" in params or "input_video" in params) else served.mode_with(".png", prompt_only=True)
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/images/generations", model, served.family,
                                 served.refusal(mode) or "its family has no prompt-only mode that writes an image")

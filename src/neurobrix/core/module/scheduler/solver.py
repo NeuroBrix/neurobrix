@@ -39,8 +39,8 @@ class StepPlan(NamedTuple):
 def beta_table(facts: Mapping[str, Any]) -> np.ndarray:
     """The training betas of the declared schedule, in float64."""
     steps, start, end = facts["num_train_timesteps"], facts["beta_start"], facts["beta_end"]
-    if facts["trained_betas"] is not None:
-        return np.asarray(facts["trained_betas"], dtype=np.float64)
+    if facts.get("trained_betas") is not None:
+        return np.asarray(facts.get("trained_betas"), dtype=np.float64)
     schedule = facts["beta_schedule"]
     if schedule == "linear":
         return np.linspace(start, end, steps)
@@ -59,7 +59,7 @@ def alphas_cumprod_table(facts: Mapping[str, Any]) -> np.ndarray:
     if "snr_shift_scale" in facts:
         scale = facts["snr_shift_scale"]
         bar = bar / (scale + (1.0 - scale) * bar)
-    if facts["rescale_betas_zero_snr"]:
+    if facts.get("rescale_betas_zero_snr", False):
         root = np.sqrt(bar)
         bar = ((root - root[-1]) * (root[0] / (root[0] - root[-1]))) ** 2
     return bar
@@ -302,7 +302,7 @@ class _TrainSigmas(_SigmaWalk):
     def __init__(self, facts, where):
         super().__init__(facts, where)
         bar = alphas_cumprod_table(facts)
-        if facts["rescale_betas_zero_snr"]:
+        if facts.get("rescale_betas_zero_snr", False):
             bar[-1] = 2.0 ** -24                  # the creators' own stand-in: the first sigma stays finite
         self._train = np.sqrt((1 - bar) / bar)
 

@@ -27,6 +27,8 @@ def resolve_pag_config(
             from neurobrix.core.config.container_contract import ContractRefusal
             raise ContractRefusal("ZERO FALLBACK (red line 23): container declares no `generation.guidances.skipped_attention` for --pag-scale.")
         return None
+    if req_scale is None and str(guidances.get("default", "classifier_free")) != "skipped_attention":
+        return None
     scale = float(req_scale) if req_scale is not None else float(pag.get("scale", 0.0))
     off_at_most = float(pag.get("off_at_most", 0.0))
     if scale <= off_at_most:
@@ -114,11 +116,19 @@ def apply_zimage_cfg(
     pred = pos + np.float32(eff_scale) * (pos - neg)
     norm_cap = float(cfg_normalization)
     if norm_cap > 0.0:
-        ori_norm = float(np.linalg.norm(pos))
-        new_norm = float(np.linalg.norm(pred))
-        max_norm = ori_norm * norm_cap
-        if new_norm > max_norm and new_norm > 0.0:
-            pred = pred * np.float32(max_norm / new_norm)
+        if pred.ndim >= 2:
+            axes = tuple(range(1, pred.ndim))
+            ori_norm = np.linalg.norm(pos.astype(np.float32), axis=axes, keepdims=True)
+            new_norm = np.linalg.norm(pred.astype(np.float32), axis=axes, keepdims=True)
+            max_norm = ori_norm * norm_cap
+            scale = np.where((new_norm > max_norm) & (new_norm > 0.0), max_norm / np.maximum(new_norm, 1e-12), 1.0)
+            pred = (pred * scale).astype(pred.dtype, copy=False)
+        else:
+            ori_norm = float(np.linalg.norm(pos))
+            new_norm = float(np.linalg.norm(pred))
+            max_norm = ori_norm * norm_cap
+            if new_norm > max_norm and new_norm > 0.0:
+                pred = pred * np.float32(max_norm / new_norm)
     return pred
 
 

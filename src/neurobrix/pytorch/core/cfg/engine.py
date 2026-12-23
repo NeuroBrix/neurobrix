@@ -239,7 +239,7 @@ class CFGEngine(CFGSteps):
                 encoder_comp, mask_var)
             if neg_mask.dtype != pos_mask.dtype:
                 neg_mask = neg_mask.to(dtype=pos_mask.dtype)
-            batched_mask = torch.cat(([neg_mask, pos_mask, pos_mask] if pag_scale is not None else [neg_mask] * (n - 1) + [pos_mask]), dim=0)
+            batched_mask = self._batch_guidance_masks(neg_mask, pos_mask, n, pag_scale, torch.cat, torch.ones_like)
 
         # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
         # (`FlowContext.compute_dtype`).

@@ -200,36 +200,44 @@ class TritonIterativeProcessHandler(IterativeSteps):
                            f"dtype={_cdt} prism_mb={_mb}")
             _vram_probe("entry_to_handler")
 
-        flow = self.ctx.pkg.topology.get("flow", {})
+        try:
+            flow = self.ctx.pkg.topology.get("flow", {})
+            self._prepare_run_overrides()
 
-        # CFG settings from engine (already resolved in from_topology)
-        do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
-        guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
+            # CFG settings from engine (refreshed after per-request overrides)
+            do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
+            guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
+            if getattr(self, "_override_do_cfg", None) is not None:
+                do_cfg = bool(self._override_do_cfg)
+            ov_gs = self.ctx.variable_resolver.resolved.get("global.guidance_scale")
+            if ov_gs is not None:
+                guidance_scale = float(ov_gs)
 
-        # 1. Pre-loop execution
-        pre_loop = flow.get("pre_loop", [])
-        self._prepare_run_overrides()
-        self._execute_pre_loop(pre_loop, do_cfg)
+            # 1. Pre-loop execution
+            pre_loop = flow.get("pre_loop", [])
+            self._execute_pre_loop(pre_loop, do_cfg)
 
-        if _UNLOAD_DIAG:
-            _vram_probe("after_pre_loop_returns")
-
-        # 2. Main loop
-        loop_def = flow.get("loop", {})
-        driver_name = loop_def.get("driver")
-        loop_components = loop_def.get("components", [])
-
-        if driver_name and loop_components:
             if _UNLOAD_DIAG:
-                _vram_probe("before_main_loop_first_call")
-            self._execute_main_loop(driver_name, loop_components, do_cfg, guidance_scale)
+                _vram_probe("after_pre_loop_returns")
 
-        # 3. Post-loop execution
-        post_loop = flow.get("post_loop", [])
-        self._execute_post_loop(post_loop, loop_components)
+            # 2. Main loop
+            loop_def = flow.get("loop", {})
+            driver_name = loop_def.get("driver")
+            loop_components = loop_def.get("components", [])
 
-        # 4. Return resolved outputs
-        return self.ctx.variable_resolver.resolve_all()
+            if driver_name and loop_components:
+                if _UNLOAD_DIAG:
+                    _vram_probe("before_main_loop_first_call")
+                self._execute_main_loop(driver_name, loop_components, do_cfg, guidance_scale)
+
+            # 3. Post-loop execution
+            post_loop = flow.get("post_loop", [])
+            self._execute_post_loop(post_loop, loop_components)
+
+            # 4. Return resolved outputs
+            return self.ctx.variable_resolver.resolve_all()
+        finally:
+            self._restore_run_overrides()
 
     def _execute_pre_loop(self, pre_loop: List[str], do_cfg: bool) -> None:
         """
@@ -846,12 +854,22 @@ class TritonIterativeProcessHandler(IterativeSteps):
     def _replace_scheduler(self, cfg_ov: dict, where: str) -> None:
         from neurobrix.core.module.scheduler.solver import solver_of
         from neurobrix.triton.scheduler.stepper import TritonSchedulerStepper
+        if not hasattr(self, "_orig_scheduler"):
+            self._orig_scheduler = self.ctx.modules.get("scheduler")
         self.ctx.modules["scheduler"] = TritonSchedulerStepper(solver_of(cfg_ov, where))
 
     @staticmethod
     def _draw_seeded_batch_noise(seed: int, shape, like):
-        import numpy as np
-        return np.random.default_rng(int(seed)).standard_normal(tuple(shape)).astype(np.float32)
+        from nbxtensor import DType
+        from nbxtensor.random import next_normal, set_run_seed
+        set_run_seed(int(seed))
+        return next_normal(tuple(shape), dtype=DType.float32)
+
+    @staticmethod
+    def _draw_run_stream_f16(shape, like):
+        from nbxtensor import DType
+        from neurobrix.triton import run_stream
+        return run_stream.normal(tuple(shape), DType.float16, like.device).numpy()
 
     @staticmethod
     def _from_numpy_on_device(arr, like):

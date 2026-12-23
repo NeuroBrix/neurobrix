@@ -235,8 +235,14 @@ class CFGSteps:
 
     def _stage_pag_skip(self, batched: dict, pag_skip_spec, make_tensor_fn) -> None:
         if pag_skip_spec is not None:
-            batched[pag_skip_spec[0]] = make_tensor_fn(pag_skip_spec[1])
-            self._ctx.variable_resolver.set(pag_skip_spec[0], batched[pag_skip_spec[0]])
+            name, arr = pag_skip_spec
+            t = make_tensor_fn(arr)
+            key = name if "." in name else f"global.{name}"
+            batched[key] = t
+            self._ctx.variable_resolver.set(key, t)
+            if key != name:
+                batched[name] = t
+                self._ctx.variable_resolver.set(name, t)
 
     @staticmethod
     def _batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n: int, pag_scale, cat_fn):
@@ -245,6 +251,14 @@ class CFGSteps:
         bh = cat_fn([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
         bs = cat_fn([unguided_state, current_state], dim=0) if (unguided_state is not None and n == 2) else cat_fn([current_state] * n, dim=0)
         return bh, bs
+
+    def _batch_guidance_masks(self, neg_mask, pos_mask, n: int, pag_scale, cat_fn, ones_fn):
+        solver_tm = getattr(getattr(self._ctx.modules.get("scheduler"), "solver", None), "text_mask", None)
+        if solver_tm is False:
+            return cat_fn([ones_fn(pos_mask)] * n, dim=0)
+        if solver_tm is True:
+            return cat_fn([pos_mask] * n, dim=0)
+        return cat_fn(([neg_mask, pos_mask, pos_mask] if pag_scale is not None else [neg_mask] * (n - 1) + [pos_mask]), dim=0)
 
     @staticmethod
     def apply_zimage_norm(pred, cond, max_norm_ratio: float):

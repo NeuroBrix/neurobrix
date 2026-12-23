@@ -118,7 +118,7 @@ class SASolver(TrainSigmas):
 
     def _alpha_sigma_lambda(self, sig_idx: int) -> Tuple[float, float, float]:
         s = float(np.asarray(self._sigma(sig_idx)).item())
-        if self.facts["use_flow_sigmas"]:
+        if self.facts.get("use_flow_sigmas", False):
             alpha, sigma = 1.0 - s, s
         else:
             alpha = 1.0 / math.sqrt(s * s + 1.0)
@@ -145,7 +145,7 @@ class SASolver(TrainSigmas):
         else:
             ts = np.round(np.arange(last_t, 0, -(self.num_train_timesteps / num_steps))).astype(np.int64) - 1
         sigmas_all = np.sqrt((1.0 - ac) / ac)
-        if self.facts["use_flow_sigmas"]:
+        if self.facts.get("use_flow_sigmas", False):
             shift = float(self.facts["flow_shift"])
             alphas = np.linspace(1.0, 1.0 / self.num_train_timesteps, num_steps + 1)
             s = 1.0 - alphas
@@ -210,6 +210,11 @@ class SASolver(TrainSigmas):
         prev = self._build_update(i, p_ord, self._tau_at(i), is_corrector=False)
         return StepPlan(prev, converted=self._converted(i), corrected=corrected, draws=1)
 
+    def noise_blend(self) -> Tuple[float, float]:
+        self._drawn()
+        alpha, sigma, _ = self._alpha_sigma_lambda(self._index)
+        return float(alpha), float(sigma)
+
     def advance(self) -> None:
         if self._lower_nums < self.history:
             self._lower_nums += 1
@@ -262,12 +267,18 @@ class IDDPM(Solver):
         ac_prev = np.append(1.0, ac[:-1])
         post_var = betas * (1.0 - ac_prev) / (1.0 - ac)
         clipped = np.append(post_var[1], post_var[1:]) if len(post_var) > 1 else np.maximum(post_var, 1e-20)
-        self._r_betas = betas.astype(np.float32)
-        self._r_ac = ac.astype(np.float32)
-        self._r_ac_prev = ac_prev.astype(np.float32)
-        self._r_post_var = post_var.astype(np.float32)
-        self._r_post_log_var_clipped = np.log(np.maximum(clipped, 1e-20)).astype(np.float32)
+        self._r_betas = betas
+        self._r_ac = ac
+        self._r_ac_prev = ac_prev
+        self._r_post_var = post_var
+        self._r_post_log_var_clipped = np.log(np.maximum(clipped, 1e-20))
         return np.asarray(taken[::-1], dtype=np.int64)
+
+    def noise_blend(self) -> Tuple[float, float]:
+        self._drawn()
+        r_idx = len(self._r_betas) - 1 - self._index
+        ac_t = float(self._r_ac[r_idx])
+        return math.sqrt(ac_t), math.sqrt(max(1.0 - ac_t, 0.0))
 
     def _plan(self, i: int) -> StepPlan:
         r_idx = len(self._r_betas) - 1 - i

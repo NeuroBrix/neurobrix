@@ -67,12 +67,16 @@ def resolve_tile_spec(cache_path: Path, resolved: Optional[Mapping[str, Any]] = 
     win = tiling.get("window_size")
     if win is not None and int(win) > 0 and tile % int(win) != 0:
         raise ValueError(f"tile ({tile}) must be a multiple of window_size ({int(win)}).")
+    from neurobrix.core.config.container_contract import read_fact
+    where = "modules/processor/preprocessor_config.json tiling"
     if mode == "crop_margin":
-        pad = int(asked["global.tile_pad"]) if asked.get("global.tile_pad") is not None else int(tiling.get("default_pad", 10))
+        pad = (int(asked["global.tile_pad"]) if asked.get("global.tile_pad") is not None
+               else read_fact(tiling, "default_pad", where=where, kind=int))
         if pad < 0:
             raise ValueError(f"tile_pad must be >= 0, got {pad}")
         return {"mode": "crop_margin", "tile": tile, "tile_pad": pad, "window_size": int(win) if win else 0}
-    overlap = int(asked["global.tile_overlap"]) if asked.get("global.tile_overlap") is not None else int(tiling.get("default_overlap", 32))
+    overlap = (int(asked["global.tile_overlap"]) if asked.get("global.tile_overlap") is not None
+               else read_fact(tiling, "default_overlap", where=where, kind=int))
     if overlap < 0 or overlap >= tile:
         raise ValueError(f"tile_overlap ({overlap}) must be in [0, tile={tile}).")
     return {"mode": "average_overlap", "tile": tile, "tile_overlap": overlap, "window_size": int(win) if win else 0}
@@ -93,7 +97,10 @@ def planned_tile_hw(spec: Mapping[str, Any], photo_hw: Optional[Tuple[int, int]]
         side = int(spec["tile"]) + 2 * int(spec["tile_pad"])
         return (min(photo_hw[0], side), min(photo_hw[1], side)) if photo_hw else (side, side)
     side = int(spec["tile"])
-    return (min(photo_hw[0], side), min(photo_hw[1], side)) if photo_hw else (side, side)
+    if photo_hw:
+        eff = min(side, photo_hw[0], photo_hw[1])
+        return eff, eff
+    return side, side
 
 
 def split(x: np.ndarray, size: int, padding: int) -> Tuple[np.ndarray, Tuple[int, int, int, int]]:

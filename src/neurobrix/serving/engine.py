@@ -462,7 +462,8 @@ class InferenceEngine:
                         "ext": "global.ext", "tile": "global.tile", "tile_pad": "global.tile_pad",
                         "tile_overlap": "global.tile_overlap", "pre_pad": "global.pre_pad",
                         "patches_size": "global.patches_size", "padding": "global.padding",
-                        "pad_size": "global.pad_size", "face_enhance": "global.face_enhance", "batch_image_index": "global.batch_image_index"}
+                        "pad_size": "global.pad_size", "face_enhance": "global.face_enhance", "batch_image_index": "global.batch_image_index",
+                        "mask_path": "global.mask_path", "input_video": "global.input_video"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -569,16 +570,13 @@ class InferenceEngine:
         return plan, config
 
     def _maybe_run_http_upscaler_advanced(self, inputs: Dict[str, Any], asked: Dict[str, Any]):
-        """Run shared `upscale_pipeline` for HTTP upscaler requests with outscale/alpha/ext/face_enhance/video (C13, C21-C24)."""
+        """Run shared `upscale_pipeline` for HTTP upscaler requests (preserves alpha/gray/16-bit/outscale/video/faces, B1/B2/B10)."""
         if self._family != "upscaler":
-            return None
-        adv_keys = ("outscale", "alpha_upsampler", "ext", "face_enhance", "input_video", "fps")
-        if not any(asked.get(k) is not None for k in adv_keys):
             return None
         from pathlib import Path
         import tempfile
         from neurobrix.core.module.vision.upscale_pipeline import (
-            container_upscale_scale, extract_upscale_options, make_face_callbacks, run_upscale_path,
+            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, make_face_callbacks, run_upscale_path,
         )
         src = asked.get("input_video") or asked.get("image_path")
         if not src:
@@ -587,8 +585,7 @@ class InferenceEngine:
         input_var = next((k for k in inputs if k.startswith("global.") and k not in ("global.mode",)), "global.pixel_values")
         def _run_arr(arr_nchw, tile_ov):
             res = self._executor.execute({input_var: arr_nchw, **tile_ov})
-            val = next(iter(res.values()))
-            return val.detach().cpu().numpy() if hasattr(val, "detach") else val.numpy()
+            return extract_upscaler_output_np(res, self._executor, self._pkg)
         scale = container_upscale_scale(self._pkg.cache_path, self._pkg.topology)
         faces = make_face_callbacks(self._executor, self._pkg.topology) if opts.get("face_enhance") else None
         with tempfile.TemporaryDirectory() as td:

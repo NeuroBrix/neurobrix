@@ -61,7 +61,15 @@ class TritonSchedulerStepper(StepperBase):
         if plan.corrected is not None:
             terms["sample"] = _combined(plan.corrected, terms)
         for _ in range(plan.draws):
-            terms["noise"] = _normal(sample.shape, sample.dtype, terms["sample"])
+            _bs = getattr(self, "batch_slice", None)
+            if _bs is not None and _bs[0] > 1:
+                _full_n = _normal((_bs[0], *sample.shape[1:]), sample.dtype, terms["sample"])
+                terms["noise"] = _full_n.narrow(0, _bs[1], 1)
+            elif getattr(self.solver, "noise_batch", None) == "pair":
+                _pair_n = _normal((int(sample.shape[0]) * 2, *sample.shape[1:]), sample.dtype, terms["sample"])
+                terms["noise"] = _pair_n.narrow(0, 0, int(sample.shape[0]))
+            else:
+                terms["noise"] = _normal(sample.shape, sample.dtype, terms["sample"])
         if plan.learned_var is not None and var_raw is not None and "noise" in terms:
             min_log, max_log = plan.learned_var
             frac = (var_raw + 1.0) * 0.5
