@@ -142,6 +142,12 @@ neurobrix run [options]
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -414,6 +420,14 @@ neurobrix chat [options]
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--temperature` `TEMPERATURE` | - | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none) |
+| `--thinking` | - | Enable model thinking where the chat template declares enable_thinking |
+| `--no-thinking` | off | Disable model thinking where the chat template declares enable_thinking |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
@@ -663,6 +677,12 @@ neurobrix calibrate [options]
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -853,6 +873,12 @@ neurobrix drift [options]
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |

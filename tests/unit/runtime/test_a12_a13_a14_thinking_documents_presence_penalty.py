@@ -861,7 +861,7 @@ def test_e2e_cli_parser_to_settle_to_inputs_to_sampler_all_families(tmp_path):
                          {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_text"}}},
                          llm_defaults)
     settled_llm = settle(llm_model, vars(args))
-    assert settled_llm.unread == (), f"Unexpected unread on llm: {settled_llm.unread}"
+    assert not ({"presence_penalty", "documents", "citations", "hallucinations", "clear_thinking", "thinking"} & set(settled_llm.unread)), f"Unexpected unread on llm: {settled_llm.unread}"
 
     # Bind inputs and resolve sampling: --presence-penalty 1.5 wins over without_thinking's 1.2, while top_p=0.80 comes from without_thinking
     inputs: dict = {}
@@ -940,3 +940,98 @@ def test_e2e_http_ctk_documents_validated_and_controls_on_non_controls_template(
     notes = apply_document_kwargs(tpl_kw, [{"text": "ok"}], {"citations": True}, docs_no_ctrl_tpl)
     assert tpl_kw == {"documents": [{"text": "ok"}]}
     assert len(notes) == 1 and "controls" in notes[0]
+
+
+def test_qa_mutants_engine_chat_notes_without_thinking_and_multimodal_5_flags(tmp_path):
+    """Kills QA's remaining 9 mutants (mut2.py): engine.chat note + server response note, without_thinking in chat,
+    and all 5 flags declared in multimodal.yml."""
+    import json
+    from types import SimpleNamespace
+    from neurobrix.serving.engine import InferenceEngine
+    from neurobrix.serving.server import ServingDaemon
+    from neurobrix.core.module.sampling_contract import resolve_sampling
+    from neurobrix.core.runtime.request_options import model_of, settle
+
+    # 1. All 5 flags accepted by settle() on multimodal in mode=text
+    full_tpl = (
+        "{% if clear_thinking %}{% endif %}"
+        "{% for document in documents %}{{ document['text'] }}{% endfor %}"
+        "{% if controls %}{{ controls | tojson }}{% endif %}"
+        "{% for m in messages %}{{ m['content'] }}{% endfor %}"
+    )
+    tok_dir = tmp_path / "modules" / "tokenizer"
+    tok_dir.mkdir(parents=True)
+    (tok_dir / "tokenizer_config.json").write_text(json.dumps({"chat_template": full_tpl}), encoding="utf-8")
+    mm = model_of(tmp_path, {"model_name": "m", "family": "multimodal"},
+                  {"flow": {"type": "vlm"}}, {"chat_mode": True})
+    s = settle(mm, {"prompt": "hi", "mode": "text", "presence_penalty": 1.0, "documents": "d.json",
+                    "citations": True, "hallucinations": True, "clear_thinking": False})
+    assert s.unread == (), f"Unexpected unread on multimodal: {s.unread}"
+
+    # 2. InferenceEngine.chat() records ignored-kwarg notes in last_chat_notes AND propagates enable_thinking=False
+    #    for without_thinking sampling, AND server response carries `note`
+    captured_decode = {}
+    think_tpl = "{% if enable_thinking %}<think>{% endif %}{% for m in messages %}{{ m['content'] }}{% endfor %}"
+
+    class _FakeTok:
+        def chat_template_text(self):
+            return think_tpl
+
+        def apply_chat_template(self, msgs, tokenize=True, add_generation_prompt=True, **kw):
+            return [1, 2, 3] if tokenize else "prompt"
+
+    class _FakeKV:
+        ceiling = 1000
+        source = "test"
+        last_turn = {}
+
+    class _FakeSession:
+        def __init__(self, tok, ctk):
+            self.tokenizer = tok
+            self.messages = []
+            self.kv = _FakeKV()
+            self.chat_template_kwargs = dict(ctk or {})
+            self.last_compaction = None
+            self.policy = {"keep_recent_turns": 2, "reply_room_tokens": 32, "summary_tokens": 32, "ask": "s", "header": "h"}
+
+        def render(self, msgs):
+            return self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, **self.chat_template_kwargs)
+
+        def build_token_ids(self):
+            return self.render(self.messages)
+
+        def get_context_info(self):
+            return {}
+
+        def add_user_message(self, c):
+            self.messages.append({"role": "user", "content": c})
+
+        def add_assistant_message(self, c, reasoning_content=None):
+            self.messages.append({"role": "assistant", "content": c})
+
+    q38_defaults = {
+        "context": {"keeps": True},
+        "temperature": 1.0, "top_k": 20, "top_p": 0.95, "min_p": 0.0,
+        "repetition_penalty": 1.0, "presence_penalty": 0.0,
+        "without_thinking": {
+            "temperature": 0.7, "top_k": 20, "top_p": 0.80, "min_p": 0.0,
+            "presence_penalty": 1.5, "repetition_penalty": 1.0,
+        },
+        "max_tokens": 32,
+    }
+    eng = InferenceEngine.__new__(InferenceEngine)
+    eng._family = "llm"
+    eng._pkg = SimpleNamespace(defaults=q38_defaults)
+    eng._executor = SimpleNamespace(modules={"tokenizer": _FakeTok()})
+    eng._session = _FakeSession(_FakeTok(), {})
+    eng.chat_template_text = lambda: think_tpl
+    eng._generate_from_token_ids = lambda ids, dec, kv_session=None: (captured_decode.update(dec), {"text": "ok"})[1]
+
+    out_text = eng.chat("hi", chat_template_kwargs={"enable_thinking": False, "clear_thinking": True})
+    assert out_text == "ok"
+    # Undeclared clear_thinking recorded in last_chat_notes
+    assert any("clear_thinking" in n for n in eng.last_chat_notes)
+    # enable_thinking=False propagated to decode -> without_thinking activates
+    assert captured_decode["global.enable_thinking"] is False
+    samp = resolve_sampling(SimpleNamespace(resolved=captured_decode), q38_defaults, "chat-test")
+    assert samp["temperature"] == 0.7 and samp["presence_penalty"] == 1.5

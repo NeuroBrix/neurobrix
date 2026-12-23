@@ -76,6 +76,7 @@ class _Session:
         from neurobrix.serving.session import compaction_policy
         self.user_messages = []
         self.messages = self.user_messages
+        self.chat_template_kwargs = {}
         self.kv = KVSession(4096, "the stand-in plan")
         self.policy, self.last_compaction = compaction_policy({}, "llm"), None   # ConversationSession's own fields
 
