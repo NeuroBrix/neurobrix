@@ -51,16 +51,23 @@ def median_filter(x: np.ndarray, filter_width: int) -> np.ndarray:
     return np.ascontiguousarray(sorted_windows[..., pad_width])
 
 
-def _backtrace(trace: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Backtrace a DTW trace matrix (whisper/timing.py L58-79)."""
-    i = trace.shape[0] - 1
-    j = trace.shape[1] - 1
-    trace[0, :] = 2
-    trace[:, 0] = 1
+def log_softmax(row: np.ndarray) -> np.ndarray:
+    """Numerically stable float64 log-softmax over a 1D score vector."""
+    wide = np.asarray(row, dtype=np.float64)
+    shifted = wide - np.max(wide)
+    return shifted - np.log(np.sum(np.exp(shifted)))
+
+
+def _backtrack(moves: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Backtrack a DTW move matrix (whisper/timing.py L58-79)."""
+    i = moves.shape[0] - 1
+    j = moves.shape[1] - 1
+    moves[0, :] = 2
+    moves[:, 0] = 1
     result: List[Tuple[int, int]] = []
     while i > 0 or j > 0:
         result.append((i - 1, j - 1))
-        step = trace[i, j]
+        step = moves[i, j]
         if step == 0:
             i -= 1
             j -= 1
@@ -69,7 +76,7 @@ def _backtrace(trace: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         elif step == 2:
             j -= 1
         else:
-            raise ValueError(f"Unexpected trace[{i}, {j}] = {step}")
+            raise ValueError(f"Unexpected moves[{i}, {j}] = {step}")
     arr = np.asarray(result, dtype=np.int64)[::-1]
     return arr[:, 0].copy(), arr[:, 1].copy()
 
@@ -79,7 +86,7 @@ def dtw(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     arr = np.asarray(x, dtype=np.float64)
     n, m = arr.shape
     cost = np.full((n + 1, m + 1), np.inf, dtype=np.float32)
-    trace = np.full((n + 1, m + 1), -1, dtype=np.int8)
+    moves = np.full((n + 1, m + 1), -1, dtype=np.int8)
     cost[0, 0] = 0.0
     for j in range(1, m + 1):
         for i in range(1, n + 1):
@@ -93,8 +100,8 @@ def dtw(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
             else:
                 c, t = c2, 2
             cost[i, j] = np.float32(arr[i - 1, j - 1] + c)
-            trace[i, j] = t
-    return _backtrace(trace)
+            moves[i, j] = t
+    return _backtrack(moves)
 
 
 def _decode_with_specials(tokenizer: Any, tokens: Sequence[int]) -> str:
@@ -180,7 +187,6 @@ def find_alignment(
     median_filter_width: int,
     language: Optional[str],
     unspaced_languages: Sequence[str],
-    qk_scale: float = 1.0,
 ) -> List[WordTiming]:
     """Align `text_tokens` against encoder frames using cross-attention scores before softmax (whisper/timing.py L163-246).
 
@@ -195,7 +201,7 @@ def find_alignment(
 
     frames_out = num_frames // subsampling_factor
     weights = np.asarray(alignment_scores[:, :, :frames_out], dtype=np.float32)
-    weights = _softmax_last(weights * qk_scale)
+    weights = _softmax_last(weights)
     mean = np.mean(weights, axis=-2, keepdims=True, dtype=np.float64).astype(np.float32)
     std = np.std(weights, axis=-2, keepdims=True, ddof=0, dtype=np.float64).astype(np.float32)
     weights = (weights - mean) / std
@@ -260,6 +266,33 @@ def merge_punctuations(alignment: List[WordTiming], prepended: str, appended: st
         j += 1
 
 
+def _snap_segment_boundaries(
+    segment: Dict[str, Any],
+    words: List[Dict[str, Any]],
+    median_duration: float,
+    max_duration: float,
+    last_speech_timestamp: float,
+) -> float:
+    """Truncate long boundary words and align segment start/end to word edges (whisper/timing.py L346-386)."""
+    if words[0]["end"] - last_speech_timestamp > median_duration * 4 and (
+        words[0]["end"] - words[0]["start"] > max_duration
+        or (len(words) > 1 and words[1]["end"] - words[0]["start"] > max_duration * 2)
+    ):
+        if len(words) > 1 and words[1]["end"] - words[1]["start"] > max_duration:
+            boundary = max(words[1]["end"] / 2.0, words[1]["end"] - max_duration)
+            words[0]["end"] = words[1]["start"] = boundary
+        words[0]["start"] = max(0.0, words[0]["end"] - max_duration)
+    if segment["start"] < words[0]["end"] and segment["start"] - 0.5 > words[0]["start"]:
+        words[0]["start"] = max(0.0, min(words[0]["end"] - median_duration, segment["start"]))
+    else:
+        segment["start"] = words[0]["start"]
+    if segment["end"] > words[-1]["start"] and segment["end"] + 0.5 < words[-1]["end"]:
+        words[-1]["end"] = max(words[-1]["start"] + median_duration, segment["end"])
+    else:
+        segment["end"] = words[-1]["end"]
+    return segment["end"]
+
+
 def add_word_timestamps(
     segments: List[Dict[str, Any]],
     alignment: List[WordTiming],
@@ -312,26 +345,9 @@ def add_word_timestamps(
             word_index += 1
 
         if words:
-            if words[0]["end"] - last_speech_timestamp > median_duration * 4 and (
-                words[0]["end"] - words[0]["start"] > max_duration
-                or (len(words) > 1 and words[1]["end"] - words[0]["start"] > max_duration * 2)
-            ):
-                if len(words) > 1 and words[1]["end"] - words[1]["start"] > max_duration:
-                    boundary = max(words[1]["end"] / 2.0, words[1]["end"] - max_duration)
-                    words[0]["end"] = words[1]["start"] = boundary
-                words[0]["start"] = max(0.0, words[0]["end"] - max_duration)
-
-            if segment["start"] < words[0]["end"] and segment["start"] - 0.5 > words[0]["start"]:
-                words[0]["start"] = max(0.0, min(words[0]["end"] - median_duration, segment["start"]))
-            else:
-                segment["start"] = words[0]["start"]
-
-            if segment["end"] > words[-1]["start"] and segment["end"] + 0.5 < words[-1]["end"]:
-                words[-1]["end"] = max(words[-1]["start"] + median_duration, segment["end"])
-            else:
-                segment["end"] = words[-1]["end"]
-
-            last_speech_timestamp = segment["end"]
+            last_speech_timestamp = _snap_segment_boundaries(
+                segment, words, median_duration, max_duration, last_speech_timestamp
+            )
 
         segment["words"] = words
 
@@ -491,6 +507,7 @@ def segment_offsets_from_words(
                         "segment": " ".join(segment_words),
                         "start_offset": int(offsets[previous_word_index]["start_offset"]),
                         "end_offset": int(offsets[i - 1]["end_offset"]),
+                        "_word_range": (previous_word_index, i),
                     }
                 )
                 segment_words = [word]
@@ -504,6 +521,7 @@ def segment_offsets_from_words(
                         "segment": " ".join(segment_words),
                         "start_offset": int(offsets[previous_word_index]["start_offset"]),
                         "end_offset": int(offset["end_offset"]),
+                        "_word_range": (previous_word_index, i + 1),
                     }
                 )
             segment_words = []
@@ -516,6 +534,7 @@ def segment_offsets_from_words(
                 "segment": " ".join(segment_words),
                 "start_offset": int(offsets[previous_word_index]["start_offset"]),
                 "end_offset": int(offsets[-1]["end_offset"]),
+                "_word_range": (previous_word_index, len(offsets)),
             }
         )
     return segment_offsets
@@ -562,13 +581,9 @@ def build_transducer_timestamps(
         for wf in word_frames
     ]
     segments: List[Dict[str, Any]] = []
-    w_idx = 0
     for seg_id, sf in enumerate(seg_frames):
-        seg_words: List[Dict[str, Any]] = []
-        while w_idx < len(word_frames) and word_frames[w_idx]["start_offset"] <= sf["end_offset"]:
-            if word_frames[w_idx]["start_offset"] >= sf["start_offset"]:
-                seg_words.append(words[w_idx])
-            w_idx += 1
+        w_start, w_end = sf["_word_range"]
+        seg_words = words[w_start:w_end]
         segments.append(
             {
                 "id": seg_id,

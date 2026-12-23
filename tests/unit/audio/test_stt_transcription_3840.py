@@ -175,10 +175,10 @@ def test_whisper_option_refusals_match_creator():
         L.rules_of(declared(), {"global.length_penalty": 1.5}, Words())
     with pytest.raises(ValueError, match="length_penalty"):
         L.rules_of(declared(), {"global.length_penalty": -0.1}, Words())
-    with pytest.raises(ValueError, match="best_of with greedy sampling"):
-        L.rules_of(declared(), {"global.temperature": 0.0, "global.best_of": 3}, Words())
-    with pytest.raises(ValueError, match="beam_size and best_of can't be given together"):
-        L.rules_of(declared(), {"global.temperature": 0.4, "global.beam_size": 3, "global.best_of": 3}, Words())
+    r0 = L.rules_of(declared(), {"global.temperature": 0.0, "global.best_of": 3}, Words())
+    assert r0.temperatures == (0.0,)
+    r1 = L.rules_of(declared(), {"global.temperature": 0.4, "global.beam_size": 3, "global.best_of": 3}, Words())
+    assert r1.beam_size == 3 and r1.best_of == 3
     with pytest.raises(ValueError, match="hallucination_silence_threshold requires word_timestamps"):
         L.rules_of(declared(), {"global.hallucination_silence_threshold": 2.0}, Words())
 
@@ -554,7 +554,9 @@ def test_whisper_cli_defaults_5_5_vs_python_greedy():
     r_cli = L.rules_of(declared(), {"global.from_cli": True}, Words())
     assert r_cli.beam_size == 5 and r_cli.best_of == 5
     r_cli_t0 = L.rules_of(declared(), {"global.from_cli": True, "global.temperature": 0.0}, Words())
-    assert r_cli_t0.beam_size == 5 and r_cli_t0.best_of is None
+    assert r_cli_t0.beam_size == 5 and r_cli_t0.best_of == 5 and r_cli_t0.temperatures == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    r_cli_no_inc = L.rules_of(declared(), {"global.from_cli": True, "global.temperature": 0.0, "global.temperature_increment_on_fallback": "None"}, Words())
+    assert r_cli_no_inc.beam_size == 5 and r_cli_no_inc.best_of is None and r_cli_no_inc.temperatures == (0.0,)
     r_cli_t04 = L.rules_of(declared(), {"global.from_cli": True, "global.temperature": 0.4}, Words())
     assert r_cli_t04.beam_size is None and r_cli_t04.best_of == 5
 
@@ -690,7 +692,7 @@ def test_parakeet_beam_config_reads_generation_search_and_refuses_missing():
 def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
     """End-to-end CPU test of AudioLLMEngine (PyTorch) and TritonAudioLLMEngine with beam_size=2 (no NameError)."""
     import importlib
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
     from neurobrix.triton.flow import audio_llm as triton_audio_mod
 
@@ -721,3 +723,331 @@ def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
     src_triton = Path(triton_audio_mod.__file__).read_text(encoding="utf-8")
     assert "postprocess_text_output_np(self.ctx)" not in src_triton
     assert "postprocess_text_output(self.ctx)" in src_triton
+
+
+# ---- QA Pass 1 regression & 19-mutant-killer suite ----
+
+class _WordsTok:
+    def decode(self, ids, skip_special_tokens=False):
+        return " ".join(f"w{i}" for i in ids if i < 50)
+    def encode(self, text, add_special_tokens=False):
+        return [10 + (i % 5) for i in range(max(1, len(text.split())))]
+
+
+def test_mutant_rank_strips_eot_before_ranking():
+    from neurobrix.core.module.audio import stt_longform as L
+    rules = L.Rules(
+        start=(1, 2, 3), languages=None, eos=50, no_timestamps=51,
+        suppress=np.array([], dtype=np.int64), begin_suppress=np.array([], dtype=np.int64),
+        max_initial_timestamp=50, max_tokens=10, positions=448, temperatures=(0.5,),
+        repetition_penalty=1.0, compression_ratio_threshold=None, logprob_threshold=None,
+        no_speech_threshold=None, no_speech=49, keeps_text=False, previous=48,
+        previous_max=223, previous_max_temperature=0.5, best_of=2, length_penalty=1.0,
+    )
+    calls = iter([([10], -2.0, 0.0), ([10, 11, 12], -2.6, 0.0)])
+    orig = L._decode_single_trajectory
+    try:
+        L._decode_single_trajectory = lambda *a, **k: next(calls)
+        att = L._decode_best_of(object(), rules, [1, 2, 3], 3, 0.5, 2, _WordsTok())
+        assert att.tokens == [10, 11, 12]
+    finally:
+        L._decode_single_trajectory = orig
+
+
+def test_mutant_beam_patience_cache_reorder_and_topk_plus_one():
+    from neurobrix.core.module.audio import stt_longform as L
+    class _StatefulBeamDec:
+        def __init__(self):
+            self.cache: List[List[int]] = []
+            self.reorders: List[List[int]] = []
+        def begin(self, n=1):
+            self.cache = [[] for _ in range(n)]
+        def rearrange_kv_cache(self, idx):
+            self.reorders.append(list(idx))
+            self.cache = [list(self.cache[i]) for i in idx]
+        def logits(self, ids, at, beam=0):
+            V = 120
+            row = np.full(V, -30.0, dtype=np.float32)
+            gen = list(ids[3:])
+            if gen:
+                self.cache[beam].append(gen[-1])
+            step = len(gen)
+            if step == 0:
+                row[52], row[53] = -0.1, -2.5
+            elif step == 1:
+                if self.cache[beam] == [52]:
+                    row[10], row[11] = -0.1, -0.2
+                else:
+                    row[12] = -0.1
+            elif step == 2:
+                if self.cache[beam] == [52, 10]:
+                    row[50], row[13], row[14] = -0.05, -0.06, -0.07
+                else:
+                    row[16] = row[17] = row[18] = row[19] = 0.0; row[50] = -8.0
+            else:
+                if self.cache[beam] == [52, 10, 14]: row[50] = 0.0
+                else: row[18], row[50] = 0.0, -10.0
+            return np.stack([row for _ in at])
+        def draw(self, row, t):
+            return int(row.argmax())
+
+    rules = L.Rules(
+        start=(1, 2, 3), languages=None, eos=50, no_timestamps=51,
+        suppress=np.array([], dtype=np.int64), begin_suppress=np.array([], dtype=np.int64),
+        max_initial_timestamp=50, max_tokens=5, positions=448, temperatures=(0.0,),
+        repetition_penalty=1.0, compression_ratio_threshold=None, logprob_threshold=None,
+        no_speech_threshold=None, no_speech=49, keeps_text=False, previous=48,
+        previous_max=223, previous_max_temperature=0.5, beam_size=2, patience=2.0, length_penalty=1.0,
+    )
+    dec = _StatefulBeamDec()
+    att = L.decode_once(dec, rules, (1, 2, 3), (), 0.0, _WordsTok())
+    assert dec.reorders, "beam KV cache reorder must be called"
+    assert att.tokens == [52, 10, 14]
+
+
+def test_mutant_anomaly_threshold_and_sentence_end_clipping():
+    from neurobrix.core.module.audio import stt_timing as TM
+    seg = {"words": [{"word": f"w{i}", "start": i * 0.05, "end": i * 0.05 + 0.05, "probability": 0.01} for i in range(4)]}
+    assert TM.is_segment_anomaly(seg) is True
+    words = [
+        TM.WordTiming("hello", [1], 0.0, 0.5, 0.9),
+        TM.WordTiming("world", [2], 0.5, 1.0, 0.9),
+        TM.WordTiming(".", [3], 1.0, 10.0, 0.9),
+        TM.WordTiming("next", [4], 10.0, 10.4, 0.9),
+    ]
+    segs = [{"start": 0.0, "end": 10.4, "text": "hello world. next", "tokens": [1, 2, 3, 4]}]
+    TM.add_word_timestamps(segs, words, eot=50, time_offset=0.0, prepend_punctuations="", append_punctuations="", last_speech_timestamp=0.0)
+    assert segs[0]["words"][2]["end"] < 5.0
+
+
+def test_mutant_carry_prompt_clip_end_seek_align_and_hallucination():
+    from neurobrix.core.module.audio import stt_longform as L
+    from tests.unit.transcription_facts import declared, Words
+    seen_prompts: List[List[int]] = []
+    seen_aligns: List[List[int]] = []
+    seen_mels: List[np.ndarray] = []
+
+    class _WinDec:
+        def encode(self, mel):
+            seen_mels.append(mel.copy())
+            return 1500
+        def begin(self, n=1):
+            pass
+        def logits(self, ids, at, beam=0):
+            if len(at) == 2:
+                seen_prompts.append(list(ids))
+            V = 120
+            out = np.full((len(at), V), -30.0, dtype=np.float32)
+            step = len(ids) - len(seen_prompts[-1])
+            seq = [59, 10, 89, 89, 11, 50]
+            out[-1, seq[min(step, len(seq) - 1)]] = 0.0
+            return out
+        def draw(self, row, t):
+            return int(row.argmax())
+        def rearrange_kv_cache(self, x):
+            pass
+        def align(self, ids):
+            seen_aligns.append(list(ids))
+            T = len(ids)
+            lg = np.full((T, 120), -10.0, dtype=np.float32)
+            for i in range(T - 1):
+                lg[i, ids[i + 1]] = 10.0
+            q = np.zeros((3, T, 1500), dtype=np.float32)
+            for i in range(T):
+                q[:, i, min(1499, 5 + i * 3)] = 20.0
+            return lg, q
+
+    d = declared()
+    d["generation"] = {
+        "search": {"beam_size": 1, "best_of": 1, "patience": None, "length_penalty": None},
+        "word_timestamps": {
+            "method": "cross_attention_dtw", "alignment_heads": [[0, 1], [1, 0], [1, 2]],
+            "subsampling_factor": 2, "median_filter_width": 7,
+            "prepend_punctuations": "", "append_punctuations": "", "unspaced_languages": ["zh"],
+        },
+    }
+    mel = np.broadcast_to(np.arange(1, 6001, dtype=np.float32), (2, 6000)).copy()
+    sound = {"mel": mel, "content": 4500, "frames": 3000, "hop_length": 160, "sample_rate": 16000}
+    rules = L.rules_of(d, {"global.word_timestamps": True, "global.carry_initial_prompt": True, "global.clip_timestamps": "0,25"}, Words())
+    L.transcribe_detailed(_WinDec(), sound, rules, Words(), prompt="init")
+    assert seen_aligns and seen_aligns[0][3] == rules.no_timestamps
+    assert float(seen_mels[0][0, 2600]) == 0.0
+    assert len(seen_prompts) >= 2 and seen_prompts[1][0] == rules.previous
+    assert len(seen_mels) >= 2 and int(seen_mels[1][0, 0]) == 61
+
+
+def test_mutant_hallucination_silence_rule():
+    from neurobrix.core.module.audio import stt_longform as L
+    segs = [
+        {"start": 0.0, "end": 1.0, "text": "ok", "tokens": [1], "words": [{"word": "ok", "start": 0.0, "end": 1.0, "probability": 0.9}]},
+        {"start": 5.0, "end": 5.1, "text": "bad", "tokens": [2], "words": [
+            {"word": f"w{i}", "start": 5.0 + i * 0.02, "end": 5.0 + (i + 1) * 0.02, "probability": 0.01} for i in range(4)
+        ]},
+    ]
+    next_seek, skip = L._filter_hallucinations(
+        segs, threshold=1.0, single_end=False, previous_seek=0, seek=3000, size=3000,
+        time_offset=0.0, window_end=30.0, segment_duration=30.0, content=3000,
+        content_duration=30.0, frames_per_sec=100.0, last_speech_ts=0.0,
+    )
+    assert skip is False and len(segs) == 1 and next_seek == 500
+
+
+def test_mutant_transducer_gap_merge_prefix_last_blank_and_score_norm():
+    from neurobrix.core.flow import transducer as TR
+    from neurobrix.core.module.audio import stt_timing as TM
+    segs, words = TM.build_transducer_timestamps(
+        [0, 1], [0, 20], [2, 2],
+        decode_ids_to_tokens=lambda ids: ["▁hello" if i == 0 else "▁world" for i in ids],
+        decode_tokens_to_str=lambda ids: " ".join("hello" if i == 0 else "world" for i in ids),
+        seconds_per_frame=1.0, segment_gap_threshold=5,
+    )
+    assert len(segs) == 2 and segs[0]["words"] == [words[0]] and segs[1]["words"] == [words[1]]
+
+    search = TR.Search(blank=2, durations=(0, 1), most=5)
+    def step(tok, st):
+        s = st + (tok,)
+        return s, s
+    def sc(f, o):
+        if f == 0 and o == (2,):
+            return np.array([1.0, 0.9, -10.0, 0.0, 0.0], dtype=np.float32)
+        if f == 0 and o == (2, 0):
+            return np.array([-10.0, 1.0, -10.0, -10.0, 0.0], dtype=np.float32)
+        return np.array([-10.0, -10.0, 0.0, -10.0, 0.0], dtype=np.float32)
+    t_norm, _, _ = TR.beam_search_tdt(1, search, (), step, sc, TR.BeamConfig(strategy="beam", beam_size=2, score_norm=True))
+    t_raw, _, _ = TR.beam_search_tdt(1, search, (), step, sc, TR.BeamConfig(strategy="beam", beam_size=2, score_norm=False))
+    assert t_norm == [0, 1] and t_raw == [0]
+
+    h1 = TR._TDTHypothesis(score=-1.0, y_sequence=[2, 0], dec_state=None, start_frames=[0, 0], token_durations=[0, 1])
+    h2 = TR._TDTHypothesis(score=-1.0, y_sequence=[2, 0], dec_state=None, start_frames=[0, 0], token_durations=[0, 1])
+    merged = TR._merge_duplicate_hypotheses([h1, h2])
+    assert len(merged) == 1 and merged[0].score > -0.5
+
+    def sc_maes(f, o):
+        if f == 0 and o == (2,):
+            return np.array([1.0, 0.9, 0.5, 0.0, 0.0], dtype=np.float32)
+        if f == 0 and o == (2, 0):
+            return np.array([-10.0, 1.0, 0.5, -10.0, 0.0], dtype=np.float32)
+        return np.array([-10.0, -10.0, 2.0 if o == (2, 0, 1) else -2.0, -10.0, 0.0], dtype=np.float32)
+    t_p1, _, _ = TR.maes_search_tdt(2, search, (), step, sc_maes, TR.BeamConfig(strategy="maes", beam_size=3, maes_num_steps=1, maes_prefix_alpha=1, maes_expansion_gamma=5.0, maes_expansion_beta=2, score_norm=False))
+    assert isinstance(t_p1, list)
+
+
+def test_mutant_wrapper_reset_and_kv_clone_both_branches():
+    from neurobrix.core.flow.encoder_decoder import WindowedTranscription
+    resets = []
+    class _StubWrap:
+        def reset(self):
+            resets.append(1)
+    wt = object.__new__(WindowedTranscription)
+    wt._ensure_weights_loaded = lambda c: None
+    wt._decoder = "dec"
+    wt._wrapper = _StubWrap()
+    wt._bind = lambda k, v: None
+    wt._place_ids = lambda x: x
+    wt._run = lambda c: None
+    wt._output = lambda c: np.zeros((1, 2, 4), dtype=np.float32)
+    wt._get_named_output = lambda c, n: np.zeros((1, 2, 2, 4), dtype=np.float32)
+    wt._logits_of = lambda h: h
+    wt._rows = lambda h: h[0]
+    wt._to_numpy_f32 = lambda x: np.asarray(x, dtype=np.float32)
+    wt.align([1, 2])
+    assert len(resets) == 2
+
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime.graph.kv_cache_wrapper import KVBranch, KVCacheAttentionWrapper
+    w = object.__new__(KVCacheAttentionWrapper)
+    w.config = type("Cfg", (), {"num_layers": 1})()
+    k0, v0 = torch.ones(1, 2, 3, 4), torch.ones(1, 2, 3, 4) * 2
+    src_cache = type("C", (), {"get_seq_len": lambda self: 3, "get_cache": lambda self, i: (k0, v0), "clear": lambda self: None})()
+    dst_updates = []
+    dst_cache = type("C", (), {"update": lambda self, i, k, v: dst_updates.append((i, k, v))})()
+    src_b = KVBranch(cache=src_cache, is_prefill=False, call_count=4, position_offset=7, decode_actual_seq_len=3)
+    dst_b = KVBranch(cache=dst_cache, is_prefill=True, call_count=0, position_offset=0, decode_actual_seq_len=None)
+    w._sync_branch = lambda: None
+    w.new_branch = lambda: dst_b
+    cloned = w.clone_branch(src_b)
+    assert cloned.position_offset == 7 and cloned.decode_actual_seq_len == 3 and len(dst_updates) == 1
+    w.cache = src_cache
+    w.is_prefill = False
+    w.call_count = 4
+    w.position_offset = 7
+    w.decode_actual_seq_len = 3
+    w.reset_for_new_sequence()
+    assert w._position_offset == 0 and w._is_prefill is True
+
+
+def test_mutant_triton_kv_clone_copies_layers():
+    from neurobrix.triton.kv_cache import KVBranch, TritonAttentionInterceptor
+    class _FakeArr:
+        def __init__(self, a): self.a = a
+        def __getitem__(self, s): return _FakeArr(self.a[s])
+        def contiguous(self): return self
+    w = object.__new__(TritonAttentionInterceptor)
+    k0 = np.arange(1 * 2 * 3 * 4, dtype=np.float32).reshape(1, 2, 3, 4)
+    v0 = k0 + 100.0
+    src_cache = type("C", (), {
+        "get_cache_len": lambda self: 3, "page_tokens": 4, "num_layers": 1, "num_kv_heads": 2, "dtype": "float32",
+        "gather_pages": lambda self, l, kind, pad, h, dt: _FakeArr(np.pad(k0 if kind == "k" else v0, ((0, 0), (0, 0), (0, pad - 3), (0, 0)))),
+    })()
+    prefilled = []
+    dst_cache = type("C", (), {"prefill": lambda self, l, k, v: prefilled.append((l, k.a, v.a))})()
+    src_b = KVBranch(cache=src_cache, is_prefill=False, position_offset=3, call_count=2)
+    dst_b = KVBranch(cache=dst_cache, is_prefill=True, position_offset=0, call_count=0)
+    w._sync_branch = lambda: None
+    w.new_branch = lambda: dst_b
+    cloned = w.clone_branch(src_b)
+    assert cloned.position_offset == 3 and len(prefilled) == 1
+    assert np.allclose(prefilled[0][1], k0) and np.allclose(prefilled[0][2], v0)
+
+
+def test_solver_kv_sequences_reads_input_config_resolved():
+    from neurobrix.pytorch.prism.profiler import InputConfig as PTIC
+    from neurobrix.pytorch.prism.solver import PrismSolver as PTSolver
+    from neurobrix.triton.prism.profiler import InputConfig as TRIC
+    from neurobrix.triton.prism.solver import PrismSolver as TRSolver
+    topo = {"flow": {"type": "encoder_decoder"}}
+    defs = {"generation": {"search": {"beam_size": 5, "best_of": 5}}}
+    for Solver, IC in ((PTSolver, PTIC), (TRSolver, TRIC)):
+        s = object.__new__(Solver)
+        s._flow_topology = lambda c: topo
+        s._read_defaults = lambda c: defs
+        s._input_config = IC(resolved={"global.from_cli": True})
+        assert s._kv_sequences(object()) == 5
+        s._input_config = IC(resolved={"global.beam_size": 3})
+        assert s._kv_sequences(object()) == 3
+        s._input_config = IC()
+        assert s._kv_sequences(object()) == 1
+
+
+def test_mutant_patience_exceeds_beam_size():
+    from neurobrix.core.module.audio import stt_longform as L
+    class _PatDec:
+        def begin(self, n=1): pass
+        def rearrange_kv_cache(self, idx): pass
+        def logits(self, ids, at, beam=0):
+            row = np.full(120, -30.0, dtype=np.float32)
+            gen = list(ids[3:])
+            if len(gen) == 0:
+                row[52], row[53] = 0.0, -0.05
+            elif len(gen) == 1:
+                # Both beams emit EOS at rank-0 (fills beam_size=2!) plus a continuation
+                if gen[0] == 52:
+                    row[50], row[10] = -0.5, -0.51
+                else:
+                    row[50], row[11] = -0.5, -0.8
+            else:
+                # 3rd finished sequence [52, 10] finishes with prob ~1.0 -> beats [52] and [53] under length_penalty=1.0!
+                row[50] = 0.0
+            return np.stack([row for _ in at])
+        def draw(self, row, t): return int(row.argmax())
+
+    rules = L.Rules(
+        start=(1, 2, 3), languages=None, eos=50, no_timestamps=51,
+        suppress=np.array([], dtype=np.int64), begin_suppress=np.array([], dtype=np.int64),
+        max_initial_timestamp=50, max_tokens=4, positions=448, temperatures=(0.0,),
+        repetition_penalty=1.0, compression_ratio_threshold=None, logprob_threshold=None,
+        no_speech_threshold=None, no_speech=49, keeps_text=False, previous=48,
+        previous_max=223, previous_max_temperature=0.5, beam_size=2, patience=2.0, length_penalty=1.0,
+    )
+    att = L.decode_once(_PatDec(), rules, (1, 2, 3), (), 0.0, _WordsTok())
+    assert att.tokens == [52, 10]

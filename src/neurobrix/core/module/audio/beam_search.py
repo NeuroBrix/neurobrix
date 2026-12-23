@@ -1,18 +1,48 @@
-"""Autoregressive beam search for audio_llm (Canary `num_beams`, NeMo `salm.py` L317) - pure Python and numpy,
-shared by both branches. Each branch provides prefill, per-beam single-token step, and KV branch reorder/clone."""
+"""Autoregressive beam search for audio_llm (Canary `num_beams`, HuggingFace `transformers` `_beam_search`) - pure
+Python and numpy, shared by both branches."""
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from neurobrix import decode_progress, decode_stop
+from neurobrix.core.module.audio.stt_timing import log_softmax
 
 
-def _log_softmax(row: np.ndarray) -> np.ndarray:
-    wide = np.asarray(row, dtype=np.float64)
-    shifted = wide - np.max(wide)
-    return shifted - np.log(np.sum(np.exp(shifted)))
+def _apply_repetition_penalty(scores: np.ndarray, seq: Sequence[int], penalty: float) -> np.ndarray:
+    if penalty == 1.0 or not seq:
+        return scores
+    out = scores.copy()
+    seen = np.unique(np.asarray(seq, dtype=np.int64))
+    out[seen] = np.where(out[seen] < 0, out[seen] * penalty, out[seen] / penalty)
+    return out
+
+
+def _topk_continuations(
+    rows: Sequence[np.ndarray],
+    running_seqs: Sequence[List[int]],
+    running_scores: Sequence[float],
+    *,
+    active_beams: int,
+    k: int,
+    repetition_penalty: float,
+) -> List[Tuple[float, int, int, List[int]]]:
+    """Return top-k `(score, src_beam, token, seq)` across `(beam, vocab)` pairs, matching HF `torch.topk`."""
+    vocab = len(rows[0])
+    flat = np.full(active_beams * vocab, -1e9, dtype=np.float32)
+    for b in range(active_beams):
+        lp = _apply_repetition_penalty(log_softmax(rows[b]), running_seqs[b], repetition_penalty)
+        flat[b * vocab : (b + 1) * vocab] = np.float32(running_scores[b]) + lp
+    k_eff = min(k, flat.size)
+    top_idx = np.argpartition(flat, -k_eff)[-k_eff:]
+    top_idx = top_idx[np.argsort(-flat[top_idx], kind="stable")]
+    out: List[Tuple[float, int, int, List[int]]] = []
+    for idx in top_idx:
+        idx_i = int(idx)
+        src_b, tok = divmod(idx_i, vocab)
+        out.append((float(flat[idx_i]), src_b, tok, running_seqs[src_b] + [tok]))
+    return out
 
 
 def beam_decode_ar(
@@ -26,76 +56,62 @@ def beam_decode_ar(
     rearrange_kv: Callable[[Sequence[int]], None],
     repetition_penalty: float = 1.0,
 ) -> List[int]:
-    """Run beam search of width `beam_size` for up to `max_tokens` steps.
-
-    - `prefill_logits()`: runs prefill once on beam 0, returns float32 logits `[V]`.
-    - `step_logits(beam_idx, last_token, seq_offset)`: runs one decode step for `beam_idx`, returns logits `[V]`.
-    - `rearrange_kv(source_indices)`: reorders/clones KV cache branches for the next step.
-    Scores finished hypotheses with HuggingFace / Canary length penalty `score / (len ** length_penalty)`."""
+    """Run beam search of width `beam_size` for up to `max_tokens` steps (HF `transformers` 4.56.2 `_beam_search`)."""
     if beam_size < 1:
         raise ValueError(f"beam_size must be >= 1, got {beam_size}")
     first_logits = np.asarray(prefill_logits(), dtype=np.float32)
     if beam_size > 1:
         rearrange_kv([0] * beam_size)
-
-    beam_seqs: List[List[int]] = [[] for _ in range(beam_size)]
-    beam_scores: List[float] = [0.0] + [-1e9] * (beam_size - 1)
-    finished: List[Tuple[float, List[int]]] = []
+    running_seqs: List[List[int]] = [[] for _ in range(beam_size)]
+    running_scores: List[float] = [0.0] + [-1e9] * (beam_size - 1)
+    fin_seqs: List[List[int]] = [[] for _ in range(beam_size)]
+    fin_scores: List[float] = [-1e9] * beam_size
+    fin_done: List[bool] = [False] * beam_size
+    early_stop_unsatisfied = True
+    beams_to_keep = 2 * beam_size
 
     for step in range(max_tokens):
-        if step == 0:
-            rows = [first_logits] + [first_logits] * (beam_size - 1)
-        else:
-            rows = [
-                np.asarray(step_logits(b, beam_seqs[b][-1], step), dtype=np.float32)
-                for b in range(beam_size)
-            ]
+        rows = ([first_logits] if step == 0 else
+                [np.asarray(step_logits(b, running_seqs[b][-1], step), dtype=np.float32) for b in range(beam_size)])
+        cands = _topk_continuations(
+            rows, running_seqs, running_scores,
+            active_beams=(1 if step == 0 else beam_size),
+            k=beams_to_keep, repetition_penalty=repetition_penalty,
+        )
+        cur_len = step + 1
+        hits_stop = [((eos_token_id is not None and tok == eos_token_id) or cur_len >= max_tokens) for _, _, tok, _ in cands]
 
-        candidates: List[Tuple[float, int, List[int]]] = []
-        active_beams = 1 if step == 0 else beam_size
-        k = min(2 * beam_size, len(rows[0]))
-        for b in range(active_beams):
-            row = rows[b].copy()
-            if repetition_penalty != 1.0 and beam_seqs[b]:
-                seen = np.unique(np.asarray(beam_seqs[b], dtype=np.int64))
-                row[seen] = np.where(row[seen] > 0, row[seen] / repetition_penalty, row[seen] * repetition_penalty)
-            logp = _log_softmax(row)
-            top_idx = np.argpartition(logp, -k)[-k:]
-            top_idx = top_idx[np.argsort(logp[top_idx])[::-1]]
-            for tok in top_idx:
-                tok_i = int(tok)
-                candidates.append((beam_scores[b] + float(logp[tok_i]), b, beam_seqs[b] + [tok_i]))
+        # Next running beams: mask finished continuations with -1e9 and keep top beam_size.
+        run_order = sorted(range(len(cands)), key=lambda i: (-1e9 if hits_stop[i] else cands[i][0]), reverse=True)[:beam_size]
+        running_seqs = [cands[i][3] for i in run_order]
+        running_scores = [-1e9 if hits_stop[i] else cands[i][0] for i in run_order]
+        source_indices = [cands[i][1] for i in run_order]
 
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        next_seqs: List[List[int]] = []
-        next_scores: List[float] = []
-        source_indices: List[int] = []
+        # Update finished beams: only top beam_size continuations that hit a stopping criterion compete.
+        denom = float(cur_len ** length_penalty)
+        merged: List[Tuple[float, bool, List[int]]] = list(zip(fin_scores, fin_done, fin_seqs))
+        for i, (sc, _, _, seq) in enumerate(cands):
+            did_finish = hits_stop[i] and i < beam_size
+            norm = (sc / denom) if (did_finish and early_stop_unsatisfied) else -1e9
+            merged.append((norm, did_finish, seq))
+        merged.sort(key=lambda item: item[0], reverse=True)
+        fin_scores = [m[0] for m in merged[:beam_size]]
+        fin_done = [m[1] for m in merged[:beam_size]]
+        fin_seqs = [m[2] for m in merged[:beam_size]]
 
-        for score, src_b, seq in candidates:
-            if eos_token_id is not None and seq[-1] == eos_token_id:
-                norm_score = score / (max(1, len(seq)) ** length_penalty)
-                finished.append((norm_score, seq))
-            else:
-                next_seqs.append(seq)
-                next_scores.append(score)
-                source_indices.append(src_b)
-                if len(next_seqs) == beam_size:
-                    break
-
-        if next_seqs:
-            beam_seqs = next_seqs
-            beam_scores = next_scores
+        if beam_size > 1:
             rearrange_kv(source_indices)
 
-        best_tok = beam_seqs[0][-1] if beam_seqs and beam_seqs[0] else (eos_token_id or 0)
-        done = len(finished) >= beam_size or not next_seqs or step + 1 >= max_tokens
-        stop = not done and decode_stop.requested(step + 1)
-        decode_progress.record(step, step + 1, best_tok, done or stop)
+        # HF _check_early_stop_heuristic (early_stopping=False).
+        best_possible = running_scores[0] / denom
+        worst_fin = min(fin_scores) if all(fin_done) else -1e9
+        early_stop_unsatisfied = early_stop_unsatisfied and (best_possible > worst_fin)
+
+        best_tok = running_seqs[0][-1] if running_seqs and running_seqs[0] else (eos_token_id or 0)
+        done = (not early_stop_unsatisfied) or all(hits_stop) or cur_len >= max_tokens
+        stop = not done and decode_stop.requested(cur_len)
+        decode_progress.record(step, cur_len, best_tok, done or stop)
         if done or stop:
             break
 
-    if finished:
-        finished.sort(key=lambda item: item[0], reverse=True)
-        return finished[0][1]
-    best_b = int(np.argmax([s / (max(1, len(seq)) ** length_penalty) for s, seq in zip(beam_scores, beam_seqs)]))
-    return beam_seqs[best_b]
+    return fin_seqs[0] if any(fin_done) else running_seqs[0]

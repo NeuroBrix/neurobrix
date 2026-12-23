@@ -179,6 +179,10 @@ class RuntimeExecutor:
         flow = self.pkg.topology.get("flow", {})
         if flow and "type" in flow:
             flow_type = flow["type"]
+            # Legacy compatibility: forward_pass + generation.type override
+            gen_type = flow.get("generation", {}).get("type", "")
+            if gen_type == "encoder_decoder_audio":
+                return "audio"
             # Modality-driven selection for multimodal understanding
             # builds (Qwen3-Omni lineage): a vlm-typed topology serves both
             # image+text (vlm flow) and pure-text requests - the latter

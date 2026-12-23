@@ -147,11 +147,26 @@ def _add_audio_speech_flags(p):
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
+    _add_stt_transcription_flags(p)
+
+
+def _add_stt_transcription_flags(p):
     p.add_argument('--word-timestamps', action='store_true', default=None, dest='word_timestamps',
                    help='Extract word-level timestamps (stt)')
     p.add_argument('--output-format', default=None, dest='output_format',
-                   choices=['txt', 'srt', 'vtt', 'tsv', 'json'],
-                   help='Transcription output format: txt, srt, vtt, tsv, json (stt)')
+                   choices=['txt', 'srt', 'vtt', 'tsv', 'json', 'all'],
+                   help='Transcription output format: txt, srt, vtt, tsv, json, all (stt)')
+    p.add_argument('--temperature-increment-on-fallback', type=str, default=None,
+                   dest='temperature_increment_on_fallback',
+                   help='Temperature step for fallback retries, or None to disable retries (stt: Whisper)')
+    p.add_argument('--max-line-width', type=int, default=None, dest='max_line_width',
+                   help='Maximum characters per subtitle line in srt/vtt (stt)')
+    p.add_argument('--max-line-count', type=int, default=None, dest='max_line_count',
+                   help='Maximum lines per subtitle block in srt/vtt (stt)')
+    p.add_argument('--max-words-per-line', type=int, default=None, dest='max_words_per_line',
+                   help='Maximum words per subtitle line in srt/vtt (stt)')
+    p.add_argument('--highlight-words', action='store_true', default=False, dest='highlight_words',
+                   help='Underline each spoken word in srt/vtt subtitles (stt)')
     p.add_argument('--beam-size', type=int, default=None, dest='beam_size',
                    help='Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes)')
     p.add_argument('--best-of', type=int, default=None, dest='best_of',
@@ -186,6 +201,10 @@ def _add_audio_speech_flags(p):
                    help='Punctuation characters merged with the following word (stt: Whisper word timestamps)')
     p.add_argument('--append-punctuations', type=str, default=None, dest='append_punctuations',
                    help='Punctuation characters merged with the preceding word (stt: Whisper word timestamps)')
+    _add_transducer_flags(p)
+
+
+def _add_transducer_flags(p):
     p.add_argument('--decoding-strategy', type=str, default=None, dest='decoding_strategy',
                    help='Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT)')
     sn_group = p.add_mutually_exclusive_group()

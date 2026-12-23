@@ -27,6 +27,7 @@ PUBLISHED = {
     # spaCy 3.8.21's wheels, and espeakng_loader 0.2.4's: the version of misaki is the one the voice models name
     "misaki-ng": ("==0.9.4.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}) | _on({WIN_ARM}, PYTHONS[1:])),
     "torchaudio": (">=2.11.0", _on(LINUX | {ARM_MAC, WIN})),
+    "kenlm-ng": ("==0.3.0.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
 }
 
 

@@ -282,7 +282,12 @@ class _Handler(BaseHTTPRequestHandler):
                 continue
             payload = part.get_payload(decode=True) or b""
             filename = part.get_filename()
-            form[name] = (filename, payload) if filename is not None else payload.decode("utf-8")
+            value: Any = (filename, payload) if filename is not None else payload.decode("utf-8")
+            if name in form:
+                prev = form[name]
+                form[name] = [*prev, value] if isinstance(prev, list) else [prev, value]
+            else:
+                form[name] = value
         return form
 
     def _require_slow_consent(self, body: Optional[Dict[str, Any]] = None,

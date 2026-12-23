@@ -176,7 +176,7 @@ class WindowedTranscription:
         self._ensure_weights_loaded(self._decoder)
         wrapper = getattr(self, "_wrapper", None)
         if wrapper is not None:
-            wrapper.reset()
+            (wrapper.reset_for_new_sequence if hasattr(wrapper, "reset_for_new_sequence") else wrapper.reset)()
         self._bind("global.input_ids", self._place_ids(np.array([list(ids)], dtype=np.int64)))
         self._run(self._decoder)
         hidden = self._output(self._decoder)
@@ -191,7 +191,7 @@ class WindowedTranscription:
         if scores_np.ndim == 4:
             scores_np = scores_np[0]
         if wrapper is not None:
-            wrapper.reset()
+            (wrapper.reset_for_new_sequence if hasattr(wrapper, "reset_for_new_sequence") else wrapper.reset)()
         return all_logits, scores_np
 
     # ---- the executor's plumbing ----

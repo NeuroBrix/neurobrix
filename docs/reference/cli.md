@@ -105,6 +105,39 @@ neurobrix run [options]
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -593,6 +626,39 @@ neurobrix calibrate [options]
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
@@ -750,6 +816,39 @@ neurobrix drift [options]
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
