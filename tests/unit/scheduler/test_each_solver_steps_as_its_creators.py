@@ -21,6 +21,7 @@ from neurobrix.pytorch import run_stream  # noqa: E402
 from neurobrix.pytorch.core.module.scheduler.factory import SchedulerFactory  # noqa: E402
 from neurobrix.triton.scheduler.factory import TritonSchedulerFactory  # noqa: E402
 from tests.unit.host_tensor import HostTensor, put_under_the_triton_stepper  # noqa: E402
+from tests.unit.run_draws import assert_the_library_s_draw  # noqa: E402
 from tests.unit.scheduler.scheduler_configs import config  # noqa: E402
 
 SHAPE = (1, 4, 6, 6)
@@ -90,7 +91,7 @@ def _compare(cfg, steps, tol=2e-4, ready=None, **length):
         assert float(np.abs(a.numpy() - c.numpy()).max()) <= 1e-5 * scale, i
     after = torch.randn(16, generator=noise)                                                    # as many draws
     assert torch.equal(run_stream.next_normal((16,)), after)
-    assert np.array_equal(triton_stream.next_normal((16,)), after.numpy())
+    assert_the_library_s_draw(np.asarray(triton_stream.next_normal((16,))), after.numpy())
 
 
 SPACINGS = ("linspace", "leading", "trailing")

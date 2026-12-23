@@ -406,7 +406,7 @@ def test_every_later_size_of_the_plan_is_read_on_the_fused_graph(branch, mode, m
     def stop(self, container):
         raise Listed
     monkeypatch.setattr(S.PrismSolver, "_declared_vae_scale", stop)       # the first step after the list is kept
-    unrolled = _traced_moe_layer()
+    unrolled = _unrolled_moe_layer()
     container = _Container()
     container.get_neural_components = lambda: [SimpleNamespace(graph=unrolled, weights_index=None, name="model")]
     s = S.PrismSolver()
