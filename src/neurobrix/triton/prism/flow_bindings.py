@@ -27,7 +27,7 @@
   Apple silicon and on a 16 GB card (2026-10-14).
 * **A sound's encoder** - the request's sound reaches the first stage of a listening flow, or the tower of a model that
   also reads images, as the container's front end makes it, and a voice to imitate reaches the encoder of a dual-AR
-  prompt the same way (`core/flow/heard_sounds`, by the functions the run calls): a graph that leaves the time open
+  prompt the same way (`core/runtime/heard_sounds`, by the functions the run calls): a graph that leaves the time open
   runs at the sound's own length, not at the build's.
 * **A transducer's step** - its decoder and its joint network run one token and one frame of one sound at a time
   (`core/flow/transducer.py`), whatever the extents their graphs were built at.
@@ -387,9 +387,9 @@ class FlowBindings:
 
     def sound_inputs(self, comp: str) -> Dict[str, tuple]:
         """{input name: shape} of the request's sound, or of the voice it gives to imitate, as `comp` receives it
-        (`core/flow/heard_sounds`); empty for a component that reads neither."""
+        (`core/runtime/heard_sounds`); empty for a component that reads neither."""
         if comp not in self._sounds and self.cache_path is not None:
-            from neurobrix.core.flow.heard_sounds import sound_shapes
+            from neurobrix.core.runtime.heard_sounds import sound_shapes
             self._sounds[comp] = sound_shapes(self.topology, self.cache_path, comp, self.graph, self.sound_path,
                                               self.voice_path)
         return self._sounds.get(comp, {})
