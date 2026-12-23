@@ -142,11 +142,82 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
                                                 open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
 
-        _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
+        res = self.ctx.variable_resolver.resolved
+        req_beams = res.get("global.beam_size")
+        beam_size = int(req_beams) if req_beams is not None else int(defaults.get("num_beams") or 1)
+        length_penalty = float(res.get("global.length_penalty") if res.get("global.length_penalty") is not None else defaults.get("length_penalty", 1.0))
+        _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens}, beams={beam_size})...")
         start = time.perf_counter()
-        generated_ids: List[int] = []
 
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        if beam_size > 1:
+            from nbxtensor import DType as _NbxDType
+            from neurobrix.core.module.audio.beam_search import beam_decode_ar
+            wrapper = open_decoder_cache(self.ctx, lm_name, max_tokens)
+            beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
+            beam_contexts = [context_embeds] * beam_size
+
+            def _run_one(b_idx: int, ctx_emb: Tensor) -> np.ndarray:
+                st = beam_steps[b_idx]
+                s_len = int(ctx_emb.shape[1])
+                feed = st.feed(ctx_emb, ctx_emb.narrow(1, s_len - 1, 1))
+                pos = Tensor.from_numpy(np.arange(s_len - int(feed.shape[1]), s_len, dtype=np.int64).reshape(1, -1))
+                res["global.inputs_embeds"] = res["inputs_embeds"] = feed
+                res["global.position_ids"] = res["position_ids"] = pos
+                st.before_run()
+                self._execute_component(lm_name, "forward", None)
+                st.after_run()
+                out = self._get_component_output(lm_name)
+                lg = logits_of(out[:, -1:, :])
+                if lg.nbx_dtype != _NbxDType.float32:
+                    lg = lg.to(_NbxDType.float32)
+                return np.asarray(lg.numpy(), dtype=np.float32).reshape(-1)
+
+            def _rearrange(src_indices):
+                nonlocal beam_steps, beam_contexts
+                if wrapper is None:
+                    beam_steps = [DecodeSteps(None) for _ in src_indices]
+                else:
+                    old_s, new_s, used = beam_steps, [], set()
+                    for s_i in src_indices:
+                        if s_i not in used:
+                            used.add(s_i)
+                            new_s.append(old_s[s_i])
+                        else:
+                            cb = wrapper.clone_branch(old_s[s_i].branch)
+                            sc = DecodeSteps(wrapper, cb)
+                            sc.runs = old_s[s_i].runs
+                            new_s.append(sc)
+                    beam_steps = new_s
+                beam_contexts = [beam_contexts[s_i] for s_i in src_indices]
+
+            def _step_fn(b_idx: int, last_tok: int, _off: int) -> np.ndarray:
+                emb = token_rows([[last_tok]], dtype=dtype)
+                beam_contexts[b_idx] = nbxtensor.cat([beam_contexts[b_idx], emb], dim=1)
+                return _run_one(b_idx, beam_contexts[b_idx])
+
+            generated_ids = beam_decode_ar(
+                max_tokens=max_tokens,
+                eos_token_id=eos_token_id,
+                beam_size=beam_size,
+                length_penalty=length_penalty,
+                prefill_logits=lambda: _run_one(0, beam_contexts[0]),
+                step_logits=_step_fn,
+                rearrange_kv=_rearrange,
+                repetition_penalty=float(getattr(sampler, "repetition_penalty", 1.0) or 1.0),
+            )
+            res["global.generated_token_ids"] = generated_ids
+            if not self.ctx.persistent_mode:
+                for stage in forward_stages:
+                    self._unload_component_weights(stage["component"])
+                self._unload_component_weights(lm_name)
+                if head_component(self.ctx.pkg.topology):
+                    self._unload_component_weights(head_component(self.ctx.pkg.topology))
+                release_flow_memory(self.ctx.primary_device)
+            postprocess_text_output_np(self.ctx)
+            return self.ctx.variable_resolver.resolve_all()
+
+        generated_ids: List[int] = []
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for _step in range(max_tokens):
             seq_len = int(context_embeds.shape[1])

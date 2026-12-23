@@ -360,7 +360,7 @@ def whisper_sound(audio_path: str, p: dict) -> dict:
     hop, window = p["hop_length"], p["n_samples"]
     mel = whisper_log_mel(np.pad(_heard(audio_path, p), (0, window)), p["sample_rate"], p["n_fft"], hop, p["n_mels"])
     frames = window // hop
-    return {"mel": mel, "content": mel.shape[1] - frames, "frames": frames}
+    return {"mel": mel, "content": mel.shape[1] - frames, "frames": frames, "hop_length": hop, "sample_rate": p["sample_rate"]}
 
 
 def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":

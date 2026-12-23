@@ -118,6 +118,26 @@ class TritonAttentionInterceptor(DecodeRows, DecoderMasks):
     def new_branch(self) -> "KVBranch":
         return KVBranch(self.cache.clone_empty(), True, 0, 0)
 
+    def clone_branch(self, src: "KVBranch") -> "KVBranch":
+        """Clone a live KV branch and its populated pages for beam search (`rearrange_kv_cache`), using nbxtensor public API."""
+        self._sync_branch()
+        dst = self.new_branch()
+        length = src.cache.get_cache_len()
+        if length > 0:
+            pt = src.cache.page_tokens
+            padded = ((length + pt - 1) // pt) * pt
+            for layer_idx in range(src.cache.num_layers):
+                k = src.cache.gather_pages(layer_idx, "k", padded, src.cache.num_kv_heads, src.cache.dtype)
+                v = src.cache.gather_pages(layer_idx, "v", padded, src.cache.num_kv_heads, src.cache.dtype)
+                if padded > length:
+                    k = k[:, :, :length, :].contiguous()
+                    v = v[:, :, :length, :].contiguous()
+                dst.cache.prefill(layer_idx, k, v)
+        dst.is_prefill = src.is_prefill
+        dst.call_count = src.call_count
+        dst.position_offset = src.position_offset
+        return dst
+
     def use_branch(self, st: "KVBranch") -> None:
         self._sync_branch()
         self._branch = st

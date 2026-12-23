@@ -40,7 +40,7 @@ class Words:
 def sound(content, seed=0):
     """A recording of `content` mel frames and its window of silence, as `mel_dsp.whisper_sound` gives it."""
     mel = np.random.default_rng(seed).standard_normal((4, content + FRAMES)).astype(np.float32)
-    return {"mel": mel, "content": content, "frames": FRAMES}
+    return {"mel": mel, "content": content, "frames": FRAMES, "hop_length": 160, "sample_rate": 16000}
 
 
 def row(token, sure=30.0, silence=0.0):

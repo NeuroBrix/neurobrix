@@ -147,6 +147,68 @@ def _add_audio_speech_flags(p):
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
+    p.add_argument('--word-timestamps', action='store_true', default=None, dest='word_timestamps',
+                   help='Extract word-level timestamps (stt)')
+    p.add_argument('--output-format', default=None, dest='output_format',
+                   choices=['txt', 'srt', 'vtt', 'tsv', 'json'],
+                   help='Transcription output format: txt, srt, vtt, tsv, json (stt)')
+    p.add_argument('--beam-size', type=int, default=None, dest='beam_size',
+                   help='Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes)')
+    p.add_argument('--best-of', type=int, default=None, dest='best_of',
+                   help='Number of sampled candidates when temperature > 0 (stt: Whisper)')
+    p.add_argument('--patience', type=float, default=None, dest='patience',
+                   help='Beam search patience factor (stt: Whisper, requires --beam-size)')
+    p.add_argument('--length-penalty', type=float, default=None, dest='length_penalty',
+                   help='Google NMT length penalty alpha in [0, 1] (stt: Whisper)')
+    prev_group = p.add_mutually_exclusive_group()
+    prev_group.add_argument('--condition-on-previous-text', action='store_true', default=None,
+                            dest='condition_on_previous_text',
+                            help='Feed previous window text as prompt for the next window (stt: Whisper)')
+    prev_group.add_argument('--no-condition-on-previous-text', action='store_false',
+                            dest='condition_on_previous_text',
+                            help='Disable conditioning on previous window text (stt: Whisper)')
+    p.add_argument('--compression-ratio-threshold', type=str, default=None, dest='compression_ratio_threshold',
+                   help='Retry threshold on gzip compression ratio, or None to disable (stt: Whisper)')
+    p.add_argument('--logprob-threshold', type=str, default=None, dest='logprob_threshold',
+                   help='Retry threshold on average log probability, or None to disable (stt: Whisper)')
+    p.add_argument('--no-speech-threshold', type=str, default=None, dest='no_speech_threshold',
+                   help='Silence skip threshold on no-speech probability, or None to disable (stt: Whisper)')
+    p.add_argument('--clip-timestamps', type=str, default=None, dest='clip_timestamps',
+                   help='Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper)')
+    p.add_argument('--hallucination-silence-threshold', type=float, default=None,
+                   dest='hallucination_silence_threshold',
+                   help='Skip silence longer than N seconds around anomalous words (requires --word-timestamps)')
+    p.add_argument('--suppress-tokens', type=str, default=None, dest='suppress_tokens',
+                   help='Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper)')
+    p.add_argument('--carry-initial-prompt', action='store_true', default=None, dest='carry_initial_prompt',
+                   help='Prepend --prompt to every transcription window (stt: Whisper)')
+    p.add_argument('--prepend-punctuations', type=str, default=None, dest='prepend_punctuations',
+                   help='Punctuation characters merged with the following word (stt: Whisper word timestamps)')
+    p.add_argument('--append-punctuations', type=str, default=None, dest='append_punctuations',
+                   help='Punctuation characters merged with the preceding word (stt: Whisper word timestamps)')
+    p.add_argument('--decoding-strategy', type=str, default=None, dest='decoding_strategy',
+                   help='Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT)')
+    sn_group = p.add_mutually_exclusive_group()
+    sn_group.add_argument('--score-norm', action='store_true', default=None, dest='score_norm',
+                          help='Normalize beam hypothesis scores by length (stt: Parakeet TDT)')
+    sn_group.add_argument('--no-score-norm', action='store_false', dest='score_norm',
+                          help='Disable beam hypothesis length normalization (stt: Parakeet TDT)')
+    p.add_argument('--softmax-temperature', type=float, default=None, dest='softmax_temperature',
+                   help='Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT)')
+    p.add_argument('--maes-num-steps', type=int, default=None, dest='maes_num_steps',
+                   help='Number of MAES expansion steps per frame (stt: Parakeet TDT)')
+    p.add_argument('--maes-prefix-alpha', type=int, default=None, dest='maes_prefix_alpha',
+                   help='Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT)')
+    p.add_argument('--maes-expansion-gamma', type=float, default=None, dest='maes_expansion_gamma',
+                   help='Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT)')
+    p.add_argument('--maes-expansion-beta', type=int, default=None, dest='maes_expansion_beta',
+                   help='Extra expansion candidates beta for MAES (stt: Parakeet TDT)')
+    p.add_argument('--segment-gap-threshold', type=int, default=None, dest='segment_gap_threshold',
+                   help='Frame gap threshold to split transducer segments (stt: Parakeet TDT)')
+    p.add_argument('--ngram-lm-model', type=str, default=None, dest='ngram_lm_model',
+                   help='Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT)')
+    p.add_argument('--ngram-lm-alpha', type=float, default=None, dest='ngram_lm_alpha',
+                   help='Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3)')
 
 
 def _add_diffusion_and_thinking_args(p):

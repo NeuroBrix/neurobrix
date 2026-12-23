@@ -186,6 +186,20 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
     prediction head's neutral one. One otherwise."""
     flow = topology.get("flow") or {}
     kind = flow.get("type")
+    if kind == "encoder_decoder":
+        block = (defaults or {}).get("transcription") or {}
+        beam = (resolved or {}).get("global.beam_size")
+        if beam is None:
+            beam = block.get("beam_size")
+        best_of = (resolved or {}).get("global.best_of")
+        if best_of is None:
+            best_of = block.get("best_of")
+        return max(1, int(beam or 1), int(best_of or 1))
+    if kind == "audio_llm":
+        beam = (resolved or {}).get("global.beam_size")
+        if beam is None:
+            beam = (defaults or {}).get("num_beams")
+        return max(1, int(beam or 1))
     if kind == "tts_llm":
         from neurobrix.core.guidance_cascade import guidance_cascade
         _, guided = guidance_cascade(topology, defaults, resolved, cache_path)

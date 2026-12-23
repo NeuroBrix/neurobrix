@@ -50,8 +50,9 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
-_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"}
-_TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
+_STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"}
+_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"} | _STT_EXTRA_KEYS
+_TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"} | _STT_EXTRA_KEYS
 
 _NEUTRAL = {
     "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
@@ -1207,9 +1208,28 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     if not isinstance(upload, tuple):
         raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
     filename, raw = upload
+    from neurobrix.core.module.audio.stt_formats import (
+        SUPPORTED_HTTP_FORMATS,
+        format_srt,
+        format_tsv,
+        format_verbose_json,
+        format_vtt,
+    )
     fmt = form.get("response_format")
-    if fmt not in (None, "json", "text"):
-        raise errors.unsupported("response_format", "json or text: the flow returns no segment timings")
+    if fmt is not None and fmt not in SUPPORTED_HTTP_FORMATS:
+        raise errors.unsupported("response_format", f"expected one of {SUPPORTED_HTTP_FORMATS}")
+    raw_gran = form.get("timestamp_granularities[]")
+    if raw_gran is None:
+        raw_gran = form.get("timestamp_granularities")
+    if isinstance(raw_gran, str):
+        granularities = [g.strip() for g in raw_gran.split(",") if g.strip()]
+    elif isinstance(raw_gran, list):
+        granularities = [str(g).strip() for g in raw_gran if str(g).strip()]
+    else:
+        granularities = []
+    for g in granularities:
+        if g not in ("segment", "word"):
+            raise errors.ApiError(400, f"unsupported timestamp_granularity {g!r} (expected 'segment' or 'word')", param="timestamp_granularities")
     params: Dict[str, Any] = {}
     prompt = form.get("prompt")
     if "--prompt" in served.required and not prompt:
@@ -1225,6 +1245,35 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
             params["temperature"] = float(form["temperature"])
         except ValueError:
             raise errors.ApiError(400, "`temperature` is a number", param="temperature")
+
+    def _parse_bool_form(val: Any) -> bool:
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+    if "word" in granularities:
+        params["word_timestamps"] = True
+    for bkey in ("word_timestamps", "condition_on_previous_text", "carry_initial_prompt", "score_norm"):
+        if form.get(bkey) not in (None, ""):
+            params[bkey] = _parse_bool_form(form[bkey])
+    for ikey in ("beam_size", "best_of", "max_tokens", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+        if form.get(ikey) not in (None, ""):
+            try:
+                params[ikey] = int(form[ikey])
+            except ValueError:
+                raise errors.ApiError(400, f"`{ikey}` must be an integer", param=ikey)
+    for fkey in ("patience", "length_penalty", "hallucination_silence_threshold", "softmax_temperature", "maes_expansion_gamma", "ngram_lm_alpha"):
+        if form.get(fkey) not in (None, ""):
+            try:
+                params[fkey] = float(form[fkey])
+            except ValueError:
+                raise errors.ApiError(400, f"`{fkey}` must be a number", param=fkey)
+    for skey in ("compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
+                 "clip_timestamps", "suppress_tokens", "prepend_punctuations", "append_punctuations",
+                 "decoding_strategy", "ngram_lm_model"):
+        if form.get(skey) not in (None, ""):
+            params[skey] = form[skey]
+
     suffix = Path(filename or "").suffix
     if not suffix[1:].isalnum():
         suffix = ""
@@ -1239,8 +1288,27 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     finally:
         shutil.rmtree(spool, ignore_errors=True)
     text = result.get("transcription") if result.get("transcription") is not None else result.get("text", "")
+    structured = {
+        "text": str(text),
+        "segments": result.get("segments") or [],
+        "words": result.get("words") or [],
+        "language": result.get("language") or language or "",
+        "duration": result.get("duration") or 0.0,
+    }
     if fmt == "text":
         return str(text)
+    if fmt == "srt":
+        return format_srt(structured)
+    if fmt == "vtt":
+        return format_vtt(structured)
+    if fmt == "tsv":
+        return format_tsv(structured)
+    if fmt == "verbose_json":
+        return format_verbose_json(
+            structured,
+            task=task or "transcribe",
+            timestamp_granularities=granularities or ("segment",),
+        )
     return {"text": str(text)}
 
 
