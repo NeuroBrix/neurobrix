@@ -21,6 +21,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 from neurobrix.core.flow.shared_steps import AudioLLMSteps, stage_execution   # the steps both branches share
+from neurobrix.core.flow.audio_utils import pooled_frames_shape
 from neurobrix.core.flow.audio_llm import log  # this file's pure names: one object, shared state
 
 
@@ -260,15 +261,10 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             if target_feat is None:
                 continue
 
-            src_feat = src_tensor.shape[-1]
-            if target_feat == src_feat:
+            pooled = pooled_frames_shape(list(src_tensor.shape), target_feat)
+            if pooled is None:
                 continue
-
-            if target_feat > src_feat and target_feat % src_feat == 0:
-                pool_factor = target_feat // src_feat
-                B, T, D = src_tensor.shape
-                new_T = T // pool_factor
-                if new_T * pool_factor <= T:
-                    reshaped = src_tensor[:, :new_T * pool_factor, :].reshape(B, new_T, target_feat)
-                    resolved[src_key] = reshaped
-                    log.debug(f"   [Reshape] {comp_name}: [{B}, {T}, {D}] → [{B}, {new_T}, {target_feat}]")
+            B, T, D = src_tensor.shape
+            new_T = pooled[1]
+            resolved[src_key] = src_tensor[:, :new_T * (target_feat // D), :].reshape(B, new_T, target_feat)
+            log.debug(f"   [Reshape] {comp_name}: [{B}, {T}, {D}] → [{B}, {new_T}, {target_feat}]")

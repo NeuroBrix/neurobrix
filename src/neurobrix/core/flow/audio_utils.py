@@ -36,6 +36,19 @@ def model_config_path(nbx_path: str) -> Path:
                        f"configuration of an audio front end is.")
 
 
+def pooled_frames_shape(src_shape, target_feat: int) -> Optional[List[int]]:
+    """The frame pooling between an audio tower and a projector that expects `target_feat`
+    features: [B, T, D] -> [B, T // p, D * p] with p = target_feat / D (the tail frames that do
+    not fill a group dropped), or None when the widths already agree or do not divide. The flow
+    reshapes by it; the plan and the derived census bind the projector with it."""
+    if len(src_shape) != 3:
+        return None
+    B, T, D = src_shape
+    if target_feat == D or not (target_feat > D and target_feat % D == 0):
+        return None
+    return [B, T // (target_feat // D), target_feat]
+
+
 def bind_waveform(resolved: Dict[str, Any], component: str) -> None:
     """The sound a request answers with: the primary output of the component that ends its flow."""
     wave = resolved.get(f"{component}.output_0")

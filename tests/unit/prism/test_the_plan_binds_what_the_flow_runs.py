@@ -39,6 +39,9 @@ def _container(tmp_path, guidance_input=False):
         "s0": {"name": "batch", "trace_value": 1, "source": "input::hidden_states::dim_0"},
         "s1": {"name": "seq_len", "trace_value": 60, "source": "input::hidden_states::dim_1"},
         "s2": {"name": "seq_len", "trace_value": 31, "source": "input::encoder_hidden_states::dim_1"}})
+    length = {"type": "symbol", "id": "s1", "trace": 31}
+    te.update(output_tensor_ids=["out"], tensors={"out": {
+        "output_name": "last_hidden_state", "shape": [1, 31, 8], "symbolic_shape": {"dims": [1, length, 8]}}})
     for name, g in (("text_encoder", te), ("transformer", tr)):
         (tmp_path / "components" / name).mkdir(parents=True)
         (tmp_path / "components" / name / "graph.json").write_text(json.dumps(g))

@@ -508,8 +508,8 @@ def _request_image_hw(args, cache_path):
 
     A conditioning image (I2V, `input_processor.is_conditioning_image`): the container's size policy's, by the
     reader the run fits the image with (`input_processor.conditioning_image_size`) - a size the request names is
-    checked there, and the image's own size is never the run's. Any other image (an upscaler's input, a VLM's):
-    the IMAGE's own size when the request names none. Without this the cascade fell through to a cached or
+    checked there, and the image's own size is never the run's. An upscaler's photo: its own size, the one it is
+    enlarged from. A VLM's image: its own size when the request names none. Without this the cascade fell through to a cached or
     family default and Prism planned the SAME memory whatever was asked of it - measured 2026-09-17 on
     hat-s-x4: apple_448.png and apple_160x112.png both planned 278 MB, a 22.4x difference in pixels, while the
     per-cell memory gate fed that number could not refuse a cell that held 8408 MB live. If the file cannot be
@@ -518,13 +518,13 @@ def _request_image_hw(args, cache_path):
     if not _img_path:
         return None
     from neurobrix.core.module.vision.input_processor import (
-        conditioning_image_size, input_photo_size, is_conditioning_image,
+        conditioning_image_size, input_photo_size, is_conditioning_image, is_upscaler,
     )
     _topo_path = Path(cache_path) / "topology.json"
     if is_conditioning_image(json.loads(_topo_path.read_text(encoding="utf-8")) if _topo_path.exists() else {}, cache_path):
         return conditioning_image_size(cache_path, _img_path, getattr(args, 'height', None),
                                        getattr(args, 'width', None))
-    if getattr(args, 'height', None) or getattr(args, 'width', None):
+    if not is_upscaler(cache_path) and (getattr(args, 'height', None) or getattr(args, 'width', None)):
         return None
     try:
         return input_photo_size(cache_path, _img_path)
@@ -569,6 +569,10 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     # activation and mis-decides tiling/placement (a 1024x1024 estimate for a video
     # rendered at 512x512 force-tiled a VAE that fits natively - tile seams). The
     # executor's chain is mirrored: the request, then the container.
+    # An upscaler reads no size but its photo's: the network's own input for it, None while no request brings one.
+    from neurobrix.core.module.vision.input_processor import is_upscaler, upscale_input_size
+    if is_upscaler(cache_path):
+        return upscale_input_size(cache_path, _request_image_hw(args, cache_path)) or (None, None)
     # The image request's size (`_request_image_hw`): a conditioning image's from the container's size policy,
     # any other image's own.
     _img_hw = _request_image_hw(args, cache_path)
@@ -591,6 +595,16 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     if height is not None and width is not None and topo_path.exists():
         height, width = binned_size(args, topo_path, height, width)
     return height, width
+
+
+def _rows_seen_or_heard(args, flow) -> Optional[int]:
+    """The prompt rows of a request to a model that sees or hears: its text, and one per vector of the image, the video or
+    the sound beside it (`FlowBindings.prompt_rows`); None for any other model."""
+    if flow is None or not (flow.flow.get("vlm") or flow.sound_path):
+        return None
+    asked = {f"global.{name}": getattr(args, option, None) for name, option in (
+        ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
+    return flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -652,6 +666,9 @@ def request_input_config(args, manifest: dict, family, cache_path):
                           voice={"global.mode": resolve_mode(family, args), **{f"global.{name}": given for name in (
                               "reference_audio", "speaker") if (given := getattr(args, name, None)) is not None}})
              if _topo_path.exists() else None)
+
+    if seq_len is None:
+        seq_len = _rows_seen_or_heard(args, _flow)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.

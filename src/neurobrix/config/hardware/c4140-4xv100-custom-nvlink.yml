@@ -8,6 +8,12 @@ host_measured:
   host_memory_gbps: {compiled: 11, triton: 11}
   host_matmul_gflops: {compiled: 761, triton: 761}
   storage_read_gbps: 0.93
+  # what each engine's loader takes to reload a streamed piece's weights, GB/s per stored dtype: the slowest draw of the
+  # engine's own probe on this host (arena_probe.reloads, 2026-12-21, containers read over the NFS/RDMA mount, one card
+  # of each memory class at the same figures); compiled F16 2026-11-04 and triton F16 2026-11-04, on the 16 GB card
+  weight_reload_gbps:
+    compiled: {BF16: 2.137, F32: 1.467, F16: 1.574}
+    triton: {BF16: 4.168, F32: 3.599, F16: 1.451}
 summary:
   total_gpus: 4
   total_vram_gb: 96

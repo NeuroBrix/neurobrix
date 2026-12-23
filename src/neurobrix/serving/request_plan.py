@@ -10,6 +10,9 @@ its axes are the ones in force: a request at the planned size plans nothing. Eac
 (`run.planned_size`, `request_config.request_batch`), from the request then the container, never from the request before.
 Decides nothing of the plan, holds no tensor.
 
+An upscaler whose network takes the photo's size is loaded without a plan (`waits_for_a_request`): its first request is
+planned before its first step, then each one of another size.
+
 A decode session's plan prices its reach, not an image's size: of its axes only a batch larger than the planned one (an
 image generation the request guides) is planned again, for the plan of the larger batch holds the smaller.
 """
@@ -48,6 +51,13 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
     if all(getattr(planned, k) == v for k, v in fields.items()):
         return None
     return dataclasses.replace(planned, **fields)
+
+
+def waits_for_a_request(input_config: Any, cache_path: Any) -> bool:
+    """Whether a load has no size to plan at: an upscaler's network reads the photo's own (`planned_size` of a request
+    that names nothing gives none), so its first request is the first thing there is to plan."""
+    from neurobrix.core.module.vision.input_processor import is_upscaler
+    return is_upscaler(cache_path) and None in (input_config.height, input_config.width)
 
 
 def said(input_config: Any) -> str:

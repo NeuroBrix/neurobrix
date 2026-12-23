@@ -784,13 +784,14 @@ RANK_FLOOR_SPAN = 99.0
 def order_candidates(candidates, estimates):
     """`candidates`: (score, name, ...) tuples. Grouped by physical rank; inside a rank the estimated time decides, and
     equal estimates keep today's score order (the sort is stable); an unestimated candidate follows the estimated ones
-    of its rank."""
+    of its rank. A time compares with nothing when there is none: where a candidate that computes every component on the
+    accelerator has no time, the place decides before the time, and the candidates that compute a component on the host
+    follow every one that does not."""
+    from neurobrix.triton.prism.time_estimate import in_time_order
     by_score = sorted(candidates, key=lambda c: -float(c[0]))
     out = []
     for rank in sorted({STRATEGY_RANK.get(c[1], 9) for c in by_score}):
-        group = [c for c in by_score if STRATEGY_RANK.get(c[1], 9) == rank]
-        ests = {c[1]: (estimates or {}).get(c[1]) for c in group}
-        out.extend(sorted(group, key=lambda c: (0, ests[c[1]]) if isinstance(ests[c[1]], float) else (1, 0.0)))
+        out.extend(in_time_order([c for c in by_score if STRATEGY_RANK.get(c[1], 9) == rank], estimates or {}))
     return out
 
 
@@ -9648,8 +9649,8 @@ def explain_plan(plan: "ExecutionPlan") -> str:
     lines = [f"strategy        {plan.strategy}   (loading: {plan.loading_mode}, dtype: {plan.target_dtype})"]
     lines.append(f"why             {plan.selection_reason or 'no reason recorded - the solver did not score this plan'}")
     if plan.time_estimates:
-        lines.append("estimated       " + (f"{plan.estimated_s:.3g} s" if plan.estimated_s is not None else "not estimated")
-                     + "  (" + "  ".join(f"{n}={v:.3g}s" if isinstance(v, float) else f"{n}=?" for n, v in plan.time_estimates.items()) + ")")
+        from neurobrix.triton.prism.time_estimate import said_of_the_times
+        lines += said_of_the_times(plan.estimated_s, plan.time_estimates)
     if plan.candidates:
         lines.append("candidates      " + "  ".join(f"{n}={sc:.0f}" for n, sc in plan.candidates)
                      + "   (every strategy that fitted, best first, by estimated throughput)")

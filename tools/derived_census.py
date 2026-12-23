@@ -2068,7 +2068,7 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
                 out[inp] = list(feats.shape)
             elif src in produced:
                 # the flow's frame pooling to the target's feature width (`pooled_frames_shape`)
-                from neurobrix.triton.flow.audio_llm import pooled_frames_shape
+                from neurobrix.core.flow.audio_utils import pooled_frames_shape
                 tg = graph(comp)
                 tfeat = next((sp["shape"][-1] for sp in tg["tensors"].values()
                               if sp.get("input_name") == inp and len(sp.get("shape", [])) >= 3), None)

@@ -458,6 +458,7 @@ def _served_config(tmp_path, monkeypatch, quantize_weights):
     monkeypatch.setattr(NBX.NBXContainer, "load", staticmethod(lambda p: SimpleNamespace(
         _cache_path=tmp_path, cache_path=tmp_path, has_preloaded_plan_metadata=False,
         get_manifest=lambda: {"family": "llm", "model_name": "a model"}, get_neural_components=lambda: [])))
+    monkeypatch.setattr("neurobrix.core.runtime.loader.NBXRuntimeLoader.load", lambda self, path: SimpleNamespace())
     monkeypatch.setattr(L, "launch_profile", lambda *a, **k: SimpleNamespace())
     seen = []
 

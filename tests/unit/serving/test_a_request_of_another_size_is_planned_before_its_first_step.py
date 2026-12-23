@@ -194,13 +194,15 @@ def test_a_request_that_guides_its_image_tokens_is_planned_at_two_passes(daemon,
 
 
 def test_an_enlarged_picture_is_planned_at_its_own_size(daemon, tmp_path):
-    """An upscaler's request names no size: it is its picture's."""
+    """An upscaler's request names no size: it is its picture's, as its creator hands it to the network."""
     import dataclasses
     from PIL import Image
     from neurobrix.serving import request_plan
     (tmp_path / "manifest.json").write_text(json.dumps({"family": "upscaler"}))
     (tmp_path / "modules" / "processor").mkdir(parents=True)
-    (tmp_path / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"exif_transpose": False}))
+    (tmp_path / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({
+        "type": "upscaler_image", "exif_transpose": False, "do_rescale": False, "do_pad": True, "pad_size": 16,
+        "pad_mode": "reflect", "pad_when_aligned": True, "border_pad": 0, "patches": None}))
     topology = {"flow": {"type": "forward_pass"}}
     (tmp_path / "topology.json").write_text(json.dumps(topology))
     Image.new("RGB", (160, 112)).save(tmp_path / "photo.png")
@@ -209,7 +211,7 @@ def test_an_enlarged_picture_is_planned_at_its_own_size(daemon, tmp_path):
     ask = lambda config: request_plan.input_config_of(
         {"image_path": str(tmp_path / "photo.png")}, config, {"height": 64, "width": 64}, topology, tmp_path, False)
     config = ask(planned)
-    assert (config.height, config.width) == (112, 160)
+    assert (config.height, config.width) == (128, 176)
     assert ask(config) is None, "the size now planned plans nothing"
 
 

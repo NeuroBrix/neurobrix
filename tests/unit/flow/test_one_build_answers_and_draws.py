@@ -97,13 +97,18 @@ def test_an_image_is_told_by_the_variable_the_container_names(branch, asked, flo
 @BRANCHES
 def test_a_run_is_bounded_by_the_tokens_of_its_leg(branch, tmp_path):
     front_end(tmp_path, "janus")
-    picture, graph = tmp_path / "sample.png", tmp_path / "components" / "vision_model" / "graph.json"
+    picture = tmp_path / "sample.png"
     Image.new("RGB", (64, 48), (200, 100, 50)).save(picture)
-    graph.parent.mkdir(parents=True)
-    graph.write_text(json.dumps(graph_of({"images": ("float32", [1, 3, 384, 384])})))
+    seen = {"output_tensor_ids": ["made"], "symbolic_context": {"symbols": {}}}
+    for name, given in (("vision_model", {"images": ("float32", [1, 3, 384, 384])}), ("aligner", {"x": ("float32", [1, 9, 8])})):
+        held = {**graph_of(given), **seen}
+        held["tensors"]["made"] = {"shape": [1, 576, 8], "symbolic_shape": {"dims": [1, 576, 8]}}
+        (tmp_path / "components" / name).mkdir(parents=True)
+        (tmp_path / "components" / name / "graph.json").write_text(json.dumps(held))
     flow = _of(branch, "prism.flow_bindings").FlowBindings(TOPOLOGY, tmp_path, image_path=picture)
     assert flow.vision_inputs("vision_model") == {"images": (1, 3, 384, 384)}
-    assert flow.vision_inputs("aligner") is None
+    assert flow.vision_inputs("aligner") == {"x": (1, 576, 8)}, "the vectors the tower makes, not the build's nine"
+    assert flow.vision_inputs("language_model") is None
 
     asked = SimpleNamespace(max_tokens=256, mode=None, prompt="hello", system="", input_image=str(picture))
     assert request_decode_bound(asked, IMAGE_KIND, flow, "text") == 256 + 576 + 2 + len("hello")

@@ -141,6 +141,8 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
+    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows",
+                        lambda _topology, _cache, _graph, asked, seen, _heard: len(asked["global.prompt"]) + seen.count)
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({**TEXT, "max_tokens": PACKAGE_MAX}))
     (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "vlm": {
@@ -149,7 +151,7 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     args = {"prompt": "say", "max_tokens": ASKED}
     assert run.request_input_config(SimpleNamespace(**args), manifest, "vlm", tmp_path).seq_len == 7
     film = run.request_input_config(SimpleNamespace(**args, input_video="clip.mp4", fps=3.0), manifest, "vlm", tmp_path)
-    assert film.seq_len is None and film.inputs == {"video"} and film.max_tokens > ASKED + 40
+    assert film.seq_len == len("say") + 40 and film.inputs == {"video"} and film.max_tokens > ASKED + 40
     assert asked == [("video", "clip.mp4", 3.0)]
 
 

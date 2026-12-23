@@ -209,8 +209,8 @@ def test_b6_plan_reuses_run_gates_no_invented_defaults(tmp_path, monkeypatch):
     assert "autoregressive_image" in err_mode or "--mode image" in err_mode
 
     pi_up = extract_plan_inputs(nbx_mm)
-    pi_up["family"] = "upscaler"
-    pi_up["manifest"]["family"] = "upscaler"
+    pi_up["family"] = "image"
+    pi_up["manifest"]["family"] = "image"
     pi_up["runtime_defaults"] = {}
     pi_up["topology"]["flow"] = {"type": "forward_pass", "order": ["model"]}
     up_file = tmp_path / "up.json"
@@ -221,6 +221,13 @@ def test_b6_plan_reuses_run_gates_no_invented_defaults(tmp_path, monkeypatch):
     # without batch_size plans (one item), it is not refused; each component states the dtype its creator runs it in
     assert rc_up == 0, err_up
     assert json.loads(out_up)["strategy"], out_up
+
+    # an upscaler is planned at what its preparation hands the network: without that file, refused by its name
+    pi_up["family"] = pi_up["manifest"]["family"] = "upscaler"
+    up_file.write_text(json.dumps(pi_up))
+    branch_door._CHOSEN[0] = None
+    _, err_up, rc_up = _run_cli(["plan", "--plan-inputs", str(up_file), "--triton", "--json"])
+    assert rc_up == 1 and "modules/processor/preprocessor_config.json" in err_up
 
 
 def test_b6_run_explain_plan_and_plan_share_one_brick(tmp_path, monkeypatch):

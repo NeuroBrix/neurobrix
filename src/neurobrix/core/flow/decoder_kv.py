@@ -41,7 +41,7 @@ def _derived_from(dag: Dict[str, Any], roots: Set[str]) -> Set[str]:
     return reached
 
 
-_ENCODER_INPUT = "input::encoder_hidden_states"   # the cross-attention memory: not a token-derived input
+ENCODER_INPUT = "input::encoder_hidden_states"   # the cross-attention memory: not a token-derived input
 
 
 def attention_kinds(dag: Dict[str, Any]) -> Tuple[List[str], List[str]]:
@@ -50,7 +50,7 @@ def attention_kinds(dag: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     cross-attention's K/V derive from the encoder states and NOT from the decoder's own token inputs; a self-attention's
     K/V derive from the tokens. Only the self-attentions read the KV cache (Prism prices them at its reach)."""
     inputs = list(dag.get("input_tensor_ids") or [])
-    from_tokens = _derived_from(dag, {t for t in inputs if t != _ENCODER_INPUT})
+    from_tokens = _derived_from(dag, {t for t in inputs if t != ENCODER_INPUT})
     self_uids: List[str] = []
     cross_uids: List[str] = []
     for uid, op in (dag.get("ops") or {}).items():
@@ -123,7 +123,7 @@ def decoder_self_attention_plan(dag: Dict[str, Any]) -> Optional[Dict[str, Any]]
         arange_uids, position_slice_uids, position_cumsum_uids = [], [], []
     else:
         arange_uids = [uid for uid, op in ops.items() if op.get("op_type") == "aten::arange"]
-        tokens = {t for t in inputs if t != _ENCODER_INPUT}
+        tokens = {t for t in inputs if t != ENCODER_INPUT}
         position_slice_uids = _positional_table_slices(dag, tokens)
         position_cumsum_uids = _positional_cumsums(dag, _derived_from(dag, tokens))
     return {

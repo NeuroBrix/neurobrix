@@ -96,6 +96,29 @@ def _align_pad(n: int, size: int, when_aligned: bool) -> int:
     return (n // size + 1) * size - n if when_aligned else (size - n % size) % size
 
 
+def _pads(h: int, w: int, facts: dict) -> Tuple[int, int, int]:
+    """(border, rows, columns) the creator adds to an image of `h` x `w`: the border on its four sides, then the rows at
+    the bottom and the columns at the right that align the bordered image."""
+    b = facts["border_pad"]
+    if not facts["do_pad"]:
+        return b, 0, 0
+    return (b, *(_align_pad(n + 2 * b, facts["pad_size"], facts["pad_when_aligned"]) for n in (h, w)))
+
+
+def upscale_input_size(cache_path: Path, photo_hw: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
+    """The (height, width) an upscaler's network receives for a photo of `photo_hw`, by the pads `upscale_array` adds:
+    the creator's patch, margin included, where the network runs over patches whatever the photo, else the padded photo
+    (None without a photo: the size comes with the request)."""
+    from neurobrix.core.module.vision.upscale_patches import patch_side
+    facts = upscale_facts(cache_path)
+    if facts["patches"] is not None:
+        return (patch_side(facts["patches"]),) * 2
+    if photo_hw is None:
+        return None
+    b, rows, columns = _pads(*photo_hw, facts)
+    return photo_hw[0] + 2 * b + rows, photo_hw[1] + 2 * b + columns
+
+
 def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrigin]:
     """An RGB uint8 image [H, W, 3] to the network's NCHW float32 input by the creator's steps: rescale, the border
     on the four sides (repeated mirror, `symmetric`), then the alignment pad at the bottom and the right."""
@@ -103,14 +126,11 @@ def upscale_array(rgb: np.ndarray, facts: dict) -> Tuple[np.ndarray, UpscaleOrig
     arr = rgb.astype(np.float32)
     if facts["do_rescale"]:
         arr = arr * np.float32(facts["rescale_factor"])
-    b = facts["border_pad"]
+    b, rows, columns = _pads(h, w, facts)
     if b:
         arr = np.pad(arr, ((b, b), (b, b), (0, 0)), mode="symmetric")
-    if facts["do_pad"]:
-        ph = _align_pad(arr.shape[0], facts["pad_size"], facts["pad_when_aligned"])
-        pw = _align_pad(arr.shape[1], facts["pad_size"], facts["pad_when_aligned"])
-        if ph or pw:
-            arr = np.pad(arr, ((0, ph), (0, pw), (0, 0)), mode=facts["pad_mode"])
+    if rows or columns:
+        arr = np.pad(arr, ((0, rows), (0, columns), (0, 0)), mode=facts["pad_mode"])
     return np.ascontiguousarray(arr.transpose(2, 0, 1)[None]), UpscaleOrigin(h, w, b)
 
 
@@ -128,14 +148,17 @@ def _reads_images(topology: dict) -> Optional[dict]:
     return ((topology or {}).get("flow") or {}).get("vlm")
 
 
+def is_upscaler(cache_path: Path) -> bool:
+    """Whether the container is an upscaler (manifest family=upscaler): its one input is the photo it enlarges."""
+    manifest_file = Path(cache_path) / "manifest.json"
+    return manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler"
+
+
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:
     """Whether an image this container is handed is an I2V conditioning image (`global.image`): neither an upscaler's
     input (manifest family=upscaler) nor what a vision-language model answers about - the branch order of
     :func:`prepare_image_inputs`."""
-    manifest_file = Path(cache_path) / "manifest.json"
-    if manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler":
-        return False
-    return not _reads_images(topology)
+    return not is_upscaler(cache_path) and not _reads_images(topology)
 
 
 def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[int],
@@ -207,16 +230,11 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
-    manifest_file = cache_path / "manifest.json"
-    if manifest_file.exists():
-        family = (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family")
-        if family == "upscaler":
-            tensor, orig_hw = load_upscale_image(image_path, cache_path)
-            # The private key travels WITH the inputs so the warm path
-            # can crop the output to exactly orig x scale; callers pop
-            # it before the runtime sees the dict.
-            return {find_upscale_input_variable(topology): tensor,
-                    "_upscale_orig_hw": orig_hw}
+    if is_upscaler(cache_path):
+        tensor, orig_hw = load_upscale_image(image_path, cache_path)
+        # The private key travels WITH the inputs so the warm path can crop the output to exactly orig x scale; callers
+        # pop it before the runtime sees the dict.
+        return {find_upscale_input_variable(topology): tensor, "_upscale_orig_hw": orig_hw}
 
     inputs: dict = {}
     vlm = _reads_images(topology)

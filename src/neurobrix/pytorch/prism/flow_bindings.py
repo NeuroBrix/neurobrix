@@ -136,6 +136,13 @@ class FlowBindings:
         from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
         return int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
 
+    def prompt_rows(self, asked: Dict[str, Any]) -> Optional[int]:
+        """The rows the language model of a model that sees or hears reads in its prompt pass at the request, `asked` its
+        text variables (`core/runtime/prompt_rows`); None for any other model."""
+        from neurobrix.core.runtime.prompt_rows import prompt_rows
+        return None if self.cache_path is None else prompt_rows(
+            self.topology, self.cache_path, self.graph, {**self.voice, **asked}, self.request_visual(), self.sound_path)
+
     def head_rows(self, comp: str, input_config=None) -> Optional[int]:
         """The rows the flow feeds its generation HEAD in one pass: 1 - both engines project the last position only
         (`core/flow/autoregressive.py` `get_logits(hidden[:, -1:, :])`, the Triton strategies' `hidden.select(1, T - 1)`),
@@ -218,7 +225,8 @@ class FlowBindings:
         the CLIP view of the container's processor, when the topology feeds `comp` the image view and the
         flow declares no VLM preprocessing of its own (`input_processor.prepare_image_inputs`'s own branch), or the
         container-declared vision extent for a VLM vision tower planned without an image; None
-        otherwise, an upscaler's network among them: it reads the request's image at its own size."""
+        otherwise, an upscaler's network among them: it reads the request's image, sized by
+        `run.planned_size` as its creator's preparation makes it."""
         if self.flow.get("vlm"):
             return self._vlm_declared_pixel_view(comp)
         if self.cache_path is None:
@@ -236,19 +244,17 @@ class FlowBindings:
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:
-        """{input name: shape or values} the VLM flow feeds its vision tower `comp` for the request's image or video,
-        by the names its graph gives its inputs: the pixels' shape, and the arrays whose values bind symbols (a grid, the
-        sizes, the mask); the largest of the runs the tower makes. None for any other component, or a request with
+        """{input name: shape or values} the VLM flow feeds its vision tower, or the projection after it, for the
+        request's image or video (`core/runtime/seen_visuals`). None for any other component, or a request with
         neither."""
-        if comp != (self.flow.get("vlm") or {}).get("vision_component"):
+        vlm = self.flow.get("vlm") or {}
+        if comp not in (vlm.get("vision_component"), vlm.get("vision_projection_component")):
             return None
         visual = self.request_visual()
         if visual is None:
             return None
-        from neurobrix.core.module.vision.visual import named_inputs
-        largest = max(visual.passes, key=lambda one: one.pixels.size)
-        return {name: value.shape if value is largest.pixels else value
-                for name, value in named_inputs(self.graph(comp), comp, *largest).items()}
+        from neurobrix.core.runtime.seen_visuals import visual_shapes
+        return visual_shapes(self.topology, comp, self.graph, visual)
 
     def request_visual(self):
         """The request's image or video as the container's preparation makes it (`visual.Visual`), read once, its pixels
@@ -264,9 +270,10 @@ class FlowBindings:
         return self._visual
 
     def text_axes(self, input_config) -> Dict[tuple, int]:
-        """{(loop component, input name): finalized length} - each pre-loop encoder's HIDDEN STATE
-        feeding a loop input, finalized as the handler finalizes it (a pooled vector is no
-        sequence)."""
+        """{(loop component, input name): finalized length} - each pre-loop encoder's SEQUENCE feeding a loop input,
+        whatever its graph names that output, finalized as the handler finalizes it (a pooled vector, [batch, width],
+        is no sequence)."""
+        from neurobrix.core.runtime.connections import output_tensor
         from neurobrix.core.components.handlers.text_encoder_handler import finalized_text_length
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         pre = self.flow.get("pre_loop") or []
@@ -276,7 +283,7 @@ class FlowBindings:
             src, dst = conn.get("from", ""), conn.get("to", "")
             enc, _, oname = src.partition(".")
             comp, _, inp = dst.partition(".")
-            if enc not in pre or comp not in loop or "hidden_state" not in oname:
+            if enc not in pre or comp not in loop or len(output_tensor(self.graph(enc), oname, src)["shape"]) < 3:
                 continue
             n = enc_len.get(enc)
             if n is None:
@@ -426,7 +433,53 @@ class FlowBindings:
         out = self.lengths_made_before(comp, dag, input_config)
         out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
         out.update(bind_from_shapes(dag, self.vision_inputs(comp) or {}))
+        out.update(self.single_images(comp, dag, input_config))
         return out
+
+    def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
+        """{symbol id: extent} of the time axis of a component a video starts or ends on an image through, when the flow
+        hands it that image alone: one frame for the component the image goes to, what that one makes of it for the next.
+        Empty where the creator fills the clip with zeros behind the image (contract 2.6 `flow.pad_image_to_num_frames`)."""
+        from neurobrix.core.config.container_contract import read_fact
+        from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
+        if "image" not in (getattr(input_config, "inputs", None) or ()) or not getattr(input_config, "num_frames", None):
+            return {}
+        table = (dag.get("symbolic_context") or {}).get("symbols") or {}
+        feeds, out = index_connections(self.topology), {}
+        images = ("global.image", "global.last_image")
+        for name, ports in feeds.get(comp, {}).items():
+            axes = {sid: int(info["source"].rpartition("::dim_")[2]) for sid, info in table.items()
+                    if info.get("name") == "time" and str(info.get("source")).startswith(f"input::{name}::dim_")}
+            for port in ports if axes else ():
+                if port in images:
+                    made = None
+                elif port.startswith("global."):
+                    continue
+                else:
+                    producer, output = split_port(port, self.topology["components"])
+                    fed = [given for given, sources in feeds.get(producer, {}).items() if set(sources) & set(images)]
+                    if not fed:
+                        continue
+                    graph = self.graph(producer)
+                    shape = next(list(t["shape"]) for t in graph["tensors"].values() if t.get("input_name") == fed[0])
+                    shape[2] = 1
+                    made = output_extents(graph, output, {fed[0]: shape}, port)
+                if read_fact(self.flow, "pad_image_to_num_frames", where="topology.json flow", kind=bool):
+                    return {}
+                out.update({sid: 1 if made is None else made[axis] for sid, axis in axes.items()})
+        return out
+
+    def _own_rows(self, comp: str, table: Dict[str, Any], input_config) -> Dict[str, int]:
+        """{symbol id: extent} of the sequence axes of `comp` a flow states by the component's role: the prompt of the
+        language model it generates with (never the encoder's memory that one reads), the rows of its head, the tokenized
+        length of a pre-loop text encoder."""
+        from neurobrix.core.runtime.connections import is_encoder_memory
+        axes = [sid for sid, info in table.items() if info.get("name") in ("seq_len", "sequence_length")]
+        prefill, head = self.prompt_prefill_length(comp, input_config), self.head_rows(comp, input_config)
+        out = {} if prefill is None else {
+            sid: prefill for sid in axes if not is_encoder_memory(table[sid].get("source"))}
+        rows = self.encoder_lengths().get(comp, head)
+        return out if rows is None else {**out, **dict.fromkeys(axes, rows)}
 
     def overrides(self, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} this component's flow imposes on top of the name-driven map."""
@@ -446,21 +499,7 @@ class FlowBindings:
             for sid, info in table.items():
                 if info.get("name") == "batch":
                     out[sid] = pair
-        prefill = self.prompt_prefill_length(comp, input_config)
-        if prefill is not None:
-            for sid, info in table.items():
-                if info.get("name") in ("seq_len", "sequence_length"):
-                    out[sid] = prefill
-        head = self.head_rows(comp, input_config)
-        if head is not None:
-            for sid, info in table.items():
-                if info.get("name") in ("seq_len", "sequence_length"):
-                    out[sid] = head
-        enc_len = self.encoder_lengths()
-        if comp in enc_len:
-            for sid, info in table.items():
-                if info.get("name") in ("seq_len", "sequence_length"):
-                    out[sid] = enc_len[comp]
+        out.update(self._own_rows(comp, table, input_config))
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         if comp not in loop:
             return out
@@ -474,7 +513,8 @@ class FlowBindings:
                     continue
                 for sid, info in table.items():
                     src = info.get("source") or ""
-                    if src == f"input::{inp}::dim_1" or ("mask" in src and src.endswith("::dim_1")):
+                    length = src.startswith(f"input::{inp}::dim_") and info.get("name") in ("seq_len", "sequence_length")
+                    if length or src == f"input::{inp}::dim_1" or ("mask" in src and src.endswith("::dim_1")):
                         out[sid] = n
         from neurobrix.core.cfg_steps import guidance_embedding_component
         if guidance_embedding_component(self.topology) is None and input_config.batch_size:
