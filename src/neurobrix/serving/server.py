@@ -1027,8 +1027,10 @@ class ServingDaemon:
             # `summarized`: whether this turn compacted the conversation before the ceiling (serving/session.py), and
             # `compaction` what it did (the messages the model's summary replaced, the summary): announced, never silent
             compaction = session.last_compaction if session is not None else None
+            notes = getattr(self._engine, "last_chat_notes", None) or []
             return {"text": text, "context": session.get_context_info() if session is not None else {},
-                    "summarized": compaction is not None, "compaction": compaction}
+                    "summarized": compaction is not None, "compaction": compaction,
+                    **({"note": "; ".join(notes)} if notes else {})}
 
         # complete
         messages = params.get("messages") or []

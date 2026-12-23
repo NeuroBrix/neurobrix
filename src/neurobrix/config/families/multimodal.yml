@@ -41,6 +41,12 @@ inputs:
     - flag: "--top-k"
     - flag: "--top-p"
     - flag: "--repetition-penalty"
+    - flag: "--presence-penalty"
+    - flag: "--documents"
+    - flag: "--citations"
+    - flag: "--hallucinations"
+    - flag: "--clear-thinking"
+    - flag: "--no-clear-thinking"
     - flag: "--max-tokens"
     - flag: "--fps"
 

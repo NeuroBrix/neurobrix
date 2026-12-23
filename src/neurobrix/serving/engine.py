@@ -432,7 +432,7 @@ class InferenceEngine:
     #: A request key that rides to the executor as the input of the same name; a key left out of the request is not sent.
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
-                        "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
+                        "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
@@ -450,7 +450,8 @@ class InferenceEngine:
                         "decoding_strategy": "global.decoding_strategy", "score_norm": "global.score_norm",
                         "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
                         "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
-                        "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli"}
+                        "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli",
+                        "documents": "global.documents", "controls": "global.controls"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -607,6 +608,8 @@ class InferenceEngine:
             inputs["global.temperature"] = params["temperature"]
         if "repetition_penalty" in params and params["repetition_penalty"] is not None:
             inputs["global.repetition_penalty"] = params["repetition_penalty"]
+        if "presence_penalty" in params and params["presence_penalty"] is not None:
+            inputs["global.presence_penalty"] = params["presence_penalty"]
         if "top_k" in params and params["top_k"] is not None:
             inputs["global.top_k"] = params["top_k"]
         if "top_p" in params and params["top_p"] is not None:
@@ -615,8 +618,16 @@ class InferenceEngine:
             inputs["global.max_tokens"] = params["max_tokens"]
         if "seed" in params and params["seed"] is not None:
             inputs["global.seed"] = params["seed"]
+        if "enable_thinking" in params and params["enable_thinking"] is not None:
+            inputs["global.enable_thinking"] = bool(params["enable_thinking"])
         params.refuse_unread()
         return inputs
+
+    @staticmethod
+    def _carry_thinking(decode: Dict[str, Any], ctk: Optional[Dict[str, Any]]) -> None:
+        """Carry `enable_thinking` from `chat_template_kwargs` into `decode` so `without_thinking` (Amendment 60) activates."""
+        if ctk and ctk.get("enable_thinking") is not None and "global.enable_thinking" not in decode:
+            decode["global.enable_thinking"] = bool(ctk["enable_thinking"])
 
     def _generate_from_token_ids(self, token_ids: list, decode: Dict[str, Any], kv_session=None,
                                  constraint=None) -> Dict[str, Any]:
@@ -868,6 +879,11 @@ class InferenceEngine:
         import gc
         gc.collect()
 
+    @property
+    def last_chat_notes(self) -> list:
+        """Info notes from the latest `chat()` turn (ignored template kwargs / controls)."""
+        return list(getattr(self, "_last_chat_notes", ()))
+
     def chat(self, message: str, **kwargs) -> str:
         """
         Multi-turn chat for LLM models. The session owns the KV cache: turn n prefills only
@@ -880,6 +896,14 @@ class InferenceEngine:
             )
         from neurobrix.core.runtime.prompt_length import declared_context_keeps
         declared_context_keeps(self._pkg.defaults, "a chat session")
+        ctk = kwargs.pop("chat_template_kwargs", None)
+        self._last_chat_notes = []
+        if ctk:
+            from neurobrix.core.module.tokenizer.chat_template import validate_session_template_kwargs
+            ctk, _notes = validate_session_template_kwargs(ctk, self.chat_template_text())
+            self._last_chat_notes = list(_notes)
+            for _n in _notes:
+                _log.info(_n)
         decode = self._decode_inputs(kwargs)
 
         if self._session is None:
@@ -888,7 +912,11 @@ class InferenceEngine:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
             ceiling, source = self.session_reach()
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                                policy=lambda: compaction_policy(self._pkg.defaults, self._family))
+                                                policy=lambda: compaction_policy(self._pkg.defaults, self._family),
+                                                chat_template_kwargs=ctk)
+        elif ctk:
+            self._session.chat_template_kwargs.update(ctk)
+        self._carry_thinking(decode, self._session.chat_template_kwargs)
 
         result = play_turn(self._session, message, self._max_tokens(decode),
                            lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
@@ -942,6 +970,7 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
+        self._carry_thinking(decode, chat_template_kwargs)
         tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
@@ -1021,6 +1050,7 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
+        self._carry_thinking(decode, chat_template_kwargs)
         ceiling, source = self.session_reach()
 
         class _NeedsAgentPath(Exception):

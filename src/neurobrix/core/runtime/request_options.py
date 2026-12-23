@@ -50,7 +50,9 @@ class MissingInput(RuntimeError):
 #: engine, the placement) is not among them.
 FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_mode": "--chat/--no-chat",
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
-         "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
+         "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
+         "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
+         "clear_thinking": "--clear-thinking/--no-clear-thinking", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
@@ -195,6 +197,16 @@ def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
             and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
 
 
+def _template_uses_documents(m: Model) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import template_declares_documents
+    return template_declares_documents(m.cache_path)
+
+
+def _template_declares(m: Model, key: str) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import template_declares_kwarg
+    return template_declares_kwarg(m.cache_path, key)
+
+
 def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import declares_thinking
     return given.get("chat_mode") is not False and declares_thinking(m.cache_path, m.defaults)
@@ -278,12 +290,16 @@ def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
 #: What the container decides beyond its family's list.
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
+    "documents": lambda m, g: g.get("chat_mode") is not False and _template_uses_documents(m),
+    "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
+    "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
+    "clear_thinking": lambda m, g: _template_declares(m, "clear_thinking"),
     "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
-    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
+    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
     **{opt: _is_encoder_decoder for opt in (

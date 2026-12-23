@@ -156,7 +156,7 @@ def image_creation_ids(tokenizer, prompt: str, defaults: dict, system: str | Non
 
 
 def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, chat_mode: bool, enable_thinking: bool | None = None,
-                     system: str | None = None):
+                     system: str | None = None, documents=None, controls=None):
     """The prompt's token ids by the autoregressive flow's rule (`_tokenize`): the creation turn of an
     image-AR model (`image_creation_ids`), the HF chat template (the request's `system` text in a turn of its own) when
     chat_mode is on, else a basic encode
@@ -191,8 +191,12 @@ def prompt_token_ids(tokenizer, prompt: str, defaults: dict, is_image_ar: bool, 
         # Priority 2: HF chat_template - ONLY when chat_mode is enabled
         # (TextProcessor parity). Preserves the Triton chat-LLM path
         # (TinyLlama, Qwen3, DeepSeek-MoE all set chat_mode=True).
+        tpl_kwargs = dict(thinking_kwargs)
+        if documents is not None or controls is not None:
+            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, tokenizer_chat_template_text
+            apply_document_kwargs(tpl_kwargs, documents, controls, tokenizer_chat_template_text(tokenizer))
         token_ids = tokenizer.apply_chat_template(
-            request_turns(prompt, system), add_generation_prompt=True, **thinking_kwargs)
+            request_turns(prompt, system), add_generation_prompt=True, **tpl_kwargs)
     elif hasattr(tokenizer, "encode_with_mask"):
         # Priority 3a: basic tokenization WITH special tokens (TextProcessor
         # parity for chat_mode=False models - orpheus, openaudio).
@@ -231,7 +235,8 @@ def container_tokenizer(root: Path):
 
 
 def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None,
-                  system: Optional[str] = None, chat_mode: Optional[bool] = None, tokenizer=None) -> int:
+                  system: Optional[str] = None, chat_mode: Optional[bool] = None, tokenizer=None,
+                  documents=None, controls=None) -> int:
     """The prefill length of `prompt`, and of the request's `system` text, for the container at `root`, by the autoregressive flow's own rule."""
     root = Path(root)
     if defaults is None:
@@ -240,13 +245,15 @@ def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = 
     tok = container_tokenizer(root) if tokenizer is None else tokenizer
     return len(prompt_token_ids(tok, prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
-                                declared_chat_mode(defaults, chat_mode), enable_thinking=enable_thinking, system=system))
+                                declared_chat_mode(defaults, chat_mode), enable_thinking=enable_thinking, system=system,
+                                documents=documents, controls=controls))
 
 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None,
                       system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None,
                       chat_mode: Optional[bool] = None, max_context: Optional[int] = None,
-                      tokenizer=None, check_window: bool = True) -> Optional[int]:
+                      tokenizer=None, check_window: bool = True,
+                      documents=None, controls=None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
     variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; any
@@ -268,7 +275,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
             return None
         from neurobrix.core.flow.audio_utils import words_to_say
         seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system,
-                                chat_mode=chat_mode, tokenizer=tokenizer)
+                                chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls)
     if check_window:
         refuse_past_window(seq_len, defaults, asked, max_context=max_context)
     return seq_len

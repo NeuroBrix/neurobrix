@@ -44,7 +44,7 @@ def _gen(monkeypatch, penalty=1.0, temperature=0.0, prompt=(5, 6, 5), eos=(), co
     g.constraint = constraint
     g.seen = []
     nxt = iter([7, 5, 7, 9, 9, 3])
-    g._sampler = lambda logits, input_ids=None: (g.seen.append(None if input_ids is None else list(input_ids)),
+    g._sampler = lambda logits, input_ids=None, generated_ids=None: (g.seen.append(None if input_ids is None else list(input_ids)),
                                                  _Token(next(nxt)))[1]
     if topk is None:
         monkeypatch.delenv("NBX_DECODE_TOPK", raising=False)

@@ -11,7 +11,7 @@
   ],
   "functions": {
    "src/neurobrix/cli/__init__.py::create_parser": [
-    259,
+    255,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -19,7 +19,7 @@
     3
    ],
    "src/neurobrix/cli/commands/chat.py::cmd_chat": [
-    83,
+    80,
     6
    ],
    "src/neurobrix/cli/commands/coverage.py::_fields_of": [
@@ -36,10 +36,6 @@
    ],
    "src/neurobrix/cli/commands/registry.py::_import_body": [
     166,
-    4
-   ],
-   "src/neurobrix/cli/commands/registry.py::cmd_list": [
-    72,
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
@@ -463,7 +459,7 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::_template_messages": [
-    30,
+    28,
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [

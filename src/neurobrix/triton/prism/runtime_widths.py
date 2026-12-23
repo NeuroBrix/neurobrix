@@ -566,12 +566,11 @@ class _Rules:
         one fp16 tensor, or an fp16 tensor times a scalar above 1 in magnitude (`TritonDtypeEngine._wrap_mul_safe`, `DtypeEngine._make_mul_safe`)."""
         if name != "mul" or self.c != "float16" or not fl or fl[0][1] != "float16":
             return False
+        from neurobrix.core.runtime.op_arguments import mul_has_large_scalar
         ins = (op.get("input_tensor_ids") or [])[:2]
         if len(ins) == 2:
             return ins[0] == ins[1]
-        scalars = [a.get("value") for a in ((op.get("attributes") or {}).get("args") or [])[:2]
-                   if isinstance(a, dict) and a.get("type") == "scalar"]
-        return any(isinstance(s, (int, float)) and not isinstance(s, bool) and abs(s) > 1.0 for s in scalars)
+        return mul_has_large_scalar(op.get("attributes") or {})
 
     def experts_dtype(self, op, w) -> Optional[str]:
         """A fused MoE op's output dtype, its experts' (its first gate weight's runtime dtype); None for any other op.

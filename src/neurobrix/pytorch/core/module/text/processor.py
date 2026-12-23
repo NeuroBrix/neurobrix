@@ -104,11 +104,19 @@ class TextProcessor:
         # Priority 1: HuggingFace chat_template
         if (chat_mode
             and has_template):
+            tpl_kwargs = dict(thinking_kwargs)
+            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, tokenizer_chat_template_text
+            for _note in apply_document_kwargs(
+                tpl_kwargs, self._resolver.get("global.documents", default=None),
+                self._resolver.get("global.controls", default=None), tokenizer_chat_template_text(self._tokenizer),
+            ):
+                import logging
+                logging.getLogger(__name__).info(_note)
             token_ids = self._tokenizer.apply_chat_template(
                 request_turns(prompt, system),
                 tokenize=True,
                 add_generation_prompt=True,
-                **thinking_kwargs,
+                **tpl_kwargs,
             )
             input_ids = self._place(token_ids, device)
             return input_ids

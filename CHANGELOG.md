@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - STT transcription (#3840): Whisper segment and cross-attention DTW word timestamps, Parakeet NeMo 2.2.0 TDT token/word/segment timestamps, CLI/HTTP output formats (`txt`, `srt`, `vtt`, `tsv`, `json`, `verbose_json`, `timestamp_granularities`), Whisper beam search (`beam_size`, `best_of`, `patience`, `length_penalty`) with per-beam KV cache cloning on both branches, Parakeet TDT `beam` and `maes` (with optional KenLM shallow fusion `ngram_lm_model`/`ngram_lm_alpha`), Canary `audio_llm` beam search on both branches, full Whisper request settings (`clip_timestamps`, `hallucination_silence_threshold`, `carry_initial_prompt`, `suppress_tokens`, `condition_on_previous_text`, thresholds, `max_tokens`), and Prism memory pricing for beam caches and uncached 448-token alignment reread.
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
+### Added
+- **Past-turn reasoning, document RAG, and presence penalty** on both branches, CLI (`run`, `chat`), and HTTP serving:
+  assistant `reasoning_content` is preserved across multi-turn chats and `clear_thinking` can be controlled when the
+  chat template declares it; document-capable templates receive `documents` plus `citations` and `hallucinations`
+  controls (validating required document keys and reporting ignored options to the caller); `presence_penalty` in
+  `[-2.0, 2.0]` penalizes tokens already generated in the current response in vLLM order (repetition, presence, then
+  greedy/temperature, top-k, top-p), and containers declaring `without_thinking` apply that sampling profile when
+  thinking is disabled.
+
 ### Fixed
 - **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
   own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
@@ -21,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
   A certificate without it is still served.
 - A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
+- Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
+  `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,
+  `topology.flow.type`, family contract, or component `weights_index.json` by name instead of substituting empty
+  defaults (`neurobrix list` continues past a damaged installed manifest after reporting it on `stderr`), `"janus"`
+  is no longer accepted as an autoregressive generator class name, and every operation-attribute reader in
+  `recurrent_spec`, `moe_fusion`, `sdpa_layout`, `dead_causal_mask`, `rope_fusion`, `runtime_widths` (both branches),
+  and `sequence_graph_reserve` reads arguments through `core/runtime/op_arguments.py`.
 - Long prompts are no longer truncated silently to `tokenizer_config.model_max_length`: every door (CLI, `/v1/completions`, `/v1/chat/completions`, `--turns`, image, sound, voice) on both engines checks the full rendered prompt against `lm_config.max_position_embeddings` and refuses excess length by name, while diffusion text encoders keep their declared truncation and warn when a prompt is cut.
 - An upscaler is planned at the size its network receives: the image with the border its creator adds, or the creator's
   patch when the network runs over patches. `serve` loads one: no image is known at that moment, and it was refused for

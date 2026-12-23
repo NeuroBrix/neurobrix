@@ -15,19 +15,55 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Collection, Dict, FrozenSet, Mapping, Optional, Sequence
 
+from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.runtime.lm_facts import declared_tables, head_component
 from neurobrix.core.runtime.tied_weights import ties_across
 
 Stored = Callable[[str], Collection[str]]
 
 
+def _graph_declares_stored_weights(root: Path, component: str) -> bool:
+    """True when `components/<component>/graph.json` declares parameter weights not tied to another component."""
+    gp = root / "components" / component / "graph.json"
+    if not gp.is_file():
+        return False
+    graph = json.loads(gp.read_text(encoding="utf-8"))
+    if not isinstance(graph, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {gp} must be a JSON object.")
+    params = {
+        t.get("name") or str(tid).removeprefix("param::")
+        for tid, t in (graph.get("tensors") or {}).items()
+        if isinstance(t, dict) and (t.get("is_parameter") or str(tid).startswith("param::"))
+    }
+    if not params:
+        return False
+    tp = root / "topology.json"
+    if tp.is_file():
+        topo = json.loads(tp.read_text(encoding="utf-8"))
+        if isinstance(topo, dict):
+            params -= set(ties_across(topo, component))
+    return bool(params)
+
+
 def index_of(cache_path: Any) -> Callable[[str], Dict[str, Any]]:
-    """`stored(component)` of the container at `cache_path`: {weight: its index entry}, {} for a component that stores
-    none; each index is read once."""
+    """`stored(component)` of the container at `cache_path`: {weight: its index entry}, {} only for a component whose
+    graph holds no stored weights; refuses a missing or malformed `weights_index.json` otherwise."""
     @lru_cache(maxsize=None)
     def stored(component: str) -> Dict[str, Any]:
-        path = Path(cache_path) / "components" / component / "weights_index.json"
-        return json.loads(path.read_text(encoding="utf-8")).get("tensors") or {} if path.is_file() else {}
+        root = Path(cache_path)
+        where = f"components/{component}/weights_index.json"
+        path = root / where
+        if not path.is_file():
+            if _graph_declares_stored_weights(root, component):
+                raise ContractRefusal(f"ZERO FALLBACK (red line 23): required {where} ({path}) is missing.")
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} ({path}) is not valid JSON: {exc}.") from exc
+        if not isinstance(data, dict):
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} ({path}) must be a JSON object.")
+        return read_fact(data, "tensors", where=where, kind=dict)
     return stored
 
 
