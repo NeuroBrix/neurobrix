@@ -233,6 +233,10 @@ def _add_transducer_flags(p):
 def _add_diffusion_and_thinking_args(p):
     p.add_argument('--steps', type=int, default=None, help='Number of inference steps')
     p.add_argument('--cfg', type=float, default=None, help='Guidance scale')
+    p.add_argument('--cfg-2', type=float, default=None, dest='cfg_2',
+                   help='Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts)')
+    p.add_argument('--control-scale', type=float, default=None, dest='control_scale',
+                   help='VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control)')
     p.add_argument('--image-cfg', type=float, default=None, dest='image_cfg',
                    help='How strongly the images given pull the video (a video model guided by its images)')
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
@@ -254,7 +258,7 @@ def _add_picture_flags(p):
     p.add_argument('--input-video', default=None, dest='input_video',
                    help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
-                   help='Inpainting mask image path (image inpainting mode)')
+                   help='Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip)')
     p.add_argument('--reference-image', default=None, dest='reference_image',
                    help='Style reference image (no model of this version reads one: ignored)')
 

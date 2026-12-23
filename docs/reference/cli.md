@@ -98,7 +98,7 @@ neurobrix run [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -153,6 +153,8 @@ neurobrix run [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -633,7 +635,7 @@ neurobrix calibrate [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -688,6 +690,8 @@ neurobrix calibrate [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -829,7 +833,7 @@ neurobrix drift [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -884,6 +888,8 @@ neurobrix drift [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |

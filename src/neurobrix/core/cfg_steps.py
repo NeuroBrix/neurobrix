@@ -67,10 +67,15 @@ def image_guidance_schedule_of(cache_path: Any, component: str) -> Optional[str]
     return read_fact(config, "image_guidance_schedule", where=where, kind=str, allowed=IMAGE_GUIDANCE_SCHEDULES)
 
 
-def guidance_passes_of(cache_path: Any, topology: dict, image: bool) -> int:
-    """The passes a guided diffusion step makes: [negative, prompt], and before them the negative one without the image
-    when an image is given to a denoiser its creator guides by the image too."""
+def guidance_passes_of(cache_path: Any, topology: dict, image: bool, *, scales=None) -> int:
+    """The passes a guided diffusion step makes: 1 when `scales` are provided and every denoiser scale is neutral,
+    else [negative, prompt], and before them the negative one without the image when an image is given to a denoiser
+    its creator guides by the image too."""
     denoisers = ((topology.get("flow") or {}).get("loop") or {}).get("components") or ()
+    if scales is not None and denoisers:
+        pairs = list(zip(denoisers, scales))
+        if pairs and all(s is not None and not component_guides(cache_path, c, float(s)) for c, s in pairs):
+            return 1
     return 3 if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]) else 2
 
 
@@ -179,11 +184,13 @@ class CFGSteps:
         extract_primary_output_fn: Callable[[str, Any], Any],
         guidance_scale: float = 7.5,
         mode: CFGMode = CFGMode.BATCHED,
+        guidance_scale_2: Optional[float] = None,
     ):
         self._ctx = ctx
         self._execute_component = execute_component_fn
         self._extract_primary_output = extract_primary_output_fn
         self.guidance_scale = guidance_scale
+        self.guidance_scale_2 = guidance_scale_2
         self.mode = mode
         self._cfg_formulas: dict = {}
 

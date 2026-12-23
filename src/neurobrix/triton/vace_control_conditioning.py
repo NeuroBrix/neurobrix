@@ -99,8 +99,8 @@ def build_control(ctx: Any, spec: dict) -> Optional[Tensor]:
     return control
 
 
-def build_scale(spec: dict, dev_idx: int) -> Tensor:
-    """control_hidden_states_scale = ones(len(vace_layers)) as Tensor."""
+def build_scale(spec: dict, dev_idx: int, scale: float) -> Tensor:
+    """control_hidden_states_scale = full(len(vace_layers), scale) as Tensor (Amendment 63 section 2)."""
     import os as _os
     # Diagnostic (default-off, zero impact when unset): NBX_VACE_SCALE_ZERO=1
     # forces the per-layer injection scale to zeros, so the vace-block "hints"
@@ -113,7 +113,7 @@ def build_scale(spec: dict, dev_idx: int) -> Tensor:
         _log.debug("   [NBX-VACE-SCALE] forced to ZEROS (NBX_VACE_SCALE_ZERO=1) - "
                    "vace injection disabled (pure-T2V differential)")
         return Tensor.from_numpy(np.zeros((len(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
-    return Tensor.from_numpy(np.ones((len(spec["vace_layers"]),), dtype=np.float32), device=dev_idx)
+    return Tensor.from_numpy(np.full((len(spec["vace_layers"]),), float(scale), dtype=np.float32), device=dev_idx)
 
 
 def batch_for_cfg(control: Tensor) -> Tensor:
