@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
+  own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
+  A product with a single tile has nothing to choose and asks for no certified setting.
+- **Far fewer settings to certify for matrix products**: their lengths are classed by a measured fraction of an octave. The
+  tables hold 5334 product keys where they held 13268 (V100) and 3541 product keys where they held 12528 (M4 Pro), each still certified for the lengths it answers.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves

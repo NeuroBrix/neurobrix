@@ -3673,3 +3673,26 @@ Not named by the census table `src/neurobrix/config/census/apple/apple_m4_pro/18
 - `matmul_kernel.fp32.json` `(544, 2304, 2048, False, True, 'fp32', 'bf16', 'fp32')`
 
 </details>
+
+## 2026-12-23 08:27 UTC - 19432 certified entries retired: matrix products keyed on their own ladder
+
+The library classes the rows of a `matmul`, a `matmul.addmm` and a `baddbmm` on a ladder of their own (`autotune.buckets.gemm_rows` of the device profile, where each loss is written), and a product the matrix unit takes at its only tile forms no key. No launch asks for these entries any more, and a certifier could not draw them again. Every class top was one before: each entry kept is unchanged, in its order. The census tables and the chunk records are written at the same classes; every other row is unchanged. Reversible record: this file's git history.
+
+| profile | file | retired | kept |
+|---|---|---:|---:|
+| `nvidia/volta` | `matmul.addmm.fp16.json` | 158 | 227 |
+| `nvidia/volta` | `matmul.addmm.fp32.json` | 976 | 156 |
+| `nvidia/volta` | `matmul.fp16.json` | 1429 | 1586 |
+| `nvidia/volta` | `matmul.fp32.json` | 7475 | 2775 |
+| `apple/apple_m4_pro` | `baddbmm.bf16.json` | 1182 | 406 |
+| `apple/apple_m4_pro` | `baddbmm.fp32.json` | 574 | 1184 |
+| `apple/apple_m4_pro` | `matmul.addmm.bf16.json` | 364 | 171 |
+| `apple/apple_m4_pro` | `matmul.addmm.fp32.json` | 360 | 254 |
+| `apple/apple_m4_pro` | `matmul.bf16.json` | 6266 | 1180 |
+| `apple/apple_m4_pro` | `matmul.fp32.json` | 648 | 166 |
+
+| census | product keys before | after | without a stored proof |
+|---|---:|---:|---:|
+| `nvidia/volta` 16g | 13268 | 5334 | 207 |
+| `nvidia/volta` 32g | 13705 | 5466 | 207 |
+| `apple/apple_m4_pro` 18g | 12528 | 3541 | 1118 |

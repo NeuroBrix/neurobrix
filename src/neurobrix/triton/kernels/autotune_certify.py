@@ -296,7 +296,7 @@ def _refuse_unified(qual: str, tuner, key: tuple, card_bytes) -> None:
 # the price of a key: what a certification holds at each of its phases
 # ---------------------------------------------------------------------------
 def unit_owed(qual: str, key: tuple, stored: Optional[Dict[str, Any]]) -> bool:
-    """A served FMA certificate of an `mm` / `addmm` key the matrix unit can take, made before the unit was a
+    """A served certificate of an `mm` / `addmm` key the matrix unit can take, made before the unit was a
     candidate beside the FMA configurations (1.8): its proof names no unit measurement, so the runtime serves the FMA
     kernel where, until 1.8, the unit ran keyless by threshold (2026-11-04: ~880 keys a class, 41 models). The unit's
     tiles are owed - measured beside the stored configuration, kept (the owner's rule 2026-11-03 17:48: only the new
@@ -960,25 +960,56 @@ def _phase(label: str) -> None:
     _log.debug(f"[phase] {_t.strftime('%H:%M:%S')} {label}: rss_now={now/2**20:.0f}MiB peak_rss={peak/2**20:.0f}MiB")
 
 
-def keep_ruled_unit(state: Dict[str, Any], runs: list, units: list, fma_ms: float, what: str) -> None:
-    """The matrix unit's tile an entry names, BY THE RULE (library `autotune_certified.ruled_unit_tile`): which unit
-    runs a launch is never a timing. `runs` (`H.unit_runs`) is not empty exactly where the rule gives the launch to
-    the unit (`launch_keys.matrix_unit_operands` at the drawn rows), one run per tile the profile declares; `units`
-    are those proven against the oracle, timed ((tile, deviation, ms), `sweep_units`). The entry then names the
-    fastest proven tile - the timing chooses only among the declared tiles - so the runtime serves it and refuses
-    nothing. A ruled launch none of whose tiles proves is refused: an entry naming the FMA kernel would be refused at
-    run time. `config` (the FMA sweep) stays in the entry: the directory's format requires it
-    (`autotune_certified` files `cert["config"]`), and the rows of the same key the rule leaves to the FMA kernel (a
-    bucket the unit takes only from its tile's rows up) run it."""
-    if not runs:
-        return
-    if not units:
+def nothing_survives(what: str, candidates: int, excluded: list, unrun: list, tolerance: float) -> RuntimeError:
+    """The refusal of a key none of whose configurations is sound, with the best deviation: "beyond 0.04" cannot
+    distinguish a kernel that misses by a hair from one that is wrong (2026-09-22: 21 depthwise bf16 keys refused, every
+    configuration excluded, and the message named no number to act on). A `tolerance` of 0 is legitimate, a profile may
+    demand an exact match: no ratio is written then."""
+    if not excluded and unrun:
+        return RuntimeError(f"{what}: no config could run ({len(unrun)} of {candidates}; first: {unrun[0]['error']})")
+    best = min((e["deviation"] for e in excluded), default=float("nan"))
+    ratio = f", {best / tolerance:.1f}x tolerance" if tolerance else " against an EXACT-match tolerance"
+    return RuntimeError(f"{what}: every config diverges from the fp64 oracle beyond {tolerance:g} (best {best:.3g}{ratio}; "
+                        f"{len(excluded)} excluded, {len(unrun)} could not run"
+                        + (f"; first error: {unrun[0]['error']}" if unrun else "") + ")")
+
+
+def first_sound(launch, configs: list, oracle, tolerance: float) -> Tuple[list, list, list]:
+    """`LaunchUnderTest.sweep` stopped at the first configuration the oracle accepts, for a launch the rule gives to the
+    matrix unit: the kernel these configurations tune never runs it, so they are not compared. One proven right is kept
+    because the directory's format requires a `config`, and because the same key at a launch the rule leaves to that
+    kernel (an `addmm` whose bias is a whole matrix) runs it."""
+    excluded, unrun = [], []
+    for cfg in configs:
+        accepted, out, failed = launch.sweep([cfg], oracle, tolerance)
+        excluded, unrun = excluded + out, unrun + failed
+        if accepted:
+            return accepted, excluded, unrun
+    return [], excluded, unrun
+
+
+def unit_contenders(launch, runs: list, oracle, tolerance: float, excluded: list, unrun: list, what: str) -> list:
+    """(tile, deviation, 0.0) for each of the matrix unit's `runs` (`H.unit_runs`) proven against the oracle: the rows the
+    pass then times in the place of the configurations. Refused when none proves: an entry naming no tile would be
+    refused at run time."""
+    proven = launch.sweep_units(runs, oracle, tolerance, lambda _run: 0.0, excluded, unrun)
+    if not proven:
         raise RuntimeError(f"{what}: the rule gives this launch to the matrix unit, and none of the profile's "
                            f"{len(runs)} unit tile(s) proved against the oracle (excluded or unrun: see the entry)")
-    utile, udev, ums = min(units, key=lambda t: t[2])
-    state["unit_measured"] = {"tiles": [{"tile": t, "deviation": d, "ms": m} for t, d, m in units],
-                              "fma_best_ms": fma_ms, "chosen": "unit", "by": "rule"}
-    state["unit"] = {"tile": utile, "deviation": udev, "best_ms": ums, "fma_best_ms": fma_ms}
+    return proven
+
+
+def keep_ruled_unit(state: Dict[str, Any], timed: list) -> None:
+    """The matrix unit's tile an entry names, BY THE RULE (library `autotune_certified.ruled_unit_tile`): which unit
+    runs a launch is never a timing. `timed` holds the profile's declared tiles proven against the oracle, (tile,
+    deviation, ms), the fastest first; empty where the rule leaves the launch to the tuned kernel, and nothing is
+    written. The timing chooses only among the declared tiles, so the runtime serves the entry and refuses nothing."""
+    if not timed:
+        return
+    tile, deviation, ms = timed[0]
+    state["unit_measured"] = {"tiles": [{"tile": t, "deviation": d, "ms": m} for t, d, m in timed],
+                              "chosen": "unit", "by": "rule"}
+    state["unit"] = {"tile": tile, "deviation": deviation, "best_ms": ms}
 
 
 #: `certify_key(keep_unit=...)` left out: the matrix unit's tile is chosen among the profile's declared tiles
@@ -1021,6 +1052,11 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     """Run every candidate of `tuner` on this key's inputs, compare each to the
     fp64 oracle, exclude beyond `tolerance`, time the rest; the entry (config,
     proof, excluded) for the directory. Raises when nothing survives.
+
+    The candidates are what the launch can run. Where the library's launch rule gives it to the matrix unit
+    (`H.unit_runs`, read from `launch_keys.matrix_unit_operands` as the launch itself reads it), they are the unit's
+    declared tiles, and `best_ms` is the unit's: the configurations of the kernel it replaces are not timed
+    (`first_sound`). On a V100 they were 17 of the 19 candidates of an fp16 product.
 
     With `only_config` (a stored configuration, as the directory records it) the
     candidates are THAT one configuration: the oracle and one timing under the
@@ -1093,31 +1129,17 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
         # every config run once on a poisoned output, measured against the oracle on its windows, its run timed
         launch = H.LaunchUnderTest(tuner, args, kwargs, out_name, qual)
         t_runs = time.time()
-        results, excluded, unrun = launch.sweep(configs, oracle, tolerance)
+        runs = H.unit_runs(tuner, args, kwargs)
+        if keep_unit is not _CHOOSE_UNIT:
+            runs = shipped_unit_runs(runs, keep_unit, f"{qual} at {key!r}")
+        results, excluded, unrun = (first_sound if runs else H.LaunchUnderTest.sweep)(launch, configs, oracle, tolerance)
         _phase("deviation measured")
         if not results:
-            if not excluded and unrun:
-                raise RuntimeError(f"{qual} at {key!r}: no config could run ({len(unrun)} of {len(configs)}; "
-                                   f"first: {unrun[0]['error']})")
-            # The deviations are the whole diagnosis and were being thrown away: "beyond 0.04"
-            # cannot distinguish a kernel that misses by a hair from one that is wrong, and the
-            # two have nothing to do with each other. The BEST config's deviation says which
-            # (2026-09-22: 21 depthwise bf16 keys refused, every config excluded, and the
-            # message named no number to act on).
-            best = min((e["deviation"] for e in excluded), default=float("nan"))
-            # `tolerance` of 0 is legitimate - a profile may demand an exact match - and
-            # `_tolerance` accepts it (it refuses a MISSING one, not a zero one). Dividing by
-            # it would raise ZeroDivisionError INSIDE this error path and replace the
-            # diagnosis with a traceback: exactly the failure this message was added to fix
-            # (the rack found it on a277dd39, 2026-09-23; latent, no profile declares 0 today).
-            ratio = f", {best / tolerance:.1f}x tolerance" if tolerance else " against an EXACT-match tolerance"
-            raise RuntimeError(f"{qual} at {key!r}: every config diverges from the fp64 oracle beyond {tolerance:g} "
-                               f"(best {best:.3g}{ratio}; "
-                               f"{len(excluded)} excluded, {len(unrun)} could not run"
-                               + (f"; first error: {unrun[0]['error']}" if unrun else "") + ")")
+            raise nothing_survives(f"{qual} at {key!r}", len(configs), excluded, unrun, tolerance)
         state["t_runs"] = round(time.time() - t_runs, 3)
         t_bench = time.time()
-        contenders = _contenders(results)
+        contenders = (unit_contenders(launch, runs, oracle, tolerance, excluded, unrun, f"{qual} at {key!r}")
+                      if runs else _contenders(results))
         # STABILITY REGIME. The candidate timings below decide `best_ms` by
         # comparison, so they are only comparable if the machine held still
         # across them. On an NVIDIA rack that is the clock lock, read at entry.
@@ -1153,8 +1175,10 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             finally:
                 tuner.run = certifying_run
 
-        def _time_one(cfg):
-            return launch.time(cfg, bench)
+        def _time_one(candidate):
+            if not runs:
+                return launch.time(candidate, bench)
+            return float(bench(next(run for tile, run in runs if tile == candidate)))
 
         if _regime_kind == "witness":
             timed, state["stability_witness"] = witnessed_bench(
@@ -1163,19 +1187,14 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
             timed = sorted(((cfg, dev, _time_one(cfg)) for cfg, dev, _run_s in contenders),
                            key=lambda t: t[2])
         state["t_bench"] = round(time.time() - t_bench, 3)
-        best, dev, ms = timed[0]
-        # THE MATRIX UNIT, BY THE RULE (`keep_ruled_unit`): a launch the rule gives to the unit names the fastest of
-        # the profile's declared unit tiles proven here, whatever the FMA configurations time.
-        runs = H.unit_runs(tuner, args, kwargs)
-        if keep_unit is not _CHOOSE_UNIT:
-            runs = shipped_unit_runs(runs, keep_unit, f"{qual} at {key!r}")
-        keep_ruled_unit(state, runs, launch.sweep_units(runs, oracle, tolerance, bench, excluded, unrun), ms,
-                        f"{qual} at {key!r}")
-        state.update({"config": H.config_dict(best), "deviation": dev, "best_ms": ms,
+        best, dev = (results if runs else timed)[0][:2]
+        keep_ruled_unit(state, timed if runs else [])
+        state.update({"config": H.config_dict(best), "deviation": dev, "best_ms": timed[0][2],
                       "second_ms": timed[1][2] if len(timed) > 1 else None,
                       "candidates": len(configs), "accepted": len(results), "benched": len(contenders),
                       "excluded": excluded, "unrun": unrun,
-                      "timings": [{"config": H.config_dict(c), "deviation": d, "ms": m} for c, d, m in timed]})
+                      "timings": [] if runs else
+                      [{"config": H.config_dict(c), "deviation": d, "ms": m} for c, d, m in timed]})
         tuner.cache[key] = best
         state["best_config"] = best
         state["launches"] = 1
@@ -1762,6 +1781,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
     # Certifications reach their file at a BOUNDED SHARE of the pass (`_BoundedWriter`); every
     # pending one is written before this function returns, on every path.
     writer = _BoundedWriter(vendor, profile, generators=generators)
+    shapes = keys_a_launch_forms(shapes, summary, log)
     try:
         return _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, reprove_unclocked,
                              reprove_generator, certifying_device, certifying_class, budget_bytes,
@@ -1770,6 +1790,19 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
                              shipped_root=shipped_root)
     finally:
         writer.flush_all()
+
+
+def keys_a_launch_forms(shapes: Dict[str, list], summary: Dict[str, Any], log) -> Dict[str, list]:
+    """`shapes` without the keys that leave a certificate nothing to choose (`launch_keys.key_has_a_choice`, the rule the
+    launch itself reads): no launch forms them, so an older list or tree that holds some asks for proofs nothing reads."""
+    has_a_choice = _tuning.launch_keys().key_has_a_choice
+    kept = {qual: [k for k in keys if has_a_choice(qual, k)] for qual, keys in shapes.items()}
+    dropped = sum(map(len, shapes.values())) - sum(map(len, kept.values()))
+    if dropped:
+        summary["without_choice"] = dropped
+        log(f"[certify] {dropped} key(s) left out: the matrix unit takes their launch at the only tile the profile "
+            f"declares, so no launch asks for them")
+    return kept
 
 
 _WRITE_SHARE = 0.10     # a certified file's rewrites may cost at most a tenth of the certifier's time
