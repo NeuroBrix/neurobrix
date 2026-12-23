@@ -396,3 +396,11 @@ def test_the_creator_s_programs_read_japanese(tmp_path, monkeypatch):
     programs = brick.Misaki(_facts(tmp_path, max_phonemes=510, chunk_chars=400, **JAPANESE_BLOCK))
     assert {text: programs.read(text, "j", None)["phonemes"] for text in JAPANESE} == JAPANESE
     programs.close()
+
+
+def test_a_request_names_each_language_as_its_creator_does():
+    """`ALIASES` of kokoro `pipeline.py`, in any case; the name the programs give Mandarin is taken too."""
+    creators = {"en-us": "a", "en-gb": "b", "es": "e", "fr-fr": "f", "hi": "h", "it": "i", "pt-br": "p", "ja": "j", "zh": "z"}
+    assert {name: letter for letter, name in brick.ASKED.items()} == creators
+    facts = type("Facts", (), {"languages": list(creators.values()), "dictionaries": {}})
+    assert {name: brick.language_asked(name.upper(), facts) for name in creators} == creators and brick.language_asked("cmn", facts) == "z"

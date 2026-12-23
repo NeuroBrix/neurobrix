@@ -19,6 +19,8 @@ from neurobrix.core.config.container_contract import ContractRefusal, read_count
 
 #: contract 2.6 `languages`, the letter the creator gives a language -> the name the programs know it by
 LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja", "p": "pt-br", "z": "cmn"}
+#: the names a request gives them, the creator's own: the programs' but for Mandarin, taken by both
+ASKED = {letter: {"cmn": "zh"}.get(name, name) for letter, name in LANGUAGES.items()}
 ENGLISH = ("a", "b")
 #: the tokens a segment is closed in: one mark before its phonemes, one after
 ENDS = 2
@@ -135,9 +137,9 @@ def language_asked(asked: str, facts: FrontEnd) -> str:
 
 
 def _letter_asked(asked: str, facts: FrontEnd) -> str:
-    letter = {name: letter for letter, name in LANGUAGES.items()}.get(str(asked).lower(), str(asked).lower())
+    letter = {name: letter for names in (LANGUAGES, ASKED) for letter, name in names.items()}.get(str(asked).lower(), str(asked).lower())
     if letter not in facts.languages:
-        served = ", ".join(f"{LANGUAGES[known]} ({known})" for known in facts.languages)
+        served = ", ".join(f"{ASKED[known]} ({known})" for known in facts.languages)
         raise RuntimeError(f"ZERO FALLBACK: --language {asked!r}: this model speaks {served}.")
     return letter
 
