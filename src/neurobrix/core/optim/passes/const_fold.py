@@ -27,6 +27,8 @@ Deliberate exclusions (evidence-driven, recorded in the design doc):
 
 from __future__ import annotations
 
+import logging
+
 # Mirrors analyzer.py - ops whose output is not a pure function of
 # their inputs. Never foldable.
 _NONDETERMINISTIC = {
@@ -41,6 +43,8 @@ _VIEW_OWNED = {"aten::t", "aten::transpose", "aten::permute",
                "aten::detach"}
 
 _MUTATING_SUFFIX = "_"
+
+_log = logging.getLogger(__name__)
 
 PLAN_KEY = "_optim_const_fold"
 PASS_NAME = "const_fold"
@@ -198,3 +202,12 @@ def plan_const_fold(dag: dict) -> dict | None:
         "frontier_tids": sorted(set(frontier_tids)),
         "releasable_tids": sorted(releasable),
     }
+
+
+def annotate(dag: dict, component: str) -> None:
+    """The plan written on `dag` for each engine to lower, and said: a gate run must prove its ON arm was on."""
+    plan = plan_const_fold(dag)
+    if plan:
+        dag[PLAN_KEY] = plan
+        _log.debug(f"[Optim] const_fold: {len(plan['op_uids'])} ops -> {len(plan['frontier_tids'])} bind-time "
+                   f"constants ({component})")

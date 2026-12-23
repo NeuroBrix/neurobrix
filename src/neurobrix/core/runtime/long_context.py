@@ -75,7 +75,7 @@ def yarn_scale(factor: float, attention_factor: Optional[float] = None) -> float
 
 
 def yarn_inv_freq(inv_freq: np.ndarray, *, factor: float, original_max_position_embeddings: int,
-                  rope_theta: float, beta_fast: float = 32.0, beta_slow: float = 1.0) -> np.ndarray:
+                  rope_theta: float, beta_fast: float, beta_slow: float) -> np.ndarray:
     """Compute YaRN `inv_freq` from the graph's native `inv_freq` (Amendment 61 §4, float32 little-endian)."""
     inv_f32 = np.asarray(inv_freq, dtype=np.float32)
     d = int(inv_f32.shape[0]) * 2

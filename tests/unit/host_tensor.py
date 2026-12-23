@@ -4,15 +4,30 @@ different dtypes is refused, as nothing here should rely on a promotion."""
 from types import SimpleNamespace
 
 import numpy as np
-import torch
 
-_TORCH = {name: getattr(torch, name) for name in ("float32", "float64", "float16", "bfloat16", "int64", "bool")}
+_DTYPES = {
+    "float32": np.float32,
+    "float64": np.float64,
+    "float16": np.float16,
+    "bfloat16": np.float32,
+    "int64": np.int64,
+    "bool": np.bool_,
+}
 _FLOATS = ("float32", "float64", "float16", "bfloat16")
 
 
 def _rounded(array, dtype):
-    held = torch.from_numpy(np.array(array)).to(_TORCH[dtype])
-    return (held.float() if dtype == "bfloat16" else held).numpy()
+    if dtype == "bfloat16":
+        f32 = np.ascontiguousarray(np.asarray(array, dtype=np.float32))
+        u = f32.view(np.uint32)
+        lsb = (u >> np.uint32(16)) & np.uint32(1)
+        u_bf16 = np.where(
+            np.isnan(f32),
+            u | np.uint32(0x00400000),
+            (u + np.uint32(0x7FFF) + lsb) & np.uint32(0xFFFF0000),
+        )
+        return u_bf16.view(np.float32)
+    return np.asarray(array, dtype=_DTYPES[dtype])
 
 
 def _name(dtype):
@@ -39,7 +54,7 @@ class HostTensor:
         return self.dtype in _FLOATS
 
     def to(self, target):
-        if _name(target) not in _TORCH:                                          # a device
+        if _name(target) not in _DTYPES:                                         # a device
             return HostTensor(self.array, self.dtype, target)
         # the same dtype is the same tensor, as in the library
         return self if _name(target) == self.dtype else HostTensor(self.array, _name(target), self.device)
@@ -104,11 +119,11 @@ class HostTensor:
 
     @staticmethod
     def from_numpy(array, dtype=None, device=None):
-        if array.dtype == np.uint16:                      # bfloat16 bits
-            array = torch.from_numpy(array.astype(np.int32)).to(torch.int32)
-            array = (array << 16).view(torch.float32).numpy()
-            return HostTensor(array, "bfloat16", device)
-        return HostTensor(array, str(array.dtype), device)
+        arr = np.asarray(array)
+        if arr.dtype == np.uint16:                        # bfloat16 bits
+            f32 = (arr.astype(np.uint32) << np.uint32(16)).view(np.float32)
+            return HostTensor(f32, "bfloat16", device)
+        return HostTensor(arr, str(arr.dtype), device)
 
 
 HOST = SimpleNamespace(index=0, type="cpu", kind="cpu")

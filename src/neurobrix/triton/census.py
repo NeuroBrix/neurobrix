@@ -93,10 +93,8 @@ def pace(length: int) -> int:
         return 0
     try:
         from nbxtensor.tuning import autotune_bucket
-        bucket_of = autotune_bucket().bucket_of
         nxt = int(length) + 1
-        top = max(int(bucket_of(dim, nxt)) for dim in ("M", "N", "K"))
-        return max(0, top - nxt)
+        return max(0, int(autotune_bucket().class_end(nxt)) - nxt)      # the nearest top of every ladder: no class is skipped
     except Exception:  # noqa: BLE001 - no ladder: every position is its own key, nothing to skip
         return 0
 
