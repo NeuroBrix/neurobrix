@@ -125,10 +125,7 @@ class _DaemonsChat:
     commands = COMMANDS
 
     def __init__(self, client, gen_kwargs: dict):
-        self._client, self._asked = client, gen_kwargs
-
-    def new(self) -> None:
-        self._client.new_chat()
+        self._client, self._asked, self.new = client, gen_kwargs, client.new_chat
 
     def add(self, sense: str, path: str) -> str:
         return f"this model reads no {sense}: the file is ignored"
