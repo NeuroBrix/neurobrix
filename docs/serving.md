@@ -460,6 +460,17 @@ A voice that reads phonemes takes, in `POST /v1/audio/speech`:
 | `phonemes_only` | `true`: the answer is JSON, the text and the phonemes of each part said at once, and no sound |
 | `word_timestamps` | `true`: the answer is JSON, the sound in base64 (`audio`) with the text, the phonemes and, in English, when each word is said |
 
+A voice drawn code by code takes these:
+
+| Key | What it says |
+|---|---|
+| `language`, `tts_model` | the language of the text, and which of its speech models speaks, for a voice that holds several (Chatterbox) |
+| `exaggeration` | how strongly it acts the text, 0.5 as recorded (Chatterbox) |
+| `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `max_tokens` | its draws, those its creator's program reads |
+| `input_audio` | a sound (a data URL) said again in the voice of `reference_audio`, in the place of `input` (Chatterbox) |
+| `reference_audio`, `reference_text` | one recording and its words, or a list of each, in the same order (OpenAudio-S1) |
+| `voice`: `"none"` | the text in no voice of the model's list (Orpheus) |
+
 `GET /v1/capabilities` says in `speech` which of them the loaded model reads. The other models ignore them.
 
 `stream: true` sends the WAV while it is made, for a voice whose creator gives its sound piece by piece (`speech.stream` in

@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A sound given while it is made**: `--stream` writes its file, and `stream: true` sends it over HTTP, piece by piece, for
   the voices whose creators give theirs so: a segment, a window of audio tokens or a token at a time. The samples are the
   whole sound's own.
+- **A voice drawn code by code takes all its creator offers**, on the command line and over HTTP: a text in any of the
+  languages its model holds (`--language`), each read as its creator reads it, and which of its speech models speaks
+  (`--tts-model`); how strongly it acts the text (`--exaggeration`); `--min-p` beside the other draws; a sound said again in
+  another voice (`--audio`, `input_audio`); several recordings of the voice to copy, each with its words, given in one
+  load of the encoder; and a text in no voice (`--speaker none`). `neurobrix import` and `neurobrix setup` install the
+  programs a language is read with, each checked file by file, in a folder no other program sees.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
