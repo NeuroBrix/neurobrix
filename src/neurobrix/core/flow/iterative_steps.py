@@ -108,6 +108,22 @@ class IterativeSteps:
         if self._i2v_condition is not None:
             self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
 
+    def _skips_absent_optional_media(self, comp_name: str) -> bool:
+        """True when a pre_loop component is wired in `topology.json` to an optional media input
+        (`global.image` / `global.video`) that the request did not provide."""
+        topo = self.ctx.pkg.topology
+        comps = topo.get("components") or {}
+        inputs = (comps.get(comp_name) or {}).get("inputs")
+        src_vars = set(inputs.values()) if isinstance(inputs, dict) else set()
+        for conn in topo.get("connections") or ():
+            if isinstance(conn, dict) and str(conn.get("to") or "").startswith(f"{comp_name}."):
+                src_vars.add(conn.get("from"))
+        media = src_vars & {"global.image", "global.video"}
+        if not media:
+            return False
+        resolved = self.ctx.variable_resolver.resolved
+        return all(resolved.get(var) is None for var in media)
+
     def _encode_told_images(self, comp_name: str) -> bool:
         """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives (or on
         the clip of its video), and keep each latent under its place; with no image it does not run. False for any other component, left to run."""

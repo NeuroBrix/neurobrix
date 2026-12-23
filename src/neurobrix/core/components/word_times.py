@@ -1,5 +1,5 @@
 """When each word of a spoken text is said, from the frames its phonemes last (container contract
-`generation.word_timestamps`, method `predicted_durations`): the creator's own count, hexgrad/kokoro
+`word_timestamps`, method `predicted_durations`): the creator's own count, hexgrad/kokoro
 `kokoro/pipeline.py` `join_timestamps`. Pure Python: no tensor passes here."""
 from __future__ import annotations
 

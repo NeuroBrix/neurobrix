@@ -203,7 +203,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             do_cfg: Whether CFG is enabled
         """
         for comp_name in pre_loop:
-            if not self._encode_told_images(comp_name):
+            if not self._encode_told_images(comp_name) and not self._skips_absent_optional_media(comp_name):
                 self._execute_component(comp_name, "pre_loop", None)
 
             # The embedding is finalized before the CFG reads it; a component that reads no prompt has nothing to finalize.

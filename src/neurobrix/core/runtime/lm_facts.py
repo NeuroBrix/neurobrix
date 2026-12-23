@@ -195,8 +195,7 @@ def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
     flow = topology.get("flow") or {}
     kind = flow.get("type")
     if kind == "encoder_decoder":
-        gen = (defaults or {}).get("generation") if isinstance((defaults or {}).get("generation"), Mapping) else {}
-        search_cfg = gen.get("search") if isinstance(gen.get("search"), Mapping) else {}
+        search_cfg = (defaults or {}).get("search") if isinstance((defaults or {}).get("search"), Mapping) else {}
         from_cli = bool((resolved or {}).get("global.from_cli", False))
         beam = (resolved or {}).get("global.beam_size")
         if beam is None and from_cli:
