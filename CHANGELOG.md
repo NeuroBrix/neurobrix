@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A served image or video request of another size, frame count or batch than the one the daemon planned is planned again before its first step, on both engines, or refused by name before it when no plan holds it. It used to run every step under the first plan and could be refused at the decoder. A request at the planned size plans nothing.
+- **A mixture-of-experts model is planned on the expert layer it runs.** The time and hand-over estimates still read the
+  experts one by one as they were written at build time, and a short prompt was refused.
+- A model whose creator sets its tokenizer no length is read as such: its text is neither cut nor padded.
 - **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
   the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
   from the container like every other part.

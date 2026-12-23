@@ -1904,7 +1904,9 @@ class PrismSolver:
                 "prices the request it serves, and none is assumed.")
 
         neural_components = sorted(neural_components, key=lambda c: c.name)
-        self._neural_components = neural_components
+        # the components as the engines run them (`_graph_as_executed`), the one list every later size is read on: the
+        # build's unrolled experts carry its own routing as numbers, no size at another request
+        self._neural_components = [self._graph_as_executed(c, container) for c in neural_components]
 
         # vae_scale is a MODEL property: the container's own declaration (`_declared_vae_scale`)
         # replaces whatever the caller passed. No VAE (an LLM, an upscaler) leaves it untouched.

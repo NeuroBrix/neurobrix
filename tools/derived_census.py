@@ -169,6 +169,24 @@ def walked_lengths(greatest: dict, derive, what: str) -> set:
     return found
 
 
+def walked_fed_lengths(fed: dict, made: dict, graph_of, symbols: dict, derive, what: str) -> set:
+    """The launches `derive(symbols)` gives a component at every length its producers may hand it. `fed`:
+    `connections.lengths_fed`; `made` {producer: its symbols' values, a length it makes at the greatest}; `symbols`: the
+    component's own values, those of `fed` replaced at each length walked (`walked_lengths`)."""
+    from neurobrix.core.runtime import symexpr
+    from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
+    greatest = {(producer, sid): made[producer][sid] for producer, extent in fed.values()
+                for sid in output_symbols(graph_of(producer)) if mentioned_symbols(extent, {sid})}
+
+    def at_lengths(at_n):
+        here = {**symbols}
+        for sid, (producer, extent) in fed.items():
+            known = {**made[producer], **{s: n for (of, s), n in at_n.items() if of == producer}}
+            here[sid] = symexpr.evaluate(extent, lambda s, _node=None, known=known: known[s], symexpr.SHAPE)
+        return derive(here)
+    return walked_lengths(greatest, at_lengths, what)
+
+
 def _fixed_tensors(g: dict) -> set:
     """Tensors computed from parameters and constants alone: they cannot depend on the request,
     so their shape is the built one, whatever their annotation says (Flex's transposed
@@ -848,14 +866,9 @@ def born_lengths(model: str, comp: str, cdtype: str, mode: str) -> list:
 _BORN_LENGTHS = {}       # {(model, comp, cdtype, mode): (the graph, its groups)}
 
 
-def _arg(o: dict, i: int, name: str = None):
-    """An op's built argument by position (its value for a scalar or a list), or by its
-    recorded attribute name; None when absent."""
-    at = o.get("attributes") or {}
-    if name is not None and name in at:
-        v = at[name]
-        return v.get("value") if isinstance(v, dict) else v
-    a = at.get("args") or []
+def _arg(o: dict, i: int):
+    """An op's built argument by position (its value for a scalar or a list); None when absent."""
+    a = (o.get("attributes") or {}).get("args") or []
     if i < len(a) and isinstance(a[i], dict) and a[i].get("type") != "tensor":
         return a[i].get("value")
     return None
@@ -2336,9 +2349,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # through `ActivationProfiler.build_symbol_map` at the request (no placement floor).
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
-    from neurobrix.core.runtime import symexpr
     from neurobrix.core.runtime.connections import lengths_fed
-    from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
     from neurobrix.triton.prism.profiler import ActivationProfiler
     if "op_level_tiling_ops" not in plan:
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
@@ -2404,23 +2415,16 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # holds the greatest one; every shorter one is keyed too.
         fed = lengths_fed(topo, comp, lambda c_: raw_graph(a.model, c_))
         if fed:
-            made, greatest = {}, {}
-            for producer in {p_ for p_, _e in fed.values()}:
-                pg = raw_graph(a.model, producer)
-                made[producer] = ActivationProfiler(pg).build_symbol_map(ic, placement_floor=False)
-                greatest.update({(producer, s_): made[producer][s_] for s_ in output_symbols(pg)
-                                 if any(p_ == producer and mentioned_symbols(e_, {s_}) for p_, e_ in fed.values())})
+            made = {p_: ActivationProfiler(raw_graph(a.model, p_)).build_symbol_map(ic, placement_floor=False)
+                    for p_, _e in fed.values()}
 
-            def at_lengths(at_n, comp=comp, c=c, syms=syms, fed=fed, made=made):
-                here = {**syms}
-                for sid, (p_, extent) in fed.items():
-                    known = {**made[p_], **{s_: n for (q_, s_), n in at_n.items() if q_ == p_}}
-                    here[sid] = symexpr.evaluate(extent, lambda s_, _node=None, known=known: known[s_], symexpr.SHAPE)
+            def at_symbols(here, comp=comp, c=c):
                 return derive_component(a.model, comp, c["dtype"], a.mode, here, prof.has_native_bf16, budget, min_rows,
                                         max_chunks, unhandled, tiling=plan_tiling(plan, comp)[0],
                                         tiled_tf=plan_tiling(plan, comp)[1])
             derived.update((uid, q_, C.key_repr(key)) for uid, q_, key in
-                           walked_lengths(greatest, at_lengths, f"{a.model}/{comp}"))
+                           walked_fed_lengths(fed, made, lambda c_: raw_graph(a.model, c_), syms, at_symbols,
+                                              f"{a.model}/{comp}"))
         for comp_v, b in cut_bindings(a.model, comp, g, syms, plan):
             # A temporal stream's chunks run on piece executors that carry no op-level tiling (the plan's op-level
             # cut was sized on the clip's whole extent; the chunk is priced and run untiled): derived untiled too.

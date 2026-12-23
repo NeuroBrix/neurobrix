@@ -15,7 +15,8 @@ from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer, frame_ids,
 from neurobrix.core.runtime.prompt_length import sft_generation_ids
 from tests.unit.tokenizer_facts import BASE, config, facts
 
-NULLABLE = {k for k, v in BASE.items() if v is None}
+#: null at the contract: the keys the base writes null, and the length of a tokenizer its creator sets none
+NULLABLE = {k for k, v in BASE.items() if v is None} | {"model_max_length"}
 
 
 @pytest.mark.parametrize("key", sorted(BASE))
@@ -61,6 +62,15 @@ def test_truncation_keeps_the_creators_special_tokens_and_cuts_on_its_side(side,
 def test_padding_goes_on_the_creators_side_with_its_pad_id(side, ids, mask):
     out = frame_ids([5], facts(pad_token_id=0, padding_side=side), 3, padding=True, add_special_tokens=True)
     assert (out["input_ids"], out["attention_mask"]) == (ids, mask)
+
+
+def test_a_tokenizer_its_creator_sets_no_length_cuts_and_pads_nothing():
+    """`model_max_length` null (contract 2.3): the whole text between its special tokens, whatever the padding asked."""
+    f = facts(model_max_length=None, bos_token_id=1, eos_token_id=2, add_bos_token=True, add_eos_token=True,
+              pad_token_id=0)
+    long = list(range(5, 5005))
+    assert frame_ids(long, f, f.model_max_length, padding=True, add_special_tokens=True) == {
+        "input_ids": [1, *long, 2], "attention_mask": [1] * 5002}
 
 
 def test_a_list_of_stop_ids_is_not_an_eos_to_append():

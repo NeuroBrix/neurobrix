@@ -96,8 +96,8 @@ def _engine(branch, net, monkeypatch, told=9, persistent=False):
         dtype, device = "float32", "cuda:0"
         monkeypatch.setattr(module, "Tensor", HostTensor)
         monkeypatch.setattr(logits_head, "transfer_tensor", lambda t, place: t)
-    monkeypatch.setattr(module, "release_flow_memory", lambda device: None)
-    ran = {"memory": 0, "scorer": 0, "loaded": [], "gone": []}
+    ran = {"memory": 0, "scorer": 0, "loaded": [], "gone": [], "released": []}
+    monkeypatch.setattr(module, "release_flow_memory", ran["released"].append)
 
     def memory(fed):
         ran["memory"] += 1
@@ -141,6 +141,7 @@ def test_the_tokens_are_the_creators(branch, monkeypatch):
         lengths.add(len(expected))
     assert ran["sound"] == (True, [STAGES[0]]) and min(lengths) < 3 and max(lengths) > 7
     assert ran["loaded"] == ran["gone"] == ["ears", "memory", "scorer"]
+    assert ran["released"] == [engine.ctx.primary_device]
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
@@ -148,6 +149,44 @@ def test_a_served_transducer_keeps_its_weights(branch, monkeypatch):
     engine, ran = _engine(branch, Net(0), monkeypatch, persistent=True)
     engine.execute()
     assert ran["loaded"] and not ran["gone"]
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_request_the_search_cannot_answer_and_a_silent_encoder_are_refused(branch, monkeypatch):
+    engine, _ = _engine(branch, Net(0), monkeypatch)
+    engine.ctx.variable_resolver.resolved["global.task"] = "translate"
+    with pytest.raises(RuntimeError, match="translate"):
+        engine.execute()
+    engine, _ = _engine(branch, Net(0), monkeypatch)
+    engine._execute_component = lambda name, phase, step: None
+    with pytest.raises(RuntimeError, match="'ears' gave no vectors"):
+        engine.execute()
+
+
+@pytest.mark.parametrize("branch, read, write", [
+    ("pytorch", "preprocess_audio_input", "postprocess_text_output"),
+    ("triton", "preprocess_audio_input_np", "postprocess_text_output_np")])
+def test_each_branch_reads_the_sound_and_writes_the_text_through_its_own_bricks(branch, read, write, monkeypatch):
+    engine, _ = _engine(branch, Net(0), monkeypatch)
+    del engine._read_sound, engine._write_text
+    import sys
+    module, called = sys.modules[type(engine).__module__], []
+    monkeypatch.setattr(module, read, lambda *given: called.append(given))
+    monkeypatch.setattr(module, write, lambda *given: called.append(given))
+    engine.execute()
+    assert called == [(engine.ctx, FLOW["audio"], [STAGES[0]]), (engine.ctx,)]
+
+
+@pytest.mark.parametrize("module", ["neurobrix.pytorch.core.flow.audio_utils", "neurobrix.triton.core.flow.audio_utils"])
+def test_tokens_with_no_tokenizer_to_write_them_are_refused(module):
+    import importlib
+    write = importlib.import_module(module).postprocess_text_output
+    resolved = {}
+    ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved=resolved), modules={})
+    write(ctx)                                                             # no tokens: no text to write
+    resolved["global.generated_token_ids"] = [1, 2]
+    with pytest.raises(RuntimeError, match="no tokenizer"):
+        write(ctx)
 
 
 def _without(key, inside=None):
@@ -180,7 +219,7 @@ def test_a_graph_that_does_not_fit_what_the_container_feeds_it_is_refused(monkey
     net = Net(0)
     net.out = net.out[:-1]
     engine, _ = _engine("pytorch", net, monkeypatch)
-    with pytest.raises(RuntimeError, match="gives 9 scores"):
+    with pytest.raises(RuntimeError, match="gives 9 scores; the container declares 7 tokens"):
         engine.execute()
     engine, _ = _engine("pytorch", Net(0), monkeypatch)
     engine.ctx.executors["memory"].dag = {**MEMORY, "output_tensor_ids": ["r", "s"]}

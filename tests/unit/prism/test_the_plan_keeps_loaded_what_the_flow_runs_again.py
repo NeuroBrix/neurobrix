@@ -42,6 +42,9 @@ def test_a_ratio_that_is_not_written_and_a_loop_without_its_two_roles_are_refuse
         uses_per_request(ONE, {}, 20, None)
     with pytest.raises(ContractRefusal, match="denoiser_low_noise"):
         uses_per_request(ONE, {"boundary_ratio": 0.9}, 20, None)
+    twice = {"components": {"a": {"role": "denoiser"}, "b": {"role": "denoiser"}, "c": {"role": "denoiser_low_noise"}}}
+    with pytest.raises(ContractRefusal, match="one component of role 'denoiser'"):
+        denoiser_experts(twice, {"boundary_ratio": 0.9}, ["a", "b", "c"])
 
 
 def test_a_decoder_and_its_head_run_at_every_token():
@@ -108,3 +111,16 @@ def test_the_pieces_held_between_two_tokens_are_the_decoder_s(branch, tmp_path):
     assert solver._reentered_components(None) == {"lm", "text_head", "image_head", "codes", "bridge"}
     solver._flow_topology = lambda _c: LOOP
     assert solver._reentered_components(None) == set()
+
+
+def test_the_two_experts_of_a_loop_are_looked_for_in_the_loop_alone():
+    """A decoder the flow runs after its loop holds no denoiser role: it is not one of the two experts."""
+    from neurobrix.core.flow.iterative_steps import IterativeSteps
+    roles = {"wave": "denoiser", "wave_b": "denoiser_low_noise", "spare": "denoiser"}
+    flow = IterativeSteps.__new__(IterativeSteps)
+    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(
+        topology={"flow": {"loop": {"components": ["wave", "wave_b"]}},
+                  "components": {name: {"role": role} for name, role in roles.items()}},
+        defaults={"boundary_ratio": 0.9}))
+    assert flow._setup_dual_denoiser(list(roles), SimpleNamespace(num_train_timesteps=1000)) == {
+        "high": "wave", "low": "wave_b", "boundary": 900.0}
