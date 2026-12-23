@@ -534,7 +534,6 @@ class HFTokenizer:
     Provides same interface as SPTokenizer/BPETokenizer for NeuroBrix compatibility.
 
     Supports:
-    - format_generation_prompt(): Janus-style SFT formatting
     - apply_chat_template(): Universal HuggingFace chat template (Jinja2)
     """
 
@@ -716,30 +715,6 @@ class HFTokenizer:
             Decoded text string
         """
         return self._tokenizer.decode(ids, skip_special_tokens=skip_special_tokens)
-
-
-    def format_generation_prompt(
-        self,
-        prompt: str,
-        sft_format: str,
-        image_start_token_id: int,
-        is_unconditional: bool = False,
-    ) -> List[int]:
-        """The prompt ids of an image-generation request in the creator's SFT format (`runtime/defaults.json ::
-        sft_format`, contract 2.7.5, closed set {deepseek}); `image_start_token_id` is `lm_config.image_start_token_id`
-        (contract 2.7.2). An unconditional (CFG) prompt keeps its first and last ids and pads every id between with
-        the container's `pad_token_id` (the creator's `tokens[1:-1] = pad_id`, janus generation_inference)."""
-        if sft_format != "deepseek":
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): sft_format {sft_format!r} is outside its closed set "
-                                  f"['deepseek']; the engine has no other SFT template.")
-        # deepseek (Janus): "User: {prompt}\n\nAssistant:" as plain text (no <|User|> token), the creator's BOS
-        # by `add_bos_token`, then <begin_of_image>:
-        # [100000, 5726, 25, <prompt>, 185, 185, 77398, 25, 100016]
-        result = self.encode(f"User: {prompt}\n\nAssistant:", padding=False, add_special_tokens=True)
-        result.append(int(image_start_token_id))
-        if is_unconditional and len(result) > 2:
-            result = [result[0]] + [self._facts.require("pad_token_id")] * (len(result) - 2) + [result[-1]]
-        return result
 
     @property
     def facts(self) -> TokenizerFacts:

@@ -27,11 +27,13 @@ def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: M
     return _placed_rows(topology, cache_path, graph, asked, visual, heard)
 
 
-def _context(cache_path, asked: Mapping[str, Any]):
+def _context(topology, cache_path, asked: Mapping[str, Any]):
     """What the flow's prompt functions read of a run: the container's files, its tokenizer and the request's variables."""
     from neurobrix.core.runtime.heard_sounds import container_defaults
+    from neurobrix.core.runtime.lm_facts import defaults_of_the_request
     from neurobrix.core.runtime.prompt_length import container_tokenizer
-    return SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=container_defaults(cache_path)),
+    defaults = defaults_of_the_request(container_defaults(cache_path), topology, asked.get("global.mode"))
+    return SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=defaults),
                            modules={"tokenizer": container_tokenizer(cache_path)},
                            variable_resolver=SimpleNamespace(
                                resolved=dict(asked), get=lambda name, default=None: asked.get(name, default)))
@@ -44,15 +46,34 @@ def _placed_rows(topology, cache_path, graph: Graphs, asked, visual, heard) -> i
     from neurobrix.core.runtime.heard_sounds import tower_vectors
     flow, voice = topology["flow"], reference_turn(topology, cache_path, asked)
     sounds = tower_vectors(topology, cache_path, graph, heard, asked)
-    turn = placed_prompt(_context(cache_path, asked), flow["vlm"], str(asked["global.prompt"]),
+    turn = placed_prompt(_context(topology, cache_path, asked), flow["vlm"], str(asked["global.prompt"]),
                          () if visual is None else (visual,), sounds, voice)
     speaks, _ends = tts_template(flow.get("speech") or {}, asked.get("global.mode"), "audio" if sounds else None)
     return len(turn.ids) + len(speaks)
 
 
+def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: Graphs, visual, heard: Optional[str],
+                    voice: Mapping[str, Any]) -> Dict[str, List[int]]:
+    """{input name: [vectors, width]} of the vectors a language model that puts them at their places itself is handed
+    beside its prompt: those of the image or the video, those of every sound; one row of zeros where the request has none.
+    Empty for any other component."""
+    from neurobrix.core.runtime.heard_sounds import tower_vectors
+    from neurobrix.core.runtime.lm_facts import decode_lm_component
+    if not (topology.get("flow") or {}).get("vlm") or decode_lm_component(topology) != comp:
+        return {}
+    widths = {t["input_name"]: t["shape"][-1] for t in graph(comp)["tensors"].values() if t.get("input_name")}
+    handed = {}
+    if "vision_hidden_states" in widths:
+        handed["vision_hidden_states"] = [1 if visual is None else visual.count, widths["vision_hidden_states"]]
+    if "audio_hidden_states" in widths:
+        handed["audio_hidden_states"] = [sum(tower_vectors(topology, cache_path, graph, heard, voice)) or 1,
+                                         widths["audio_hidden_states"]]
+    return handed
+
+
 def _listened_rows(topology, cache_path, graph: Graphs, asked, heard: str) -> int:
     from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
-    ctx = _context(cache_path, asked)
+    ctx = _context(topology, cache_path, asked)
     before, after = resolve_audio_llm_prompt_ids(ctx.variable_resolver.resolved, ctx.pkg.defaults,
                                                  ctx.modules["tokenizer"])
     return len(before) + listened_stages(topology, cache_path, graph, heard)[1] + len(after)

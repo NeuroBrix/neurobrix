@@ -122,6 +122,15 @@ def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Ma
     return []
 
 
+def code_counts(topology, graph, voice) -> List[int]:
+    """The codes the tokenizer of a speech leg makes of each of its runs on `voice` (`speech_ref_dsp.ReferenceVoice`)."""
+    from neurobrix.core.flow.speech_ref_dsp import token_mel_inputs
+    comp = topology["flow"]["speech"]["components"]["speech_tokenizer"]
+    held = SimpleNamespace(_dag=graph(comp))
+    return [int(np.prod(_first_output(graph(comp), {name: array for name, array, _ in token_mel_inputs(comp, held, mel)})))
+            for mel in voice.token_mels()]
+
+
 def container_defaults(cache_path) -> Mapping[str, Any]:
     """The values a container gives a request that names none (`runtime/defaults.json`)."""
     return read_member(Path(cache_path) / "runtime" / "defaults.json")

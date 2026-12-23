@@ -34,7 +34,7 @@ from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_comp
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import (
-    _flatten_tokenizer_output, declared_chat_mode, prompt_token_ids, sft_generation_ids,
+    _flatten_tokenizer_output, declared_chat_mode, image_creation_ids, prompt_token_ids,
 )
 from neurobrix.core.runtime.graph.recurrent_state import reusable_prefix
 import logging
@@ -464,7 +464,7 @@ class TritonAutoregressiveHandler:
         """Tokenize prompt → Tensor of token IDs.
 
         Priority cascade mirrors native TextProcessor.tokenize:
-          1. SFT format (Janus-style image AR)   - defaults.sft_format set
+          1. The creation turn (Janus image AR)   - `image_creation_ids`
           2. HuggingFace chat_template            - LLM chat path
           3. Basic encode                         - fallback
 
@@ -513,13 +513,8 @@ class TritonAutoregressiveHandler:
         # different prefill → garbage decode. Was the orpheus triton bug.
         chat_mode = declared_chat_mode(defaults, self.ctx.variable_resolver.resolved.get("global.chat_mode"))
 
-        if defaults.get("tts_prompt_template") or defaults.get("voices"):
-            from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
-            prompt = apply_tts_template(
-                prompt, defaults.get("tts_prompt_template"),
-                voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
-                defaults=defaults,
-            )
+        from neurobrix.core.flow.audio_utils import words_to_say
+        prompt = words_to_say(prompt, defaults, self.ctx.variable_resolver.resolved)
         enable_thinking = self.ctx.variable_resolver.resolved.get("global.enable_thinking")
         token_ids = prompt_token_ids(
             tokenizer, prompt, defaults, is_image_ar, chat_mode, enable_thinking=enable_thinking,
@@ -538,7 +533,8 @@ class TritonAutoregressiveHandler:
                                           self.ctx.pkg.cache_path)
 
         if use_cfg:
-            token_ids_un = sft_generation_ids(tokenizer, prompt, defaults, is_unconditional=True)
+            token_ids_un = image_creation_ids(tokenizer, prompt, defaults, self.ctx.variable_resolver.resolved.get("global.system"),
+                                              is_unconditional=True)
             token_ids_un = _flatten_tokenizer_output(token_ids_un)
             ids_np_uncond = np.array([token_ids_un], dtype=np.int64)
             if ids_np_uncond.shape[1] != ids_np_cond.shape[1]:

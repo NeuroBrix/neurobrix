@@ -547,7 +547,7 @@ class InferenceEngine:
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        asked, kwargs = dict(kwargs), _ReadKeys(kwargs)
+        asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
         inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
         self._plan_for(asked)
         if "global.seed" in inputs:

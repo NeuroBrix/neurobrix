@@ -39,7 +39,7 @@ def _plan(branch, root, vlm=True, **asked):
     if branch == "pytorch":
         pytest.importorskip("torch")
     bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings").FlowBindings
-    flow = {"type": "vlm", "vlm": {"image_variable": "global.image", "vision_component": "vision"}} if vlm else {}
+    flow = {"type": "vlm", "generation": TEXT, "vlm": {"image_variable": "global.image", "vision_component": "vision"}} if vlm else {}
     return bindings({"flow": flow}, root, "m", **asked)
 
 
@@ -78,7 +78,7 @@ def test_the_cli_counts_the_picture_s_positions_into_the_run_s_bound(branch, tmp
     assert run.request_visual_positions(flow) == 294 + 2, "its places and the two tokens around them"
     prompt = "Describe this picture in detail: " + "é" * 50
     args = SimpleNamespace(max_tokens=ASKED, prompt=prompt, system="sys", input_image=str(picture))
-    bound = run.request_decode_bound(args, TEXT, flow)
+    bound = run.request_decode_bound(args, {}, flow)
     assert bound == ASKED + 296 + len(prompt.encode("utf-8")) + 3
     size = kv_cache_size(KV, TOKEN, PACKAGE_MAX, MARGIN, False, 32 * 2 ** 30, floor_max_tokens=bound)
     assert size["max_cache_len"] >= CONTEXT + ASKED, f"{size['max_cache_len']} positions for {CONTEXT} + {ASKED}"
@@ -120,7 +120,7 @@ def test_a_request_with_no_picture_and_a_model_that_answers_about_none_take_no_p
 @pytest.mark.parametrize("sense", ["input_image", "input_video"])
 def test_a_picture_the_plan_cannot_read_leaves_the_run_to_the_package(sense):
     args = SimpleNamespace(max_tokens=ASKED, prompt="x", **{sense: "seen"})
-    assert run.request_decode_bound(args, TEXT, None) is None
+    assert run.request_decode_bound(args, {}, None) is None
 
 
 def test_a_request_past_the_package_bound_is_not_cut_to_it():
@@ -144,8 +144,8 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows",
                         lambda _topology, _cache, _graph, asked, seen, _heard: len(asked["global.prompt"]) + seen.count)
     (tmp_path / "runtime").mkdir()
-    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({**TEXT, "max_tokens": PACKAGE_MAX}))
-    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "vlm": {
+    (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": PACKAGE_MAX}))
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "generation": TEXT, "vlm": {
         "lm_component": "lm", "head_component": None, "image_variable": "global.image", "vision_component": "vision"}}}))
     manifest = {"family": "vlm", "model_name": "m", "modules": {"tokenizer": {}}}
     args = {"prompt": "say", "max_tokens": ASKED}

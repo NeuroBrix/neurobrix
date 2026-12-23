@@ -40,7 +40,7 @@ from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg
 from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (  # this file's pure names: one object, shared state
-    CAUSAL_AR_MIN_BUCKET, ENCODER_PROMPT_INPUT, causal_ar_bucket, causal_backbone_max_positions, cfm_steps,
+    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_max_positions, cfm_steps,
     cfm_time_grid, dump_leg, encoder_trim, graph_input_names, is_causal_backbone_dag, log, require, speaker_key,
     speech_contract, start_noise, watermarked,
 )
@@ -141,9 +141,7 @@ class SpeechCFMLeg(FlowLeg):
     ) -> torch.Tensor:
         """Run one codec AR backbone step with optional power-of-two causal bucketing."""
         seq_len = int(context.shape[1])
-        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
-        if max_pos is not None and bucket > max_pos:
-            bucket = seq_len
+        bucket = backbone_extent(seq_len, use_buckets, max_pos)
         if bucket > seq_len:
             pad = torch.zeros(
                 (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),

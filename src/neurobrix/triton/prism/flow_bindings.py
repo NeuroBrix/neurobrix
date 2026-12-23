@@ -434,6 +434,15 @@ class FlowBindings:
         out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
         out.update(bind_from_shapes(dag, self.vision_inputs(comp) or {}))
         out.update(self.single_images(comp, dag, input_config))
+        if self.cache_path is not None:
+            from neurobrix.core.runtime.prompt_rows import spliced_vectors
+            from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
+            out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
+                                                             self.request_visual(), self.sound_path, self.voice)))
+            out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
+                                                           getattr(input_config, "decode_tokens", None))))
+            out.update(bind_from_shapes(dag, next_token_shapes(self.topology, comp, self.graph)))
+            out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
         return out
 
     def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:

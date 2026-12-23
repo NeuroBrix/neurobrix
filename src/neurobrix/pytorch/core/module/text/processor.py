@@ -68,20 +68,17 @@ class TextProcessor:
         self,
         prompt: str,
         device: str,
-        is_unconditional: bool = False,
     ) -> torch.Tensor:
         """
         Tokenize prompt using the data-driven priority cascade.
 
         Priority:
         1. HuggingFace chat_template (models with chat_template)
-        2. SFT format (Janus-style image generation)
-        3. Basic tokenization (fallback)
+        2. Basic tokenization (fallback)
 
         Args:
             prompt: Text prompt to tokenize
             device: Target device string
-            is_unconditional: If True, create unconditional tokens for CFG
 
         Returns:
             input_ids tensor [1, seq_len]
@@ -93,7 +90,7 @@ class TextProcessor:
         has_template = hasattr(self._tokenizer, 'has_chat_template') and self._tokenizer.has_chat_template()
         enable_thinking = self._resolver.get("global.enable_thinking", default=None)
         thinking_kwargs = {}
-        if enable_thinking is not None and not is_unconditional:
+        if enable_thinking is not None:
             from neurobrix.core.module.tokenizer.chat_template import (
                 tokenizer_chat_template_text,
                 validate_thinking_toggle,
@@ -106,8 +103,7 @@ class TextProcessor:
             refuse_an_unplaced_system(system, "its prompt goes through no chat template")
         # Priority 1: HuggingFace chat_template
         if (chat_mode
-            and has_template
-            and not is_unconditional):
+            and has_template):
             token_ids = self._tokenizer.apply_chat_template(
                 request_turns(prompt, system),
                 tokenize=True,
@@ -117,15 +113,7 @@ class TextProcessor:
             input_ids = self._place(token_ids, device)
             return input_ids
 
-        # Priority 2: the SFT format the container declares (Janus image generation): decided on `sft_format`
-        # alone, its ids read from the contract (prompt_length.sft_generation_ids), refused by name when absent
-        if "sft_format" in self._defaults:
-            from neurobrix.core.runtime.prompt_length import sft_generation_ids
-            token_ids = sft_generation_ids(self._tokenizer, prompt, self._defaults, is_unconditional)
-            input_ids = self._place(token_ids, device)
-            return input_ids
-
-        # Priority 3: Basic tokenization, bounded by the tokenizer's own model_max_length (a diffusion prompt's
+        # Priority 2: Basic tokenization, bounded by the tokenizer's own model_max_length (a diffusion prompt's
         # length is a diffusion fact, read by tokenize_for_diffusion only)
         if hasattr(self._tokenizer, 'encode_with_mask'):
             token_result = self._tokenizer.encode_with_mask(

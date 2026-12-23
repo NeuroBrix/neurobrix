@@ -1697,6 +1697,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
+        from neurobrix.core.config.container_contract import read_fact
         from neurobrix.core.runtime.lm_facts import decode_sequences, lm_component
         from neurobrix.triton.flow import next_token_diffusion as NTD
         from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
@@ -1704,9 +1705,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         root = CACHE / model
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
-        from neurobrix.core.config.container_contract import read_fact
-        mt = generation_bound(defaults, max_tokens_req, lambda: window_bound(defaults, P, times=read_fact(
-            defaults, "max_length_times", where=f"{model} runtime/defaults.json", kind=int)))
+        mt = NTD.most_spoken_steps({"global.max_tokens": max_tokens_req}, defaults, P)
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's

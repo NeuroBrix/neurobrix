@@ -273,8 +273,7 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str],
     else:
         of_the_voice = []
     if template is not None:
-        refuse_an_unplaced_system(system, "its prompt is written in the container's own template")
-        return _filled(template, prompt, senses, own), own
+        return behind_its_system_text(filled(template, prompt, senses, own), system, ctx.pkg.defaults), own
     content: Any = prompt
     marks = own
     if senses:
@@ -291,7 +290,18 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str],
                                          add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), [*of_the_voice, *marks]
 
 
-def _filled(template: str, prompt: str, senses: Sequence[str], own: Sequence[str]) -> str:
+def behind_its_system_text(turn: str, system: Optional[str], defaults: Mapping[str, Any]) -> str:
+    """`turn`, written in the container's own template, behind the request's `system` text or else its container's
+    `system_prompt` (contract 2.7.3), a blank line between them; an empty text writes neither. A container that states no
+    such key has no place for the request's."""
+    if "system_prompt" not in defaults:
+        refuse_an_unplaced_system(system, "its prompt is written in the container's own template")
+        return turn
+    text = system or read_fact(defaults, "system_prompt", where=DEFAULTS, kind=str)
+    return f"{text}\n\n{turn}" if text else turn
+
+
+def filled(template: str, prompt: str, senses: Sequence[str] = (), own: Sequence[str] = ()) -> str:
     """`template` with `{text}` the prompt and `{modality}`, `{audio}` the marks of the request's images and sounds; a
     mark the request has nothing for disappears, with the line break that parts it from the text."""
     held = {name: "".join(m for s, m in zip(senses, own) if TEMPLATE_MARKS[s] == name) for name in ("modality", "audio")}

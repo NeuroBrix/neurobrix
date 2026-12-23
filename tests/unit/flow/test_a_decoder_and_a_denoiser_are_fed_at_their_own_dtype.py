@@ -205,7 +205,7 @@ def test_an_audio_model_s_context_is_made_at_the_language_model_s_dtype(side, wi
         tmp_path, plan, decoding("audio_llm", LM, audio={"stages": [
             {"component": "proj", "execution": "forward", "length_output": None},
             {"component": LM, "execution": "autoregressive"}]}), {}, {},
-        {**SAMPLED, "stt_prefix_ids": [5], "stt_suffix_ids": [6]}, {LM: {TABLE: side.tensor(np.zeros((16, H), F32))}})
+        {**SAMPLED, "stt_prefix_ids": [5], "stt_suffix_ids": [6], "stt_suffix_tail_ids": [9], "stt_language_text": None, "stt_system_ids": None}, {LM: {TABLE: side.tensor(np.zeros((16, H), F32))}})
     flow._execute_component = lambda *a: None
     flow._get_component_output = lambda name: side.tensor(np.zeros((1, 2, H), F32), plan["proj"])
     assert _rows_asked_at(side, flow, monkeypatch, flow.execute) == plan[LM]

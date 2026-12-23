@@ -20,6 +20,7 @@ from typing import Optional
 
 from neurobrix.cli.utils import find_model, plan_why_unsaid
 
+from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
 from neurobrix import branch_door as _branch_door
@@ -409,24 +410,28 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
     the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
     context, or its --input-video (`request_visual_positions` of the plan's `flow`). None - the package's declared
-    max_tokens - when the request names no --max-tokens, decodes something other than text (runtime/defaults.json
-    `type`), or carries a sound, whose positions are no request fact here (nor an image's with no `flow` to read it). Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
+    max_tokens - when the request names no --max-tokens, decodes something other than text (`flow.generation.type`), or
+    carries a sound, whose positions are no request fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
     275-position request; a 9B VLM planned 640 positions (512 declared + the margin) for a 256-token answer after
     424 context positions, 294 of them its image's. A dual-AR model's cache holds the `prompt_positions` its plan counted,
-    a voice's turn with them, before what it draws."""
+    a voice's turn with them, before what it draws; so does a next-token diffusion's, whose creator may bound what it draws
+    by that prompt (`most_spoken_steps`)."""
     asked = getattr(args, 'max_tokens', None)
-    if (getattr(flow, 'flow', None) or {}).get('type') == 'dual_ar' and prompt_positions:
+    runs = (getattr(flow, 'flow', None) or {}).get('type')
+    if runs == 'next_token_diffusion' and prompt_positions:
+        from neurobrix.core.flow.audio_utils import most_spoken_steps
+        return prompt_positions + most_spoken_steps({"global.max_tokens": asked}, cached_defaults, prompt_positions)
+    if runs == 'dual_ar' and prompt_positions:
         most = asked or (cached_defaults or {}).get('max_tokens')
         return most and int(most) + prompt_positions
     # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens
     # (Janus: 576), whatever --max-tokens says
-    _gt = (cached_defaults or {}).get('type')
-    _vlm = (getattr(flow, 'flow', None) or {}).get('vlm')
     _mode = mode if mode is not None else getattr(args, 'mode', None)
-    if _gt != 'autoregressive_text' and not (_gt == 'autoregressive_image' and _vlm and _mode in ('text', 'chat')):
+    writes = getattr(flow, 'flow', None) or {}
+    if not (writes.get('type') in ('autoregressive_generation', 'vlm') and _generates(flow) == 'autoregressive_text'
+            or answers_in_words({"flow": writes}, _mode)):
         return None
-    unread = ('audio', 'reference_audio') + (('input_image', 'input_video') if flow is None else ())
-    if not asked or any(getattr(args, a, None) for a in unread):
+    if not asked or any(getattr(args, a, None) for a in ('audio', 'reference_audio')):
         return None
     from neurobrix.core.flow.base import hears_its_voice
     if hears_its_voice((getattr(flow, 'flow', None) or {}).get('speech'), _mode):      # the voice is a sound too
@@ -557,11 +562,14 @@ def note_the_size(cached_defaults: dict, args) -> None:
         log.info(line)
 
 
-def _request_decode_tokens(args, cached_defaults, flow, mode):
-    if (cached_defaults or {}).get("type") == "autoregressive_image":
-        _f = flow.flow if hasattr(flow, "flow") else flow
-        if not ((_f or {}).get("vlm") and mode in ("text", "chat")):
-            return None
+def _generates(flow) -> Optional[str]:
+    """What the plan's `flow` generates token by token, as its container names it (`flow.generation.type`)."""
+    return ((getattr(flow, "flow", None) or {}).get("generation") or {}).get("type")
+
+
+def _request_decode_tokens(args, flow, mode):
+    if _generates(flow) == "autoregressive_image" and not answers_in_words({"flow": flow.flow}, mode):
+        return None
     return getattr(args, "max_tokens", None)
 
 
@@ -645,6 +653,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     batch_size, guidance_passes = request_batch(args, cached_defaults, _single, _topology, cache_path)
 
     from neurobrix.core.components.text_to_phonemes import longest_segment
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
     _voice = {f"global.{name}": given for name in ("reference_audio", "reference_text", "speaker")
@@ -655,7 +664,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
     # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
     if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
-          and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
+          and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
+          and not answers_in_words(_topology, resolve_mode(family, args))):       # counted as the flow that answers writes it
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
         seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
                                     system=getattr(args, "system", None), voice=_voice)
@@ -663,7 +673,6 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
     # and the derived census.
-    from neurobrix.core.runtime.output_dispatch import resolve_mode
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
@@ -685,7 +694,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
-        decode_tokens=_request_decode_tokens(args, cached_defaults, _flow, resolve_mode(family, args)),
+        decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
         steps=(getattr(args, "steps", None) or cached_defaults.get("num_inference_steps")),
         # the captured decode steps a speculating request keeps are priced (pytorch Prism's sequence_graph_reserve)
         flow=_flow, speculative=getattr(args, "speculative", None),

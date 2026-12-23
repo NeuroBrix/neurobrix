@@ -50,11 +50,13 @@ def test_the_cli_bounds_a_text_run_by_its_request_and_prompt_and_leaves_a_media_
     import inspect
     from neurobrix.cli.commands import run
     assert "max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len)" in inspect.getsource(run.request_input_config)
-    text = {"type": "autoregressive_text"}
+    def of(kind, generates="autoregressive_text"):
+        return SimpleNamespace(flow={"type": kind, "generation": {"type": generates}}, request_visual=lambda: None)
+    text = of("autoregressive_generation")
     a = SimpleNamespace(max_tokens=32, prompt="é" * 100, system="sys")
-    assert run.request_decode_bound(a, text) == 32 + 200 + 3, "the prompt's bytes bound its tokens"
-    assert run.request_decode_bound(SimpleNamespace(max_tokens=32, prompt="x", input_image="apple.png"), text) is None
-    assert run.request_decode_bound(SimpleNamespace(max_tokens=32, prompt="x", audio="a.wav"), text) is None
-    assert run.request_decode_bound(SimpleNamespace(max_tokens=None, prompt="x"), text) is None
-    assert run.request_decode_bound(a, {"type": "autoregressive_image"}) is None, "Janus decodes its 576 image tokens"
-    assert run.request_decode_bound(a, {}) is None
+    assert run.request_decode_bound(a, {}, text) == 32 + 200 + 3, "the prompt's bytes bound its tokens"
+    assert run.request_decode_bound(SimpleNamespace(max_tokens=32, prompt="x", input_image="apple.png"), {}) is None
+    assert run.request_decode_bound(SimpleNamespace(max_tokens=32, prompt="x", audio="a.wav"), {}, text) is None
+    assert run.request_decode_bound(SimpleNamespace(max_tokens=None, prompt="x"), {}, text) is None
+    assert run.request_decode_bound(a, {}, of("autoregressive_generation", "autoregressive_image")) is None, "Janus decodes its 576 image tokens"
+    assert run.request_decode_bound(a, {}) is None and run.request_decode_bound(a, {}, of("encoder_decoder")) is None

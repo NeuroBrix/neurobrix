@@ -44,7 +44,7 @@ from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resolver, both branches
 from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
-    ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
+    ENCODER_PROMPT_INPUT, backbone_extent, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
     is_causal_backbone_dag, speaker_key, speech_contract, start_noise, watermarked,
 )
 from neurobrix.core.flow.speech_ref_dsp import COPIED, ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
@@ -177,9 +177,7 @@ class SpeechCFMLeg(FlowLeg):
     ) -> Tensor:
         """Run one codec AR backbone step with optional power-of-two causal bucketing."""
         seq_len = int(context.shape[1])
-        bucket = causal_ar_bucket(seq_len, CAUSAL_AR_MIN_BUCKET) if use_buckets else seq_len
-        if max_pos is not None and bucket > max_pos:
-            bucket = seq_len
+        bucket = backbone_extent(seq_len, use_buckets, max_pos)
         if bucket > seq_len:
             pad = nbxtensor.zeros(
                 (int(context.shape[0]), bucket - seq_len, int(context.shape[2])),

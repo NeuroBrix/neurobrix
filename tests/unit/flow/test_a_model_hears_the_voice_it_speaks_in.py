@@ -163,6 +163,6 @@ def test_the_cache_of_speech_is_not_bounded_by_the_words_of_the_request():
     from neurobrix.cli.commands.run import request_decode_bound
     args = SimpleNamespace(max_tokens=8, prompt="hi", system=None, input_image=None, input_video=None, audio=None,
                            reference_audio=None)
-    flow = SimpleNamespace(flow={"speech": SPEECH}, request_visual=lambda: None)
-    assert request_decode_bound(args, {"type": "autoregressive_text"}, flow, "audio") is None
-    assert request_decode_bound(args, {"type": "autoregressive_text"}, flow, "text") == 10
+    flow = SimpleNamespace(flow={"type": "vlm", "generation": {"type": "autoregressive_text"}, "speech": SPEECH}, request_visual=lambda: None)
+    assert request_decode_bound(args, {}, flow, "audio") is None
+    assert request_decode_bound(args, {}, flow, "text") == 10
