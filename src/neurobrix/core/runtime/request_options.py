@@ -443,7 +443,7 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
-    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "picture_first")):
+    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "video_path", "picture_first")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required
     if image_required(model.cache_path, model.topology, model.name):

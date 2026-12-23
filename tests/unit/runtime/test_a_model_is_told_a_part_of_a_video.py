@@ -334,6 +334,12 @@ def test_every_door_plans_the_part_told(tmp_path, monkeypatch, branch):
     assert (config.told_frames, config.batch_size) == (9, 3)
 
 
+def test_a_served_request_is_sized_with_every_scale_and_with_its_mask():
+    from neurobrix.serving import request_plan
+    asked = request_plan.request_of({"cfg": 5.0, "cfg_2": 1.0, "video_path": "a.mp4", "mask_path": "m.png"})
+    assert (asked.guidance_scale, asked.cfg_2, asked.video, asked.mask_image) == (5.0, 1.0, "a.mp4", "m.png")
+
+
 @pytest.mark.parametrize("fit", [{"exif_transpose": up, "crop": "none", "resample": "linear", "antialias": True, "align_corners": corners}
                                  for up in (True, False) for corners in (True, False)]
                          + [{"exif_transpose": True, "crop": crop, "resample": pil} for crop in ("none", "center", "fill_center")

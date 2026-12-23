@@ -11,6 +11,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 BRANCHES = {"pytorch": ("neurobrix.pytorch.core.cfg.engine", "CFGEngine"),
             "triton": ("neurobrix.triton.cfg.engine", "TritonCFGEngine")}
 TOPOLOGY = {"flow": {"type": "iterative_process", "loop": {"components": ["high", "low"]}}}
+EXPERTS = {**TOPOLOGY, "components": {"high": {"role": "denoiser"}, "low": {"role": "denoiser_low_noise"}}}
 AR = {"flow": {"type": "autoregressive_generation", "generation": {"type": "autoregressive_image", "head_component": "high"}}}
 SUM, ABOVE = "uncond_plus_scale_diff", "pos_plus_scale_diff"
 RAMP = "opensora_oscillation_10_ramp"
@@ -100,3 +101,24 @@ def test_one_denoiser_that_guides_is_enough_and_a_bound_is_a_number(tmp_path):
     (root / "components" / "low" / "profile.json").write_text(json.dumps({"config": {**low, "cfg_active_above": "one"}}))
     with pytest.raises(ContractRefusal, match="cfg_active_above"):
         guidance_passes_of(root, TOPOLOGY, 0.5, False)
+
+
+def test_each_expert_s_own_bound_is_asked_at_its_own_scale(tmp_path):
+    """The high-noise expert guides above 3 and the low-noise one above 1: a scale handed to the wrong one is counted wrong."""
+    from neurobrix.core.cfg_steps import guidance_passes_of
+    root = _container(tmp_path, cfg_formula=ABOVE, cfg_active_above=3.0)
+    (root / "components" / "low" / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": ABOVE, "cfg_active_above": 1.0}}))
+    assert guidance_passes_of(root, EXPERTS, 2.0, False, 0.5) == 1
+    assert guidance_passes_of(root, EXPERTS, 0.5, False, 2.0) == 2
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_second_scale_is_asked_only_of_denoisers_that_guide_by_passes_of_their_own(branch, tmp_path):
+    """Two experts told their scale as an input, and a token decode that has no denoiser: neither states a second scale."""
+    from neurobrix.core.guidance_cascade import low_noise_scale_of
+    root = _container(tmp_path, cfg_formula=SUM)
+    assert _engine_guides(branch, root, 5.0, topology=AR)
+    embedded = _container(tmp_path / "told", guidance_mode="embedded")
+    assert low_noise_scale_of(embedded, EXPERTS, {"guidance_scale": 5.0, "boundary_ratio": 0.9}, {}) is None
+    assert low_noise_scale_of(root, EXPERTS, {"boundary_ratio": 0.9, "guidance_scale_2": 3.0}, {}) == 3.0
