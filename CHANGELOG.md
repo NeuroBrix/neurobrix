@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- A character the vocabulary of a model cannot write no longer keeps the two around it apart when a text is cut into tokens.
 - s1-mini is planned at the length of the prompt it reads, the voice of the recording with it: the plan priced its first
   pass at a fixed 128 positions, whatever the text and the voice.
 - The text-to-phoneme program ends by itself when it is asked nothing more, and what it writes (a copy of the eSpeak NG library,
