@@ -31,6 +31,7 @@ def _graph(*ops):
 
 
 DOUBLED = ("repeat", ["input::x"], [[1, 2, 1]], {"h": WHOLE})
+ACROSS = "halves across the rows, copied by the kernel that reads them"
 MEASURED = {
     "both halves read": (12, _graph(DOUBLED, ("split", ["h"], [1024, 1], {"p": ROWS, "q": ROWS}),
                                     ("mul", ["p", "q"], [], {"r": ROWS}), ("neg", ["r"], [], {"z": ROWS}))),
@@ -39,7 +40,7 @@ MEASURED = {
         ("add", ["r", "q"], [], {"z": ROWS}))),
     "a stack undone": (12, _graph(DOUBLED, ("view", ["h"], [STACKED], {"w": STACKED}), ("unbind", ["w"], [1], {"p": ROWS, "q": ROWS}),
                                   ("mul", ["p", "q"], [], {"r": ROWS}), ("neg", ["r"], [], {"z": ROWS}))),
-    "halves across the rows, copied by the kernel that reads them": (20, _graph(
+    ACROSS: (20, _graph(
         DOUBLED, ("chunk", ["h"], [2, 2], {"p": COLUMNS, "q": COLUMNS}), ("mul", ["p", "q"], [], {"r": COLUMNS}),
         ("gelu", ["q"], [], {"t": COLUMNS}), ("add", ["r", "t"], [], {"z": COLUMNS}))),
     "one part left of a dead value": (20, _graph(
@@ -68,6 +69,8 @@ def _peak(branch, graph, **asked):
 @pytest.mark.parametrize("case", MEASURED)
 def test_the_plan_holds_what_the_allocator_held(branch, case):
     held, graph = MEASURED[case]
+    if branch == "pytorch" and case == ACROSS:
+        held -= 4                               # a PyTorch kernel reads the two halves where they lie: no copy
     assert _peak(branch, graph, handed_inputs=True) == held
 
 
@@ -104,12 +107,25 @@ def test_a_cut_is_never_an_op_too_large_for_the_card(branch):
     assert "op1" not in [flagged[0] for flagged in profile.overflow_ops]
 
 
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_state_of_a_stream_is_a_copy_and_holds_nothing_else(branch):
+    """The slice a temporal stream keeps for its next chunk is copied where it is made
+    (`temporal_stream_runner.materialize_state`): its 8 MB source dies at its last reader, the 4 MB state stays."""
+    graph = _graph(DOUBLED, ("neg", ["h"], [], {"z": WHOLE}), ("slice", ["h"], [1, 0, 1024], {"p": ROWS}), ("neg", ["z"], [], {"y": WHOLE}))
+    graph["output_tensor_ids"] = ["y", "p"]
+    assert _walks(branch)[1].LayerPartitioner(graph).live_activation_curve()[-1] == 16 * MB
+    graph["ops"]["stream.state_out::0"] = graph["ops"].pop("op2")
+    graph["execution_order"][2] = "stream.state_out::0"
+    assert _walks(branch)[1].LayerPartitioner(graph).live_activation_curve()[-1] == 12 * MB
+    assert _peak(branch, graph) == 20
+
+
 def test_the_allocation_log_replays_to_the_bytes_the_walk_counts():
     """What a dead storage still holds is written in the walk's logs, and taken out with its last part."""
     log, live = [], {"h": 8, "p": 4, "q": 4}
     storage = ViewStorage(logs=(log, None))
     cut = {"op_type": "aten::split", "input_tensor_ids": ["h"], "attributes": {"args": [None, None, 0]}}
     for part in "pq":
-        storage.made(cut, part, live, lambda _: [2, 4])
+        storage.made("cut", cut, part, live, lambda _: [2, 4])
     assert [storage.freed(t, live[t]) for t in "hpq"] == [0, 4, -4]
     assert log == [("alloc", ("held", "h"), 4), ("free", ("held", "h"), 0)]

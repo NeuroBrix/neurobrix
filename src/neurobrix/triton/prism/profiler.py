@@ -1396,14 +1396,14 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
-                storage.made(op, out_tid, live_tensors, _shape_of)
+                storage.made(op_uid, op, out_tid, live_tensors, _shape_of)
                 current_bytes += size
                 allocation_event((events, events_now), "alloc", out_tid, size)
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
             in_op = (live_before_op[op_uid] if op.get("op_type") in VIEW_OP_TYPES
-                     else current_bytes)
+                     else current_bytes) + storage.copied(op)
             # the 3-D convolution's own workspace, on the input it convolves (at the width its cast gives it)
             if (conv3d_workspace is not None and not op_is_zero_alloc and op.get("op_type") == "aten::convolution"
                     and op.get("input_tensor_ids")):

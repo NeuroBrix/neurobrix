@@ -91,10 +91,12 @@ def dead_at_op(last: Mapping[Any, int], protected: Iterable[Any]) -> Dict[int, L
     return out
 
 
-#: the views whose values keep their source's layout, and those that cut it along one dimension (its schema position)
-_KEEPS_RUNS = frozenset({"aten::view", "aten::_unsafe_view", "aten::unsqueeze", "aten::squeeze", "aten::alias"})
-_CUTS = {"aten::split": 2, "aten::split_with_sizes": 2, "aten::chunk": 2, "aten::unbind": 1}
-_CUTS_ONE = {"aten::slice": 1, "aten::select": 1, "aten::narrow": 1}
+#: the ops that cut their input along one dimension: its schema position
+_CUTS = {"aten::split": 2, "aten::split_with_sizes": 2, "aten::chunk": 2, "aten::unbind": 1, "aten::slice": 1,
+         "aten::select": 1, "aten::narrow": 1}
+#: the op uid of a temporal stream's state outputs (`stream.state_out::<k>`): the stream's own boundary, where a chunk's
+#: state is copied out (`core/module/temporal_stream_runner.materialize_state`) and what the chunk before made is dead
+STATE_OUT_PREFIX = "stream.state_out::"
 
 
 def allocation_event(logs: Iterable[Any], kind: str, tid: Any, size: int = 0) -> None:
@@ -105,44 +107,46 @@ def allocation_event(logs: Iterable[Any], kind: str, tid: Any, size: int = 0) ->
 
 
 class ViewStorage:
-    """The bytes a walk of a graph still holds for the tensors it freed: a view shares its source's storage, which both
-    engines free with the last tensor that reads it, so a value cut in two and dead by its name is held whole while one
-    part lives. A walk counts each view at its own size once it is made. Where the view's values lie in one run, those
-    bytes are the storage's own: the rest of the storage alone is added. A part of a cut across its rows is copied by the
-    kernel that reads it, and that copy is not in the graph: the bytes counted for it are the copy's, and the whole
-    storage is added. `alias`: {tensor: the buffer it lives in}; `logs`: the walk's allocation logs."""
+    """The bytes a walk of a graph holds for a storage read by views: both engines free it with the last tensor that
+    reads it, so a value cut in two and dead by its name is held whole while one part lives. A walk counts each view at
+    its own size once it is made; what the storage holds beyond the views left is added here once its owner is freed.
+    A stream's state is copied where it is made (`STATE_OUT_PREFIX`): no view. `alias`: {tensor: the buffer it lives
+    in}; `logs`: the walk's allocation logs."""
 
     def __init__(self, alias: Mapping[Any, Any] = {}, logs: Iterable[Any] = ()) -> None:
         self._alias, self._logs = alias, tuple(logs)
         self._source: Dict[Any, Any] = {}               # view -> the storage it reads
-        self._views: Dict[Any, Dict[Any, int]] = {}     # storage -> {live view: its bytes of the storage, 0 for a copy's}
-        self._scattered: set = set()                    # the views whose values do not lie in one run
+        self._views: Dict[Any, Dict[Any, int]] = {}     # storage -> {live view: its bytes}
+        self._strided: Dict[Any, int] = {}              # a part cut across the rows of its storage -> its bytes
         self._dead: Dict[Any, int] = {}
         self._held: Dict[Any, int] = {}
 
-    def made(self, op: Mapping[str, Any], view: Any, live: Mapping[Any, int], shape_of: Any) -> None:
+    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int], shape_of: Any) -> None:
         """`op` made `view`, counted in `live` at its bytes: remembered when it reads the storage of a live tensor."""
         kind, source = op.get("op_type"), (op.get("input_tensor_ids") or (None,))[0]
-        if kind not in STORAGE_SHARERS or view in self._alias:
+        if kind not in STORAGE_SHARERS or view in self._alias or uid.startswith(STATE_OUT_PREFIX):
             return
         while source in self._alias:
             source = self._alias[source]
         if source not in live:
             return
-        scattered = source in self._scattered or not self._in_one_run(kind, op.get("attributes") or {}, shape_of, source)
-        if scattered:
-            self._scattered.add(view)
         root = self._source[view] = self._source.get(source, source)
-        self._views.setdefault(root, {})[view] = 0 if scattered and kind in _CUTS else live[view]
+        self._views.setdefault(root, {})[view] = live[view]
+        if source in self._strided or (kind in _CUTS and self._across_the_rows(kind, op.get("attributes") or {}, shape_of(source))):
+            self._strided[view] = live[view]
 
     @staticmethod
-    def _in_one_run(kind: str, attrs: Dict[str, Any], shape_of: Any, source: Any) -> bool:
-        position = _CUTS.get(kind, _CUTS_ONE.get(kind))
-        if position is None:
-            return kind in _KEEPS_RUNS
-        shape, dim = list(shape_of(source)), int(graph_argument(attrs, "dim", position, 0))
-        one_step = kind != "aten::slice" or graph_argument(attrs, "step", 4, 1) == 1
-        return one_step and all(int(n) == 1 for n in shape[:dim if dim >= 0 else len(shape) + dim])
+    def _across_the_rows(kind: str, attrs: Dict[str, Any], shape: Sequence[int]) -> bool:
+        dim = int(graph_argument(attrs, "dim", _CUTS[kind], 0))
+        stepped = kind == "aten::slice" and graph_argument(attrs, "step", 4, 1) != 1
+        return stepped or any(int(n) != 1 for n in shape[:dim if dim >= 0 else len(shape) + dim])
+
+    def copied(self, op: Mapping[str, Any]) -> int:
+        """The bytes a kernel of the tensor library copies while `op` runs: each part it reads that is cut across the rows
+        of its storage, brought to one run first. A view reads nothing."""
+        if op.get("op_type") in STORAGE_SHARERS:
+            return 0
+        return sum(self._strided.get(t, 0) for t in set(op.get("input_tensor_ids") or ()))
 
     def freed(self, tid: Any, size: int) -> int:
         """What the storage of `tid` adds to the live bytes (or gives back) once the walk frees `tid`, counted at `size`."""

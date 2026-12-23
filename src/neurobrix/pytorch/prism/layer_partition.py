@@ -403,7 +403,7 @@ class LayerPartitioner:
         counted once - and the Triton run died at aten.gelu::16 asking 5 569 MB with 11 050 MB live
         (split16, 2026-10-05).
 
-        A view (`profiler.VIEW_OP_TYPES`, the profiler's own rule) allocates nothing while it runs:
+        A view (`aten_names.VIEW_OP_TYPES`, the rule of both walks) allocates nothing while it runs:
         its output IS its input's storage, so its in-op figure is the live set before it. Counted as a new buffer, Ming-Lite-Omni-1.5's
         vision tower on the busy Mac read 9 878 MB at an `_unsafe_view` of a 4 420 MB bmm output -
         the same buffer twice - and the plan that streams it was refused."""
@@ -431,7 +431,7 @@ class LayerPartitioner:
                 if t is not None and not t.get("is_parameter") and tid not in alive:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
-                    storage.made(op, tid, alive, self._shape)
+                    storage.made(op_uid, op, tid, alive, self._shape)
             during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + self._op_extra.get(op_uid, 0))
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
@@ -1330,7 +1330,7 @@ def is_seam_tensor(meta: Optional[Dict[str, Any]]) -> bool:
 
 def weight_views(graph: Dict[str, Any]) -> Dict[str, Tuple[str, List[str]]]:
     """{tensor id: (its producing op, the parameters it is a view of)} for every VIEW of weights alone
-    (`profiler.VIEW_OP_TYPES` reading only parameters or such views - a linear's `aten::t`, a weight's
+    (`aten_names.VIEW_OP_TYPES` reading only parameters or such views - a linear's `aten::t`, a weight's
     `view`). Such a value is never a seam's: each piece that reads it makes it itself from the weight
     it loads (`build_segment_graph`), and the partitioner counts that weight for the reading op
     (`LayerPartitioner._op_weight_names`). Carried across a seam it outlived the weights its piece
