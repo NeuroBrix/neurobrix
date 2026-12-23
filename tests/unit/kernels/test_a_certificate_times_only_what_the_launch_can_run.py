@@ -68,9 +68,9 @@ def certify(monkeypatch):
     monkeypatch.setattr(AC, "_backend", dict)
     monkeypatch.setattr(AC, "_machine", dict)
 
-    def of(runs, **k):
+    def of(runs, bench=lambda run: run(), **k):
         monkeypatch.setattr(AC.H, "unit_runs", lambda *a: runs)
-        return AC.certify_key("matmul", tuner, KEY, TOLERANCE, np.random.default_rng(0), bench=lambda run: run(), **k)
+        return AC.certify_key("matmul", tuner, KEY, TOLERANCE, np.random.default_rng(0), bench=bench, **k)
     return of
 
 
@@ -91,6 +91,19 @@ def test_a_launch_the_rule_leaves_to_the_kernel_times_its_configurations(certify
     assert entry["config"] == "c" and entry["proof"]["best_ms"] == 4.0
     assert "unit" not in entry and "unit_measured" not in entry["proof"]
     assert entry["proof"]["timer"] == AC.H.timer() and "setting_timer" not in entry["proof"]
+
+
+def test_a_proof_says_which_of_its_times_are_brief(certify, monkeypatch):
+    monkeypatch.setattr(_Launch, "deviation", dict.fromkeys("abc", 1e-3))
+    proof = lambda entry: (entry["proof"]["benched"], entry["proof"]["benched_at_length"])               # noqa: E731
+    entry = certify([], bench=AC._bench_long)
+    assert proof(entry) == (3, 2)
+    assert [(t["config"], t.get("brief")) for t in entry["timings"]] == [("c", None), ("b", None), ("a", True)]
+    assert proof(certify([])) == (3, 3), "a bench of the caller's times each one its own way"
+    monkeypatch.setattr(AC, "_regime", lambda: ("witness", {"witness": {}}))
+    monkeypatch.setattr(AC, "witnessed_bench", lambda rows, *a: ([(c, d, _Launch.ms[c]) for c, d, _s in rows], {}))
+    entry = certify([], bench=AC._bench_long)
+    assert proof(entry) == (3, 3) and not any("brief" in t for t in entry["timings"])
 
 
 @pytest.mark.parametrize("proof, chose", [
