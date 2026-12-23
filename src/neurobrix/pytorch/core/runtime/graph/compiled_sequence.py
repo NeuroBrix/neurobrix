@@ -31,6 +31,7 @@ from neurobrix.core.runtime import symexpr as _symexpr, liveness as _liveness
 from neurobrix.core.runtime.symbols import ShapeResolutionError, binding_lengths, refuse_a_lost_length
 from neurobrix.pytorch.core.runtime.card_handoff import to_card
 from .compiled_ops import CompiledOpResolver
+from neurobrix.pytorch.core.runtime.graph.invariant_tensors import address, keep, same_bits, shares_storage
 from neurobrix.pytorch.core.runtime.graph.decode_steps import CONST, FN, NOP, SLOT, DecodeSteps, join_list
 # R30: the same "what would have fit" sentence as the triton sequence. It fires on
 # a DeviceOOMError, which this path raises wherever an NBXTensor allocation sits in
@@ -108,34 +109,6 @@ _ACCUMULATOR_OPS = frozenset({
 # Single source of truth lives in neurobrix.nbx.weight_presence.
 # ============================================================================
 from neurobrix.nbx.weight_presence import BLOCK_RE
-
-
-_BITS_OF_ITEMSIZE = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
-
-
-def _torch_same_bits(a, b) -> bool:
-    """Bitwise equality (shape, dtype, device and every bit: -0.0 is not 0.0, a NaN equals its own bits) - the
-    invariant state's reuse test (core/state/invariant.py)."""
-    if a.shape != b.shape or a.dtype != b.dtype or a.device != b.device:
-        return False
-    if a.is_complex():
-        a, b = torch.view_as_real(a), torch.view_as_real(b)
-    if a.dtype != torch.bool:
-        bits = _BITS_OF_ITEMSIZE[a.element_size()]
-        a, b = a.contiguous().view(bits), b.contiguous().view(bits)
-    return bool(torch.equal(a, b))
-
-
-def _torch_keep(t):
-    return t.clone()
-
-
-def _torch_address(t) -> int:
-    return t.untyped_storage().data_ptr() + t.storage_offset() * t.element_size()
-
-
-def _torch_shares_storage(a, b) -> bool:
-    return a.untyped_storage().data_ptr() == b.untyped_storage().data_ptr()
 
 
 def _has_none_arg(args: tuple) -> bool:
@@ -733,7 +706,7 @@ class CompiledSequence(SequenceSteps, DecodeSteps):
         for op in self._ops:
             if any(k in frontier for k in op.kill_slots):
                 op.kill_slots = tuple(k for k in op.kill_slots if k not in frontier)
-        self._invariant = InvariantState(plan, _torch_same_bits, _torch_keep, _torch_shares_storage, _torch_address)
+        self._invariant = InvariantState(plan, same_bits, keep, shares_storage, address)
         self._inv_skip = self._invariant.skip_flags(len(self._ops))
 
     def release_invariant_state(self) -> None:

@@ -33,110 +33,13 @@ from nbxtensor import DType, Tensor, device as _nbx_device, inspection as _inspe
 from nbxtensor.dtype import has_native_bf16 as _has_bf16, parse_dtype
 from nbxtensor.memory import DeferredFrees, break_aliases, needs_move, oom_advice as _oom_advice, transfer_tensor   # both transfer walkers (args, kwargs)
 from nbxtensor.device import invalidate_device_cache
-from neurobrix.triton.prism.memory_budget import DEFERRED_DRAIN_COUNT, deferred_drain_policy
+from .deferred_drain import deferred_drain_context, resolve_drain_policy
 from .symbols import SymbolResolver, binding_lengths, impossible_extent_context, refuse_a_lost_length
 from .dtype import TritonDtypeEngine
 from . import replay as _replay
 from neurobrix.triton.core.runtime.runtime_quant import triton_tensor_nbytes, wrap_compiled_op
 import logging
 _log = logging.getLogger(__name__)
-
-
-# ----------------------------------------------------------------------------
-# The deferred drain's policy - Route A (April 2026)
-# ----------------------------------------------------------------------------
-# The hot loops keep every tensor evicted from an arena slot (output overwrite + kill_slot) in nbxtensor's
-# `DeferredFrees` (memory/deferred_frees.py), released in batches after the devices that may still read them
-# synchronise. Released once per run, the batch grew to ~950 tensors x ~40 MB = 30 GB on PixArt-Sigma (5600 ops a
-# forward, CFG batch 2) and ran a V100 32 GB out of memory: it is released at a bytes cliff. Its thresholds are this
-# engine's policy, below.
-#
-# Pressure-sensitive policy (audit #2 F1, P-TRITON-LIVE-SET): a flat 2 GB cap
-# let the deferred queue carry up to ~2 GB of dead tensors above the compiled
-# free-at-last-use watermark. But draining is not free - with the caching
-# pool off (default) every drain is a cudaFree→cudaMalloc cycle, so draining
-# eagerly on a model that HAS headroom is pure churn (a fixed 650 MiB cap was
-# measured to regress CogVideoX-2b VAE decode ~49% with ~21 GB free - no
-# benefit). So `triton.prism.memory_budget.deferred_drain_policy()` returns
-# (cliff, floor, pressure_reserve, freecheck_interval): the queue always
-# drains at `cliff` (2 GB, throughput ceiling - unchanged when there is
-# headroom, hence NO runtime regression), and drains EARLY (at `floor`) only
-# when a throttled driver-free probe shows the device is within
-# `pressure_reserve` of capacity - i.e. only when a lower watermark is needed
-# to avoid OOM, where a slower run that fits beats an OOM. Unconfigured arch
-# → cliff-only (prior behavior preserved).
-#
-# Tuning via env vars (lookup once, not in the hot loop):
-#   NBX_DEFERRED_DRAIN_BYTES   pins the cliff AND disables the pressure branch
-#      (floor := cliff) - reproduces a fixed cap exactly (debug / A-B).
-#   NBX_DEFERRED_DRAIN_RESERVE  pins the pressure reserve (force/relax the
-#      early-drain pressure gate for demonstration).
-#   NBX_DEFERRED_DRAIN_COUNT  default 512
-#      Safety net against pathologies where many small tensors accumulate
-#      without ever crossing the bytes threshold (hypothetical: many-heads
-#      SDPA with strided workspace). OR-ed with the bytes threshold -
-#      the first trigger drains.
-#   NBX_DEFERRED_DRAIN_DIAG   default "0"
-#      Set to "1" to print drain events (count, bytes, trigger reason).
-#
-# Known limit (April 2026): Route A plafonne le peak concurrency
-# INTRA-run. PixArt-Sigma/Alpha triton crash further along with an
-# independent arena-state bug between runs (cross-run slot corruption
-# - a tensor retained by `_base` chain across the first run's final
-# drain has a dangling data_ptr on run 3). Tracked in the project's
-# follow-up notes (not published).
-# ----------------------------------------------------------------------------
-
-def _parse_env_int(name: str, default: int) -> int:
-    v = os.environ.get(name)
-    if not v:
-        return default
-    try:
-        return int(v)
-    except ValueError:
-        return default
-
-
-# The pressure-branch floor a NBX_DEFERRED_DRAIN_RESERVE override re-enables the branch at (a debug / A-B knob; the
-# run's own floor is the vendor file's, `triton.prism.memory_budget.deferred_drain_policy`).
-_DEFERRED_DRAIN_FLOOR_DEFAULT = 268_435_456     # 256 MiB
-
-
-def _resolve_drain_policy(planned_cliff: Optional[int] = None):
-    """Resolve the per-run deferred-drain policy once, applying env overrides.
-
-    Returns `(cliff, floor, reserve, interval, count_limit)`. The config-driven
-    base comes from `triton.prism.memory_budget.deferred_drain_policy()`; the cliff is then the
-    PLAN's (`planned_cliff`, `ComponentAllocation.deferred_drain_cliff_bytes`)
-    when Prism set one - Prism budgeted this device against that figure, never
-    against the profile's, and the pressure floor never exceeds it. Two env
-    overrides layer
-    on top for reproducibility/demonstration (looked up once per run, never in
-    the hot loop):
-      - NBX_DEFERRED_DRAIN_BYTES pins `cliff` AND disables the pressure branch
-        (`floor := cliff`, `reserve := 0`) → reproduces a fixed cap exactly.
-      - NBX_DEFERRED_DRAIN_RESERVE pins `reserve`; if the pressure branch was
-        disabled it is re-enabled at the default floor.
-    Shared by both hot loops so the policy is identical single- and multi-device
-    (R30 by construction). No torch, no compute (R33).
-    """
-    cliff, floor, reserve, interval = deferred_drain_policy()
-    if planned_cliff is not None:
-        cliff = int(planned_cliff)
-        floor = min(floor, cliff)
-    _env_cap = _parse_env_int("NBX_DEFERRED_DRAIN_BYTES", 0)
-    if _env_cap > 0:
-        cliff = _env_cap
-        floor = _env_cap        # disable the pressure branch
-        reserve = 0
-    _env_res = _parse_env_int("NBX_DEFERRED_DRAIN_RESERVE", -1)
-    if _env_res >= 0:
-        reserve = _env_res
-        if floor >= cliff:      # pressure branch was disabled - re-enable it
-            floor = min(_DEFERRED_DRAIN_FLOOR_DEFAULT, cliff)
-    count_limit = _parse_env_int(
-        "NBX_DEFERRED_DRAIN_COUNT", DEFERRED_DRAIN_COUNT)
-    return cliff, floor, reserve, interval, count_limit
 
 
 # Same pattern as pytorch/core/runtime/graph/compiled_sequence.BLOCK_RE and
@@ -253,30 +156,6 @@ _ACCUMULATOR_OPS = frozenset({
 })
 
 
-def _deferred_drain_context(exc, deferred_bytes: int, drain_cliff: int,
-                            planned: bool = False) -> str:
-    """For a refused device allocation only: what the deferred dead-tensor queue held when the op
-    asked, against the cliff this run drained at - the PLAN's (`planned`: Prism's
-    `ComponentAllocation.deferred_drain_cliff_bytes`, the room it left beside what it holds whole
-    on the device) or the profile's (`memory.deferred_drain_cliff_bytes`, which
-    `PrismSolver._deferred_drain_mb` subtracts from every card's usable part). The allocator no
-    longer drains the queue and retries (2026-10-11): an OOM is raised, and this line says whether
-    the queue stayed inside its price - then the plan under-priced the op's live set - or not.
-    Any other failure passes through with nothing appended."""
-    from nbxtensor.errors import OutOfDeviceMemory
-    if not isinstance(exc, OutOfDeviceMemory):
-        return ""
-    mb = 1024 * 1024
-    asked = getattr(exc, "requested", None)
-    within = deferred_bytes <= drain_cliff
-    whose = "the plan's drain cliff" if planned else "the profile's drain cliff"
-    return (f" | the op asked {asked / mb:,.0f} MB" if asked else " | the op's request")\
-        + (f" with the deferred-free queue holding {deferred_bytes / mb:,.0f} MB of the "
-           f"{drain_cliff / mb:,.0f} MB priced for it ({whose}): "
-           + ("the queue stayed inside its price, so the plan under-priced this op's live set"
-              if within else "the queue overran its price"))
-
-
 @dataclass
 class CompiledOp:
     """Pre-compiled operation with closure-based argument resolution."""
@@ -332,7 +211,7 @@ class TritonSequence(SequenceSteps):
                  drain_cliff_bytes: Optional[int] = None):
         self.dag = dag
         # The deferred-drain cliff Prism planned for this device (None: the profile's) -
-        # `_resolve_drain_policy(planned_cliff=...)` in both hot loops.
+        # `resolve_drain_policy(planned_cliff=...)` in both hot loops.
         self._planned_drain_cliff: Optional[int] = drain_cliff_bytes
         # profile.json architectural ints - the seq_len promotion's collision set (R30 mirror)
         self._config_constants = set(config_constants or ())
@@ -2268,6 +2147,28 @@ class TritonSequence(SequenceSteps):
         if self._symbol_resolver:
             self._symbol_resolver.bind_from_inputs(inputs)
 
+    def _run_op_by_op(self, skip_kills: bool, pre_op_callback, inv) -> None:
+        """Run every op of the sequence in order, keeping the invariant state's frontier (`inv`) when this run evaluated
+        it and releasing it when the run fails."""
+        try:
+            if self._is_multi_device:
+                self._run_multi_device(skip_kills, pre_op_callback)
+            else:
+                self._run_single_device(skip_kills, pre_op_callback)
+            if inv is not None and self._run_skip is None:
+                inv.end(self._arena)
+        except BaseException:
+            if inv is not None:
+                inv.release()
+            raise
+        finally:
+            self._deferred_at = None    # a parked input not bound by this run is never bound by the next
+            # the loops name each op for the keys it forms (census `set_op`); once the sequence
+            # returns, a key a flow forms between components is charged to no op
+            from neurobrix.kernels import census as _key_census
+            if _key_census.recording():
+                _key_census.set_op(None)
+
     def run(self, skip_kills: bool = False,
             pre_op_callback: Optional[Callable[[int, 'CompiledOp'], None]] = None,
             decode_step: Union[bool, int] = False):
@@ -2361,24 +2262,7 @@ class TritonSequence(SequenceSteps):
                     # op-by-op path.
                     _log.debug("[LazyBind] late-bind fired (replay declined after would_replay said yes)")
                     self.bind_weights(_parked)
-                try:
-                    if self._is_multi_device:
-                        self._run_multi_device(skip_kills, pre_op_callback)
-                    else:
-                        self._run_single_device(skip_kills, pre_op_callback)
-                    if _inv is not None and self._run_skip is None:
-                        _inv.end(self._arena)
-                except BaseException:
-                    if _inv is not None:
-                        _inv.release()
-                    raise
-                finally:
-                    self._deferred_at = None    # a parked input not bound by this run is never bound by the next
-                    # the loops name each op for the keys it forms (census `set_op`); once the sequence
-                    # returns, a key a flow forms between components is charged to no op
-                    from neurobrix.kernels import census as _key_census
-                    if _key_census.recording():
-                        _key_census.set_op(None)
+                self._run_op_by_op(skip_kills, pre_op_callback, _inv)
             # Precision calibration: one pass of this component is complete, a decode step or not (the Triton
             # engine's census - the ATen loop counts its own); the executor ends the run (`calibration.end_of_run`).
             from neurobrix.core.dtype import calibration as _cal_pass
@@ -2659,7 +2543,7 @@ class TritonSequence(SequenceSteps):
         """
         arena = self._arena
         (_drain_cliff, _drain_floor, _drain_reserve, _drain_interval,
-         _drain_count_limit) = _resolve_drain_policy(self._planned_drain_cliff)
+         _drain_count_limit) = resolve_drain_policy(self._planned_drain_cliff)
         _drain_planned = _drain_cliff == self._planned_drain_cliff   # not the door's, not the profile's
         # what the run drops waits there for the kernels that may still read it (the allocator's OOM reclaimer too)
         _frees = DeferredFrees(_drain_cliff, _drain_count_limit, _drain_floor, _drain_reserve, _drain_interval,
@@ -2770,7 +2654,7 @@ class TritonSequence(SequenceSteps):
                         if isinstance(a, Tensor))
                     _msg = _oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
-                        f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
+                        f"{deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)} | NBX args: {_arg_diag}",
                         e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
@@ -2943,7 +2827,7 @@ class TritonSequence(SequenceSteps):
         arena = self._arena
         _current_dev = self.device_idx
         (_drain_cliff, _drain_floor, _drain_reserve, _drain_interval,
-         _drain_count_limit) = _resolve_drain_policy(self._planned_drain_cliff)
+         _drain_count_limit) = resolve_drain_policy(self._planned_drain_cliff)
         _drain_planned = _drain_cliff == self._planned_drain_cliff   # not the door's, not the profile's
         # what the run drops waits there for the kernels that may still read it (the allocator's OOM reclaimer too)
         _frees = DeferredFrees(_drain_cliff, _drain_count_limit, _drain_floor, _drain_reserve, _drain_interval,
@@ -3026,7 +2910,7 @@ class TritonSequence(SequenceSteps):
                     _none_pos = [i for i, a in enumerate(args) if a is None]
                     raise RuntimeError(_oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
-                        f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
+                        f"{deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)} | None args at "
                         f"positions {_none_pos} of {len(args)}", e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
                               if isinstance(a, Tensor)), None))) from e
@@ -3046,7 +2930,7 @@ class TritonSequence(SequenceSteps):
                 except Exception as e:
                     raise RuntimeError(_oom_advice.annotate(
                         f"Failed at {op.op_uid} ({op.op_type}): {e}{impossible_extent_context(e, args, self._symbol_resolver)}"
-                        f"{_deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)}", e,
+                        f"{deferred_drain_context(e, _frees.nbytes, _drain_cliff, _drain_planned)}", e,
                         next((tuple(getattr(a, "_shape", ())) for a in args
                               if isinstance(a, Tensor)), None))) from e
 

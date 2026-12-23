@@ -244,7 +244,7 @@ def host_budget_mb() -> int:
 
 
 # ----------------------------------------------------------------------------- the deferred drain
-#: The env door that pins the drain cliff (`triton/sequence.py::_resolve_drain_policy`), read here
+#: The env door that pins the drain cliff (`triton/deferred_drain.py::resolve_drain_policy`), read here
 #: by the same name so the plan prices the cliff the run will hold.
 DEFERRED_DRAIN_DOOR = "NBX_DEFERRED_DRAIN_BYTES"
 #: The tensors the queue holds at most before it drains whatever its bytes (many small tensors that never reach the
@@ -311,7 +311,7 @@ def deferred_drain_policy_of(memory: dict, *, profile_label: str = "") -> tuple:
 def deferred_drain_policy() -> tuple:
     """The deferred-drain policy of the run in force: `deferred_drain_policy_of` the vendor file of the first device of
     the hardware profile the run declared (`triton.dtype.declare_hardware_profile`). The Triton hot loops read it
-    (`triton.sequence._resolve_drain_policy`); the queue is the engine's, so the reading is too (nbxtensor holds no
+    (`triton.deferred_drain.resolve_drain_policy`); the queue is the engine's, so the reading is too (nbxtensor holds no
     drain policy). No profile declared, or a device with no vendor file: refused by name - the library's reader this
     replaces returned a 2 GB cliff in silence on either (and on any exception)."""
     from nbxtensor.dtype import compute as _compute_policy
