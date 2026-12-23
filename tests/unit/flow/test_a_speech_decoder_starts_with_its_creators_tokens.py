@@ -60,7 +60,8 @@ def _speech_flow(side, tmp_path, monkeypatch, positions, declared=AUX, held=tupl
         monkeypatch.setattr(module, "tts_llm_text_ids", lambda *a: [2, 3])
         flow._build_conditioning_via_graph = lambda *a, **k: np.full((1, 1, 2), -1, F32)
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
-    stages = [{"component": LM, "execution": "autoregressive", "auxiliary_weights": declared}]
+    stages = [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
+              {"component": LM, "execution": "autoregressive", "role": "speech_lm", "auxiliary_weights": declared}]
     flow.ctx = side.context(tmp_path, {LM: WIDE}, {"flow": {"type": "tts_llm", "stages": stages, "audio": {"stages": stages}}},
                             {LM: {}}, {"global.prompt": "hi", "global.seed": 0}, {**SAMPLED, "speech_start_token_id": START, "speech_stop_token_id": 8,
                                                       "guidance_scale": 0.0, **({} if positions is None else {"speech_start_positions": positions})})
@@ -133,13 +134,14 @@ def test_positions_that_are_not_positions_are_refused(positions):
 def test_the_kernel_census_prefills_one_start_token_per_declared_position(monkeypatch, places):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools"))
     import derived_census as D
-    from neurobrix.triton.flow import tts_llm
+    from neurobrix.core.flow import tts_llm
     graphs = {tts_llm.COND_ENCODER: {"tensors": {"out": {"shape": [1, 34, 8]}}, "output_tensor_ids": ["out"]},
               "t3": {"tensors": {"input::inputs_embeds": {"shape": [2, 9, 8]}}}}
     monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
     monkeypatch.setattr(D, "container_tokenizer", lambda _model: None)
-    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults: [5] * 7)
+    monkeypatch.setattr(tts_llm, "tts_llm_text_ids", lambda _tok, _prompt, _defaults, _container: [5] * 7)
     monkeypatch.setattr(D, "_decoder_sites", lambda _model, lm, _plan, first, most, _shapes: (lm, first, most))
-    topo = {"flow": {"audio": {"stages": [{"component": "t3", "execution": "autoregressive"}]}}}
+    topo = {"flow": {"stages": [{"component": "ve", "execution": "forward", "role": "speaker_embedding"},
+                                           {"component": "t3", "execution": "autoregressive", "role": "speech_lm"}]}}
     site = D._tts_llm_sites("speaker", topo, {"speech_start_positions": places}, {}, "hello", 50)
     assert site[:2] == ("t3", 34 + 7 + len(places))

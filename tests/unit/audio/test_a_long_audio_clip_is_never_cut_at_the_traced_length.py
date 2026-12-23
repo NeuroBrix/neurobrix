@@ -124,9 +124,12 @@ def test_a_feature_axis_of_another_width_is_refused_not_padded(branch):
 def test_a_raw_waveform_keeps_its_length_on_a_symbolic_dim_and_is_refused_past_a_frozen_one(tmp_path):
     sf = pytest.importorskip("soundfile")
     from neurobrix.core.module.audio.mel_dsp import _raw_waveform
+    from neurobrix.core.module.audio.sound_loading import sound_loading
+    from tests.unit.sound_facts import loading
     wav = tmp_path / "clip.wav"
     sf.write(str(wav), _clip((24000,)) * 0.1, 16000)
-    front = {"type": "raw_waveform", "sample_rate": 16000}
+    front = {"type": "raw_waveform", "sample_rate": 16000,
+             "sound_loading": sound_loading({"sound_loading": loading()}, "the container")}
     assert _raw_waveform(str(wav), front, (None, 1, None)).shape == (1, 1, 24000)
     assert _raw_waveform(str(wav), front, (None, 1, 32000)).shape == (1, 1, 32000)
     with pytest.raises(RuntimeError, match=r"ZERO FALLBACK.*24000.*16000"):

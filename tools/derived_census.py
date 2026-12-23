@@ -1995,13 +1995,8 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
     from neurobrix.core.flow.audio_utils import speech_start_positions
-    from neurobrix.triton.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
-    flow = topo.get("flow") or {}
-    stages = (flow.get("audio") or flow).get("stages") or []
-    _ve, lm_stage = tts_llm_stages(stages)
-    if lm_stage is None:
-        raise SystemExit(f"{model}: tts_llm flow with no speech-LM stage")
-    lm = lm_stage["component"]
+    from neurobrix.core.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
+    lm = tts_llm_stages(topo)[1]["component"]
     mt = int(decode_bound(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults)))
     # the conditioning encoder's output length: its graph's output, which must not be symbolic
     gc = raw_graph(model, COND_ENCODER)
@@ -2011,7 +2006,7 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
         raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) - "
                          f"the census cannot read the speech LM's context start from its graph")
     cond_len = int(out["shape"][1])
-    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults))
+    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults, CACHE / model))
     L0 = cond_len + text_len + len(speech_start_positions(defaults, f"{model} runtime/defaults.json"))
     gl = raw_graph(model, lm)
     dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]

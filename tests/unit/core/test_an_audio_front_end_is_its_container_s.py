@@ -21,14 +21,16 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio import mel_dsp
+from neurobrix.core.module.audio.sound_loading import sound_loading
+from tests.unit.sound_facts import loading
 
 SRC = Path(__file__).resolve().parents[3] / "src" / "neurobrix"
 
 WHISPER = {"type": "whisper_mel", "sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 80,
-           "chunk_length": 2, "n_samples": 32000}
+           "chunk_length": 2, "n_samples": 32000, "sound_loading": loading()}
 CONFORMER = {"type": "conformer_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 400, "hop_length": 160,
-             "n_mels": 80, "frame_stack": 2}
-RAW = {"type": "raw_waveform", "sample_rate": 16000}
+             "n_mels": 80, "frame_stack": 2, "sound_loading": loading()}
+RAW = {"type": "raw_waveform", "sample_rate": 16000, "sound_loading": loading()}
 FRONT_ENDS = {"whisper_mel": WHISPER, "conformer_mel": CONFORMER, "raw_waveform": RAW}
 
 
@@ -48,7 +50,8 @@ def _clip(tmp_path, seconds, rate=16000):
 @pytest.mark.parametrize("kind", sorted(FRONT_ENDS))
 def test_a_front_end_reads_every_fact_from_its_container(tmp_path, kind):
     front = mel_dsp.audio_front_end(_container(tmp_path, FRONT_ENDS[kind]))
-    assert front == FRONT_ENDS[kind]
+    assert front.pop("sound_loading") == sound_loading(FRONT_ENDS[kind], "the container")._replace(where=f"{tmp_path}/preprocessor_config.json sound_loading")
+    assert front == {k: v for k, v in FRONT_ENDS[kind].items() if k != "sound_loading"}
 
 
 @pytest.mark.parametrize("kind,key", [(k, key) for k, cfg in sorted(FRONT_ENDS.items()) for key in cfg])

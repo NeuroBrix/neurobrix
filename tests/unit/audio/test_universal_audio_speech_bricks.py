@@ -1,10 +1,8 @@
 """Card-less zero-Torch unit tests for Universal Engine Bricks Lot B (STT, audio_llm, TTS voices, reference-audio gates, linalg_norm)."""
 import json
-import wave
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
 from neurobrix.core.flow.audio_utils import (
@@ -14,10 +12,6 @@ from neurobrix.core.flow.audio_utils import (
     has_reference_audio_cloning,
     refuse_reference_audio_on_preset_only,
     resolve_audio_llm_prompt_ids,
-)
-from neurobrix.core.flow.speech_cfm import (
-    extract_graph_audio_input,
-    reference_audio_encoder_slots,
 )
 from neurobrix.core.module.audio.stt_longform import (
     refuse_unsupported_stt_language_task,
@@ -142,51 +136,18 @@ def test_tts_voices_kokoro_voicepack_orpheus_refusal_and_dual_ar_speaker_tag():
     assert ids[0] == 99 and ids[-2:] == [2, 3]
 
 
-def test_reference_audio_cloning_contract_strict_dsp_and_gates(tmp_path):
+def test_the_gates_of_a_reference_sound():
     # Single predicate requires BOTH speaker_encoder AND speech_tokenizer in topology.flow.speech.components
     topo_incomplete = {"flow": {"speech": {"components": {"speaker_encoder": "ve"}}}}
     assert has_reference_audio_cloning(topo_incomplete, {"ve"}) is False
     topo_complete = {"flow": {"speech": {"components": {"speaker_encoder": "campplus", "speech_tokenizer": "s3_tok"}}}}
     assert has_reference_audio_cloning(topo_complete, {"campplus", "s3_tok"}) is True
 
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        reference_audio_encoder_slots({"speaker_encoder": "ve"}, {"ve"})
-
     # Preset-only and Dual-AR/NTD gates refuse --reference-audio
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         refuse_reference_audio_on_preset_only({"global.reference_audio": "a.wav"}, "audio")
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
         check_reference_audio_component({"global.reference_audio": "a.wav"}, {"codec.encoder"}, required_components=("codec.encoder",), flow_name="dual_ar")
-
-    # Contract-driven DSP: refuses missing vocoder DSP fields and unknown layouts
-    wav_path = tmp_path / "ref.wav"
-    samples = (np.sin(np.linspace(0, 200 * np.pi, 16000)) * 12000).astype(np.int16)
-    with wave.open(str(wav_path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(16000)
-        wf.writeframes(samples.tobytes())
-
-    dag = {
-        "tensors": {
-            "input::mels": {
-                "input_name": "mels",
-                "shape": [1, 200, 40],
-                "dtype": "float32",
-                "symbolic_shape": {"dims": [{"type": "symbol", "id": "s0"}, 200, 40]},
-            }
-        }
-    }
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        extract_graph_audio_input(str(wav_path), dag, {})
-
-    voc = {"ref_sample_rate": 16000, "mel_bins": 40, "ref_n_fft": 400, "ref_hop_length": 160}
-    in_name, arr, dt = extract_graph_audio_input(str(wav_path), dag, voc)
-    assert in_name == "mels" and arr.shape == (1, 200, 40) and dt == "float32"
-
-    # Unknown mel layout (shape does not match declared mel_bins) MUST refuse
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        extract_graph_audio_input(str(wav_path), dag, {**voc, "mel_bins": 80})
 
 
 def test_pytekken_initializes_cache_and_cli_per_flow_flag_refusals():

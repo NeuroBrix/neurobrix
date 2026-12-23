@@ -77,12 +77,6 @@ def test_the_library_the_engine_imports_satisfies_its_pin():
                                     f"{lp.installed_commit()}, pyproject.toml pins {pin.commit or '>=' + pin.release}")
 
 
-def test_the_pytorch_extra_asks_for_the_torch_the_engine_is_validated_with():
-    # the engine is frozen on one torch (pytorch/torch_version.py VALIDATED_TORCH); the new test beside this one reads the pin
-    extra = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]["pytorch"]
-    assert extra == ["torch==2.14.0"], extra
-
-
 @pytest.mark.parametrize("version,ok", [("0.1.16", True), ("0.1.17", True), ("0.2.0", True), ("0.1.16.post1", True),
                                         ("0.1.16rc1", False), ("0.1.15", False), ("not-a-version", False)])
 def test_the_release_floor_admits_the_floor_and_later_releases_only(version, ok):

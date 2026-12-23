@@ -9,12 +9,13 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio.vlm_sound import FRAMES as FRAME_TYPES, one_window, read_sound, sound_facts, whisper_windows
+from tests.unit.sound_facts import loading
 from tests.unit.vlm_container import FRONT_ENDS, front_end
 
 MEL = {"type": "semicausal_log_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 320, "hop_length": 160,
        "n_mels": 128, "dither": 0.0, "preemphasis": 0.0, "mel_floor": 0.001, "fmin": 0.0, "fmax": 8000.0,
-       "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128}
-RAW = {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640}
+       "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128, "sound_loading": loading()}
+RAW = {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640, "sound_loading": loading()}
 SAMPLES = 3340
 AT = ((0, 1, 10, 19, 20), (0, 3, 17, 40, 99))            # the frames and the mel bins of FRAMES
 FRAMES = {

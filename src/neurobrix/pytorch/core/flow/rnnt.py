@@ -129,10 +129,11 @@ class RNNTEngine(RNNTSteps, ComponentFlowHandler):
         # engines read), from the container's facts (modules/processor/preprocessor_config.json);
         # only the valid frames are kept (a masked last frame is zero and never counted).
         from neurobrix.pytorch.core.flow.audio_utils import find_model_config_path
-        from neurobrix.core.module.audio.mel_dsp import load_audio, nemo_mel_np, nemo_mel_params
+        from neurobrix.core.module.audio.mel_dsp import nemo_mel_np, nemo_mel_params
+        from neurobrix.core.module.audio.sound_loading import read_sound
         _p = nemo_mel_params(find_model_config_path(self.ctx))
         _log.debug(f"   [Audio] Loading: {audio_path}")
-        _mel, _valid = nemo_mel_np(load_audio(str(audio_path), _p["sample_rate"]), _p)
+        _mel, _valid = nemo_mel_np(read_sound(str(audio_path), _p["sound_loading"], _p["sample_rate"]), _p)
         features = torch.from_numpy(_mel[:, :, :_valid]).to(device=device, dtype=torch.float32)
         sr, hop_length = _p["sample_rate"], _p["hop"]
 

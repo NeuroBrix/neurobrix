@@ -82,7 +82,7 @@ neurobrix run --model zai-org/GLM-4.1V-9B-Thinking \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` | yes | Question / instruction |
-| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone. An image or a video, not both; a model that takes no video, or no sound, refuses one by name |
+| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone. An image or a video, not both; a model that takes no video, or no sound, refuses one by name. Each is a file of this machine, not a web address. The sound track of a video is not read: give the sound as `--audio` |
 | `--fps` | no | Frames a second read from `--input-video`, instead of the rate the model's creator reads; refused for a model whose creator does not choose frames by rate |
 | `--system`, `--chat` | no | Chat-style framing |
 
@@ -158,7 +158,7 @@ neurobrix run --model openai/whisper-large-v3-turbo \
 
 | Flag | Required | Notes |
 |------|----------|-------|
-| `--audio` | yes | Input wav |
+| `--audio` | yes | A sound file of this machine, in a format the model's creator opens; a web address and a video are refused by name |
 | `--prompt` | no | Optional context hint |
 
 Output: `.txt`.
@@ -176,7 +176,7 @@ neurobrix run --model mistralai/Voxtral-Mini-3B-2507 \
 
 | Flag | Required | Notes |
 |------|----------|-------|
-| `--audio` | yes | Input wav |
+| `--audio` | yes | A sound file of this machine, in a format the model's creator opens; a web address and a video are refused by name |
 | `--prompt` | yes | Question / instruction |
 | `--system`, `--chat`, `--max-tokens` | no | Same as llm |
 

@@ -132,10 +132,11 @@ class TritonRNNTEngine(RNNTSteps, ComponentFlowHandler):
         # torchaudio path (validated vs torch; STT-confirmed). The extractor
         # loads + resamples the audio itself.
         from neurobrix.triton.audio_frontend import _model_config_path
-        from neurobrix.core.module.audio.mel_dsp import load_audio, nemo_mel_np, nemo_mel_params
+        from neurobrix.core.module.audio.mel_dsp import nemo_mel_np, nemo_mel_params
+        from neurobrix.core.module.audio.sound_loading import read_sound
         _mp = _model_config_path(self.ctx)   # raises like the compiled mirror
         _mp_params = nemo_mel_params(_mp)    # the container's facts, refused by name when absent
-        _mel, _valid = nemo_mel_np(load_audio(str(audio_path), _mp_params["sample_rate"]), _mp_params)
+        _mel, _valid = nemo_mel_np(read_sound(str(audio_path), _mp_params["sound_loading"], _mp_params["sample_rate"]), _mp_params)
         features_np = _mel[:, :, :_valid]    # [1, n_mels, valid frames]: a masked last frame is never counted
         actual_frames = features_np.shape[2]
         _log.debug(f"   [Audio] Features: {features_np.shape} (nemo_mel·np, {actual_frames} frames)")
