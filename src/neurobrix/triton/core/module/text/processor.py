@@ -103,7 +103,14 @@ class TextProcessor:
         if (chat_mode
             and has_template):
             tpl_kwargs = dict(thinking_kwargs)
-            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, tokenizer_chat_template_text
+            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, resolve_template_kwargs, tokenizer_chat_template_text
+            _extra_ctk = self._resolver.get("global.chat_template_kwargs", default=None)
+            if _extra_ctk:
+                _res_ctk, _ctk_notes = resolve_template_kwargs(_extra_ctk, tokenizer_chat_template_text(self._tokenizer), defaults=self._defaults)
+                tpl_kwargs.update(_res_ctk)
+                for _cn in _ctk_notes:
+                    import logging
+                    logging.getLogger(__name__).info(_cn)
             for _note in apply_document_kwargs(
                 tpl_kwargs, self._resolver.get("global.documents", default=None),
                 self._resolver.get("global.controls", default=None), tokenizer_chat_template_text(self._tokenizer),

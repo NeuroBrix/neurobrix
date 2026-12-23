@@ -1411,9 +1411,7 @@ def _write_file(path: Path, vendor: str, profile: str, qual: str, dtype: str, fr
                 C.file_certification(entries, ktext, cert)
             doc = {"format": C.format_for(entries), "vendor": vendor, "profile": profile, "kernel": qual, "dtype": dtype,
                    "entries": dict(sorted(entries.items()))}     # the stamp is what every entry satisfies, never the writer's era
-            tmp = path.with_suffix(f".json.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-            os.replace(tmp, path)
+            C.write_document(path, doc)
         finally:
             fcntl.flock(lk, fcntl.LOCK_UN)
     if cache is not None:

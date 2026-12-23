@@ -453,7 +453,7 @@ class InferenceEngine:
                         "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
                         "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
                         "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli",
-                        "documents": "global.documents", "controls": "global.controls",
+                        "documents": "global.documents", "controls": "global.controls", "chat_template_kwargs": "global.chat_template_kwargs",
                         "num_images": "global.num_images", "pag_scale": "global.pag_scale",
                         "guidance_mode": "global.guidance_mode", "decoder": "global.decoder",
                         "scheduler": "global.scheduler", "flow_shift": "global.flow_shift",
@@ -824,6 +824,8 @@ class InferenceEngine:
                 enable_thinking=inputs.get("global.enable_thinking"), system=inputs.get("global.system"),
                 voice=voice, chat_mode=inputs.get("global.chat_mode"),
                 max_context=self.max_context, tokenizer=tok, check_window=False,
+                documents=inputs.get("global.documents"), controls=inputs.get("global.controls"),
+                chat_template_kwargs=inputs.get("global.chat_template_kwargs"),
             )
         if seq_len is None:
             return
@@ -1040,8 +1042,14 @@ class InferenceEngine:
         ctk = kwargs.pop("chat_template_kwargs", None)
         self._last_chat_notes = []
         if ctk:
-            from neurobrix.core.module.tokenizer.chat_template import validate_session_template_kwargs
-            ctk, _notes = validate_session_template_kwargs(ctk, self.chat_template_text())
+            from neurobrix.core.module.tokenizer.chat_template import resolve_template_kwargs, validate_session_template_kwargs
+            _known = {k: v for k, v in ctk.items() if k in ("enable_thinking", "clear_thinking", "documents", "controls")}
+            _other = {k: v for k, v in ctk.items() if k not in _known}
+            ctk, _notes = validate_session_template_kwargs(_known, self.chat_template_text()) if _known else ({}, [])
+            if _other:
+                _res_other, _other_notes = resolve_template_kwargs(_other, self.chat_template_text(), defaults=self._pkg.defaults)
+                ctk.update(_res_other)
+                _notes = [*_notes, *_other_notes]
             self._last_chat_notes = list(_notes)
             for _n in _notes:
                 _log.info(_n)

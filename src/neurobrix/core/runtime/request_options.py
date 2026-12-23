@@ -55,7 +55,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
          "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
          "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
-         "clear_thinking": "--clear-thinking/--no-clear-thinking", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
+         "clear_thinking": "--clear-thinking/--no-clear-thinking", "template_args": "--template-arg", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
          "video_frames": "--video-frames", "reference_audio": "--reference-audio",
@@ -86,7 +86,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
          "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
 #: The names the served requests carry for the same options.
-SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval"}
+SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
@@ -279,6 +279,11 @@ def _template_uses_documents(m: Model) -> bool:
     return template_declares_documents(m.cache_path)
 
 
+
+def _has_chat_template(m: Model) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import has_chat_template
+    return has_chat_template(m.cache_path)
+
 def _template_declares(m: Model, key: str) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import template_declares_kwarg
     return template_declares_kwarg(m.cache_path, key)
@@ -372,6 +377,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "clear_thinking": lambda m, g: _template_declares(m, "clear_thinking"),
+    "template_args": lambda m, g: _has_chat_template(m),
     "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
     "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),

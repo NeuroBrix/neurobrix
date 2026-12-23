@@ -185,6 +185,11 @@ def _bind_draws(args, inputs: dict) -> None:
         inputs["global.documents"] = docs
     if ctrls is not None:
         inputs["global.controls"] = ctrls
+    extra_ctk = _cli_template_args(args)
+    if extra_ctk:
+        inputs["global.chat_template_kwargs"] = extra_ctk
+        if "global.enable_thinking" not in inputs and isinstance(extra_ctk.get("enable_thinking"), bool):
+            inputs["global.enable_thinking"] = extra_ctk["enable_thinking"]
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
@@ -199,6 +204,21 @@ def _cli_documents_and_controls(args) -> tuple:
     docs = json.loads(Path(docs_path).read_text(encoding="utf-8")) if docs_path else None
     ctrls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)} or None
     return docs, ctrls
+
+
+def _cli_template_args(args) -> dict:
+    from neurobrix.core.module.tokenizer.chat_template import check_template_arg_conflicts, parse_template_args
+    parsed = parse_template_args(getattr(args, "template_args", None))
+    if parsed:
+        check_template_arg_conflicts(
+            parsed,
+            thinking=getattr(args, "thinking", None),
+            clear_thinking=getattr(args, "clear_thinking", None),
+            documents=getattr(args, "documents", None),
+            citations=bool(getattr(args, "citations", False)),
+            hallucinations=bool(getattr(args, "hallucinations", False)),
+        )
+    return parsed
 
 
 def _numbered_output_paths(output_path: str, n: int) -> list:
@@ -295,6 +315,9 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         kwargs["documents"] = docs
     if ctrls is not None:
         kwargs["controls"] = ctrls
+    extra_ctk = _cli_template_args(args)
+    if extra_ctk:
+        kwargs["chat_template_kwargs"] = extra_ctk
 
 
 def _empty_answer(text, tokens) -> Optional[str]:
@@ -529,6 +552,13 @@ def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
     docs, controls = _cli_documents_and_controls(args)
     for _note in apply_document_kwargs(ctk, docs, controls, tpl):
         log.info(_note)
+    extra_ctk = _cli_template_args(args)
+    if extra_ctk:
+        from neurobrix.core.module.tokenizer.chat_template import resolve_template_kwargs
+        _resolved, _notes = resolve_template_kwargs(extra_ctk, tpl, defaults=defaults)
+        ctk.update(_resolved)
+        for _note in _notes:
+            log.info(_note)
     return ctk
 
 
@@ -853,11 +883,13 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
         return None
     from neurobrix.core.runtime.prompt_length import run_prompt_tokens
     _docs, _ctrls = _cli_documents_and_controls(args)
+    _extra_ctk = _cli_template_args(args) or None
     return run_prompt_tokens(
         cache_path, prompt, defaults, getattr(args, "max_tokens", None),
         enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
         chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
         documents=_docs, controls=_ctrls, rope_factor=getattr(args, "rope_factor", None),
+        chat_template_kwargs=_extra_ctk,
     )
 
 

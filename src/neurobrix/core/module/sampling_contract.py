@@ -148,7 +148,13 @@ def _effective_defaults(resolved, container_defaults, site: str) -> dict:
     """Container defaults for this request: when `global.enable_thinking` is False and the container declares
     `without_thinking` (Amendment 60), its six creator values replace the root keys (request overrides still win)."""
     defaults = container_defaults or {}
-    if (resolved or {}).get("global.enable_thinking") is False and defaults.get("without_thinking") is not None:
+    res = resolved or {}
+    eth = res.get("global.enable_thinking")
+    if eth is None:
+        ctk = res.get("global.chat_template_kwargs")
+        if isinstance(ctk, dict) and isinstance(ctk.get("enable_thinking"), bool):
+            eth = ctk["enable_thinking"]
+    if eth is False and defaults.get("without_thinking") is not None:
         from neurobrix.core.config.container_contract import read_fact
         where = f"sampling: {site} runtime/defaults.json"
         wt = read_fact(defaults, "without_thinking", where=where, kind=dict)
