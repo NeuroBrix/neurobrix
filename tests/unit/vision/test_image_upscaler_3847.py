@@ -29,6 +29,38 @@ except ImportError:
     _HAS_NBXTENSOR = False
 
 
+_TOPOLOGY = {"flow": {"type": "iterative_process", "loop": {"components": ["denoiser"]}},
+             "components": {"denoiser": {"interface": {"inputs": ["guidance"]}}}}
+
+
+def _denoiser(root, guidance_mode):
+    (root / "components" / "denoiser").mkdir(parents=True, exist_ok=True)
+    (root / "components" / "denoiser" / "profile.json").write_text(json.dumps({"config": {
+        "guidance_mode": guidance_mode, "cfg_formula": "uncond_plus_scale_diff"}}))
+
+
+def _the_plan_counts_every_pass(request_batch, root):
+    """Three images of one request, planned at the passes their guidance makes (contract 2.2, `guidances`)."""
+    def planned(defaults, **asked):
+        return request_batch(types.SimpleNamespace(num_images=3, **asked), defaults, 1, _TOPOLOGY, root)
+    _denoiser(root, "cfg")
+    sana = {"guidance_scale": 4.5, "guidances": {"default": "classifier_free", "classifier_free": {"guidance_scale": 4.5},
+            "skipped_attention": {"scale": 2.0, "off_at_most": 0.0, "layers": [8], "schedulers": ["flow_euler"]}}}
+    assert planned(sana) == (6, 2)
+    assert planned(sana, pag_scale=2.0) == (9, 3)
+    assert planned(sana, pag_scale=0.0) == (6, 2)
+    assert planned(sana, pag_scale=2.0, cfg=1.0) == (9, 3)          # it guides at the text's neutral scale too (NVlabs/Sana)
+    assert planned(sana, pag_scale=0.0, cfg=1.0) == (3, None)
+    assert planned({**sana, "guidances": {**sana["guidances"], "default": "skipped_attention"}}) == (9, 3)
+    _denoiser(root, "embedded")
+    flex = {"guidance_scale": 3.5, "guidances": {"default": "embedded", "embedded": {}, "classifier_free": {
+            "guidance_scale": 4.0, "num_inference_steps": 25, "off_at_most": 1.0}}}
+    assert planned(flex) == (3, None)
+    assert planned(flex, guidance_mode="classifier_free") == (6, 2)
+    assert planned(flex, negative_prompt="blurry") == (6, 2)
+    assert planned(flex, guidance_mode="classifier_free", cfg=1.0) == (3, None)
+
+
 def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
     """General ORCH guard (28155): every single-flag entry in request_options.FLAGS is in a family YAML,
     and real request_options.settle() honors container-declared image & upscaler options."""
@@ -54,7 +86,9 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
     assert missing == {}, f"FLAGS entries missing from family YAMLs: {missing}"
 
     # Real settle() on a container declaring all image options (at root of defaults!)
+    _denoiser(tmp_path, "cfg")
     img_defaults = {
+        "guidance_scale": 4.5,
         "guidances": {"skipped_attention": {"scale": 2.0}, "classifier_free": {"guidance_scale": 7.0}},
         "decoders": {"default": "vae", "choices": ["vae", "consistency_decoder"]},
         "schedulers": {"default": "dpm_solver", "sa_solver": {"module": "scheduler_sa_solver", "num_inference_steps": 25, "guidance_scale": 3.0}},
@@ -63,7 +97,7 @@ def test_every_single_flag_in_request_options_is_declared_by_a_family(tmp_path):
         "cfg_truncation": 1.0,
         "guidance_interval": {"schedulers": ["flow_dpm_solver"], "bounds": [0.0, 1.0]},
     }
-    img_model = ro.model_of(tmp_path, {"model_name": "img-test", "family": "image"}, {"flow": {"type": "iterative_process", "loop": {"components": []}}, "components": {}}, img_defaults)
+    img_model = ro.model_of(tmp_path, {"model_name": "img-test", "family": "image"}, _TOPOLOGY, img_defaults)
     img_given = {
         "prompt": "a cat", "num_images": 2, "pag_scale": 2.0, "guidance_mode": "classifier_free",
         "decoder": "consistency_decoder", "scheduler": "sa_solver", "flow_shift": 3.0,
@@ -350,10 +384,7 @@ def test_pytorch_branch_iddpm_3ch_cfg_pag_and_prism_cpu(tmp_path):
     _, _, pred_pag = eng.combined_passes("denoiser", (vu, vc, vp), 4.5, None, pag_scale=2.0)
     assert torch.allclose(pred_pag, torch.full((1, 4), 12.0))
 
-    # Prism request_batch: PAG 3 passes, Flex classifier_free, batch n=3
-    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["denoiser"]}}, "components": {"denoiser": {"interface": {"inputs": ["guidance"]}}}}
-    bs, gp = request_batch(types.SimpleNamespace(num_images=3, guidance_mode="classifier_free", pag_scale=2.0), {}, 1, topo, tmp_path)
-    assert gp == 3 and bs == 9
+    _the_plan_counts_every_pass(request_batch, tmp_path)
 
 
 @pytest.mark.skipif(not _HAS_NBXTENSOR, reason="Triton/nbxtensor branch test")
@@ -385,11 +416,7 @@ def test_triton_branch_iddpm_pag_and_prism_cpu(tmp_path):
     _, _, pred = eng.combined_passes("denoiser", (vu, vc, vp), 4.5, None, pag_scale=2.0)
     np.testing.assert_allclose(pred.numpy(), np.full((1, 4), 12.0, dtype=np.float32))
 
-    (tmp_path / "components" / "denoiser").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "components" / "denoiser" / "profile.json").write_text(json.dumps({"config": {"guidance_mode": "embedded"}}))
-    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["denoiser"]}}, "components": {"denoiser": {"interface": {"inputs": ["guidance"]}}}}
-    bs, gp = request_batch(types.SimpleNamespace(num_images=3, guidance_mode="classifier_free", pag_scale=2.0), {}, 1, topo, tmp_path)
-    assert gp == 3 and bs == 9
+    _the_plan_counts_every_pass(request_batch, tmp_path)
 
 
 def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):

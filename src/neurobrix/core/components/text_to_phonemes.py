@@ -21,10 +21,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import neurobrix
+from neurobrix.core.components import dictionaries
 from neurobrix.core.config.container_contract import ContractRefusal, read_count, read_fact, read_member
 
 #: contract 2.6 `languages`, the letter the creator gives a language -> the name the programs know it by
-LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br", "z": "cmn"}
+LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja", "p": "pt-br", "z": "cmn"}
 ENGLISH = ("a", "b")
 #: how long an answer of the process is waited for: its first one loads a language
 PATIENCE = 60.0
@@ -35,9 +36,11 @@ Tag = Callable[[List[List[List[int]]]], Sequence[int]]
 
 
 class FrontEnd(NamedTuple):
-    """The container's settings: the `versions` that decide of the phonemes, the letters of its `languages` and the one a
+    """The container's settings: the `versions` of the programs that decide of the phonemes and the dictionary of
+    each language that is read with one, the letters of its `languages` and the one a
     request that names none is read in, how a text is cut, and the `tagger` component with the path of its words."""
     versions: Dict[str, str]
+    dictionaries: Dict[str, str]
     languages: Tuple[str, ...]
     language: str
     split_pattern: str
@@ -71,6 +74,8 @@ def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache
     tagger = read_fact(block, "tagger", where=where, kind=str)
     return FrontEnd(
         versions={key: read_fact(versions, key, where=f"{where} versions", kind=str) for key in ("misaki", "espeak_ng")},
+        dictionaries=dict(zip((letter for letter in dictionaries.OF_LANGUAGE if letter in languages),
+                              dictionaries.asked_by(topology))),
         languages=languages,
         language=read_fact(defaults, "phoneme_lang", where="runtime/defaults.json", kind=str, allowed=languages),
         split_pattern=read_fact(block, "split_pattern", where=where, kind=str),
@@ -89,7 +94,15 @@ def longest_segment(topology: Mapping[str, Any], defaults: Mapping[str, Any], ca
 
 
 def language_asked(asked: Optional[str], facts: FrontEnd) -> str:
-    """The letter of the language a request is read in: the one it names (`fr-fr`, or its letter), else the model's."""
+    """The letter of the language a request is read in: the one it names (`fr-fr`, or its letter), else the model's. A
+    language read with a dictionary that is not installed is refused with the command that installs it."""
+    letter = _letter_asked(asked, facts)
+    if letter in facts.dictionaries:
+        dictionaries.installed(facts.dictionaries[letter])
+    return letter
+
+
+def _letter_asked(asked: Optional[str], facts: FrontEnd) -> str:
     if not asked:
         return facts.language
     letter = {name: letter for letter, name in LANGUAGES.items()}.get(str(asked).lower(), str(asked).lower())
@@ -124,7 +137,7 @@ class Misaki:
     own (eSpeak NG's library is copied there, a dictionary cache read back as code objects are), never in a shared one."""
 
     def __init__(self, facts: FrontEnd, patience: float = PATIENCE):
-        self._patience, self._answers = patience, queue.Queue()
+        self._patience, self._answers, self._dictionaries = patience, queue.Queue(), facts.dictionaries
         self._refuse_a_table_the_programs_cannot_read(facts.words)
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
         folder = tempfile.TemporaryDirectory(prefix="neurobrix-phonemes-")
@@ -177,7 +190,10 @@ class Misaki:
     def read(self, text: str, language: str, tag: Tag) -> Dict[str, Any]:
         """`text` in the language of the letter `language`: `{"tokens": [[text, phonemes, whitespace], ...]}` for
         English, whose words `tag` names from their rows, `{"phonemes": str}` for another."""
-        answer = self._asked({"text": text, "language": LANGUAGES[language]})
+        question = {"text": text, "language": LANGUAGES[language]}
+        if language in self._dictionaries:
+            question["dictionary"] = str(dictionaries.installed(self._dictionaries[language]))
+        answer = self._asked(question)
         if "rows" in answer:
             try:
                 labels = [int(label) for label in tag(answer["rows"])]

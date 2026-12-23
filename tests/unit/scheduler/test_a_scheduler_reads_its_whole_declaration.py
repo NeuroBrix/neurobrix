@@ -117,7 +117,9 @@ def test_a_stepper_refuses_a_step_before_or_past_its_schedule(create):
         scheduler.timesteps
     scheduler.set_timesteps(4)
     with pytest.raises(ValueError, match="out of range"):
-        scheduler.set_begin_index(4)
+        scheduler.set_begin_index(5)
+    scheduler.set_begin_index(4)
+    assert scheduler.timesteps == []                                     # a run that starts from its image and keeps all of it
     scheduler.set_begin_index(3)
     assert len(scheduler.timesteps) == 1
     scheduler.solver.advance()

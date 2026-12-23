@@ -5,8 +5,8 @@ without its own text encoder, a contract resolving `global.input_ids` / `global.
 module had `resolve_all` tokenize the container's default prompt padded to the vendor's model_max_length (granite's
 2**63 - 1): a MemoryError after the answer. The autoregressive flow was given `_resolved_with_the_prefilled_ids`; the
 vlm, dual_ar and next_token_diffusion flows tokenize a prompt too and get the same twin method, one copy per branch.
-The audio_llm flow tokenizes no prompt (its prefix and suffix ids are the container's `stt_prefix_ids` /
-`stt_suffix_ids`, core/flow/audio_llm.py:204, triton/flow/audio_llm.py:202) and is given none.
+The audio_llm flow writes its prompt itself, with the places of its sound (`core/flow/audio_llm.heard_prompt`), and is
+given none.
 
 What this test does if the code is wrong: the handler has no such method (red on 98b6a0f7f1b3), or the stored ids are
 not the prefilled ones, or the tokenizer module is called.

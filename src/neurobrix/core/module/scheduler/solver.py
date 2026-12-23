@@ -147,9 +147,10 @@ class Solver:
         return self._all
 
     def set_begin_index(self, index: int) -> None:
-        """Start at step `index` of the schedule (an image or a video is given with a strength below one)."""
+        """Start at step `index` of the schedule (an image or a video is given with a strength below one); at its length,
+        no step is left to run."""
         count = len(self._drawn())
-        if not 0 <= int(index) < count:
+        if not 0 <= int(index) <= count:
             raise ValueError(f"begin index {index} out of range for {count} timesteps")
         self._begin = self._index = int(index)
 

@@ -53,7 +53,7 @@ def test_the_dsp_refuses_a_resample_before_a_centre_crop(tmp_path):
 
 @pytest.mark.parametrize("fit", [{"exif_transpose": False, "crop": "none", "resample": "lanczos", "antialias": True},
                                  {"exif_transpose": False, "crop": "none", "resample": "linear"},
-                                 {"exif_transpose": False, "crop": "none", "resample": "nearest"}])
+                                 {"exif_transpose": False, "crop": "none", "resample": "box"}])
 def test_the_dsp_refuses_a_fit_it_does_not_reproduce(tmp_path, fit):
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: condition_image_fit"):
         image_dsp.i2v_vae_condition_np(_png(tmp_path), height=20, width=60, fit=fit)

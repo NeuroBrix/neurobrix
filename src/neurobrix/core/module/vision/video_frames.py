@@ -5,7 +5,7 @@ the instant of each group of them. numpy, for both branches.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -126,10 +126,14 @@ def frame_count(video_path: str) -> int:
     return int(ffmpeg_library().count_frames_and_secs(str(video_path))[0])
 
 
-def decode_frames(video_path: str, wanted=None):
+def decode_frames(video_path: str, wanted=None, turned: bool = True):
     """(what ffmpeg says of the file, then each frame as it is decoded): `(index, [H, W, 3] uint8)` for the indices
-    in `wanted`, all of them when None. A generator, so a long video is never held whole."""
-    stream = ffmpeg_library().read_frames(str(video_path))
+    in `wanted`, all of them when None; `turned`: as the file asks to be shown, else as its frames are stored. A generator,
+    so a long video is never held whole."""
+    as_stored = {} if turned else {"input_params": ["-noautorotate"]}
+    # each frame of the file once, as `frame_count` counts them and as the models' creators read them: ffmpeg repeats and
+    # drops frames to give a video of variable rate a constant one, unless told to pass them through
+    stream = ffmpeg_library().read_frames(str(video_path), output_params=["-fps_mode", "passthrough"], **as_stored)
     try:
         meta = next(stream)
         yield meta
@@ -142,6 +146,28 @@ def decode_frames(video_path: str, wanted=None):
                 return
     finally:
         stream.close()
+
+
+def is_a_video(path: str) -> bool:
+    """Whether the file is no picture: what a model starting from an image is then given is a frame of a video."""
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path):
+            return False
+    except UnidentifiedImageError:
+        return True
+
+
+def video_size(video_path: str, turned: bool) -> Tuple[int, int]:
+    """The (height, width) of a video's frames as `decode_frames` gives them."""
+    stream = decode_frames(video_path, turned=turned)
+    try:
+        width, height = next(stream)["size"]
+    except Exception as exc:
+        raise RuntimeError(f"ZERO FALLBACK: could not decode video {str(video_path)!r} ({exc})") from exc
+    finally:
+        stream.close()
+    return int(height), int(width)
 
 
 def video_facts_of(video_path: str) -> VideoFacts:
@@ -160,10 +186,10 @@ def video_facts_of(video_path: str) -> VideoFacts:
     return VideoFacts(count, rate, float(meta["duration"]) if meta.get("duration") else None)
 
 
-def read_frames(video_path: str, taken: Sequence[int]) -> List[np.ndarray]:
+def read_frames(video_path: str, taken: Sequence[int], turned: bool = True) -> List[np.ndarray]:
     """The frames at `taken` (repeats allowed), in order."""
     wanted = set(taken)
-    stream = decode_frames(video_path, wanted)
+    stream = decode_frames(video_path, wanted, turned)
     next(stream)
     held = {index: frame.copy() for index, frame in stream}
     if missing := sorted(wanted - set(held)):

@@ -55,7 +55,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import logging
@@ -112,6 +112,21 @@ def default_dir() -> Path:
     """Where the branch this process runs keeps its resume points: its part of the engine home's cache."""
     from neurobrix.core.paths import branch_cache
     return branch_cache() / "checkpoints"
+
+
+#: what a request says that changes its render
+ASKED = ("global.prompt", "global.negative_prompt", "global.mode", "global.strength", "global.seed", "global.guidance_scale",
+         "global.image_guidance_scale", "global.height", "global.width", "global.num_frames", "global.fps")
+GIVEN = ("global.image", "global.last_image", "global.vace_pixel_mask")
+
+
+def asked_of(resolver: Any, as_numpy: Callable[[Any], np.ndarray]) -> dict[str, Any]:
+    """What makes a render this one and no other: the values its request gives, and the digest of its images."""
+    said = {key: resolver.get(key, default=None) for key in ASKED}
+    given = {key: resolver.get(key, default=None) for key in GIVEN}
+    return {**{key: value for key, value in said.items() if isinstance(value, (int, float, str))},
+            **{key: hashlib.sha256(np.ascontiguousarray(as_numpy(value)).tobytes()).hexdigest()
+               for key, value in given.items() if value is not None}}
 
 
 def _fingerprint(parts: dict[str, Any]) -> str:

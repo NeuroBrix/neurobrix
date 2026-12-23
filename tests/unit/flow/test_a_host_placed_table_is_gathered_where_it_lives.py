@@ -131,7 +131,7 @@ def _decode(monkeypatch, table, context_device, script):
     a function that answers step k with the token script[k]; the table and the context are
     real tensors on the devices the plan would give them. Returns (token ids, contexts)."""
     vocab, hidden = table.shape
-    resolved = {"projector.output_0": torch.full((1, 3, hidden), -1.0, device=context_device)}
+    resolved = {"global.audio_path": "a.wav", "projector.output_0": torch.full((1, 3, hidden), -1.0, device=context_device)}
     contexts = []
 
     def execute_component(name, phase, inputs):
@@ -148,7 +148,8 @@ def _decode(monkeypatch, table, context_device, script):
             topology=decoding("audio_llm", "language_model", audio={"stages": stages}),
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0,
                       "max_tokens": 8,
-                      "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3], "stt_suffix_tail_ids": [9], "stt_language_text": None, "stt_system_ids": None},
+                      "stt_prefix_ids": [1, 2], "stt_suffix_ids": [3], "stt_language_text": None, "adapter": None,
+                      "lm_config": {"audio_token_id": 7}},
             manifest={}),
         variable_resolver=_Resolver(resolved),
         executors={"language_model": Executor(

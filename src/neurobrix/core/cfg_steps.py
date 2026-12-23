@@ -19,6 +19,8 @@ GUIDANCE_MODES = ("cfg", "embedded", "none")
 GUIDANCE_SCHEDULES = ("constant", "cogvideox_cosine_pow5", "opensora_oscillation_10")
 #: contract 2.2 `config.image_guidance_schedule`: how strongly the image pulls at each step and frame (closed set)
 IMAGE_GUIDANCE_SCHEDULES = ("opensora_oscillation_10_ramp",)
+#: the same of a given video, contract 2.2 `clip_latent_conditioning.image_guidance_schedule` (closed set)
+CLIP_GUIDANCE_SCHEDULES = ("opensora_oscillation_10",)
 #: the flow whose loop components are the diffusion denoisers contract 2.2 gives a `guidance_mode`
 DIFFUSION_FLOW = "iterative_process"
 
@@ -67,16 +69,24 @@ def image_guidance_schedule_of(cache_path: Any, component: str) -> Optional[str]
     return read_fact(config, "image_guidance_schedule", where=where, kind=str, allowed=IMAGE_GUIDANCE_SCHEDULES)
 
 
-def guidance_passes_of(cache_path: Any, topology: dict, image: bool, *, scales=None) -> int:
-    """The passes a guided diffusion step makes: 1 when `scales` are provided and every denoiser scale is neutral,
-    else [negative, prompt], and before them the negative one without the image when an image is given to a denoiser
-    its creator guides by the image too."""
-    denoisers = ((topology.get("flow") or {}).get("loop") or {}).get("components") or ()
-    if scales is not None and denoisers:
-        pairs = list(zip(denoisers, scales))
-        if pairs and all(s is not None and not component_guides(cache_path, c, float(s)) for c, s in pairs):
-            return 1
-    return 3 if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]) else 2
+def guidance_passes_of(cache_path: Any, topology: dict, scale: Optional[float], image: bool,
+                       low_noise_scale: Optional[float] = None) -> int:
+    """The passes one diffusion step makes, the ONE count of the engines and of their plans: one where no denoiser guides
+    by two passes, or where `scale` leaves the prompt's prediction as it is (`guides_at`); [negative, prompt] elsewhere;
+    and before them the negative one without the image when an image is given to a denoiser its creator guides by the
+    image too, which pulls whatever the prompt's scale. With no scale at all the step is counted guided: the engine
+    refuses it by name before it runs. `low_noise_scale`: the scale of the expert of the low noise, in a model that
+    switches denoiser along its schedule; its steps are counted by the expert that makes the most passes."""
+    if guidance_mode_of(cache_path, topology) != "cfg":
+        return 1
+    denoisers = topology["flow"]["loop"]["components"]
+    if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]):
+        return 3
+    if scale is None:
+        return 2
+    low_noise = [c for c in denoisers if low_noise_scale is not None
+                 and topology["components"][c].get("role") == "denoiser_low_noise"]
+    return 2 if any([guides_at(cache_path, c, low_noise_scale if c in low_noise else scale) for c in denoisers]) else 1
 
 
 def _linspace(start: float, end: float, count: int) -> np.ndarray:
@@ -92,14 +102,14 @@ def _linspace(start: float, end: float, count: int) -> np.ndarray:
 def image_guidance_factors(schedule: str, scale: float, step: int, steps: int, frames: int) -> np.ndarray:
     """How strongly the image pulls at `step` (from 0, over the `steps` of the request) on each of the `frames` latent
     frames, float32, as the creator named by `schedule` computes it: at a step that guides above one, a ramp from 1.0 at
-    the first frame up to a bound that falls to 1.0 with the steps (hpcaitech/Open-Sora@7ad6a96a
-    `opensora/utils/sampling.py:120-133,206-216`)."""
-    if schedule != "opensora_oscillation_10_ramp":
+    the first frame up to a bound that falls to 1.0 with the steps, or the same pull on every frame where a video is
+    given (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/sampling.py:120-133,206-216,691-693`)."""
+    if schedule not in IMAGE_GUIDANCE_SCHEDULES + CLIP_GUIDANCE_SCHEDULES:
         from neurobrix.core.config.container_contract import ContractRefusal
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): image_guidance_schedule {schedule!r} is not in "
-                              f"{IMAGE_GUIDANCE_SCHEDULES}.")
+                              f"{IMAGE_GUIDANCE_SCHEDULES + CLIP_GUIDANCE_SCHEDULES}.")
     factor = step_guidance_scale("opensora_oscillation_10", scale, step, 0.0, steps)
-    if factor > 1.0:
+    if factor > 1.0 and schedule in IMAGE_GUIDANCE_SCHEDULES:
         return _linspace(1.0, _linspace(factor, 1.0, steps + 1)[step], frames)
     return np.full(frames, factor, dtype=np.float32)
 
@@ -114,6 +124,16 @@ def neutral_scale_of(cache_path: Any, component: str) -> float:
     """The scale at which `component`'s own guidance combination (contract 2.2 `config.cfg_formula`) is its
     conditioned branch alone."""
     return NEUTRAL_SCALE[cfg_formula_of(cache_path, component)]
+
+
+def guides_at(cache_path: Any, component: str, scale: float) -> bool:
+    """Whether `component` makes its second pass at `scale`: above contract 2.2 `config.cfg_active_above` where its
+    creator writes such a bound, off its formula's neutral scale (`neutral_scale_of`) everywhere else."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    if "cfg_active_above" in config:
+        return float(scale) > read_fact(config, "cfg_active_above", where=where, kind=float)
+    return float(scale) != neutral_scale_of(cache_path, component)
 
 
 def guided_decode_component(topology: dict) -> Any:
@@ -140,7 +160,7 @@ def guided_decode_component(topology: dict) -> Any:
 
 def component_guides(cache_path: Any, component: str, scale: Any) -> bool:
     """Whether a guided decode component runs its two passes (amendment 14): its contract 2.2 `config.guidance_mode`
-    is `cfg` and the scale is not its formula's neutral one (`neutral_scale_of`). `embedded` and `none` run one pass
+    is `cfg` and the scale guides (`guides_at`). `embedded` and `none` run one pass
     whatever the scale; `cfg` with no scale is refused by name."""
     from neurobrix.core.config.container_contract import ContractRefusal
     if _component_fact(cache_path, component, "guidance_mode", GUIDANCE_MODES) != "cfg":
@@ -148,7 +168,7 @@ def component_guides(cache_path: Any, component: str, scale: Any) -> bool:
     if scale is None:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): '{component}' declares config.guidance_mode cfg and "
                               f"neither the request nor runtime/defaults.json gives a guidance_scale.")
-    return float(scale) != neutral_scale_of(cache_path, component)
+    return guides_at(cache_path, component, scale)
 
 
 def guidance_mode_of(cache_path: Any, topology: dict) -> str:
@@ -169,7 +189,7 @@ def guidance_mode_of(cache_path: Any, topology: dict) -> str:
 
 class CFGMode(Enum):
     """CFG execution mode."""
-    DISABLED = auto()     # No CFG pass (guidance_mode embedded or none)
+    DISABLED = auto()     # One pass (guidance_mode embedded or none, or a scale that guides nothing)
     BATCHED = auto()      # Batch [cond, uncond] together (default)
     SEQUENTIAL = auto()   # Run cond/uncond separately (TP strategy)
 

@@ -81,17 +81,18 @@ def head_component(topology: Mapping[str, Any]) -> Optional[str]:
 
 class NextTokenParts(NamedTuple):
     """The components a next-token diffusion runs beside its decoder: the head that denoises one sound latent, the
-    tokenizer that turns latents into sound and the one that reads features of a sound, and the connector of each to
-    the decoder's width."""
+    tokenizer that turns latents into sound, the encoder that turns a voice to speak in into latents, the tokenizer that
+    reads features of a sound, and the connector of each to the decoder's width."""
     diffusion_head: str
     acoustic_tokenizer: str
+    acoustic_encoder: str
     semantic_tokenizer: str
     acoustic_connector: str
     semantic_connector: str
 
 
 def next_token_parts(topology: Mapping[str, Any]) -> NextTokenParts:
-    """The parts the container names (contract 2.6 `flow.next_token_diffusion.components`, amendment 39)."""
+    """The parts the container names (contract 2.6 `flow.next_token_diffusion.components`, amendments 39 and 47)."""
     where = "topology.json flow.next_token_diffusion"
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     block = read_fact(flow, "next_token_diffusion", where="topology.json flow", kind=dict)
@@ -167,12 +168,24 @@ def answers_in_words(topology: Mapping[str, Any], mode: Optional[str]) -> bool:
             and mode in ("text", "chat"))
 
 
-def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, Any], mode: Optional[str]) -> Dict[str, Any]:
-    """The container's generation values for a request: those of `understanding` (contract 2.7.3) over the root's, which
-    are the creation of an image's, when a model that does both answers in text; the root's otherwise."""
-    if not answers_in_words(topology, mode):
+def transcribes(asked: Mapping[str, Any]) -> bool:
+    """Whether a request (its variables) to a model that hears is a transcription: a sound and nothing said about it."""
+    return bool(asked.get("global.audio_path")) and not any(
+        str(asked.get(name) or "").strip() for name in ("global.prompt", "global.system"))
+
+
+def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, Any], asked: Mapping[str, Any]) -> Dict[str, Any]:
+    """The container's generation values for a request, `asked` its variables: those of `understanding` (contract 2.7.3)
+    over the root's, which are the creation of an image's, when a model that does both answers in text; those of
+    `conversation` over the root's, which are a transcription's, when a model that hears answers a text; the root's
+    otherwise."""
+    if answers_in_words(topology, asked.get("global.mode")):
+        kind = "understanding"
+    elif topology["flow"].get("type") == "audio_llm" and not transcribes(asked):
+        kind = "conversation"
+    else:
         return dict(defaults)
-    return {**defaults, **read_fact(defaults, "understanding", where="runtime/defaults.json", kind=dict)}
+    return {**defaults, **read_fact(defaults, kind, where="runtime/defaults.json", kind=dict)}
 
 
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],

@@ -31,7 +31,7 @@ def lying(tmp_path):
 def _container(root, processor, components=None):
     (root / "modules" / "processor").mkdir(parents=True)
     (root / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps(processor))
-    (root / "topology.json").write_text(json.dumps({"components": components or {}}))
+    (root / "topology.json").write_text(json.dumps({"flow": {}, "components": components or {}}))
     return root
 
 

@@ -61,7 +61,7 @@ def test_graph_lm_session_prefill_enters_chunks_when_start_zero():
     sess.executor = SimpleNamespace(chunked_prefill_tokens=8)
     sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=4, host_spill=None, card_pages=0))
     called = []
-    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)
+    sess._prefill_chunks = lambda ids, bs, start, chunk, embeds: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)
     out = sess.prefill(torch.tensor([[10, 11, 12, 13, 14, 15, 16, 17, 18]]), batch_size=1, start=0, chunk=None)
     assert out.shape == (1, 1, 8)
     assert called == [([10, 11, 12, 13, 14, 15, 16, 17, 18], 1, 0, 8)]
@@ -83,7 +83,7 @@ def test_flow_context_propagates_chunked_prefill_tokens_to_graph_lm_session():
         8, ["input_ids"], False, False, 2, {}, lambda *_a: None, None, None,
     )
     called = []
-    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)
+    sess._prefill_chunks = lambda ids, bs, start, chunk, embeds: called.append((ids, bs, start, chunk)) or torch.zeros(1, 1, 8)
     out = sess.prefill(torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8, 9]]), batch_size=1, start=0, chunk=None)
     assert out.shape == (1, 1, 8)
     assert called == [([1, 2, 3, 4, 5, 6, 7, 8, 9], 1, 0, 8)]

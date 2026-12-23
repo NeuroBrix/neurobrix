@@ -35,7 +35,7 @@ ORG, NAME, ENTRY, REGISTRY = "acme", "Wan-Diffusers", "Wan", "https://registry.t
 
 
 MEMBERS = {"manifest.json": json.dumps({"model_name": ENTRY, "name": ENTRY, "family": "video"}),
-           "components/x/graph.json": "{}"}
+           "topology.json": json.dumps({"flow": {}, "components": {"x": {}}}), "components/x/graph.json": "{}"}
 
 
 def _archive(path: Path) -> Path:

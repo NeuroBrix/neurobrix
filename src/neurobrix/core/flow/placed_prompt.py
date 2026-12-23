@@ -125,13 +125,19 @@ def places_patches_and_sounds(cache_path) -> bool:
     return front_end(cache_path) == "patch_pos_grid"
 
 
+def _only_hears(vlm: Mapping[str, Any]) -> bool:
+    """Whether the facts of the turn are those of a flow that hears and does not see (`flow`, not its `vlm`)."""
+    return vlm.get("type") == "audio_llm"
+
+
 def prompt_parts(vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -> List[Dict[str, str]]:
     """The parts of the user's turn, in the order the creator asks for (`flow.vlm.prompt_order`): the text and one part
     per item of `senses`. A video stands where an image does."""
-    order = read_fact(vlm, "prompt_order", where=ORDER_WHERE, kind=list)
+    where = "topology.json flow" if _only_hears(vlm) else ORDER_WHERE
+    order = read_fact(vlm, "prompt_order", where=where, kind=list)
     spots = ["image" if sense == "video" else sense for sense in senses]
     if len(set(order)) != len(order) or not set(order) <= {*SENSES, "text"} or not {*spots, "text"} <= set(order):
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {ORDER_WHERE} 'prompt_order' = {order}; it names the text "
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'prompt_order' = {order}; it names the text "
                               f"and each sense the model reads once, {sorted(set(spots))} among them for this request.")
     return [part for name in order for part in
             ([{"type": "text", "text": prompt}] if name == "text" else
@@ -156,6 +162,12 @@ class _Tokens:
 
     def id(self, name: str) -> int:
         return read_fact(self._config, f"{name}_token_id", where=LM_CONFIG, kind=int)
+
+    def text_or_none(self, name: str) -> str:
+        """`text`, empty for a token the creator does not write (null)."""
+        if read_fact(self._config, f"{name}_token_id", where=LM_CONFIG, kind=int, nullable=True) is None:
+            return ""
+        return self.text(name)
 
     def text(self, name: str) -> str:
         token = self.id(name)
@@ -214,8 +226,8 @@ def _instant(seconds: Optional[float]) -> Dict[str, Any]:
 
 
 def _sound_written(tokens: _Tokens, count: int, block: Mapping[str, Any]) -> _Written:
-    """A sound of `count` vectors: one run between its two tokens, then the text its creator adds."""
-    opening, closing = tokens.text("audio_start"), tokens.text("audio_end")
+    """A sound of `count` vectors: one run between the tokens its creator opens and closes it with, then the text it adds."""
+    opening, closing = tokens.text_or_none("audio_start"), tokens.text_or_none("audio_end")
     after = read_fact(block, "text_after", where=f"{MEMBER} audio", kind=str) if "text_after" in block else ""
     return _Written(opening + tokens.text("audio") * count + closing + after, tokens.id("audio"), ((count, None),),
                     (opening, closing))
@@ -228,29 +240,32 @@ def placed_prompt(ctx, vlm: Mapping[str, Any], prompt: str, visuals: Sequence[Vi
     and asks the container for no fact of an image or of a sound."""
     tokenizer = ctx.modules.get("tokenizer")
     if tokenizer is None:
-        raise RuntimeError("ZERO FALLBACK: vlm flow requires the embedded tokenizer.")
+        raise RuntimeError("ZERO FALLBACK: a prompt with a chat template requires the embedded tokenizer.")
     items: List[Tuple[str, _Written]] = []
     if visuals or sounds:
         if min((*sounds, *(v.count for v in visuals))) <= 0:
             raise RuntimeError("ZERO FALLBACK: an image, a video or a sound of this request made no vector.")
-        tokens, member = _Tokens(ctx, tokenizer), read_member(Path(ctx.pkg.cache_path) / MEMBER)
-        heard = [("audio", _sound_written(tokens, n, member["audio"])) for n in sounds]
+        tokens = _Tokens(ctx, tokenizer)
+        facts = {} if _only_hears(vlm) or not sounds else read_member(Path(ctx.pkg.cache_path) / MEMBER)["audio"]
+        heard = [("audio", _sound_written(tokens, n, facts)) for n in sounds]
         first = 0 if voice is None else 1
         items = [*heard[:first], *((v.sense, _visual_written(tokens, v, i)) for i, v in enumerate(visuals)), *heard[first:]]
     senses = [sense for sense, _ in items]
     text, marks = _rendered(ctx, vlm, prompt, senses, voice)
     text, written = _with_marks_written(text, marks, items)
     ids = [int(i) for i in tokenizer.encode(text, padding=False, add_special_tokens=False)]
-    if _template_of(ctx) is not None and facts_of(tokenizer, "vlm prompt").add_bos_token:
+    if _template_of(ctx, vlm) is not None and facts_of(tokenizer, "vlm prompt").add_bos_token:
         ids = [facts_of(tokenizer, "vlm prompt").require_one("bos_token_id"), *ids]      # a chat template writes its own
     return PlacedPrompt(ids, _runs(ids, written))
 
 
-def _template_of(ctx) -> Optional[str]:
-    """The text the turn is written in: the request's own, else the container's `prompt_template` (null: its
-    tokenizer's chat template writes the turn)."""
+def _template_of(ctx, vlm: Mapping[str, Any]) -> Optional[str]:
+    """The text the turn is written in: the request's own, else the container's `prompt_template` (null, or a model that
+    only hears: its tokenizer's chat template writes the turn)."""
     asked = ctx.variable_resolver.resolved.get("global.prompt_template")
-    return asked if asked else read_fact(ctx.pkg.defaults, "prompt_template", where=DEFAULTS, kind=str, nullable=True)
+    if asked or _only_hears(vlm):
+        return asked or None
+    return read_fact(ctx.pkg.defaults, "prompt_template", where=DEFAULTS, kind=str, nullable=True)
 
 
 def _own_mark(sense: str, index: int) -> str:
@@ -260,7 +275,7 @@ def _own_mark(sense: str, index: int) -> str:
 def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str],
               voice: Optional[ReferenceTurn] = None) -> Tuple[str, List[str]]:
     """(the turn as text, the mark that stands in it for each of `senses`, the first one in the `voice`'s turn)."""
-    tokenizer, template = ctx.modules.get("tokenizer"), _template_of(ctx)
+    tokenizer, template = ctx.modules.get("tokenizer"), _template_of(ctx, vlm)
     own = [_own_mark(sense, i) for i, sense in enumerate(senses)]
     system = ctx.variable_resolver.resolved.get("global.system")
     if voice is not None:

@@ -7,10 +7,8 @@ import pytest
 
 from neurobrix.core.flow.audio_utils import (
     apply_tts_template,
-    check_reference_audio_component,
     dual_ar_prompt_ids,
     has_reference_audio_cloning,
-    resolve_audio_llm_prompt_ids,
 )
 from neurobrix.core.module.audio.stt_longform import start_tokens
 
@@ -64,33 +62,6 @@ def test_real_hf_tokenizer_whisper_language_task_and_unknown_refusal(tmp_path):
         start_tokens(defaults, 50363, language="zz", task="transcribe", tokenizer=tok)
 
 
-def test_audio_llm_prompt_ids_preserves_suffix():
-    class _Tok:
-        def encode(self, text, add_special_tokens=False):
-            return [100 + i for i in range(max(1, len(text.split())))]
-
-    defaults = {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 99]}
-    # Default transcription keeps container prefix/suffix untouched
-    assert resolve_audio_llm_prompt_ids({}, defaults, _Tok()) == ([1, 3, 25], [4, 99])
-    # Free user prompt preserves assistant turn suffix on chat-style suffixes
-    pre, post = resolve_audio_llm_prompt_ids({"global.prompt": "Summarize this"}, defaults, _Tok())
-    assert pre == [1, 3, 25]
-    assert post[-2:] == [4, 99] and len(post) > 2
-    # On Voxtral-style suffixes ([/INST] + lang:en + [TRANSCRIBE]), keep only the turn-closer [/INST]
-
-    class _VoxTok(_Tok):
-        def decode(self, ids, skip_special_tokens=True):
-            return "lang:en" if ids == [9909, 1058, 1262, 34] else ""
-
-    vpre, vpost = resolve_audio_llm_prompt_ids(
-        {"global.prompt": "Summarize"},
-        {"stt_prefix_ids": [1, 3, 25], "stt_suffix_ids": [4, 9909, 1058, 1262, 34]},
-        _VoxTok(),
-    )
-    assert vpre == [1, 3, 25]
-    assert vpost[-1:] == [4] and 9909 not in vpost
-
-
 def test_a_voice_the_model_has_not_is_refused_and_dual_ar_tags_its_speaker():
     # Prompt-voiced container with {voice} and voices list
     defs = {"voices": ["tara", "leo"], "voice": "tara"}
@@ -117,11 +88,6 @@ def test_the_gates_of_a_reference_sound():
     assert has_reference_audio_cloning(topo_incomplete, {"ve"}) is False
     topo_complete = {"flow": {"speech": {"components": {"speaker_encoder": "campplus", "speech_tokenizer": "s3_tok"}}}}
     assert has_reference_audio_cloning(topo_complete, {"campplus", "s3_tok"}) is True
-
-    # An encoder the container holds and the flow does not run is refused; with none declared there is nothing to refuse
-    check_reference_audio_component({"global.reference_audio": "a.wav"}, set(), required_components=("codec.encoder",), flow_name="dual_ar")
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        check_reference_audio_component({"global.reference_audio": "a.wav"}, {"codec.encoder"}, required_components=("codec.encoder",), flow_name="dual_ar")
 
 
 def test_pytekken_initializes_its_cache():

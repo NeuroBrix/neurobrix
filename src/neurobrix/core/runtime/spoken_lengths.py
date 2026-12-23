@@ -2,10 +2,13 @@
 
 The voice draws its codes until it ends them, or its creator's most (contract 2.6 `flow.speech.max_new_token`, or
 `talker_sampling.max_new_tokens` of a talker that draws its codes a frame at a time; the request's `max_tokens` where the
-language model itself draws them). The text and the codes of the answer are not known
-before the run: each length is the greatest the run may reach. Pure Python, for both branches."""
+language model itself draws them). The text and the codes of the answer are not known before the run: each length is the
+greatest the run may reach. One is not: a talker of a whole question draws GROUPS of codes, a few of them far longer than a
+sound ever repeats one, so its sound is counted at the slowest pace of the voices. Pure Python, for both branches."""
 from __future__ import annotations
 
+import math
+from functools import partial
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional
 
 import numpy as np
@@ -24,34 +27,39 @@ class SpokenAnswer(NamedTuple):
 def spoken_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
                   voice: Mapping[str, Any], decode_tokens: Optional[int], prompt_rows: Optional[int]) -> Dict[str, List[int]]:
     """{input name of `comp`: its shape} when `comp` is of the part of a voice that turns codes into a sound, or of the
-    decoder that draws them after an answer; empty for any other component, a request that says nothing aloud, and a
-    talker of a whole question, whose pieces are sized by its text. `prompt_rows`: the rows of the question, which a talker
-    that draws a frame at a time reads again before the answer."""
+    decoder that draws them after an answer; empty for any other component and a request that says nothing aloud.
+    `prompt_rows`: the rows of the question, which a talker that draws a frame at a time, or one conditioned on the whole
+    question, reads again before the answer."""
     from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
-    flow = topology.get("flow") or {}
+    flow = topology["flow"]
     speech = flow.get("speech") or {}
     parts, draws = speech.get("components") or {}, flow.get("type") == "tts_llm"
-    handed = _TALKED if "predictor" in parts else _HANDED
+    handed = _SAID_WHOLE if answers_a_whole_prompt(speech) else _TALKED if "predictor" in parts else _HANDED
     role = next((name for name, held in parts.items() if held == comp and name in handed), None)
-    if role is None or answers_a_whole_prompt(speech) or not (draws or voice.get("global.mode") in (None, "audio")):
+    if role is None or not (draws or voice.get("global.mode") in (None, "audio")):
         return {}
     said = _answer(speech, cache_path, draws, decode_tokens)
     return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows), comp)
 
 
-def next_token_shapes(topology: Mapping[str, Any], comp: str,
-                      graph: Callable[[str], Mapping[str, Any]]) -> Dict[str, List[int]]:
+def next_token_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
+                      request: Mapping[str, Any]) -> Dict[str, List[int]]:
     """{input name of `comp`: its shape} when `comp` runs beside the decoder of a next-token diffusion, one sound latent a
     step: the head on that latent in its two guidance passes, the sound tokenizer on it, the feature tokenizer on the piece
-    of sound it makes, each connector on one row. Empty for any other component."""
+    of sound it makes, each connector on one row. Before the first step the encoder reads the voices of the `request`, and
+    the sound's connector their latents. Empty for any other component."""
     from neurobrix.core.runtime.connections import output_extents
     from neurobrix.core.runtime.lm_facts import next_token_parts
-    if (topology.get("flow") or {}).get("type") != "next_token_diffusion":
+    if topology["flow"].get("type") != "next_token_diffusion":
         return {}
     parts = next_token_parts(topology)
     if comp == parts.diffusion_head:
         return _at(graph(comp), {0: 2})
-    if comp in (parts.acoustic_connector, parts.semantic_connector):
+    if comp in (parts.acoustic_encoder, parts.acoustic_connector):
+        from neurobrix.core.flow.speaker_voices import voices_shape
+        voices, samples, rows = voices_shape(topology, cache_path, request)
+        return _at(graph(comp), {0: max(voices, 1), 2: max(samples, 1)} if comp == parts.acoustic_encoder else {0: max(voices, 1), 1: max(rows, 1)})
+    if comp == parts.semantic_connector:
         return _at(graph(comp), {0: 1, 1: 1})
     latent = _at(graph(parts.acoustic_tokenizer), {0: 1, 2: 1})
     if comp == parts.acoustic_tokenizer:
@@ -67,7 +75,7 @@ def token_codec_shapes(topology: Mapping[str, Any], cache_path, comp: str) -> Di
     of frames a pass (contract 2.6 `audio_codes`); empty for any other component."""
     from neurobrix.core.flow.audio_utils import audio_code_stages, audio_token_codec
     from neurobrix.core.runtime.heard_sounds import container_defaults
-    if comp not in [stage.get("component") for stage in audio_code_stages(topology.get("flow") or {})]:
+    if comp not in [stage.get("component") for stage in audio_code_stages(topology["flow"])]:
         return {}
     codec = audio_token_codec(container_defaults(cache_path), topology, topology["components"], "the plan")
     return {} if codec is None else {name: [1, codec.window_frames * len(places)] for name, places in codec.layout.items()}
@@ -85,11 +93,14 @@ class _Speech(NamedTuple):
 
 
 def _answer(speech, cache_path, draws: bool, decode_tokens: Optional[int]) -> SpokenAnswer:
+    from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
     from neurobrix.core.runtime.heard_sounds import container_defaults
     most = decode_tokens or container_defaults(cache_path).get("max_tokens")
     if draws:
         from neurobrix.core.runtime_values import require_max_tokens
         return SpokenAnswer(None, int(most or require_max_tokens(container_defaults(cache_path))))
+    if answers_a_whole_prompt(speech):
+        return SpokenAnswer(None, read_count(speech, "max_new_token", SPEECH))
     if "predictor" in speech["components"]:
         codes = read_count(read_fact(speech, "talker_sampling", where=SPEECH, kind=dict), "max_new_tokens", f"{SPEECH}.talker_sampling")
     else:
@@ -173,15 +184,14 @@ def _mel_frames(s: _Speech):
     return made[1] - encoder_trim(vocoder), _prompt(s)[1]
 
 
-def _solver(s: _Speech, comp: str):
+def _solver(s: _Speech, comp: str, frames=_mel_frames):
     """Both guidance passes at once."""
-    graph, frames = s.graph(comp), _mel_frames(s)[0]
-    long = [t["input_name"] for t in graph["tensors"].values() if t.get("input_name") and len(t["shape"]) == 3]
-    return {**_at(graph, {0: 2}), **_at(graph, {0: 2, 2: frames}, *long)}
+    graph, frames = s.graph(comp), frames(s)[0]
+    return _at(graph, {0: 2, 2: frames})
 
 
-def _vocoder(s: _Speech, comp: str):
-    frames, of_the_voice = _mel_frames(s)
+def _vocoder(s: _Speech, comp: str, frames=_mel_frames):
+    frames, of_the_voice = frames(s)
     return _at(s.graph(comp), {0: 1, 2: frames - of_the_voice})
 
 
@@ -234,3 +244,60 @@ def _window(s: _Speech, comp: str):
 
 _TALKED = {"text_projection": _turns, "hidden_projection": _question, "backbone": _frame_backbone, "codec_head": _drawn,
            "codec_embedding": _specials, "predictor": _frame, "predictor_embedding": _drawn, "vocoder": _window}
+
+
+# -- a talker of a whole question: one table for all its tokens, each a group of sound codes, one piece of the text at a time
+
+def _asks_a_voice(s: _Speech) -> bool:
+    """Whether the request gives the sound of a voice, which then says the prompt itself, without a question before it."""
+    from neurobrix.core.flow.audio_utils import reference_audio_path
+    return reference_audio_path(dict(s.voice)) is not None
+
+
+def _piece_rows(s: _Speech) -> int:
+    """The rows a piece is said from: the marks, the question where there is one, the voice's print, and the tokens of the
+    voice, one a code at most (its words, the piece and the padding stand beside them)."""
+    layout, where = read_fact(s.speech, "prompt_layout", where=SPEECH, kind=dict), f"{SPEECH}.prompt_layout"
+    marks = sum(len(read_fact(layout, key, where=where, kind=list)) for key in ("before_condition", "after_condition", "after_speaker"))
+    return marks + 2 + (0 if _asks_a_voice(s) else s.prompt_rows) + _prompt(s)[0]
+
+
+def _piece_table(s: _Speech, comp: str):
+    return _at(s.graph(comp), {0: 1, 1: _piece_rows(s)})
+
+
+def _piece_backbone(s: _Speech, comp: str):
+    from neurobrix.core.flow.speech_cfm import backbone_rows
+    graph = s.graph(comp)
+    return _at(graph, {0: 1, 1: backbone_rows(graph, _piece_rows(s) + s.said.codes - 1)})
+
+
+def _print(s: _Speech, comp: str):
+    return _at(s.graph(comp), {0: 1})
+
+
+def _piece_codes(s: _Speech, comp: str):
+    """The codes of the voice, unless it is copied, then those of the longest piece (`sentences.max_length` signs) said at
+    the slowest pace: the most codes a sign of the words of a declared voice takes in its sound, or of the copied one's."""
+    from neurobrix.core.flow.speech_cfm import constant_shapes
+    codes, frames = _prompt(s)
+    words = read_fact(s.speech, "speaker_texts", where=SPEECH, kind=dict)
+    prefix, shapes = read_fact(s.speech, "speaker_constants", where=SPEECH, kind=str), constant_shapes(s.cache_path)
+    paces = [shapes[f"{prefix}.{name}.prompt_tokens"][-1] / len(text) for name, text in words.items()]
+    if _asks_a_voice(s) and s.voice.get("global.reference_text"):
+        paces.append(codes / len(s.voice["global.reference_text"]))
+    longest = read_count(read_fact(s.speech, "sentences", where=SPEECH, kind=dict), "max_length", f"{SPEECH}.sentences")
+    rows = (codes if frames else 0) + math.ceil(longest * max(paces))
+    return {**_at(s.graph(comp), {0: 1}), **_at(s.graph(comp), {0: 1, 1: rows}, "token")}
+
+
+def _piece_frames(s: _Speech):
+    """(the frames the solver integrates, those of the voice at their head)."""
+    from neurobrix.core.runtime.connections import output_extents
+    encoder = s.parts["flow_encoder"]
+    return output_extents(s.graph(encoder), "output_0", _piece_codes(s, encoder), f"{encoder}.output_0")[1], _prompt(s)[1]
+
+
+_SAID_WHOLE = {"backbone": _piece_backbone, "codec_head": _drawn, "codec_embedding": _piece_table, "hidden_projection": _question,
+               "speaker_projection": _print, "flow_encoder": _piece_codes, "flow_decoder": partial(_solver, frames=_piece_frames),
+               "vocoder": partial(_vocoder, frames=_piece_frames)}

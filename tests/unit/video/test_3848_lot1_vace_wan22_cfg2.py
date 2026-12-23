@@ -349,9 +349,9 @@ def test_dual_expert_guidance_scale_resolution_and_passes(tmp_path):
         low_noise_guidance_scale(topo_no_g2, defs_no_g2, {})
 
     # guidance_passes_of: 1 pass iff BOTH scales are neutral (1.0)
-    assert guidance_passes_of(tmp_path, topology, False, scales=(1.0, 1.0)) == 1
-    assert guidance_passes_of(tmp_path, topology, False, scales=(4.0, 1.0)) == 2
-    assert guidance_passes_of(tmp_path, topology, False, scales=(1.0, 3.0)) == 2
+    assert guidance_passes_of(tmp_path, topology, 1.0, False, 1.0) == 1
+    assert guidance_passes_of(tmp_path, topology, 4.0, False, 1.0) == 2
+    assert guidance_passes_of(tmp_path, topology, 1.0, False, 3.0) == 2
 
     # Both Prism twins agree on batch_size & guidance_passes
     for rb in (pt_batch, tr_batch):
@@ -545,6 +545,7 @@ def test_c25_serving_engine_and_http_video_route(tmp_path):
             "response_format": "mp4",
         })
         assert out == b"FAKE_MP4"
+        assert captured["mode"] == "v2v"                       # what the container says it reads (`capabilities`)
         assert captured["control_scale"] == -0.25
         assert "video_path" in captured and "mask_path" in captured
     finally:
@@ -563,10 +564,8 @@ def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
     class FakeVR:
         def __init__(self, d):
             self._d = d
-        def get(self, k):
-            if k not in self._d:
-                raise KeyError(k)
-            return self._d[k]
+        def get(self, k, default=None):
+            return self._d.get(k, default)
 
     for EngineCls, HandlerCls in ((CFGEngine, IterativeProcessHandler), (TritonCFGEngine, TritonIterativeProcessHandler)):
         # 1. Container defaults -> (4.0, 3.0), enabled
@@ -614,10 +613,8 @@ def test_carbon_audit_dual_expert_mixed_neutral_cfg_warm_media_and_torchvision_f
     class FakeVR:
         def __init__(self, d):
             self._d = d
-        def get(self, k):
-            if k not in self._d:
-                raise KeyError(k)
-            return self._d[k]
+        def get(self, k, default=None):
+            return self._d.get(k, default)
 
     dual = {"high": "transformer", "low": "transformer_2", "boundary": 750.0}
     for EngineCls, HandlerCls in ((CFGEngine, IterativeProcessHandler), (TritonCFGEngine, TritonIterativeProcessHandler)):

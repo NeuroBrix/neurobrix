@@ -1692,7 +1692,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
                      (gen["decoder_component"], one(gen["decoder_component"], int(mt)))]
             sites.append(("image-AR step and VQ decode", 1, 1, lambda _n, st=steps: st))
     # next_token_diffusion (triton/flow/next_token_diffusion.py `_generate_kv`): the LM prefills
-    # the speaker prompt (the flow's own `speaker_prompt_ids`) and, under CFG, a negative context
+    # the script and the voices (the flow's own `spoken_script`) and, under CFG, a negative context
     # of one token at each speech start; then every step decodes ONE position of the prompt context against
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
@@ -1704,7 +1704,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = lm_component(topo)
         root = CACHE / model
         tok = container_tokenizer(model)
-        P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
+        P = len(NTD.spoken_script(tok, topo, root, defaults, {"global.prompt": prompt}).ids)
         mt = NTD.most_spoken_steps({"global.max_tokens": max_tokens_req}, defaults, P)
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
@@ -2041,7 +2041,8 @@ def _lm_prompt_feed(model, lm):
 
 def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
-    from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path, resolve_audio_llm_prompt_ids
+    from neurobrix.core.flow.audio_llm import heard_prompt
+    from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path
     from neurobrix.core.module.audio.mel_dsp import audio_front_end, extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.lm_facts import lm_component
     from neurobrix.triton import audio_frontend as AF
@@ -2101,8 +2102,8 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
     last_out = next(iter(v for k, v in produced.items() if k.startswith(fwd[-1] + ".")))
     A = int(last_out[1]) * n_win
     dim = int(last_out[-1])
-    prefix, suffix = resolve_audio_llm_prompt_ids({}, defaults)
-    L0 = len(prefix) + A + len(suffix)
+    asked = _Stub(pkg=_Stub(defaults=defaults), variable_resolver=_Stub(resolved={"global.audio_path": str(audio_path)}))
+    L0 = len(heard_prompt(asked, A).ids)
     sites.append(("audio forward stages", 1, 1, lambda _n, st=list(fwd_steps): st))
     # the LM on its KV cache (core/flow/decoder_cache): the prefill over the context, then one
     # position per generated token

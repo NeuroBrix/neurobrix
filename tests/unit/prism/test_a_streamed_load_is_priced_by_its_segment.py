@@ -65,3 +65,13 @@ def test_a_segment_in_another_key_space_is_refused():
 def test_a_streamed_component_without_the_loader_figures_is_refused():
     with pytest.raises(ValueError, match="no loader workers"):
         _price(0, 1)
+
+
+def test_a_component_whose_every_weight_is_held_by_another_loads_nothing():
+    """Ming's image denoiser: its file holds constants, its index no weight; an index that is absent is still refused."""
+    def price(sizes):
+        return H.host_footprint(_plan(), sizes, {"lm": SHARDS, "tied": {"constants": 432 * MB}}, None, DT, {"lm": {"float16"}},
+                                streamed_loads={"lm": SEGMENTS}, load_workers=1, pinned_in_flight=1)["transient_bytes"]
+    assert price({"lm": KEYS, "tied": {}}) == _price(1, 1)
+    with pytest.raises(ValueError, match="tied is streamed and the weights index sizes none"):
+        price({"lm": KEYS})

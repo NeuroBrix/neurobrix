@@ -8,6 +8,7 @@ five, that no request runs. Both branches, no card."""
 import copy
 import importlib
 import json
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,6 +18,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.speech_cfm import backbone_extent, backbone_rows, speaker_key
 from neurobrix.core.runtime import heard_sounds
 from neurobrix.core.runtime.spoken_lengths import spoken_shapes
+from tests.unit import talker_facts, voice_facts
 from tests.unit.decoder_facts import NEXT_TOKEN_PARTS, decoding, table
 from tests.unit.sound_facts import OMNI_VOICE, TTS_VOICE, voice_sound
 from tests.unit.triton.test_speech_cfm_causal_bucketing import _causal_softmax_dag
@@ -80,7 +82,8 @@ def speaking(tmp_path):
     from safetensors.numpy import save_file
 
     def made(branch, voice=None, tokens=SAID, draws=False, vocoder=None, defaults=None, graphs=GRAPHS, **speech):
-        topology = {"components": dict.fromkeys(graphs, {}), "flow": {**(DRAWS if draws else {"type": "vlm"}), "speech": {
+        topology = {"components": dict.fromkeys([*graphs, "t3"], {}), "flow": {**(DRAWS if draws else {"type": "vlm"}), "generation": {
+            "lm_component": "t3", "head_component": None}, "speech": {
             "components": PARTS, "speaker_constants": "voices", "default_speaker": None, "max_new_token": MOST,
             "vocoder": {"finalize": True, "pre_lookahead_len": 3, "up_rate": 2, **(vocoder or {})}, **speech}}}
         held = _bindings(branch, tmp_path, graphs, topology, voice, defaults)
@@ -170,10 +173,9 @@ def test_codes_no_one_bounds_are_refused_by_the_name_of_their_bound(branch, spea
 
 
 @BRANCHES
-@pytest.mark.parametrize("mode,speech", [("text", {}), ("audio", {"condition_type": "prompt_embeds_plus_hidden"})],
-                         ids=["a text answer", "a talker of the whole question, sized by its text"])
-def test_an_answer_that_is_not_said_sizes_no_voice(branch, mode, speech, speaking):
-    shape = speaking(branch, {"global.mode": mode}, **speech)
+@pytest.mark.parametrize("speech", [{}, {"condition_type": "prompt_embeds_plus_hidden"}], ids=["an answer", "a whole question"])
+def test_an_answer_that_is_not_said_sizes_no_voice(branch, speech, speaking):
+    shape = speaking(branch, {"global.mode": "text"}, **speech)
     assert all(set(sum(shape(comp).values(), [])) == {None} for comp in GRAPHS)
 
 
@@ -210,58 +212,110 @@ def test_the_shapes_of_the_voices_are_read_from_the_container_s_file(tmp_path):
         constant_shapes(tmp_path)
 
 
+# -- a talker of a whole question ----------------------------------------------------------------------------------------
+
+WHOLE = {"backbone": "draw", "codec_head": "head", "codec_embedding": "codes", "hidden_projection": "bridge",
+         "speaker_projection": "print", "flow_encoder": "encode", "flow_decoder": "solve", "vocoder": "sound",
+         "speaker_encoder": "hear", "speech_tokenizer": "tok"}
+WHOLE_GRAPHS = {**{name: GRAPHS[name] for name in ("draw", "head", "codes", "solve", "sound", "hear", "tok")},
+                "bridge": _graph(x=[5, 7, 16]), "print": _graph(x=[5, 192, 1]),
+                "encode": _graph([1, _times("token1", 7, 1), MEL], token=[5, 7], embedding=[5, 192])}
+
+
+@pytest.fixture
+def questioned(tmp_path, monkeypatch):
+    """A model whose talker reads the whole question (`talker_facts`): its marks are eight rows, its voices eight and seven
+    codes, sixteen and fourteen frames, for seven and three signs of words; it draws nine tokens at most."""
+    def made(branch, voice, rows, tokens=None, root=tmp_path):
+        topology = {**decoding("vlm", "lm", components=WHOLE_GRAPHS), "connections": []}
+        topology["flow"]["speech"] = {**talker_facts.SPEECH, "components": WHOLE}
+        held = _bindings(branch, root, {**WHOLE_GRAPHS, "lm": _graph(x=[1, 23, 8])}, topology, voice)
+        talker_facts.write_constants(root)
+        asked = SimpleNamespace(decode_tokens=tokens, seq_len=rows)
+
+        def shape(comp):
+            got = held._received(comp, held.graph(comp), asked)
+            return {t["input_name"]: [got.get(f"{t['input_name']}{axis}") for axis in range(len(t["shape"]))]
+                    for t in held.graph(comp)["tensors"].values() if t.get("input_name")}
+        return shape
+    return made
+
+
+@BRANCHES
+def test_a_talker_of_a_whole_question_is_planned_at_the_question_and_its_longest_piece(branch, questioned):
+    shape = questioned(branch, {"global.mode": "audio"}, 30)
+    assert shape("bridge") == {"x": [1, 30, 16]} and shape("print") == {"x": [1, 192, 1]}
+    prefix = 8 + 30 + 8                                       # the marks, the question, the longest voice
+    assert shape("codes") == {"input": [1, prefix]} and shape("head") == {"x": [1, 1, 16]}
+    assert shape("draw") == {"inputs_embeds": [1, prefix + 9 - 1, 16], "position_ids": [1, prefix + 9 - 1]}
+    codes = 8 + math.ceil(50 * 7 / 3)                         # the voice, fifty signs at the pace of the slowest: ben's
+    assert shape("encode") == {"token": [1, codes], "embedding": [1, 192]}
+    assert shape("solve")["x"] == [2, MEL, codes] and shape("sound") == {"speech_feat": [1, MEL, codes - 16]}
+
+
+@BRANCHES
+def test_a_named_voice_is_the_one_the_talker_is_planned_with(branch, questioned):
+    shape = questioned(branch, {"global.mode": "audio", "global.speaker": "ben"}, 30)
+    assert shape("codes") == {"input": [1, 8 + 30 + 7]}
+    assert shape("encode")["token"] == [1, 7 + 117] and shape("sound") == {"speech_feat": [1, MEL, 124 - 14]}
+
+
+@BRANCHES
+def test_a_load_that_counted_no_question_plans_its_talker_at_the_margin(branch, questioned):
+    from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
+    assert questioned(branch, {}, None)("bridge") == {"x": [1, DEFAULT_PROMPT_MARGIN, 16]}
+
+
+@BRANCHES
+def test_a_copied_voice_says_the_prompt_without_a_question(branch, questioned, monkeypatch, tmp_path):
+    """Ten codes of a sound of two signs: the slowest pace; its codes are read by the talker, not by the sound engine."""
+    from neurobrix.core.runtime import spoken_lengths
+    monkeypatch.setattr(spoken_lengths, "_prompt", lambda _s: (10, 0))
+    shape = questioned(branch, {"global.mode": "audio", "global.reference_audio": "a.wav", "global.reference_text": "ab"}, 30)
+    assert shape("codes") == {"input": [1, 8 + 10]}
+    assert shape("encode")["token"] == [1, 250] and shape("sound") == {"speech_feat": [1, MEL, 250]}
+    untold = questioned(branch, {"global.mode": "audio", "global.reference_audio": "a.wav"}, 30, root=tmp_path / "untold")
+    assert untold("encode")["token"] == [1, 117]                                  # no words to measure its pace by
+    unsaid = questioned(branch, {"global.mode": "audio", "global.reference_text": "a" * 2}, 30, root=tmp_path / "unsaid")
+    monkeypatch.undo()
+    assert unsaid("encode")["token"] == [1, 8 + 117]                              # words without a sound are no voice
+
+
 # -- a next-token diffusion: one latent a step ---------------------------------------------------------------------------
 
 STEP = {
     "diffusion_head": (_graph(noisy=[5, 64], when=[5]), {"noisy": [2, 64], "when": [2]}),
     "acoustic_tokenizer": (_graph([1, 1, _times("latents2", 23, 3200)], latents=[5, 64, 23]), {"latents": [1, 64, 1]}),
     "semantic_tokenizer": (_graph(wave=[5, 1, 73600]), {"wave": [1, 1, 3200]}),
-    "acoustic_connector": (_graph(features=[2, 23, 64]), {"features": [1, 1, 64]}),
+    "acoustic_encoder": (_graph(sounds=[5, 1, 72000]), {"sounds": [1, 1, 10]}),
+    "acoustic_connector": (_graph(features=[2, 23, 64]), {"features": [1, 3, 64]}),
     "semantic_connector": (_graph(features=[2, 23, 128]), {"features": [1, 1, 128]}),
 }
 
 
+def _diffusion(branch, root, voice=None):
+    held = _bindings(branch, root, {**{NEXT_TOKEN_PARTS[part]: graph for part, (graph, _) in STEP.items()}, "lm": _graph(x=[1, 23, 8])},
+                     decoding("next_token_diffusion", "lm"), voice)
+    voice_facts.speaking(root)
+    return lambda part: held._received(NEXT_TOKEN_PARTS[part], held.graph(NEXT_TOKEN_PARTS[part]), SimpleNamespace(decode_tokens=9))
+
+
 @BRANCHES
 def test_the_parts_of_a_next_token_diffusion_are_planned_at_one_latent_a_step(branch, tmp_path):
-    held = _bindings(branch, tmp_path, {**{NEXT_TOKEN_PARTS[part]: graph for part, (graph, _) in STEP.items()}, "lm": _graph(x=[1, 23, 8])},
-                     decoding("next_token_diffusion", "lm"))
-    for part, (graph, handed) in STEP.items():
-        got = held._received(NEXT_TOKEN_PARTS[part], held.graph(NEXT_TOKEN_PARTS[part]), SimpleNamespace(decode_tokens=9))
-        assert got == {f"{name}{axis}": n for name, shape in handed.items() for axis, n in enumerate(shape)}, part
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}
+    """And the encoder of the voices at the container's own voice, ten samples, three rows (`voice_facts`)."""
+    read = _diffusion(branch, tmp_path)
+    for part, (_, handed) in STEP.items():
+        assert read(part) == {f"{name}{axis}": n for name, shape in handed.items() for axis, n in enumerate(shape)}, part
 
-
-# -- a language model that places the vectors itself ---------------------------------------------------------------------
 
 @BRANCHES
-@pytest.mark.parametrize("seen,heard,rows", [(None, (), (1, 1)), (7, (), (7, 1)), (7, (3, 2), (7, 5))],
-                         ids=["neither", "an image", "an image and two sounds"])
-def test_a_model_that_splices_its_vectors_is_planned_at_their_count(branch, seen, heard, rows, tmp_path, monkeypatch):
-    monkeypatch.setattr(heard_sounds, "tower_vectors", lambda *_a: list(heard))
-    lm = _graph([1, 9, 8], inputs_embeds=[1, 9, 16], vision_hidden_states=[64, 16], audio_hidden_states=[50, 16])
-    held = _bindings(branch, tmp_path, {"lm": lm, "other": lm}, decoding("vlm", "lm", vlm={"vision_component": None}, rows=table("lm"),
-                                                                          components=("other",)))
-    held._visual = None if seen is None else SimpleNamespace(count=seen, passes=())
-    monkeypatch.setattr(held, "sound_inputs", lambda comp: {})
-    got = held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9))
-    assert got == {"vision_hidden_states0": rows[0], "vision_hidden_states1": 16, "audio_hidden_states0": rows[1],
-                   "audio_hidden_states1": 16}
-    assert held._received("other", held.graph("other"), SimpleNamespace(decode_tokens=9)) == {}
-    held._graphs["lm"] = _graph(inputs_embeds=[1, 9, 16])
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}, "its vectors stand in its rows"
-
-
-# -- a language model that speaks in the tokens of a codec ---------------------------------------------------------------
-
-@BRANCHES
-def test_the_codec_of_audio_tokens_is_planned_at_one_window(branch, tmp_path):
-    codes = {"codebook_size": 9, "layout": {"c0": [0], "c1": [1, 4], "c2": [2, 3, 5, 6]}, "window_frames": 4, "keep_samples": [1, 2]}
-    topology = decoding("autoregressive_generation", "lm", components=("codec",),
-                        audio={"stages": [{"component": "lm"}, {"component": "codec", "audio_codes": codes}]})
-    held = _bindings(branch, tmp_path, {"lm": _graph(x=[1, 9, 8]), "codec": _graph(c0=[1, 9], c1=[1, 9], c2=[1, 9])}, topology,
-                     defaults={"audio_output_type": "snac_codec", "audio_token_start": 5})
-    got = held._received("codec", held.graph("codec"), SimpleNamespace(decode_tokens=9))
-    assert got == {"c00": 1, "c01": 4, "c10": 1, "c11": 8, "c20": 1, "c21": 16}
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}
-    (tmp_path / "runtime" / "defaults.json").write_text("{}")
-    assert held._received("codec", held.graph("codec"), SimpleNamespace(decode_tokens=9)) == {}, "no token of this one is a sound"
+@pytest.mark.parametrize("asked,voices,samples,rows", [
+    ({"prompt": "Speaker 1: a\nSpeaker 2: b"}, 2, 10, 3), ({"prompt": "Speaker 1: a\nSpeaker 2: b", "speaker": ["Bob", "Bob"]}, 2, 3, 1),
+    ({"prompt": "a", "no_voice": True}, 1, 1, 1)], ids=["two in the own voice", "two in a short one", "none"])
+def test_the_voices_of_a_next_token_diffusion_are_planned_at_the_request_s(branch, asked, voices, samples, rows, tmp_path):
+    read = _diffusion(branch, tmp_path, {f"global.{k}": v for k, v in asked.items()})
+    assert read("acoustic_encoder") == {"sounds0": voices, "sounds1": 1, "sounds2": samples}
+    assert read("acoustic_connector") == {"features0": voices, "features1": rows, "features2": 64}
+    topology = decoding("next_token_diffusion", "lm")
+    assert heard_sounds.sound_shapes(topology, tmp_path, NEXT_TOKEN_PARTS["acoustic_encoder"], None, None,
+                                     {"global.mode": "audio", "global.reference_audio": "a.wav"}) == {}

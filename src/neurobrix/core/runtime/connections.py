@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Tuple
 
-import numpy as np
-
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.flow.decoder_kv import ENCODER_INPUT
 from neurobrix.core.runtime.symbols import (
@@ -71,9 +69,8 @@ def _output_of(graph: Mapping[str, Any], output: str, port: str) -> str:
 def output_extents(graph: Mapping[str, Any], output: str, inputs: Mapping[str, Any], port: str) -> List[int]:
     """The extents `graph` writes for its `output` when it is handed `inputs` ({input name: shape, or an array whose
     values bind symbols}); `port`, the output as the topology names it."""
-    tensor, bound = _output_of(graph, output, port), SymbolResolver(graph.get("symbolic_context") or {})
-    bound.bind_from_inputs({f"input::{name}": np.broadcast_to(np.float32(0), one) if isinstance(one, (list, tuple))
-                            else one for name, one in inputs.items()})
+    tensor, bound = _output_of(graph, output, port), SymbolResolver(graph["symbolic_context"])
+    bound.bind_from_inputs({f"input::{name}": one for name, one in inputs.items()})
     return tensor_extents(tensor, graph["tensors"][tensor], bound.bindings)
 
 
@@ -102,10 +99,7 @@ def lengths_fed(topology: Mapping[str, Any], component: str,
             producer, output = split_port(port, components)
             graph = graph_of(producer)
             born, memory = output_symbols(graph), source.dim > 0 and source.tensor_id == ENCODER_INPUT
-            if not born and not memory:
-                continue
-            made = output_tensor(graph, output, port)
-            dims = (made.get("symbolic_shape") or {}).get("dims") or (made.get("shape") if memory else None) or []
+            dims = output_tensor(graph, output, port)["symbolic_shape"]["dims"]
             if source.dim < len(dims) and (mentioned_symbols(dims[source.dim], born)
                                            or memory and isinstance(dims[source.dim], int)):
                 fed[sid] = (producer, dims[source.dim])

@@ -141,7 +141,7 @@ def _decoding(branch, lm_dtype):
     """A planner whose decoder computes in `lm_dtype` beside a component that computes in the other width."""
     solver = _solver(branch, lm=lm_dtype, vae="float32" if lm_dtype == "float16" else "float16")
     solver._read_defaults = lambda c: {"max_tokens": 64, "prompt_margin": 32}
-    solver._max_context = lambda: None
+    solver._max_context, solver._serve_mode = (lambda: None), False
     solver._kv_sequences = lambda c: 1
     solver._kv_declared = lambda c: ("lm", {"layers": 2, "kv_heads": 4, "k_dim": 64, "v_dim": 64, "window": 512})
     return solver
@@ -311,6 +311,7 @@ def test_a_weight_file_written_since_the_kept_answer_is_scanned_again(branch, tm
 def test_weights_that_are_not_on_this_machine_are_answered_not_checked(branch, tmp_path):
     from neurobrix.core.dtype.creator import NOT_CHECKED
     (tmp_path / "components" / "model").mkdir(parents=True)
+    (tmp_path / "topology.json").write_text('{"components": {"model": {}}}')
     assert _solver(branch)._component_beyond_float16(SimpleNamespace(cache_path=tmp_path), "model") == NOT_CHECKED
 
 

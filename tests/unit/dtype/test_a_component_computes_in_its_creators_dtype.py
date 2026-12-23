@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
@@ -119,6 +120,30 @@ def test_a_float16_range_nobody_checked_is_said_and_never_taken_for_proven(side)
         "seen": "float16", "unseen": "float16"}
     said = {name: choice.reason for name, choice in planner._dtype_choices.items()}
     assert "NOT checked" in said["unseen"] and said["seen"] == "no bfloat16 on this hardware; every weight fits float16"
+
+
+@SIDES
+def test_a_component_that_reads_the_weights_of_another_has_their_range(side, tmp_path, monkeypatch):
+    """Ming's image denoiser stores no weight: every one is held by its twin, one tensor in one dtype."""
+    from safetensors.numpy import save_file
+    from neurobrix.core.dtype import calibration
+    monkeypatch.setattr(calibration, "store_dir", lambda *of: tmp_path / "store")
+    (tmp_path / "store").mkdir()
+    ties = [{"param": "w", "source_component": "twin", "source_weight": "w"}]
+    (tmp_path / "topology.json").write_text(json.dumps({"components": {"tied": {"tied_weights": ties}, "twin": {}, "absent": {}}}))
+    (tmp_path / "manifest.json").write_text(json.dumps({"model_name": "m"}))
+    (tmp_path / "components" / "twin" / "weights").mkdir(parents=True)
+    planner = _planner(side)
+    del planner._component_beyond_float16
+    container = SimpleNamespace(cache_path=str(tmp_path))
+    for value, said in ((1.0, None), (1e6, "reaches 1e+06")):
+        for old in (tmp_path / "store").iterdir():
+            old.unlink()
+        save_file({"w": np.full((4,), value, np.float32)}, tmp_path / "components" / "twin" / "weights" / "a.safetensors")
+        for name in ("tied", "twin"):
+            found = planner._component_beyond_float16(container, name)
+            assert found is None if said is None else said in found
+    assert planner._component_beyond_float16(container, "absent") == C.NOT_CHECKED
 
 
 def test_a_card_that_does_not_state_float32_is_refused():

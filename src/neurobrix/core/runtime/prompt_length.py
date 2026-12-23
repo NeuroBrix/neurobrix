@@ -267,15 +267,16 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
                       documents=None, controls=None, rope_factor: Optional[float] = None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
-    variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; any
+    variables), or for a next-token diffusion (its speakers' lines and voices); None for another flow. Prism's `seq_len`; any
     prompt and its decode bound past the model's context window (`lm_config.max_position_embeddings`) are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
-    flow = (topology.get("flow") or {}).get("type")
+    flow = topology["flow"].get("type")
     seq_len: Optional[int] = None
     if flow == "next_token_diffusion":
-        from neurobrix.core.flow.audio_utils import speaker_prompt_ids
-        seq_len = len(speaker_prompt_ids(container_tokenizer(root) if tokenizer is None else tokenizer, prompt, defaults))
+        from neurobrix.core.flow.speaker_voices import spoken_script
+        seq_len = len(spoken_script(container_tokenizer(root) if tokenizer is None else tokenizer, topology, root, defaults,
+                                    {**(voice or {}), "global.prompt": prompt}).ids)
     elif flow == "dual_ar":
         from neurobrix.core.flow.dual_ar import prompt_length
         seq_len = prompt_length(topology, defaults, container_tokenizer(root) if tokenizer is None else tokenizer,
@@ -285,7 +286,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
         if not gen.startswith("autoregressive"):
             return None
         from neurobrix.core.flow.audio_utils import words_to_say
-        seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system,
+        seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice), defaults, enable_thinking, system,
                                 chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls)
     if check_window:
         refuse_past_window(seq_len, defaults, asked, max_context=max_context, rope_factor=rope_factor)

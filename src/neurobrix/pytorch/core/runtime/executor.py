@@ -191,8 +191,7 @@ class RuntimeExecutor:
             # input's presence. A language model fed rows of a table at
             # every layer (gemma-4-E4B) stays on the vlm flow, the one
             # that feeds them.
-            if self.variable_resolver is not None and answers_in_words(
-                    self.pkg.topology, self.variable_resolver.resolved.get("global.mode")):
+            if answers_in_words(self.pkg.topology, self.variable_resolver.resolved.get("global.mode")):
                 return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = lm_component(self.pkg.topology)
@@ -348,7 +347,7 @@ class RuntimeExecutor:
 
     def _request_defaults(self, asked: Dict[str, Any]) -> Dict[str, Any]:
         """The container's generation values for the request `asked` (`lm_facts.defaults_of_the_request`)."""
-        return defaults_of_the_request(self.pkg.defaults, self.pkg.topology, asked.get("global.mode"))
+        return defaults_of_the_request(self.pkg.defaults, self.pkg.topology, asked)
 
     def _flow_context(self, kv_session: Any, constraint: Any, scope: Any) -> FlowContext:
         """The request's FlowContext: the executor's shared parts, and the request's own (session, constraint, scope)."""

@@ -41,7 +41,7 @@ MODEL, COMPONENT = "ModelM", "transformer"
 
 #: the functions of `core/paths` that return a place in the engine home, and the place each names
 _DOORS = {"engine_home": "", "neurobrix_home": "", "config_dir": "config", "work_cache": ".cache",
-          "branch_cache": ".cache/{branch}"}
+          "branch_cache": ".cache/{branch}", "store_dir": "store"}
 
 
 def _modules():

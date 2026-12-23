@@ -29,12 +29,14 @@ STEPS = {"pytorch": "neurobrix.pytorch.core.runtime.resolution.flux_video_condit
 BRANCHES = ("pytorch", pytest.param("triton", marks=HAS_CARD))
 C, T, H, W = 2, 3, 4, 6
 FIRST, LAST = "global.image", "global.last_image"
+ONE, TWO = (np.full((1, 3, 1, 4, 4), value, np.float32) for value in (1.0, 2.0))
 
 
-def _flow(branch, root, values, *, schedule="opensora_oscillation_10_ramp", defaults=None, **changed):
+def _flow(branch, root, values, *, schedule="opensora_oscillation_10_ramp", defaults=None, clip=None, **changed):
     spec = {"style": "opensora_mask_video", "condition_component": "vae_encoder", "channel_dim": 1,
             "cond_frame_indices": [0, -1], "mask_channels": 1, "image_required": False, "restore_latents": True, **changed}
-    config = {"i2v_latent_conditioning": spec, **({"image_guidance_schedule": schedule} if schedule else {})}
+    config = {"i2v_latent_conditioning": spec, **({"image_guidance_schedule": schedule} if schedule else {}),
+              **({"clip_latent_conditioning": clip} if clip else {})}
     folder = root / "components" / "transformer"
     folder.mkdir(parents=True)
     (folder / "profile.json").write_text(json.dumps({"config": config}), encoding="utf-8")
@@ -70,25 +72,25 @@ class _Encoder:
     def __call__(self, name, *_):
         image = self.flow.ctx.variable_resolver.get(FIRST)
         self.ran.append((name, image))
-        self.out.fill_(image)
+        self.out.fill_(float(image.max()))
         self.flow.ctx.variable_resolver.set("vae_encoder.output_0", self.out)
 
 
-@pytest.mark.parametrize("given,kept", [({}, {}), ({FIRST: 1.0}, {0: 1.0}), ({LAST: 2.0}, {-1: 2.0}),
-                                        ({FIRST: 1.0, LAST: 2.0}, {0: 1.0, -1: 2.0})])
+@pytest.mark.parametrize("given,kept", [({}, {}), ({FIRST: ONE}, {0: ONE}), ({LAST: TWO}, {-1: TWO}),
+                                        ({FIRST: ONE, LAST: TWO}, {0: ONE, -1: TWO})])
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_the_encoder_runs_once_per_image(tmp_path, branch, given, kept):
     flow = _flow(branch, tmp_path, given)
     encoder = flow._execute_component = _Encoder(flow)
     assert flow._encode_told_images("text_encoder") is False
     assert flow._encode_told_images("vae_encoder") is True
-    assert encoder.ran == [("vae_encoder", image) for image in kept.values()]
-    assert {place: float(latents) for place, latents in flow._image_latents.items()} == kept
+    assert [(name, id(image)) for name, image in encoder.ran] == [("vae_encoder", id(image)) for image in kept.values()]
+    assert {place: float(latents) for place, latents in flow._image_latents.items()} == {k: float(v.max()) for k, v in kept.items()}
     after = flow.ctx.variable_resolver.resolved
-    assert {name: after[name] for name in (FIRST, LAST) if name in after} == given
+    assert {name: id(after[name]) for name in (FIRST, LAST) if name in after} == {name: id(image) for name, image in given.items()}
 
 
-@pytest.mark.parametrize("given,ran", [({}, ["image_encoder"]), ({LAST: 2.0}, ["image_encoder", "vae_encoder"])])
+@pytest.mark.parametrize("given,ran", [({}, ["image_encoder"]), ({LAST: TWO}, ["image_encoder", "vae_encoder"])])
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_the_pre_loop_runs_the_encoder_for_an_image_alone(tmp_path, branch, given, ran):
     flow = _flow(branch, tmp_path, given)
@@ -202,6 +204,47 @@ def test_the_condition_is_the_mask_then_the_latents_at_their_places(tmp_path, br
     np.testing.assert_array_equal(_host(cond), _packed(whole))
 
 
+@pytest.mark.parametrize("batch", [1, 2])
+@pytest.mark.parametrize("place,count", [(0, 2), (-1, 2), (0, T), (-1, T)])
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_latents_of_a_clip_fill_the_first_or_the_last_ones(tmp_path, branch, place, count, batch):
+    """hpcaitech/Open-Sora@7ad6a96a `opensora/utils/inference.py:318-337`: `[:, :, :k]` at the head, `[:, :, -k:]` at the
+    tail, of the mask and of the masked latents."""
+    flow, module = _flow(branch, tmp_path, {}), importlib.import_module(STEPS[branch])
+    clip, whole = _latents(9, count), np.zeros((batch, C + 1, T, H, W), np.float32)
+    filled = slice(None, count) if place == 0 else slice(-count, None)
+    whole[:, 0, filled], whole[:, 1:, filled] = 1, clip
+    info = {"channels": C, "frames": T, "height": H, "width": W, "ndim": 5}
+    module.prepare(flow.ctx, _place(branch, _packed(_latents(3, T, batch))), info, {place: _place(branch, clip)}, flow._pack_latents_5d)
+    np.testing.assert_array_equal(_host(flow.ctx.variable_resolver.get("global.cond")), _packed(whole))
+
+
+CLIP = {"places": [0, -1], "frames": [5, 9], "latent_frames": [2, 3], "restore_latents": False,
+        "image_guidance_schedule": "opensora_oscillation_10", "fit": {}}
+
+
+@pytest.mark.parametrize("place", [0, -1])
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_clip_is_pulled_alike_on_every_frame_and_is_not_put_back(tmp_path, branch, place):
+    """A video given: one pull for all the frames, and the latents reach the decoder as they were denoised; the next
+    request, with an image, has the image's own two facts again."""
+    clip = np.zeros((1, 3, 5, 4, 4), np.float32)
+    flow = _flow(branch, tmp_path, {i2v_spec.PLACES[place]: clip}, defaults={"image_guidance_scale": 3.0}, clip=CLIP)
+    encoder = flow._execute_component = _Encoder(flow)
+    flow._packing_info = {"frames": 3, "height": H, "width": W, "channels": C}
+    flow._encode_told_images("vae_encoder")
+    assert len(encoder.ran) == 1 and encoder.ran[0][1] is clip and list(flow._image_latents) == [place]
+    assert flow._image_pull("transformer", 0, 50).tolist() == [3.0] * 18
+    assert flow._image_pull("transformer", 11, 50).tolist() == [1.0] * 18
+    video = object()
+    assert flow._restored_images(video, None) is video
+    flow.ctx.variable_resolver.resolved.clear()
+    flow.ctx.variable_resolver.resolved[FIRST] = ONE
+    flow._encode_told_images("vae_encoder")
+    assert flow._image_pull("transformer", 0, 50).tolist() == [1.0] * 6 + [2.0] * 6 + [3.0] * 6
+    assert flow._restored_images(video, lambda latents, given: ("restored", latents, list(given))) == ("restored", video, [0])
+
+
 @pytest.mark.parametrize("restore", [True, False])
 @pytest.mark.parametrize("branch", BRANCHES)
 def test_the_images_come_back_at_their_places_before_the_decoder(tmp_path, branch, restore):
@@ -224,8 +267,9 @@ def test_a_picture_and_latents_of_another_shape_are_refused():
     assert list(image_places({0: latents, -1: latents}, C, T, H, W)) == [0, T - 1]
     with pytest.raises(RuntimeError, match=r"one latent frame.*--num-frames"):
         image_places({0: latents}, C, 1, H, W)
-    with pytest.raises(RuntimeError, match="at place -1"):
-        image_places({-1: torch.zeros(1, C, 1, H, W + 2)}, C, T, H, W)
+    for wrong in ((1, C, 1, H, W + 2), (1, C, T + 1, H, W), (2, C, 1, H, W), (1, C, H, W), (C,)):
+        with pytest.raises(RuntimeError, match=rf"at place -1 and this video is \(1, {C}, {T}, {H}, {W}\)"):
+            image_places({-1: torch.zeros(wrong)}, C, T, H, W)
 
 
 def test_the_places_an_image_takes_are_the_containers(tmp_path):

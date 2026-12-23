@@ -749,10 +749,10 @@ def order_candidates(candidates, estimates):
     of its rank. A time compares with nothing when there is none: where a candidate that computes every component on the
     accelerator has no time, the place decides before the time, and the candidates that compute a component on the host
     follow every one that does not."""
-    rank = lambda c: STRATEGY_RANK.get(c[1], 9)
+    rank = lambda c: STRATEGY_RANK[c[1]]
     by_score = sorted(candidates, key=lambda c: -float(c[0]))
     return [c for r in sorted({rank(c) for c in by_score})
-            for c in TE.in_time_order([c for c in by_score if rank(c) == r], estimates or {})]
+            for c in TE.in_time_order([c for c in by_score if rank(c) == r], estimates)]
 
 
 def untiled_reason(blocking, components) -> str:
@@ -4411,7 +4411,7 @@ class PrismSolver:
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
-        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
+        size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
         # what a serving session would hold in the same room - the same reserve kept: a reach past what a served cache
         # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
         # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:
@@ -8396,12 +8396,13 @@ class PrismSolver:
         from neurobrix.core.dtype.calibration import store_dir, write_whole
         from neurobrix.core.dtype.creator import NOT_CHECKED
         from neurobrix.core.runtime.precision_contract import registry_model_name
+        from neurobrix.core.runtime.tied_weights import weight_files_of
         from neurobrix.nbx.safetensors_scan import fp16_range_scan
         root = container.cache_path
         if not root:
             raise RuntimeError(f"ZERO FALLBACK: the container of {name!r} is not open on disk: its weights cannot be "
                                f"checked against the float16 range, and float16 is not taken unchecked")
-        shards = sorted((Path(root) / "components" / name / "weights").glob("*.safetensors"))
+        shards = weight_files_of(Path(root), name)
         if not shards:
             # weights the container names and this machine does not hold: a plan drawn from the container's facts alone
             # (`plan` from the hub). A run reads them, and asks this again before it computes
@@ -8415,9 +8416,8 @@ class PrismSolver:
         entry = kept["components"].get(name)
         if entry is None or entry["weights_mtime_ns"] != newest:
             scan = fp16_range_scan(shards)
-            entry = {"weights_mtime_ns": newest,
-                     "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
-            kept["components"][name] = entry
+            entry = kept["components"][name] = {"weights_mtime_ns": newest,
+                "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
             try:
                 write_whole(kept_file, json.dumps(kept))
             except OSError as exc:              # a store that cannot be written: the next solve scans again

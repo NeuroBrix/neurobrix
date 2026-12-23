@@ -11,7 +11,7 @@ TWINS = ["neurobrix.pytorch.prism.request_config", "neurobrix.triton.prism.reque
 def _plan(mod, request=None, container=None, single=None):
     import importlib
     m = importlib.import_module(mod)
-    return m.request_batch(request, container or {}, single, {}, None)
+    return m.request_batch(request, container or {}, single, {"flow": {}}, None)
 
 
 @pytest.mark.parametrize("mod", TWINS)

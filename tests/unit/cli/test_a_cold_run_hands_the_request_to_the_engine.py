@@ -52,8 +52,8 @@ def handed(monkeypatch, tmp_path):
         monkeypatch.setattr(R, name, lambda *a: None)
     monkeypatch.setattr(R, "_record_compiled_growth", lambda *a: None)
 
-    def prepare(topology, model, image, cache_path, *, height, width, num_frames, last_image_path):
-        prepared.append((image, last_image_path, height, width, num_frames))
+    def prepare(topology, model, image, cache_path, *, height, width, size_asked, num_frames, last_image_path, video_path, video_at, video_frames):
+        prepared.append((image, last_image_path, video_path, video_at, video_frames, height, width, num_frames))
         return {"global.image": "prepared"}
 
     def execute(executor, inputs, args):
@@ -84,10 +84,12 @@ def test_a_draw_the_request_does_not_give_is_not_said(handed):
     assert not {f"global.{name}" for name in DRAWS if name != "top_k"} & set(inputs)
 
 
-@pytest.mark.parametrize("options,images", [((), []), (("--input-image", "a.png"), [("a.png", None)]),
-                                            (("--last-image", "b.png"), [(None, "b.png")]),
-                                            (("--input-image", "a.png", "--last-image", "b.png"), [("a.png", "b.png")])])
-def test_the_images_are_prepared_whichever_is_given(handed, options, images):
+@pytest.mark.parametrize("options,images", [((), []), (("--input-image", "a.png"), [("a.png", None, None, None, None)]),
+                                            (("--last-image", "b.png"), [(None, "b.png", None, None, None)]),
+                                            (("--input-image", "a.png", "--last-image", "b.png"), [("a.png", "b.png", None, None, None)]),
+                                            (("--video", "c.mp4", "--video-at", "end", "--video-frames", "65"),
+                                             [(None, None, "c.mp4", "end", 65)])])
+def test_the_images_or_the_video_are_prepared_whichever_is_given(handed, options, images):
     inputs, prepared = handed(*options)
     assert prepared == [(*given, 192, 336, 51) for given in images]
     assert inputs.get("global.image") == ("prepared" if images else None)

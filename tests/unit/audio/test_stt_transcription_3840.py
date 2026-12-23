@@ -707,7 +707,7 @@ def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
     )
     pt_engine._ensure_weights_loaded = lambda name: None
     pt_engine._prepare_ar_decoder = lambda audio_embeds, defaults: (
-        "lm", torch.float32, torch.device("cpu"), 2, SimpleNamespace(repetition_penalty=1.0), 9,
+        "lm", torch.float32, torch.device("cpu"), 2, SimpleNamespace(repetition_penalty=1.0, suppress_tokens=()), 9,
         lambda ids, device=None, dtype=None: torch.zeros((1, 1, 4), dtype=torch.float32),
         torch.zeros((1, 2, 4), dtype=torch.float32),
     )
@@ -1098,7 +1098,7 @@ def test_triton_audio_llm_beam_size_2_executes_on_cpu(monkeypatch):
     eng._get_component_output = lambda name: _FakeTensor(np.array([[[0.1, 0.2, 5.0, 0.1]]], dtype=np.float32))
     eng._unload_component_weights = lambda name: None
 
-    sampler = types.SimpleNamespace(repetition_penalty=1.0)
+    sampler = types.SimpleNamespace(repetition_penalty=1.0, suppress_tokens=())
     out = eng._run_audio_ar_beam(
         lm_name="lm", dtype="float32", max_tokens=3, sampler=sampler, eos_token_id=2,
         token_rows=lambda rows, dtype=None: _FakeTensor(np.zeros((1, 1, 4), dtype=np.float32)),

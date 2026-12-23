@@ -15,7 +15,10 @@ nothing provides it.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Mapping, Optional, Sequence
+
+log = logging.getLogger(__name__)
 
 
 class MissingRuntimeValue(RuntimeError):
@@ -68,6 +71,12 @@ def resolve(name: str,
         + (f" {why}" if why else "")
         + " Declare it in the container's runtime/defaults.json, or pass it "
           "with the request - the engine will not invent a value for it.")
+
+
+def set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
+    """What the command line's `--set name=value` gives `name`, the last one said; None when none does."""
+    said = [item.split("=", 1)[1].strip() for item in given.get("set") or () if item.split("=", 1)[0].strip() == name]
+    return said[-1] if said else None
 
 
 def max_tokens_of(request, defaults, open_bound=None):
@@ -145,4 +154,8 @@ def window_bound(defaults, prompt_length, times=None, plan=None, *, active_windo
     if held <= n:
         raise RuntimeError(f"ZERO FALLBACK: a prompt of {n} tokens fills the {held} positions the plan's cache holds; "
                            f"nothing can be generated.")
-    return min(bound, held - n)
+    if held - n >= bound:
+        return bound
+    log.info(f"no --max-tokens: the answer stops after {held - n} tokens at most, what the cache of this plan holds after the "
+             f"prompt; pass --max-tokens for a longer one")
+    return held - n

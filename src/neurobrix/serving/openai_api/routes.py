@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
 from neurobrix.serving.worker import Work, request_prefix_key
 
@@ -50,9 +51,10 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
                "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
-               "strength", "size", "num_frames", "fps", "steps", "guidance_scale", "guidance_scale_2",
-               "image_guidance_scale", "control_scale", "seed", "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
+               "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
+               "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
+               "response_format", "output_format", "user"}
+_SPEECH_KEYS = {"model", "input", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
@@ -197,7 +199,7 @@ class Served:
         self.supported: List[str] = list(modes.get("supported") or [])
         self.default_mode = modes.get("default")
         self.strict = bool(modes.get("multimodal_strict"))
-        self.required: List[str] = list((cfg.get("inputs") or {}).get("required") or [])
+        self.required: list = list((cfg.get("inputs") or {}).get("required") or [])     # a list: one of its flags
         self.ext: Dict[str, str] = dict((cfg.get("output") or {}).get("default_extension_per_mode") or {})
 
     package = property(lambda self: self._engine.package, doc="The loaded container (its cache path, defaults).")
@@ -205,7 +207,7 @@ class Served:
     def mode_with(self, ext: str, prompt_only: bool) -> Optional[str]:
         """The mode whose output has `ext` (the default mode first), when the family's required inputs allow a
         request carrying only a prompt (`prompt_only`); None when the family serves no such mode."""
-        if prompt_only and any(r != "--prompt" for r in self.required):
+        if prompt_only and any("--prompt" not in declared_flags(entry) for entry in self.required):
             return None
         modes = [m for m in self.supported if self.ext.get(m) == ext]
         if not modes:
@@ -641,6 +643,7 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
             params[flag_keys[flag]] = str(path)
         if enable_thinking is not None:
             params["enable_thinking"] = enable_thinking
+        _what_the_model_reads(door, params)
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
@@ -1040,6 +1043,7 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     settled = settle(model, params, mode_required=False)
     for name in settled.unread:
         del params[name]
+    params.update(settled.first)
     if settled.said:
         _log.info(settled.said)
     try:
@@ -1126,7 +1130,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
         params["cfg"] = cfg
     _negative_prompt(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
-    check_strength(params)
+    check_strength(door, params)
     seed = _number(body, "seed", int)
     spool = _spool_image_media(door, body, params, spool_data_url)
     try:
@@ -1149,19 +1153,63 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     return {"created": int(time.time()), "data": data}
 
 
-#: the media a video request gives: (body key, engine param, media kind, default suffix)
-_VIDEO_MEDIA = (
-    ("input_image", "image_path", "image", ".png"),
-    ("last_image", "last_image_path", "image", ".png"),
-    ("input_video", "video_path", "video", ".mp4"),
-    ("video", "video_path", "video", ".mp4"),
-    ("mask_image", "mask_path", "image", ".png"),
-)
+def _picture_first(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    """`picture_first` (true: the image the video starts on is drawn by another model) and `aspect_ratio` ("16:9")."""
+    for key, kind, said in (("picture_first", bool, "true or false"), ("aspect_ratio", str, 'a string such as "16:9"')):
+        if body.get(key) is not None:
+            if not isinstance(body[key], kind):
+                raise errors.ApiError(400, f"`{key}` is {said}", param=key)
+            if body[key]:
+                params[key] = body[key]
+
+
+def _check_the_first_picture(door, params: Dict[str, Any]) -> None:
+    """What cannot go with a picture drawn first, or with an aspect ratio, is the client's error, before anything runs."""
+    from neurobrix.core.runtime import picture_first
+    from neurobrix.serving.openai_api.media_params import served_package
+    if "picture_first" not in params and "aspect_ratio" not in params:
+        return
+    package = served_package(door)
+    try:
+        first = picture_first.asked(picture_first.served_request(params, params["prompt"]), package.topology, package.defaults)
+        if first.picture is not None:
+            from neurobrix.serving.first_picture import find_the_model
+            find_the_model(first.facts)
+    except (picture_first.SizeRefused, FileNotFoundError) as refused:
+        raise errors.ApiError(400, str(refused), param="picture_first" if "picture_first" in params else "aspect_ratio") from refused
+
+
+def _check_the_part_of_the_video(door, params: Dict[str, Any]) -> None:
+    """A part of the video its model is not told is the client's error, before anything runs."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.runtime.resolution.i2v_spec import VIDEO_PLACES, told_clip
+    from neurobrix.serving.openai_api.media_params import served_package
+    if "video_path" not in params:
+        return
+    at, frames = params.get("video_at"), params.get("video_frames")
+    if at is not None and at not in tuple(VIDEO_PLACES):
+        raise errors.ApiError(400, f"`input_video_at` is {' or '.join(VIDEO_PLACES)}", param="input_video_at")
+    package = served_package(door)
+    try:
+        told_clip(package.cache_path, package.topology, door.daemon.served_name(), at, frames, params.get("num_frames"))
+    except ContractRefusal:
+        raise
+    except RuntimeError as refused:
+        raise errors.ApiError(400, str(refused), param="input_video_frames" if frames is not None else "input_video_at" if at else "num_frames") from refused
+
+
+#: the images and the video a video request gives (`video` is `input_video`, by its other name): the key of its body, the
+#: engine's name for it, its kind and the extension of a file that states none
+_VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "last_image_path", "image", ".png"),
+                ("input_video", "video_path", "video", ".mp4"), ("video", "video_path", "video", ".mp4"),
+                ("mask_image", "mask_path", "image", ".png"))
 
 
 def videos_generations(door, handler, body) -> Any:
-    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), v2v/VACE (`input_video`/`video`, `mask_image`)."""
-    from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
+    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video` or `video`,
+    with `input_video_at` and `input_video_frames` for a model told a part of it, and `mask_image` for one that edits
+    what a mask shows)."""
+    from neurobrix.serving.openai_api.media_params import check_strength, served_capabilities, spool_data_url
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
@@ -1169,6 +1217,10 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
     if body.get("input_video") is not None and body.get("video") is not None:
         raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
+    given_video = any(body.get(key) is not None for key in ("input_video", "video"))
+    if given_video and "v2v" not in (served_capabilities(door).get("modes", {}).get("supported") or []):
+        _log.info(f"the video given is not read by {model}: ignored")
+        body = {key: given for key, given in body.items() if key not in ("input_video", "video")}
     if not isinstance(body.get("prompt"), str) or not body["prompt"]:
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
@@ -1177,14 +1229,13 @@ def videos_generations(door, handler, body) -> Any:
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
     params: Dict[str, Any] = {"prompt": body["prompt"]}
-    if body.get("strength") is not None:
-        params["strength"] = body["strength"]
-    media_in = [(k, dst, kind, ext) for k, dst, kind, ext in _VIDEO_MEDIA if body.get(k) is not None]
-    for k, dst, _kind, _ext in media_in:
-        params[dst] = body[k]
+    files = [file for file in _VIDEO_FILES if body.get(file[0]) is not None]
+    for key, name in (("strength", "strength"), ("input_video_at", "video_at"), *(file[:2] for file in files)):
+        if body.get(key) is not None:
+            params[name] = body[key]
     _parse_size(body, params)
     for k, dst, typ, lo in (
-        ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
+        ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1), ("input_video_frames", "video_frames", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
         ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
         ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
@@ -1193,13 +1244,16 @@ def videos_generations(door, handler, body) -> Any:
         if v is not None:
             params[dst] = v
     _negative_prompt(body, params)
+    _picture_first(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
-    check_strength(params)
-    active_media = [(k, dst, kind, ext) for k, dst, kind, ext in media_in if dst in params]
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if active_media else None
+    _check_the_first_picture(door, params)
+    _check_the_part_of_the_video(door, params)
+    check_strength(door, params)
+    files = [file for file in files if file[1] in params]
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None
     try:
-        for k, dst, kind, ext in active_media:
-            params[dst] = str(spool_data_url(body[k], spool, kind=kind, param=k, default_ext=ext))
+        for key, name, kind, extension in files:
+            params[name] = str(spool_data_url(body[key], spool, kind=kind, param=key, default_ext=extension))
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
         if spool is not None:
@@ -1222,6 +1276,10 @@ def audio_voices(door) -> Dict[str, Any]:
             "data": [{"object": "voice", **v} for v in listing["voices"]]}
 
 
+def _each(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else [value]
+
+
 def audio_speech(door, handler, body) -> bytes:
     _check_keys(body, _SPEECH_KEYS, "/v1/audio/speech")
     model = _model(door, body)
@@ -1240,7 +1298,14 @@ def audio_speech(door, handler, body) -> bytes:
                                    f"its default: {', '.join(voices)}", param="voice")
     params: Dict[str, Any] = {"prompt": body["input"], **served.mode_arg(mode)}
     if body.get("voice") is not None:
+        if not all(isinstance(v, str) for v in _each(body["voice"])):
+            raise errors.ApiError(400, "`voice` must be a voice's name, or a list of them, one a speaker", param="voice")
         params["speaker"] = body["voice"]
+    if body.get("no_voice") is not None:
+        if not isinstance(body["no_voice"], bool):
+            raise errors.ApiError(400, "`no_voice` must be true or false", param="no_voice")
+        if body["no_voice"]:
+            params["no_voice"] = True
     if body.get("language") is not None:
         params["language"] = str(body["language"])
     for key, dst, kind, lo in (
@@ -1258,20 +1323,21 @@ def audio_speech(door, handler, body) -> bytes:
     _what_the_model_reads(door, params)
     if "language" in params:
         from neurobrix.core.components.text_to_phonemes import front_end_of, language_asked
-        package = served.package
-        facts = front_end_of(package.topology, package.defaults, package.cache_path)
+        facts = front_end_of(served.package.topology, served.package.defaults, served.package.cache_path)
         try:
             language_asked(params["language"], facts)
         except RuntimeError as exc:
             raise errors.ApiError(400, str(exc), param="language") from exc
     if "reference_audio" in params:
-        from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url
-        if not served_capabilities(door).get("controls", {}).get("voices", {}).get("cloning"):
-            raise errors.unsupported("reference_audio", "the engine does not run this model's reference encoder")
+        from neurobrix.serving.openai_api.media_params import spool_data_url
         spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         if spool is not None:
-            params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio", default_ext=".wav"))
+            sounds = []
+            for n, sound in enumerate(_each(params["reference_audio"])):
+                (folder := spool / str(n)).mkdir()
+                sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
+            params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
         return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
     finally:
         if spool is not None:
@@ -1377,31 +1443,30 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     _check_keys(form, allowed, endpoint)
     model = _model(door, form)
     served = Served(door.daemon._engine)
-    if "--audio" not in served.required or not any(served.ext.get(m) == ".txt" for m in served.supported):
+    if "--audio" not in declared_flags(served.required) or not any(served.ext.get(m) == ".txt" for m in served.supported):
         raise errors.not_served(endpoint, model, served.family,
                                 "its family does not answer an audio input with text")
     language = str(form["language"]) if form.get("language") else None
     task = default_task or (str(form["task"]) if form.get("task") else None)
-    spoken = {name: value for name, value in (("language", language), ("task", task)) if value}
-    _what_the_model_reads(door, spoken)
+    upload, prompt = form.get("file"), form.get("prompt")
+    if not isinstance(upload, tuple):
+        raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
+    filename, raw = upload
+    read = {"audio_path": "file", **{name: value for name, value in (("prompt", prompt), ("language", language), ("task", task))
+                                     if value}}
+    _what_the_model_reads(door, read)
+    spoken = {name: read[name] for name in ("language", "task") if name in read}
     if default_task and "task" not in spoken:
         raise errors.unsupported("task", f"{model} has no {default_task} task, which {endpoint} asks for")
     language, task = spoken.get("language"), spoken.get("task")
     if spoken and served.family == "stt":
         validate_stt_params(language, task, served_capabilities(door))
-    upload = form.get("file")
-    if not isinstance(upload, tuple):
-        raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
-    filename, raw = upload
     from neurobrix.core.module.audio.stt_formats import SUPPORTED_HTTP_FORMATS
     fmt = form.get("response_format")
     if fmt is not None and fmt not in SUPPORTED_HTTP_FORMATS:
         raise errors.unsupported("response_format", f"expected one of {SUPPORTED_HTTP_FORMATS}")
     granularities = _parse_stt_granularities(form)
     params: Dict[str, Any] = {}
-    prompt = form.get("prompt")
-    if "--prompt" in served.required and not prompt:
-        raise errors.ApiError(400, f"a {served.family} model needs a `prompt` (the instruction it applies to the audio)", param="prompt")
     if prompt:
         params["prompt"] = prompt
     if language:

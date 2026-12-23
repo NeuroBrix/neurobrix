@@ -153,6 +153,7 @@ class CombinedSampler:
         self.repetition_penalty = validated["repetition_penalty"]
         self.presence_penalty = float(validated.get("presence_penalty", 0.0))
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
+        self.suppress_tokens = tuple(validated.get("suppress_tokens", ()))    # the ids never drawn (`sample_next_id`)
 
     def _sample_from_candidates(self, logits: Tensor) -> Tensor:
         """Sample from the top-k candidates, working at width k.
@@ -257,12 +258,13 @@ def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refuse
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
     is fp32 - the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
     to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0).
-    A token of `refused` is never drawn."""
+    A token of `refused`, or of the sampler's own `suppress_tokens`, is never drawn."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
     row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()
+    refused = [*sampler.suppress_tokens, *refused]
     if refused:
         held_back = np.zeros((1, int(row.shape[-1])), dtype=np.float32)
-        held_back[:, list(refused)] = -np.inf
+        held_back[:, refused] = -np.inf
         row = row + Tensor.from_numpy(held_back, device=row.device)
     return int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None).item())
 

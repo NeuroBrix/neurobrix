@@ -44,7 +44,11 @@ from dataclasses import dataclass
 #: for glued-index `adjust1..`/`swin1..`; additive minor bump).
 #: 5.5: names the two matrices of an adapter beside a linear, `adapter_down` then `adapter_up`, and the
 #: picture classifier (`vit` -> `model`, `cls_token` -> `cls_embed`; additive minor bump).
-NEUROTAX_VERSION = "5.5"
+#: 5.6: names the networks that prepare a picture: a depth read from the maps of a backbone, the movement
+#: between two pictures, a detector of people and the points of a body (additive minor bump).
+#: 5.6: names the three networks of the faces of a picture: a detector on a feature pyramid, a restorer whose
+#: decoder is led by a style, a parser (additive minor bump).
+NEUROTAX_VERSION = "5.6"
 
 
 def _neurotax_major_minor(version) -> Tuple[int, int]:
@@ -882,6 +886,80 @@ class SynonymRegistry:
         # --- Dense-Swin RDG canonical stems (5.4) ---------------------------------------------
         "adjust": "adjust_conv",             # stem for glued-index adjust1..adjust5 (1x1 channel adjust conv)
         "swin": "swin_block",                # stem for glued-index swin1..swin5 (SwinTransformerBlock)
+
+        # --- the networks that prepare a picture: a depth, a movement, the people, their points (5.6) ----
+        "pretrained": "backbone",
+        "scratch": "fusion",                 # what joins the maps of a backbone, from the smallest up
+        "layer1_rn": "map_proj_1",           # each map brought to one width
+        "layer2_rn": "map_proj_2",
+        "layer3_rn": "map_proj_3",
+        "layer4_rn": "map_proj_4",
+        "refinenet": "fusion_block",         # stem for glued-index refinenet1..refinenet4
+        "resConfUnit": "res_unit",           # stem for glued-index resConfUnit1, resConfUnit2
+        "out_conv": "conv_out",
+        "output_conv": "out_head",           # and stem for glued-index output_conv1, output_conv2
+        "act_postprocess": "readout",        # stem for glued-index act_postprocess3, act_postprocess4
+        "project": "proj",
+        "projects": "proj",
+        "depth_head": "depth_head",
+        "resize_layers": "resample",
+        "ls": "layer_scale",                 # stem for glued-index ls1, ls2
+        "mask_token": "mask_embed",
+        "stem": "stem",                      # the first convolutions of a backbone, or of a head
+        "stems": "stem",
+        "fnet": "feature_encoder",
+        "cnet": "context_encoder",
+        "update_block": "update_block",
+        "gru": "gru",
+        "convz": "update_gate_conv",         # stems for glued-index: along the lines (1), then the columns (2)
+        "convr": "reset_gate_conv",
+        "convq": "state_conv",
+        "convc": "corr_conv",
+        "convf": "flow_conv",
+        "flow_head": "flow_head",
+        "mask": "mask_head",                 # how each pixel is made of its neighbours, eight times larger
+        "dark": "stage",                     # stem for glued-index dark2..dark5
+        "lateral_conv": "lateral_conv",
+        "reduce_conv": "reduce_conv",
+        "bu_conv": "bottom_up_conv",
+        "C3_p": "top_down_block",            # stems for glued-index C3_p4, C3_p3, C3_n3, C3_n4
+        "C3_n": "bottom_up_block",
+        "cls_convs": "class_conv",
+        "reg_convs": "box_conv",
+        "cls_preds": "class_head",
+        "reg_preds": "box_head",
+        "obj_preds": "object_head",
+        "cls_x": "column_head",
+        "cls_y": "line_head",
+        # --- the faces of a picture: found on a feature pyramid, restored, parsed (5.6) -----------------
+        "fpn": "feature_pyramid",
+        "merge": "merge_conv",               # stem for glued-index merge1, merge2 (after two maps are added)
+        "ssh": "context_module",             # stem for glued-index ssh1..ssh3 (three widths of view, concatenated)
+        "conv3x3": "conv3x3",                # its branches: the kernel each stands for, and the place in the branch
+        "conv5x5_1": "conv5x5_1",
+        "conv5x5_2": "conv5x5_2",
+        "conv7x7_2": "conv7x7_2",
+        "conv7x7_3": "conv7x7_3",
+        "classhead": "class_head",
+        "bboxhead": "box_head",
+        "landmarkhead": "landmark_head",
+        "conv_body_first": "conv_in",
+        "conv_body_down": "down",
+        "conv_body_up": "up",
+        "final_conv": "mid_conv",            # the convolution between the way down and the way up
+        "final_linear": "latent_proj",       # the smallest map to the latents of the decoder
+        "skip": "skip_conv",
+        "condition_scale": "cond_scale",     # what the way up gives each layer of the decoder
+        "condition_shift": "cond_shift",
+        "stylegan_decoder": "style_decoder",
+        "constant_input": "const_input",
+        "style_conv": "style_conv",          # stem for style_conv1, the first of them
+        "style_convs": "style_conv",
+        "modulated_conv": "mod_conv",
+        "to_rgb": "to_rgb",                  # stem for to_rgb1, the first of them
+        "to_rgbs": "to_rgb",
+        "shortcut_func": "skip_conv",
+        "out_mask_conv": "mask_conv",
     }
 
     # Patterns that should NEVER be modified

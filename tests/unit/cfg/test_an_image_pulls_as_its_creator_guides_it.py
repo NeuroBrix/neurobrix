@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 from types import SimpleNamespace
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -56,7 +57,7 @@ def test_a_ramp_starts_at_one_and_one_frame_is_its_start():
 
 
 def test_an_unknown_schedule_is_refused():
-    with pytest.raises(ContractRefusal, match="image_guidance_schedule 'other'"):
+    with pytest.raises(ContractRefusal, match="image_guidance_schedule 'other' is not in .*opensora_oscillation_10_ramp.*'opensora_oscillation_10'"):
         cfg_steps.image_guidance_factors("other", 3.0, 0, 50, 5)
 
 
@@ -78,8 +79,10 @@ def test_the_schedule_is_the_containers_and_adds_a_pass_with_an_image(tmp_path):
     plain, pulled = _container(tmp_path / "a"), _container(tmp_path / "b", image_guidance_schedule=RAMP)
     assert cfg_steps.image_guidance_schedule_of(plain, "transformer") is None
     assert cfg_steps.image_guidance_schedule_of(pulled, "transformer") == RAMP
-    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, image) for root in (plain, pulled) for image in (False, True)] == \
+    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, 7.5, image) for root in (plain, pulled) for image in (False, True)] == \
         [2, 2, 2, 3]
+    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, 1.0, image) for root in (plain, pulled) for image in (False, True)] == \
+        [1, 1, 1, 3]                                              # the image pulls whatever the prompt's scale
     with pytest.raises(ContractRefusal, match="image_guidance_schedule"):
         cfg_steps.image_guidance_schedule_of(_container(tmp_path / "c", image_guidance_schedule="other"), "transformer")
 
@@ -93,7 +96,7 @@ def test_the_plan_prices_the_pass_an_image_adds(tmp_path, branch):
     def batch(root, **asked):
         return config.request_batch(SimpleNamespace(batch_size=None, cfg=None, **asked), defaults, 1, TOPOLOGY, root)
     assert batch(pulled) == (2, 2)
-    assert batch(pulled, input_image="a.png") == batch(pulled, last_image="b.png") == (3, 3)
+    assert batch(pulled, input_image="a.png") == batch(pulled, last_image="b.png") == batch(pulled, video="c.mp4") == (3, 3)
     assert batch(plain, input_image="a.png") == (2, 2)
     assert config.served_plan_fields(defaults, TOPOLOGY, pulled) == {"batch_size": 2, "guidance_passes": 2}
 
@@ -111,6 +114,7 @@ def test_a_daemon_plans_again_for_a_request_with_an_image(tmp_path, monkeypatch,
         num_frames: int = 51
         batch_size: int = 2
         guidance_passes: int = 2
+        told_frames: Optional[int] = None
     root = _container(tmp_path, image_guidance_schedule=RAMP)
 
     def plan(**params):
