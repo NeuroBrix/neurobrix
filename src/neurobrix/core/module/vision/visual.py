@@ -187,8 +187,6 @@ def _pooled_size(height: int, width: int, facts: Mapping[str, Any]) -> Tuple[int
         high, wide = 1, min(math.floor(width / height), most)
     elif not wide:
         high, wide = min(math.floor(height / width), most), 1
-    if high * wide > most:
-        _refuse_a_size(f"takes {high * wide} tokens of the {most} it may", height, width)
     return high * unit, wide * unit
 
 

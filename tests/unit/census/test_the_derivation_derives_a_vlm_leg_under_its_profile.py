@@ -37,7 +37,7 @@ class Census:
     """The sites of a request about a picture over the container of `creator`; `seen` holds what each run of the tower
     and of its projection was handed, (component, inputs, native bf16, attention budget)."""
 
-    def __init__(self, creator, root, monkeypatch, lost=0, kept_of=None):
+    def __init__(self, creator, root, monkeypatch, lost=0, kept_of=None, patches=0):
         names, parts, template, order = CREATORS[creator]
         self.container, self.seen, self.decoder = root / "M", [], None
         front_end(self.container, creator)
@@ -56,7 +56,7 @@ class Census:
             self.seen.append((comp, inputs, has_native_bf16, tuple(sdpa)))
             count = kept_of if kept_of and comp == VISION else runs[fed[comp]] - lost
             fed[comp] += 1
-            return [], D.Outputs({f"output_{i}": [1, count, H] for i in range(3)}, ["output_0"] if kept_of else [])
+            return [], D.Outputs({f"output_{i}": [1, count + (0 if i else patches), H] for i in range(3)}, ["output_0"] if kept_of else [])
         self.projects = PROJ in graphs
         self.topology = decoding("vlm", LM, components=[c for c in (VISION, PROJ) if c in graphs], vlm={
             "vision_component": VISION, "vision_projection_component": PROJ if self.projects else None, "prompt_order": order})
@@ -137,3 +137,10 @@ def test_a_chain_that_does_not_fill_the_places_is_refused(tmp_path, monkeypatch)
     census = Census("glm", tmp_path, monkeypatch, lost=1)
     with pytest.raises(SystemExit, match="vectors for the"):
         census.sites()
+
+
+def test_a_tower_that_gives_its_patches_first_is_counted_by_the_merged_ones(tmp_path, monkeypatch):
+    census = Census("glm", tmp_path, monkeypatch, patches=100)
+    assert not census.projects
+    census.sites()
+    assert census.decoder[1] > census.visual.count

@@ -1100,6 +1100,18 @@ def _execute(executor, inputs, args):
         lambda: executor.execute(inputs), args.profile_kernels or None)
 
 
+def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
+    """The video a request asks about (--input-video), its frames taken at the rate it names (--fps)."""
+    if not getattr(args, "input_video", None):
+        return
+    if getattr(args, "input_image", None):
+        raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
+                           "not both.")
+    from neurobrix.core.module.vision.input_processor import prepare_video_inputs
+    inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
+                                       fps=getattr(args, "fps", None)))
+
+
 def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_frames) -> None:
     if args.prompt:
         inputs["global.prompt"] = args.prompt
@@ -1300,14 +1312,7 @@ def cmd_run(args):
         # 640x448 with the apple's reflection under it, not 600x400.
         upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
 
-    if getattr(args, 'input_video', None):
-        if getattr(args, 'input_image', None):
-            raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
-                               "not both.")
-        from neurobrix.core.module.vision.input_processor import prepare_video_inputs
-        inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
-                                           fps=getattr(args, "fps", None)))
-
+    _attach_input_video(args, pkg, inputs, cache_path)
     _attach_run_conditioning_inputs(args, pkg, inputs, height, width, num_frames)
 
     # VACE control conditioning (vendor WanVACEPipeline): the control encoder takes the pair
