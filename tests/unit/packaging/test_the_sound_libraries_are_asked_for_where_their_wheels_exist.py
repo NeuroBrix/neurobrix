@@ -30,6 +30,7 @@ PUBLISHED = {
     "fugashi": (">=1.5.2", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN})),
     "jaconv": (">=0.5.0", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN})),
     "torchaudio": (">=2.11.0", _on(LINUX | {ARM_MAC, WIN})),
+    "kenlm-ng": ("==0.3.0.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
 }
 
 

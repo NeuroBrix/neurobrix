@@ -131,10 +131,7 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     add_special = tts_template is None
     import numpy as np
     from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
-    try:
-        ids = tokenizer.encode(prompt, add_special_tokens=add_special)
-    except TypeError:
-        ids = tokenizer.encode(prompt)
+    ids = tokenizer.encode(prompt, padding=False, add_special_tokens=add_special)
     if hasattr(ids, "tolist"):
         ids = ids.tolist()
     if ids and isinstance(ids[0], list):

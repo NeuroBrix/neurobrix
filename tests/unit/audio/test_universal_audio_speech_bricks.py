@@ -124,7 +124,7 @@ def _make_no_voicepack_ctx(tmp_path, is_triton: bool):
         def __init__(self):
             self.seen = []
 
-        def encode(self, text, add_special_tokens=True):
+        def encode(self, text, add_special_tokens=True, padding=False):
             self.seen.append(text)
             return [1, 2, len(text)]
 

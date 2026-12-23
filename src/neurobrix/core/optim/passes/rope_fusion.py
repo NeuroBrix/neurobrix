@@ -36,6 +36,7 @@ from collections import defaultdict
 from typing import AbstractSet, Any, Dict, List, Optional, Tuple
 
 from neurobrix.core.optim.passes.dead_causal_mask import producers_and_consumers
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 _log = logging.getLogger(__name__)
 
@@ -44,19 +45,13 @@ FUSED_OP = "custom::rope_fused"
 _RANK = 4
 
 
-def _scalar(arg: Any) -> Any:
-    """A recorded scalar argument's value (`{"type": "scalar", "value": v}` or the bare value)."""
-    return arg.get("value") if isinstance(arg, dict) else arg
+def _is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def _arg(od: Dict[str, Any], pos: int, name: str, default: Any) -> Any:
-    """The op's argument `name`, read at its position in `args`, else by name in `kwargs`, else among the
-    attributes, else `default`."""
-    attrs = od.get("attributes") or {}
-    args = attrs.get("args") or []
-    if len(args) > pos:
-        return _scalar(args[pos])
-    return _scalar((attrs.get("kwargs") or {}).get(name, attrs.get(name, default)))
+    """The op's argument `name` via `op_arguments.graph_argument` (absent or null takes `default`)."""
+    return graph_argument(od.get("attributes") or {}, name, pos, default)
 
 
 def _is_last_dim(dim: Any, rank: int) -> bool:
@@ -70,9 +65,9 @@ def _halves_of(x_shape: List[Any], left: Dict[str, Any], right: Dict[str, Any], 
         return False
     rank, half = len(x_shape), x_shape[-1] // 2
     for od, start, ends in ((left, 0, (half,)), (right, half, None)):
-        end = _arg(od, 3, "end", None)
-        if not (_is_last_dim(_arg(od, 1, "dim", 0), rank) and _arg(od, 2, "start", 0) == start
-                and _arg(od, 4, "step", 1) == 1 and isinstance(end, int)
+        end, s_val, step_val = _arg(od, 3, "end", None), _arg(od, 2, "start", 0), _arg(od, 4, "step", 1)
+        if not (_is_last_dim(_arg(od, 1, "dim", 0), rank) and _is_int(s_val) and s_val == start
+                and _is_int(step_val) and step_val == 1 and _is_int(end)
                 and (end in ends if ends else end >= x_shape[-1])):
             return False
     return _is_last_dim(_arg(cat, 1, "dim", 0), rank)

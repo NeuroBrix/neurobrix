@@ -138,7 +138,7 @@ def test_the_warm_client_carries_the_request_s_consent(monkeypatch):
             return {"text": "ok"}
     monkeypatch.setattr(C, "DaemonClient", _Client)
     args = types.SimpleNamespace(model="org/m", prompt="p", output=None, mode=None, speaker=None, seed=None,
-                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None,
+                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None, presence_penalty=None,
                                  top_k=None, top_p=None, max_tokens=None, chat_mode=None, height=None, width=None,
                                  accept_slow=True, chat=False, json=False)
     try:

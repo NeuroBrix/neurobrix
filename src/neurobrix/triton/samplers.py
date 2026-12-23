@@ -25,6 +25,7 @@ class SamplerConfig:
         "top_k": 0,
         "top_p": 1.0,
         "repetition_penalty": 1.0,
+        "presence_penalty": 0.0,
         "min_tokens_to_keep": 1,
     }
 
@@ -150,6 +151,7 @@ class CombinedSampler:
         self.top_k = validated["top_k"]
         self.top_p = validated["top_p"]
         self.repetition_penalty = validated["repetition_penalty"]
+        self.presence_penalty = float(validated.get("presence_penalty", 0.0))
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
         self.suppress_tokens = tuple(validated.get("suppress_tokens", ()))    # the ids never drawn (`sample_next_id`)
 
@@ -193,9 +195,12 @@ class CombinedSampler:
         return nt.gather(cand_ids, -1, pos)
 
     def __call__(self, logits: Tensor,
-                 input_ids: Optional[Any] = None, **kwargs) -> Tensor:
+                 input_ids: Optional[Any] = None,
+                 generated_ids: Optional[Any] = None, **kwargs) -> Tensor:
         # 1. Repetition penalty (in place: the caller hands a row of its own)
         logits = penalize_repeats(logits, input_ids, self.repetition_penalty)
+        # 2. Presence penalty (this response's generated tokens only, before greedy/temperature/top-k/top-p)
+        logits = apply_presence_penalty(logits, generated_ids, self.presence_penalty)
 
         # 2. Temperature scaling
         if self.temperature != 1.0 and self.temperature > 0:
@@ -230,6 +235,24 @@ class CombinedSampler:
 # =============================================================================
 
 
+def apply_presence_penalty(logits: Tensor, generated_ids: Optional[Any], penalty: float) -> Tensor:
+    """Subtract `penalty` once per distinct generated token id (OpenAI / vLLM / Qwen3 semantics; zero Torch)."""
+    if generated_ids is None or penalty == 0.0:
+        return logits
+    arr = np.asarray(generated_ids.numpy() if isinstance(generated_ids, Tensor) else generated_ids, dtype=np.int64)
+    if arr.size == 0:
+        return logits
+    if arr.ndim == 1:
+        arr = arr[None, :]
+    vocab = int(logits.shape[-1])
+    delta = np.zeros((int(logits.shape[0]), vocab), dtype=np.float32)
+    for row_i in range(min(int(logits.shape[0]), arr.shape[0])):
+        valid = arr[row_i][(arr[row_i] >= 0) & (arr[row_i] < vocab)]
+        if valid.size:
+            delta[row_i, np.unique(valid)] = -float(penalty)
+    return logits + Tensor.from_numpy(delta, device=logits.device)
+
+
 def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refused=()) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
@@ -243,5 +266,5 @@ def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refuse
         held_back = np.zeros((1, int(row.shape[-1])), dtype=np.float32)
         held_back[:, refused] = -np.inf
         row = row + Tensor.from_numpy(held_back, device=row.device)
-    return int(sampler(row, input_ids=context_ids or None).item())
+    return int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None).item())
 

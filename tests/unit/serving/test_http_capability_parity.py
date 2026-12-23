@@ -33,7 +33,7 @@ def _fake_door(tmp_path, *, family, manifest=None, topology=None, defaults=None,
                chat_template="", added_tokens=None, out_bytes=b"FAKE"):
     root = tmp_path / f"pkg_{family}"
     root.mkdir(parents=True, exist_ok=True)
-    topology = _profiles(root, topology)
+    topology = _profiles(root, {"flow": {"type": "autoregressive_generation", **(topology.get("flow") or {})}, **{k: v for k, v in topology.items() if k != "flow"}} if isinstance(topology, dict) else {"flow": {"type": "autoregressive_generation"}})
     man = dict(manifest or {"family": family, "model_name": f"demo-{family}"})
     (root / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
     (root / "topology.json").write_text(json.dumps(topology or {}), encoding="utf-8")

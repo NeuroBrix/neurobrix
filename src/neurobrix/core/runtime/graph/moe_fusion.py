@@ -15,7 +15,7 @@ Called BEFORE CompiledSequence.compile() to transform the DAG in-place.
 
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from ..op_arguments import graph_argument
+from ..op_arguments import graph_argument, positional_scalars
 from .moe_choice_fusion import (
     ChoiceRoutingPlan, fuse_choice_router_layer, fuse_grouped_mm_stacked_layer,
     resolve_one_layer_routing_tids, select_one_layer_routing_seeds, stamp_one_layer_routing_attrs, topk_k,
@@ -1886,19 +1886,20 @@ _RESHAPE = {"aten::view", "aten::reshape", "aten::_unsafe_view"}
 def _topk_selects_largest(op: Dict[str, Any]) -> bool:
     """aten::topk(input, k, dim=-1, largest=True, sorted=True): the router keeps
     the LARGEST scores unless the graph says otherwise."""
-    vals = _scalar_args(op)
-    if len(vals) > 2 and vals[2] is not None:
-        return bool(vals[2])
-    kw = (op.get("attributes") or {}).get("kwargs") or {}
-    v = kw.get("largest")
-    if isinstance(v, dict):
-        v = v.get("value")
-    return True if v is None else bool(v)
+    attrs = op.get("attributes") or {}
+    args = attrs.get("args") or []
+    if args and not (isinstance(args[0], dict) and args[0].get("type") == "tensor"):
+        vals = _scalar_args(op)
+        v = vals[2] if len(vals) > 2 and vals[2] is not None else graph_argument(attrs, "largest", None, True)
+    else:
+        v = graph_argument(attrs, "largest", 3, True)
+    if not isinstance(v, bool):
+        raise ValueError(f"ZERO FALLBACK: aten::topk largest is {v!r}, not a bool")
+    return v
 
 
 def _scalar_args(op: Dict[str, Any]) -> List[Any]:
-    return [a.get("value") for a in op.get("attributes", {}).get("args", [])
-            if a.get("type") in ("scalar", "list")]
+    return list(positional_scalars(op.get("attributes") or {}, kinds=("scalar", "list")))
 
 
 def _is_param(tensors: Dict[str, Any], tid: str) -> bool:

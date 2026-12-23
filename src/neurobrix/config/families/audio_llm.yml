@@ -20,8 +20,11 @@ inputs:
     - flag: "--top-k"
     - flag: "--top-p"
     - flag: "--repetition-penalty"
+    - flag: "--presence-penalty"
     - flag: "--max-tokens"
     - flag: "--language"
+    - flag: "--beam-size"
+    - flag: "--length-penalty"
 
 modes:
   supported: ["text", "chat"]

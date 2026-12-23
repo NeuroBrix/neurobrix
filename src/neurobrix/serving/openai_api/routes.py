@@ -40,10 +40,10 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: Parameters read by each endpoint. A key outside its set is refused by name; a key of `_NEUTRAL` is accepted
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
-              "temperature", "top_p", "top_k", "repetition_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "user"}
+              "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
-                    "repetition_penalty", "seed", "stop", "user"}
+                    "repetition_penalty", "presence_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video",
@@ -52,12 +52,13 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
 _SPEECH_KEYS = {"model", "input", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
-_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"}
-_TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
+_STT_EXTRA_KEYS = {"timestamp_granularities", "timestamp_granularities[]", "word_timestamps", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "max_tokens", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha", "temperature_increment_on_fallback", "max_line_width", "max_line_count", "max_words_per_line", "highlight_words"}
+_TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"} | _STT_EXTRA_KEYS
+_TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"} | _STT_EXTRA_KEYS
 
 _NEUTRAL = {
     "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
-    "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None), "presence_penalty": (0, 0.0, None),
+    "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None),
     "logit_bias": (None,), "speed": (1, 1.0, None), "response_format": (None,), "store": (False, None),
     "metadata": (None,), "service_tier": (None, "auto"), "reasoning_effort": (None,),
 }
@@ -69,7 +70,6 @@ _WHY = {
     "suffix": "no insertion mode",
     "best_of": "one sample per request",
     "frequency_penalty": "not a sampling control of the engine (it reads repetition_penalty)",
-    "presence_penalty": "not a sampling control of the engine (it reads repetition_penalty)",
     "logit_bias": "the decode takes no logit bias",
     "speed": "the speech flow has no speed control",
     "store": "nothing is stored",
@@ -169,7 +169,7 @@ def _sampling(body) -> Dict[str, Any]:
     out = {}
     for key, kind, low, high in (("temperature", float, 0, None), ("top_p", float, 0, 1),
                                  ("top_k", int, 0, None), ("repetition_penalty", float, 0, None),
-                                 ("seed", int, None, None)):
+                                 ("presence_penalty", float, -2.0, 2.0), ("seed", int, None, None)):
         v = _number(body, key, kind, low, high)
         if v is not None:
             out[key] = v
@@ -386,6 +386,44 @@ def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
     return "".join(texts), media
 
 
+def _copy_message_extras(m: Dict[str, Any], msg: Dict[str, Any], idx: int) -> None:
+    """Copy past-turn reasoning_content (null = absent, non-str = 400) and tool_call_id / name."""
+    if msg["role"] == "assistant":
+        rc = m.get("reasoning_content") if m.get("reasoning_content") is not None else m.get("reasoning")
+        if rc is not None:
+            if not isinstance(rc, str):
+                raise errors.ApiError(400, f"messages[{idx}].reasoning_content must be a string", param="messages")
+            msg["reasoning_content"] = rc
+    for key in ("tool_call_id", "name"):
+        if key in m:
+            msg[key] = m[key]
+
+
+def _apply_documents_and_controls(raw_docs: Any, template: str, ctk: Dict[str, Any]) -> List[str]:
+    """Validate `documents` and `controls` against `template`, attaching them to `ctk` and returning client notes."""
+    from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs
+    raw_controls = ctk.pop("controls", None)
+    try:
+        return apply_document_kwargs(ctk, raw_docs, raw_controls, template)
+    except ValueError as exc:
+        raise errors.ApiError(400, str(exc), param="documents") from exc
+
+
+def _template_kwargs_and_notes(body: Dict[str, Any], template: str) -> Tuple[Dict[str, Any], List[str]]:
+    raw_docs = body.get("documents")
+    parse_body = body
+    raw_ctk = body.get("chat_template_kwargs")
+    if isinstance(raw_ctk, dict) and "documents" in raw_ctk:
+        ctk_docs = raw_ctk["documents"]
+        if raw_docs is not None and ctk_docs is not None:
+            raise errors.ApiError(400, "`documents` conflicts with `chat_template_kwargs.documents`", param="documents")
+        if raw_docs is None:
+            raw_docs = ctk_docs
+        parse_body = {**body, "chat_template_kwargs": {k: v for k, v in raw_ctk.items() if k != "documents"}}
+    ctk = _parse_chat_template_kwargs(parse_body, template)
+    return ctk, _apply_documents_and_controls(raw_docs, template, ctk)
+
+
 def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
     """The caller's OpenAI messages as the chat template reads them (the transformers convention): text content,
     an assistant's tool calls with their arguments as an object, each tool result answering an earlier call where
@@ -414,9 +452,7 @@ def _template_messages(messages, template: str, family: str) -> List[Dict[str, A
                 calls.append({"id": c.get("id"), "type": "function",
                               "function": {"name": fn.get("name"), "arguments": args}})
             msg["tool_calls"] = calls
-        for key in ("tool_call_id", "name"):
-            if key in m:
-                msg[key] = m[key]
+        _copy_message_extras(m, msg, i)
         out.append(msg)
     return _results_answered(out, template, family)
 
@@ -648,7 +684,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     stops = _parse_stop(body)
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
-    ctk = _parse_chat_template_kwargs(body, template)
+    ctk, notes = _template_kwargs_and_notes(body, template)
     if "agent" in served.supported:
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
@@ -674,7 +710,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
         try:          # a prompt that alone fills what a served session holds: refused before it runs (OpenAI's code)
-            handler.note = engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
+            handler.note = "; ".join(n for n in (*notes, engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)) if n) or None
         except (ContextLengthExceeded, ConversationNotKept) as e:    # the request's fault: a 400 naming it
             raise errors.ApiError(400, str(e), param="messages", code=e.api_code) from e
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
@@ -1230,6 +1266,97 @@ def audio_speech(door, handler, body) -> bytes:
             shutil.rmtree(spool, ignore_errors=True)
 
 
+def _parse_stt_granularities(form: Dict[str, Any]) -> List[str]:
+    raw_gran = form.get("timestamp_granularities[]")
+    if raw_gran is None:
+        raw_gran = form.get("timestamp_granularities")
+    if isinstance(raw_gran, str):
+        granularities = [g.strip() for g in raw_gran.split(",") if g.strip()]
+    elif isinstance(raw_gran, list):
+        granularities = [str(g).strip() for g in raw_gran if str(g).strip()]
+    else:
+        granularities = []
+    for g in granularities:
+        if g not in ("segment", "word"):
+            raise errors.ApiError(400, f"unsupported timestamp_granularity {g!r} (expected 'segment' or 'word')", param="timestamp_granularities")
+    return granularities
+
+
+def _parse_strict_bool(val: Any, key: str) -> bool:
+    if isinstance(val, bool):
+        return val
+    low = str(val).strip().lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    raise errors.ApiError(400, f"`{key}` must be a boolean (true/false/1/0), got {val!r}", param=key)
+
+
+def _parse_stt_form_params(form: Dict[str, Any], granularities: List[str], params: Dict[str, Any]) -> Dict[str, Any]:
+    if "word" in granularities:
+        params["word_timestamps"] = True
+    for bkey in ("word_timestamps", "condition_on_previous_text", "carry_initial_prompt", "score_norm"):
+        if form.get(bkey) not in (None, ""):
+            params[bkey] = _parse_strict_bool(form[bkey], bkey)
+    for ikey in ("beam_size", "best_of", "max_tokens", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_beta", "segment_gap_threshold"):
+        if form.get(ikey) not in (None, ""):
+            try:
+                params[ikey] = int(form[ikey])
+            except ValueError:
+                raise errors.ApiError(400, f"`{ikey}` must be an integer", param=ikey)
+    for fkey in ("patience", "length_penalty", "hallucination_silence_threshold", "softmax_temperature", "maes_expansion_gamma", "ngram_lm_alpha"):
+        if form.get(fkey) not in (None, ""):
+            try:
+                params[fkey] = float(form[fkey])
+            except ValueError:
+                raise errors.ApiError(400, f"`{fkey}` must be a number", param=fkey)
+    for skey in ("compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
+                 "temperature_increment_on_fallback", "clip_timestamps", "prepend_punctuations",
+                 "append_punctuations", "decoding_strategy", "ngram_lm_model"):
+        if form.get(skey) not in (None, ""):
+            params[skey] = form[skey]
+    if form.get("suppress_tokens") is not None:
+        params["suppress_tokens"] = form["suppress_tokens"]
+    fmt_opts: Dict[str, Any] = {}
+    if form.get("highlight_words") not in (None, ""):
+        fmt_opts["highlight_words"] = _parse_strict_bool(form["highlight_words"], "highlight_words")
+    for skey in ("max_line_width", "max_line_count", "max_words_per_line"):
+        if form.get(skey) not in (None, ""):
+            try:
+                fmt_opts[skey] = int(form[skey])
+            except ValueError:
+                raise errors.ApiError(400, f"`{skey}` must be an integer", param=skey)
+    return fmt_opts
+
+
+def _format_stt_response(result: Dict[str, Any], fmt: Optional[str], task: Optional[str],
+                         language: Optional[str], granularities: List[str], fmt_opts: Optional[Dict[str, Any]] = None) -> Any:
+    from neurobrix.core.module.audio.stt_formats import format_srt, format_tsv, format_verbose_json, format_vtt
+    text = result.get("transcription") if result.get("transcription") is not None else result.get("text", "")
+    structured = {
+        "text": str(text),
+        "segments": result.get("segments") or [],
+        "words": result.get("words") or [],
+        "language": result.get("language") or language or "",
+        "duration": result.get("duration") or 0.0,
+    }
+    if fmt == "text":
+        return str(text)
+    if fmt in ("srt", "vtt", "tsv"):
+        if not structured["segments"]:
+            raise errors.ApiError(400, f"response_format={fmt!r} requires segment timestamps, which this model did not produce", param="response_format")
+        opts = fmt_opts or {}
+        if fmt == "srt":
+            return format_srt(structured, **opts)
+        if fmt == "vtt":
+            return format_vtt(structured, **opts)
+        return format_tsv(structured)
+    if fmt == "verbose_json":
+        return format_verbose_json(structured, task=task or "transcribe", timestamp_granularities=granularities or ("segment",))
+    return {"text": str(text)}
+
+
 def audio_transcriptions(door, handler, form: Dict[str, Any], *,
                          default_task: Optional[str] = None,
                          endpoint: str = "/v1/audio/transcriptions") -> Any:
@@ -1256,9 +1383,11 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     language, task = spoken.get("language"), spoken.get("task")
     if spoken and served.family == "stt":
         validate_stt_params(language, task, served_capabilities(door))
+    from neurobrix.core.module.audio.stt_formats import SUPPORTED_HTTP_FORMATS
     fmt = form.get("response_format")
-    if fmt not in (None, "json", "text"):
-        raise errors.unsupported("response_format", "json or text: the flow returns no segment timings")
+    if fmt is not None and fmt not in SUPPORTED_HTTP_FORMATS:
+        raise errors.unsupported("response_format", f"expected one of {SUPPORTED_HTTP_FORMATS}")
+    granularities = _parse_stt_granularities(form)
     params: Dict[str, Any] = {}
     if prompt:
         params["prompt"] = prompt
@@ -1271,6 +1400,9 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
             params["temperature"] = float(form["temperature"])
         except ValueError:
             raise errors.ApiError(400, "`temperature` is a number", param="temperature")
+
+    fmt_opts = _parse_stt_form_params(form, granularities, params)
+
     suffix = Path(filename or "").suffix
     if not suffix[1:].isalnum():
         suffix = ""
@@ -1284,10 +1416,7 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
         op, result = _run(door, handler, "generate", lambda: door.daemon._call_engine("generate", params))
     finally:
         shutil.rmtree(spool, ignore_errors=True)
-    text = result.get("transcription") if result.get("transcription") is not None else result.get("text", "")
-    if fmt == "text":
-        return str(text)
-    return {"text": str(text)}
+    return _format_stt_response(result, fmt, task, language, granularities, fmt_opts)
 
 
 def embeddings(door, handler, body) -> Dict[str, Any]:

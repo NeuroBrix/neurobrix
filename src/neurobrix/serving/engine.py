@@ -440,11 +440,26 @@ class InferenceEngine:
     #: A request key that rides to the executor as the input of the same name; a key left out of the request is not sent.
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
-                        "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
+                        "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
-                        "enable_thinking": "global.enable_thinking", "system": "global.system"}
+                        "enable_thinking": "global.enable_thinking", "system": "global.system",
+                        "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
+                        "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
+                        "length_penalty": "global.length_penalty",
+                        "condition_on_previous_text": "global.condition_on_previous_text",
+                        "compression_ratio_threshold": "global.compression_ratio_threshold",
+                        "logprob_threshold": "global.logprob_threshold", "no_speech_threshold": "global.no_speech_threshold",
+                        "clip_timestamps": "global.clip_timestamps",
+                        "hallucination_silence_threshold": "global.hallucination_silence_threshold",
+                        "suppress_tokens": "global.suppress_tokens", "carry_initial_prompt": "global.carry_initial_prompt",
+                        "prepend_punctuations": "global.prepend_punctuations", "append_punctuations": "global.append_punctuations",
+                        "decoding_strategy": "global.decoding_strategy", "score_norm": "global.score_norm",
+                        "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
+                        "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
+                        "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli",
+                        "documents": "global.documents", "controls": "global.controls"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -601,6 +616,7 @@ class InferenceEngine:
             kwargs = yield from self._first_picture_steps(prompt, kwargs, held)
             asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
             inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+            self._check_generate_context(prompt, asked, inputs)
             self._plan_for(asked)
         if "global.seed" in inputs:
             device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
@@ -644,6 +660,8 @@ class InferenceEngine:
             inputs["global.temperature"] = params["temperature"]
         if "repetition_penalty" in params and params["repetition_penalty"] is not None:
             inputs["global.repetition_penalty"] = params["repetition_penalty"]
+        if "presence_penalty" in params and params["presence_penalty"] is not None:
+            inputs["global.presence_penalty"] = params["presence_penalty"]
         if "top_k" in params and params["top_k"] is not None:
             inputs["global.top_k"] = params["top_k"]
         if "top_p" in params and params["top_p"] is not None:
@@ -652,8 +670,16 @@ class InferenceEngine:
             inputs["global.max_tokens"] = params["max_tokens"]
         if "seed" in params and params["seed"] is not None:
             inputs["global.seed"] = params["seed"]
+        if "enable_thinking" in params and params["enable_thinking"] is not None:
+            inputs["global.enable_thinking"] = bool(params["enable_thinking"])
         params.refuse_unread()
         return inputs
+
+    @staticmethod
+    def _carry_thinking(decode: Dict[str, Any], ctk: Optional[Dict[str, Any]]) -> None:
+        """Carry `enable_thinking` from `chat_template_kwargs` into `decode` so `without_thinking` (Amendment 60) activates."""
+        if ctk and ctk.get("enable_thinking") is not None and "global.enable_thinking" not in decode:
+            decode["global.enable_thinking"] = bool(ctk["enable_thinking"])
 
     def _generate_from_token_ids(self, token_ids: list, decode: Dict[str, Any], kv_session=None,
                                  constraint=None) -> Dict[str, Any]:
@@ -710,9 +736,50 @@ class InferenceEngine:
 
     def _window(self) -> int:
         """The model's effective context window (lm_config max_position_embeddings, capped by --max-context)."""
-        from neurobrix.core.state.price import effective_kv_window
-        raw = int(((self._pkg.defaults or {}).get("lm_config") or {}).get("max_position_embeddings") or 0)
-        return effective_kv_window(raw, self.max_context)
+        from neurobrix.core.runtime.prompt_length import model_context_window
+        return model_context_window(self._pkg.defaults, self.max_context) or 0
+
+    def _check_generate_context(self, prompt: str, asked: Dict[str, Any], inputs: Dict[str, Any]) -> None:
+        """Refuse a `generate` request whose full prompt (text, system, expanded image/video/audio positions, voice)
+        exceeds the model's context window (`lm_config.max_position_embeddings`), before planning or execution."""
+        from neurobrix.core.runtime.prompt_length import model_context_window, refuse_past_window, run_prompt_tokens
+        defaults = getattr(self._pkg, "defaults", None) or {}
+        if model_context_window(defaults, self.max_context) is None:
+            return
+        cache_path = getattr(getattr(self, "_container", None), "_cache_path", None)
+        topology = getattr(self._pkg, "topology", None) or {}
+        if cache_path is None or not topology:
+            raise RuntimeError(
+                "ZERO FALLBACK: cannot verify the model context window (lm_config.max_position_embeddings) "
+                "without the container cache_path and topology."
+            )
+        flow = topology.get("flow") or {}
+        seq_len: Optional[int] = None
+        if flow.get("vlm") or flow.get("type") == "audio_llm":
+            FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text", "no_voice")
+                     if asked.get(name) is not None}
+            fb = FlowBindings(topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"),
+                              image_path=asked.get("image_path"), video_path=asked.get("video_path"),
+                              fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
+            seq_len = fb.prompt_rows(inputs)
+        elif prompt:
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice")
+                     if asked.get(name) is not None}
+            tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
+            seq_len = run_prompt_tokens(
+                cache_path, prompt, defaults, inputs.get("global.max_tokens"),
+                enable_thinking=inputs.get("global.enable_thinking"), system=inputs.get("global.system"),
+                voice=voice, chat_mode=inputs.get("global.chat_mode"),
+                max_context=self.max_context, tokenizer=tok, check_window=False,
+            )
+        if seq_len is None:
+            return
+        if self.holds_decode_session():
+            reach, source = self.session_reach()
+            inputs["global.max_tokens"] = self._decode_bound(inputs, seq_len, reach, source)
+        else:
+            refuse_past_window(seq_len, defaults, inputs.get("global.max_tokens"), max_context=self.max_context)
 
     def holds_decode_session(self) -> bool:
         """The plan carries a KV cache for a decode session (a flow that decodes); an image or audio model does not."""
@@ -864,6 +931,11 @@ class InferenceEngine:
         import gc
         gc.collect()
 
+    @property
+    def last_chat_notes(self) -> list:
+        """Info notes from the latest `chat()` turn (ignored template kwargs / controls)."""
+        return list(getattr(self, "_last_chat_notes", ()))
+
     def chat(self, message: str, **kwargs) -> str:
         """
         Multi-turn chat for LLM models. The session owns the KV cache: turn n prefills only
@@ -876,6 +948,14 @@ class InferenceEngine:
             )
         from neurobrix.core.runtime.prompt_length import declared_context_keeps
         declared_context_keeps(self._pkg.defaults, "a chat session")
+        ctk = kwargs.pop("chat_template_kwargs", None)
+        self._last_chat_notes = []
+        if ctk:
+            from neurobrix.core.module.tokenizer.chat_template import validate_session_template_kwargs
+            ctk, _notes = validate_session_template_kwargs(ctk, self.chat_template_text())
+            self._last_chat_notes = list(_notes)
+            for _n in _notes:
+                _log.info(_n)
         decode = self._decode_inputs(kwargs)
 
         if self._session is None:
@@ -884,7 +964,11 @@ class InferenceEngine:
                 raise RuntimeError("ZERO FALLBACK: No tokenizer module in executor.")
             ceiling, source = self.session_reach()
             self._session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                                policy=lambda: compaction_policy(self._pkg.defaults, self._family))
+                                                policy=lambda: compaction_policy(self._pkg.defaults, self._family),
+                                                chat_template_kwargs=ctk)
+        elif ctk:
+            self._session.chat_template_kwargs.update(ctk)
+        self._carry_thinking(decode, self._session.chat_template_kwargs)
 
         result = play_turn(self._session, message, self._max_tokens(decode),
                            lambda ids, kv, bound: self._generate_from_token_ids(ids, {**decode, "global.max_tokens": bound},
@@ -938,6 +1022,7 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
+        self._carry_thinking(decode, chat_template_kwargs)
         tokenizer = self._executor.modules["tokenizer"]
         from neurobrix.core.runtime.prompt_length import bound_note
         if self._agent_kv is None:
@@ -1017,6 +1102,7 @@ class InferenceEngine:
             from neurobrix.core.runtime.prompt_length import declared_context_keeps
             declared_context_keeps(self._pkg.defaults, "a request with its history")
         decode = self._decode_inputs(kwargs)
+        self._carry_thinking(decode, chat_template_kwargs)
         ceiling, source = self.session_reach()
 
         class _NeedsAgentPath(Exception):

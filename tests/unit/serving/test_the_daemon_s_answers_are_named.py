@@ -35,7 +35,7 @@ def test_the_daemon_s_error_ends_the_run(monkeypatch):
             raise RuntimeError("out of memory, refused by name")
     monkeypatch.setattr(C, "DaemonClient", _Client)
     args = types.SimpleNamespace(model="m", prompt="p", output=None, mode=None, speaker=None, seed=None, audio=None,
-                                 steps=None, cfg=None, temperature=None, repetition_penalty=None, top_k=None,
+                                 steps=None, cfg=None, temperature=None, repetition_penalty=None, presence_penalty=None, top_k=None,
                                  top_p=None, max_tokens=None, chat_mode=None, height=None, width=None)
     with pytest.raises(SystemExit) as stop:
         R._try_warm_path(args)

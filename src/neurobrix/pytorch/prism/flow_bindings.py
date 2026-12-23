@@ -136,7 +136,17 @@ class FlowBindings:
         defaults_path = self.cache_path / "runtime" / "defaults.json"
         defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
         from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
-        return int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
+        margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
+        if self.flow.get("type") == "encoder_decoder":
+            # Full uncached alignment reread runs up to the decoder context (T <= 448; Amendment 50 precision 3).
+            from neurobrix.core.module.audio.stt_longform import prompt_margin as stt_prompt_margin
+            reread = stt_prompt_margin(defaults) + int(defaults.get("max_tokens") or 0)
+            state_entries = (self.topology.get("state") or {}).get(comp) or []
+            kv_windows = [int(e["window"]) for e in state_entries if e.get("kind") == "kv" and e.get("window")]
+            if kv_windows:
+                reread = min(reread, kv_windows[0]) if reread else kv_windows[0]
+            return max(margin, reread)
+        return margin
 
     def prompt_rows(self, asked: Dict[str, Any]) -> Optional[int]:
         """The rows the language model of a model that sees or hears reads in its prompt pass at the request, `asked` its

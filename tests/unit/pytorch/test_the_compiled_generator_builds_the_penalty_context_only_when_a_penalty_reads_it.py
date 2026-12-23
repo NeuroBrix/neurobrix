@@ -16,7 +16,7 @@ def _gen(penalty=1.0, prompt=(5, 6, 5)):
     g.set_prompt_ids(list(prompt))
     g.seen = []
     nxt = iter([7, 5, 7, 9, 9, 3])
-    g._sampler = lambda logits, input_ids=None: (g.seen.append(None if input_ids is None else input_ids[0].tolist()),
+    g._sampler = lambda logits, input_ids=None, generated_ids=None: (g.seen.append(None if input_ids is None else input_ids[0].tolist()),
                                                  torch.tensor([[next(nxt)]]))[1]
     return g
 
@@ -42,7 +42,7 @@ def test_the_penalty_context_is_uploaded_once_and_grows_on_the_device():
     g = _gen(1.3)
     ptrs = []
     sampler = g._sampler
-    g._sampler = lambda logits, input_ids=None: (ptrs.append(input_ids.data_ptr()), sampler(logits, input_ids))[1]
+    g._sampler = lambda logits, input_ids=None, generated_ids=None: (ptrs.append(input_ids.data_ptr()), sampler(logits, input_ids))[1]
     _steps(g, 4)
     assert len(set(ptrs)) == 1 and g._seen.size(1) == 2 + _CFG["max_tokens"]
 

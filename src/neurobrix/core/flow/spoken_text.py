@@ -40,7 +40,8 @@ class SpokenText:
 
     def execute(self) -> Dict[str, Any]:
         ctx, resolved = self.ctx, self.ctx.variable_resolver.resolved
-        audio = read_fact(ctx.pkg.topology.get("flow") or {}, "audio", where="topology.json flow", kind=dict)
+        flow = read_fact(ctx.pkg.topology, "flow", where="topology.json", kind=dict)
+        audio = read_fact(flow, "audio", where="topology.json flow", kind=dict)
         read_fact(audio, "direction", where="topology.json flow.audio", kind=str, allowed=("tts",))
         stages = self._stages(read_fact(audio, "stages", where="topology.json flow.audio", kind=list))
         facts = front_end_of(ctx.pkg.topology, ctx.pkg.defaults, ctx.nbx_path_str)

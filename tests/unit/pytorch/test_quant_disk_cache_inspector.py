@@ -26,6 +26,7 @@ def test_inspect_quant_disk_cache_two_model_isolation_and_cli_json(tmp_path, mon
         json.dumps({"model_name": "TinyLlama", "nbx_container_version": "0.2", "family": "llm"}),
         encoding="utf-8",
     )
+    (nbx_a / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive"}}), encoding="utf-8")
     shard_a = comp_a / "model-00001.safetensors"
     shard_a.write_bytes(b"0" * 128)
 
@@ -92,6 +93,7 @@ def test_inspect_quant_disk_cache_via_nbx_archive_file(tmp_path, monkeypatch, ca
             "family": "llm",
             "components": {"model": {"category": "llm"}},
         }))
+        zf.writestr("topology.json", json.dumps({"flow": {"type": "autoregressive"}}))
         zf.writestr("components/model/model-00001.safetensors", b"w" * 100)
 
     info = inspect_quant_disk_cache(str(nbx_file))

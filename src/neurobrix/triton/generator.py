@@ -40,6 +40,7 @@ class TritonGenerator:
         self.top_p: float = config["top_p"]
         self.top_k: int = config["top_k"]
         self.repetition_penalty: float = config["repetition_penalty"]
+        self.presence_penalty: float = float(config.get("presence_penalty", 0.0))
         self.eos_token_id = config["eos_token_id"]      # the tokenizer's EOS fact the flow put in (None: no stop id)
         # the contract types it int | list[int] | null: eos_token_id may be a single id
         # or a list of ids (e.g. <|im_end|> + <|endoftext|>). Normalize once;
@@ -64,6 +65,7 @@ class TritonGenerator:
             "top_k": self.top_k,
             "min_tokens_to_keep": 1,
             "repetition_penalty": self.repetition_penalty,
+            "presence_penalty": self.presence_penalty,
         })
 
     def set_generation_params(self, device_idx: int):
@@ -127,8 +129,8 @@ class TritonGenerator:
         # logits at the width they have: widening to fp32 is exact and monotonic, the first of equal maxima wins in
         # every width, so the cast would change no token and costs vocab x 4 bytes a step.
         _topk_path = os.environ.get("NBX_DECODE_TOPK")
-        pure_greedy = (self.temperature <= 0 and self.repetition_penalty == 1.0 and self.constraint is None
-                       and not _topk_path)
+        pure_greedy = (self.temperature <= 0 and self.repetition_penalty == 1.0 and self.presence_penalty == 0.0
+                       and self.constraint is None and not _topk_path)
         if logits.nbx_dtype != DType.float32 and not pure_greedy:
             logits = logits.to(DType.float32)
 
@@ -155,7 +157,8 @@ class TritonGenerator:
             logits = logits.contiguous()
             words = step_mask(self.constraint, int(logits.shape[-1]))
             apply_token_bitmask(logits, np.broadcast_to(words, (int(logits.shape[0]), words.shape[-1])))
-        next_token = self._sampler(logits, input_ids=context_ids)
+        gen_ids = (self._state.generated_tokens or None) if self.presence_penalty != 0.0 else None
+        next_token = self._sampler(logits, input_ids=context_ids, generated_ids=gen_ids)
 
         # Read token ID to CPU (single int)
         token_id = int(next_token.item())

@@ -270,7 +270,16 @@ def extract_result(
     if fmt == "txt":
         text = extract_text(outputs, executor)
         tokens = extract_token_count(outputs)
-        return {"text": text or "", "tokens": tokens}
+        out = {"text": text or "", "tokens": tokens}
+        if "global.segments" in outputs:
+            out["segments"] = outputs["global.segments"]
+        if "global.words" in outputs:
+            out["words"] = outputs["global.words"]
+        if outputs.get("global.language_detected") is not None:
+            out["language"] = outputs["global.language_detected"]
+        if outputs.get("global.duration") is not None:
+            out["duration"] = outputs["global.duration"]
+        return out
     if fmt == "json":
         return extract_embeddings(outputs, executor)
     if fmt == "wav":

@@ -100,7 +100,7 @@ def test_sample_next_id_passes_context_ids_directly_without_from_numpy(monkeypat
         def clone(self):
             return self
 
-    def _sampler(row, input_ids=None):
+    def _sampler(row, input_ids=None, generated_ids=None):
         seen_input_ids.append(input_ids)
         return SimpleNamespace(item=lambda: 7)
 

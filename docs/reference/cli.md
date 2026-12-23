@@ -108,12 +108,51 @@ neurobrix run [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -386,6 +425,14 @@ neurobrix chat [options]
 | `--drop-original-weights` | off | Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights) |
 | `--temperature` `TEMPERATURE` | - | Sampling temperature |
 | `--repetition-penalty` `REPETITION_PENALTY` | - | Repetition penalty (1.0 = none) |
+| `--thinking` | - | Enable model thinking where the chat template declares enable_thinking |
+| `--no-thinking` | off | Disable model thinking where the chat template declares enable_thinking |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ```text
@@ -608,12 +655,51 @@ neurobrix calibrate [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -770,12 +856,51 @@ neurobrix drift [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
+| `--word-timestamps` | - | Extract word-level timestamps (stt) |
+| `--output-format` `{txt,srt,vtt,tsv,json,all}` | - | Transcription output format: txt, srt, vtt, tsv, json, all (stt) |
+| `--temperature-increment-on-fallback` `TEMPERATURE_INCREMENT_ON_FALLBACK` | - | Temperature step for fallback retries, or None to disable retries (stt: Whisper) |
+| `--max-line-width` `MAX_LINE_WIDTH` | - | Maximum characters per subtitle line in srt/vtt (stt) |
+| `--max-line-count` `MAX_LINE_COUNT` | - | Maximum lines per subtitle block in srt/vtt (stt) |
+| `--max-words-per-line` `MAX_WORDS_PER_LINE` | - | Maximum words per subtitle line in srt/vtt (stt) |
+| `--highlight-words` | off | Underline each spoken word in srt/vtt subtitles (stt) |
+| `--beam-size` `BEAM_SIZE` | - | Beam search width (stt: Whisper at T=0, Parakeet TDT beam/maes) |
+| `--best-of` `BEST_OF` | - | Number of sampled candidates when temperature &gt; 0 (stt: Whisper) |
+| `--patience` `PATIENCE` | - | Beam search patience factor (stt: Whisper, requires --beam-size) |
+| `--length-penalty` `LENGTH_PENALTY` | - | Google NMT length penalty alpha in [0, 1] (stt: Whisper) |
+| `--condition-on-previous-text` | - | Feed previous window text as prompt for the next window (stt: Whisper) |
+| `--no-condition-on-previous-text` | off | Disable conditioning on previous window text (stt: Whisper) |
+| `--compression-ratio-threshold` `COMPRESSION_RATIO_THRESHOLD` | - | Retry threshold on gzip compression ratio, or None to disable (stt: Whisper) |
+| `--logprob-threshold` `LOGPROB_THRESHOLD` | - | Retry threshold on average log probability, or None to disable (stt: Whisper) |
+| `--no-speech-threshold` `NO_SPEECH_THRESHOLD` | - | Silence skip threshold on no-speech probability, or None to disable (stt: Whisper) |
+| `--clip-timestamps` `CLIP_TIMESTAMPS` | - | Comma-separated start,end,... timestamps in seconds to transcribe (stt: Whisper) |
+| `--hallucination-silence-threshold` `HALLUCINATION_SILENCE_THRESHOLD` | - | Skip silence longer than N seconds around anomalous words (requires --word-timestamps) |
+| `--suppress-tokens` `SUPPRESS_TOKENS` | - | Comma-separated token IDs to suppress; -1 keeps container default non-speech set (stt: Whisper) |
+| `--carry-initial-prompt` | - | Prepend --prompt to every transcription window (stt: Whisper) |
+| `--prepend-punctuations` `PREPEND_PUNCTUATIONS` | - | Punctuation characters merged with the following word (stt: Whisper word timestamps) |
+| `--append-punctuations` `APPEND_PUNCTUATIONS` | - | Punctuation characters merged with the preceding word (stt: Whisper word timestamps) |
+| `--decoding-strategy` `DECODING_STRATEGY` | - | Transducer decoding strategy: greedy, beam, maes (stt: Parakeet TDT) |
+| `--score-norm` | - | Normalize beam hypothesis scores by length (stt: Parakeet TDT) |
+| `--no-score-norm` | off | Disable beam hypothesis length normalization (stt: Parakeet TDT) |
+| `--softmax-temperature` `SOFTMAX_TEMPERATURE` | - | Joint network softmax temperature for TDT beam/MAES (stt: Parakeet TDT) |
+| `--maes-num-steps` `MAES_NUM_STEPS` | - | Number of MAES expansion steps per frame (stt: Parakeet TDT) |
+| `--maes-prefix-alpha` `MAES_PREFIX_ALPHA` | - | Maximum prefix length difference for MAES prefix search (stt: Parakeet TDT) |
+| `--maes-expansion-gamma` `MAES_EXPANSION_GAMMA` | - | Log-prob pruning margin gamma for MAES expansions (stt: Parakeet TDT) |
+| `--maes-expansion-beta` `MAES_EXPANSION_BETA` | - | Extra expansion candidates beta for MAES (stt: Parakeet TDT) |
+| `--segment-gap-threshold` `SEGMENT_GAP_THRESHOLD` | - | Frame gap threshold to split transducer segments (stt: Parakeet TDT) |
+| `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
+| `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
+| `--presence-penalty` `PRESENCE_PENALTY` | - | Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens) |
+| `--documents` `FILE` | - | JSON file holding a list of document objects for RAG templates that read documents |
+| `--citations` | off | Ask a document-capable template for inline citations (requires --documents) |
+| `--hallucinations` | off | Ask a document-capable template for a hallucination list (requires --documents) |
+| `--clear-thinking` | - | Clear past-turn thinking blocks where the chat template declares clear_thinking |
+| `--no-clear-thinking` | off | Preserve past-turn thinking blocks where the chat template declares clear_thinking |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |

@@ -176,26 +176,58 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
 def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
     for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
-                           ("repetition_penalty", "repetition_penalty"), ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
+                           ("top_k", "top_k"), ("top_p", "top_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{variable}"] = value
+    docs, ctrls = _cli_documents_and_controls(args)
+    if docs is not None:
+        inputs["global.documents"] = docs
+    if ctrls is not None:
+        inputs["global.controls"] = ctrls
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "no_voice", "language", "task", "reference_audio", "reference_text"):
+    for name in ("speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
 
 
+def _cli_documents_and_controls(args) -> tuple:
+    docs_path = getattr(args, "documents", None)
+    docs = json.loads(Path(docs_path).read_text(encoding="utf-8")) if docs_path else None
+    ctrls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)} or None
+    return docs, ctrls
+
+
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
+                      ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
+                      ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
+                      ('length_penalty', 'length_penalty'),
+                      ('condition_on_previous_text', 'condition_on_previous_text'),
+                      ('compression_ratio_threshold', 'compression_ratio_threshold'),
+                      ('logprob_threshold', 'logprob_threshold'), ('no_speech_threshold', 'no_speech_threshold'),
+                      ('temperature_increment_on_fallback', 'temperature_increment_on_fallback'), ('clip_timestamps', 'clip_timestamps'),
+                      ('hallucination_silence_threshold', 'hallucination_silence_threshold'),
+                      ('suppress_tokens', 'suppress_tokens'), ('carry_initial_prompt', 'carry_initial_prompt'),
+                      ('prepend_punctuations', 'prepend_punctuations'), ('append_punctuations', 'append_punctuations'),
+                      ('decoding_strategy', 'decoding_strategy'), ('score_norm', 'score_norm'),
+                      ('softmax_temperature', 'softmax_temperature'), ('maes_num_steps', 'maes_num_steps'),
+                      ('maes_prefix_alpha', 'maes_prefix_alpha'), ('maes_expansion_gamma', 'maes_expansion_gamma'),
+                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_model', 'ngram_lm_model'), ('ngram_lm_alpha', 'ngram_lm_alpha')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
+    docs, ctrls = _cli_documents_and_controls(args)
+    if docs is not None:
+        kwargs["documents"] = docs
+    if ctrls is not None:
+        kwargs["controls"] = ctrls
 
 
 def _empty_answer(text, tokens) -> Optional[str]:
@@ -211,6 +243,45 @@ def _empty_answer(text, tokens) -> Optional[str]:
             f"(the answer ended at once or held only special or blank tokens)")
 
 
+def _finish_stt_format(args, text: str, outputs: dict, stt_fmt: str) -> int:
+    from neurobrix.core.module.audio.stt_formats import format_transcription
+    payload = {
+        "text": text,
+        "segments": outputs.get("global.segments") or [],
+        "words": outputs.get("global.words") or [],
+        "language": outputs.get("global.language_detected"),
+        "duration": outputs.get("global.duration"),
+    }
+    sub_opts = {
+        "max_line_width": getattr(args, "max_line_width", None),
+        "max_line_count": getattr(args, "max_line_count", None),
+        "max_words_per_line": getattr(args, "max_words_per_line", None),
+        "highlight_words": bool(getattr(args, "highlight_words", False)),
+    }
+    if stt_fmt == "all":
+        stem = Path(args.output).with_suffix("") if args.output else Path(str(getattr(args, "model", "transcription")).replace("/", "_"))
+        try:
+            for ext in ("txt", "srt", "vtt", "tsv", "json"):
+                out_p = stem.with_suffix(f".{ext}")
+                out_p.write_text(format_transcription(payload, ext, **sub_opts), encoding="utf-8")
+                print(f"SAVED: {out_p}")
+        except ValueError as exc:
+            log.error(f"Error: {exc}")
+            return 1
+        return 0
+    try:
+        rendered = format_transcription(payload, stt_fmt, **sub_opts)
+    except ValueError as exc:
+        log.error(f"Error: {exc}")
+        return 1
+    if args.output:
+        Path(args.output).write_text(rendered, encoding="utf-8")
+        print(f"SAVED: {args.output}")
+    else:
+        print(rendered, end="")
+    return 0
+
+
 def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     """A cold run's text answer: printed, or written to --output; its exit code. An answer with no visible text is
     refused (`_empty_answer`): nothing printed, nothing written, exit 1."""
@@ -223,6 +294,13 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
         return 1
     if tokens:
         log.debug(f"[Output] Generated {tokens} tokens")
+    stt_fmt = getattr(args, "output_format", None)
+    if stt_fmt is None and args.output:
+        ext = Path(args.output).suffix.lower().lstrip(".")
+        if ext in ("srt", "vtt", "tsv", "json"):
+            stt_fmt = ext
+    if stt_fmt and (family == "stt" or stt_fmt != "txt"):
+        return _finish_stt_format(args, text, outputs, stt_fmt)
     if args.output:
         output_path = resolve_output_path(args.output, args.model, family, mode)
         save_output(outputs, output_path, family, executor, pkg, mode=mode)
@@ -230,6 +308,36 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     else:
         print(text)
     return 0
+
+
+def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> None:
+    text = result.get("text") or result.get("transcription") or ""
+    tokens = result.get("tokens", 0)
+    if tokens:
+        log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
+    refused = _empty_answer(text, tokens)
+    if refused:
+        log.error(f"Error: {refused}; nothing written")
+        sys.exit(1)
+    stt_fmt = getattr(args, "output_format", None)
+    if stt_fmt is None and getattr(args, "output", None):
+        ext = Path(args.output).suffix.lower().lstrip(".")
+        if ext in ("srt", "vtt", "tsv", "json"):
+            stt_fmt = ext
+    if stt_fmt and (family == "stt" or stt_fmt != "txt"):
+        warm_outputs = {
+            "global.segments": result.get("segments") or [],
+            "global.words": result.get("words") or [],
+            "global.language_detected": result.get("language"),
+            "global.duration": result.get("duration"),
+        }
+        if _finish_stt_format(args, text, warm_outputs, stt_fmt) != 0:
+            sys.exit(1)
+    elif getattr(args, "output", None) and family == "stt":
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"SAVED: {args.output}")
+    else:
+        print(text)
 
 
 def _try_warm_path(args) -> bool:
@@ -256,7 +364,8 @@ def _try_warm_path(args) -> bool:
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
-                                            "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
+                                            "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+              if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here - the
@@ -280,6 +389,7 @@ def _try_warm_path(args) -> bool:
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
         kwargs["audio_path"] = args.audio
+        kwargs["from_cli"] = True
 
     # For binary-output families (image, video, audio-wav): pass output_path
     # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
@@ -304,17 +414,7 @@ def _try_warm_path(args) -> bool:
     total_s = timing.get("total_s", 0)
 
     if fmt == "txt":
-        text = result.get("text") or result.get("transcription") or ""
-        tokens = result.get("tokens", 0)
-        if tokens:
-            log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
-        # a text family's answer rides in the reply, never a saved file: the client sends no output path for it and
-        # the daemon saves none (serving/server.py `_call_engine`)
-        refused = _empty_answer(text, tokens)
-        if refused:
-            log.error(f"Error: {refused}; nothing written")
-            sys.exit(1)
-        print(text)
+        _print_warm_text_output(args, result, family, total_s)
     else:
         saved_path = result.get("output_path")
         if saved_path:
@@ -344,6 +444,26 @@ def load_turns(args):
     return turns
 
 
+def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
+    """Template kwargs (`enable_thinking`, `clear_thinking`, `documents`, `controls`) from CLI flags, validated."""
+    from neurobrix.core.module.tokenizer.chat_template import (
+        apply_document_kwargs, declared_kwargs, tokenizer_chat_template_text, validate_thinking_toggle,
+    )
+    tpl = tokenizer_chat_template_text(tokenizer)
+    ctk: dict = {}
+    if getattr(args, "thinking", None) is not None:
+        ctk.update(validate_thinking_toggle(bool(args.thinking), tpl, defaults=defaults))
+    if getattr(args, "clear_thinking", None) is not None:
+        if "clear_thinking" in declared_kwargs(tpl):
+            ctk["clear_thinking"] = bool(args.clear_thinking)
+        else:
+            log.info("--clear-thinking / --no-clear-thinking is not read by this model's chat template: ignored")
+    docs, controls = _cli_documents_and_controls(args)
+    for _note in apply_document_kwargs(ctk, docs, controls, tpl):
+        log.info(_note)
+    return ctk
+
+
 def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
     daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
@@ -361,8 +481,10 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     if tokenizer is None:
         raise SystemExit("ERROR: --turns renders the conversation with the model's tokenizer; the run loaded none")
     ceiling, source = session_ceiling(getattr(execution_plan, "kv_cache_plan", None))
+    ctk = _session_template_kwargs(args, tokenizer, defaults=pkg.defaults)
     session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")))
+                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")),
+                                  chat_template_kwargs=ctk)
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
     max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,
@@ -381,7 +503,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
         refused = _empty_answer(text, extract_token_count(outputs))
         if refused:
             raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
-        return {"text": text}
+        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
+        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
 
     for i, message in enumerate(turns, 1):
         drain()
@@ -590,14 +713,39 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     return height, width
 
 
-def _rows_seen_or_heard(args, flow) -> Optional[int]:
+def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, topology: dict,
+                        defaults: dict, voice: dict) -> Optional[int]:
+    """Token count of a text-only autoregressive/speech request, refused by name past the model context window."""
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
+    prompt = getattr(args, 'prompt', None)
+    if (prompt is None or "tokenizer" not in (manifest.get("modules") or {}) or not topo_path.exists()
+            or any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
+            or topology["flow"].get("type") == "audio_llm"          # counted with its turn: `_rows_seen_or_heard`
+            or answers_in_words(topology, resolve_mode(family, args))):
+        return None
+    from neurobrix.core.runtime.prompt_length import run_prompt_tokens
+    _docs, _ctrls = _cli_documents_and_controls(args)
+    return run_prompt_tokens(
+        cache_path, prompt, defaults, getattr(args, "max_tokens", None),
+        enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
+        chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
+        documents=_docs, controls=_ctrls,
+    )
+
+
+def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional[int]:
     """The prompt rows of a request to a model that sees or hears: its text, and one per vector of the image, the video or
-    the sound beside it (`FlowBindings.prompt_rows`); None for any other model."""
+    the sound beside it (`FlowBindings.prompt_rows`); None for any other model. Refuses past the model context window."""
     if flow is None:
         return None
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
-    return flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
+    rows = flow.prompt_rows({name: given for name, given in asked.items() if given is not None})
+    if rows is not None and defaults is not None:
+        from neurobrix.core.runtime.prompt_length import refuse_past_window
+        refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
+                           max_context=getattr(args, "max_context", None))
+    return rows
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -636,21 +784,10 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
-    _prompt = getattr(args, 'prompt', None)
     _voice = {f"global.{name}": getattr(args, name, None)
               for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")}
-    # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
-    # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
-    # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
-    # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
-    # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
-    if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
-          and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
-          and (_topology.get("flow") or {}).get("type") != "audio_llm"           # counted with its turn, below
-          and not answers_in_words(_topology, resolve_mode(family, args))):       # counted as the flow that answers writes it
-        from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
-                                    system=getattr(args, "system", None), voice=_voice)
+    if seq_len is None:
+        seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
@@ -664,7 +801,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
              if _topo_path.exists() else None)
 
     if seq_len is None:
-        seq_len = _rows_seen_or_heard(args, _flow)
+        seq_len = _rows_seen_or_heard(args, _flow, cached_defaults)
 
     from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
     told_frames = frames_told_of(args, cache_path, _topology, manifest.get("model_name") or str(cache_path), num_frames)
@@ -694,6 +831,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         num_frames=num_frames,
         told_frames=told_frames,
         temporal_compression=temporal_compression,
+        resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
 
     # The loop must keep its state's shape at THIS request, read from its graph - refused by name before anything
@@ -1178,6 +1316,7 @@ def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
         inputs["global.prompt"] = args.prompt
     if getattr(args, 'audio', None):
         inputs["global.audio_path"] = args.audio
+        inputs["global.from_cli"] = True
     if getattr(args, "system", None):
         inputs["global.system"] = args.system
     if getattr(args, "negative_prompt", None) is not None:

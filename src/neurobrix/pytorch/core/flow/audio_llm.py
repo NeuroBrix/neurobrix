@@ -129,6 +129,70 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
                                                 open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
         return lm_name, dtype, device, max_tokens, sampler, eos_token_id, token_rows, context_embeds
 
+    def _run_audio_ar_beam(self, lm_name, dtype, device, max_tokens, sampler, eos_token_id,
+                           token_rows, context_embeds, logits_of, beam_size: int, length_penalty: float, start: float):
+        from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        from neurobrix.core.module.audio.beam_search import beam_decode_ar
+        resolved = self.ctx.variable_resolver.resolved
+        wrapper = open_decoder_cache(self.ctx, lm_name, max_tokens)
+        beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
+        beam_contexts = [context_embeds] * beam_size
+
+        def _run_one(b_idx: int, ctx_emb: torch.Tensor):
+            st = beam_steps[b_idx]
+            s_len = ctx_emb.shape[1]
+            feed = st.feed(ctx_emb, ctx_emb[:, -1:])
+            pos = torch.arange(s_len - feed.shape[1], s_len, dtype=torch.long, device=device).unsqueeze(0)
+            resolved["global.inputs_embeds"] = resolved["inputs_embeds"] = feed
+            resolved["global.position_ids"] = resolved["position_ids"] = pos
+            st.before_run()
+            self._execute_component(lm_name, "forward", None)
+            st.after_run()
+            return logits_of(self._get_component_output(lm_name)[:, -1:, :])[0, -1].detach().float().cpu().numpy()
+
+        def _rearrange(src_indices):
+            nonlocal beam_steps, beam_contexts
+            if wrapper is None:
+                beam_steps = [DecodeSteps(None) for _ in src_indices]
+            else:
+                old_s, new_s, used = beam_steps, [], set()
+                for s_i in src_indices:
+                    if s_i not in used:
+                        used.add(s_i)
+                        new_s.append(old_s[s_i])
+                    else:
+                        sc = DecodeSteps(wrapper, wrapper.clone_branch(old_s[s_i].branch))
+                        sc.runs = old_s[s_i].runs
+                        new_s.append(sc)
+                beam_steps = new_s
+            beam_contexts = [beam_contexts[s_i] for s_i in src_indices]
+
+        def _step_fn(b_idx: int, last_tok: int, _off: int):
+            emb = token_rows([[last_tok]], device=beam_contexts[b_idx].device, dtype=dtype)
+            beam_contexts[b_idx] = torch.cat([beam_contexts[b_idx], emb], dim=1)
+            return _run_one(b_idx, beam_contexts[b_idx])
+
+        generated_ids = beam_decode_ar(
+            max_tokens=max_tokens, eos_token_id=eos_token_id, beam_size=beam_size, length_penalty=length_penalty,
+            prefill_logits=lambda: _run_one(0, beam_contexts[0]), step_logits=_step_fn, rearrange_kv=_rearrange,
+            repetition_penalty=float(getattr(sampler, "repetition_penalty", 1.0) or 1.0),
+        )
+        log.debug(f"   [{lm_name}] Generated {len(generated_ids)} tokens (beam={beam_size}) in {(time.perf_counter() - start) * 1000:.0f}ms")
+        return lm_name, generated_ids
+
+    @staticmethod
+    def _resolve_length_penalty(resolved: Dict[str, Any], defaults: Dict[str, Any]) -> float:
+        req_lp = resolved.get("global.length_penalty")
+        if req_lp is not None:
+            return float(req_lp)
+        gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
+        scfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+        lp = scfg.get("length_penalty", defaults.get("length_penalty"))
+        if lp is None:
+            from neurobrix.core.config.container_contract import ContractRefusal
+            raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
+        return float(lp)
+
     def _run_audio_ar_loop(self, audio_embeds: Optional[torch.Tensor],
                            defaults: Dict[str, Any]):
         """Prepare decoder context and run KV-cached autoregressive decode loop (owning table lifetime)."""
@@ -139,8 +203,18 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             self._prepare_ar_decoder(audio_embeds, defaults)
         )
         logits_of = LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
-        log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
+        resolved = self.ctx.variable_resolver.resolved
+        req_beams = resolved.get("global.beam_size")
+        beam_size = int(req_beams) if req_beams is not None else int(defaults.get("num_beams") or 1)
+        length_penalty = self._resolve_length_penalty(resolved, defaults) if beam_size > 1 else None
+        log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens}, beams={beam_size})...")
         start = time.perf_counter()
+        if beam_size > 1:
+            return self._run_audio_ar_beam(
+                lm_name, dtype, device, max_tokens, sampler, eos_token_id,
+                token_rows, context_embeds, logits_of, beam_size, length_penalty, start,
+            )
+
         generated_ids: list = []
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         for step in range(max_tokens):

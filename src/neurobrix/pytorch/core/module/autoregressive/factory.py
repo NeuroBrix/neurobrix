@@ -42,7 +42,6 @@ class AutoregressiveFactory:
 
         "VQImageGenerator": ("generator", "VQImageGenerator"),
         "vq_image": ("generator", "VQImageGenerator"),
-        "janus": ("generator", "VQImageGenerator"),  # Alias for Janus models
 
         # =========================================================================
         # LLM Samplers (can be used standalone)

@@ -207,3 +207,118 @@ def declares_thinking(cache_path, defaults: dict | None = None) -> bool:
     if "enable_thinking" in ((defaults or {}).get("chat_template_options") or {}):
         return True
     return "enable_thinking" in declared_kwargs(_template_of(cache_path)[1], strict=True)
+
+
+def template_declares_documents(cache_path) -> bool:
+    """Whether the container's embedded chat template reads a `documents` variable."""
+    return template_uses_documents(_template_of(cache_path)[1])
+
+
+def template_declares_kwarg(cache_path, name: str) -> bool:
+    """Whether the container's embedded chat template declares `name` as a template parameter."""
+    return name in declared_kwargs(_template_of(cache_path)[1], strict=True)
+
+
+@lru_cache(maxsize=64)
+def template_uses_documents(template_text: str | None) -> bool:
+    """True when `template_text` reads the `documents` variable (Jinja AST check)."""
+    if not template_text or not isinstance(template_text, str):
+        return False
+    try:
+        from jinja2 import meta
+        env = environment()
+        return "documents" in meta.find_undeclared_variables(env.parse(template_text))
+    except _analysis_errors():
+        return False
+
+
+@lru_cache(maxsize=64)
+def template_document_keys(template_text: str | None) -> tuple[str, ...]:
+    """Keys each entry of `documents` is subscripted or accessed with inside `for <var> in documents`
+    (e.g. `document['text']` -> `('text',)`). Used to refuse incomplete documents by name."""
+    if not template_text or not isinstance(template_text, str):
+        return ()
+    try:
+        from jinja2 import nodes
+        env = environment()
+        tree = env.parse(template_text)
+    except _analysis_errors():
+        return ()
+    keys: set[str] = set()
+    for loop in tree.find_all(nodes.For):
+        if not (isinstance(loop.iter, nodes.Name) and loop.iter.name == "documents"):
+            continue
+        if not isinstance(loop.target, nodes.Name):
+            continue
+        var = loop.target.name
+        for node in loop.find_all(nodes.Getitem):
+            if (isinstance(node.node, nodes.Name) and node.node.name == var
+                    and isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str)):
+                keys.add(node.arg.value)
+        for node in loop.find_all(nodes.Getattr):
+            if (isinstance(node.node, nodes.Name) and node.node.name == var
+                    and isinstance(node.attr, str) and node.attr not in ("get", "keys", "values", "items")):
+                keys.add(node.attr)
+    return tuple(sorted(keys))
+
+
+def validate_documents(documents, template_text: str | None) -> tuple[list | None, str | None]:
+    """Validate `documents` against `template_text`. Returns `(docs, note)`:
+    - raises ValueError if `documents` is not a list of dicts or misses a key read by the template;
+    - returns `(None, note)` when the template does not read `documents` (ignored with client-visible note)."""
+    if documents is None:
+        return None, None
+    if not isinstance(documents, list) or not all(isinstance(d, dict) for d in documents):
+        raise ValueError("`documents` must be a list of JSON objects")
+    if not template_uses_documents(template_text):
+        return None, "documents is not read by this model's chat template: ignored"
+    required_keys = template_document_keys(template_text)
+    for i, doc in enumerate(documents):
+        for key in required_keys:
+            if key not in doc or doc[key] is None:
+                raise ValueError(f"documents[{i}] is missing required key '{key}' read by this model's chat template")
+    return documents, None
+
+
+def controls_without_documents_note(controls, documents) -> str | None:
+    """Informational note when `controls` asks for citations/hallucinations without `documents`."""
+    if documents or not isinstance(controls, dict):
+        return None
+    asked = [k for k in ("citations", "hallucinations") if controls.get(k)]
+    if not asked:
+        return None
+    return f"controls ({', '.join(asked)}) have no effect without documents"
+
+
+def apply_document_kwargs(tpl_kwargs: dict, documents, controls, template: str | None) -> list:
+    """Validate `documents` and `controls` against `template` and attach them to `tpl_kwargs`; return info notes."""
+    notes = []
+    if documents is not None:
+        docs, doc_note = validate_documents(documents, template)
+        if docs is not None:
+            tpl_kwargs["documents"] = docs
+        if doc_note:
+            notes.append(doc_note)
+    if controls is not None:
+        if ctrl_note := controls_without_documents_note(controls, tpl_kwargs.get("documents")):
+            notes.append(ctrl_note)
+        elif "controls" not in (declared_kwargs(template) if template else frozenset()):
+            notes.append("controls is not read by this model's chat template: ignored")
+        else:
+            tpl_kwargs["controls"] = controls
+    return notes
+
+
+def validate_session_template_kwargs(ctk: dict, template: str | None) -> tuple:
+    """Validate `chat_template_kwargs` passed to `InferenceEngine.chat()` (documents, controls, declared kwargs)."""
+    out: dict = {}
+    notes = apply_document_kwargs(out, ctk.get("documents"), ctk.get("controls"), template)
+    allowed = declared_kwargs(template) if template else frozenset()
+    for key, val in ctk.items():
+        if key in ("documents", "controls") or val is None:
+            continue
+        if key not in allowed:
+            notes.append(f"chat template does not declare '{key}'; ignored")
+            continue
+        out[key] = val
+    return out, notes

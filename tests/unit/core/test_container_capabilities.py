@@ -16,7 +16,7 @@ def _write_container(root, *, manifest, topology=None, defaults=None, chat_templ
         (root / "components" / "dit").mkdir(parents=True, exist_ok=True)
         (root / "components" / "dit" / "profile.json").write_text(
             json.dumps({"config": {"guidance_mode": guidance_mode}}), encoding="utf-8")
-    (root / "topology.json").write_text(json.dumps(topology or {}), encoding="utf-8")
+    (root / "topology.json").write_text(json.dumps({"flow": {"type": "autoregressive_generation", **(topology.get("flow") or {})}, **{k: v for k, v in topology.items() if k != "flow"}} if isinstance(topology, dict) else {"flow": {"type": "autoregressive_generation"}}), encoding="utf-8")
     (root / "runtime").mkdir(parents=True, exist_ok=True)
     (root / "runtime" / "defaults.json").write_text(json.dumps(defaults or {}), encoding="utf-8")
     if chat_template is not None or added_tokens is not None:

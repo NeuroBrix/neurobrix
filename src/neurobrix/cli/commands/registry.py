@@ -1075,33 +1075,17 @@ def cmd_list(args):
     if _cache_dir().exists():
         for model_dir, one_name, note in _named_entries(
                 [d for d in sorted(_cache_dir().iterdir()) if is_installed_model_dir(d)]):
-            manifest_path = model_dir / "manifest.json"
-            if manifest_path.exists():
-                try:
-                    with open(manifest_path, encoding="utf-8") as f:
-                        manifest = json.load(f)
-                    family = manifest.get("family", "?")
-                    license_id = manifest.get("license", "")
-                except (json.JSONDecodeError, OSError):
-                    family = "?"
-                    license_id = ""
-
-                total_size = sum(
-                    f.stat().st_size for f in model_dir.rglob("*") if f.is_file()
-                )
-
-                # Check if .nbx backup exists in store
-                has_store = any(model_dir.name in stem for stem in store_files)
-
-                models.append({
-                    "name": one_name,
-                    "entry": model_dir.name,
-                    "note": note,
-                    "family": family,
-                    "size": total_size,
-                    "store": has_store,
-                    "license": license_id,
-                })
+            from neurobrix.core.runtime.capabilities import installed_manifest
+            manifest = installed_manifest(model_dir, one_name)
+            models.append({
+                "name": one_name,
+                "entry": model_dir.name,
+                "note": note,
+                "family": manifest.get("family", "?"),
+                "size": sum(f.stat().st_size for f in model_dir.rglob("*") if f.is_file()),
+                "store": any(model_dir.name in stem for stem in store_files),
+                "license": manifest.get("license", "") or "",
+            })
 
     # Also show store-only entries (downloaded but not extracted).
     #

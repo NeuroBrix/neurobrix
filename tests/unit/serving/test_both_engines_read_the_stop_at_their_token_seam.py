@@ -70,7 +70,7 @@ def test_the_compiled_generator_without_a_bound_flag_runs_its_length():
 def test_the_triton_generator_stops_at_the_next_token(monkeypatch):
     from neurobrix.triton import generator as tg
     gen = tg.TritonGenerator(dict(_CFG))
-    gen._sampler = lambda logits, input_ids=None: SimpleNamespace(item=lambda: 1)
+    gen._sampler = lambda logits, input_ids=None, generated_ids=None: SimpleNamespace(item=lambda: 1)
     from nbxtensor import DType
     # the logits as the Triton head hands them: fp32 (the generator widens any other dtype first, generator.py)
     logits = SimpleNamespace(ndim=2, shape=(1, _CFG["vocab_size"]), nbx_dtype=DType.float32)

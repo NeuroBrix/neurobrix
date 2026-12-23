@@ -53,7 +53,9 @@ class MissingInput(RuntimeError):
 #: engine, the placement) is not among them.
 FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_mode": "--chat/--no-chat",
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
-         "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
+         "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
+         "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
+         "clear_thinking": "--clear-thinking/--no-clear-thinking", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
          "video_frames": "--video-frames", "picture_first": "--picture-first",
@@ -62,7 +64,21 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "speaker": "--speaker", "no_voice": "--no-voice", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
-         "negative_prompt": "--negative-prompt", "strength": "--strength"}
+         "negative_prompt": "--negative-prompt", "strength": "--strength",
+         "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
+         "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
+         "length_penalty": "--length-penalty",
+         "condition_on_previous_text": "--condition-on-previous-text",
+         "compression_ratio_threshold": "--compression-ratio-threshold",
+         "logprob_threshold": "--logprob-threshold", "no_speech_threshold": "--no-speech-threshold",
+         "clip_timestamps": "--clip-timestamps",
+         "hallucination_silence_threshold": "--hallucination-silence-threshold",
+         "suppress_tokens": "--suppress-tokens", "carry_initial_prompt": "--carry-initial-prompt",
+         "prepend_punctuations": "--prepend-punctuations", "append_punctuations": "--append-punctuations",
+         "decoding_strategy": "--decoding-strategy", "score_norm": "--score-norm",
+         "softmax_temperature": "--softmax-temperature", "maes_num_steps": "--maes-num-steps",
+         "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
+         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
 #: What a model that answers in several media reads in one of its modes alone.
@@ -220,6 +236,16 @@ def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
             and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
 
 
+def _template_uses_documents(m: Model) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import template_declares_documents
+    return template_declares_documents(m.cache_path)
+
+
+def _template_declares(m: Model, key: str) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import template_declares_kwarg
+    return template_declares_kwarg(m.cache_path, key)
+
+
 def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import declares_thinking
     return given.get("chat_mode") is not False and declares_thinking(m.cache_path, m.defaults)
@@ -251,7 +277,19 @@ def _samples_with(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
 
 def _bounds_its_decode(m: Model, given: Mapping[str, Any]) -> bool:
     return m.flow.get("type") in ("autoregressive_generation", "vlm", "audio_llm", "dual_ar", "tts_llm",
-                                  "next_token_diffusion")
+                                  "next_token_diffusion", "encoder_decoder")
+
+
+def _is_encoder_decoder(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "encoder_decoder"
+
+
+def _is_transducer(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "rnnt"
+
+
+def _is_stt_timed(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") in ("encoder_decoder", "rnnt")
 
 
 def _denoises(m: Model, given: Mapping[str, Any]) -> bool:
@@ -284,6 +322,10 @@ def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
 #: What the container decides beyond its family's list.
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
+    "documents": lambda m, g: g.get("chat_mode") is not False and _template_uses_documents(m),
+    "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
+    "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
+    "clear_thinking": lambda m, g: _template_declares(m, "clear_thinking"),
     "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "picture_first": _draws_a_picture_first, "aspect_ratio": _draws_a_picture_first,
@@ -291,8 +333,20 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
-    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
-    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away}
+    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
+    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
+    "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
+    **{opt: _is_encoder_decoder for opt in (
+        "best_of", "patience", "condition_on_previous_text",
+        "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
+        "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens",
+        "carry_initial_prompt", "prepend_punctuations", "append_punctuations",
+    )},
+    **{opt: _is_transducer for opt in (
+        "decoding_strategy", "score_norm", "softmax_temperature",
+        "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma",
+        "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha",
+    )}}
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:

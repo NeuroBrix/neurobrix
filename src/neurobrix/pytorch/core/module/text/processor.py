@@ -99,17 +99,25 @@ class TextProcessor:
         # Priority 1: HuggingFace chat_template
         if (chat_mode
             and has_template):
+            tpl_kwargs = dict(thinking_kwargs)
+            from neurobrix.core.module.tokenizer.chat_template import apply_document_kwargs, tokenizer_chat_template_text
+            for _note in apply_document_kwargs(
+                tpl_kwargs, self._resolver.get("global.documents", default=None),
+                self._resolver.get("global.controls", default=None), tokenizer_chat_template_text(self._tokenizer),
+            ):
+                import logging
+                logging.getLogger(__name__).info(_note)
             token_ids = self._tokenizer.apply_chat_template(
                 request_turns(prompt, system),
                 tokenize=True,
                 add_generation_prompt=True,
-                **thinking_kwargs,
+                **tpl_kwargs,
             )
             input_ids = self._place(token_ids, device)
             return input_ids
 
-        # Priority 2: Basic tokenization, bounded by the tokenizer's own model_max_length (a diffusion prompt's
-        # length is a diffusion fact, read by tokenize_for_diffusion only)
+        # Priority 2: Basic tokenization, unbounded (never truncated to tokenizer model_max_length; the model's
+        # lm_config.max_position_embeddings window check refuses prompts that do not fit; diffusion uses tokenize_for_diffusion)
         if hasattr(self._tokenizer, 'encode_with_mask'):
             token_result = self._tokenizer.encode_with_mask(
                 prompt,

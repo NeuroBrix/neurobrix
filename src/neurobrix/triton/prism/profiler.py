@@ -149,6 +149,8 @@ class InputConfig:
     # The frames of the video given that a video model is told (`i2v_spec.told_clip`), encoded in one pass. None: the
     # request gives none, and an image is encoded alone.
     told_frames: Optional[int] = None
+    # Request-level overrides (e.g. beam_size, best_of, from_cli) for KV sequence pricing.
+    resolved: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
