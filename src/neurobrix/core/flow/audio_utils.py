@@ -49,6 +49,15 @@ def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
     return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
+def model_config_path(nbx_path: str) -> Path:
+    """The container's folder of the front end's configuration: `modules/processor`, else `modules/tokenizer`."""
+    for folder in ("modules/processor", "modules/tokenizer"):
+        if (Path(nbx_path) / folder).exists():
+            return Path(nbx_path) / folder
+    raise RuntimeError(f"ZERO FALLBACK: {nbx_path} holds neither modules/processor/ nor modules/tokenizer/, where the "
+                       f"configuration of an audio front end is.")
+
+
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the requested `--voice`/`--speaker` value from resolved inputs, or None."""
     if not isinstance(resolved, dict):

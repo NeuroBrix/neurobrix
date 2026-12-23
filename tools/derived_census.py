@@ -1717,9 +1717,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "vlm" and image_path and prompt:
         sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
-    # encoder_decoder (triton/flow/encoder_decoder.py `_decode_one_window`): the decoder runs ONE
-    # token per step on the encoder's frames - its self-attentions through the KV cache (step 1 a
-    # prefill of one token, then the cache's 2 .. max_tokens - 1), its cross-attentions native
+    # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
+    # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
+    # per step - its self-attentions through the KV cache, its cross-attentions native
     # (`decoder_self_attention_plan`, the flow's own split).
     if flow.get("type") == "encoder_decoder":
         sites.extend(_encoder_decoder_sites(model, topo, defaults, plan))
@@ -1781,6 +1781,7 @@ def _text_head_sites(model, topo):
 
 def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
+    from neurobrix.core.module.audio.stt_longform import prompt_margin
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime.lm_facts import lm_component
     stages = (topo.get("flow") or {}).get("stages") or []
@@ -1797,14 +1798,18 @@ def _encoder_decoder_sites(model, topo, defaults, plan):
     ids_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and "ids" in k)
     enc_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and k != f"input::{ids_in}")
     dtype = {c["name"]: c["dtype"] for c in plan["components"]}[dec]
-    mt = decode_bound(defaults.get("max_tokens"))
+    before = prompt_margin(defaults)
+    reach = min(_cache_reach(model, dec, plan, 1), before + int(decode_bound(defaults.get("max_tokens"))))
     self_uids = set(kvp["self_attn_uids"])
 
+    def prefill(n):
+        return [(dec, {ids_in: [1, n], enc_in: list(frames), "__kv__": {"prefill": True, "uids": self_uids}})]
+
     def step(n):
-        kv = ({"prefill": True, "uids": self_uids} if n == 1 else
-              {"len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids})
-        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": kv})]
-    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step), *_text_head_sites(model, topo)]
+        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": {
+            "len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids}})]
+    return [(f"{dec} prefill (the text before a window)", 1, min(before, reach), prefill),
+            (f"{dec} self-attention KV length", 2, reach, step), *_text_head_sites(model, topo)]
 
 
 def vlm_contract(model: str, topo: dict):

@@ -12,7 +12,7 @@ from neurobrix.core.flow.audio_utils import (
     has_reference_audio_cloning,
     resolve_audio_llm_prompt_ids,
 )
-from neurobrix.core.module.audio.stt_longform import whisper_forced_map
+from neurobrix.core.module.audio.stt_longform import start_tokens
 
 
 def _write_whisper_tokenizer_dir(tok_dir):
@@ -49,21 +49,19 @@ def test_real_hf_tokenizer_whisper_language_task_and_unknown_refusal(tmp_path):
     from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
 
     tok = load_tokenizer_from_path(_write_whisper_tokenizer_dir(tmp_path / "tok"))
-    defaults = {"forced_decoder_ids": [[1, 50259], [2, 50359], [3, 50363]]}
+    defaults = {"forced_decoder_ids": [[1, 50259], [2, 50359], [3, 50363]], "decoder_start_token_id": 50258,
+                "language_tokens": {"en": 50259, "fr": 50265}}
 
     # Explicit language + translate through real HFTokenizer (special tokens in added_tokens, not vocab)
-    fm = whisper_forced_map(defaults, {}, timestamps=False, language="fr", task="translate", tokenizer=tok)
-    assert fm[1] == 50265
-    assert fm[2] == 50358
+    assert start_tokens(defaults, 50363, language="fr", task="translate", tokenizer=tok) == ((50258, 50265, 50358), None)
 
-    # --language auto drops position 1 so the model auto-detects
-    fm_auto = whisper_forced_map(defaults, {}, timestamps=False, language="auto", task="transcribe", tokenizer=tok)
-    assert 1 not in fm_auto
-    assert fm_auto[2] == 50359
+    # --language auto: the language is chosen among the declared ones
+    start, among = start_tokens(defaults, 50363, language="auto", task="transcribe", tokenizer=tok)
+    assert start[::2] == (50258, 50359) and among == defaults["language_tokens"]
 
     # --language zz MUST be refused (must NOT fall back to bare vocab subword "zz" -> id 4)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        whisper_forced_map(defaults, {}, timestamps=False, language="zz", task="transcribe", tokenizer=tok)
+        start_tokens(defaults, 50363, language="zz", task="transcribe", tokenizer=tok)
 
 
 def test_audio_llm_prompt_ids_preserves_suffix():

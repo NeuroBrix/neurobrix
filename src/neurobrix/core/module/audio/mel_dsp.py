@@ -353,29 +353,14 @@ def time_extent(feats_shape, front_end: str) -> int:
     return int(feats_shape[_TIME_DIM[front_end]])
 
 
-def whisper_seek_context(audio_path: str, p: dict) -> "Optional[dict]":
-    """Long-form whisper by TIMESTAMP SEEK (the vendor's own algorithm,
-    rules in `stt_longform`): the flow decodes a window with timestamps,
-    seeks to the end of the last complete segment and decodes again from
-    there - no word is cut at a fixed window boundary. `p` is the whisper
-    front end (`audio_front_end`). Returns the audio and the window
-    parameters; each window's mel goes through the window mel code
-    (`whisper_window_mel`)."""
-    sr, hop, nsamp = p["sample_rate"], p["hop_length"], p["n_samples"]
-    audio = _heard(audio_path, p)
-    if len(audio) <= nsamp:
-        return None   # one window: the classic path, nothing computed twice
-    # The vendor computes the log-mel over the WHOLE audio (dynamic-range
-    # floor = whole-audio max) padded by one window of silence, keeps the
-    # CONTENT frames, and zero-pads each window's slice in feature space
-    # (openai `log_mel_spectrogram(audio, padding=N_SAMPLES)` then
-    # `pad_or_trim`; transformers pads the feature slice the same way).
-    padded = np.pad(audio, (0, nsamp))
-    mel_full = whisper_log_mel(padded, sr, p["n_fft"], hop, p["n_mels"])
-    content = len(audio) // hop
-    return {"audio": audio, "sr": sr, "nsamp": nsamp, "hop": hop,
-            "chunk_s": float(p["chunk_length"]), "frames": nsamp // hop,
-            "mel_full": np.ascontiguousarray(mel_full[:, :content])}
+def whisper_sound(audio_path: str, p: dict) -> dict:
+    """A recording as the creator of Whisper reads it (`log_mel_spectrogram(audio, padding=N_SAMPLES)`): the log-mel of
+    the whole of it and one window of silence after it. `mel` [n_mels, frames of both], `content` the recording's own
+    frames, `frames` one window's. `p` is the whisper front end (`audio_front_end`)."""
+    hop, window = p["hop_length"], p["n_samples"]
+    mel = whisper_log_mel(np.pad(_heard(audio_path, p), (0, window)), p["sample_rate"], p["n_fft"], hop, p["n_mels"])
+    frames = window // hop
+    return {"mel": mel, "content": mel.shape[1] - frames, "frames": frames}
 
 
 def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
@@ -405,20 +390,11 @@ def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
         mel_full.reshape(n_mels, n_win, frames).transpose(1, 0, 2))
 
 
-def whisper_window_mel(seek_ctx: dict, seek: int) -> np.ndarray:
-    """Mel window starting at sample `seek`: a slice of the whole-audio
-    log-mel at the seek frame (`seek` is a whole number of hops by
-    construction of the advance); past the content the window is
-    zero-padded in feature space, as the vendor does. [1, n_mels, frames]."""
-    hop = seek_ctx["hop"]
-    if seek % hop:
-        raise RuntimeError(f"seek {seek} samples is not a whole number of hops ({hop}).")
-    f0 = seek // hop
-    n = seek_ctx["frames"]
-    win = seek_ctx["mel_full"][:, f0:f0 + n]
-    if win.shape[1] < n:
-        win = np.pad(win, ((0, 0), (0, n - win.shape[1])))
-    return np.ascontiguousarray(win)[None]
+def whisper_window(sound: dict, seek: int) -> Tuple[np.ndarray, int]:
+    """(the window starting at the mel frame `seek` [n_mels, frames], zeros past the recording's end, and how many of
+    its frames are the recording's)."""
+    size = min(sound["frames"], sound["content"] - seek)
+    return np.pad(sound["mel"][:, seek:seek + size], ((0, 0), (0, sound["frames"] - size))), size
 
 
 # ---------------------------------------------------------------------------

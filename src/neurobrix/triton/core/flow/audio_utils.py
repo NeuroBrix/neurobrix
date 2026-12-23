@@ -6,7 +6,6 @@ Used by encoder_decoder, audio_llm, dual_ar, and audio flows.
 ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
-from pathlib import Path
 from neurobrix.core.flow.base import FlowContext
 from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio  # this file's pure names: one object, shared state
 
@@ -123,27 +122,3 @@ def postprocess_audio_output(ctx: FlowContext) -> None:
         waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
         # the command line saves the file; a flow leaves its waveform in the resolver
         ctx.variable_resolver.resolved["global.output_audio"] = waveform
-
-
-def find_model_config_path(ctx: FlowContext) -> Path:
-    """Find model config path from NBX container.
-
-    Prioritizes modules/processor (has preprocessor_config.json for audio models)
-    over modules/tokenizer.
-    """
-    nbx_path = Path(ctx.nbx_path_str)
-    # Processor first (has preprocessor_config.json for mel extraction)
-    for subdir in ["modules/processor", "modules/tokenizer"]:
-        candidate = nbx_path / subdir
-        if candidate.exists():
-            return candidate
-    # Removed: legacy absolute-path fallback to `topology.components.path`.
-    # That field held the build-host absolute snapshot location and is no
-    # longer present in correctly-built containers. Audio models without
-    # an embedded `modules/processor` directory must be re-imported with
-    # the current builder which embeds `preprocessor_config.json`.
-    raise RuntimeError(
-        "Cannot find model config path. Expected `modules/processor/` "
-        "or `modules/tokenizer/` inside the .nbx. Re-import the model "
-        "with the current builder which embeds these directories."
-    )

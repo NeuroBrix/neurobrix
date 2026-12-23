@@ -155,6 +155,10 @@ def test_a_transcriber_reads_the_languages_and_tasks_it_declares(tmp_path):
     told = {"language_tokens": {"fr": 5}, "task_tokens": {"translate": 6, "transcribe": 7}}
     assert settle(_container(tmp_path / "a", "stt", {"type": "encoder_decoder"}, defaults=told), asked).unread == ()
     assert settle(_container(tmp_path / "b", "stt", {"type": "rnnt"}, defaults=told), asked).unread == ("language", "task")
+    said = {**asked, "prompt": "names it will hear"}
+    assert settle(_container(tmp_path / "d", "stt", {"type": "encoder_decoder"}, defaults=told), said).unread == ()
+    assert settle(_container(tmp_path / "e", "stt", {"type": "rnnt"}, defaults=told), said).unread == \
+        ("language", "task", "prompt")
     only_english = _container(tmp_path / "c", "stt", {"type": "encoder_decoder"})
     assert settle(only_english, asked).unread == ("language", "task")
 

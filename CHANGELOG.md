@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **A recording is transcribed by Whisper as its creator does it, on both engines.** Every recording, short ones
+  included, is decoded with timestamps. A window that comes out repetitive or unlikely is decoded again at the higher
+  temperatures the model declares, one where nobody speaks is passed over, and the text already written is given to the
+  next window. When no language is named it is recognised once, on the first 30 seconds, and kept for the whole recording.
+  `--prompt` gives a text the recording continues. A model file that lacks one of these rules is refused by name.
 - **An option a model does not read is ignored, and one line says so.** `--steps` given to a language model, a
   `negative_prompt` sent to a model with no guidance pass, or `--language` on a model that is told none, used to stop the
   run; the run now goes on and names the option and the model, on the command line, through the daemon and over HTTP

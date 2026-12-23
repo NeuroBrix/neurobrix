@@ -74,8 +74,7 @@ def test_both_engines_build_the_cache_from_the_plan():
         calls = {n.func.id for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
         assert "decoder_cache_from_plan" in calls, f"{mod.__name__} sizes its cache itself"
         assert "max_cache_len=int(max_tokens)" not in src, f"{mod.__name__} sizes from max_tokens"
-    for mod, fn in ((CE, "_decoder_kv_wrapper"), (TE, "_decoder_kv_interceptor")):
-        cls = next(v for v in vars(mod).values() if inspect.isclass(v) and hasattr(v, fn))
+    for mod, cls, fn in ((CE, CE.EncoderDecoderEngine, "_open_cache"), (TE, TE.TritonEncoderDecoderEngine, "_open_cache")):
         src = textwrap.dedent(inspect.getsource(getattr(cls, fn)))
         calls = {n.func.id for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
         assert "open_decoder_cache" in calls, f"{mod.__name__}.{fn} opens its cache beside the shared opener"

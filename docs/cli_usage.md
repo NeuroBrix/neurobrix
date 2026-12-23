@@ -162,6 +162,11 @@ neurobrix run --model openai/whisper-large-v3-turbo \
 |------|----------|-------|
 | `--audio` | yes | A sound file of this machine, in a format the model's creator opens; a web address and a video are refused by name |
 | `--language`, `--task` | no | The language spoken (`auto` to detect it), and `translate` for an English translation; read by the models that declare them |
+| `--prompt` | no | A text the recording continues: names, spellings, a style. Read by the models that carry their text from one window to the next (Whisper), and never written in the transcript |
+| `--temperature` | no | Decodes every window once at this temperature. Without it, a window that comes out repetitive or unlikely is decoded again at the higher temperatures the model declares |
+
+A Whisper recording of any length is read in windows of 30 seconds, each starting where the last complete sentence of
+the one before ended; a window where nobody speaks is passed over.
 
 Output: `.txt`.
 

@@ -127,6 +127,11 @@ def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
     return has_reference_audio_cloning(m.topology, components) or any(c in components for c in REFERENCE_ENCODERS)
 
 
+def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
+    """A text a transcriber continues: only a decoder that carries its own from window to window reads one."""
+    return m.family != "stt" or m.flow.get("type") == "encoder_decoder"
+
+
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
         return "{language}" in (m.defaults.get("audio_prompt_template") or "")
@@ -192,6 +197,7 @@ def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
 
 #: What the container decides beyond its family's list.
 CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
+    "prompt": _is_told_what_it_says,
     "input_image": _takes_an_image, "mask_image": _takes_a_mask, "video": _has_vae_encoder,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,

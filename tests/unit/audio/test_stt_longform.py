@@ -1,107 +1,293 @@
-"""Long-form STT rules (core/module/audio/stt_longform.py) - no GPU.
+"""How a recording is written down (core/module/audio/stt_longform.py), rule by rule against the creator's own program
+(openai/whisper transcribe.py, decoding.py), on a decoder that says what it is told. No card."""
+import math
 
-The whisper cases are the vendor rule set replayed on hand-built token
-sequences (transformers `_retrieve_segment` /
-`WhisperTimeStampLogitsProcessor`, read 2026-09-02).
-"""
 import numpy as np
 import pytest
 
+from neurobrix import decode_stop
+from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio import stt_longform as L
+from tests.unit.transcription_facts import (
+    EN, ENCODED, EOS, FR, NO_STAMPS, PREVIOUS, SOT, STAMP, TRANSCRIBE, TRANSLATE, VOCAB, Words, declared, row, sound)
 
-NO_TS = 50364
-TS = NO_TS + 1
-EOS = 50257
-DEFAULTS = {"no_timestamps_token_id": NO_TS,
-            "forced_decoder_ids": [[1, 50259], [2, 50360]],
-            "max_initial_timestamp_index": 50,
-            "suppress_tokens": [1, 2, 7], "begin_suppress_tokens": [220, EOS]}
-PROMPT = [50258, 50259, 50360]
-IDS = (NO_TS, TS)
-BEGIN = 3
+START = [SOT, EN, TRANSCRIBE]
 
 
-def test_ids_and_begin_index_come_from_defaults():
-    assert L.whisper_timestamp_ids(DEFAULTS) == IDS
-    assert L.whisper_timestamp_ids({}) is None
-    fm = L.whisper_forced_map(DEFAULTS, IDS, timestamps=True)
-    assert fm == {1: 50259, 2: 50360}
-    assert L.whisper_begin_index(fm) == 3
-    assert L.whisper_begin_index({}) == 1
-    # long-form without a prompt is refused (the vendor always has lang/task)
+class Told:
+    """The decoder of a branch: attempt k says `attempts[k]`, a token or a (token, sureness) at a time, then the end."""
+
+    def __init__(self, *attempts, silence=0.0, spoken=None):
+        self.attempts, self.silence, self.spoken = [list(a) for a in attempts], silence, spoken
+        self.heard, self.asked, self.draws, self.k = [], [], [], -1
+
+    def encode(self, mel):
+        self.heard.append(mel)
+        return ENCODED
+
+    def open(self):
+        if self.spoken is None:
+            self.k += 1
+        self.asked.append(None)
+
+    def logits(self, ids, at):
+        if self.spoken is not None:                     # the language is asked first
+            out, self.spoken = np.stack([row(self.spoken)]), None
+            assert (list(ids), list(at)) == ([SOT], [0])
+            return out
+        if self.asked[-1] is None:
+            self.asked[-1], self.places = list(ids), list(at)
+        said = self.attempts[self.k]
+        step = len(ids) - len(self.asked[-1])
+        token = said[step] if step < len(said) else EOS
+        rows = [row(*token) if isinstance(token, tuple) else row(token)]
+        return np.stack([row(0, 0.0, self.silence)] * (len(at) - 1) + rows)
+
+    def draw(self, values, temperature):
+        self.draws.append(temperature)
+        return int(values.argmax())
+
+
+def run(decoder, content=2000, defaults=None, asked=None, **more):
+    rules = L.rules_of(defaults or declared(), asked or {}, Words())
+    return L.transcribe(decoder, sound(content), rules, Words(), **more)
+
+
+# ---- what the container declares -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("key", [
+    "retry_temperatures", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold",
+    "no_speech_token_id", "condition_on_previous_text", "previous_text_token_id", "previous_text_max_tokens",
+    "previous_text_max_temperature", "transcription", "temperature", "max_tokens", "decoder_start_token_id",
+    "no_timestamps_token_id", "forced_decoder_ids", "suppress_tokens", "begin_suppress_tokens",
+    "max_initial_timestamp_index", "repetition_penalty"])
+def test_a_rule_the_container_leaves_out_is_refused_by_name(key):
+    with pytest.raises(ContractRefusal, match=key):
+        L.rules_of(declared(drop=key), {}, Words())
+
+
+def test_the_start_is_the_containers_and_the_requests():
+    assert L.rules_of(declared(), {}, Words()).start == tuple(START)          # <|notimestamps|> is never written
+    asked = {"global.language": "fr", "global.task": "translate"}
+    assert L.rules_of(declared(), asked, Words()).start == (SOT, FR, TRANSLATE)
+    with pytest.raises(RuntimeError, match="summarize"):
+        L.rules_of(declared(), {"global.task": "summarize"}, Words())
     with pytest.raises(RuntimeError, match="forced_decoder_ids"):
-        L.whisper_forced_map({"no_timestamps_token_id": NO_TS}, IDS, timestamps=True)
-    assert L.whisper_forced_map({}, IDS, timestamps=False) == {}
+        L.rules_of(declared(forced_decoder_ids=[[2, TRANSCRIBE]]), {}, Words())
 
 
-def test_forced_notimestamps_is_dropped_only_in_long_form():
-    d = dict(DEFAULTS, forced_decoder_ids=[[1, 50259], [2, 50360], [3, NO_TS]])
-    assert L.whisper_forced_map(d, IDS, timestamps=False) == {1: 50259, 2: 50360, 3: NO_TS}
-    fm = L.whisper_forced_map(d, IDS, timestamps=True)
-    assert fm == {1: 50259, 2: 50360} and L.whisper_begin_index(fm) == 3
-    # a None position is the vendor's "model chooses"
-    d = dict(DEFAULTS, forced_decoder_ids=[[1, None], [2, 50360]])
-    assert L.whisper_forced_map(d, IDS, timestamps=True) == {2: 50360}
+def test_a_temperature_the_user_chose_is_alone():
+    assert L.rules_of(declared(), {}, Words()).temperatures == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    assert L.rules_of(declared(), {"global.temperature": 0.0}, Words()).temperatures == (0.0,)
 
 
-def _row(vocab=TS + 1501):
-    rng = np.random.default_rng(0)
-    return rng.standard_normal(vocab).astype(np.float32)
+def test_the_cache_holds_the_text_before_the_start_and_the_window():
+    assert L.rules_of(declared(), {}, Words()).cache_positions == 448
+    short = declared(transcription={"previous_text_max_tokens": 10}, max_tokens=20)
+    assert L.rules_of(short, {}, Words()).cache_positions == 1 + 10 + 3 + 20
+    assert L.prompt_margin(declared()) == 1 + 223 + 1 + 3
+    assert L.prompt_margin({"max_tokens": 5}) == 0
 
 
-def test_begin_position_forces_a_bounded_initial_timestamp():
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
-    assert np.isneginf(lo[:TS]).all()                 # no text at the first free slot
-    assert np.isneginf(lo[NO_TS])
-    assert np.isfinite(lo[TS:TS + 51]).all()          # <|0.00|> .. <|1.00|> allowed
-    assert np.isneginf(lo[TS + 51:]).all()            # max_initial_timestamp_index = 50
+# ---- the logit rules -------------------------------------------------------------------------------------------
+
+def _ruled(sampled, values=None):
+    values = np.random.default_rng(0).standard_normal(VOCAB).astype(np.float32) if values is None else values
+    return L.apply_logit_rules(values, sampled, L.rules_of(declared(), {}, Words()))
 
 
-def test_suppression_lists_apply_without_long_form():
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [100], DEFAULTS, None, BEGIN, timestamps=False, eos_token_id=EOS)
-    assert np.isneginf(lo[[1, 2, 7]]).all()
-    assert np.isfinite(lo[220])                       # begin_suppress only at begin
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT, DEFAULTS, None, BEGIN, timestamps=False, eos_token_id=EOS)
-    assert np.isneginf(lo[[220, EOS]]).all()
+def test_a_window_starts_with_a_bounded_stamp():
+    out = _ruled([])
+    assert np.isneginf(out[:STAMP]).all() and np.isfinite(out[STAMP:STAMP + 51]).all()
+    assert np.isneginf(out[STAMP + 51:]).all()
 
 
-def test_timestamps_come_in_pairs_and_never_decrease():
-    # after "<|0.00|> text": the next stamp must be >= the last one
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
-    assert np.isneginf(lo[TS:TS + 1]).all()           # <|0.00|> again is forbidden
-    # after "<|0.00|> text <|1.00|>": a segment end -> no plain text next
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
-    assert np.isneginf(lo[:EOS]).all()
-    assert np.isfinite(lo[TS + 50])                   # the pair may repeat the stamp
-    # after "<|1.00|><|1.00|>": a segment start -> text must follow
-    lo = L.apply_whisper_logit_rules(_row(), PROMPT + [TS, 100, TS + 50, TS + 50], DEFAULTS, IDS, BEGIN, timestamps=True, eos_token_id=EOS)
-    assert np.isneginf(lo[TS:]).all()
+def test_the_suppressed_tokens_are_never_drawn():
+    quiet = np.zeros(VOCAB, dtype=np.float32)
+    quiet[10] = 20.0                                                          # text likelier than every stamp together
+    out = _ruled([STAMP, 10], quiet)
+    assert np.isneginf(out[[3, SOT, NO_STAMPS]]).all() and np.isfinite(out[40])   # the space: at the start alone
 
 
-def test_seek_rules_match_the_vendor():
-    b = BEGIN
-    # consecutive pair then an unfinished segment: seek to the pair, drop the tail
-    seq = PROMPT + [TS, 10, 11, TS + 120, TS + 120, 12, 13, EOS]
-    adv, keep = L.whisper_seek(seq, b, TS, EOS)
-    assert adv == 120 and seq[:keep] == PROMPT + [TS, 10, 11, TS + 120, TS + 120]
-    # single stamp at the very end: no speech after it -> whole window
-    seq = PROMPT + [TS, 10, TS + 120, TS + 120, 12, TS + 900, EOS]
-    assert L.whisper_seek(seq, b, TS, EOS) == (None, len(seq))
-    # no pair at all -> whole window
-    seq = PROMPT + [TS, 10, 11, 12, EOS]
-    assert L.whisper_seek(seq, b, TS, EOS) == (None, len(seq))
-    # two pairs: the LAST pair decides
-    seq = PROMPT + [TS, 1, TS + 40, TS + 40, 2, TS + 300, TS + 300, 3]
-    adv, keep = L.whisper_seek(seq, b, TS, EOS)
-    assert adv == 300 and keep == len(seq) - 1
-    # empty / prompt-only sequences are safe
-    assert L.whisper_seek(PROMPT, b, TS, EOS) == (None, len(PROMPT))
+def test_stamps_come_in_pairs_and_never_decrease():
+    assert np.isneginf(_ruled([STAMP, 10])[:STAMP + 1]).any() and np.isneginf(_ruled([STAMP, 10])[STAMP])
+    closing = _ruled([STAMP, 10, STAMP + 50])
+    assert np.isneginf(closing[:EOS]).all() and np.isneginf(closing[STAMP:STAMP + 50]).all()
+    assert np.isfinite(closing[STAMP + 50])
+    assert np.isneginf(_ruled([STAMP, 10, STAMP + 50, STAMP + 50])[STAMP:]).all()
 
 
-def test_advance_in_samples_is_measured_not_assumed():
-    # 3000 mel frames -> 1500 encoder frames, hop 160: one index = 2 frames = 320 samples
-    assert L.whisper_advance_samples(120, 3000, 1500, 160) == 120 * 320
-    # a hypothetical 4x stride: one index = 4 mel frames
-    assert L.whisper_advance_samples(10, 3000, 750, 160) == 10 * 640
+def test_a_stamp_is_written_when_the_stamps_together_are_likelier_than_any_text():
+    level = np.zeros(VOCAB, dtype=np.float32)
+    level[10] = 3.0                                                           # e^3 = 20 against 1500 stamps
+    assert np.isneginf(_ruled([STAMP, 10], level)[:STAMP]).all()
+
+
+# ---- one attempt -----------------------------------------------------------------------------------------------
+
+def _attempt(decoder, before=(), temperature=0.0, defaults=None):
+    rules = L.rules_of(defaults or declared(), {}, Words())
+    return L.decode_once(decoder, rules, rules.start, list(before), temperature, Words())
+
+
+def test_the_text_before_comes_first_cut_to_its_length_behind_its_marker():
+    told = Told([STAMP])
+    _attempt(told, before=range(300))
+    assert told.asked == [[PREVIOUS, *range(77, 300), *START]] and told.places == [224, 226]
+    told = Told([STAMP])
+    _attempt(told)
+    assert told.asked == [START] and told.places == [0, 2]
+
+
+def test_the_likelihood_is_the_undivided_rows_and_counts_the_end():
+    told = Told([(STAMP, 5.0), (10, 9.0)])
+    got = _attempt(told, temperature=0.7)
+    assert got.tokens == [STAMP, 10] and told.draws == [0.7] * 3
+    first = 5.0 - math.log(math.exp(5.0) + 50)                                # 51 stamps are left at the first place
+    assert got.avg_logprob == pytest.approx((first + _likely(10, 9.0, [STAMP]) + _likely(EOS, 30.0, [STAMP, 10])) / 3)
+
+
+def _likely(token, sure, sampled):
+    ruled = _ruled(sampled, row(token, sure)).astype(np.float64)
+    return float(ruled[token] - np.log(np.exp(ruled).sum()))
+
+
+def test_silence_is_read_where_the_text_starts_before_any_rule():
+    got = _attempt(Told([STAMP], silence=12.0))
+    assert got.no_speech_prob == pytest.approx(math.exp(12) / (math.exp(12) + VOCAB - 1), rel=1e-6)
+
+
+def test_the_compression_is_the_bytes_of_the_text_over_zlibs():
+    import zlib
+    got = _attempt(Told([STAMP, *[1] * 60]))
+    assert got.compression_ratio == 60 / len(zlib.compress(b"b" * 60))
+
+
+def test_a_window_samples_its_bound_and_the_decoders_context():
+    told = Told([STAMP, *[(i % 20, 40.0) for i in range(500)]])
+    assert len(_attempt(told).tokens) == 224
+    told = Told([STAMP, *[(i % 20, 40.0) for i in range(500)]])
+    assert len(_attempt(told, before=range(40), defaults=declared(max_tokens=600)).tokens) == 449 - 41 - 3
+
+
+# ---- retries ---------------------------------------------------------------------------------------------------
+
+LOOP = [STAMP, *[1] * 80]
+GOOD = [STAMP, 7, 4, 11, STAMP + 60]
+UNSURE = [(t, 0.5) for t in GOOD]
+
+
+def test_a_repetitive_window_is_decoded_again_at_the_next_temperature():
+    told = Told(LOOP, LOOP, GOOD)
+    tokens, text = run(told)
+    assert (tokens, text, set(told.draws)) == (GOOD, "hel", {0.2, 0.4})
+
+
+def test_an_unlikely_window_is_decoded_again_unless_nobody_speaks():
+    told = Told(UNSURE, GOOD)
+    assert run(told)[0] == GOOD and told.k == 1
+    told = Told(UNSURE, GOOD, silence=12.0)
+    assert run(told) == ([], "") and told.k == 0
+
+
+def test_the_last_attempt_is_kept_even_when_it_missed():
+    told = Told(*[LOOP] * 6)
+    assert run(told)[0] == LOOP and told.k == 5
+
+
+def test_a_sure_text_is_kept_where_the_model_hears_nobody():
+    assert run(Told(GOOD, silence=12.0))[0] == GOOD
+
+
+# ---- windows ---------------------------------------------------------------------------------------------------
+
+def test_the_segments_of_a_window():
+    s = STAMP
+    assert L.segments_of([s, 1, 2], s) == ([(s, 1, 2)], None)
+    assert L.segments_of([s, 1, s + 40], s) == ([(s, 1, s + 40)], None)
+    assert L.segments_of([s, 1, s + 40, s + 40, 2], s) == ([(s, 1, s + 40)], 40)
+    assert L.segments_of([s, 1, s + 40, s + 40, 2, s + 90], s) == ([(s, 1, s + 40), (s + 40, 2, s + 90)], None)
+    assert L.segments_of([s, 1, s + 40, s + 41, 2, s + 90, s + 90], s) == ([(s, 1, s + 40), (s + 41, 2, s + 90)], 90)
+
+
+def test_the_next_window_starts_at_the_last_complete_segment():
+    told = Told([STAMP, 7, STAMP + 600, STAMP + 600, 9], [STAMP, 9, STAMP + 80])
+    tokens, text = run(told, content=2500)
+    assert tokens == [STAMP, 7, STAMP + 600, STAMP, 9, STAMP + 80] and text == "hj"
+    whole = sound(2500)["mel"]
+    assert np.array_equal(told.heard[1][:, :1300], whole[:, 1200:2500]) and not told.heard[1][:, 1300:].any()
+
+
+def test_a_segment_without_length_or_text_is_dropped():
+    s = STAMP
+    tokens, _ = run(Told([s, 1, s + 10, s + 10, 40, s + 20, s + 20, 5, s + 60]))
+    assert tokens == [s, 1, s + 10, s + 20, 5, s + 60]
+    rules = L.rules_of(declared(), {}, Words())
+    assert not L._says_something([s + 10, 2, s + 10], True, rules, Words())
+    assert L._says_something([s, 2, s], False, rules, Words())
+
+
+def test_the_text_is_carried_until_a_hot_window_or_never():
+    first = [STAMP, 7, STAMP + 60]
+    told = Told(first, first, first)
+    run(told, content=7000)
+    assert told.asked == [START, [PREVIOUS, *first, *START], [PREVIOUS, *first, *first, *START]]
+    told = Told(LOOP, LOOP, LOOP, first, first)                               # kept at 0.6, above 0.5
+    run(told, content=5000)
+    assert told.draws[-1] == 0.6 and told.asked[-1] == START
+    told = Told(first, first)
+    run(told, content=5000, defaults=declared(transcription={"condition_on_previous_text": False}))
+    assert told.asked == [START, START]
+
+
+def test_a_text_given_is_read_and_never_written():
+    told = Told(GOOD)
+    tokens, text = run(told, prompt=" ab ")
+    assert told.asked == [[PREVIOUS, 40, 0, 1, *START]] and (tokens, text) == (GOOD, "hel")
+
+
+@pytest.mark.parametrize("asked, forced", [({}, None), ({"global.language": "auto"}, EN)])
+def test_an_unnamed_language_is_heard_once_for_the_recording(asked, forced):
+    told = Told([STAMP, 7, STAMP + 60], GOOD, spoken=FR)
+    ids = [[1, forced], [2, TRANSCRIBE], [3, NO_STAMPS]]
+    run(told, content=4000, defaults=declared(forced_decoder_ids=ids), asked=asked)
+    assert told.asked[1] == [SOT, FR, TRANSCRIBE] and told.asked[2][-3:] == [SOT, FR, TRANSCRIBE]
+    assert len(told.heard) == 2                                               # the first window is what was listened to
+
+
+def test_the_language_of_a_short_recording_is_heard_with_its_silence():
+    told = Told(GOOD, spoken=FR)
+    run(told, content=1000, asked={"global.language": "auto"})
+    assert np.array_equal(told.heard[0], sound(1000)["mel"][:, :3000]) and not told.heard[1][:, 1000:].any()
+
+
+def test_a_stop_ends_the_recording_without_a_retry():
+    import threading
+    stop = threading.Event()
+    stop.set()
+    decode_stop.bind(stop)
+    try:
+        told = Told([STAMP, 7], [STAMP, 7])
+        run(told, content=5000)
+        assert told.k == 0 and decode_stop.honoured_at() == 1
+    finally:
+        decode_stop.unbind()
+
+
+def test_an_encoder_of_another_stride_is_refused():
+    told = Told(GOOD)
+    told.encode = lambda mel: 1400
     with pytest.raises(RuntimeError, match="whole multiple"):
-        L.whisper_advance_samples(10, 3000, 700, 160)
+        run(told)
+
+
+def test_a_recording_is_read_with_one_window_of_silence_after_it(monkeypatch):
+    from neurobrix.core.module.audio import mel_dsp
+    p = {"sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 80, "n_samples": 480000}
+    clip = np.random.default_rng(0).standard_normal(16000 + 37).astype(np.float32) * 0.1
+    monkeypatch.setattr(mel_dsp, "_heard", lambda path, front: clip)
+    got = mel_dsp.whisper_sound("a.wav", p)
+    assert (got["mel"].shape, got["content"], got["frames"]) == ((80, 3100), 100, 3000)
+    window, size = mel_dsp.whisper_window(got, 40)
+    assert size == 60 and np.array_equal(window[:, :60], got["mel"][:, 40:100]) and not window[:, 60:].any()
+    assert got["mel"][:, 200].any()                                           # silence has a log-mel: it is not zeros

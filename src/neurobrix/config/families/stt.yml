@@ -10,6 +10,7 @@ output_processing:
 inputs:
   required: ["--audio"]
   optional:
+    - flag: "--prompt"
     - flag: "--language"
     - flag: "--task"
     - flag: "--temperature"

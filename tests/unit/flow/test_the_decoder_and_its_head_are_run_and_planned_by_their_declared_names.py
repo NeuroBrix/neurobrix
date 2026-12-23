@@ -172,14 +172,13 @@ def test_a_next_token_diffusion_takes_its_rows_from_the_decoder_s_table(branch, 
 
 
 @BRANCHES
-def test_an_encoder_decoder_of_two_encoders_is_refused(branch, monkeypatch):
+def test_an_encoder_decoder_of_two_encoders_is_refused(branch):
     module = _module(branch, "core.flow.encoder_decoder", "flow.encoder_decoder")
-    door = _module(branch, "core.flow.audio_utils", "audio_frontend")
-    monkeypatch.setattr(door, "preprocess_audio_input" + ("" if branch == "pytorch" else "_np"), _nothing)
     stages = [{"component": name, "execution": "forward"} for name in ("encoder", "projector")]
     topology = decoding("encoder_decoder", "decoder", components=("encoder", "projector"), audio={"stages": stages})
     engine = object.__new__(module.EncoderDecoderEngine if branch == "pytorch" else module.TritonEncoderDecoderEngine)
-    engine.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults={}))
+    engine.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults={}),
+                                 variable_resolver=SimpleNamespace(resolved={}))
     with pytest.raises(RuntimeError, match=r"one 'forward' stage.*'encoder', 'projector'"):
         engine.execute()
 
