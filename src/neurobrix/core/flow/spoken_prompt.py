@@ -52,10 +52,6 @@ def language_of(text: str) -> str:
 
 # -- the pieces of a text ---------------------------------------------------------------------------------------------
 
-def _joined(words: Sequence[str]) -> str:
-    return ("" if _CHINESE.search("".join(words)) else " ").join(words)
-
-
 def _line_end(held: List[str], word: str) -> List[str]:
     """What a word that ends a line adds to those `held`."""
     if not held:
@@ -68,7 +64,7 @@ def _line_end(held: List[str], word: str) -> List[str]:
 def _sentences(words: Sequence[str], first_min: int, next_min: int) -> List[str]:
     """`words` (the characters of a Chinese text, the words of another) gathered until a mark closes enough of them:
     `first_min` for the first sentence, `next_min` for the others."""
-    said: List[str] = []
+    said: List[List[str]] = []
     held: List[str] = []
     for word in words:
         full = len(held) >= (min(first_min, next_min) if said else first_min)
@@ -81,11 +77,11 @@ def _sentences(words: Sequence[str], first_min: int, next_min: int) -> List[str]
             held += [word] if word != " " else []
             full = False
         if full:
-            said.append(_joined(held))
+            said.append(held)
             held = []
     if re.search("[a-zA-Z\u4e00-\u9fff1-9]", "".join(held)):
-        said.append(_joined(held))
-    return said
+        said.append(held)
+    return [("" if _CHINESE.search("".join(words)) else " ").join(words) for words in said]
 
 
 def _closed_parts(text: str, mark: str) -> List[str]:

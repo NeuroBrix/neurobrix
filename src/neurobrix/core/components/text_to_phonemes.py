@@ -131,7 +131,7 @@ class Misaki:
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                          text=True, encoding="utf-8", **flags,
                                          env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), folder.name)})
-        self._ends_with_this = weakref.finalize(self, _ended, self._process, folder)
+        self.close = weakref.finalize(self, _ended, self._process, folder)
         threading.Thread(target=_listen, args=(self._process.stdout, self._answers), daemon=True).start()
         found = self._asked({"words": str(facts.words)})["ready"]
         for name, wanted in facts.versions.items():
@@ -189,9 +189,6 @@ class Misaki:
     @property
     def is_open(self) -> bool:
         return self._process.poll() is None
-
-    def close(self) -> None:
-        self._ends_with_this()
 
 
 def segments(text: str, language: str, facts: FrontEnd, read: Callable[[str], Dict[str, Any]]) -> Iterator[str]:
