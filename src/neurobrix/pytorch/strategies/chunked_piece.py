@@ -76,10 +76,12 @@ class ChunkedPiece:
         self._passes: Optional[List[Any]] = None
         self._plan = None
         self._last_run: Dict[str, Any] = {}
-        # contraction tid -> (accumulator dtype, store dtype): the dtype the engine gives the op's
-        # output unpinned, asked of the engine before the pass first runs (`_settle_sums`); where the accumulator is
-        # wider, the op is pinned at the accumulator's width on its pass (`GraphExecutor.pin_fp32_ops`)
+        # contraction tid -> (accumulator dtype, store dtype) of the run in flight: the dtype the engine gives the
+        # op's output unpinned, asked of the engine before the pass launches (`_settle_sums`); where the accumulator
+        # is wider, the op is pinned at the accumulator's width on its pass (`GraphExecutor.pin_fp32_ops`)
         self._sums: Dict[str, Any] = {}
+        # {a pass's contractions: what its widths were read at}: the same readings give the same answer
+        self._settled_at: Dict[Any, Any] = {}
         self._loaded = False
         self._nbx = None
         # {norm op uid: (mean, rstd)} of the run in flight - the statistics of a group norm over the axis, taken once
@@ -210,13 +212,10 @@ class ChunkedPiece:
                 f"{len(plan.passes)} - not the stretch the budget was accepted under")
         seg = _layer_partition.Segment(index=int(self._dag["segment_index"]), first_op=plan.first_op,
                       last_op=plan.last_op, op_count=plan.last - plan.first + 1)
-        passes = []
+        passes, self._settled_at = [], {}
         for cp in plan.passes:
             sub = _layer_partition.build_segment_graph(self._full, seg, pass_ops=cp.ops, outputs=cp.targets)
             ex = self._make(sub, self._holder)
-            pins = self._pins_of(cp, plan, sub)
-            if pins:
-                ex.pin_fp32_ops(pins)
             for tid in self._protected:
                 if tid in cp.targets:
                     ex.protect_tensor_id(tid)
@@ -236,36 +235,35 @@ class ChunkedPiece:
         norm_slice.self_manages_dtype = True
         return norm_slice
 
-    def _pins_of(self, cp: Any, plan: Any, graph: Dict[str, Any]) -> Set[str]:
-        """The producers of the contractions this chunked pass sums whose partial the engine gives
-        narrower than its accumulator (`_sums`)."""
-        if not cp.chunked:
-            return set()
-        wide = {t for t in cp.targets if t in plan.contractions
-                and t in self._sums and self._sums[t][0] != self._sums[t][1]}
-        return {u for u, op in (graph.get("ops") or {}).items()
-                if wide.intersection(op.get("output_tensor_ids") or ())}
-
     def _settle_sums(self, cp: Any, ex: Any, names: Sequence[str], given: Callable[[str], Any],
                      value: Callable[[str], int], rows: int) -> None:
-        """Before the pass `cp` first launches: the dtype each contraction it sums is summed in and stored in (`_sums`),
-        and its producer pinned at the accumulator's width where the engine would store the partial narrower
+        """Before the pass `cp` launches: the dtype each contraction it sums is summed in and stored in (`_sums`), and
+        its producer pinned at the accumulator's width where the engine would store the partial narrower
         (`GraphExecutor.pin_fp32_ops`) - a partial rounded once per slice would sum to what the whole op, rounding
         once, does not. Decided from the engine's own widths (`GraphExecutor.stored_dtypes`), so the unpinned op is
-        never launched: its key is no launch of this piece and no key of the census. `names`: the pass's inputs,
-        `given(name)` one of them, `rows`: the symbol's value on a slice."""
-        owed = [t for t in cp.targets if t in self._plan.contractions and t not in self._sums] if cp.chunked else []
-        if not owed:
+        never launched: its key is no launch of this piece and no key of the census. The widths follow the lengths of
+        the request (a product of few rows is stored in 32 bits), so they are asked again when a request changes one
+        they were read at. `names`: the pass's inputs, `given(name)` one of them, `rows`: the symbol's value on a
+        slice."""
+        sums = [t for t in cp.targets if t in self._plan.contractions] if cp.chunked else []
+        if not sums:
             return
-        at = lambda sid, _node: rows if str(sid) == self._sym else value(str(sid))
-        stored = ex.stored_dtypes(
-            lambda tid: [int(evaluate(d, at, SHAPE)) for d in self._axis.dims(tid)],
-            {self._tid(n): graph_dtype_name(given(n).dtype) for n in names})
-        for tid in owed:
-            self._sums[tid] = (ex.accumulation_dtype(stored[tid]), stored[tid])
-        pins = self._pins_of(cp, self._plan, ex._dag)
-        if pins:
-            ex.pin_fp32_ops(pins)
+        seams = {self._tid(n): graph_dtype_name(given(n).dtype) for n in names}
+        before = self._settled_at.get(tuple(sums))
+        if before is not None and before[:2] == (rows, seams) and all(value(s) == v for s, v in before[2].items()):
+            return
+        read: Dict[str, int] = {}
+
+        def at(sid: Any, _node: Any) -> int:
+            if str(sid) == self._sym:
+                return rows
+            read[str(sid)] = value(str(sid))
+            return read[str(sid)]
+        stored = ex.stored_dtypes(lambda tid: [int(evaluate(d, at, SHAPE)) for d in self._axis.dims(tid)], seams)
+        self._sums.update({tid: (ex.accumulation_dtype(stored[tid]), stored[tid]) for tid in sums})
+        wide = {tid for tid in sums if self._sums[tid][0] != self._sums[tid][1]}
+        ex.pin_fp32_ops({u for u in cp.ops if wide.intersection(self._axis.ops[u].get("output_tensor_ids") or ())})
+        self._settled_at[tuple(sums)] = (rows, seams, read)
 
     def _tid(self, name: str) -> str:
         """The graph tensor a fed name stands for: a seam tid as is, a component input under

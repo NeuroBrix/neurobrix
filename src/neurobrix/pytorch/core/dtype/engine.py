@@ -617,9 +617,13 @@ class DtypeEngine:
         in slices (`pytorch/strategies/chunked_piece`) asks the engine, never the pass dtype."""
         return getattr(torch, _dtypes.contraction_accumulator_dtype(_dtype_name(dtype)))
 
-    def stored_dtypes(self, dag, engine: str, shape_of, seams) -> Dict[str, torch.dtype]:
+    def precision_contract(self) -> tuple:
+        """(activations_fp16_safe, fp32_op_uids, narrow_op_uids) as last installed (`set_precision_contract`)."""
+        return self.activations_fp16_safe, self.fp32_op_uids, self.narrow_op_uids
+
+    def stored_dtypes(self, dag, contract: tuple, engine: str, shape_of, seams) -> Dict[str, torch.dtype]:
         """{tensor id: the dtype this engine stores it in} for the graph `dag` run by `engine`, before anything runs: the
-        width pass Prism prices the plan with (`runtime_widths.runtime_dtypes`), asked under this engine's own contract.
+        width pass Prism prices the plan with (`runtime_widths.runtime_dtypes`), asked under `contract` (`precision_contract`).
         `shape_of` / `seams`: the shapes of the run, and the dtypes its seam inputs arrive in."""
         from neurobrix.core.config.loader import get_vendor_config
         from neurobrix.pytorch.prism.runtime_widths import PrecisionContract, runtime_dtypes
@@ -628,8 +632,7 @@ class DtypeEngine:
         names = runtime_dtypes(
             dag, _dtype_name(self.compute_dtype), engine, attention_operands=operands,
             has_native_bf16=False,      # no ATen rule reads it
-            contract=PrecisionContract(self.activations_fp16_safe, self.fp32_op_uids, self.narrow_op_uids,
-                                       amp=self.amp_enabled),
+            contract=PrecisionContract(*contract, amp=self.amp_enabled),
             stores_fp64=self.device_has_fp64, shape_of=shape_of, seams=seams)
         return {tid: getattr(torch, name) for tid, name in names.items()}
 

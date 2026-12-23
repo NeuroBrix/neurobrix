@@ -36,6 +36,7 @@ from neurobrix.core.runtime.host_held import decoded_constants_of
 from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
+import copy
 import json
 import time
 
@@ -217,6 +218,8 @@ class GraphExecutor:
     #: Ops a plan pins at the accumulator width (`pin_fp32_ops`): computed in fp32 with an fp32
     #: output in every mode, merged into the contract `precision_contract` hands every engine.
     _plan_fp32_pins: frozenset = frozenset()
+    #: (graph, precision contract) as they were before the plan's first pin and the first compile (`stored_dtypes`)
+    _unpinned: Optional[tuple] = None
     #: The executor whose COMPONENT state this one loads under: the runtime resolution the
     #: runtime sets per request (`set_runtime_resolution`, on the component's executor only) and
     #: the component handler the factory attaches to it. A `layer_streaming` piece is built by the
@@ -1236,7 +1239,7 @@ class GraphExecutor:
         every later one. The compile rewrites the graph in place (its fusions and eliminations, made idempotent over
         a recompile), so a component compiled again after its release resolved on the rewritten graph, whose
         signature no calibration record matches: the conservative contract, fp32 activations (DeepSeek-Coder-V2-Lite's
-        second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may grow
+        second `run --turns` turn stopped on a certified-only miss, 2026-11-08). The plan's own pins, which may change
         between two compiles, are merged after. `measure`: a component with no usable record is measured by this
         run (`precision_contract.resolve`)."""
         if self._contract_from is not None:
@@ -2799,25 +2802,31 @@ class GraphExecutor:
                 else self._dtype_engine.accumulation_dtype(dtype))
 
     def stored_dtypes(self, shape_of, seams):
-        """{tensor id: the dtype the next run stores it in}, answered before that run by the DtypeEngine of the mode this
-        executor runs, with the width pass its plan was priced with (`runtime_widths.runtime_dtypes`). `shape_of(tid)`
-        gives a tensor's shape at that run, `seams` {input tid: dtype name} what a seam input arrives in. Asked by a
-        stretch run in slices, which pins its contractions before it launches one."""
-        return (self._triton_side().stored_dtypes(self, shape_of, seams) if self.mode in _branch_door.TRITON_MODES
-                else self._dtype_engine.stored_dtypes(self._dag, self.mode, shape_of, seams))
+        """{tensor id: the dtype the next run would store it in without the plan's pins}, answered before that run by the
+        DtypeEngine of the mode this executor runs, with the width pass its plan was priced with
+        (`runtime_widths.runtime_dtypes`). `shape_of(tid)` gives a tensor's shape at that run, `seams` {input tid: dtype
+        name} what a seam input arrives in. Asked by a stretch run in slices, which pins its contractions before it
+        launches one: of the graph and the contract as they were at the first asking, which a pin and a compile change."""
+        triton = self.mode in _branch_door.TRITON_MODES
+        if self._unpinned is None:
+            self._unpinned = (copy.deepcopy(self._dag), (self._triton_side().unpinned_contract(self) if triton
+                                                         else self._dtype_engine.precision_contract()))
+        dag, contract = self._unpinned
+        return (self._triton_side().stored_dtypes(self, dag, contract, shape_of, seams) if triton
+                else self._dtype_engine.stored_dtypes(dag, contract, self.mode, shape_of, seams))
 
     def pin_fp32_ops(self, uids) -> None:
-        """From the next run on, the ops `uids` compute in fp32 and keep an fp32 output, in every
+        """From the next run on, the ops `uids`, and no other a plan pinned, compute in fp32 and keep an fp32 output, in every
         mode - the precision contract's island semantics, set by a plan rather than a calibration
         record. Asked by a stretch run in slices (`pytorch/strategies/chunked_piece`): the partial of a
         contraction over the sliced axis is produced at the accumulator's width, so the slices are
         summed unrounded and the sum is stored once, as the whole op rounds once. Compiled and
         triton rebuild their sequence with the pins; triton-sequential resolves them at each run;
         sequential casts through the same DtypeEngine (`amp_cast_inputs` / `amp_cast_result`)."""
-        new = frozenset(uids) - self._plan_fp32_pins
-        if not new:
+        pins = frozenset(uids)
+        if pins == self._plan_fp32_pins:
             return
-        self._plan_fp32_pins = self._plan_fp32_pins | new
+        self._plan_fp32_pins = pins
         if self._dtype_engine is not None:
             self._activations_fp16_safe, self._fp32_op_uids, self._narrow_op_uids = \
                 self._resolve_fp16_activation_policy(self._dtype_engine.compute_dtype)

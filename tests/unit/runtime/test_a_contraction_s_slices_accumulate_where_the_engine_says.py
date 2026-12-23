@@ -16,6 +16,7 @@ Injections (seen red, then restored green - STATE.md of the op_tiler campaign, 2
 """
 from __future__ import annotations
 
+import copy
 import sys
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def test_the_widths_a_run_stores_are_prism_s_asked_under_the_executor_s_own_cont
     asked = []
 
     def widths(dag, compute, engine, **k):
-        asked.append((dag is ex._dag, compute, engine, k))
+        asked.append((dag, compute, engine, k))
         return {"t": "float16"}
     module = TW if triton else PW
     monkeypatch.setattr(module, "runtime_dtypes", widths)
@@ -99,19 +100,48 @@ def test_the_widths_a_run_stores_are_prism_s_asked_under_the_executor_s_own_cont
     shape_of = lambda tid: [1]
     got = ex.stored_dtypes(shape_of, {"input::x": "float16"})
     assert got == {"t": DType.float16 if triton else torch.float16}
-    (same, _compute, engine, k), = asked
-    assert same and engine == mode and k["shape_of"] is shape_of and k["seams"] == {"input::x": "float16"}
+    (dag, _compute, engine, k), = asked
+    assert dag == ex._dag and engine == mode and k["shape_of"] is shape_of and k["seams"] == {"input::x": "float16"}
     contract = k["contract"]
     assert (contract.safe, set(contract.fp32_op_uids), set(contract.narrow_op_uids)) == (
         True, {"aten.bmm::0"}, {"aten.add::0"})
     assert k["attention_operands"] == get_vendor_config("nvidia", "volta")["precision"]["attention_operands"]
+    # asked again after the plan pinned an op and a compile rewrote the graph: of both as they were
+    as_it_was = copy.deepcopy(ex._dag)
+    monkeypatch.undo()
+    monkeypatch.setattr(module, "runtime_dtypes", widths)
+    ex.pin_fp32_ops({"aten.add::0"})
+    ex._dag["ops"].pop("aten.add::0")
+    ex.stored_dtypes(shape_of, {})
+    dag, _compute, _engine, k = asked[1]
+    assert dag == as_it_was and k["contract"].fp32_op_uids == contract.fp32_op_uids
+    assert set(k["contract"].narrow_op_uids) == {"aten.add::0"}
+
+
+@pytest.mark.parametrize("yes", [False, True])
+def test_the_widths_are_asked_with_what_the_card_and_the_flow_say(yes, monkeypatch):
+    """float64 kept in 64 bits, bfloat16 native, and AMP off: each the engine's own, in its branch."""
+    from neurobrix.pytorch.prism import runtime_widths as PW
+    from neurobrix.triton.prism import runtime_widths as TW
+    from neurobrix.triton.dtype import TritonDtypeEngine
+    asked = []
+    for module in (PW, TW):
+        monkeypatch.setattr(module, "runtime_dtypes", lambda *a, **k: asked.append(k) or {})
+    torch_engine = DE.DtypeEngine(torch.float16)
+    torch_engine.device_has_fp64 = torch_engine.amp_enabled = yes
+    torch_engine.stored_dtypes({}, (True, frozenset(), frozenset()), "sequential", None, {})
+    triton_engine = TritonDtypeEngine(DType.float16, has_native_bf16=yes, stores_fp64=not yes)
+    triton_engine.set_precision_contract(True)
+    triton_engine.stored_dtypes({}, "triton", None, {}, None)
+    assert (asked[0]["stores_fp64"], asked[0]["contract"].amp) == (yes, yes)
+    assert (asked[1]["stores_fp64"], asked[1]["has_native_bf16"]) == (not yes, yes)
 
 
 def test_an_engine_placed_on_no_hardware_profile_names_no_operand_rule(monkeypatch):
     from neurobrix.pytorch.prism import runtime_widths as PW
     asked = []
     monkeypatch.setattr(PW, "runtime_dtypes", lambda *a, **k: asked.append(k["attention_operands"]) or {})
-    assert DE.DtypeEngine(torch.float16).stored_dtypes({}, "sequential", None, {}) == {} and asked == [None]
+    assert DE.DtypeEngine(torch.float16).stored_dtypes({}, (True, (), ()), "sequential", None, {}) == {} and asked == [None]
 
 
 def test_prism_prices_the_accumulator_at_the_engine_s_width():
