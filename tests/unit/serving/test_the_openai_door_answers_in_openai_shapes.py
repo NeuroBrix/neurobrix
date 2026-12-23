@@ -58,7 +58,8 @@ class PieceTokenizer:
 
 def _package(family, cache_path, defaults):
     """The loaded container's members a request's options are read on."""
-    return SimpleNamespace(cache_path=cache_path, defaults=defaults, topology={"flow": {}},
+    return SimpleNamespace(cache_path=cache_path, defaults=defaults,
+                           topology={"flow": {"type": "vlm", "vlm": {"vision_component": "tower"}} if family == "vlm" else {}},
                            manifest={"model_name": "fake-model", "family": family})
 
 

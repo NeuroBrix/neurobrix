@@ -169,7 +169,8 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
-        return "{language}" in (m.defaults.get("audio_prompt_template") or "")
+        return ("audio" in given and not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
+                and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
     if m.flow.get("text_front_end") is not None:
         return True
     stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
@@ -188,13 +189,11 @@ def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
     """A system text is a turn of its creator's chat template: read where the prompt goes through the template, and the
-    template writes it. A model given a sound places it in a prompt of its own."""
+    template writes it."""
     from neurobrix.core.module.tokenizer.chat_template import writes_a_system_text
-    if m.family == "audio_llm":
-        return True
     if "system_prompt" in m.defaults:                # the container places it before its own template
         return True
-    if "turns" not in given and not _through_its_chat_template(m, given):
+    if "turns" not in given and m.family != "audio_llm" and not _through_its_chat_template(m, given):
         return False
     return writes_a_system_text(m.cache_path)
 
@@ -308,6 +307,12 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
         if given.get("strength") is None and strength_of(None, model.defaults) is None:
             raise MissingInput("--strength", f"{model.name} states no strength of its own: pass --strength, over 0 up to 1, "
                                              f"how far the image or the video given is made anew.")
+    if model.family == "audio_llm" and not given.get("audio", given.get("audio_path")):
+        from neurobrix.core.module.tokenizer.chat_template import has_a_chat_template
+        if not given.get("prompt") or not has_a_chat_template(model.cache_path):
+            raise MissingInput("--audio", f"{model.name} was given no sound and " + (
+                "no text: pass --audio, a sound, or --prompt, a text." if not given.get("prompt") else
+                "answers about a sound only (its container has no chat template): pass --audio."))
     if model.flow.get("type") == "dual_ar":
         from neurobrix.core.flow.dual_ar import refuse_half_a_reference
         refuse_half_a_reference(given.get("reference_audio"), given.get("reference_text"))

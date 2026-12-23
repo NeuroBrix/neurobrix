@@ -507,7 +507,7 @@ def test_a_translation_is_refused_by_a_model_that_only_transcribes(monkeypatch, 
     from neurobrix.serving.openai_api import errors, routes
     door, _ = _http(monkeypatch, tmp_path, _container(tmp_path, "stt", {"type": "rnnt"}))
     with pytest.raises(errors.ApiError, match="translate"):
-        routes.audio_transcriptions(door, None, {"model": "m"}, default_task="translate", endpoint="/v1/audio/translations")
+        routes.audio_transcriptions(door, None, {"model": "m", "file": ("a.wav", b"")}, default_task="translate", endpoint="/v1/audio/translations")
     with pytest.raises(errors.ApiError, match="`file`"):            # the language and the task are ignored
         routes.audio_transcriptions(door, None, {"model": "m", "language": "fr", "task": "translate"})
 
@@ -517,5 +517,5 @@ def test_the_language_a_transcriber_does_not_declare_is_refused(monkeypatch, tmp
     model = _container(tmp_path, "stt", {"type": "encoder_decoder"}, defaults={"language_tokens": {"fr": 5}})
     door, _ = _http(monkeypatch, tmp_path, model)
     with pytest.raises(errors.ApiError) as refused:
-        routes.audio_transcriptions(door, None, {"model": "m", "language": "xx"})
+        routes.audio_transcriptions(door, None, {"model": "m", "language": "xx", "file": ("a.wav", b"")})
     assert (refused.value.status, refused.value.param) == (400, "language")

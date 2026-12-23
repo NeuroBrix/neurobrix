@@ -14,7 +14,8 @@ ZERO SEMANTIC: no model-specific knowledge. ZERO HARDCODE: all
 parameters from the NBX container / defaults.json.
 """
 
-from neurobrix.core.flow.audio_utils import pooled_frames_shape, resolve_audio_llm_prompt_ids
+from neurobrix.core.flow.audio_llm import adapter_scale, heard_prompt
+from neurobrix.core.flow.audio_utils import pooled_frames_shape
 import time
 import numpy as np
 from typing import Any, Dict, List, Optional
@@ -38,22 +39,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     autoregressive decode with audio embeddings. Mirror of
     core/flow/audio_llm.py AudioLLMEngine."""
 
-    def execute(self) -> Dict[str, Any]:
-        flow = self.ctx.pkg.topology.get("flow", {})
-        audio_config = flow.get("audio", {})
-        stages = audio_config.get("stages", [])
-        defaults = self.ctx.pkg.defaults
-
-        forward_stages: List[Dict] = [s for s in stages if stage_execution(s) == "forward"]
-
-        # ── Step 1: Preprocess audio (zero-torch numpy front-end) ──
-        from neurobrix.triton.audio_frontend import (
-            preprocess_audio_input_np as preprocess_audio_input,
-            postprocess_text_output_np as postprocess_text_output,
-        )
-        preprocess_audio_input(self.ctx, audio_config, stages)
-
-        # ── Step 2: Forward stages (encoder, projector) ──
+    def _heard_vectors(self, audio_config: Dict[str, Any], forward_stages: List[Dict]) -> Tensor:
+        """The vectors [1, n, hidden] of the request's sound: the forward stages (encoder, projector) on each of its windows."""
         # Long-form (D-AUDIOLLM-LONGFORM) - R30 mirror of the compiled flow:
         # every fixed 30 s window on ctx._audio_windows runs the unchanged
         # single-window stages; the last stage's outputs are concatenated
@@ -91,6 +78,26 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             audio_embeds = nbxtensor.cat(_window_outputs, dim=1)
             _log.debug(f"   [Audio] {len(_window_outputs)} windows → audio embeddings "
                        f"{tuple(audio_embeds.shape)}")
+        return audio_embeds
+
+    def execute(self) -> Dict[str, Any]:
+        flow = self.ctx.pkg.topology.get("flow", {})
+        audio_config = flow.get("audio", {})
+        stages = audio_config.get("stages", [])
+        defaults = self.ctx.pkg.defaults
+
+        forward_stages: List[Dict] = [s for s in stages if stage_execution(s) == "forward"]
+
+        # ── Step 1: Preprocess audio (zero-torch numpy front-end) ──
+        from neurobrix.triton.audio_frontend import (
+            preprocess_audio_input_np as preprocess_audio_input,
+            postprocess_text_output_np as postprocess_text_output,
+        )
+        # ── Step 2: Forward stages (encoder, projector); a request without a sound runs none ──
+        audio_embeds = None
+        if self.ctx.variable_resolver.resolved.get("global.audio_path"):
+            preprocess_audio_input(self.ctx, audio_config, stages)
+            audio_embeds = self._heard_vectors(audio_config, forward_stages)
 
         # ── Step 3: Autoregressive LLM decode with audio embeddings ──
         topology = self.ctx.pkg.topology
@@ -119,21 +126,16 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             "audio_llm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
         self._ensure_weights_loaded(lm_name)
-        audio_embeds = audio_embeds.to(dtype)
-        _log.debug(f"   [{lm_name}] Audio-LLM mode: audio_embeds "
-                   f"{tuple(audio_embeds.shape)}")
-
-        # Build prompt: prefix_embeds + audio_embeds + suffix_embeds
-        prefix_ids, suffix_ids = resolve_audio_llm_prompt_ids(self.ctx.variable_resolver.resolved, defaults, (self.ctx.modules or {}).get("tokenizer"))
-
-        parts: List[Tensor] = []
-        if prefix_ids:
-            parts.append(token_rows([prefix_ids], dtype=dtype))
-        parts.append(audio_embeds)
-        if suffix_ids:
-            parts.append(token_rows([suffix_ids], dtype=dtype))
-        context_embeds = (nbxtensor.cat(parts, dim=1)
-                          if len(parts) > 1 else audio_embeds)
+        heard = None if audio_embeds is None else audio_embeds.to(dtype)
+        prompt = heard_prompt(self.ctx, None if heard is None else int(heard.shape[1]))
+        parts: List[Tensor] = [token_rows([prompt.ids[start:end]], dtype=dtype) if sense == "text" else heard[:, start:end]
+                               for sense, start, end in prompt.pieces()]
+        context_embeds = nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        adapter = adapter_scale(defaults, heard is not None)
+        if adapter is not None:
+            scale = Tensor.from_numpy(np.array([adapter.value], np.float32)).to(self.ctx.compute_dtype(adapter.component))
+            for name in (f"global.{adapter.input}", adapter.input):
+                self.ctx.variable_resolver.resolved[name] = scale
         # The bound: the request's global.max_tokens, else the container's; a null (the creator fixes no number,
         # contract 2.7.3, amendment 15) is the window the prompt leaves - the order of every flow of both branches
         # (core/runtime_values.max_tokens_of). A 600 s recording needs ~2,000 tokens; a fixed 448 truncated the

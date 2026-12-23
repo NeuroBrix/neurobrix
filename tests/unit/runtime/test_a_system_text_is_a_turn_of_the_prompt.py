@@ -84,8 +84,9 @@ def test_a_model_that_sees_reads_it_unless_its_container_writes_the_prompt(tmp_p
     assert settle(several, {**asked, "mode": "image"}).unread == ("system",)
     draws = _container(tmp_path / "f", "multimodal", {**VLM, "image_gen": {}}, defaults={"system_prompt": ""}, template=TALKS)
     assert settle(draws, {**asked, "mode": "image", "input_image": "a.png"}).unread == ("input_image",)
-    hears = _container(tmp_path / "d", "audio_llm", {"type": "audio_llm"})
-    assert settle(hears, asked).unread == ()
+    for name, template, unread in (("d", TALKS, ()), ("g", DEAF[1], ("system",)), ("h", None, ("system",))):
+        hears = _container(tmp_path / name, "audio_llm", {"type": "audio_llm"}, template=template)
+        assert settle(hears, asked).unread == unread
 
 
 def test_it_counts_in_the_prompt_s_length(tmp_path, monkeypatch):
@@ -187,7 +188,11 @@ def test_the_daemon_is_handed_it(tmp_path, monkeypatch):
 
 def _asked_over_http(monkeypatch, tmp_path, messages):
     from neurobrix.serving.openai_api import routes
+    from neurobrix.serving.openai_api import media_params
     monkeypatch.setattr(routes, "_spool", lambda door, name: tmp_path)
+    model = _container(tmp_path, "vlm", VLM, defaults={"prompt_template": None}, template=TALKS)
+    monkeypatch.setattr(media_params, "served_package", lambda door: SimpleNamespace(
+        cache_path=tmp_path, manifest={"model_name": model.name, "family": "vlm"}, topology=model.topology, defaults=model.defaults))
     served = SimpleNamespace(supported=("text", "chat"), strict=False, refusal=lambda mode: None, family="vlm",
                              mode_arg=lambda mode: {}, required=())
     seen = []

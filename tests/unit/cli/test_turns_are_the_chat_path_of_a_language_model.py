@@ -38,14 +38,12 @@ def _turns_file(tmp_path):
     return str(p)
 
 
-def test_turns_given_to_a_model_that_hears_are_ignored_and_its_prompt_is_asked_for(tmp_path):
+def test_turns_given_to_a_model_that_hears_are_ignored(tmp_path):
     from neurobrix.core.runtime.request_options import Model, settle
     model = Model("a-model", "audio_llm", tmp_path, {"flow": {"type": "audio_llm"}}, {})
     settled = settle(model, {"turns": _turns_file(tmp_path), "audio": "a.wav"})
     assert settled.unread == ("turns",)
     assert settled.said == "--turns is not read by a-model in mode text: ignored"
-    with pytest.raises(RuntimeError, match="requires --prompt"):
-        validate_required_inputs("audio_llm", _args(audio="a.wav"))
 
 
 @pytest.mark.parametrize("family", ["llm", "audio_llm", "vlm", "multimodal"])
@@ -82,10 +80,11 @@ def test_the_prompt_beside_turns_refusal_comes_before_the_container_loads(tmp_pa
     assert "--prompt beside it would be ignored" in str(exc.value)
 
 
-def test_audio_llm_without_turns_and_without_prompt_still_requires_prompt():
-    args = _args(audio="a.wav")
-    with pytest.raises(RuntimeError, match="requires --prompt"):
-        validate_required_inputs("audio_llm", args)
+def test_a_model_that_hears_is_given_a_sound_or_a_text():
+    for given in ({"audio": "a.wav"}, {"prompt": "x"}, {"audio": "a.wav", "prompt": "x"}):
+        validate_required_inputs("audio_llm", _args(**given))
+    with pytest.raises(RuntimeError, match="requires .*--audio.*--prompt"):
+        validate_required_inputs("audio_llm", _args())
 
 
 def test_a_text_llm_with_turns_and_prompt_is_unchanged(tmp_path):

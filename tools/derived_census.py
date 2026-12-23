@@ -2041,7 +2041,8 @@ def _lm_prompt_feed(model, lm):
 
 def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
-    from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path, resolve_audio_llm_prompt_ids
+    from neurobrix.core.flow.audio_llm import heard_prompt
+    from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path
     from neurobrix.core.module.audio.mel_dsp import audio_front_end, extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.lm_facts import lm_component
     from neurobrix.triton import audio_frontend as AF
@@ -2101,8 +2102,8 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
     last_out = next(iter(v for k, v in produced.items() if k.startswith(fwd[-1] + ".")))
     A = int(last_out[1]) * n_win
     dim = int(last_out[-1])
-    prefix, suffix = resolve_audio_llm_prompt_ids({}, defaults)
-    L0 = len(prefix) + A + len(suffix)
+    asked = _Stub(pkg=_Stub(defaults=defaults), variable_resolver=_Stub(resolved={"global.audio_path": str(audio_path)}))
+    L0 = len(heard_prompt(asked, A).ids)
     sites.append(("audio forward stages", 1, 1, lambda _n, st=list(fwd_steps): st))
     # the LM on its KV cache (core/flow/decoder_cache): the prefill over the context, then one
     # position per generated token

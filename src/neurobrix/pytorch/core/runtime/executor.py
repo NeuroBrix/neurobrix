@@ -343,7 +343,7 @@ class RuntimeExecutor:
 
     def _request_defaults(self, asked: Dict[str, Any]) -> Dict[str, Any]:
         """The container's generation values for the request `asked` (`lm_facts.defaults_of_the_request`)."""
-        return defaults_of_the_request(self.pkg.defaults, self.pkg.topology, asked.get("global.mode"))
+        return defaults_of_the_request(self.pkg.defaults, self.pkg.topology, asked)
 
     def _flow_context(self, kv_session: Any, constraint: Any, scope: Any) -> FlowContext:
         """The request's FlowContext: the executor's shared parts, and the request's own (session, constraint, scope)."""

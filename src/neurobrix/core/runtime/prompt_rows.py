@@ -21,7 +21,7 @@ def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: M
     flow whose prompt holds neither, or a request that states nothing to read."""
     flow = topology.get("flow") or {}
     if flow.get("type") == "audio_llm":
-        return _listened_rows(topology, cache_path, graph, asked, heard) if heard else None
+        return _listened_rows(topology, cache_path, graph, {**asked, "global.audio_path": heard}, heard)
     if not flow.get("vlm") or not asked.get("global.prompt"):
         return None
     return _placed_rows(topology, cache_path, graph, asked, visual, heard)
@@ -32,8 +32,8 @@ def _context(topology, cache_path, asked: Mapping[str, Any]):
     from neurobrix.core.runtime.heard_sounds import container_defaults
     from neurobrix.core.runtime.lm_facts import defaults_of_the_request
     from neurobrix.core.runtime.prompt_length import container_tokenizer
-    defaults = defaults_of_the_request(container_defaults(cache_path), topology, asked.get("global.mode"))
-    return SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=defaults),
+    defaults = defaults_of_the_request(container_defaults(cache_path), topology, asked)
+    return SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=defaults, topology=topology),
                            modules={"tokenizer": container_tokenizer(cache_path)},
                            variable_resolver=SimpleNamespace(
                                resolved=dict(asked), get=lambda name, default=None: asked.get(name, default)))
@@ -71,12 +71,12 @@ def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: G
     return handed
 
 
-def _listened_rows(topology, cache_path, graph: Graphs, asked, heard: str) -> int:
-    from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
-    ctx = _context(topology, cache_path, asked)
-    before, after = resolve_audio_llm_prompt_ids(ctx.variable_resolver.resolved, ctx.pkg.defaults,
-                                                 ctx.modules["tokenizer"])
-    return len(before) + listened_stages(topology, cache_path, graph, heard)[1] + len(after)
+def _listened_rows(topology, cache_path, graph: Graphs, asked, heard: Optional[str]) -> Optional[int]:
+    from neurobrix.core.flow.audio_llm import heard_prompt
+    if not heard and not asked.get("global.prompt"):
+        return None
+    vectors = listened_stages(topology, cache_path, graph, heard)[1] if heard else None
+    return len(heard_prompt(_context(topology, cache_path, asked), vectors).ids)
 
 
 def listened_stages(topology: Mapping[str, Any], cache_path, graph: Graphs,

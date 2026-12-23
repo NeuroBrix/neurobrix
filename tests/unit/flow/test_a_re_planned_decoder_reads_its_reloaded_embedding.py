@@ -87,7 +87,8 @@ def _record_head(monkeypatch, flow):
 
 AUDIO_STAGES = [{"component": "proj", "execution": "forward", "length_output": None},
                 {"component": "lm", "execution": "autoregressive"}]
-AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": [5, 6], "stt_suffix_tail_ids": [9], "stt_language_text": None, "stt_system_ids": None}
+AUDIO_DEFAULTS = {"max_tokens": 4, "stt_prefix_ids": [7], "stt_suffix_ids": [5, 6], "stt_language_text": None, "adapter": None,
+                  "lm_config": {"audio_token_id": 8}}
 
 
 def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
@@ -107,7 +108,7 @@ def test_the_triton_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch):
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
     _sampling(monkeypatch, samplers, [1, 0])
     ctx = _ctx("audio_llm", "lm", AUDIO_STAGES, AUDIO_DEFAULTS)
-    ctx.variable_resolver.resolved["proj.output_0"] = T((1, 2, 4))
+    ctx.variable_resolver.resolved["global.audio_path"], ctx.variable_resolver.resolved["proj.output_0"] = "a.wav", T((1, 2, 4))
     old, new = SimpleNamespace(name="old"), SimpleNamespace(name="new")
     run = Run(ctx, "lm", old, new, T((1, 3, 4)))
     engine = flow.TritonAudioLLMEngine(ctx, run.execute, None, lambda n: None, lambda n: None)
@@ -134,7 +135,7 @@ def test_the_compiled_audio_llm_decoder_reads_the_reloaded_embedding(monkeypatch
     monkeypatch.setattr(flow, "_effective_sampling", lambda ctx, d: ({}, set()))
     _sampling(monkeypatch, samplers, [1, 0])
     ctx = _ctx("audio_llm", "lm", AUDIO_STAGES, AUDIO_DEFAULTS, torch.float32)
-    ctx.variable_resolver.resolved["proj.output_0"] = torch.zeros(1, 2, 4)
+    ctx.variable_resolver.resolved["global.audio_path"], ctx.variable_resolver.resolved["proj.output_0"] = "a.wav", torch.zeros(1, 2, 4)
     old, new = torch.zeros(8, 4), torch.ones(8, 4)
     names = {id(old): "old", id(new): "new"}
     run = Run(ctx, "lm", old, new, torch.zeros(1, 3, 4))

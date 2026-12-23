@@ -80,13 +80,13 @@ OWN = {"temperature": 1.0, "guidance_scale": 5.0, "max_tokens": 576, "understand
                                                 (decoding("autoregressive_generation", "lm", generation={"type": "autoregressive_image"}), "text", False)])
 def test_the_values_of_an_answer_stand_over_those_of_an_image(topology, mode, said):
     assert answers_in_words(topology, mode) is said
-    got = defaults_of_the_request(OWN, topology, mode)
+    got = defaults_of_the_request(OWN, topology, {"global.mode": mode})
     assert (got["temperature"], got["max_tokens"]) == ((0.1, 512) if said else (1.0, 576)) and got["guidance_scale"] == 5.0
 
 
 def test_a_model_that_does_both_without_the_values_of_an_answer_is_refused():
     with pytest.raises(ContractRefusal, match="understanding"):
-        defaults_of_the_request({"temperature": 1.0}, BOTH, "text")
+        defaults_of_the_request({"temperature": 1.0}, BOTH, {"global.mode": "text"})
 
 
 @BRANCHES

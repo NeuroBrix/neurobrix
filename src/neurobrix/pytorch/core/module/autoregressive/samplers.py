@@ -268,6 +268,7 @@ class CombinedSampler(SamplerBase):
         self.top_p = validated["top_p"]
         self.repetition_penalty = validated["repetition_penalty"]
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
+        self.suppress_tokens = tuple(validated.get("suppress_tokens", ()))    # the ids never drawn (`sample_next_id`)
 
     def process_logits(
         self,
@@ -340,10 +341,12 @@ def sample_next_id(sampler: CombinedSampler, logits: torch.Tensor, context_ids, 
     `context_ids` (the ids the flow holds: generated ones for an embedding-fed decode). The row is copied first - the
     penalty scales in place and the logits stay the model's. The ids go to the device only when a penalty reads them,
     once per distinct id (the penalty acts once per distinct id: the same logits, bit for bit), as the Triton twin
-    hands its host ids to one library call that skips a penalty of 1.0. A token of `refused` is never drawn."""
+    hands its host ids to one library call that skips a penalty of 1.0. A token of `refused`, or of the
+    sampler's own `suppress_tokens`, is never drawn."""
     row = (logits[:, -1, :] if logits.dim() == 3 else logits).clone()
+    refused = [*sampler.suppress_tokens, *refused]
     if refused:
-        row[:, list(refused)] = float("-inf")
+        row[:, refused] = float("-inf")
     ids = (torch.tensor([sorted(set(context_ids))], device=row.device)
            if context_ids and sampler.repetition_penalty != 1.0 else None)
     return int(sampler(row, input_ids=ids).reshape(-1)[0].item())

@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
 from neurobrix.serving.worker import Work, request_prefix_key
 
@@ -186,7 +187,7 @@ class Served:
         self.supported: List[str] = list(modes.get("supported") or [])
         self.default_mode = modes.get("default")
         self.strict = bool(modes.get("multimodal_strict"))
-        self.required: List[str] = list((cfg.get("inputs") or {}).get("required") or [])
+        self.required: list = list((cfg.get("inputs") or {}).get("required") or [])     # a list: one of its flags
         self.ext: Dict[str, str] = dict((cfg.get("output") or {}).get("default_extension_per_mode") or {})
 
     package = property(lambda self: self._engine.package, doc="The loaded container (its cache path, defaults).")
@@ -194,7 +195,7 @@ class Served:
     def mode_with(self, ext: str, prompt_only: bool) -> Optional[str]:
         """The mode whose output has `ext` (the default mode first), when the family's required inputs allow a
         request carrying only a prompt (`prompt_only`); None when the family serves no such mode."""
-        if prompt_only and any(r != "--prompt" for r in self.required):
+        if prompt_only and any("--prompt" not in declared_flags(entry) for entry in self.required):
             return None
         modes = [m for m in self.supported if self.ext.get(m) == ext]
         if not modes:
@@ -594,6 +595,7 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
             params[flag_keys[flag]] = str(path)
         if enable_thinking is not None:
             params["enable_thinking"] = enable_thinking
+        _what_the_model_reads(door, params)
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
@@ -1191,29 +1193,28 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     _check_keys(form, allowed, endpoint)
     model = _model(door, form)
     served = Served(door.daemon._engine)
-    if "--audio" not in served.required or not any(served.ext.get(m) == ".txt" for m in served.supported):
+    if "--audio" not in declared_flags(served.required) or not any(served.ext.get(m) == ".txt" for m in served.supported):
         raise errors.not_served(endpoint, model, served.family,
                                 "its family does not answer an audio input with text")
     language = str(form["language"]) if form.get("language") else None
     task = default_task or (str(form["task"]) if form.get("task") else None)
-    spoken = {name: value for name, value in (("language", language), ("task", task)) if value}
-    _what_the_model_reads(door, spoken)
+    upload, prompt = form.get("file"), form.get("prompt")
+    if not isinstance(upload, tuple):
+        raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
+    filename, raw = upload
+    read = {name: value for name, value in (("audio_path", filename or "file"), ("prompt", prompt), ("language", language),
+                                            ("task", task)) if value}
+    _what_the_model_reads(door, read)
+    spoken = {name: read[name] for name in ("language", "task") if name in read}
     if default_task and "task" not in spoken:
         raise errors.unsupported("task", f"{model} has no {default_task} task, which {endpoint} asks for")
     language, task = spoken.get("language"), spoken.get("task")
     if spoken and served.family == "stt":
         validate_stt_params(language, task, served_capabilities(door))
-    upload = form.get("file")
-    if not isinstance(upload, tuple):
-        raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
-    filename, raw = upload
     fmt = form.get("response_format")
     if fmt not in (None, "json", "text"):
         raise errors.unsupported("response_format", "json or text: the flow returns no segment timings")
     params: Dict[str, Any] = {}
-    prompt = form.get("prompt")
-    if "--prompt" in served.required and not prompt:
-        raise errors.ApiError(400, f"a {served.family} model needs a `prompt` (the instruction it applies to the audio)", param="prompt")
     if prompt:
         params["prompt"] = prompt
     if language:

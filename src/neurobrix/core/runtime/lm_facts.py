@@ -167,12 +167,24 @@ def answers_in_words(topology: Mapping[str, Any], mode: Optional[str]) -> bool:
             and mode in ("text", "chat"))
 
 
-def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, Any], mode: Optional[str]) -> Dict[str, Any]:
-    """The container's generation values for a request: those of `understanding` (contract 2.7.3) over the root's, which
-    are the creation of an image's, when a model that does both answers in text; the root's otherwise."""
-    if not answers_in_words(topology, mode):
+def transcribes(asked: Mapping[str, Any]) -> bool:
+    """Whether a request (its variables) to a model that hears is a transcription: a sound and nothing said about it."""
+    return bool(asked.get("global.audio_path")) and not any(
+        str(asked.get(name) or "").strip() for name in ("global.prompt", "global.system"))
+
+
+def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, Any], asked: Mapping[str, Any]) -> Dict[str, Any]:
+    """The container's generation values for a request, `asked` its variables: those of `understanding` (contract 2.7.3)
+    over the root's, which are the creation of an image's, when a model that does both answers in text; those of
+    `conversation` over the root's, which are a transcription's, when a model that hears answers a text; the root's
+    otherwise."""
+    if answers_in_words(topology, asked.get("global.mode")):
+        kind = "understanding"
+    elif (topology.get("flow") or {}).get("type") == "audio_llm" and not transcribes(asked):
+        kind = "conversation"
+    else:
         return dict(defaults)
-    return {**defaults, **read_fact(defaults, "understanding", where="runtime/defaults.json", kind=dict)}
+    return {**defaults, **read_fact(defaults, kind, where="runtime/defaults.json", kind=dict)}
 
 
 def decode_sequences(topology: Mapping[str, Any], defaults: Mapping[str, Any],
