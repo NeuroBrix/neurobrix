@@ -1,2 +1,0 @@
-# The proofs of the kernels are data, read by the engine and rewritten whole: a line-by-line difference of them says nothing.
-src/neurobrix/config/autotune/**/*.json -diff
