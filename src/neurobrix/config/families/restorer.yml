@@ -1,0 +1,18 @@
+# Family-level constants for face restoration containers (Amendment 69, contract f1cd0a09).
+# Every model-specific value lives in the container's topology.flow.face_restoration block.
+
+execution:
+  flow_type: "face_restoration"
+
+inputs:
+  required: ["--input-image"]
+  optional: []
+
+modes:
+  supported: ["image"]
+  default: "image"
+  multimodal_strict: false
+
+output:
+  default_extension_per_mode:
+    image: ".png"

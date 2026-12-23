@@ -361,8 +361,10 @@ def test_dual_expert_guidance_scale_resolution_and_passes(tmp_path):
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, tmp_path):
-    from tests.unit.flow.denoising_loop import Loop, flow_sigmas, tensor
+def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, tmp_path, monkeypatch):
+    from tests.unit.flow.denoising_loop import Loop, put_under_the_triton_flows, tensor
+    if branch == "triton":
+        put_under_the_triton_flows(monkeypatch)
 
     recorded = []
 
@@ -394,6 +396,19 @@ def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, 
     # 4 steps: sigmas [1.0, 0.875, 0.75, 0.625] -> timesteps [1000, 875, 750, 625], boundary = 750
     assert [comp for comp, _, _ in recorded] == ["a_high", "a_high", "a_high", "b_low"]
     assert [scale for _, _, scale in recorded] == [5.0, 5.0, 5.0, 2.0]
+
+    # Neutral low-noise expert (5.0, 1.0): a_high uses CFG (3 steps), b_low uses single pass (1 direct step)
+    recorded.clear()
+    direct_calls = []
+    loop2 = Loop(branch, tmp_path / "neutral", lambda name, x, t: (direct_calls.append(name) or {"output_0": x * 0.0}),
+                 start=tensor(branch, start), profile=profile, experts=experts,
+                 defaults={"boundary_ratio": 0.75, "guidance_scale": 5.0, "guidance_scale_2": 1.0})
+    cfg2 = RecordingCFG()
+    cfg2.guidance_scale_2 = 1.0
+    loop2.handler._cfg_engine = cfg2
+    loop2.handler._execute_main_loop("scheduler", list(experts), do_cfg=True, guidance_scale=5.0)
+    assert [comp for comp, _, _ in recorded] == ["a_high", "a_high", "a_high"]
+    assert direct_calls == ["b_low"]
 
 
 # ---------------------------------------------------------------------------

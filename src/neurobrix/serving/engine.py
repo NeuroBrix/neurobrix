@@ -437,7 +437,7 @@ class InferenceEngine:
                         "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
-                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
+                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale", "face_enhance": "global.face_enhance",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
                         "rope_factor": "global.rope_factor", "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
                         "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
@@ -521,6 +521,13 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        if kwargs.get("control_task"):
+            from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task
+            _vid_path = apply_vace_control_task(
+                cache_path, self._pkg.topology, self._pkg.manifest.get("model_name") or "the container",
+                kwargs["control_task"], inputs, video_path=_vid_path, image_path=kwargs.get("image_path"),
+                mode=self.mode, device=self._device,
+            )
         _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
                                     self._pkg.manifest.get("model_name") or "the container", inputs,
                                     height=_h, width=_w, num_frames=_nf,

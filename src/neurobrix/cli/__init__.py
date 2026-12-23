@@ -243,6 +243,10 @@ def _add_diffusion_and_thinking_args(p):
                    help='Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts)')
     p.add_argument('--control-scale', type=float, default=None, dest='control_scale',
                    help='VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control)')
+    p.add_argument('--control-task', type=str, default=None, dest='control_task',
+                   help='Control preparation task declared in vace_control_conditioning.prepared_by')
+    p.add_argument('--face-enhance', action='store_true', default=False, dest='face_enhance',
+                   help='Enhance faces via flow.face_enhancement companion container (default: off)')
     p.add_argument('--image-cfg', type=float, default=None, dest='image_cfg',
                    help='How strongly the images given pull the video (a video model guided by its images)')
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
@@ -613,6 +617,8 @@ def _add_upscale_subparser(subparsers):
                                 help='Edge pad size override for patch-based upscalers')
     upscale_parser.add_argument('--fps', type=float, default=None,
                                 help='Output frame rate override when upscaling a video')
+    upscale_parser.add_argument('--face-enhance', action='store_true', default=False, dest='face_enhance',
+                                help='Enhance faces via flow.face_enhancement companion container (default: off)')
 
 
 def _add_autotune_subparser(subparsers):

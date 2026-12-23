@@ -1,0 +1,115 @@
+"""Shared torch-free execution steps for `flow.type: face_restoration` (Amendment 69).
+
+Subclassed by `pytorch/core/flow/face_restoration.py` and `triton/flow/face_restoration.py`,
+which supply only `_to_device_tensor`, `_to_host_numpy`, and `_release_memory`.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Tuple
+
+import numpy as np
+
+from neurobrix.core.module.vision.face_restoration import (
+    parse_face_restoration_spec,
+    run_face_restoration_pipeline,
+)
+
+
+class FaceRestorationSteps:
+    """Shared mixin for `face_restoration` flow handlers (both PyTorch and Triton branches)."""
+
+    def _to_device_tensor(self, arr: np.ndarray, comp_name: str) -> Any:
+        raise NotImplementedError
+
+    def _to_host_numpy(self, tensor: Any) -> np.ndarray:
+        raise NotImplementedError
+
+    def _release_memory(self) -> None:
+        raise NotImplementedError
+
+    def _read_detector_outputs(self, comp_name: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        resolved = self.ctx.variable_resolver.resolved
+        comp_cfg = (self.ctx.pkg.topology.get("components") or {}).get(comp_name) or {}
+        out_names = [n for n in (comp_cfg.get("outputs") or []) if n]
+        if len(out_names) >= 3:
+            vals = [resolved.get(f"{comp_name}.{n}") for n in out_names[:3]]
+            if all(v is not None for v in vals):
+                return (self._to_host_numpy(vals[0]), self._to_host_numpy(vals[1]), self._to_host_numpy(vals[2]))
+        out = self._get_component_output(comp_name)
+        vals = list(out.values()) if isinstance(out, dict) else (list(out) if isinstance(out, (tuple, list)) else [])
+        if len(vals) >= 3:
+            return (self._to_host_numpy(vals[0]), self._to_host_numpy(vals[1]), self._to_host_numpy(vals[2]))
+        raise RuntimeError(f"ZERO FALLBACK: face detector {comp_name!r} must produce (boxes, scores, landmarks).")
+
+    def _run_detector(self, det_comp: str, det_in: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        resolved = self.ctx.variable_resolver.resolved
+        self._ensure_weights_loaded(det_comp)
+        try:
+            t = self._to_device_tensor(det_in, det_comp)
+            resolved[f"{det_comp}.image"] = t
+            resolved["global.picture"] = t
+            self._execute_component(det_comp, "forward", None)
+            return self._read_detector_outputs(det_comp)
+        finally:
+            if not self.ctx.persistent_mode:
+                self._unload_component_weights(det_comp)
+                self._release_memory()
+
+    def _run_restorer(self, rest_comp: str, face_in: np.ndarray, noises: List[np.ndarray]) -> np.ndarray:
+        resolved = self.ctx.variable_resolver.resolved
+        self._ensure_weights_loaded(rest_comp)
+        t = self._to_device_tensor(face_in, rest_comp)
+        resolved[f"{rest_comp}.image"] = t
+        resolved["global.face"] = t
+        for idx, n_arr in enumerate(noises):
+            nt = self._to_device_tensor(n_arr, rest_comp)
+            resolved[f"{rest_comp}.noise.{idx}"] = nt
+            resolved[f"global.face_noise.{idx}"] = nt
+        self._execute_component(rest_comp, "forward", None)
+        out = self._get_component_output(rest_comp)
+        if out is None:
+            raise RuntimeError(f"ZERO FALLBACK: face restorer {rest_comp!r} produced no output.")
+        return self._to_host_numpy(out[0] if isinstance(out, (tuple, list)) else out)
+
+    def _run_parser(self, parse_comp: str, face_in: np.ndarray) -> np.ndarray:
+        resolved = self.ctx.variable_resolver.resolved
+        self._ensure_weights_loaded(parse_comp)
+        t = self._to_device_tensor(face_in, parse_comp)
+        resolved[f"{parse_comp}.image"] = t
+        resolved["global.restored_face"] = t
+        self._execute_component(parse_comp, "forward", None)
+        out = self._get_component_output(parse_comp)
+        if out is None:
+            raise RuntimeError(f"ZERO FALLBACK: face parser {parse_comp!r} produced no output.")
+        return self._to_host_numpy(out[0] if isinstance(out, (tuple, list)) else out)
+
+    def execute(self) -> Dict[str, Any]:
+        topology = self.ctx.pkg.topology
+        model = (self.ctx.pkg.manifest or {}).get("model_name", "the container")
+        spec = parse_face_restoration_spec(topology, model=model)
+        resolved = self.ctx.variable_resolver.resolved
+        orig_im, bg_im, outscale = resolved.get("global.orig_image"), resolved.get("global.background_image"), resolved.get("global.outscale")
+        if orig_im is None or bg_im is None or outscale is None:
+            raise RuntimeError("ZERO FALLBACK: face_restoration requires global.orig_image, global.background_image, and global.outscale.")
+        det_comp, rest_comp, parse_comp = spec["detection"]["component"], spec["restoration"]["component"], spec["parsing"]["component"]
+        for c in (det_comp, rest_comp, parse_comp):
+            if c not in self.ctx.executors:
+                raise RuntimeError(f"ZERO FALLBACK: face_restoration component {c!r} has no executor.")
+        seed = resolved.get("global.seed")
+        try:
+            result = run_face_restoration_pipeline(
+                orig_im, bg_im, float(outscale), spec,
+                run_detector=lambda x: self._run_detector(det_comp, x),
+                run_restorer=lambda x, ns: self._run_restorer(rest_comp, x, ns),
+                run_parser=lambda x: self._run_parser(parse_comp, x),
+                seed=int(seed) if seed is not None else None,
+                noise_drawer=resolved.get("global.face_noise_drawer"),
+            )
+        finally:
+            if not self.ctx.persistent_mode:
+                for c in (rest_comp, parse_comp):
+                    self._unload_component_weights(c)
+                self._release_memory()
+        resolved["global.restored_image"] = result
+        resolved["global.output"] = result
+        return self.ctx.variable_resolver.resolve_all()

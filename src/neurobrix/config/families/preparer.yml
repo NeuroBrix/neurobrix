@@ -1,0 +1,23 @@
+# Family-level constants for picture preparation containers (Amendment 69, contract f1cd0a09).
+# Every model-specific value lives in the container's topology.flow.preparation block.
+
+execution:
+  flow_type: "picture_preparation"
+
+inputs:
+  required: []
+  optional:
+    - flag: "--input-image"
+      triggers_mode: "image"
+    - flag: "--video"
+      triggers_mode: "video"
+
+modes:
+  supported: ["image", "video"]
+  default: "image"
+  multimodal_strict: false
+
+output:
+  default_extension_per_mode:
+    image: ".png"
+    video: ".mp4"

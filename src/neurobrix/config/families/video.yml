@@ -33,6 +33,7 @@ inputs:
     - flag: "--image-cfg"
     - flag: "--mask-image"
     - flag: "--control-scale"
+    - flag: "--control-task"
     - flag: "--height"
     - flag: "--width"
     - flag: "--negative-prompt"

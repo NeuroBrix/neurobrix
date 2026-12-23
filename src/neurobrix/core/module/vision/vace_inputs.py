@@ -75,17 +75,17 @@ def vace_source_clip_geometry(
 
 
 def spread_to_last_indices(n_frames: int, fps: float, out_frames: int) -> List[int]:
-    """`out_frames` frame indices from `[0, frame_timestamps[-1].mean()]` in float32 (Amendment 63, P:189,212-215)."""
+    """`out_frames` frame indices from `[0, frame_timestamps[-1].mean()]` in float64 (Amendment 63, P:189,212-215)."""
     if n_frames < 1 or out_frames < 1:
         raise ValueError(f"spread_to_last needs positive counts (got n_frames={n_frames}, out_frames={out_frames})")
     if fps <= 0:
         raise ValueError(f"spread_to_last needs positive fps (got {fps!r})")
-    rate = np.float32(fps)
-    starts = np.arange(n_frames, dtype=np.float32) / rate
-    ends = np.arange(1, n_frames + 1, dtype=np.float32) / rate
+    rate = np.float64(fps)
+    starts = np.arange(n_frames, dtype=np.float64) / rate
+    ends = np.arange(1, n_frames + 1, dtype=np.float64) / rate
     ts = np.stack([starts, ends], axis=1)
     last_mid = float(ts[-1].mean())
-    targets = np.linspace(0.0, last_mid, out_frames, dtype=np.float32)
+    targets = np.linspace(0.0, last_mid, out_frames)
     indices: List[int] = []
     for t in targets:
         matches = np.nonzero((ts[:, 0] <= t) & (t <= ts[:, 1]))[0]
@@ -95,15 +95,25 @@ def spread_to_last_indices(n_frames: int, fps: float, out_frames: int) -> List[i
 
 def _fit_source_clip_frame(frame_rgb_u8: np.ndarray, out_h: int, out_w: int, fit: Mapping[str, Any]) -> np.ndarray:
     """Fit one `[H, W, 3]` uint8 RGB frame to `[out_h, out_w, 3]` float32 in `[-1, 1]` (Amendment 63, P:131-150)."""
+    if fit.get("antialias") is False:
+        raise ContractRefusal("ZERO FALLBACK: VACE source_clip fit.antialias=False is unsupported.")
+    if fit.get("align_corners") is True:
+        raise ContractRefusal("ZERO FALLBACK: VACE source_clip fit.align_corners=True is unsupported.")
+    resample_name = fit.get("resample")
+    from PIL import Image
+    _resamples = {"bicubic": Image.BICUBIC, "bilinear": Image.BILINEAR, "linear": Image.BILINEAR}
+    if resample_name not in _resamples:
+        raise ContractRefusal(
+            f"ZERO FALLBACK: unknown VACE source_clip fit.resample {resample_name!r}; "
+            f"expected one of {sorted(_resamples)}."
+        )
     h, w = frame_rgb_u8.shape[:2]
     if (h, w) == (out_h, out_w):
         return frame_rgb_u8.astype(np.float32) / 127.5 - 1.0
-    from PIL import Image
     img = Image.fromarray(frame_rgb_u8)
     s = max(out_w / w, out_h / h)
     rh, rw = round(s * h), round(s * w)
-    resample = getattr(Image, "BICUBIC") if fit["resample"] == "bicubic" else getattr(Image, "BILINEAR")
-    img = img.resize((rw, rh), resample)
+    img = img.resize((rw, rh), _resamples[resample_name])
     top = (rh - out_h) // 2
     left = (rw - out_w) // 2
     img = img.crop((left, top, left + out_w, top + out_h))
@@ -126,6 +136,33 @@ def _video_header_info(video_path: Any) -> Tuple[int, int, int, float]:
     return int(height), int(width), int(count), fps
 
 
+def _resolve_vace_video_layout(
+    cache_path: Any,
+    denoiser: str,
+    spec: Mapping[str, Any],
+    defaults: Optional[Mapping[str, Any]],
+    model: str,
+    video_path: Any,
+    mask_path: Any,
+) -> Tuple[int, int, int, int, float, bool, Mapping[str, Any]]:
+    sc = source_clip_spec(spec, model)
+    d = defaults or {}
+    default_h = int(read_fact(d, "height", where=f"{model} runtime/defaults.json", kind=int))
+    default_w = int(read_fact(d, "width", where=f"{model} runtime/defaults.json", kind=int))
+    t_stride = vae_temporal_ratio(cache_path)
+    vae_s = vae_scale_factor(cache_path)
+    if t_stride is None or vae_s is None:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {model} VACE source_clip requires VAE "
+                              f"temporal_compression_ratio and vae_scale_factor.")
+    s_stride = int(vae_s) * _denoiser_spatial_patch(cache_path, denoiser, model)
+    h, w, n_video, fps = _video_header_info(video_path)
+    mask_is_still = bool(mask_path) and is_still_image_path(mask_path)
+    n_eff = n_video if (not mask_path or mask_is_still) else min(n_video, frame_count(str(mask_path)))
+    out_h, out_w, out_frames = vace_source_clip_geometry(
+        h, w, n_eff, default_h * default_w, int(sc["max_tokens"]), int(t_stride), s_stride)
+    return out_h, out_w, out_frames, n_eff, fps, mask_is_still, sc
+
+
 def vace_video_geometry(
     cache_path: Any,
     topology: Mapping[str, Any],
@@ -139,21 +176,9 @@ def vace_video_geometry(
     if decl is None or not video_path:
         return None
     denoiser, spec = decl
-    sc = source_clip_spec(spec, model)
-    d = defaults or {}
-    default_h = int(read_fact(d, "height", where=f"{model} runtime/defaults.json", kind=int))
-    default_w = int(read_fact(d, "width", where=f"{model} runtime/defaults.json", kind=int))
-    t_stride = vae_temporal_ratio(cache_path)
-    vae_s = vae_scale_factor(cache_path)
-    if t_stride is None or vae_s is None:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {model} VACE source_clip requires VAE "
-                              f"temporal_compression_ratio and vae_scale_factor.")
-    s_stride = int(vae_s) * _denoiser_spatial_patch(cache_path, denoiser, model)
-    h, w, n_video, _fps = _video_header_info(video_path)
-    n_eff = n_video
-    if mask_path and not is_still_image_path(mask_path):
-        n_eff = min(n_video, frame_count(str(mask_path)))
-    return vace_source_clip_geometry(h, w, n_eff, default_h * default_w, int(sc["max_tokens"]), int(t_stride), s_stride)
+    out_h, out_w, out_frames, _, _, _, _ = _resolve_vace_video_layout(
+        cache_path, denoiser, spec, defaults, model, video_path, mask_path)
+    return out_h, out_w, out_frames
 
 
 def _load_vace_video_and_mask(
@@ -166,22 +191,10 @@ def _load_vace_video_and_mask(
     mask_path: Any,
 ) -> Tuple[np.ndarray, np.ndarray, int, int, int, float]:
     """Decode & fit VACE source video (and optional mask video or still image) per Amendment 63."""
-    sc = source_clip_spec(spec, model)
+    out_h, out_w, out_frames, n_eff, fps, mask_is_still, sc = _resolve_vace_video_layout(
+        cache_path, denoiser, spec, defaults, model, video_path, mask_path)
     fit = sc["fit"]
     mask_spec = sc["mask"]
-    default_h = int(read_fact(defaults, "height", where=f"{model} runtime/defaults.json", kind=int))
-    default_w = int(read_fact(defaults, "width", where=f"{model} runtime/defaults.json", kind=int))
-    t_stride = vae_temporal_ratio(cache_path)
-    vae_s = vae_scale_factor(cache_path)
-    if t_stride is None or vae_s is None:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {model} VACE source_clip requires VAE "
-                              f"temporal_compression_ratio and vae_scale_factor.")
-    s_stride = int(vae_s) * _denoiser_spatial_patch(cache_path, denoiser, model)
-    h, w, n_video, fps = _video_header_info(video_path)
-    mask_is_still = bool(mask_path) and is_still_image_path(mask_path)
-    n_eff = n_video if (not mask_path or mask_is_still) else min(n_video, frame_count(str(mask_path)))
-    out_h, out_w, out_frames = vace_source_clip_geometry(
-        h, w, n_eff, default_h * default_w, int(sc["max_tokens"]), int(t_stride), s_stride)
     taken = spread_to_last_indices(n_eff, fps, out_frames)
     raw_frames = read_frames(str(video_path), taken)
     fitted = np.stack([_fit_source_clip_frame(fr, out_h, out_w, fit) for fr in raw_frames], axis=0)  # [T, H, W, 3]

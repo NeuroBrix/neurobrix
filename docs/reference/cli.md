@@ -166,6 +166,8 @@ neurobrix run [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
+| `--control-task` `CONTROL_TASK` | - | Control preparation task declared in vace_control_conditioning.prepared_by |
+| `--face-enhance` | off | Enhance faces via flow.face_enhancement companion container (default: off) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -605,6 +607,7 @@ neurobrix upscale [options]
 | `--padding` `PADDING` | - | Patch padding override for patch-based upscalers |
 | `--pad-size` `PAD_SIZE` | - | Edge pad size override for patch-based upscalers |
 | `--fps` `FPS` | - | Output frame rate override when upscaling a video |
+| `--face-enhance` | off | Enhance faces via flow.face_enhancement companion container (default: off) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## calibrate
@@ -728,6 +731,8 @@ neurobrix calibrate [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
+| `--control-task` `CONTROL_TASK` | - | Control preparation task declared in vace_control_conditioning.prepared_by |
+| `--face-enhance` | off | Enhance faces via flow.face_enhancement companion container (default: off) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -937,6 +942,8 @@ neurobrix drift [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
+| `--control-task` `CONTROL_TASK` | - | Control preparation task declared in vace_control_conditioning.prepared_by |
+| `--face-enhance` | off | Enhance faces via flow.face_enhancement companion container (default: off) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |

@@ -1,0 +1,531 @@
+"""CPU proofs for #3867 (Amendment 69: flow.preparation + flow.face_restoration, both branches) + #3863 dues."""
+from __future__ import annotations
+
+import base64
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.module.vision.face_restoration import (
+    FACE_NOISE_SIZES,
+    align_face,
+    decode_face_detections,
+    decode_restored_face,
+    draw_face_noises,
+    parse_face_enhancement_spec,
+    parse_face_restoration_spec,
+    paste_restored_faces,
+    run_face_enhancement_companion,
+    run_face_restoration_pipeline,
+)
+from neurobrix.core.module.vision.picture_preparation import (
+    compute_opencv_bgr_to_grey,
+    decode_preparation_result,
+    nms_boxes,
+    parse_preparation_spec,
+    prepare_frame_tensors,
+    read_preparation_media,
+    resize_linear_align_corners,
+    round_to_u8,
+    run_preparation_sequence,
+    write_preparation_media,
+)
+from neurobrix.core.module.vision.vace_inputs import _fit_source_clip_frame, spread_to_last_indices
+from neurobrix.core.module.vision.vace_prepare_chain import run_vace_preparation_task
+from neurobrix.serving.openai_api.media_params import spool_data_url
+
+
+def _midas_prep():
+    return {
+        "pictures": 1, "channel_order": "rgb",
+        "fit": [{"method": "short_side", "side": None, "at_most": 1024, "multiple": 64,
+                 "larger": "opencv_lanczos4", "smaller": "opencv_area"}],
+        "divide": 127.5, "mean": [1.0, 1.0, 1.0], "std": None,
+        "gives": {"method": "depth_map", "back_on": "bytes",
+                  "larger": "opencv_lanczos4", "smaller": "opencv_area", "rounding": "floor"},
+    }
+
+
+def _dav2_prep():
+    return {
+        "pictures": 1, "channel_order": "bgr",
+        "fit": [{"method": "cover", "height": 518, "width": 518, "multiple": 14,
+                 "resample": "opencv_cubic", "resized_on": "floats"}],
+        "divide": 255.0, "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225],
+        "gives": {"method": "depth_map", "back_on": "floats",
+                  "larger": "linear_align_corners", "smaller": "linear_align_corners", "rounding": "floor"},
+    }
+
+
+def _raft_prep():
+    return {
+        "pictures": 2, "channel_order": "rgb",
+        "fit": [{"method": "pad_to_multiple", "multiple": 8, "mode": "replicate"}],
+        "divide": None, "mean": None, "std": None,
+        "gives": {"method": "flow_wheel", "wheel": [15, 6, 4, 11, 13, 6],
+                  "epsilon": 1e-5, "beyond_the_longest": 0.75, "rounding": "floor", "first_picture_twice": True},
+    }
+
+
+def _face_spec():
+    return {
+        "detection": {
+            "component": "face_detector", "channel_order": "bgr", "mean": [104.0, 117.0, 123.0],
+            "min_sizes": [[16, 32], [64, 128], [256, 512]], "steps": [8, 16, 32], "clip": False,
+            "variance": [0.1, 0.2], "score_threshold": 0.97, "nms_threshold": 0.4,
+            "areas_hold_their_edge": False, "min_eye_distance": 5,
+        },
+        "alignment": {
+            "size": 512,
+            "landmarks": [[192.98138, 239.94708], [318.90277, 240.1936], [256.63416, 314.01935],
+                          [201.26117, 371.41043], [313.08905, 371.15118]],
+            "transform": "similarity_lmeds", "resample": "linear", "border_value": [135, 133, 132],
+        },
+        "restoration": {
+            "component": "face_restorer", "channel_order": "rgb", "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5],
+            "noise": "standard_normal", "output_range": [-1.0, 1.0], "rounding": "nearest_even",
+        },
+        "parsing": {
+            "component": "face_parser", "size": 512, "channel_order": "rgb",
+            "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5], "resample": "linear",
+            "class_values": [0] + [255] * 13 + [0, 255, 0, 0, 0],
+            "blur_kernel": 101, "blur_sigma": 11, "blur_passes": 2, "cleared_border": 10,
+        },
+        "paste": {"background_resample": "lanczos4", "center_offset": 0.5, "resample": "linear", "rounding": "floor"},
+    }
+
+
+def test_contract_refusals_missing_keys_and_unknown_methods():
+    bad = _midas_prep()
+    del bad["divide"]
+    with pytest.raises(ContractRefusal, match="divide"):
+        parse_preparation_spec({"flow": {"preparation": bad}})
+    bad_f = _face_spec()
+    del bad_f["detection"]["areas_hold_their_edge"]
+    with pytest.raises(ContractRefusal, match="areas_hold_their_edge"):
+        parse_face_restoration_spec({"flow": {"face_restoration": bad_f}})
+    with pytest.raises(ContractRefusal, match="default"):
+        parse_face_enhancement_spec({"flow": {"face_enhancement": {"container": "GFPGANv1.3"}}})
+
+
+def test_rounding_floor_vs_nearest_even_and_short_side_forward_filter():
+    vals = np.array([0.5, 1.5, 2.5, 3.5, 2.9], dtype=np.float32)
+    assert list(round_to_u8(vals, "floor")) == [0, 1, 2, 3, 2]
+    assert list(round_to_u8(vals, "nearest_even")) == [0, 2, 2, 4, 3]
+
+    # short_side round-half-to-even: 96 / 64 = 1.5 -> 2 * 64 = 128; 160 / 64 = 2.5 -> 2 * 64 = 128
+    img = np.zeros((96, 160, 3), dtype=np.uint8)
+    prep = _midas_prep()
+    ts, meta = prepare_frame_tensors(img, prep)
+    assert ts[0].shape == (1, 3, 128, 128)
+    assert meta["short_side_k"] == 1.0  # not > 1 -> return filter must be opencv_area
+
+    # Forward grow (k > 1): side=128 on 64x96 -> k=2.0 -> return MUST use opencv_lanczos4 even though shrinking back!
+    prep_grow = _midas_prep()
+    prep_grow["fit"][0]["side"] = 128
+    img_small = np.random.default_rng(0).integers(0, 255, (64, 96, 3), dtype=np.uint8)
+    _, meta_g = prepare_frame_tensors(img_small, prep_grow)
+    assert meta_g["short_side_k"] == 2.0
+    depth = np.linspace(0.0, 1.0, 128 * 192, dtype=np.float32).reshape(1, 128, 192)
+    out = decode_preparation_result(depth, prep_grow, meta_g)
+    ref_u8 = np.repeat(np.floor(depth[0] * 255.0).astype(np.uint8)[:, :, None], 3, axis=2)
+    expected_lanczos = cv2.resize(ref_u8, (96, 64), interpolation=cv2.INTER_LANCZOS4)
+    expected_area = cv2.resize(ref_u8, (96, 64), interpolation=cv2.INTER_AREA)
+    assert np.array_equal(out, expected_lanczos)
+    assert not np.array_equal(out, expected_area)
+
+
+def test_flow_wheel_keeps_padding_duplicates_first_and_refuses_single_frame():
+    prep = _raft_prep()
+    f0 = np.full((250, 436, 3), 50, dtype=np.uint8)
+    f1 = np.full((250, 436, 3), 120, dtype=np.uint8)
+
+    # Single frame -> explicit named error (QA precision #1)
+    with pytest.raises(ValueError, match="at least 2 frames"):
+        run_preparation_sequence([f0], prep, lambda ts: np.zeros((1, 2, 256, 440), dtype=np.float32))
+
+    # Two frames of 436x250 -> padded to 440x256, NOT unpadded, first_picture_twice -> 2 frames of 256x440
+    def _fake_raft(pair):
+        assert pair[0].shape == (1, 3, 256, 440)
+        fl = np.zeros((1, 2, 256, 440), dtype=np.float32)
+        fl[0, 0, :, :] = 3.0
+        fl[0, 1, :, :] = -2.0
+        return fl
+
+    res = run_preparation_sequence([f0, f1], prep, _fake_raft)
+    assert len(res) == 2
+    assert res[0].shape == (256, 440, 3)
+    assert np.array_equal(res[0], res[1])
+
+
+def test_opencv_bgr_to_grey_exact_rgb_weights():
+    # Pure red [255, 0, 0] treated as BGR by cv2.COLOR_BGR2GRAY -> round(0.114 * 255) = 29
+    # Pure blue [0, 0, 255] treated as BGR by cv2.COLOR_BGR2GRAY -> round(0.299 * 255) = 76
+    img = np.zeros((2, 2, 3), dtype=np.uint8)
+    img[0, 0] = [255, 0, 0]
+    img[0, 1] = [0, 255, 0]
+    img[1, 0] = [0, 0, 255]
+    out = compute_opencv_bgr_to_grey([img])[0]
+    assert out[0, 0].tolist() == [29, 29, 29]
+    assert out[0, 1].tolist() == [150, 150, 150]
+    assert out[1, 0].tolist() == [76, 76, 76]
+
+
+def test_nms_strict_inequality_and_areas_hold_their_edge():
+    # Two boxes with exact IoU = 0.4 when edge=0: [0,0,10,10] (area 100) and [4,0,16,10] (area 120):
+    # Wait: let's construct exact IoU = 0.4: A=[0,0,10,10] area=100, B=[4.2857143, 0, 14.2857143, 10]
+    # Simpler: A=[0,0,7,10] area=70, B=[3,0,10,10] area=70 -> inter=4*10=40, union=100 -> IoU=0.400000 exact!
+    boxes = np.array([[0.0, 0.0, 7.0, 10.0], [3.0, 0.0, 10.0, 10.0]], dtype=np.float64)
+    scores = np.array([0.99, 0.98], dtype=np.float64)
+    # Strict `>` at 0.4 -> IoU == 0.4 MUST BE KEPT!
+    assert nms_boxes(boxes, scores, 0.4, areas_hold_their_edge=False) == [0, 1]
+    # Touching boxes [0,0,10,10] and [10,0,20,10]: edge=False -> IoU=0 (kept); edge=True -> inter=1*11=11 > 0
+    touch = np.array([[0.0, 0.0, 10.0, 10.0], [10.0, 0.0, 20.0, 10.0]], dtype=np.float64)
+    assert nms_boxes(touch, scores, 0.01, areas_hold_their_edge=False) == [0, 1]
+    assert nms_boxes(touch, scores, 0.01, areas_hold_their_edge=True) == [0]
+
+
+def test_face_detection_strict_score_threshold_at_097():
+    spec = _face_spec()["detection"]
+    h, w = 32, 32
+    # Total priors for 32x32 with steps [8,16,32] and 2 min_sizes each: 4*4*2 + 2*2*2 + 1*1*2 = 42
+    n = 42
+    loc = np.zeros((1, n, 4), dtype=np.float32)
+    conf = np.zeros((1, n, 2), dtype=np.float32)
+    lm = np.zeros((1, n, 10), dtype=np.float32)
+    # Give wide eye distance (p0 at -0.2, p1 at +0.2 in normalized coords)
+    lm[0, :, 0] = -10.0
+    lm[0, :, 2] = 10.0
+    # Score == 0.97 MUST BE EXCLUDED (strict `>`)
+    conf[0, 0, 1] = 0.97
+    assert decode_face_detections(loc, conf, lm, h, w, spec) == []
+    # Score == 0.9701 MUST BE KEPT
+    conf[0, 0, 1] = 0.9701
+    assert len(decode_face_detections(loc, conf, lm, h, w, spec)) == 1
+
+
+def test_face_restoration_v3_fixes_noises_default_false_and_oom(caplog):
+    spec = _face_spec()
+    # 1. 15 noises in exact order, two faces -> two distinct draws
+    rng = np.random.default_rng(42)
+    n1 = draw_face_noises(rng)
+    n2 = draw_face_noises(rng)
+    assert [a.shape for a in n1] == [(1, 1, s, s) for s in FACE_NOISE_SIZES]
+    assert len(n1) == 15
+    assert not np.array_equal(n1[0], n2[0])
+
+    # 2. V3 fix #1: 16-bit scaling (* 257)
+    orig16 = np.full((64, 64, 3), 10000, dtype=np.uint16)
+    bg16 = np.full((128, 128, 3), 10000, dtype=np.uint16)
+    M = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+    face_u8 = np.full((512, 512, 3), 200, dtype=np.uint8)
+    mask = np.ones((512, 512), dtype=np.float64)
+    out16 = paste_restored_faces(orig16, bg16, 2.0, [(M, face_u8, mask)], spec["paste"])
+    assert out16.dtype == np.uint16
+    assert int(out16[64, 64, 0]) == 200 * 257  # 51400, NOT 200!
+
+    # 3. V3 fix #2: greyscale 2D background (both 0-face and with face)
+    orig_g = np.full((64, 64), 80, dtype=np.uint8)
+    bg_g = np.full((128, 128), 80, dtype=np.uint8)
+    out_g0 = paste_restored_faces(orig_g, bg_g, 2.0, [], spec["paste"])
+    assert out_g0.shape == (128, 128, 3) and out_g0.dtype == np.uint8
+
+    # 4. V3 fix #3: degenerate landmarks -> warning, no crash
+    degen = np.zeros((5, 2), dtype=np.float32)
+    with caplog.at_level(logging.WARNING):
+        m_out, crop_out = align_face(np.zeros((64, 64, 3), dtype=np.uint8), degen, spec["alignment"])
+    assert m_out is None and crop_out is None
+    assert "estimateAffinePartial2D failed" in caplog.text
+
+    # 5. default: false -> zero companion container load!
+    topo = {"flow": {"face_enhancement": {"container": "GFPGANv1.3", "default": False}}}
+    called = []
+    bg = np.full((32, 32, 3), 42, dtype=np.uint8)
+    res_off = run_face_enhancement_companion(
+        bg, bg, 1.0, Path("/tmp"), topo, requested=False,
+        container_resolver=lambda c, p: called.append(c) or Path(c),
+        run_container_fn=lambda *a, **k: called.append("run"),
+    )
+    assert called == [] and np.array_equal(res_off, bg)
+
+    # 6. OOM propagates as error (never silent fallback)
+    with pytest.raises(RuntimeError, match="CUDA out of memory"):
+        run_face_enhancement_companion(
+            bg, bg, 1.0, Path("/tmp"), topo, requested=True,
+            container_resolver=lambda c, p: Path(c),
+            run_container_fn=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CUDA out of memory")),
+        )
+
+
+def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp_path):
+    # Create a tiny VACE topology with prepared_by: pose -> [det, pose]
+    cdir = tmp_path / "vace_model"
+    (cdir / "components" / "transformer").mkdir(parents=True)
+    import json
+    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
+        "config": {
+            "vace_layers": [0, 2],
+            "vace_control_conditioning": {
+                "condition_component": "vace_enc",
+                "z_dim": 16,
+                "mask_channels": 64,
+                "items_per_pass": 1,
+                "prepared_by": {
+                    "pose": {"containers": ["det_c", "pose_c"], "draws": ["body"], "computes": None},
+                    "gray": {"containers": [], "draws": None, "computes": "opencv_bgr_to_grey"},
+                }
+            }
+        }
+    }))
+    topo = {"flow": {"loop": {"components": ["transformer"]}}}
+    img_path = tmp_path / "in.png"
+    cv2.imwrite(str(img_path), np.full((32, 32, 3), 100, dtype=np.uint8))
+
+    events = []
+
+    def _fake_runner(cpath, step_inputs, *, mode, device):
+        events.append(("load", cpath.name))
+        if cpath.name == "det_c":
+            out = {"global.prepared_boxes": [np.array([[2.0, 2.0, 20.0, 20.0]], dtype=np.float32)]}
+        else:
+            assert "global.preparation_boxes" in step_inputs
+            assert step_inputs["global.preparation_draws"] == ["body"]
+            out = {"global.prepared_frames": [np.full((32, 32, 3), 77, dtype=np.uint8)]}
+        events.append(("release", cpath.name))
+        return out
+
+    frames, fps, is_vid, out_path = run_vace_preparation_task(
+        cdir, topo, "vace_test", "pose", img_path,
+        container_resolver=lambda cid, _: tmp_path / cid,
+        run_container_fn=_fake_runner,
+        output_dir=tmp_path / "out",
+    )
+    assert events == [("load", "det_c"), ("release", "det_c"), ("load", "pose_c"), ("release", "pose_c")]
+    assert not is_vid and out_path.exists() and frames[0][0, 0, 0] == 77
+
+    # Standalone write + read back for video at input fps
+    vid_out = tmp_path / "prep.mp4"
+    write_preparation_media([np.full((32, 32, 3), 50, dtype=np.uint8)] * 4, vid_out, fps=12.0, is_video=True)
+    rd_frames, rd_fps, rd_vid = read_preparation_media(vid_out)
+    assert rd_vid and len(rd_frames) == 4 and abs((rd_fps or 0) - 12.0) < 0.1
+
+
+def test_3863_dues_float64_mkv_mask_and_strict_fit_filter(tmp_path):
+    # 1. float64 instants
+    idx = spread_to_last_indices(100, 24.0, 17)
+    assert len(idx) == 17 and idx[0] == 0 and idx[-1] == 99
+
+    # 2. HTTP video/x-matroska keeps .mkv suffix (NOT .png!)
+    b64 = base64.b64encode(b"fake_mkv_bytes").decode("ascii")
+    p = spool_data_url(f"data:video/x-matroska;base64,{b64}", tmp_path, kind="image", param="mask_image", default_ext=".png")
+    assert p.suffix == ".mkv"
+
+    # 3. _fit_source_clip_frame refuses antialias=False, align_corners=True, and unknown resample
+    fr = np.zeros((16, 16, 3), dtype=np.uint8)
+    with pytest.raises(ContractRefusal, match="antialias"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "bicubic", "antialias": False})
+    with pytest.raises(ContractRefusal, match="align_corners"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "bicubic", "align_corners": True})
+    with pytest.raises(ContractRefusal, match="nearest"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "nearest"})
+
+
+def _fake_flow_ctx(topology, executors, initial_resolved, *, dtype):
+    from types import SimpleNamespace
+    resolved = dict(initial_resolved)
+    vr = SimpleNamespace(resolved=resolved, resolve_all=lambda: dict(resolved))
+    pkg = SimpleNamespace(topology=topology, manifest={"model_name": "test_model"}, defaults={}, cache_path=Path("/tmp"))
+    return SimpleNamespace(
+        pkg=pkg,
+        executors=executors,
+        variable_resolver=vr,
+        primary_device="cpu",
+        persistent_mode=False,
+        compute_dtype=lambda comp: dtype,
+    )
+
+
+def _make_handler(cls, ctx, runner_map):
+    last_out = {}
+
+    def _exec(comp, method, step):
+        out = runner_map[comp](ctx.variable_resolver.resolved)
+        last_out[comp] = out
+        if isinstance(out, dict):
+            for k, v in out.items():
+                ctx.variable_resolver.resolved[f"{comp}.{k}"] = v
+
+    h = cls(ctx, _exec, lambda comp: None, lambda comp: None, lambda comp: None)
+    h._get_component_output = lambda comp: last_out.get(comp)
+    return h
+
+
+class _HostNBX:
+    def __init__(self, arr, dtype='float32'):
+        self._arr = np.asarray(arr, dtype=np.float32)
+        self.nbx_dtype = dtype
+    def to(self, dt):
+        return _HostNBX(self._arr, dt)
+    def numpy(self):
+        return self._arr.copy()
+
+
+def test_real_picture_preparation_handlers_pytorch_and_triton_standalone_save(tmp_path, monkeypatch):
+    import torch
+    from nbxtensor import DType
+    import neurobrix.triton.flow.picture_preparation as tr_prep_mod
+    monkeypatch.setattr(tr_prep_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
+    monkeypatch.setattr(tr_prep_mod, 'release_flow_memory', lambda dev: None)
+    from neurobrix.pytorch.core.flow.picture_preparation import PicturePreparationHandler
+    from neurobrix.pytorch.core.runtime.output_dispatch import save_output as pt_save
+    from neurobrix.triton.core.runtime.output_dispatch import save_output as tr_save
+    from neurobrix.triton.flow.picture_preparation import TritonPicturePreparationHandler
+
+    topo = {
+        "flow": {"type": "picture_preparation", "order": ["model"], "preparation": _midas_prep()},
+        "components": {"model": {"inputs": ["pixel_values"], "outputs": ["depth"]}},
+    }
+    img = np.random.default_rng(1).integers(0, 255, (64, 96, 3), dtype=np.uint8)
+    in_png = tmp_path / "in.png"
+    cv2.imwrite(str(in_png), img[..., ::-1])
+
+    # PyTorch handler
+    pt_ctx = _fake_flow_ctx(topo, {"model": object()}, {"global.image_path": str(in_png)}, dtype=torch.float32)
+    pt_h = _make_handler(PicturePreparationHandler, pt_ctx, {
+        "model": lambda r: {"depth": r["model.pixel_values"].mean(dim=1)},
+    })
+    pt_out = pt_h.execute()
+
+    # Triton handler (NBXTensor, zero Torch)
+    tr_ctx = _fake_flow_ctx(topo, {"model": object()}, {"global.image_path": str(in_png)}, dtype=DType.float32)
+    tr_h = _make_handler(TritonPicturePreparationHandler, tr_ctx, {
+        "model": lambda r: {"depth": _HostNBX(r["model.pixel_values"].numpy().mean(axis=1), DType.float32)},
+    })
+    tr_out = tr_h.execute()
+
+    assert np.array_equal(pt_out["global.prepared_frames"][0], tr_out["global.prepared_frames"][0])
+    p1 = pt_save(pt_out, str(tmp_path / "out_pt.png"), "preparer", None, None)
+    p2 = tr_save(tr_out, str(tmp_path / "out_tr.png"), "preparer", None, None)
+    assert np.array_equal(cv2.imread(p1), cv2.imread(p2))
+
+
+@pytest.mark.parametrize("outscale", [1.0, 2.0, 3.5])
+def test_real_face_restoration_handlers_pytorch_and_triton_parity_and_alpha(outscale, monkeypatch):
+    import torch
+    from nbxtensor import DType
+    import neurobrix.triton.flow.face_restoration as tr_face_mod
+    monkeypatch.setattr(tr_face_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
+    monkeypatch.setattr(tr_face_mod, 'release_flow_memory', lambda dev: None)
+    from neurobrix.pytorch.core.flow.face_restoration import FaceRestorationHandler
+    from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
+
+    spec = _face_spec()
+    topo = {
+        "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": spec},
+        "components": {
+            "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
+        },
+    }
+    orig = np.full((64, 64, 4), 120, dtype=np.uint8)
+    orig[:, :, 3] = 200  # alpha preserved!
+    bg = np.full((int(64 * outscale), int(64 * outscale), 4), 120, dtype=np.uint8)
+    bg[:, :, 3] = 200
+    # 64x64 priors: 8*8*2 + 4*4*2 + 2*2*2 = 168
+    n_pri = 168
+    loc = np.zeros((1, n_pri, 4), dtype=np.float32)
+    conf = np.zeros((1, n_pri, 2), dtype=np.float32)
+    lm = np.zeros((1, n_pri, 10), dtype=np.float32)
+    # 2 distinct faces with well-spaced landmarks
+    for idx, off in ((10, 0.0), (50, 0.2)):
+        conf[0, idx, 1] = 0.99
+        lm[0, idx] = [-3.0 + off, -1.5, 3.0 + off, -1.5, 0.0 + off, 0.0, -2.0 + off, 2.0, 2.0 + off, 2.0]
+
+    pt_noises_seen, tr_noises_seen = [], []
+
+    def _pt_rest(r):
+        pt_noises_seen.append([r[f"face_restorer.noise.{i}"].numpy().copy() for i in range(15)])
+        return torch.clamp(r["face_restorer.image"] * 0.5 + r["face_restorer.noise.14"] * 0.05, -1.0, 1.0)
+
+    def _tr_rest(r):
+        tr_noises_seen.append([r[f"face_restorer.noise.{i}"].numpy().copy() for i in range(15)])
+        arr = np.clip(r["face_restorer.image"].numpy() * 0.5 + r["face_restorer.noise.14"].numpy() * 0.05, -1.0, 1.0)
+        return _HostNBX(arr.astype(np.float32), DType.float32)
+
+    logits = np.zeros((1, 19, 512, 512), dtype=np.float32)
+    logits[0, 1, :, :] = 5.0  # class 1 = face skin -> 255
+
+    init = {"global.orig_image": orig, "global.background_image": bg, "global.outscale": outscale, "global.seed": 9}
+    execs = {"face_detector": object(), "face_restorer": object(), "face_parser": object()}
+
+    pt_ctx = _fake_flow_ctx(topo, execs, init, dtype=torch.float32)
+    pt_h = _make_handler(FaceRestorationHandler, pt_ctx, {
+        "face_detector": lambda r: {"boxes": torch.from_numpy(loc), "scores": torch.from_numpy(conf), "landmarks": torch.from_numpy(lm)},
+        "face_restorer": _pt_rest,
+        "face_parser": lambda r: torch.from_numpy(logits),
+    })
+    pt_img = pt_h.execute()["global.restored_image"]
+
+    tr_ctx = _fake_flow_ctx(topo, execs, init, dtype=DType.float32)
+    tr_h = _make_handler(TritonFaceRestorationHandler, tr_ctx, {
+        "face_detector": lambda r: {"boxes": _HostNBX(loc, DType.float32), "scores": _HostNBX(conf, DType.float32), "landmarks": _HostNBX(lm, DType.float32)},
+        "face_restorer": _tr_rest,
+        "face_parser": lambda r: _HostNBX(logits, DType.float32),
+    })
+    tr_img = tr_h.execute()["global.restored_image"]
+
+    assert np.array_equal(pt_img, tr_img)
+    assert pt_img.shape == (int(64 * outscale), int(64 * outscale), 4)
+    assert np.all(pt_img[:, :, 3] == 200)
+    assert len(pt_noises_seen) == 2 and len(tr_noises_seen) == 2
+    for face_idx in range(2):
+        for k in range(15):
+            assert np.array_equal(pt_noises_seen[face_idx][k], tr_noises_seen[face_idx][k])
+    assert not np.array_equal(pt_noises_seen[0][0], pt_noises_seen[1][0])
+
+
+def test_request_options_settle_control_task_and_face_enhance(tmp_path):
+    import json
+    from neurobrix.core.runtime.request_options import Model, settle
+
+    # 1. Model WITHOUT face_enhancement -> --face-enhance dropped with note
+    m_plain_up = Model(name="plain_up", family="upscaler", topology={"flow": {"type": "forward_pass"}}, defaults={}, cache_path=None)
+    _mode, dropped, notes = settle(m_plain_up, {"input_image": "a.png", "face_enhance": True})
+    assert "face_enhance" in dropped and "--face-enhance" in str(notes)
+
+    # 2. Model WITH face_enhancement -> --face-enhance kept
+    m_fe_up = Model(
+        name="fe_up", family="upscaler",
+        topology={"flow": {"type": "forward_pass", "face_enhancement": {"container": "GFPGANv1.3", "default": False}}},
+        defaults={}, cache_path=None,
+    )
+    _mode2, dropped2, notes2 = settle(m_fe_up, {"input_image": "a.png", "face_enhance": True})
+    assert "face_enhance" not in dropped2 and "--face-enhance" not in str(notes2)
+
+    # 3. Video model WITHOUT prepared_by -> --control-task dropped with note
+    m_vid = Model(name="plain_vid", family="video", topology={"flow": {"type": "iterative_process"}}, defaults={}, cache_path=None)
+    _mode3, dropped3, notes3 = settle(m_vid, {"prompt": "hi", "control_task": "depth"})
+    assert "control_task" in dropped3 and "--control-task" in str(notes3)
+
+    # 4. VACE model WITH prepared_by -> --control-task kept
+    cdir = tmp_path / "vace_c"
+    (cdir / "components" / "transformer").mkdir(parents=True)
+    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
+        "config": {
+            "vace_layers": [0],
+            "vace_control_conditioning": {
+                "condition_component": "vace_enc", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1,
+                "prepared_by": {"depth": {"containers": ["d"], "draws": None, "computes": None}},
+            },
+        }
+    }))
+    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}}
+    m_vace = Model(name="vace_c", family="video", topology=topo, defaults={}, cache_path=cdir)
+    _mode4, dropped4, notes4 = settle(m_vace, {"prompt": "hi", "control_task": "depth"})
+    assert "control_task" not in dropped4 and "--control-task" not in str(notes4)

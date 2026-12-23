@@ -48,10 +48,10 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
                "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
-               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps", "face_enhance"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "strength", "size", "num_frames", "fps", "steps", "guidance_scale", "guidance_scale_2",
-               "image_guidance_scale", "control_scale", "seed", "response_format", "output_format", "user"}
+               "image_guidance_scale", "control_scale", "control_task", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
@@ -1020,6 +1020,13 @@ def _parse_size(body: Dict[str, Any], params: Dict[str, Any]) -> None:
         params["width"], params["height"] = w, h
 
 
+def _face_enhance(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    if body.get("face_enhance") is not None:
+        if not isinstance(body["face_enhance"], bool):
+            raise errors.ApiError(400, "`face_enhance` must be a boolean", param="face_enhance")
+        params["face_enhance"] = body["face_enhance"]
+
+
 def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
     neg = body.get("negative_prompt")
     if neg is None:
@@ -1125,6 +1132,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     if cfg is not None:
         params["cfg"] = cfg
     _negative_prompt(body, params)
+    _face_enhance(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
     check_strength(params)
     seed = _number(body, "seed", int)
@@ -1187,7 +1195,7 @@ def videos_generations(door, handler, body) -> Any:
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
         ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
-        ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
+        ("control_scale", "control_scale", float, None), ("control_task", "control_task", str, None), ("seed", "seed", int, None),
     ):
         v = _number(body, k, typ, lo)
         if v is not None:
