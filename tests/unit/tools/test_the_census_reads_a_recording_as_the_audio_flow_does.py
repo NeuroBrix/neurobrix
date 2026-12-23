@@ -100,9 +100,10 @@ def test_ids_the_container_does_not_name_are_refused(container):
         D._audio_llm_sites("m", TOPO, {}, PLAN, container[0](0.5))
 
 
-@pytest.mark.parametrize("declared,asked,times,bound", [
-    ({"max_tokens": 40}, None, None, 40), ({"max_tokens": 40}, 7, None, 7), ({"max_tokens": None}, 7, None, 7),
-    ({"max_tokens": None}, None, None, 90), ({"max_tokens": None}, None, 2, 20)])
-def test_a_generation_with_no_number_is_bounded_by_its_window(declared, asked, times, bound, monkeypatch):
+@pytest.mark.parametrize("declared,asked,bound,windows", [
+    ({"max_tokens": 40}, None, 40, 0), ({"max_tokens": 40}, 7, 7, 0), ({"max_tokens": None}, 7, 7, 0),
+    ({"max_tokens": None}, None, 90, 1)])
+def test_a_generation_with_no_number_is_bounded_by_its_window(declared, asked, bound, windows, monkeypatch):
     monkeypatch.delenv("NBX_DECODE_BOUND", raising=False)
-    assert D.generation_bound({**declared, "lm_config": {"max_position_embeddings": 100}}, asked, 10, times) == bound
+    read = []
+    assert D.generation_bound(declared, asked, lambda: read.append(1) or 90) == bound and len(read) == windows

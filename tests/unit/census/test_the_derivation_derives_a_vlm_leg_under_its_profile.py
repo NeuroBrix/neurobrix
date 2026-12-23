@@ -61,7 +61,7 @@ class Census:
         graphs["head"] = graph_of({"hidden": ("float32", [1, 1, H])})
         self.topology = decoding("vlm", LM, head="head", components=[c for c in (VISION, PROJ) if c in graphs], vlm={
             "vision_component": VISION, "vision_projection_component": PROJ if self.projects else None, "prompt_order": order})
-        self.defaults = {"max_tokens": 8, "prompt_template": template, "lm_config": {f"{n}_token_id": NAMES[n] for n in names}}
+        self.defaults = {"prompt_template": template, "lm_config": {f"{n}_token_id": NAMES[n] for n in names}}
         self.plan = {"components": [{"name": name, "dtype": "bfloat16"} for name in graphs]}
         monkeypatch.setattr(D, "CACHE", root)
         monkeypatch.setattr(D, "raw_graph", lambda _model, comp: graphs[comp])
@@ -70,8 +70,8 @@ class Census:
         monkeypatch.setattr(D, "container_tokenizer", lambda _model: self.tokenizer)
         monkeypatch.setattr(D, "_decoder_sites", self._decodes)
 
-    def _decodes(self, _model, lm, _plan, first, most, feed, batch=1):
-        self.decoder = (lm, first, most, feed(first))
+    def _decodes(self, _model, lm, _plan, first, feed, batch=1):
+        self.decoder = (lm, first, feed(first))
         return []
 
     def sites(self, **profile):
@@ -115,9 +115,9 @@ def test_the_tower_is_fed_the_picture_the_flow_feeds_it(creator, tmp_path, monke
 def test_the_decoder_is_derived_over_the_prompt_the_flow_writes(creator, tmp_path, monkeypatch):
     census = Census(creator, tmp_path, monkeypatch)
     census.sites()
-    lm, first, most, inputs = census.decoder
+    lm, first, inputs = census.decoder
     written = len(census.tokenizer.encode("".join(["say"]), padding=False, add_special_tokens=False))
-    assert (lm, most) == (LM, 8)
+    assert lm == LM
     assert census.visual.count + written < first <= census.visual.positions + written + 16
     assert set(inputs) == set(GRAPHS[creator][LM])
     assert inputs["inputs_embeds"] == [1, first, H] and inputs["position_ids"][-1] == first

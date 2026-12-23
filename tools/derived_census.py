@@ -1574,13 +1574,12 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     return launches, outs
 
 
-def generation_bound(defaults: dict, asked, prompt: int, times=None) -> int:
-    """The tokens a generation may decode after `prompt` tokens, by the flows' own readers: the request's bound, else
-    the container's, a null one being the window the prompt leaves (tightened to `times` prompts)."""
+def generation_bound(defaults: dict, asked, open_bound) -> int:
+    """The tokens a generation may decode, by the flows' own readers: the request's bound, else the container's, a null
+    one being the flow's window (`open_bound`, asked only then)."""
     from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.core.runtime_values import max_tokens_of, window_bound
-    return int(decode_bound(max_tokens_of({"global.max_tokens": asked}, defaults,
-                                          open_bound=lambda: window_bound(defaults, prompt, times))))
+    from neurobrix.core.runtime_values import max_tokens_of
+    return int(decode_bound(max_tokens_of({"global.max_tokens": asked}, defaults, open_bound=open_bound)))
 
 
 def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str = "",
@@ -1589,7 +1588,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     """The flows' value-derived extents - each site of `census.walk_extent` in the Triton flows -
     as (name, lo, hi, chain) with chain(n) = [(component, {input: shape} | callable of the
     previous stage's outputs)], built from the flows' own functions and bounds."""
-    from neurobrix.core.runtime_values import require_max_tokens
+    from neurobrix.core.runtime_values import require_max_tokens, window_bound
     comps = {c["name"] for c in plan["components"]}
     flow = topo.get("flow") or {}
     sites = []
@@ -1624,7 +1623,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             gm = json.loads((root / "components" / "model" / "graph.json").read_text())
             rows = gm["tensors"]["input::inp"]["shape"][1]
 
-            sites.append(("codec frames", 1, generation_bound(defaults, max_tokens_req, P), chain))
+            sites.append(("codec frames", 1, generation_bound(
+                defaults, max_tokens_req, lambda: window_bound(defaults, P)), chain))
             sites.extend(_decoder_sites(model, "model", plan, P, lambda n, rows=rows: {"inp": [1, rows, n]}))
     # the codec of generated audio tokens (triton/flow/autoregressive.py `_decode_audio_tokens`): it runs once per
     # window, and every window has the one extent its stage declares.
@@ -1694,8 +1694,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
         from neurobrix.core.config.container_contract import read_fact
-        mt = generation_bound(defaults, max_tokens_req, P, times=read_fact(
-            defaults, "max_length_times", where=f"{model} runtime/defaults.json", kind=int))
+        mt = generation_bound(defaults, max_tokens_req, lambda: window_bound(defaults, P, times=read_fact(
+            defaults, "max_length_times", where=f"{model} runtime/defaults.json", kind=int)))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
