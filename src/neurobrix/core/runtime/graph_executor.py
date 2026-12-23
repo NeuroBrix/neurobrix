@@ -253,6 +253,8 @@ class GraphExecutor:
     #: False: any other run.
     decode_step = prefill_step = False
 
+    _position_rule = _position_tables = None    # set at load, on a chip without float64 (`position_table`)
+
     def __init__(
         self,
         family: str,
@@ -308,7 +310,6 @@ class GraphExecutor:
         self._op_followers: Dict[str, Callable] = {}
         self._triton_followers: Dict[str, Callable] = {}
         self._component_name = "unknown"
-        self._position_rule = self._position_tables = None    # set at load, on a chip without float64 (`position_table`)
         # POINT 2bis - cache_path of the .nbx archive this executor's
         # component lives in. Set by ExecutorFactory.create after
         # construction; None for manually-instantiated executors (tests).
@@ -2225,8 +2226,8 @@ class GraphExecutor:
         assert isinstance(self._component_name, str)
         ctx = ExecutionContext(
             dag=self._dag,
-            device=self.device,
-            dtype=self._placement_torch_dtype(),
+            device=self.device, dtype=self._placement_torch_dtype(),
+            storage_dtype=None if self._dtype_engine is None else self._dtype_engine.storage_dtype,
             weights=self._weights,
             shape_resolver=self._shape_resolver,
             symbolic_shapes_enabled=self._symbolic_shapes_enabled,

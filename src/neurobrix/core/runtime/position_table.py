@@ -8,6 +8,9 @@ On one that has none, the creator's own code decides, and the container says whi
   on the host and enters the graph where the graph narrows it to float32;
 - `host_at_sample_size`: the creator computes it on the processor at the size the model was built for (`sample_size`),
   and on the chip, in what the chip has, at any other;
+- `host_float32_without_float64`: the creator computes it on the processor, in float32 when the machine's chip holds no
+  float64, sines and cosines included. The host does the same at every size. A table the container stores already made
+  leaves nothing to compute: the graph runs as it is, that table rounded to float32;
 - `device`: the creator computes it on the chip, in float32 there. The graph runs as it is, each branch narrowing.
 
 A graph is never cut on one side only: the executor calls `hosted` at its first run, after a streamed component was cut
@@ -28,9 +31,11 @@ from neurobrix.core.runtime.symbols import SymbolResolver, mentioned_symbols, sy
 _log = logging.getLogger(__name__)
 
 KEY = "position_table"
-HOST, AT_SAMPLE_SIZE, DEVICE = "host", "host_at_sample_size", "device"
+HOST, AT_SAMPLE_SIZE, HOST_FLOAT32, DEVICE = RULES = (
+    "host", "host_at_sample_size", "host_float32_without_float64", "device")
 INPUT = "input::nbx_position_table."
-_DOUBLE = ("float64", "complex128")
+_SINGLE = {"float64": "float32", "complex128": "complex64"}
+_DOUBLE = tuple(_SINGLE)
 #: a creation that reads its operand's shape and none of its values
 _SHAPED_LIKE = frozenset({"ones_like", "zeros_like", "full_like"})
 _NARROWS = frozenset({"_to_copy", "to"})
@@ -56,11 +61,11 @@ def carries_double(dag: Mapping[str, Any]) -> bool:
 def rule(config: Mapping[str, Any], component: str) -> str:
     """The container's rule for the float64 table of `component`; one that does not say it is refused by name."""
     said = config.get(KEY)
-    if said not in (HOST, AT_SAMPLE_SIZE, DEVICE):
+    if said not in RULES:
         raise ContractRefusal(
             f"ZERO FALLBACK: component {component!r} computes a float64 table, this chip holds no float64, and the "
-            f"container's components.{component}.config.{KEY} is {said!r}, not one of {HOST!r}, {AT_SAMPLE_SIZE!r}, "
-            f"{DEVICE!r} (where its creator computes it). Rebuild the container with it.")
+            f"container's components.{component}.config.{KEY} is {said!r}, not one of "
+            f"{', '.join(map(repr, RULES))} (where its creator computes it). Rebuild the container with it.")
     if said == AT_SAMPLE_SIZE and not config.get("sample_size"):
         raise ContractRefusal(f"ZERO FALLBACK: components.{component}.config.{KEY} is {said!r} and the container "
                               f"states no components.{component}.config.sample_size to hold a request against.")
@@ -100,6 +105,14 @@ def _closure(dag, result: str, producer: Mapping[str, str]) -> Tuple[List[str], 
     return [u for u in dag["execution_order"] if u in uids], tuple(sorted(sources))
 
 
+def _is_handed_its_table(dag: Mapping[str, Any]) -> bool:
+    """Whether the graph reads a float64 tensor none of its operations makes: a constant the container stores, or, in a
+    piece of a streamed component, what the piece that holds it hands on."""
+    ops, tensors = dag["ops"].values(), dag["tensors"]
+    made = {t for op in ops for t in op.get("output_tensor_ids") or ()}
+    return any(t not in made and _dtype(tensors.get(t)) in _DOUBLE for op in ops for t in op.get("input_tensor_ids") or ())
+
+
 def _renamed(node: Any, old: str, new: str) -> Any:
     if isinstance(node, dict):
         return {k: _renamed(v, old, new) for k, v in node.items()}
@@ -114,6 +127,9 @@ def hosted(dag: Dict[str, Any], said: str, config: Mapping[str, Any], evaluate: 
     otherwise; the caller's graph is left whole."""
     if said == DEVICE:
         _log.info("position table: computed in float32, as its creator computes it on a chip without float64")
+        return dag, None
+    if said == HOST_FLOAT32 and _is_handed_its_table(dag):
+        _log.info("position table: stored already made, its float64 values are read in float32 on this chip")
         return dag, None
     ops, tensors = dag["ops"], dag["tensors"]
     producer = {t: u for u in dag["execution_order"] for t in ops[u].get("output_tensor_ids") or ()}
@@ -191,15 +207,16 @@ class HostTables:
             if key not in t.values:
                 if not double and not self._told:
                     self._told = True
-                    _log.info("position table: this size is not the one the model was built for, its creator computes the "
-                              "table on the chip there: float32 on this one")
+                    _log.info("position table: computed in float32, as its creator computes it " + (
+                        "for a chip without float64" if self._said == HOST_FLOAT32 else
+                        "on the chip at a size that is not the one the model was built for"))
                 t.values = {key: self._place(self._make(t, dict(zip(t.sources, shapes)), double).astype(np.float32))}
             out[t.input_id[len("input::"):]] = t.values[key]
         return out
 
     def _in_double(self, shapes) -> bool:
-        if self._said == HOST:
-            return True
+        if self._said in (HOST, HOST_FLOAT32):
+            return self._said == HOST
         size = self._sample_size
         native = tuple(int(s) for s in size) if isinstance(size, (list, tuple)) else (int(size), int(size))
         return all(s[-2:] == native for s in shapes)
@@ -242,5 +259,5 @@ class HostTables:
             return self._argument(node["value"], values, double)
         if kind == "dtype":
             name = str(node["value"]).replace("torch.", "")
-            return name if double or name != "float64" else "float32"
+            return name if double else _SINGLE.get(name, name)
         return self._symbols.resolve(node)
