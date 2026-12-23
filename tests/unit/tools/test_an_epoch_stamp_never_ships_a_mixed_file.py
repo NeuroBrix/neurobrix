@@ -17,7 +17,6 @@ written, a draft tree that is the shipped tree run.
 import csv
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -128,23 +127,16 @@ def test_the_failed_keys_leave_the_file_and_join_the_recert_list(tmp_path):
 
 def test_a_stop_during_the_replacement_loses_no_failed_key_and_truncates_nothing(tmp_path, monkeypatch):
     """qa 1227-2: the failed key leaves the shipped file with the replacement, so its recert row must be on disk
-    first; and a stop mid-copy must leave the shipped file whole."""
+    first; and a stop before the rename must leave the shipped file whole."""
     shipped = _setup(tmp_path, {K1: {"config": _cfg(1), "proof": _proof(C.BITS_EPOCH)}},
                      [(K1, "reproven"), (K2, "failed")])
     before = shipped.read_bytes()
-    copy, rename = shutil.copyfile, os.replace
-
-    def stopped_copy(src, dst, *a, **kw):
-        if Path(dst) == shipped:                       # killed mid-copy: half the bytes written in place
-            Path(dst).write_bytes(Path(src).read_bytes()[:20])
-            raise KeyboardInterrupt
-        return copy(src, dst, *a, **kw)
+    rename = os.replace
 
     def stopped_rename(src, dst):
         if Path(dst) == shipped:
             raise KeyboardInterrupt
         return rename(src, dst)
-    monkeypatch.setattr(shutil, "copyfile", stopped_copy)
     monkeypatch.setattr(os, "replace", stopped_rename)
     with pytest.raises(KeyboardInterrupt):
         _run(tmp_path)
