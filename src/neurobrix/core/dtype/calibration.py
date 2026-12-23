@@ -620,7 +620,7 @@ def write_measured(container: Optional[str], component_name: str, census: RangeC
 # basename only, so a record never carries a local path.
 STIMULUS_FIELDS = ("prompt", "audio", "input_image", "input_video", "reference_audio", "reference_text",
                    "reference_image", "steps", "cfg", "height", "width", "seed",
-                   "max_tokens", "num_frames", "fps", "mode", "speaker", "temperature")
+                   "max_tokens", "num_frames", "fps", "mode", "speaker", "no_voice", "temperature")
 FILE_FIELDS = ("audio", "input_image", "input_video", "reference_audio", "reference_image")
 # The engine input (`global.<name>`) each request field travels as, where the names differ.
 _ENGINE_INPUT_FIELD = {"audio_path": "audio", "num_inference_steps": "steps", "guidance_scale": "cfg"}
@@ -633,16 +633,19 @@ def stimulus_of(fields: Dict[str, Any]) -> Dict[str, Any]:
         v = fields.get(k)
         if v is None:
             continue
-        out[k] = os.path.basename(str(v)) if k in FILE_FIELDS else v
+        if k in FILE_FIELDS:
+            v = [os.path.basename(str(one)) for one in v] if isinstance(v, (list, tuple)) else os.path.basename(str(v))
+        out[k] = v
     return out
 
 
 def stimulus_of_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
     """The stimulus of a request as the engine receives it (`global.<name>` inputs): the same
-    fields as `neurobrix calibrate` records, scalar values only (an array input is not named)."""
+    fields as `neurobrix calibrate` records, plain values and lists of texts only (an array input is not named)."""
     fields = {}
     for key, v in (inputs or {}).items():
-        if not key.startswith("global.") or not isinstance(v, (str, int, float, bool)):
+        texts = isinstance(v, (list, tuple)) and all(isinstance(one, str) for one in v)
+        if not key.startswith("global.") or not (texts or isinstance(v, (str, int, float, bool))):
             continue
         name = key[len("global."):]
         fields[_ENGINE_INPUT_FIELD.get(name, name)] = v

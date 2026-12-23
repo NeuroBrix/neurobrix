@@ -1692,7 +1692,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
                      (gen["decoder_component"], one(gen["decoder_component"], int(mt)))]
             sites.append(("image-AR step and VQ decode", 1, 1, lambda _n, st=steps: st))
     # next_token_diffusion (triton/flow/next_token_diffusion.py `_generate_kv`): the LM prefills
-    # the speaker prompt (the flow's own `speaker_prompt_ids`) and, under CFG, a negative context
+    # the script and the voices (the flow's own `spoken_script`) and, under CFG, a negative context
     # of one token at each speech start; then every step decodes ONE position of the prompt context against
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
@@ -1704,7 +1704,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         lm = lm_component(topo)
         root = CACHE / model
         tok = container_tokenizer(model)
-        P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
+        P = len(NTD.spoken_script(tok, topo, root, defaults, {"global.prompt": prompt}).ids)
         mt = NTD.most_spoken_steps({"global.max_tokens": max_tokens_req}, defaults, P)
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]

@@ -442,7 +442,7 @@ class FlowBindings:
             out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
                                                            getattr(input_config, "decode_tokens", None),
                                                            getattr(input_config, "seq_len", None))))
-            out.update(bind_from_shapes(dag, next_token_shapes(self.topology, comp, self.graph)))
+            out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))
             out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
         return out
 

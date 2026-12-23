@@ -234,7 +234,7 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert inp_s["global.language"] == "fr"
     assert inp_s["global.task"] == "translate"
 
-    eng_tts = _real("tts", "tts", topology={"flow": {}, "components": {"voice_encoder": {}}}, defaults={"voices": ["af_bella"]})
+    eng_tts = _real("tts", "tts", topology={"flow": {"speech": {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}}, "type": "tts_llm"}, "components": {"ve": {}, "tok": {}}}, defaults={"voices": ["af_bella"]})
     inp_t, _ = eng_tts._request_inputs("hi", _ReadKeys({"speaker": "af_bella", "reference_audio": "/tmp/r.wav"}))
     assert inp_t["global.speaker"] == "af_bella"
     assert inp_t["global.reference_audio"] == "/tmp/r.wav"

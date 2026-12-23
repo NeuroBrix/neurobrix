@@ -33,6 +33,8 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
         passes = _tower_passes(topology, cache_path, graph, heard, voice)
         return _longest(passes if comp == vlm["audio_component"] else
                         _projection_passes(cache_path, comp, graph(vlm["audio_component"]), passes))
+    if flow.get("type") == "next_token_diffusion":
+        return {}                     # its voices, one a speaker of the text: `spoken_lengths.next_token_shapes`
     from neurobrix.core.flow.audio_utils import reference_audio_path
     imitated = reference_audio_path(dict(voice))
     return {} if imitated is None else _longest(_encoder_passes(topology, cache_path, comp, graph, imitated))

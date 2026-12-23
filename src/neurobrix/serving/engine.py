@@ -441,7 +441,7 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system"}
@@ -455,6 +455,7 @@ class InferenceEngine:
         settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
         for name in settled.unread:
             kwargs.pop(name, None)
+        kwargs.update(settled.first)
         if settled.said:
             _log.info(settled.said)
         refuse_a_missing_input(model, kwargs, settled.mode)

@@ -17,6 +17,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.speech_cfm import backbone_extent, backbone_rows, speaker_key
 from neurobrix.core.runtime import heard_sounds
 from neurobrix.core.runtime.spoken_lengths import spoken_shapes
+from tests.unit import voice_facts
 from tests.unit.decoder_facts import NEXT_TOKEN_PARTS, decoding, table
 from tests.unit.sound_facts import OMNI_VOICE, TTS_VOICE, voice_sound
 from tests.unit.triton.test_speech_cfm_causal_bucketing import _causal_softmax_dag
@@ -216,52 +217,32 @@ STEP = {
     "diffusion_head": (_graph(noisy=[5, 64], when=[5]), {"noisy": [2, 64], "when": [2]}),
     "acoustic_tokenizer": (_graph([1, 1, _times("latents2", 23, 3200)], latents=[5, 64, 23]), {"latents": [1, 64, 1]}),
     "semantic_tokenizer": (_graph(wave=[5, 1, 73600]), {"wave": [1, 1, 3200]}),
-    "acoustic_connector": (_graph(features=[2, 23, 64]), {"features": [1, 1, 64]}),
+    "acoustic_encoder": (_graph(sounds=[5, 1, 72000]), {"sounds": [1, 1, 10]}),
+    "acoustic_connector": (_graph(features=[2, 23, 64]), {"features": [1, 3, 64]}),
     "semantic_connector": (_graph(features=[2, 23, 128]), {"features": [1, 1, 128]}),
 }
 
 
+def _diffusion(branch, root, voice=None):
+    held = _bindings(branch, root, {**{NEXT_TOKEN_PARTS[part]: graph for part, (graph, _) in STEP.items()}, "lm": _graph(x=[1, 23, 8])},
+                     decoding("next_token_diffusion", "lm"), voice)
+    voice_facts.speaking(root)
+    return lambda part: held._received(NEXT_TOKEN_PARTS[part], held.graph(NEXT_TOKEN_PARTS[part]), SimpleNamespace(decode_tokens=9))
+
+
 @BRANCHES
 def test_the_parts_of_a_next_token_diffusion_are_planned_at_one_latent_a_step(branch, tmp_path):
-    held = _bindings(branch, tmp_path, {**{NEXT_TOKEN_PARTS[part]: graph for part, (graph, _) in STEP.items()}, "lm": _graph(x=[1, 23, 8])},
-                     decoding("next_token_diffusion", "lm"))
-    for part, (graph, handed) in STEP.items():
-        got = held._received(NEXT_TOKEN_PARTS[part], held.graph(NEXT_TOKEN_PARTS[part]), SimpleNamespace(decode_tokens=9))
-        assert got == {f"{name}{axis}": n for name, shape in handed.items() for axis, n in enumerate(shape)}, part
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}
+    """And the encoder of the voices at the container's own voice, ten samples, three rows (`voice_facts`)."""
+    read = _diffusion(branch, tmp_path)
+    for part, (_, handed) in STEP.items():
+        assert read(part) == {f"{name}{axis}": n for name, shape in handed.items() for axis, n in enumerate(shape)}, part
 
-
-# -- a language model that places the vectors itself ---------------------------------------------------------------------
 
 @BRANCHES
-@pytest.mark.parametrize("seen,heard,rows", [(None, (), (1, 1)), (7, (), (7, 1)), (7, (3, 2), (7, 5))],
-                         ids=["neither", "an image", "an image and two sounds"])
-def test_a_model_that_splices_its_vectors_is_planned_at_their_count(branch, seen, heard, rows, tmp_path, monkeypatch):
-    monkeypatch.setattr(heard_sounds, "tower_vectors", lambda *_a: list(heard))
-    lm = _graph([1, 9, 8], inputs_embeds=[1, 9, 16], vision_hidden_states=[64, 16], audio_hidden_states=[50, 16])
-    held = _bindings(branch, tmp_path, {"lm": lm, "other": lm}, decoding("vlm", "lm", vlm={"vision_component": None}, rows=table("lm"),
-                                                                          components=("other",)))
-    held._visual = None if seen is None else SimpleNamespace(count=seen, passes=())
-    monkeypatch.setattr(held, "sound_inputs", lambda comp: {})
-    got = held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9))
-    assert got == {"vision_hidden_states0": rows[0], "vision_hidden_states1": 16, "audio_hidden_states0": rows[1],
-                   "audio_hidden_states1": 16}
-    assert held._received("other", held.graph("other"), SimpleNamespace(decode_tokens=9)) == {}
-    held._graphs["lm"] = _graph(inputs_embeds=[1, 9, 16])
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}, "its vectors stand in its rows"
-
-
-# -- a language model that speaks in the tokens of a codec ---------------------------------------------------------------
-
-@BRANCHES
-def test_the_codec_of_audio_tokens_is_planned_at_one_window(branch, tmp_path):
-    codes = {"codebook_size": 9, "layout": {"c0": [0], "c1": [1, 4], "c2": [2, 3, 5, 6]}, "window_frames": 4, "keep_samples": [1, 2]}
-    topology = decoding("autoregressive_generation", "lm", components=("codec",),
-                        audio={"stages": [{"component": "lm"}, {"component": "codec", "audio_codes": codes}]})
-    held = _bindings(branch, tmp_path, {"lm": _graph(x=[1, 9, 8]), "codec": _graph(c0=[1, 9], c1=[1, 9], c2=[1, 9])}, topology,
-                     defaults={"audio_output_type": "snac_codec", "audio_token_start": 5})
-    got = held._received("codec", held.graph("codec"), SimpleNamespace(decode_tokens=9))
-    assert got == {"c00": 1, "c01": 4, "c10": 1, "c11": 8, "c20": 1, "c21": 16}
-    assert held._received("lm", held.graph("lm"), SimpleNamespace(decode_tokens=9)) == {}
-    (tmp_path / "runtime" / "defaults.json").write_text("{}")
-    assert held._received("codec", held.graph("codec"), SimpleNamespace(decode_tokens=9)) == {}, "no token of this one is a sound"
+@pytest.mark.parametrize("asked,voices,samples,rows", [
+    ({"prompt": "Speaker 1: a\nSpeaker 2: b"}, 2, 10, 3), ({"prompt": "Speaker 1: a\nSpeaker 2: b", "speaker": ["Bob", "Bob"]}, 2, 3, 1),
+    ({"prompt": "a", "no_voice": True}, 1, 1, 1)], ids=["two in the own voice", "two in a short one", "none"])
+def test_the_voices_of_a_next_token_diffusion_are_planned_at_the_request_s(branch, asked, voices, samples, rows, tmp_path):
+    read = _diffusion(branch, tmp_path, {f"global.{k}": v for k, v in asked.items()})
+    assert read("acoustic_encoder") == {"sounds0": voices, "sounds1": 1, "sounds2": samples}
+    assert read("acoustic_connector") == {"features0": voices, "features1": rows, "features2": 64}

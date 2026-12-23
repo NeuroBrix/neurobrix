@@ -16,6 +16,7 @@ inputs:
     - flag: "--reference-audio"
     - flag: "--reference-text"    # the words that recording says
     - flag: "--speaker"
+    - flag: "--no-voice"    # a model that takes a voice for each speaker finds them alone
     - flag: "--language"
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps

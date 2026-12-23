@@ -29,8 +29,8 @@ from neurobrix.core.runtime_values import resolve
 
 #: the flows that read their whole prompt in one pass, whatever the chunk a session's plan priced
 ONE_PASS = ("dual_ar", "next_token_diffusion")
-#: what a request says of the voice to speak in, as the run's variables
-VOICE = ("mode", "speaker", "reference_audio", "reference_text")
+#: what a request says of the text to speak and of the voices to speak it in, as the run's variables
+VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text")
 #: the request's axes: the `InputConfig` field, and how a refusal names it
 AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_size": "batch"}
 

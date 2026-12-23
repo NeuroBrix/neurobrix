@@ -212,14 +212,14 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
                       system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
-    variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; a text prompt
+    variables), or for a next-token diffusion (its speakers' lines and voices); None for another flow. Prism's `seq_len`; a text prompt
     and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
     flow = (topology.get("flow") or {}).get("type")
     if flow == "next_token_diffusion":
-        from neurobrix.core.flow.audio_utils import speaker_prompt_ids
-        return len(speaker_prompt_ids(container_tokenizer(root), prompt, defaults))
+        from neurobrix.core.flow.speaker_voices import spoken_script
+        return len(spoken_script(container_tokenizer(root), topology, root, defaults, {**(voice or {}), "global.prompt": prompt}).ids)
     if flow == "dual_ar":
         from neurobrix.core.flow.dual_ar import prompt_length
         return prompt_length(topology, defaults, container_tokenizer(root), {"global.prompt": prompt, **(voice or {})})

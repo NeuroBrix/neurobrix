@@ -7,7 +7,6 @@ import pytest
 
 from neurobrix.core.flow.audio_utils import (
     apply_tts_template,
-    check_reference_audio_component,
     dual_ar_prompt_ids,
     has_reference_audio_cloning,
 )
@@ -89,11 +88,6 @@ def test_the_gates_of_a_reference_sound():
     assert has_reference_audio_cloning(topo_incomplete, {"ve"}) is False
     topo_complete = {"flow": {"speech": {"components": {"speaker_encoder": "campplus", "speech_tokenizer": "s3_tok"}}}}
     assert has_reference_audio_cloning(topo_complete, {"campplus", "s3_tok"}) is True
-
-    # An encoder the container holds and the flow does not run is refused; with none declared there is nothing to refuse
-    check_reference_audio_component({"global.reference_audio": "a.wav"}, set(), required_components=("codec.encoder",), flow_name="dual_ar")
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        check_reference_audio_component({"global.reference_audio": "a.wav"}, {"codec.encoder"}, required_components=("codec.encoder",), flow_name="dual_ar")
 
 
 def test_pytekken_initializes_its_cache():

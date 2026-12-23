@@ -135,13 +135,25 @@ def _add_run_input_args(p):
     p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
 
 
+class _OneOrSeveral(argparse.Action):
+    """An option a request may give several times: its value, or the list of them in the order they were given."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        held = getattr(namespace, self.dest, None)
+        setattr(namespace, self.dest, values if held is None else [*(held if isinstance(held, list) else [held]), values])
+
+
 def _add_audio_speech_flags(p):
-    p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it)')
+    p.add_argument('--reference-audio', default=None, dest='reference_audio', action=_OneOrSeveral,
+                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); '
+                        'given again for each speaker of a text that has several')
     p.add_argument('--reference-text', default=None, dest='reference_text',
                    help='The words the --reference-audio recording says, for a model that reads the two together')
-    p.add_argument('--speaker', '--voice', default=None, dest='speaker',
-                   help='Voice or speaker preset id (tts, speech)')
+    p.add_argument('--speaker', '--voice', default=None, dest='speaker', action=_OneOrSeveral,
+                   help='Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, '
+                        'written "Speaker 1: ...", one turn a line')
+    p.add_argument('--no-voice', action='store_true', default=None, dest='no_voice',
+                   help='Give no voice to a model that takes one for each speaker: it finds them alone')
     p.add_argument('--language', default=None, dest='language',
                    help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
     p.add_argument('--task', default=None, dest='task',

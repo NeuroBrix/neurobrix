@@ -241,7 +241,8 @@ def test_the_two_options_are_read_where_the_container_can_imitate(tmp_path):
     del topology["components"]["codec.encoder"]
     assert settle(model, asked).unread == ("reference_audio", "reference_text")
     assert not has_reference_audio_cloning(topology, topology["components"])
-    other = Model("k", "tts", tmp_path, {"flow": {"type": "tts_llm"}, "components": {"voice_encoder": {}}}, {})
+    other = Model("k", "tts", tmp_path, {"components": {"ve": {}, "tok": {}}, "flow": {
+        "type": "tts_llm", "speech": {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}}}}, {})
     assert settle(other, asked).unread == ("reference_text",)      # it imitates the sound alone
 
 

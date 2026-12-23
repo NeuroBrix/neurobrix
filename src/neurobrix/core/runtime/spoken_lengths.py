@@ -39,11 +39,12 @@ def spoken_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Cal
     return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows), comp)
 
 
-def next_token_shapes(topology: Mapping[str, Any], comp: str,
-                      graph: Callable[[str], Mapping[str, Any]]) -> Dict[str, List[int]]:
+def next_token_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
+                      request: Mapping[str, Any]) -> Dict[str, List[int]]:
     """{input name of `comp`: its shape} when `comp` runs beside the decoder of a next-token diffusion, one sound latent a
     step: the head on that latent in its two guidance passes, the sound tokenizer on it, the feature tokenizer on the piece
-    of sound it makes, each connector on one row. Empty for any other component."""
+    of sound it makes, each connector on one row. Before the first step the encoder reads the voices of the `request`, and
+    the sound's connector their latents. Empty for any other component."""
     from neurobrix.core.runtime.connections import output_extents
     from neurobrix.core.runtime.lm_facts import next_token_parts
     if (topology.get("flow") or {}).get("type") != "next_token_diffusion":
@@ -51,7 +52,11 @@ def next_token_shapes(topology: Mapping[str, Any], comp: str,
     parts = next_token_parts(topology)
     if comp == parts.diffusion_head:
         return _at(graph(comp), {0: 2})
-    if comp in (parts.acoustic_connector, parts.semantic_connector):
+    if comp in (parts.acoustic_encoder, parts.acoustic_connector):
+        from neurobrix.core.flow.speaker_voices import voices_shape
+        voices, samples, rows = voices_shape(topology, cache_path, request)
+        return _at(graph(comp), {0: max(voices, 1), 2: max(samples, 1)} if comp == parts.acoustic_encoder else {0: max(voices, 1), 1: max(rows, 1)})
+    if comp == parts.semantic_connector:
         return _at(graph(comp), {0: 1, 1: 1})
     latent = _at(graph(parts.acoustic_tokenizer), {0: 1, 2: 1})
     if comp == parts.acoustic_tokenizer:

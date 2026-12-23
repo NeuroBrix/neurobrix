@@ -184,14 +184,14 @@ def _bind_draws(args, inputs: dict) -> None:
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "language", "task", "reference_audio", "reference_text"):
+    for name in ("speaker", "no_voice", "language", "task", "reference_audio", "reference_text"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
 
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
-    for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
         val = getattr(args, attr, None)
         if val is not None:
@@ -637,7 +637,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
-    _voice = {f"global.{name}": given for name in ("reference_audio", "reference_text", "speaker")
+    _voice = {f"global.{name}": given for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")
               if (given := getattr(args, name, None)) is not None}
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
@@ -962,8 +962,8 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
     if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
         log.info(f"--input is not read by {model.name}: ignored")
     settled = settle(model, vars(args))
-    for name in settled.unread:
-        setattr(args, name, None)
+    for name, value in {**dict.fromkeys(settled.unread), **settled.first}.items():
+        setattr(args, name, value)
     if settled.said:
         log.info(settled.said)
     if required:

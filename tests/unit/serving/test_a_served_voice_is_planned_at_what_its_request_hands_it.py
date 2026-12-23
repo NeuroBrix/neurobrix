@@ -39,7 +39,7 @@ def asked(request, tmp_path, monkeypatch):
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(DEFAULTS))
     bindings = branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     monkeypatch.setattr(bindings, "sound_inputs", lambda self, comp: {
-        "wave": [1, len(self.voice["global.reference_audio"]), 4]} if comp == "ear" and self.voice else {})
+        "wave": [1, len(self.voice["global.reference_audio"]), 4]} if comp == "ear" and "global.reference_audio" in self.voice else {})
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda _root, prompt, *_a, **_k: len(prompt))
     monkeypatch.setattr(branch_door.module("prism", "request_config"), "request_batch", lambda *_a: (1, None))
 
@@ -74,7 +74,7 @@ def test_a_longer_recording_to_copy_is_planned_and_a_shorter_one_is_not(asked):
     assert asked({"prompt": "a", "reference_audio": "a" * CLIP, "reference_text": "w"}) is None
     longer = asked({"prompt": "a", "reference_audio": "a" * (CLIP + 1), "reference_text": "w", "speaker": "ana"})
     assert longer.seq_len == PLANNED and longer.flow.container_name == "org/m" and longer.decode_tokens == 7
-    assert longer.flow.voice == {"global.reference_audio": "a" * (CLIP + 1), "global.reference_text": "w", "global.speaker": "ana"}
+    assert longer.flow.voice == {"global.prompt": "a", "global.reference_audio": "a" * (CLIP + 1), "global.reference_text": "w", "global.speaker": "ana"}
     long = {"reference_audio": "a" * (CLIP + 1)}
     assert asked({"prompt": "a" * (PLANNED + 1), "max_tokens": 5, **long}, flow="vlm").seq_len == PLANNED, "its prompt is cut in chunks"
     assert asked({"prompt": "a", "max_tokens": 5, **long}).decode_tokens == 5

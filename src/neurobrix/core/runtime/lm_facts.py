@@ -81,17 +81,18 @@ def head_component(topology: Mapping[str, Any]) -> Optional[str]:
 
 class NextTokenParts(NamedTuple):
     """The components a next-token diffusion runs beside its decoder: the head that denoises one sound latent, the
-    tokenizer that turns latents into sound and the one that reads features of a sound, and the connector of each to
-    the decoder's width."""
+    tokenizer that turns latents into sound, the encoder that turns a voice to speak in into latents, the tokenizer that
+    reads features of a sound, and the connector of each to the decoder's width."""
     diffusion_head: str
     acoustic_tokenizer: str
+    acoustic_encoder: str
     semantic_tokenizer: str
     acoustic_connector: str
     semantic_connector: str
 
 
 def next_token_parts(topology: Mapping[str, Any]) -> NextTokenParts:
-    """The parts the container names (contract 2.6 `flow.next_token_diffusion.components`, amendment 39)."""
+    """The parts the container names (contract 2.6 `flow.next_token_diffusion.components`, amendments 39 and 47)."""
     where = "topology.json flow.next_token_diffusion"
     flow = read_fact(topology, "flow", where="topology.json", kind=dict)
     block = read_fact(flow, "next_token_diffusion", where="topology.json flow", kind=dict)

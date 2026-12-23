@@ -30,7 +30,7 @@ via `uncond + scale*(cond - uncond)`. The head formula's neutral scale disables 
 import time
 from functools import cached_property
 import numpy as np
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import nbxtensor
 from nbxtensor import DType, Tensor
@@ -49,8 +49,8 @@ from neurobrix.core.flow.shared_steps import (   # both branches
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
-from neurobrix.core.flow.audio_utils import (most_spoken_steps, refuses_a_cloned_voice_without_its_clip, speech_diffusion_ids,
-                                              speaker_prompt_ids)
+from neurobrix.core.flow.audio_utils import most_spoken_steps, speech_diffusion_ids
+from neurobrix.core.flow.speaker_voices import SpokenScript, spoken_script, voice_draws
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
@@ -96,9 +96,11 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         """The decoder of the control tokens, as the container names it (`lm_facts.lm_component`)."""
         return lm_component(self.ctx.pkg.topology)
 
-    def _components(self) -> List[str]:
-        """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors."""
-        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *self._parts) if c is not None]
+    def _components(self, voices: bool = True) -> List[str]:
+        """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors, and
+        the encoder of the voices when it speaks in some."""
+        parts = [c for role, c in self._parts._asdict().items() if voices or role != "acoustic_encoder"]
+        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *parts) if c is not None]
 
     def _logits_head(self) -> LogitsHead:
         return LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
@@ -116,7 +118,6 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         return self._step_convention()["cfg_formula"]
 
     # ─── public entry ──────────────────────────────────────────────────────────
-    @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         defaults = self.ctx.pkg.defaults
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
@@ -152,17 +153,19 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         if prompt is None or prompt == "":
             raise RuntimeError("ZERO FALLBACK: next_token_diffusion requires --prompt text.")
 
-        prompt_ids = speaker_prompt_ids(tok, prompt, defaults)
+        script = spoken_script(tok, self.ctx.pkg.topology, self.ctx.pkg.cache_path, defaults, _ov)
+        prompt_ids = script.ids
         max_steps = most_spoken_steps(_ov, defaults, len(prompt_ids))
         _log.debug(f"   [{self._lm}] prompt tokens ({len(prompt_ids)}): ...{prompt_ids[-12:]}")
 
-        for comp in self._components():
+        voices = script.sounds is not None
+        for comp in self._components(voices):
             self._ensure_weights_loaded(comp)
 
         with self.ctx.open_stream(self._parts.acoustic_tokenizer, (1, 1)) as acoustic, self.ctx.open_stream(
                 self._parts.semantic_tokenizer, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
             emitted_tokens, audio_chunks, n_diffusion, step, start = self._generate_kv(
-                prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
+                script, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
                 valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias, acoustic, semantic)
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{self._lm}] {step + 1} steps, {n_diffusion} speech_diffusion tokens in {elapsed:.0f}ms")
@@ -180,13 +183,13 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         self.ctx.variable_resolver.resolved["global.output_audio"] = waveform
 
         if not self.ctx.persistent_mode:
-            for comp in self._components():
+            for comp in self._components(voices):
                 self._unload_component_weights(comp)
             release_flow_memory(self.ctx.primary_device)
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
-    def _generate_kv(self, prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id,
+    def _generate_kv(self, script: SpokenScript, speech_start_id, speech_end_id, speech_diffusion_id,
                      eos_token_id, valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim,
                      scaling, bias, acoustic, semantic):
         """Decoder plan: the LM as a KV-cached decoder (the autoregressive
@@ -199,7 +202,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         from neurobrix.triton.flow.autoregressive import TritonAutoregressiveHandler
         ar = TritonAutoregressiveHandler(self.ctx, self._execute_component,
                                          self._ensure_weights_loaded, self._unload_component_weights)
-        session = ar._create_session()
+        session, prompt_ids = ar._create_session(), script.ids
         token_rows = TokenRows(self.ctx, self._ensure_weights_loaded, token_table(self.ctx.pkg.topology, self._lm))
         logits_of = self._logits_head()
         _nbx_device.select(parse_device_idx(self.ctx.primary_device))
@@ -218,7 +221,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         # what the step before this one fed the LM (the prompt ends on speech_start), and whether the negative context
         # reopens on it: the creator empties it at every speech_start (modeling_vibevoice_inference.py L547-564)
         fed_token, fed_embed, neg_reopens = speech_start_id, None, True
-        last_hidden = self._last_hidden(session.prefill(ids(prompt_ids), 1))              # [1,H]
+        embeds = self._with_the_voices(script, lambda: token_rows([prompt_ids]), scaling, bias)
+        last_hidden = self._last_hidden(session.prefill(ids(prompt_ids), 1, ids=prompt_ids, embeds=embeds))   # [1,H]
         seq = len(prompt_ids)
         dummy = ids([0])
         for step in range(max_steps):
@@ -290,6 +294,26 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         if hidden.ndim == 3:
             return hidden.select(1, hidden.shape[1] - 1).contiguous()
         return hidden.contiguous()
+
+    def _with_the_voices(self, script: SpokenScript, rows_of_the_ids, scaling: float, bias: float) -> Optional[Tensor]:
+        """The prompt's rows [1,S,H], a voice's own in its places; None for a prompt without a voice. The creator encodes
+        the voices as one batch, then draws them around their means: one normal a voice for how far, one a number."""
+        if script.sounds is None:
+            return None
+        name, embeds = self._parts.acoustic_encoder, rows_of_the_ids()
+        executor, (drawn_in, scale) = self.ctx.executors[name], voice_draws(self.ctx.pkg.topology, self.ctx.pkg.cache_path, name)
+        mean = _to_numpy(sole_output(executor.run({sole_input_name(executor, name): Tensor.from_numpy(script.sounds)}), name))
+        far = _to_numpy(run_stream.normal((len(mean),), getattr(DType, drawn_in))) * np.float32(scale)
+        latents = mean + far[:, None, None] * _to_numpy(run_stream.normal(mean.shape, getattr(DType, drawn_in)))      # [voices, frames, vae]
+        rows = self._connector(self._parts.acoustic_connector, (latents + np.float32(bias)) * np.float32(scaling))
+        pieces, read, places = [], 0, iter(script.places)
+        for voice, count in enumerate(script.frames):
+            first = next(places)
+            pieces += [embeds[:, read:first], rows[voice:voice + 1, :count].to(embeds.nbx_dtype)]
+            read = first + count
+            for _ in range(count - 1):
+                next(places)
+        return nbxtensor.cat([*pieces, embeds[:, read:]], 1)
 
     # ─── diffusion sampling (Tensor + zero-torch scheduler/CFG) ─────────────
     def _sample_speech_tokens(self, pos_cond_np, neg_cond_np, cfg_scale, ddpm_steps, vae_dim) -> Tensor:

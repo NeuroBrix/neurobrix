@@ -200,10 +200,10 @@ def test_a_next_token_diffusion_keeps_its_negative_context_off_its_neutral_scale
     assert decode_sequences(NEXT_TOKEN, {"guidance_scale": scale}, None, root) == sequences
 
 
-def test_a_next_token_diffusion_runs_the_five_parts_its_container_names():
+def test_a_next_token_diffusion_runs_the_six_parts_its_container_names():
     from neurobrix.core.runtime.lm_facts import next_token_parts
     named = {part: f"c{i}" for i, part in enumerate(("diffusion_head", "acoustic_tokenizer", "semantic_tokenizer",
-                                                     "acoustic_connector", "semantic_connector"))}
+                                                     "acoustic_connector", "semantic_connector", "acoustic_encoder"))}
 
     def parts(**given):
         return next_token_parts(decoding("next_token_diffusion", "lm", components=named.values(), next_token_diffusion={

@@ -190,13 +190,11 @@ def test_tts_voices_and_reference_audio_cloning(tmp_path):
         c_clone,
         manifest={"family": "tts", "components": topo_full["components"]},
         topology=topo_full,
-        defaults={"voice": {"reference_clip_required": True}},
     )
     caps_c = describe_container_capabilities(c_clone)
     assert caps_c["inputs"]["reference_audio"] is True
     assert caps_c["controls"]["voices"]["cloning"] is True
     assert caps_c["controls"]["voices"]["cloning"] == has_reference_audio_cloning(topo_full, list(topo_full["components"]))
-    assert "voice" not in caps_c["defaults"]
 
     # Parity across dual_ar / ntd / preset-only flows
     for flow_name in ("dual_ar", "next_token_diffusion", "audio"):

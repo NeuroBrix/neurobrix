@@ -33,10 +33,12 @@ class Model(NamedTuple):
 class Settled(NamedTuple):
     """`mode`, what the request runs as; `unread`, the names (as the request carries them) of what the model does not
     read; `said`, the line that tells it and how a recorded voice is used where that is not the mode's own way, None when
-    there is nothing to tell."""
+    there is nothing to tell; `first`, the value kept (by the request's names) of what was given several times to a model
+    that reads it once."""
     mode: Optional[str]
     unread: Tuple[str, ...]
     said: Optional[str]
+    first: Mapping[str, Any]
 
 
 class MissingInput(RuntimeError):
@@ -57,7 +59,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "video_frames": "--video-frames", "picture_first": "--picture-first",
          "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
-         "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "speaker": "--speaker", "no_voice": "--no-voice", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength"}
@@ -70,8 +72,8 @@ MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "n
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
-#: The components a sound to imitate is read by, beside those of `flow.speech.components`.
-REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
+#: What may be given several times, a voice for each speaker of the text.
+SEVERAL = ("speaker", "reference_audio")
 
 
 def model_of(cache_path: Any, manifest: Mapping[str, Any], topology: Mapping[str, Any],
@@ -163,6 +165,8 @@ def _hears(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.audio_utils import has_shipped_voicepack
+    if _finds_its_voices_alone(m, given):
+        return False
     speech = m.flow.get("speech") or {}
     return bool(m.defaults.get("voices") or "{voice}" in (m.defaults.get("tts_prompt_template") or "")
                 or "{voice}" in (m.defaults.get("speaker_tag_template") or "")
@@ -171,8 +175,16 @@ def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.audio_utils import has_reference_audio_cloning
-    components = m.topology.get("components") or {}
-    return has_reference_audio_cloning(m.topology, components) or any(c in components for c in REFERENCE_ENCODERS)
+    return has_reference_audio_cloning(m.topology, m.topology.get("components")) and not _finds_its_voices_alone(m, given)
+
+
+def _speaks_for_several(m: Model, given: Mapping[str, Any]) -> bool:
+    """A text of several speakers, each in a voice of its own, or in the ones the model finds alone."""
+    return m.flow.get("type") == "next_token_diffusion"
+
+
+def _finds_its_voices_alone(m: Model, given: Mapping[str, Any]) -> bool:
+    return "no_voice" in given and _speaks_for_several(m, given)
 
 
 def _reads_the_words_of_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
@@ -276,7 +288,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "picture_first": _draws_a_picture_first, "aspect_ratio": _draws_a_picture_first,
     "video_at": _chooses_its_part, "video_frames": _chooses_its_part,
-    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
+    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
@@ -314,13 +326,17 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         unread.append("strength")
     unread.sort(key=asked.index)
     said = []
+    first = {} if _speaks_for_several(model, given) else {
+        o: kept[o][0] for o in SEVERAL if o in kept and o not in unread and isinstance(kept[o], (list, tuple))}
+    if more := [FLAGS[o] for o in first if len(kept[o]) > 1]:
+        said.append(f"{model.name} speaks in one voice: the first {' and the first '.join(more)} is read, the others are ignored")
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if unread:
         one = len(unread) == 1
         said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
                     f"{f' in mode {mode}' if mode else ''}: ignored")
-    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None)
+    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None, {names[o]: v for o, v in first.items()})
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:

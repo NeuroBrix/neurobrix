@@ -188,7 +188,7 @@ def test_a_voice_is_read_by_a_model_that_has_some(tmp_path):
     asked = {"prompt": "hi", "speaker": "tara", "reference_audio": "a.wav"}
     named = _container(tmp_path / "a", "tts", {"type": "tts_llm"}, defaults={"voices": ["tara"]})
     assert settle(named, asked).unread == ("reference_audio",)
-    cloned = _container(tmp_path / "b", "tts", {"type": "dual_ar"}, components=("codec.encoder",))
+    cloned = _container(tmp_path / "b", "tts", {"type": "dual_ar", "dual_ar": {"reference": {"component": "codec.encoder"}}}, components=("codec.encoder",))
     assert settle(cloned, asked).unread == ("speaker",)
 
 
@@ -404,9 +404,9 @@ def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypa
     routes.audio_speech(door, None, body)
     assert seen == [("audio", {"prompt": "hi"})]
     held = _container(tmp_path / "b", "tts", {"type": "tts_llm"}, components=("voice_encoder",))
-    door, seen = _http(monkeypatch, tmp_path / "b", held)
-    with pytest.raises(errors.ApiError, match="reference_audio"):
-        routes.audio_speech(door, None, body)
+    door, seen = _http(monkeypatch, tmp_path / "b", held)              # a component no flow names as its encoder of voices
+    routes.audio_speech(door, None, body)
+    assert seen == [("audio", {"prompt": "hi"})]
 
 
 def test_the_speech_route_takes_a_voice_with_its_words(monkeypatch, tmp_path):
@@ -456,7 +456,7 @@ def test_an_option_two_rules_leave_unread_is_named_once(tmp_path):
 def test_an_answer_in_a_voice_of_the_container_reads_what_a_question_holds(tmp_path):
     model = _aloud(tmp_path)
     asked = {"prompt": "hi", "mode": "audio", "system": "be brief", "audio": "b.wav", "speaker": "ami", "temperature": 0.5}
-    assert settle(model, asked)[1:] == ((), None)
+    assert settle(model, asked)[1:] == ((), None, {})
     assert settle(model, {**asked, "reference_text": "my words"}).unread == ("reference_text",)
     refuse_a_missing_input(model, asked, "audio")
     text = settle(model, {**GIVEN, "mode": "text"})
@@ -559,3 +559,25 @@ def test_a_model_that_hears_is_given_a_sound_or_a_text(tmp_path):
     refuse_a_missing_input(without_a_template, {"audio": "a.wav"}, None)
     with pytest.raises(MissingInput, match="has no chat template"):
         refuse_a_missing_input(without_a_template, {"prompt": "why?"}, None)
+
+
+def test_the_speech_route_takes_a_voice_for_each_speaker(monkeypatch, tmp_path):
+    from pathlib import Path
+    from neurobrix.core.runtime.request_options import Model
+    from neurobrix.serving.openai_api import errors, routes
+    from tests.unit.decoder_facts import decoding
+    from tests.unit.voice_facts import DEFAULTS
+    held = Model("speaker", "tts", tmp_path, decoding("next_token_diffusion", "lm"), DEFAULTS)
+    door, seen = _http(monkeypatch, tmp_path, held)
+    sounds = [f"data:audio/wav;base64,{data}" for data in ("AAAA", "BBBB")]
+    body = {"model": "m", "input": "hi", "voice": ["Ana", "Bob"], "reference_audio": sounds}
+    routes.audio_speech(door, None, body)
+    (_, got), = seen
+    assert got["speaker"] == ["Ana", "Bob"] and len({Path(p) for p in got["reference_audio"]}) == 2
+    routes.audio_speech(door, None, {"model": "m", "input": "hi", "voice": "Ana", "no_voice": True})
+    assert seen[1] == ("audio", {"prompt": "hi", "no_voice": True})
+    routes.audio_speech(door, None, {"model": "m", "input": "hi", "no_voice": False})
+    assert seen[2] == ("audio", {"prompt": "hi"})
+    for wrong in ({"voice": ["Ana", 3]}, {"no_voice": "yes"}):
+        with pytest.raises(errors.ApiError, match=next(iter(wrong))):
+            routes.audio_speech(door, None, {"model": "m", "input": "hi", **wrong})

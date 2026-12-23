@@ -30,11 +30,6 @@ S1 = {"temperature": 0.7, "top_p": 0.7, "repetition_penalty": 1.2, "repetition_w
       "codebook_size": 4096, "residual_codebook_size": 1024}
 
 
-def _words(text, add_special):
-    """One id per whitespace word (its length), a BOS 0 first when the specials are asked for."""
-    return ([0] if add_special else []) + [len(w) for w in text.split()]
-
-
 # -- max_tokens null: the window the prompt leaves ---------------------------------------------------------------
 
 def test_a_null_bound_is_the_window_the_prompt_leaves():
@@ -73,27 +68,13 @@ def test_a_prompt_that_fills_the_window_is_refused():
         window_bound(VV, 64)
 
 
-# -- VibeVoice: control ids and prompt texts ---------------------------------------------------------------------
+# -- VibeVoice: control ids ---------------------------------------------------------------------
 
 def test_the_speech_ids_are_the_containers():
     assert AU.speech_diffusion_ids(VV, "vv") == (151652, 151653, 151654)
     for key in AU.SPEECH_DIFFUSION_ID_KEYS:
         with pytest.raises(ContractRefusal, match=key):
             AU.speech_diffusion_ids({k: v for k, v in VV.items() if k != key}, "vv")
-
-
-def test_the_prompt_is_the_creators_processor():
-    ids = AU.speech_diffusion_prompt_ids(_words, VV, "  a bb  ", "vv")
-    # system WITH the specials (BOS 0), then the headers and the speaker line without; text stripped; speaker 0
-    assert ids == [0, 6, 5] + [4, 6] + [7, 3, 2] + [6, 7] + [151652]
-    for key in ("tts_system_prompt", "tts_text_header", "tts_speaker_line", "tts_speech_header"):
-        with pytest.raises(ContractRefusal, match=key):
-            AU.speech_diffusion_prompt_ids(_words, {k: v for k, v in VV.items() if k != key}, "a", "vv")
-
-
-def test_a_speaker_line_without_its_text_place_is_refused():
-    with pytest.raises(RuntimeError, match="tts_speaker_line"):
-        AU.speech_diffusion_prompt_ids(_words, dict(VV, tts_speaker_line=" Speaker 0:\n"), "a", "vv")
 
 
 # -- s1-mini: sampling, window, sizes ----------------------------------------------------------------------------
@@ -133,7 +114,7 @@ def test_each_speech_diffusion_twin_reads_the_facts(path):
     for spelled in ("<|vision_start|>", "<|vision_end|>", "<|vision_pad|>", "Speaker 0", "Speech output"):
         assert spelled not in text, spelled
     calls = _calls(path)
-    assert {"speech_diffusion_ids", "speaker_prompt_ids", "most_spoken_steps"} <= calls
+    assert {"speech_diffusion_ids", "spoken_script", "most_spoken_steps"} <= calls
 
 
 @pytest.mark.parametrize("path", DUAL_AR_TWINS, ids=lambda p: p.parts[-3])

@@ -49,7 +49,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", 
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video",
                "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
+_SPEECH_KEYS = {"model", "input", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"}
@@ -996,6 +996,7 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     settled = settle(model, params, mode_required=False)
     for name in settled.unread:
         del params[name]
+    params.update(settled.first)
     if settled.said:
         _log.info(settled.said)
     try:
@@ -1160,6 +1161,10 @@ def audio_voices(door) -> Dict[str, Any]:
             "data": [{"object": "voice", **v} for v in listing["voices"]]}
 
 
+def _each(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else [value]
+
+
 def audio_speech(door, handler, body) -> bytes:
     _check_keys(body, _SPEECH_KEYS, "/v1/audio/speech")
     model = _model(door, body)
@@ -1178,7 +1183,14 @@ def audio_speech(door, handler, body) -> bytes:
                                    f"its default: {', '.join(voices)}", param="voice")
     params: Dict[str, Any] = {"prompt": body["input"], **served.mode_arg(mode)}
     if body.get("voice") is not None:
+        if not all(isinstance(v, str) for v in _each(body["voice"])):
+            raise errors.ApiError(400, "`voice` must be a voice's name, or a list of them, one a speaker", param="voice")
         params["speaker"] = body["voice"]
+    if body.get("no_voice") is not None:
+        if not isinstance(body["no_voice"], bool):
+            raise errors.ApiError(400, "`no_voice` must be true or false", param="no_voice")
+        if body["no_voice"]:
+            params["no_voice"] = True
     if body.get("language") is not None:
         params["language"] = str(body["language"])
     for key, dst, kind, lo in (
@@ -1203,13 +1215,15 @@ def audio_speech(door, handler, body) -> bytes:
         except RuntimeError as exc:
             raise errors.ApiError(400, str(exc), param="language") from exc
     if "reference_audio" in params:
-        from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url
-        if not served_capabilities(door).get("controls", {}).get("voices", {}).get("cloning"):
-            raise errors.unsupported("reference_audio", "the engine does not run this model's reference encoder")
+        from neurobrix.serving.openai_api.media_params import spool_data_url
         spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         if spool is not None:
-            params["reference_audio"] = str(spool_data_url(body["reference_audio"], spool, kind="audio", param="reference_audio", default_ext=".wav"))
+            sounds = []
+            for n, sound in enumerate(_each(params["reference_audio"])):
+                (folder := spool / str(n)).mkdir()
+                sounds.append(str(spool_data_url(sound, folder, kind="audio", param="reference_audio", default_ext=".wav")))
+            params["reference_audio"] = sounds if len(sounds) > 1 else sounds[0]
         return _binary(door, handler, "/v1/audio/speech", mode, params, ".wav")
     finally:
         if spool is not None:
