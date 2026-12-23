@@ -100,7 +100,7 @@ def _flow_of(voice, planned, topology, cache_path, sound: Optional[str] = None) 
 def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[Any]:
     """`planned` with the voice and the prompt of a request to speak, None when the plan in force already holds them."""
     from neurobrix.core.flow.speech_cfm import causal_ar_bucket
-    from neurobrix.core.runtime.prompt_length import run_prompt_tokens
+    from neurobrix.core.runtime.prompt_length import model_context_window, run_prompt_tokens
     from neurobrix.core.flow.base import requests_speech
     kind = topology["flow"].get("type")
     one_pass = kind in ONE_PASS and params.get("prompt")
@@ -113,9 +113,10 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
-        window = defaults["lm_config"]["max_position_embeddings"]
-        # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again
-        asked = dataclasses.replace(asked, seq_len=max(planned.seq_len or 0, min(causal_ar_bucket(rows), window)))
+        # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again; within
+        # the window of a model that declares one (a voice is held by its tables of positions, checked where they are read)
+        held = causal_ar_bucket(rows)
+        asked = dataclasses.replace(asked, seq_len=max(planned.seq_len or 0, min(held, model_context_window(defaults) or held)))
     return asked if _another_decoder(asked, planned) or _outgrows(asked, planned, topology) else None
 
 

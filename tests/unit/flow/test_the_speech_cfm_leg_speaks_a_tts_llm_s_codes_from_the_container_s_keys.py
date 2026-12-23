@@ -248,7 +248,7 @@ def _torch_leg(monkeypatch):
     import neurobrix.pytorch.core.flow.speech_cfm as leg_mod
     return (leg_mod.SpeechCFMLeg, lambda t: t.detach().float().numpy() if t.dtype.is_floating_point else t.numpy(),
             lambda a: torch.from_numpy(np.ascontiguousarray(a)), torch.float32,
-            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, "cpu", [1, 2]))
+            lambda leg, codes, seed=SEED, dropped=0: leg.token2wav(codes, seed, "cpu", [1, 2], dropped))
 
 
 def _triton_leg(monkeypatch):
@@ -259,16 +259,16 @@ def _triton_leg(monkeypatch):
     monkeypatch.setattr(nbxtensor, "cat", lambda ts, dim=0: _T(np.concatenate([t.data for t in ts], axis=dim)))
     monkeypatch.setattr(nbxtensor, "zeros", lambda shape, dtype=None, device=None: _T(np.zeros(shape, np.float32)))
     return (leg_mod.SpeechCFMLeg, lambda t: t.data, _T, nbxtensor.DType.float32,
-            lambda leg, codes, seed=SEED: leg.token2wav(codes, seed, 0, [1, 2]))
+            lambda leg, codes, seed=SEED, dropped=0: leg.token2wav(codes, seed, 0, [1, 2], dropped))
 
 
 BRANCHES = pytest.mark.parametrize("branch", [_torch_leg, _triton_leg], ids=["pytorch", "triton"])
 
 
-def _speak(branch, monkeypatch, tmp_path, sp, seed=SEED, **kw):
+def _speak(branch, monkeypatch, tmp_path, sp, seed=SEED, dropped=0, **kw):
     leg_cls, to_np, from_np, dtype, call = branch(monkeypatch)
     engine, calls = _engine(tmp_path, sp, to_np, from_np, dtype, **kw)
-    call(leg_cls(engine), list(CODES), seed)
+    call(leg_cls(engine), list(CODES), seed, dropped)
     return engine.ctx.variable_resolver.resolved, calls
 
 
@@ -337,6 +337,17 @@ def test_an_encoder_that_takes_the_reference_mel_but_returns_no_conds_is_refused
 def test_the_leg_refuses_a_vocoder_block_without_a_solver_fact(branch, key, monkeypatch, tmp_path):
     with pytest.raises(ContractRefusal, match=f"vocoder has no '{key}'"):
         _speak(branch, monkeypatch, tmp_path, _speech(vocoder=_without(key)))
+
+
+@BRANCHES
+def test_the_sound_of_the_last_code_is_made_and_not_given(branch, monkeypatch, tmp_path):
+    """resemble-ai/chatterbox@ab55923c mtl_tts.py:349-352: the vocoder hears every code, the sound is cut after it."""
+    sp = _speech({**CONTAINER_SPEECH["vocoder"], "ref_hop_length": MEL})
+    whole, _ = _speak(branch, monkeypatch, tmp_path, sp)
+    cut, calls = _speak(branch, monkeypatch, tmp_path, sp, dropped=1)
+    whole, cut = _np(whole["global.output_audio"]), _np(cut["global.output_audio"])
+    assert len(whole) == len(CODES) * 2 * MEL and np.array_equal(cut, whole[:(len(CODES) - 1) * 2 * MEL])
+    assert calls["enc"][0]["token"].tolist() == [[1, 2, 3] + CODES]
 
 
 @BRANCHES

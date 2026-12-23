@@ -129,7 +129,8 @@ def _projection_passes(cache_path, projection: str, tower: Mapping[str, Any], pa
 
 
 def _encoder_passes(topology, cache_path, comp, graph, imitated: str) -> List[Mapping[str, np.ndarray]]:
-    """The passes of the encoders of a speech leg a voice to imitate goes through (its fingerprint, its codes, and the windows of a speech model that hears the voice too)."""
+    """The passes of the encoders of a speech leg a voice to imitate goes through (its fingerprint, its codes, and the
+    windows of a speech model that hears the voice too)."""
     from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, token_mel_inputs
     flow, held = topology.get("flow") or {}, SimpleNamespace(_dag=None)
 

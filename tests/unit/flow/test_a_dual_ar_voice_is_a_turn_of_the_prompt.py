@@ -93,7 +93,7 @@ def _run(branch, monkeypatch, request, persistent=False, topology=None):
         logits[0, -1, STOP if len(calls) > 1 else BEGIN + 5] = 9.0
         return {"logits": tensor(logits), "hidden_states": tensor(np.zeros((1, positions, 2), np.float32))}
     grid = {"tensors": {"inp": {"input_name": "inp", "shape": [1, 4, 7]}}, "ops": {}, "input_tensor_ids": ["inp"]}
-    executors = {"codec.encoder": executor("codec.encoder", lambda _: {"codes": tensor(CODES)}, ENCODER),
+    executors = {"codec.encoder": executor("codec.encoder", lambda calls: {"codes": tensor(CODES + len(calls) - 1)}, ENCODER),
                  "model": executor("model", slow, grid),
                  "model.fast": executor("model.fast", lambda _: {"output": tensor(np.zeros((1, 3, 8), np.float32))}),
                  "codec.quantizer": executor("codec.quantizer", lambda _: {"output": tensor(np.zeros((1, 2, 1), np.float32))})}
@@ -123,6 +123,18 @@ def test_the_voice_is_encoded_first_and_its_turn_precedes_the_text(branch, tmp_p
     assert fed["model"][0]["inp"][0].T.tolist() == _said(MODALITY) + VOICE_TURN + TEXT_TURN
     assert fed["model"][1]["inp"][0].T.tolist()[:-1] == _said(MODALITY) + VOICE_TURN + TEXT_TURN
     assert order[:4] == ["+codec.encoder", "codec.encoder", "-codec.encoder", "+model"]
+
+
+@BRANCHES
+def test_each_recording_is_a_turn_before_the_text_in_the_order_given(branch, tmp_path, monkeypatch):
+    """fish-speech@d3df5050 inference.py:414-453: one turn a recording, each with its own words and its own codes."""
+    (tmp_path / "two").mkdir()
+    first, second = _voice(tmp_path), _voice(tmp_path / "two", samples=9)
+    fed, order = _run(branch, monkeypatch, {"global.reference_audio": [first, second], "global.reference_text": ["cd", "e"]})
+    assert [heard["x"].shape for heard in fed["codec.encoder"]] == [(1, 1, 24), (1, 1, 16)]
+    other = _said(70, 5) + [[BEGIN + 4, 4, 11, 21], [BEGIN + 2, 2, 12, 22], [BEGIN + 3, 3, 13, 23]] + _said(91)
+    assert fed["model"][0]["inp"][0].T.tolist() == _said(MODALITY) + VOICE_TURN + other + TEXT_TURN
+    assert order.count("+codec.encoder") == order.count("-codec.encoder") == 1, "the encoder is loaded once for them all"
 
 
 @BRANCHES
@@ -217,7 +229,7 @@ def test_a_missing_fact_of_the_reference_is_refused_by_name(key, tmp_path, monke
     monkeypatch.setattr(branch_door, "_CHOSEN", ["triton"])
     ctx = _ctx(_topology(**{key: None}), {"global.reference_audio": _voice(tmp_path), "global.reference_text": "cd"})
     with pytest.raises(ContractRefusal, match=key):
-        D.prompt_columns(ctx, [MODALITY], D.reference_turns(ctx, lambda *_: CODES), 3, BEGIN)
+        D.prompt_columns(ctx, [MODALITY], D.reference_turns(ctx, lambda *_: [CODES]), 3, BEGIN)
 
 
 def test_the_encoder_the_container_does_not_hold_and_a_missing_bound_are_refused(tmp_path):

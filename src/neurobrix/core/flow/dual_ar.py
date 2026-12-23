@@ -60,9 +60,9 @@ def _several(given: Any) -> List[str]:
     return [str(one) for one in (given if isinstance(given, (list, tuple)) else [given]) if one is not None and str(one).strip()]
 
 
-def reference_turns(ctx, run: Callable[[str, List[Tuple[str, np.ndarray, str]]], np.ndarray]) -> List[ReferenceTurn]:
-    """The request's reference voices as turns of the prompt, none without one. `run(component, inputs)` is the branch's
-    own: it runs the encoder on `inputs`, (name, array, dtype) each, and gives its codes back on the host."""
+def reference_turns(ctx, run: Callable[[str, List[List[Tuple[str, np.ndarray, str]]]], List[np.ndarray]]) -> List[ReferenceTurn]:
+    """The request's reference voices as turns of the prompt, none without one. `run(component, sounds)` is the branch's
+    own: it runs the encoder on each of `sounds`, its inputs as (name, array, dtype), and gives their codes on the host."""
     references = references_asked(ctx.variable_resolver.resolved)
     if not references:
         return []
@@ -71,10 +71,9 @@ def reference_turns(ctx, run: Callable[[str, List[Tuple[str, np.ndarray, str]]],
     component = held_component(read_fact(facts, "component", where=f"{WHERE}.reference", kind=str), "reference encoder",
                                ctx.executors)
 
-    def codes(path: str) -> np.ndarray:
-        bound = bound_inputs(component, ctx.executors[component], reference_sound(path, topology, defaults))
-        return np.asarray(run(component, bound), np.int64)[0]
-    return [ReferenceTurn(words, codes(path)) for path, words in references]
+    sounds = [bound_inputs(component, ctx.executors[component], reference_sound(path, topology, defaults)) for path, _ in references]
+    return [ReferenceTurn(words, np.asarray(codes, np.int64)[0])
+            for (_, words), codes in zip(references, run(component, sounds))]
 
 
 def prompt_length(topology: Mapping[str, Any], defaults: Mapping[str, Any], tokenizer, asked: Mapping[str, Any]) -> int:
