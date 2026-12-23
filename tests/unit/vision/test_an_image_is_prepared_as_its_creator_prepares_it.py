@@ -269,3 +269,12 @@ def test_the_block_of_each_creator_is_whole(tmp_path):
     for creator in FRONT_ENDS:
         assert json.loads(json.dumps(block_of(creator))) == FRONT_ENDS[creator]
         assert _read(tmp_path, creator, 300, 200).count > 0
+
+
+@pytest.mark.parametrize("creator, unit, kept", [("glm", 28, (56, 84)), ("gemma", 48, (96, 144))])
+def test_a_creator_who_does_not_resize_takes_whole_squares_alone(creator, unit, kept, tmp_path):
+    """One patch more on a side is a whole patch and no whole square of the places it is merged in."""
+    assert _read(tmp_path, creator, *kept, do_resize=False).count == kept[0] * kept[1] // unit ** 2
+    patch = FRONT_ENDS[creator]["patch_size"]
+    with pytest.raises(RuntimeError, match=f"is not made of whole squares of {unit}, and this model does not resize"):
+        _read(tmp_path, creator, kept[0] + patch, kept[1], do_resize=False)

@@ -63,7 +63,12 @@ def test_the_transparent_part_of_a_photo_shows_the_colour_its_creator_lays_under
 def test_an_upscaler_reads_it_and_plans_it_as_its_creator_does(lying, tmp_path, turned):
     root = _container(tmp_path / "c", {**UPSCALER, "exif_transpose": turned})
     pixels, _ = input_processor.load_upscale_image(str(lying), root)
-    assert pixels.shape[2:] == ((6, 4) if turned else (4, 6)) == input_processor.input_photo_size(root, str(lying))
+    size = (6, 4) if turned else (4, 6)
+    assert pixels.shape[2:] == size == input_processor.input_photo_size(root, str(lying))
+    from types import SimpleNamespace
+    from neurobrix.cli.commands import run
+    (root / "manifest.json").write_text('{"family": "upscaler"}')
+    assert run._request_image_hw(SimpleNamespace(input_image=str(lying)), root) == size
 
 
 @pytest.mark.parametrize("turned", [True, False])

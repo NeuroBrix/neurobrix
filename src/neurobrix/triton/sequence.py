@@ -1291,7 +1291,7 @@ class TritonSequence(SequenceSteps):
         gate_weight_ids = attrs["expert_gate_weight_ids"]
         up_weight_ids = attrs["expert_up_weight_ids"]
         down_weight_ids = attrs["expert_down_weight_ids"]
-        top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs.get("norm_topk_prob", True)
+        top_k, num_experts, norm_topk_prob = attrs["top_k"], attrs["num_experts"], attrs["norm_topk_prob"]
         choice_routing = attrs.get("choice_routing")
         choice_bias_slot = self._tid_to_slot[choice_routing["choice_bias_tid"]] if isinstance(choice_routing, dict) and choice_routing["choice_bias_tid"] is not None else None
 

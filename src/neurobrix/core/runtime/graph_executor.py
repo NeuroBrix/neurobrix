@@ -489,7 +489,7 @@ class GraphExecutor:
         """
         pass
 
-    def set_moe_config(self, norm_topk_prob: bool = True) -> None:
+    def set_moe_config(self, norm_topk_prob: bool) -> None:
         """Set MoE routing configuration from lm_config.
 
         TIMING FIX: MoE fusion runs in __init__ (before this is called) and
