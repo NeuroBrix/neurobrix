@@ -54,7 +54,8 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
-         "video_frames": "--video-frames", "reference_audio": "--reference-audio",
+         "video_frames": "--video-frames", "picture_first": "--picture-first",
+         "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
@@ -103,10 +104,20 @@ def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
     return takes_a_last_image(m.cache_path, m.topology, m.name)
 
 
+def _draws_a_picture_first(m: Model, given: Mapping[str, Any]) -> bool:
+    """Its creator has another model draw the first image, and gives a size to each aspect ratio."""
+    return "picture_first" in m.flow
+
+
+def _starts_from_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    return any(name in given for name in ("input_image", "last_image")) or (
+        "picture_first" in given and _draws_a_picture_first(m, given))
+
+
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
     """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
     from neurobrix.core.cfg_steps import guidance_passes_of
-    images = any(name in given for name in ("input_image", "last_image")) or ("video" in given and _is_told_a_video(m))
+    images = _starts_from_an_image(m, given) or ("video" in given and _is_told_a_video(m))
     return images and guidance_passes_of(m.cache_path, m.topology, None, True) == 3
 
 
@@ -254,7 +265,7 @@ def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
     if m.flow.get("type") != DIFFUSION_FLOW:
         return False
     scale = asked_scale(given)
-    images = any(name in given for name in ("input_image", "last_image", "video"))
+    images = _starts_from_an_image(m, given) or "video" in given
     return guidance_passes_of(m.cache_path, m.topology, m.defaults.get("guidance_scale") if scale is None else scale, images) > 1
 
 
@@ -263,6 +274,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "prompt": _is_told_what_it_says,
     "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
+    "picture_first": _draws_a_picture_first, "aspect_ratio": _draws_a_picture_first,
     "video_at": _chooses_its_part, "video_frames": _chooses_its_part,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
@@ -332,7 +344,7 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
-    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video")):
+    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "picture_first")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required
     if image_required(model.cache_path, model.topology, model.name):

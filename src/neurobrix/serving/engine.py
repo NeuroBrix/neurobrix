@@ -14,6 +14,7 @@ ZERO SEMANTIC: Family-aware only for output formatting, not for execution.
 ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 """
 
+import contextlib
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
@@ -106,7 +107,8 @@ class InferenceEngine:
                  defer_slow_consent: bool = False, ssd_stream_budget_mb: int = 0,
                  kv_quant: str = "none", hicache_l2_mb: int = 0,
                  hicache_l3_dir: Optional[str] = None, chunked_prefill_tokens: int = 0,
-                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False):
+                 speculative: str = "none", quantize_weights: str = "none", drop_original_weights: bool = False,
+                 plan_at_the_request: bool = False, retold=None):
         from neurobrix.core.state.price import validate_max_context
         self.model_name = model_name
         self._one_name: Optional[str] = None     # the served name, bound to the artefact this engine loads (one_name)
@@ -126,6 +128,9 @@ class InferenceEngine:
         if self._drop_original_weights and self._quantize_weights == "none":
             raise ValueError("ZERO FALLBACK: --drop-original-weights requires --quantize-weights (e.g. int8)")
 
+        # drawing for another model (serving/first_picture.py): planned once, at its one request, on a package that carries
+        # what that model's container says in the place of its own (`retold`: the package in, the package out)
+        self._plan_at_the_request, self._retold = bool(plan_at_the_request), retold
         self._pkg = None           # RuntimePackage (immutable)
         self._plan = None          # ExecutionPlan (immutable)
         self._executor = None      # RuntimeExecutor (persistent, setup once)
@@ -329,11 +334,13 @@ class InferenceEngine:
         self._topo_path = cache_path / "topology.json"    # its flow's phases decide warm serving
         input_config = self._input_config = self._served_input_config(manifest, cached_defaults, cache_path)
         self._pkg = NBXRuntimeLoader().load(str(nbx_path))
+        if self._retold is not None:
+            self._pkg = self._retold(self._pkg)
 
         # A model whose input size only a request brings (an upscaler's photo) has no plan to ask for yet: its first
         # request is planned at its own size, before its first step (`_plan_for`).
         from neurobrix.serving.request_plan import waits_for_a_request
-        waits = waits_for_a_request(input_config, cache_path)
+        waits = self._plan_at_the_request or waits_for_a_request(input_config, cache_path)
         if not waits:
             self._stand_up(input_config, self._plan_and_gate_slow)
 
@@ -347,7 +354,8 @@ class InferenceEngine:
             launch_lines.say("loaded", _read)
 
         if waits:
-            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first image")
+            _log.info(f"[NeuroBrix] {self.model_name} is ready: the plan is made at the size of the first "
+                      f"{'request' if self._plan_at_the_request else 'image'}")
             return
         _log.debug(f"[NeuroBrix] {self.model_name} | {self.hardware_id} | {self._plan.strategy} | Ready in {t_load:.2f}s")
 
@@ -546,14 +554,51 @@ class InferenceEngine:
             self._plan_loaded(assessment)
         return plan, config
 
+    def _first_picture_steps(self, prompt: str, kwargs: Dict[str, Any], held):
+        """The request with the video size its aspect ratio stands for and, when it asks for a picture first, the image
+        another model drew (`core/runtime/picture_first`), in a folder `held` gives back. This model's weights leave the
+        card while the other one draws and are loaded again after it, drawn or not."""
+        from neurobrix.core.runtime import picture_first
+        if not any(kwargs.get(name) for name in ("picture_first", "aspect_ratio")):
+            return kwargs
+        kwargs = dict(kwargs)
+        self._settle(prompt, kwargs)
+        request = picture_first.served_request(kwargs, prompt)
+        first = picture_first.asked(request, self._pkg.topology, self._pkg.defaults)
+        for name in ("picture_first", "aspect_ratio"):
+            kwargs.pop(name, None)
+        if first is None:                        # the model reads neither: `_settle` said so
+            return kwargs
+        kwargs["height"], kwargs["width"] = first.video
+        if first.picture is None:
+            return kwargs
+        from neurobrix.serving import first_picture
+        first_picture.find_the_model(first.facts)
+        kwargs["seed"] = picture_first.seed_for_both(request, first.facts, self._pkg.defaults)
+        told = picture_first.drawing_request(first, request, self._pkg.defaults, kwargs["seed"])
+        folder = first_picture.place_for(first.picture)
+        held.enter_context(folder)
+        kwargs["image_path"] = first_picture.picture_in(folder)
+        consented = self._slow_consent_granted
+        self.unload()
+        try:
+            yield from first_picture.draw_steps(first.facts, told, kwargs["image_path"], hardware_id=self.hardware_id,
+                                                mode=self.mode, accept_slow=self._accept_slow)
+        finally:
+            self.load()
+            self._slow_consent_granted = consented          # the same plan again: the consent it was given holds
+        return kwargs
+
     def generate_steps(self, prompt: str = "", **kwargs):
         """`generate` as the units of its request (a generator that returns the result dict): what a worker that
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
-        asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
-        inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
-        self._plan_for(asked)
+        with contextlib.ExitStack() as held:            # the picture drawn first, until the request has read it
+            kwargs = yield from self._first_picture_steps(prompt, kwargs, held)
+            asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
+            inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+            self._plan_for(asked)
         if "global.seed" in inputs:
             device_seed(self._device, inputs["global.seed"])        # on the device of the plan the request runs under
 

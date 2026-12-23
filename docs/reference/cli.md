@@ -97,6 +97,8 @@ neurobrix run [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -106,6 +108,8 @@ neurobrix run [options]
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
@@ -505,6 +509,12 @@ neurobrix plan [options] [target]
 | `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
 | `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |
+| `--last-image` `LAST_IMAGE` | - | Optional path of the image a video ends on |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
+| `--video` `VIDEO` | - | Optional path of the video a video starts from |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one planned |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told |
 | `--audio` `AUDIO` | - | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
@@ -585,6 +595,8 @@ neurobrix calibrate [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -594,6 +606,8 @@ neurobrix calibrate [options]
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
@@ -742,6 +756,8 @@ neurobrix drift [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
@@ -751,6 +767,8 @@ neurobrix drift [options]
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |

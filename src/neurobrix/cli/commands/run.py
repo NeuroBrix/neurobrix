@@ -10,6 +10,7 @@ DATA-DRIVEN DESIGN:
 ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > refusal (never a family file)
 """
 
+import contextlib
 import os as _os_dbg
 import sys
 import json
@@ -103,6 +104,8 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
         or getattr(args, "last_image", None) is not None
+        or getattr(args, "picture_first", None) is not None
+        or getattr(args, "aspect_ratio", None) is not None
         or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
         or getattr(args, "mask_image", None) is not None
@@ -881,13 +884,19 @@ def _say_the_plan(args, planned: dict) -> int:
     explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
     log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
     context, execution_plan = planned["context"], planned["execution_plan"]
+    drawing = planned.get("first_picture")
     if getattr(args, "json", False):
         from neurobrix.cli.json_out import emit
         emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan),
-                              **({"context": context} if context else {})})
+                              **({"context": context} if context else {}),
+                              **({"first_picture": {"model": drawing.facts.container,
+                                                    **plan_record(drawing.planned["execution_plan"])}} if drawing else {})})
     else:
         if context:
             print(context_line(context))
+        if drawing:
+            print(drawing.said(execution_plan))
+            print(explain_plan(drawing.planned["execution_plan"]))
         print(explain_plan(execution_plan))
     return 0
 
@@ -1019,7 +1028,22 @@ def plan_container(
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
+    first_picture = _first_picture(args, model)
+    with first_picture or contextlib.nullcontext():            # refused below, its blank image leaves with the refusal
+        planned = _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context,
+                                hw_profile, replan, check_execution_door)
+        if first_picture is not None:
+            first_picture.planned = plan_container(
+                first_picture.container, first_picture.request, execution_mode, hw_profile=hw_profile,
+                validate_inputs=validate_inputs, replan=replan, check_execution_door=check_execution_door)
+            first_picture.keep()
+    return {**planned, "first_picture": first_picture}
 
+
+def _plan_settled(container, manifest: dict, family: str, mode, args, execution_mode: str, neural_components, context,
+                  hw_profile, replan: bool, check_execution_door: bool) -> dict:
+    """`plan_container` of a request already settled on its model: the hardware, the request's sizes, the plan."""
+    cache_path = container._cache_path
     log.debug(f"   Components: {[c.name for c in neural_components]}")
 
     log.debug("[2/4] Solving hardware allocation...")
@@ -1046,6 +1070,27 @@ def plan_container(
         "execution_plan": execution_plan,
         "context": context,
     }
+
+
+def _first_picture(args, model):
+    """The image another model draws before the video when `args` asks for one (`serving/first_picture.FirstPictureRun`),
+    `args` left as a request that gives it: a blank image of its size until it is drawn, the video's size, the one seed;
+    None otherwise, the size an aspect ratio stands for put on `args`. Refused by name before any plan."""
+    from neurobrix.core.runtime import picture_first
+    try:
+        first = picture_first.asked(args, model.topology, model.defaults)
+        if first is None:
+            return None
+        args.height, args.width = first.video
+        args.picture_first = args.aspect_ratio = None
+        if first.picture is None:
+            return None
+        from neurobrix.serving.first_picture import FirstPictureRun
+        run = FirstPictureRun(first, args, model.defaults)
+    except (FileNotFoundError, ValueError) as refused:
+        raise _PlanGateRefusal(str(refused)) from refused
+    args.input_image = run.path
+    return run
 
 
 def run_command(args):
@@ -1267,6 +1312,12 @@ def cmd_run(args):
     # 3. Slow-plan consent gate + Load RuntimePackage
     from neurobrix.cli.slow_consent import gate_run_plan
     gate_run_plan(args, execution_plan, hw_profile, tokens=getattr(args, "max_tokens", None), steps=args.steps)
+    first_picture = planned.get("first_picture")
+    if first_picture is not None:
+        gate_run_plan(first_picture.request, first_picture.planned["execution_plan"], first_picture.planned["hw_profile"],
+                      steps=first_picture.request.steps)
+        first_picture.draw(hw_profile.id, execution_mode)
+        run_timings.open_container()                     # the video's own ledger starts here
     pkg = NBXRuntimeLoader().load(str(nbx_path))
 
     # 4. Build Universal Inputs Dictionary
