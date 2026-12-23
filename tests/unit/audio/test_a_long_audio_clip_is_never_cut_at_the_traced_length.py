@@ -30,8 +30,8 @@ def _sym(sid, trace):
 def _ctx(dims):
     """A flow context whose first stage's graph takes `input::x` declared with `dims` (ints frozen)."""
     concrete = [d.get("trace", d.get("value")) if isinstance(d, dict) else d for d in dims]
-    dag = {"tensors": {"input::x": {"shape": concrete, "input_name": "x", "is_input": True,
-                                    "symbolic_shape": {"dims": dims, "concrete": concrete}}}}
+    dag = {"input_tensor_ids": ["input::x"], "tensors": {"input::x": {
+        "shape": concrete, "input_name": "x", "is_input": True, "symbolic_shape": {"dims": dims, "concrete": concrete}}}}
     return SimpleNamespace(executors={"encoder": SimpleNamespace(_dag=dag)})
 
 

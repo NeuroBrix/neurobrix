@@ -128,8 +128,9 @@ def front_end(root, creator="qwen3_vl", **settings) -> None:
 
 
 def graph_of(inputs) -> dict:
-    """The tensors of a component's graph that takes `inputs`, {name: (dtype, shape)}."""
-    return {"tensors": {f"input::{name}": {"input_name": name, "dtype": f"torch.{dtype}", "shape": list(shape),
+    """The inputs of a component's graph and their tensors, {name: (dtype, shape)}, in the order given."""
+    return {"input_tensor_ids": [f"input::{name}" for name in inputs],
+            "tensors": {f"input::{name}": {"input_name": name, "dtype": f"torch.{dtype}", "shape": list(shape),
                                            "consumer_op_uids": [], "is_input": True}
                         for name, (dtype, shape) in inputs.items()}}
 
