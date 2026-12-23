@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[-2.0, 2.0]` penalizes tokens already generated in the current response in vLLM order (repetition, presence, then
   greedy/temperature, top-k, top-p), and containers declaring `without_thinking` apply that sampling profile when
   thinking is disabled.
+- **Long-context YaRN extension** on both branches, CLI (`run`, `chat`, `serve`), and HTTP serving: containers
+  declaring `lm_config.long_context` (`method: "yarn"`) automatically select the smallest declared window that fits
+  the prompt and requested `max_tokens` (leaving native prompts untouched and bounding container `max_tokens` to the
+  native window), or honor an explicit `--rope-factor` / `rope_factor` >= 1.0 from the first token. The scaled
+  `inv_freq` table and attention scale are written into the component graph before optimization passes and
+  compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and

@@ -52,6 +52,14 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
     fields = {"batch_size": batch_size, "guidance_passes": guidance_passes}
     if decode_session:
         spoken = _spoken_config(params, planned, defaults, topology, cache_path)
+        rf = params.get("rope_factor")
+        if rf is not None:
+            from neurobrix.core.runtime.long_context import effective_long_context_window, parse_long_context
+            if parse_long_context(defaults) is not None:
+                cur_w = effective_long_context_window(defaults, serve_mode=True, rope_factor=getattr(planned, "rope_factor", None), max_context=getattr(planned, "max_context", None)) or 0
+                new_w = effective_long_context_window(defaults, serve_mode=True, rope_factor=float(rf), max_context=getattr(planned, "max_context", None)) or 0
+                if new_w > cur_w:
+                    return dataclasses.replace(spoken or planned, rope_factor=float(rf), **fields)
         if spoken is not None:
             return dataclasses.replace(spoken, **fields)
         return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None

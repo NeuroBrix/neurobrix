@@ -272,7 +272,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan)))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan, active_window=resolved.get("global.active_window"))))
 
         # Positions in the form the LM graph declares - R30 mirror of the
         # compiled flow (rank 2: one index per token; rank 3: M-RoPE planes).
@@ -537,7 +537,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
-            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan)))
+            resolved, defaults, open_bound=lambda: window_bound(defaults, len(turn.ids), plan=self.ctx.plan, active_window=resolved.get("global.active_window"))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -719,7 +719,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
-        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan)))
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan, active_window=resolved.get("global.active_window"))))
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
         # container > refusal - core/module/sampling_contract.resolve_sampling); what it does not implement (min_p)
         # is refused when asked, reported when inherited.
@@ -1009,7 +1009,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves. `max_new_tokens` is an alias the
         # contract deletes, and 128 was a number of the engine.
-        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan)))
+        max_tokens = decode_bound(max_tokens_of(resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids), plan=self.ctx.plan, active_window=resolved.get("global.active_window"))))
         sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (triton)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple)) else [eos_token_id])
