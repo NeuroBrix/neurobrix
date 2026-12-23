@@ -294,21 +294,11 @@ def _add_diffusion_and_thinking_args(p):
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
 
 
-def _add_first_picture_flags(p):
-    """What a video model whose creator has its first image drawn by another model reads (`run` and `plan`)."""
-    p.add_argument('--picture-first', action='store_true', default=None, dest='picture_first',
-                   help='Have the image the video starts on drawn first, by the image model its container names (a '
-                        'second installed model; the two are never on the card together)')
-    p.add_argument('--aspect-ratio', default=None, dest='aspect_ratio', metavar='W:H',
-                   help='Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...)')
-
-
 def _add_picture_flags(p):
     p.add_argument('--input-image', default=None, dest='input_image',
                    help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
     p.add_argument('--last-image', default=None, dest='last_image',
                    help='Image the video ends on, alone or with --input-image (a video model told its last image)')
-    _add_first_picture_flags(p)
     p.add_argument('--input-video', default=None, dest='input_video',
                    help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
@@ -552,7 +542,6 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
     p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
     p.add_argument('--last-image', default=None, dest='last_image', help='Optional path of the image a video ends on')
-    _add_first_picture_flags(p)
     p.add_argument('--video', default=None, help='Optional path of the video a video starts from')
     p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
                    help='Where the video given stands in the one planned')
