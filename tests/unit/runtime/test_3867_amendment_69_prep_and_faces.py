@@ -853,93 +853,25 @@ def test_carbon_points_3_4_5_standalone_preparer_http_restorer_and_cold_run_face
     assert len(called) == 1 and called[0]["requested"] is True and called[0]["seed"] == 7
 
 
-def test_real_companion_container_e2e_no_mocks_and_qa_fixes(tmp_path, monkeypatch):
-    """QA blockers 1, 2, 3, 5 + dues: zero-mock E2E companion load/plan/execute, HTTP control_task=str,
-    still image control_task -> 1-frame video clip, face_enhancement default=True, noise validation."""
-    pytest.importorskip("torch")
+
+def test_qa_fixes_torch_free_store_http_control_task_and_defaults(tmp_path, monkeypatch):
+    """Torch-free checks (runs in BOTH nbx_t214 and nbx_notorch): real store lookup, HTTP control_task str vs int,
+    still image control_task -> 1-frame clip, restoration.noise validation, face_enhancement default=True."""
     import json
     import neurobrix.core.paths as nbx_paths
     from neurobrix.core.module.vision.face_restoration import parse_face_restoration_spec
-    from neurobrix.core.module.vision.upscale_pipeline import _face_enhance_active
-    from neurobrix.core.module.vision.vace_prepare_chain import (
-        apply_vace_control_task,
-        resolve_companion_container,
-        run_companion_container,
-    )
+    from neurobrix.core.module.vision.upscale_pipeline import face_enhance_active
+    from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task, resolve_companion_container
     from neurobrix.serving.openai_api import routes
 
-    # 1. Real minimal preparer container on disk with 1-op graph (aten.mean.dim), ZERO mocks on companion runner!
+    # 1. Local store lookup via real core.paths.cache_dir
     cdir = tmp_path / "MiniPrep"
-    (cdir / "components" / "model").mkdir(parents=True)
-    (cdir / "runtime").mkdir(parents=True)
-    (cdir / "manifest.json").write_text(json.dumps({
-        "model_name": "MiniPrep", "family": "preparer", "dtype": "float32",
-        "nbx_container_version": "0.2", "neurotax_version": "5.5",
-        "components": {"model": {"type": "neural", "size_mb": 0.1, "params": 1}},
-    }), encoding="utf-8")
-    (cdir / "runtime" / "defaults.json").write_text(json.dumps({}), encoding="utf-8")
-    (cdir / "runtime" / "variables.json").write_text(json.dumps({}), encoding="utf-8")
-    (cdir / "topology.json").write_text(json.dumps({
-        "flow": {
-            "type": "picture_preparation",
-            "order": ["model"],
-            "preparation": {
-                "pictures": 1, "channel_order": "rgb", "fit": [], "divide": 255.0,
-                "mean": None, "std": None, "gives": {"method": "line_map", "rounding": "floor"},
-            },
-        },
-        "components": {
-            "model": {"inputs": ["pixel_values"], "outputs": ["lines"], "execution": "once", "symbolic_fixed_point": "test-rev"},
-        },
-        "connections": [],
-        "variables": {},
-    }), encoding="utf-8")
-    (cdir / "components" / "model" / "profile.json").write_text(json.dumps({
-        "name": "model", "config": {"creator_dtype": "float32"},
-        "interface": {"inputs": ["pixel_values"], "outputs": ["lines"]},
-        "weights_size_mb": 0.1, "activation_memory_mb": 0.1,
-    }), encoding="utf-8")
-    (cdir / "components" / "model" / "graph.json").write_text(json.dumps({
-        "format": "tensor_dag",
-        "version": "0.1",
-        "input_tensor_ids": ["input::pixel_values"],
-        "output_tensor_ids": ["op::out_0"],
-        "tensors": {
-            "input::pixel_values": {"input_name": "pixel_values", "dtype": "float32", "shape": [1, 3, 16, 16]},
-            "weight::conv.bias": {"type": "weight", "weight_name": "conv.bias", "dtype": "float32", "shape": [1]},
-            "op::out_0": {"dtype": "float32", "shape": [1, 3, 16, 16]},
-        },
-        "ops": {
-            "op": {
-                "op_type": "aten::relu",
-                "input_tensor_ids": ["input::pixel_values"],
-                "output_tensor_ids": ["op::out_0"],
-                "attributes": {"args": [
-                    {"type": "tensor", "tensor_id": "input::pixel_values"},
-                ]},
-            },
-        },
-        "execution_order": ["op"],
-    }), encoding="utf-8")
-    (cdir / "components" / "model" / "weights").mkdir(parents=True)
-    from safetensors.numpy import save_file as _save_st
-    _save_st({"conv.bias": np.zeros((1,), dtype=np.float32)}, str(cdir / "components" / "model" / "weights" / "model.safetensors"))
-    (cdir / "components" / "model" / "weights.safetensors.index.json").write_text(json.dumps({"weight_map": {"conv.bias": "model.safetensors"}, "weight_sizes": {"conv.bias": 4}}), encoding="utf-8")
-    (cdir / "components" / "model" / "weights_index.json").write_text(json.dumps({"tensors": {"conv.bias": {"size_bytes": 4, "dtype": "float32", "shape": [1], "shard": "model.safetensors"}}}), encoding="utf-8")
-
-    # Local store lookup via real cli.utils.find_model
+    cdir.mkdir(parents=True)
+    (cdir / "manifest.json").write_text(json.dumps({"model_name": "MiniPrep", "family": "preparer"}), encoding="utf-8")
     monkeypatch.setattr(nbx_paths, "cache_dir", lambda create=False: tmp_path)
-    found = resolve_companion_container("MiniPrep", tmp_path / "elsewhere" / "vace")
-    assert found == cdir
+    assert resolve_companion_container("MiniPrep", tmp_path / "elsewhere" / "vace") == cdir
 
-    # Real NBXContainer.load -> PrismSolver -> NBXRuntimeLoader -> RuntimeExecutor.execute
-    fr = np.full((16, 16, 3), 128, dtype=np.uint8)
-    out = run_companion_container(found, {"global.preparation_frames": [fr]}, mode="compiled", hardware_id="cpu-only-x86")
-    assert len(out["global.prepared_frames"]) == 1
-    assert out["global.prepared_frames"][0].shape == (16, 16, 3)
-    assert int(out["global.prepared_frames"][0][0, 0, 0]) == 128
-
-    # 2. HTTP control_task="depth" passes as string (not 400 integer!), non-string control_task=3 -> 400
+    # 2. HTTP control_task="depth" passes as string; non-string control_task=3 -> 400 ApiError
     vace_dir = tmp_path / "vace_c"
     (vace_dir / "components" / "transformer").mkdir(parents=True)
     (vace_dir / "components" / "transformer" / "profile.json").write_text(json.dumps({
@@ -969,21 +901,193 @@ def test_real_companion_container_e2e_no_mocks_and_qa_fixes(tmp_path, monkeypatc
         routes.videos_generations(door, None, {"model": "vace", "prompt": "a cat", "control_task": 3, "response_format": "b64_json"})
     assert exc_ct.value.status == 400
 
-    # 3. Still image + --control-task -> 1-frame control clip returned as video_path, NOT global.image
-    still_in = tmp_path / "still.png"
-    cv2.imwrite(str(still_in), np.full((16, 16, 3), 100, dtype=np.uint8))
-    vace_inputs = {"global.image": "should_be_cleared"}
-    out_vid = apply_vace_control_task(
-        vace_dir, vace_topo, "vace", "gray", vace_inputs,
-        video_path=None, image_path=str(still_in), mode="compiled", hardware_id="cpu-only-x86",
-    )
-    assert out_vid is not None and str(out_vid).endswith(".mp4")
-    assert "global.image" not in vace_inputs
-
-    # 4. restoration.noise refuses unknown string; flow.face_enhancement.default=True honored when requested=None
+    # 3. restoration.noise refuses unknown string; face_enhance_active honors default=True when requested=None
     bad_spec = _face_spec()
     bad_spec["restoration"]["noise"] = "unknown_noise"
     with pytest.raises(ContractRefusal):
         parse_face_restoration_spec({"flow": {"face_restoration": bad_spec}})
-    active_def, _ = _face_enhance_active({"flow": {"face_enhancement": {"container": "GFPGANv1.3", "default": True}}}, {})
-    assert active_def is True
+    assert face_enhance_active({"flow": {"face_enhancement": {"container": "GFPGANv1.3", "default": True}}}, {})[0] is True
+    assert face_enhance_active({"flow": {"face_enhancement": {"container": "GFPGANv1.3", "default": False}}}, {})[0] is False
+
+    # 4. Still image + --control-task -> 1-frame control clip returned as video_path, NOT global.image
+    if cv2 is not None:
+        still_in = tmp_path / "still.png"
+        cv2.imwrite(str(still_in), np.full((16, 16, 3), 100, dtype=np.uint8))
+        vace_inputs = {"global.image": "should_be_cleared"}
+        out_vid = apply_vace_control_task(
+            vace_dir, vace_topo, "vace", "gray", vace_inputs,
+            video_path=None, image_path=str(still_in), mode="compiled", hardware_id="cpu-only-x86",
+        )
+        assert out_vid is not None and str(out_vid).endswith(".mp4")
+        assert "global.image" not in vace_inputs
+
+
+def _write_mini_component(cdir: Path, name: str, in_specs, out_specs, ops_dict, exec_order, extra_tensors=None):
+    import json
+    from safetensors.numpy import save_file as _save_st
+
+    comp_dir = cdir / "components" / name
+    (comp_dir / "weights").mkdir(parents=True)
+    (comp_dir / "profile.json").write_text(json.dumps({
+        "name": name, "config": {"creator_dtype": "float32"},
+        "interface": {"inputs": [n for n, _ in in_specs], "outputs": [n for n, _ in out_specs]},
+        "weights_size_mb": 0.1, "activation_memory_mb": 0.1,
+    }), encoding="utf-8")
+    tensors = {f"input::{n}": {"input_name": n, "dtype": "float32", "shape": sh} for n, sh in in_specs}
+    tensors["weight::conv.bias"] = {"type": "weight", "weight_name": "conv.bias", "dtype": "float32", "shape": [1]}
+    for idx, (_, sh) in enumerate(out_specs):
+        tensors[f"op::out_{idx}"] = {"dtype": "float32", "shape": sh}
+    if extra_tensors:
+        tensors.update(extra_tensors)
+    (comp_dir / "graph.json").write_text(json.dumps({
+        "format": "tensor_dag", "version": "0.1",
+        "input_tensor_ids": [f"input::{n}" for n, _ in in_specs],
+        "output_tensor_ids": [f"op::out_{i}" for i in range(len(out_specs))],
+        "tensors": tensors, "ops": ops_dict, "execution_order": exec_order,
+    }), encoding="utf-8")
+    _save_st({"conv.bias": np.zeros((1,), dtype=np.float32)}, str(comp_dir / "weights" / "model.safetensors"))
+    (comp_dir / "weights.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"conv.bias": "model.safetensors"}, "weight_sizes": {"conv.bias": 4}}), encoding="utf-8"
+    )
+    (comp_dir / "weights_index.json").write_text(
+        json.dumps({"tensors": {"conv.bias": {"size_bytes": 4, "dtype": "float32", "shape": [1], "shard": "model.safetensors"}}}),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("mode", ["compiled", "triton"])
+def test_real_companion_container_e2e_no_mocks(mode, tmp_path):
+    """QA Blocker 1 + Carbon Point 2/4: ZERO-MOCK E2E of both a real mini `preparer` container and a real mini
+    `face_restoration` container (2 frames via FaceEnhancementSession with run_stream cleared between frames)."""
+    import json
+    from neurobrix.core.module.vision.face_restoration import FaceEnhancementSession
+    from neurobrix.core.module.vision.vace_prepare_chain import run_companion_container
+
+    if mode == "compiled":
+        pytest.importorskip("torch")
+        hwid = "cpu-only-x86"
+    else:
+        from neurobrix.cli.engine_choice import triton_backend_refusal
+        ref = triton_backend_refusal()
+        if ref:
+            pytest.skip(ref)
+        hwid = None
+
+    # 1. Real mini preparer container (1 op: aten::relu)
+    cdir = tmp_path / mode / "MiniPrep"
+    (cdir / "runtime").mkdir(parents=True)
+    (cdir / "manifest.json").write_text(json.dumps({
+        "model_name": "MiniPrep", "family": "preparer", "dtype": "float32",
+        "nbx_container_version": "0.2", "neurotax_version": "5.5",
+        "components": {"model": {"type": "neural", "size_mb": 0.1, "params": 1}},
+    }), encoding="utf-8")
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps({}), encoding="utf-8")
+    (cdir / "runtime" / "variables.json").write_text(json.dumps({}), encoding="utf-8")
+    (cdir / "topology.json").write_text(json.dumps({
+        "flow": {
+            "type": "picture_preparation", "order": ["model"],
+            "preparation": {
+                "pictures": 1, "channel_order": "rgb", "fit": [], "divide": 255.0,
+                "mean": None, "std": None, "gives": {"method": "line_map", "rounding": "floor"},
+            },
+        },
+        "components": {"model": {"inputs": ["pixel_values"], "outputs": ["lines"], "execution": "once", "symbolic_fixed_point": "test-rev"}},
+        "connections": [], "variables": {},
+    }), encoding="utf-8")
+    _write_mini_component(
+        cdir, "model", [("pixel_values", [1, 3, 16, 16])], [("lines", [1, 3, 16, 16])],
+        {"op": {"op_type": "aten::relu", "input_tensor_ids": ["input::pixel_values"], "output_tensor_ids": ["op::out_0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "input::pixel_values"}]}}},
+        ["op"],
+    )
+    fr = np.full((16, 16, 3), 128, dtype=np.uint8)
+    out = run_companion_container(cdir, {"global.preparation_frames": [fr]}, mode=mode, hardware_id=hwid)
+    assert len(out["global.prepared_frames"]) == 1
+    assert out["global.prepared_frames"][0].shape == (16, 16, 3)
+    assert int(out["global.prepared_frames"][0][0, 0, 0]) == 128
+
+    # 2. Real mini face_restoration container (3 components, 2 noise inputs in graph.json) via FaceEnhancementSession
+    fdir = tmp_path / mode / "MiniFace"
+    (fdir / "runtime").mkdir(parents=True)
+    (fdir / "manifest.json").write_text(json.dumps({
+        "model_name": "MiniFace", "family": "restorer", "dtype": "float32",
+        "nbx_container_version": "0.2", "neurotax_version": "5.5",
+        "components": {
+            "face_detector": {"type": "neural", "size_mb": 0.1, "params": 1},
+            "face_restorer": {"type": "neural", "size_mb": 0.1, "params": 1},
+            "face_parser": {"type": "neural", "size_mb": 0.1, "params": 1},
+        },
+    }), encoding="utf-8")
+    (fdir / "runtime" / "defaults.json").write_text(json.dumps({"seed": None, "outscale": 1.0}), encoding="utf-8")
+    (fdir / "runtime" / "variables.json").write_text(json.dumps({}), encoding="utf-8")
+    (fdir / "topology.json").write_text(json.dumps({
+        "flow": {
+            "type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"],
+            "face_restoration": _face_spec(),
+        },
+        "components": {
+            "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"], "execution": "once", "symbolic_fixed_point": "test-rev"},
+            "face_restorer": {"inputs": ["image", "noise_0", "noise_1"], "outputs": ["restored"], "execution": "once", "symbolic_fixed_point": "test-rev"},
+            "face_parser": {"inputs": ["image"], "outputs": ["logits"], "execution": "once", "symbolic_fixed_point": "test-rev"},
+        },
+        "connections": [], "variables": {},
+    }), encoding="utf-8")
+    # Detector returns 3 zero-score tensors (42 priors for 32x32) via aten::zeros_like / aten::relu
+    _write_mini_component(
+        fdir, "face_detector", [("image", [1, 3, 32, 32])],
+        [("boxes", [1, 42, 4]), ("scores", [1, 42, 2]), ("landmarks", [1, 42, 10])],
+        {
+            "op0": {"op_type": "aten::mul", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::t0"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}, {"type": "scalar", "value": 0.0}]}},
+            "op1": {"op_type": "aten::reshape", "input_tensor_ids": ["op::t0"], "output_tensor_ids": ["op::flat"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::t0"}, {"type": "list", "value": [1, 3072]}]}},
+            "op2": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s0"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 168}]}},
+            "op3": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s0"], "output_tensor_ids": ["op::out_0"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s0"}, {"type": "list", "value": [1, 42, 4]}]}},
+            "op4": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s1"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 84}]}},
+            "op5": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s1"], "output_tensor_ids": ["op::out_1"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s1"}, {"type": "list", "value": [1, 42, 2]}]}},
+            "op6": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s2"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 420}]}},
+            "op7": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s2"], "output_tensor_ids": ["op::out_2"],
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s2"}, {"type": "list", "value": [1, 42, 10]}]}},
+        },
+        ["op0", "op1", "op2", "op3", "op4", "op5", "op6", "op7"],
+        extra_tensors={
+            "op::t0": {"dtype": "float32", "shape": [1, 3, 32, 32]},
+            "op::flat": {"dtype": "float32", "shape": [1, 3072]},
+            "op::s0": {"dtype": "float32", "shape": [1, 168]},
+            "op::s1": {"dtype": "float32", "shape": [1, 84]},
+            "op::s2": {"dtype": "float32", "shape": [1, 420]},
+        },
+    )
+    _write_mini_component(
+        fdir, "face_restorer",
+        [("image", [1, 3, 512, 512]), ("noise_0", [1, 1, 4, 4]), ("noise_1", [1, 1, 8, 8])],
+        [("restored", [1, 3, 512, 512])],
+        {"op": {"op_type": "aten::relu", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::out_0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}]}}},
+        ["op"],
+    )
+    _write_mini_component(
+        fdir, "face_parser", [("image", [1, 3, 512, 512])], [("logits", [1, 3, 512, 512])],
+        {"op": {"op_type": "aten::relu", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::out_0"],
+                "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}]}}},
+        ["op"],
+    )
+    orig32 = np.full((32, 32, 3), 100, dtype=np.uint8)
+    bg32 = np.full((32, 32, 3), 100, dtype=np.uint8)
+    from neurobrix import branch_door
+    rs_mod = branch_door.module("run_stream", mode=mode)
+    with FaceEnhancementSession(fdir, mode=mode, hardware_id=hwid, seed=42) as sess1:
+        f0_a = sess1.enhance(orig32, bg32, 1.0)
+        rs_mod.set_run_seed(None)  # simulate upscaler disarming global run_stream between frames!
+        f1_a = sess1.enhance(orig32, bg32, 1.0)
+        assert sess1._resolved_seed == 42 and sess1._session_gen is not None
+    with FaceEnhancementSession(fdir, mode=mode, hardware_id=hwid, seed=42) as sess2:
+        f0_b = sess2.enhance(orig32, bg32, 1.0)
+        rs_mod.set_run_seed(None)
+        f1_b = sess2.enhance(orig32, bg32, 1.0)
+    assert np.array_equal(f0_a, f0_b) and np.array_equal(f1_a, f1_b)

@@ -652,7 +652,7 @@ def _decode_skeleton(
 ) -> np.ndarray:
     split_ratio, visible = float(gives["split_ratio"]), float(gives["visible"])
     in_w, in_h = meta["box_input_wh"]
-    model_size = np.array([float(in_w), float(in_h)], dtype=np.float32)
+    model_size = (int(in_w), int(in_h))
     centers, scales = meta["box_centers"], meta["box_scales"]
     all_kpts, all_scores = [], []
     for idx, (sx, sy) in enumerate(raw_pairs):
@@ -662,7 +662,8 @@ def _decode_skeleton(
         locs = np.stack((np.argmax(sx_a, axis=-1), np.argmax(sy_a, axis=-1)), axis=-1).astype(np.float32)
         vals = np.minimum(np.amax(sx_a, axis=-1), np.amax(sy_a, axis=-1))
         locs[vals <= 0.0] = -1.0
-        kpts = (locs / split_ratio) / model_size * scales[idx] + centers[idx] - scales[idx] / 2.0
+        locs /= split_ratio
+        kpts = locs / model_size * scales[idx] + centers[idx] - scales[idx] / 2
         all_kpts.append(kpts[0])
         all_scores.append(vals[0])
     k_arr = np.asarray(all_kpts)

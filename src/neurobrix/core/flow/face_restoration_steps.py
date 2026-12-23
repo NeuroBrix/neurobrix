@@ -90,7 +90,7 @@ class FaceRestorationSteps:
         seed: Optional[int],
         noise_inputs: Sequence[Tuple[str, Tuple[int, ...]]],
         *,
-        keep_stream: bool = False,
+        session_gen: Any = None,
     ):
         raise NotImplementedError
 
@@ -203,9 +203,9 @@ class FaceRestorationSteps:
         noise_inputs = self._restorer_noise_inputs(rest_comp, spec["restoration"]["noise"])
         noise_names = [n for n, _ in noise_inputs]
         seed = resolved.get("global.seed")
-        keep_stream = bool(resolved.get("global.keep_run_stream", False))
+        session_gen = resolved.get("global.face_session_generator")
         drawer = resolved.get("global.face_noise_drawer") or self._make_noise_drawer(
-            int(seed) if seed is not None else None, noise_inputs, keep_stream=keep_stream,
+            int(seed) if seed is not None else None, noise_inputs, session_gen=session_gen,
         )
         try:
             result = run_face_restoration_pipeline(

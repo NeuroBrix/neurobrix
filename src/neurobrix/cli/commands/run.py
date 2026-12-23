@@ -230,7 +230,8 @@ def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_h
     """Save 1 image, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
     if family != "image" or n <= 1:
-        if family == "upscaler" and getattr(args, "face_enhance", False) and str(output_path).lower().endswith((".jpg", ".jpeg")):
+        from neurobrix.core.module.vision.upscale_pipeline import face_enhance_active as _fe_active
+        if family == "upscaler" and _fe_active(pkg.topology, {"face_enhance": getattr(args, "face_enhance", None)})[0] and str(output_path).lower().endswith((".jpg", ".jpeg")):
             import tempfile
             with tempfile.TemporaryDirectory(prefix="nbx_face_bg_") as _td:
                 _lossless = str(Path(_td) / "bg.png")

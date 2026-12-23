@@ -315,6 +315,8 @@ class FaceEnhancementSession:
         self._pkg = None
         self._executor = None
         self._primary_device = None
+        self._resolved_seed = None
+        self._session_gen = None
         self._frame_index = 0
 
     def __enter__(self) -> "FaceEnhancementSession":
@@ -323,11 +325,19 @@ class FaceEnhancementSession:
     def _ensure_open(self, orig_im: np.ndarray) -> None:
         if self._executor is not None:
             return
+        from neurobrix import branch_door
         from neurobrix.core.module.vision.vace_prepare_chain import open_companion_executor
+        from neurobrix.core.runtime.run_seed import run_seed
         plan_hw = (int(orig_im.shape[0]), int(orig_im.shape[1])) if orig_im.ndim >= 2 else (None, None)
         self._container, self._pkg, self._executor, self._primary_device = open_companion_executor(
             self.container_path, plan_hw, mode=self.mode, hardware_id=self.hardware_id,
         )
+        asked = {"global.seed": int(self.seed)} if self.seed is not None else {}
+        self._resolved_seed = run_seed(asked, getattr(self._pkg, "defaults", None) or {})
+        if self._resolved_seed is not None:
+            brick = "flow" if self.mode in ("triton", "triton_sequential") else "core.flow"
+            make_gen = branch_door.names(brick, "face_restoration", "make_face_session_generator", mode=self.mode)[0]
+            self._session_gen = make_gen(int(self._resolved_seed))
 
     def enhance(self, orig_im: np.ndarray, bg_im: np.ndarray, outscale: float) -> np.ndarray:
         self._ensure_open(orig_im)
@@ -336,10 +346,10 @@ class FaceEnhancementSession:
             "global.background_image": bg_im,
             "global.outscale": float(outscale),
         }
-        if self.seed is not None and self._frame_index == 0:
-            inputs["global.seed"] = int(self.seed)
-        if self._frame_index > 0:
-            inputs["global.keep_run_stream"] = True
+        if self._resolved_seed is not None:
+            inputs["global.seed"] = int(self._resolved_seed)
+        if self._session_gen is not None:
+            inputs["global.face_session_generator"] = self._session_gen
         self._frame_index += 1
         out = self._executor.execute(inputs)
         if "global.restored_image" not in out:

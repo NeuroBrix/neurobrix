@@ -200,7 +200,7 @@ def _rgb_to_bgr_preserve_alpha(arr: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(arr[:, :, ::-1])
 
 
-def _face_enhance_active(topology: Optional[Mapping[str, Any]], options: Mapping[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]]]:
+def face_enhance_active(topology: Optional[Mapping[str, Any]], options: Mapping[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]]]:
     if not topology:
         return False, None
     from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec
@@ -222,7 +222,7 @@ def _maybe_enhance_faces(
     options: Mapping[str, Any],
     face_session: Any = None,
 ) -> np.ndarray:
-    active, _ = _face_enhance_active(topology, options)
+    active, _ = face_enhance_active(topology, options)
     if not active:
         return bg_rgb
     bg_bgr = _rgb_to_bgr_preserve_alpha(bg_rgb)
@@ -269,7 +269,7 @@ def upscale_single_file(
     arr, resolved_ext = finalize_upscale_image(
         out_rgb, out_alpha, meta, net_scale=net_scale, outscale=outscale, ext=req_ext, output_processor=op,
     )
-    if topology is not None and _face_enhance_active(topology, options)[0]:
+    if topology is not None and face_enhance_active(topology, options)[0]:
         import cv2
         orig_bgr = cv2.imread(str(input_path), cv2.IMREAD_UNCHANGED)
         eff_scale = outscale if outscale is not None else float(net_scale)
@@ -296,7 +296,7 @@ def run_upscale_path(
     """Dispatch single image, folder batch, or video file upscaling (C21, C22, C23)."""
     def _open_face_session():
         from contextlib import nullcontext
-        active, fe = _face_enhance_active(topology, options)
+        active, fe = face_enhance_active(topology, options)
         if not active or fe is None or options.get("_face_run_container_fn") is not None:
             return nullcontext(None)
         from neurobrix.core.module.vision.face_restoration import FaceEnhancementSession
@@ -332,7 +332,7 @@ def run_upscale_path(
                     tw = int(rgb_u8.shape[1] * outscale)
                     th = int(rgb_u8.shape[0] * outscale)
                     out_u8 = apply_outscale_lanczos4(out_u8, target_w=tw, target_h=th)
-                if topology is not None and _face_enhance_active(topology, options)[0]:
+                if topology is not None and face_enhance_active(topology, options)[0]:
                     eff_scale = outscale if outscale is not None else float(net_scale)
                     out_u8 = _maybe_enhance_faces(rgb_u8[:, :, ::-1].copy(), out_u8, eff_scale, cache_path, topology, options, face_session=f_sess)
                 return out_u8

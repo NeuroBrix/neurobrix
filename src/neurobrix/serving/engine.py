@@ -617,7 +617,7 @@ class InferenceEngine:
         import tempfile
         from neurobrix.core.module.vision.upscale_patches import tiling_of
         from neurobrix.core.module.vision.upscale_pipeline import (
-            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, run_upscale_path,
+            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, face_enhance_active, run_upscale_path,
         )
         src = asked.get("input_video") or asked.get("image_path")
         if not src:
@@ -626,7 +626,7 @@ class InferenceEngine:
         opts["mode"] = getattr(self, "mode", "compiled")
         opts["hardware_id"] = getattr(self, "hardware_id", None)
         adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
-        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool(opts.get("face_enhance")) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
+        needs_adv = any(opts.get(k) is not None for k in adv_keys) or face_enhance_active(self._pkg.topology, opts)[0] or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
         if not needs_adv and Path(str(src)).is_file():
             from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io
             needs_adv = image_needs_advanced_io(Path(str(src)))
