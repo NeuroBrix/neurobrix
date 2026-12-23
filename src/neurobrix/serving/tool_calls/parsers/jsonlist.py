@@ -29,10 +29,11 @@ class JsonListToolCallParser(ToolCallParser):
     start_markers = _MARKERS
     end_marker = None
     call_separator = ", "
+    call = ToolCall
 
     def parse(self, text: str) -> ParseResult:
         result = ParseResult()
-        hits = [(text.find(m), m) for m in _MARKERS if m in text]
+        hits = [(text.find(m), m) for m in self.start_markers if m in text]
         if not hits:
             result.prose = text.strip()
             return result
@@ -54,7 +55,7 @@ class JsonListToolCallParser(ToolCallParser):
                     arguments = {}
                 if not isinstance(name, str) or not isinstance(arguments, dict):
                     raise ValueError("tool call payload shape")
-                calls.append(ToolCall(name=name, arguments=arguments))
+                calls.append(self.call(name=name, arguments=arguments))
         except (json.JSONDecodeError, KeyError, TypeError, ValueError, AttributeError):
             result.malformed.append(found + tail)
             return result

@@ -253,12 +253,13 @@ def apply_presence_penalty(logits: Tensor, generated_ids: Optional[Any], penalty
     return logits + Tensor.from_numpy(delta, device=logits.device)
 
 
-def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refused=()) -> int:
+def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refused=(), constraint=None) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
     is fp32 - the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
     to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0).
-    A token of `refused`, or of the sampler's own `suppress_tokens`, is never drawn."""
+    A token of `refused`, or of the sampler's own `suppress_tokens`, is never drawn; under a `constraint`
+    (core/state/constraint) only a token it allows is, and it is told which."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
     row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()
     refused = [*sampler.suppress_tokens, *refused]
@@ -266,5 +267,14 @@ def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refuse
         held_back = np.zeros((1, int(row.shape[-1])), dtype=np.float32)
         held_back[:, refused] = -np.inf
         row = row + Tensor.from_numpy(held_back, device=row.device)
-    return int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None).item())
+    if constraint is not None:
+        from neurobrix.core.state.constraint import step_mask
+        from nbxtensor import apply_token_bitmask
+        words = step_mask(constraint, int(row.shape[-1]))
+        row = row.contiguous()
+        apply_token_bitmask(row, words.reshape(1, -1))
+    token = int(sampler(row, input_ids=context_ids or None, generated_ids=context_ids or None).item())
+    if constraint is not None:
+        constraint.advance(token)
+    return token
 

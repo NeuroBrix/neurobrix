@@ -26,7 +26,7 @@ def test_a_run_keeps_the_first_voice_given_to_a_model_of_one(monkeypatch):
     from neurobrix.cli.commands import run
     from neurobrix.core.runtime import request_options
     monkeypatch.setattr(request_options, "settle", lambda model, given: SimpleNamespace(
-        unread=("strength",), first={"speaker": "Ana"}, said=None, mode="audio"))
+        unread=("strength",), runs_as={"speaker": "Ana"}, said=None, mode="audio"))
     monkeypatch.setattr(request_options, "refuse_a_missing_input", lambda *a: None)
     args = SimpleNamespace(speaker=["Ana", "Bob"], strength=0.5, mode=None, input=None)
     run.settle_request(args, SimpleNamespace(family="tts", name="m"), required=False)
@@ -60,15 +60,15 @@ def test_a_text_alone_is_refused_by_the_chat_of_a_model_that_answers_about_a_sou
     monkeypatch.setattr(routes, "_spool", lambda door, name: tmp_path / "spool")
     monkeypatch.setattr(request_options, "model_of", lambda *a: SimpleNamespace(name="m"))
     monkeypatch.setattr(request_options, "settle", lambda model, params, **kw: SimpleNamespace(
-        unread=(), first={}, said=None, mode="text"))
+        unread=(), runs_as={}, said=None, mode="text"))
 
     def refuse(model, params, mode):
         raise request_options.MissingInput("--audio", "m answers about a sound only")
     monkeypatch.setattr(request_options, "refuse_a_missing_input", refuse)
     served = SimpleNamespace(supported=("chat",), strict=False, refusal=lambda mode: None, required=[], family="audio_llm",
-                             mode_arg=lambda mode: {})
+                             mode_arg=lambda mode: {}, takes_tools=True, package=package)
     with pytest.raises(errors.ApiError) as refused:
-        routes._prepare_non_agent_chat(None, served, "m", {"messages": [{"role": "user", "content": "why?"}]}, {}, None, None)
+        routes._prepare_non_agent_chat(None, served, "m", {"messages": [{"role": "user", "content": "why?"}]}, {}, None, None, "", {})
     assert (refused.value.status, refused.value.param) == (400, "audio")
 
 

@@ -5,7 +5,7 @@ What this test does if the code is wrong: a 9B VLM asked 256 tokens of a picture
 and was planned 640 (its package's 512 + the 128 margin): the run was refused at its 217th token, 641 positions past the
 plan's 640. The bound cell fails when the image's positions are left out of the run's decode bound, or are fewer than
 the prompt the flow writes really adds; the price cells fail when the package's bound still cuts a request that needs
-more. Both branches; the plan's own read of the picture (`FlowBindings.request_visual`)."""
+more. Both branches; the plan's own read of the picture (`FlowBindings.request_visuals`)."""
 import importlib
 import json
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from neurobrix import branch_door
 from neurobrix.cli.commands import run
 from neurobrix.core.flow.placed_prompt import placed_prompt
 from neurobrix.core.module.vision.visual import read_visual
@@ -103,8 +104,8 @@ def test_the_picture_is_read_once_and_its_pixels_are_not_kept(branch, tmp_path, 
     monkeypatch.setattr(visual, "read_visual", lambda *a: reads.append(a) or own(*a))
     front_end(tmp_path, "gemma")
     flow = _plan(branch, tmp_path, image_path=str(_picture(tmp_path, 480, 640)))
-    first = flow.request_visual()
-    assert flow.request_visual() is first and len(reads) == 1
+    first, = flow.request_visuals()
+    assert flow.request_visuals()[0] is first and len(reads) == 1
     assert all(one.pixels.base is not None and one.pixels.strides == (0,) * one.pixels.ndim for one in first.passes)
 
 
@@ -117,8 +118,8 @@ def test_a_video_is_read_at_the_rate_the_request_asks(branch, tmp_path, monkeypa
         asked.append((sense, path, fps))
         return visual.Visual(sense, (), (), {})
     monkeypatch.setattr(visual, "read_visual", read)
-    _plan(branch, tmp_path, video_path="clip.mp4", fps=3.0).request_visual()
-    _plan(branch, tmp_path, image_path="cat.png", fps=3.0).request_visual()
+    _plan(branch, tmp_path, video_path="clip.mp4", fps=3.0).request_visuals()
+    _plan(branch, tmp_path, image_path="cat.png", fps=3.0).request_visuals()
     assert asked == [("video", "clip.mp4", 3.0), ("image", "cat.png", None)]
 
 
@@ -140,8 +141,8 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
     monkeypatch.setattr(visual, "read_visual", lambda _cache, sense, path, fps=None: asked.append((sense, path, fps))
                         or visual.Visual(sense, (), (visual.VisualGroup((40,)),), {"type": "patch_pos_grid"}))
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, **_k: 7)
-    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows",
-                        lambda _topology, _cache, _graph, asked, seen, _heard: len(asked["global.prompt"]) + seen.count)
+    monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows",
+                        lambda _topology, _cache, _graph, asked, seen, _heard, _turns: len(asked["global.prompt"]) + sum(one.count for one in seen))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"max_tokens": PACKAGE_MAX}))
     (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "vlm", "order": ["lm"], "generation": TEXT, "vlm": {
@@ -155,8 +156,8 @@ def test_a_run_about_a_video_is_planned_at_its_rate_and_never_by_its_text_alone(
 
 
 def test_a_run_that_listens_is_planned_at_the_rows_of_its_sound(tmp_path, monkeypatch):
-    monkeypatch.setattr("neurobrix.core.runtime.prompt_rows.prompt_rows", lambda _topology, _cache, _graph, asked, _seen, heard:
-                        (len(asked.get("global.prompt", "")) + 30) if heard == "a.wav" else None)
+    monkeypatch.setattr(branch_door.module("prism", "flow_bindings"), "prompt_rows", lambda _topology, _cache, _graph, asked, _seen, heard, _turns:
+                        (len(asked.get("global.prompt", "")) + 30) if heard == ["a.wav"] else None)
     (tmp_path / "topology.json").write_text(json.dumps({"components": {"lm": {}}, "flow": {"type": "audio_llm", "generation": {
         "lm_component": "lm", "head_component": None}}}))
     manifest = {"family": "audio_llm", "model_name": "m", "modules": {"tokenizer": {}}}

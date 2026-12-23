@@ -15,6 +15,7 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 from neurobrix.core.flow.audio_utils import reference_audio_path
 from neurobrix.core.flow.base import hears_its_voice
+from neurobrix.core.flow.conversation import system_text
 from neurobrix.core.flow.speech_cfm import CONSTANTS, speaker_key, speech_constant
 
 WHERE = "topology.json flow.speech"
@@ -36,7 +37,7 @@ def reference_turn(topology: Mapping[str, Any], cache_path, resolved: Mapping[st
         return None
     turn, where = read_fact(speech, "reference_turn", where=WHERE, kind=dict), f"{WHERE}.reference_turn"
     before, after = (read_fact(turn, key, where=where, kind=str) for key in ("before", "after"))
-    asked = resolved.get("global.system")
+    asked = system_text(resolved)
     path = reference_audio_path(resolved)
     return ReferenceTurn(before, path if path is not None else _provided_sound(speech, cache_path, resolved),
                          str(asked) if asked else after)

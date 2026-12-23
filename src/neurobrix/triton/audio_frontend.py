@@ -17,7 +17,7 @@ core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -25,7 +25,7 @@ from nbxtensor import Tensor
 
 # Shared vendor-free DSP - single source of truth (compiled + triton).
 from neurobrix.core.module.audio.mel_dsp import (
-    audio_front_end,
+    front_end_for,
     extract_features_np,
     fixed_window_mels,
     frozen_dim_padding,
@@ -33,6 +33,7 @@ from neurobrix.core.module.audio.mel_dsp import (
 )
 from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np   # noqa: F401 - the text flows import it from here
 from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path
+from neurobrix.core.flow.conversation import sounds_of
 import logging
 from nbxtensor import device as _nbx_device
 _log = logging.getLogger(__name__)
@@ -49,10 +50,10 @@ def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarr
     return np.ascontiguousarray(feats.astype(np.float32))
 
 
-def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> None:
-    """Load audio + extract features in numpy, bind as NBXTensor (no torch)."""
+def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict], sound: Optional[str] = None) -> None:
+    """Load the `sound` (None: the request's one, `--audio`) + extract features in numpy, bind as NBXTensor (no torch)."""
     input_config = audio_config.get("input", {})
-    audio_path = ctx.variable_resolver.resolved.get("global.audio_path")
+    audio_path = sound or ctx.variable_resolver.resolved.get("global.audio_path")
     if audio_path is None:
         raise RuntimeError("ZERO FALLBACK: Audio model requires global.audio_path "
                            "(use --audio <path>).")
@@ -60,7 +61,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
 
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = audio_front_end(model_config_path(ctx.nbx_path_str))
+    front = front_end_for(model_config_path(ctx.nbx_path_str), sounds_of(ctx.variable_resolver.resolved))
     preprocessing = front["type"]
 
     _log.debug(f"   [Audio·np] Loading: {audio_path}")

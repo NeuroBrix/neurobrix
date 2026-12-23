@@ -19,6 +19,10 @@ class ToolCall:
     name: str
     arguments: Dict[str, Any]
 
+    def call_id(self, request: str, index: int) -> str:
+        """The id a client answers this call by, the `index`-th of `request`."""
+        return f"call_{request}_{index}"
+
 
 @dataclass
 class ParseResult:

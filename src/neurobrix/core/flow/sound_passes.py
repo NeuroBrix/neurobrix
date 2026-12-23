@@ -3,25 +3,38 @@ that read Whisper's log-mel, both branches: host arrays by the input names of th
 sound are the container's `audio` block, those of the towers its `lm_config` (contract 2.5, 2.7.2)."""
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple
+import logging
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.flow.conversation import SaidIn
 from neurobrix.core.flow.placed_prompt import ORDER_WHERE, places_patches_and_sounds
-from neurobrix.core.module.audio.vlm_sound import named, one_window, sound_facts, whisper_windows
+from neurobrix.core.module.audio.vlm_sound import Mel, named, sound_facts, whisper_mels
+
+log = logging.getLogger(__name__)
 
 LM_CONFIG = "runtime/defaults.json lm_config"
 
 
 class SoundPass(NamedTuple):
-    """One run of the sound's component: its `inputs`, and the `count` of vectors that come out of its chain."""
+    """One run of the sound's component: its `inputs`, the vectors `made` that come out of its chain, and the `count` of
+    the first of them that are the sound's own."""
     inputs: Dict[str, np.ndarray]
+    made: int
     count: int
 
 
-#: the passes of a sound (its path, or its samples at the model's rate), for the container of a flow's context
-SoundReader = Callable[[Any, Any], List[SoundPass]]
+class HeardSounds(NamedTuple):
+    """The runs of the component that hears for all the sounds of a request, and how many vectors each sound takes: the
+    own vectors of the runs, end to end, are those of the sounds in order."""
+    passes: List[SoundPass]
+    counts: List[int]
+
+
+#: the runs for the sounds of a request (each its path, or its samples at the model's rate) and a flow's context
+SoundReader = Callable[[Any, Sequence[Any]], HeardSounds]
 
 
 def _tower_count(ctx, key: str, kind: Any = int):
@@ -32,49 +45,67 @@ def _tower_count(ctx, key: str, kind: Any = int):
     return value
 
 
-def _heard(passes: List[SoundPass], audio) -> List[SoundPass]:
-    """The passes that give a vector (the last window of a sound may be too short for one); none is a refusal."""
-    heard = [one for one in passes if one.count > 0]
-    if not heard:
-        raise RuntimeError(f"ZERO FALLBACK: {named(audio)} is too short for this model: its tower gives no vector.")
-    return heard
+def _heard(ctx, sounds: Sequence[Any], run: Callable[[Mel], SoundPass]) -> HeardSounds:
+    """`run` of each mel of `sounds`, without those that give no vector (the last window of a sound may be too short for
+    one); a sound of none is a refusal. Sounds their creator joins take the places each takes by itself; where what the
+    joined sound gives is another number, which his program stops at, they are not joined (his own other setting)."""
+    cache_path = ctx.pkg.cache_path
+    made = [[run(mel) for mel in of_one] for of_one in whisper_mels(cache_path, sounds)]
+    if len(made) == len(sounds):
+        counts = [sum(one.count for one in of_one) for of_one in made]
+    else:
+        apart = [[run(mel) for mel in of_one] for of_one in whisper_mels(cache_path, [
+            str(sound) if isinstance(sound, SaidIn) else sound for sound in sounds])]                # said in no message
+        counts = [sum(one.count for one in of_one) for of_one in apart]
+        if sum(counts) != sum(one.count for of_one in made for one in of_one):
+            log.info("the sounds of a message, end to end, give another number of vectors than its places: heard one by one")
+            made = apart
+    for sound, count in zip(sounds, counts):
+        if not count:
+            raise RuntimeError(f"ZERO FALLBACK: {named(sound)} is too short for this model: its tower gives no vector.")
+    return HeardSounds([one for of_one in made for one in of_one if one.count], counts)
 
 
-def windowed_stem_pass(ctx, audio) -> List[SoundPass]:
+def windowed_stem_pass(ctx, sounds: Sequence[Any]) -> HeardSounds:
     """A tower that runs its three stride-2 convolutions over windows of `2 * audio_n_window` frames, and is told the
     length of the sound and of what comes out."""
-    mel = one_window(ctx.pkg.cache_path, audio)
-    frames, window = int(mel.shape[1]), 2 * _tower_count(ctx, "audio_n_window")
+    window = 2 * _tower_count(ctx, "audio_n_window")
     after = lambda n: (((n + 1) // 2 + 1) // 2 + 1) // 2
-    whole, rest = divmod(frames, window)
-    count = whole * after(window) + after(rest)
-    return _heard([SoundPass({"input_features": mel, "feature_lens": np.array([frames], dtype=np.int64),
-                              "aftercnn_lens": np.array([count], dtype=np.int64)}, count)], audio)
+
+    def run(mel: Mel) -> SoundPass:
+        whole, rest = divmod(mel.real, window)
+        count = whole * after(window) + after(rest)
+        return SoundPass({"input_features": mel.frames, "feature_lens": np.array([mel.real], dtype=np.int64),
+                          "aftercnn_lens": np.array([count], dtype=np.int64)}, count, count)
+    return _heard(ctx, sounds, run)
 
 
-def strided_projection_pass(ctx, audio) -> List[SoundPass]:
+def strided_projection_pass(ctx, sounds: Sequence[Any]) -> HeardSounds:
     """A tower that reads [1, frames, mels] through one stride-2 convolution, before a strided projection."""
-    mel = one_window(ctx.pkg.cache_path, audio)
-    frames, kernel = int(mel.shape[1]), _tower_count(ctx, "audio_ds_kernel_size")
-    stem = (frames - 1) // 2 + 1
-    count = (stem - kernel + 2 * (kernel // 2)) // _tower_count(ctx, "audio_ds_stride") + 1
-    return _heard([SoundPass({"x": np.ascontiguousarray(mel.T[None])}, count)], audio)
+    kernel, stride = _tower_count(ctx, "audio_ds_kernel_size"), _tower_count(ctx, "audio_ds_stride")
+    after = lambda frames: ((frames - 1) // 2 + 1 - kernel + 2 * (kernel // 2)) // stride + 1
+    return _heard(ctx, sounds, lambda mel: SoundPass({"x": np.ascontiguousarray(mel.frames.T[None])},
+                                                     after(mel.frames.shape[1]), after(mel.real)))
 
 
-def chunked_attention_passes(ctx, audio) -> List[SoundPass]:
+def chunked_attention_passes(ctx, sounds: Sequence[Any]) -> HeardSounds:
     """A tower whose positions see the chunks before theirs and their own (`audio_chunk_length` seconds), a pass a
-    window of the sound, before a projection that averages `audio_pool_step` positions into one vector."""
+    window of the sound, before a projection that averages `audio_pool_step` positions into one vector. A window
+    completed with silence hides the positions past its own frames' number, as its creator counts them: one position is
+    two frames, so some of the silence is seen."""
     facts = sound_facts(ctx.pkg.cache_path, ("whisper_mel",))
     chunk = int(float(_tower_count(ctx, "audio_chunk_length", float))
                 * ((facts["sample_rate"] // facts["hop_length"]) // 2))
-    pool, passes = _tower_count(ctx, "audio_pool_step"), []
-    for mel in whisper_windows(ctx.pkg.cache_path, audio):
-        stem = (int(mel.shape[1]) - 1) // 2 + 1
+    pool = _tower_count(ctx, "audio_pool_step")
+    after = lambda frames: ((frames - 1) // 2 + 1 - pool) // pool + 1
+
+    def run(mel: Mel) -> SoundPass:
+        stem = (mel.frames.shape[1] - 1) // 2 + 1
         at = np.arange(stem)
-        seen = at[None, :] < (at[:, None] // chunk + 1) * chunk
+        seen = (at[None, :] < (at[:, None] // chunk + 1) * chunk) & (at < mel.real)
         mask = np.where(seen, np.float32(0), np.float32(-np.inf)).reshape(1, 1, stem, stem)
-        passes.append(SoundPass({"input_features": mel[None], "attention_mask": mask}, (stem - pool) // pool + 1))
-    return _heard(passes, audio)
+        return SoundPass({"input_features": mel.frames[None], "attention_mask": mask}, after(mel.frames.shape[1]), after(mel.real))
+    return _heard(ctx, sounds, run)
 
 
 #: How a language model of a `vlm` flow receives the vectors of what it sees and hears. STAGED and MASKED: its graph puts

@@ -5,6 +5,7 @@ Connects to ServingDaemon via Unix socket. Supports:
     /new     - Start new conversation
     /context - Show token usage
     /status  - Show engine status
+    /image, /video, /audio <file> - Add a file to the next message (a model that sees or hears)
     /quit    - Exit chat
 
 Usage:
@@ -14,16 +15,21 @@ Usage:
 
 import logging
 import sys
+from pathlib import Path
+from typing import Optional
 
 log = logging.getLogger(__name__)
 
 
-def banner(entry: str) -> str:
+COMMANDS = "/new /context /status /quit"
+
+
+def banner(entry: str, commands: str = COMMANDS) -> str:
     """The chat's first line: the served model's one name (its recorded hub name; neurobrix/nbx/names.py) and the
-    commands. `entry` is the cache entry the daemon's status names."""
+    `commands`. `entry` is the cache entry the daemon's status names."""
     from neurobrix.core.paths import cache_dir
     from neurobrix.nbx.names import name_of
-    return f"{name_of(cache_dir(), entry)} - /new /context /status /quit"
+    return f"{name_of(cache_dir(), entry)} - {commands}"
 
 
 def _ensure_chat_daemon(args) -> None:
@@ -88,7 +94,6 @@ def _chat_gen_kwargs(args) -> dict:
         ctk["clear_thinking"] = bool(args.clear_thinking)
     if getattr(args, "documents", None):
         import json
-        from pathlib import Path
         ctk["documents"] = json.loads(Path(args.documents).read_text(encoding="utf-8"))
     controls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)}
     if controls:
@@ -115,106 +120,148 @@ def _chat_gen_kwargs(args) -> dict:
     return gen_kwargs
 
 
-def cmd_chat(args):
-    """Interactive chat REPL connected to serving daemon."""
+class _DaemonsChat:
+    """The conversation of a language model: the daemon keeps it, and the cache of what it already read."""
+    commands = COMMANDS
+
+    def __init__(self, client, gen_kwargs: dict):
+        self._client, self._asked, self.new = client, gen_kwargs, client.new_chat
+
+    def add(self, sense: str, path: str) -> str:
+        return f"this model reads no {sense}: the file is ignored"
+
+    def context(self) -> str:
+        ctx = self._client.status().get("context") or {}
+        if not ctx:
+            return "No active conversation"
+        return (f"{ctx.get('turns', 0)} messages, {ctx.get('tokens', 0)} tokens, {ctx.get('usage_pct', 0)}% of "
+                f"{ctx.get('max_context', 0)} max, {ctx.get('cached_tokens', 0)} held in the KV cache")
+
+    def say(self, text: str) -> dict:
+        return self._client.chat(text, **self._asked)
+
+
+class _KeptChat:
+    """The conversation of a model that sees or hears: kept here, images, videos and sounds where they were said, and read
+    whole at each turn."""
+    commands = f"/image /video /audio {COMMANDS}"
+
+    def __init__(self, client, gen_kwargs: dict, mode: Optional[str] = None):
+        self._client, self._turns, self._media = client, [], []
+        thinks = dict(gen_kwargs.pop("chat_template_kwargs", None) or {})
+        told = {"enable_thinking": thinks.pop("enable_thinking")} if "enable_thinking" in thinks else {}
+        self._asked = {**gen_kwargs, **told, **({"chat_template_kwargs": thinks} if thinks else {}), **({"mode": mode} if mode else {})}
+
+    def new(self) -> None:
+        self._turns, self._media = [], []
+
+    def add(self, sense: str, path: str) -> str:
+        file = Path(path).expanduser().resolve()
+        if not path or not file.is_file():
+            return f"/{sense} needs a file: {path or 'none given'} is not one"
+        self._media.append({"type": sense, "path": str(file)})
+        return f"{file.name} goes with your next message"
+
+    def context(self) -> str:
+        held = sum(len(turn["content"]) - 1 for turn in self._turns if isinstance(turn["content"], list))
+        return f"{len(self._turns)} messages, {held} images, videos or sounds among them" if self._turns else "No active conversation"
+
+    def say(self, text: str) -> dict:
+        """The answer to `text`, said of the files added since the last one; a turn the daemon refuses is not kept."""
+        said = {"role": "user", "content": [*self._media, {"type": "text", "text": text}] if self._media else text}
+        result = self._client.generate("", messages=[*self._turns, said], **self._asked)
+        self._turns += [said, {"role": "assistant", "content": result.get("text", "")}]
+        self._media = []
+        return result
+
+
+def _chat_with(client, family: str, gen_kwargs: dict):
+    """The conversation the served `family` holds, None for one that answers no text."""
+    from neurobrix.core.config import get_family_config
+    modes = get_family_config(family).get("modes") or {}
+    supported, strict = modes.get("supported") or [], bool(modes.get("multimodal_strict"))
+    if "agent" in supported:
+        return _DaemonsChat(client, gen_kwargs)
+    if "chat" in supported or (strict and "text" in supported):
+        return _KeptChat(client, gen_kwargs, None if "chat" in supported else "text")
+    return None
+
+
+def _obeys(line: str, client, chat) -> bool:
+    """Run the command `line`; False when it ends the chat."""
+    name, _, rest = line.partition(" ")
+    name = name.lower()
+    if name in ("/quit", "/exit", "/q"):
+        return False
+    try:
+        if name == "/new":
+            chat.new()
+            print("[New conversation started]")
+        elif name in ("/image", "/video", "/audio"):
+            print(f"[{chat.add(name[1:], rest.strip())}]")
+        elif name == "/context":
+            print(f"[Context] {chat.context()}")
+        elif name == "/status":
+            st = client.status()
+            for said, key in (("Model", "name"), ("Family", "family"), ("Mode", "mode")):
+                print(f"[Status] {said}: {st.get(key)}")
+            print(f"[Status] VRAM: {st.get('vram_used_gb', '?')} GB")
+        else:
+            print(f"[Unknown command: {name}]\nCommands: {chat.commands}")
+    except RuntimeError as e:
+        log.error(f"Error: {_first_line(e)}")
+    return True
+
+
+def _first_line(error: Exception) -> str:
+    return (str(error).strip().splitlines() or [""])[0]
+
+
+def _connected():
+    """(the client, the daemon's status), or the exit that says why there is none."""
     from neurobrix.serving.client import DaemonClient
-
-    _ensure_chat_daemon(args)
-
-    # Connect
     client = DaemonClient()
     try:
         client.connect()
     except RuntimeError as e:
-        log.error(f"Error: cannot connect to the daemon: {(str(e).strip().splitlines() or [''])[0]}")
+        log.error(f"Error: cannot connect to the daemon: {_first_line(e)}")
         sys.exit(1)
-
-    # Get status for display
     try:
-        status = client.status()
+        return client, client.status()
     except RuntimeError as e:
-        log.error(f"Error: the daemon gave no status: {(str(e).strip().splitlines() or [''])[0]}")
+        log.error(f"Error: the daemon gave no status: {_first_line(e)}")
         client.close()
         sys.exit(1)
 
-    model_name = status.get("model", "unknown")
+
+def cmd_chat(args):
+    """Interactive chat REPL connected to serving daemon."""
+    _ensure_chat_daemon(args)
+    client, status = _connected()
     family = status.get("family", "unknown")
-
-    if family != "llm":
-        log.error(f"Error: the daemon serves a '{family}' model, not an 'llm'; use neurobrix run for it")
+    chat = _chat_with(client, family, _chat_gen_kwargs(args))
+    if chat is None:
+        log.error(f"Error: the daemon serves a '{family}' model, which answers no text; use neurobrix run for it")
         client.close()
         sys.exit(1)
-
-    gen_kwargs = _chat_gen_kwargs(args)
-
-    print(banner(model_name))
-
+    print(banner(status.get("model", "unknown"), chat.commands))
     try:
         while True:
             try:
-                user_input = input("You: ").strip()
+                line = input("You: ").strip()
             except EOFError:
                 print()          # ends the prompt's line
                 break
-
-            if not user_input:
-                continue
-
-            # Slash commands
-            if user_input.startswith("/"):
-                cmd = user_input.lower().split()[0]
-
-                if cmd in ("/quit", "/exit", "/q"):
+            if line.startswith("/"):
+                if not _obeys(line, client, chat):
                     break
-
-                elif cmd == "/new":
-                    client.new_chat()
-                    print("[New conversation started]")
-                    continue
-
-                elif cmd == "/context":
-                    try:
-                        st = client.status()
-                        ctx = st.get("context", {})
-                        if ctx:
-                            turns = ctx.get("turns", 0)
-                            tokens = ctx.get("tokens", 0)
-                            max_ctx = ctx.get("max_context", 0)
-                            usage = ctx.get("usage_pct", 0)
-                            cached = ctx.get("cached_tokens", 0)
-                            print(f"[Context] {turns} messages, {tokens} tokens, "
-                                  f"{usage}% of {max_ctx} max, {cached} held in the KV cache")
-                        else:
-                            print("[Context] No active conversation")
-                    except RuntimeError as e:
-                        log.error(f"Error: {(str(e).strip().splitlines() or [''])[0]}")
-                    continue
-
-                elif cmd == "/status":
-                    try:
-                        st = client.status()
-                        print(f"[Status] Model: {st.get('name')}")
-                        print(f"[Status] Family: {st.get('family')}")
-                        print(f"[Status] Mode: {st.get('mode')}")
-                        print(f"[Status] VRAM: {st.get('vram_used_gb', '?')} GB")
-                    except RuntimeError as e:
-                        log.error(f"Error: {(str(e).strip().splitlines() or [''])[0]}")
-                    continue
-
-                else:
-                    print(f"[Unknown command: {cmd}]")
-                    print("Commands: /new /context /status /quit")
-                    continue
-
-            # Send chat message
-            try:
-                _say_reply(client.chat(user_input, **gen_kwargs))
-            except RuntimeError as e:
-                log.error(f"Error: {(str(e).strip().splitlines() or [''])[0]}")
-
+            elif line:
+                try:
+                    _say_reply(chat.say(line))
+                except RuntimeError as e:
+                    log.error(f"Error: {_first_line(e)}")
     except KeyboardInterrupt:
         print()
-
     finally:
         client.close()
         log.debug("[Chat] Disconnected")

@@ -23,7 +23,7 @@ class SenseVectors(NamedTuple):
     levels: Tuple[Tensor, ...] = ()
 
 
-def _joined(parts: Sequence[Tensor], dim: int) -> Tensor:
+def joined(parts: Sequence[Tensor], dim: int) -> Tensor:
     return parts[0] if len(parts) == 1 else nbxtensor.cat(list(parts), dim=dim)
 
 
@@ -63,7 +63,7 @@ def visual_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual], leve
             for run, one in zip(made, passes)))]
     else:
         main = [run[0] if levels else _merged(run, count) for run, count in zip(made, wanted)]
-    vectors, places = _joined(main, 1), sum(visual.count for visual in visuals)
+    vectors, places = joined(main, 1), sum(visual.count for visual in visuals)
     if int(vectors.shape[1]) != places:
         raise RuntimeError(f"ZERO FALLBACK: '{projection or tower}' made {int(vectors.shape[1])} vectors for the "
                            f"{places} places this request's {visuals[0].sense} takes in the prompt.")
@@ -71,7 +71,7 @@ def visual_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual], leve
         if any(run[k] is None for run in made):
             raise RuntimeError(f"ZERO FALLBACK: the language model's graph asks for {levels} levels of the image, and "
                                f"'{tower}' made no output {k}.")
-    return SenseVectors(vectors, tuple(_joined([run[k] for run in made], 0) for k in range(1, levels + 1)))
+    return SenseVectors(vectors, tuple(joined([run[k] for run in made], 0) for k in range(1, levels + 1)))
 
 
 def _graph(cache_path, component: str) -> Dict[str, Any]:
@@ -95,44 +95,54 @@ def _merged(run: Sequence[Any], count: Optional[int]) -> Tensor:
     return second.reshape(1, *second.shape) if second.ndim == 2 else second
 
 
-def sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[Any], read: SoundReader) -> List[Tensor]:
-    """The vectors [1, N, width] of each of `sounds` (a path, or samples at the model's rate), in the passes `read`
-    makes of it; the components are loaded once for all of them."""
+def sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[Any],
+                  read: SoundReader) -> Tuple[Tensor, List[int]]:
+    """(the vectors [1, N, width] of `sounds`, each a path or samples at the model's rate, end to end; how many each has),
+    in the passes `read` makes of them; the components are loaded once for all of them."""
     component = read_fact(vlm, "audio_component", where=ORDER_WHERE, kind=str)
     projection = read_fact(vlm, "audio_projection_component", where=ORDER_WHERE, kind=str, nullable=True)
-    of_each = [read(flow.ctx, sound) for sound in sounds]
-    passes = [one for of_one in of_each for one in of_one]
+    passes, counts = read(flow.ctx, sounds)
     made = [run[0] for run in _runs_of(flow, component, (one.inputs for one in passes))]
     if projection is not None:
         name = sole_input(flow.ctx.pkg.cache_path, projection)
         made = [run[0] for run in _runs_of(flow, projection, ({name: vectors} for vectors in made))]
     for vectors, one in zip(made, passes):
-        if int(vectors.shape[1]) != one.count:
+        if int(vectors.shape[1]) != one.made:
             raise RuntimeError(f"ZERO FALLBACK: '{projection or component}' made {int(vectors.shape[1])} vectors of a "
-                               f"sound its tower's settings count {one.count} for.")
-    vectors = iter(made)
-    return [_joined([next(vectors) for _ in of_one], 1) for of_one in of_each]
+                               f"sound its tower's settings count {one.made} for.")
+    return joined([vectors[:, :one.count] if one.count < one.made else vectors for vectors, one in zip(made, passes)], 1), counts
 
 
-def _kept_sound_vectors(flow, vlm: Mapping[str, Any], audio_path: str) -> Tensor:
-    """The vectors of a sound whose component marks the ones to keep, or whose frames are one vector each."""
-    inputs = sound_inputs(flow.ctx, vlm, audio_path)
-    component, kept = vlm["audio_component"], kept_output(vlm, inputs)
+def _kept_sound_vectors(flow, vlm: Mapping[str, Any], sounds: Sequence[str]) -> List[Tensor]:
+    """The vectors of each of `sounds`, whose component marks the ones to keep, or whose frames are one vector each; the
+    components are loaded once for all of them."""
+    inputs = [sound_inputs(flow.ctx, vlm, sound) for sound in sounds]
+    component, kept = vlm["audio_component"], kept_output(vlm, inputs[0])
     projection = read_fact(vlm, "audio_projection_component", where=ORDER_WHERE, kind=str, nullable=True)
-    ((vectors, *mask),) = _runs_of(flow, component, [inputs], () if kept is None else (kept,))
-    if mask and mask[0] is None:
-        raise RuntimeError(f"ZERO FALLBACK: '{component}' made no output {kept}, the mask of its vectors.")
+    runs = _runs_of(flow, component, inputs, () if kept is None else (kept,))
+    made = [run[0] for run in runs]
     if projection is not None:
-        ((vectors,),) = _runs_of(flow, projection, [{sole_input(flow.ctx.pkg.cache_path, projection): vectors}])
-    if not mask:
-        return vectors
-    places = kept_places(mask[0].numpy(), int(vectors.shape[1]), f"'{component}' output {kept}")
+        name = sole_input(flow.ctx.pkg.cache_path, projection)
+        made = [run[0] for run in _runs_of(flow, projection, ({name: vectors} for vectors in made))]
+    if kept is None:
+        return made
+    return [_only_kept(vectors, run[1], component, kept) for vectors, run in zip(made, runs)]
+
+
+def _only_kept(vectors: Tensor, mask: Optional[Tensor], component: str, kept: int) -> Tensor:
+    """The `vectors` of a sound that output `kept` of its `component`, a mask, keeps."""
+    if mask is None:
+        raise RuntimeError(f"ZERO FALLBACK: '{component}' made no output {kept}, the mask of its vectors.")
+    places = kept_places(mask.numpy(), int(vectors.shape[1]), f"'{component}' output {kept}")
     return nbxtensor.index_select(vectors, 1, Tensor.from_numpy(np.array(places, dtype=np.int64)))
 
 
-def placed_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual], audio_path) -> Dict[str, Tensor]:
-    """{sense: its vectors} for the images or the video and the sound of the request; no entry for one it lacks."""
+def placed_vectors(flow, vlm: Mapping[str, Any], visuals: Sequence[Visual],
+                   sounds: Sequence[str]) -> Tuple[Dict[str, Tensor], List[int]]:
+    """({sense: its vectors, end to end} for the images or the videos and the sounds of the request, no entry for a sense
+    it lacks; how many each sound made)."""
     out = {visuals[0].sense: visual_vectors(flow, vlm, visuals).main} if visuals else {}
-    if audio_path is not None:
-        out["audio"] = _kept_sound_vectors(flow, vlm, audio_path)
-    return out
+    heard = _kept_sound_vectors(flow, vlm, sounds) if sounds else []
+    if heard:
+        out["audio"] = joined(heard, 1)
+    return out, [int(one.shape[1]) for one in heard]

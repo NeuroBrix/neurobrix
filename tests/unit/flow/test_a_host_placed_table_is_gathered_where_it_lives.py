@@ -144,7 +144,7 @@ def _decode(monkeypatch, table, context_device, script):
     stages = [{"component": "projector", "execution": "forward", "length_output": None},
               {"component": "language_model", "execution": "autoregressive"}]
     ctx = types.SimpleNamespace(
-        pkg=types.SimpleNamespace(
+        constraint=None, pkg=types.SimpleNamespace(
             topology=decoding("audio_llm", "language_model", audio={"stages": stages}),
             defaults={"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0,
                       "max_tokens": 8,

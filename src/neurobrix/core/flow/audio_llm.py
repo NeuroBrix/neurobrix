@@ -15,31 +15,45 @@ prompt it makes, and the scale of the adapter its language model runs with.
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Mapping, NamedTuple, Optional
+from pathlib import Path
+from typing import Any, List, Mapping, NamedTuple, Optional, Sequence
 
-from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.flow.placed_prompt import DEFAULTS, LM_CONFIG, PlacedPrompt, PlacedRun, placed_prompt
+from neurobrix.core.config.container_contract import read_fact, read_member
+from neurobrix.core.flow.conversation import is_a_sound_alone
+from neurobrix.core.flow.placed_prompt import DEFAULTS, LM_CONFIG, PlacedPrompt, PlacedRun, conversation_of, placed_prompt
 
 log = logging.getLogger(__name__)
 
 
-def heard_prompt(ctx, vectors: Optional[int]) -> PlacedPrompt:
-    """The prompt of the request, `vectors` the vectors of its sound (None: it has none). A sound alone is transcribed: the
-    creator's own ids around it (`stt_prefix_ids`, `stt_suffix_ids`). Anything else is a turn of the creator's chat
-    template, a place for each vector of the sound."""
-    from neurobrix.core.runtime.lm_facts import transcribes
+def heard_prompt(ctx, vectors: Sequence[int]) -> PlacedPrompt:
+    """The prompt of the request, `vectors` the vectors of each of its sounds in order. A sound alone is transcribed: the
+    creator's own ids around it (`stt_prefix_ids`, `stt_suffix_ids`). Anything else is a conversation in the creator's chat
+    template, a place for each vector of each sound."""
     asked = ctx.variable_resolver.resolved
-    if not transcribes(asked):
-        return placed_prompt(ctx, ctx.pkg.topology["flow"], str(asked.get("global.prompt") or ""),
-                             sounds=() if vectors is None else (vectors,))
+    if not is_a_sound_alone(asked):
+        flow = ctx.pkg.topology["flow"]
+        return placed_prompt(ctx, flow, conversation_of(ctx, flow, asked.get("global.prompt")), sounds=vectors)
+    count, = vectors
     defaults = ctx.pkg.defaults
     before, after = ([int(i) for i in read_fact(defaults, name, where=DEFAULTS, kind=list)]
                      for name in ("stt_prefix_ids", "stt_suffix_ids"))
     spoken = _language_ids(ctx, asked.get("global.language"))
     after = [*after[:-1], *spoken, *after[-1:]]
     place = read_fact(read_fact(defaults, "lm_config", where=DEFAULTS, kind=dict), "audio_token_id", where=LM_CONFIG, kind=int)
-    return PlacedPrompt([*before, *[place] * vectors, *after],
-                        (PlacedRun("audio", len(before), len(before) + vectors, 0, None),))
+    return PlacedPrompt([*before, *[place] * count, *after],
+                        (PlacedRun("audio", len(before), len(before) + count, 0, None),))
+
+
+def own_vectors(ctx, sounds: Sequence[str]) -> List[Optional[int]]:
+    """For each of `sounds`, how many of the first vectors made of it are its own where its creator completes it with
+    zeros up to the longest of the request (`mel_dsp.front_end_for`); None where all are."""
+    from neurobrix.core.flow.audio_utils import model_config_path
+    from neurobrix.core.module.audio.mel_dsp import front_end_for
+    from neurobrix.core.runtime.prompt_rows import listened_stages
+    if len(sounds) < 2 or "completed_to" not in front_end_for(model_config_path(ctx.nbx_path_str), sounds):
+        return [None] * len(sounds)
+    graph = lambda component: read_member(Path(ctx.pkg.cache_path) / "components" / component / "graph.json")   # noqa: E731
+    return [listened_stages(ctx.pkg.topology, ctx.pkg.cache_path, graph, sound)[1] for sound in sounds]
 
 
 def _language_ids(ctx, language: Optional[str]) -> List[int]:

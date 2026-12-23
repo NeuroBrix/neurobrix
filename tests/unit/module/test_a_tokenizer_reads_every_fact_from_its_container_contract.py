@@ -22,7 +22,11 @@ from tests.unit.tokenizer_facts import BASE, config, facts
 NULLABLE = {k for k, v in BASE.items() if v is None} | {"model_max_length"}
 
 
-@pytest.mark.parametrize("key", sorted(BASE))
+#: read by the prompt written through the chat template, and refused there (`test_a_sense_is_read_at_places_of_the_prompt`)
+OF_THE_TEMPLATE = {"chat_template_kwargs"}
+
+
+@pytest.mark.parametrize("key", sorted(set(BASE) - OF_THE_TEMPLATE))
 def test_every_contract_key_absent_is_refused_by_its_name(key):
     cfg = config()
     del cfg[key]

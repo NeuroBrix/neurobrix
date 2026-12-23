@@ -33,7 +33,7 @@ def _bindings(side, walk, monkeypatch, voice=None):
     monkeypatch.setattr(heard_sounds, "container_defaults", lambda root: ctx.pkg.defaults)
     held = importlib.import_module(f"neurobrix.{side}.prism.flow_bindings").FlowBindings(
         ctx.pkg.topology, ctx.pkg.cache_path, "m", sound_path=walk.resolved.get("global.audio_path"), voice=voice)
-    held._visual = walk.visuals[0] if walk.visuals else None
+    held._visuals = tuple(walk.visuals)
     if walk.creator.startswith("gemma"):                      # the last graph after the clip tells its vectors
         parts, count = [AUDIO, *([APROJ] if APROJ in walk.graphs else [])], HEARD_COUNTS[walk.creator]
         for name, rows in zip(parts, (count + 4 * (len(parts) - 1), count)):
@@ -189,4 +189,4 @@ def test_the_run_pairs_the_vectors_the_plan_counted(side, monkeypatch):
 
 
 def test_a_model_that_neither_sees_nor_hears_counts_nothing_here(tmp_path):
-    assert prompt_rows.prompt_rows({"flow": {"type": "autoregressive"}}, tmp_path, None, {"global.prompt": "say"}, None, None) is None
+    assert prompt_rows.prompt_rows({"flow": {"type": "autoregressive"}}, tmp_path, None, {"global.prompt": "say"}, (), ()) is None

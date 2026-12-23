@@ -479,28 +479,38 @@ class InferenceEngine:
                         "patches_size": "global.patches_size", "padding": "global.padding",
                         "pad_size": "global.pad_size", "batch_image_index": "global.batch_image_index",
                         "mask_path": "global.mask_path", "input_video": "global.input_video"}
+    #: What a request to a model that answers about what it sees or hears states beside: its turns, and the functions it may call.
+    _CONVERSATION_INPUTS = {"messages": "global.messages", "tools": "global.tools"}
 
-    def _settle(self, prompt: str, kwargs) -> Optional[str]:
+    def _converses(self) -> bool:
+        """The served model answers about what it sees or hears."""
+        flow = (getattr(self._pkg, "topology", None) or {}).get("flow") or {}
+        return bool(flow.get("vlm")) or flow.get("type") == "audio_llm"
+
+    def _settle(self, prompt: str, kwargs, asked=None) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
-        without; returns the mode it runs as (`core/runtime/request_options`, the command line's own reader)."""
+        without; `asked`, the request as its plan reads it, takes the values it runs as; returns the mode it runs as (`core/runtime/request_options`, the command line's own reader)."""
         from neurobrix.core.runtime.request_options import model_of, refuse_a_missing_input, settle
         pkg = self._pkg
         model = model_of(self._container._cache_path, pkg.manifest, pkg.topology, pkg.defaults)
         settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
         for name in settled.unread:
             kwargs.pop(name, None)
-        kwargs.update(settled.first)
+        kwargs.update(settled.runs_as)
+        if asked is not None:
+            asked.update(settled.runs_as)
         if settled.said:
             _log.info(settled.said)
-        refuse_a_missing_input(model, kwargs, settled.mode)
+        refuse_a_missing_input(model, {"prompt": prompt, **kwargs}, settled.mode)
         return settled.mode
 
-    def _request_inputs(self, prompt: str, kwargs):
+    def _request_inputs(self, prompt: str, kwargs, asked=None):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
         size, when its image rides. An option the model does not read is dropped (`_settle`); a key that is no option of the
         engine is refused before the model runs."""
-        mode = self._settle(prompt, kwargs)
+        mode = self._settle(prompt, kwargs, asked)
         inputs = {} if mode is None else {"global.mode": mode}
+        prompt = kwargs.pop("prompt", prompt)                   # the turns of a conversation say it in its place
         if prompt:
             inputs["global.prompt"] = prompt
         if "audio_path" in kwargs and kwargs["audio_path"]:
@@ -529,9 +539,12 @@ class InferenceEngine:
             from neurobrix.core.flow.picture_start import zero_is_a_strength
             inputs["global.strength"] = validate_strength(kwargs["strength"], zero=zero_is_a_strength(
                 self._container.cache_path, self._pkg.topology, self._pkg.manifest["model_name"]))
-        for key, name in self._GENERATE_INPUTS.items():
+        for key, name in {**self._GENERATE_INPUTS, **(self._CONVERSATION_INPUTS if self._converses() else {})}.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]
+        if inputs.get("global.messages"):
+            from neurobrix.core.module.vision.input_processor import conversation_visuals
+            inputs.update(conversation_visuals(self._pkg.topology, cache_path, inputs["global.messages"], fps=kwargs.get("fps")))
         if "chat_mode" in kwargs:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
@@ -639,8 +652,9 @@ class InferenceEngine:
         interleaves requests drives (serving/worker.py)."""
         if not self._is_loaded:
             raise RuntimeError("ZERO FALLBACK: Engine not loaded. Call load() first.")
+        constraint = self._constraint_of(kwargs.pop("grammar", None))
         asked, kwargs = {**kwargs, "prompt": prompt}, _ReadKeys(kwargs)
-        inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs)
+        inputs, _upscale_orig_hw = self._request_inputs(prompt, kwargs, asked)
         self._check_generate_context(prompt, asked, inputs)
         self._plan_for(asked)
         if "global.seed" in inputs:
@@ -657,7 +671,7 @@ class InferenceEngine:
         self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
         try:
             adv_up = self._maybe_run_http_upscaler_advanced(inputs, asked)
-            outputs = adv_up if adv_up is not None else (yield from self._execute_steps(inputs))
+            outputs = adv_up if adv_up is not None else (yield from self._execute_steps(inputs, **({"constraint": constraint} if constraint is not None else {})))
         finally:
             self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
             self._release_cold_request()
@@ -680,6 +694,13 @@ class InferenceEngine:
             # (D-UPSCALE-SERVING-CROP) - the server passes it back.
             result["_upscale_orig_hw"] = _upscale_orig_hw
         return result
+
+    def _constraint_of(self, grammar):
+        """The decode constraint of a request's grammar (core/state/constraint.constraint_for), None for none; its
+        vocabulary is kept from one request to the next."""
+        from neurobrix.core.state.constraint import constraint_for
+        return constraint_for(grammar, self._executor.modules["tokenizer"] if grammar is not None else None,
+                              self.__dict__.setdefault("_grammar_vocabs", {}))
 
     @staticmethod
     def _decode_inputs(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -818,16 +839,12 @@ class InferenceEngine:
                 "ZERO FALLBACK: cannot verify the model context window (lm_config.max_position_embeddings) "
                 "without the container cache_path and topology."
             )
-        flow = topology.get("flow") or {}
         seq_len: Optional[int] = None
-        if flow.get("vlm") or flow.get("type") == "audio_llm":
-            FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
-            voice = {f"global.{name}": asked[name] for name in ("mode", "speaker", "reference_audio", "reference_text", "no_voice")
-                     if asked.get(name) is not None}
-            fb = FlowBindings(topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"),
-                              image_path=asked.get("image_path"), video_path=asked.get("video_path"),
-                              fps=asked.get("fps"), sound_path=asked.get("audio_path"), voice=voice)
-            seq_len = fb.prompt_rows(inputs)
+        if self._converses():
+            from neurobrix.serving import request_plan
+            flow = request_plan.flow_of(asked, topology, cache_path, (getattr(self._pkg, "manifest", None) or {}).get("model_name"))
+            seq_len = flow.prompt_rows(inputs)
+            asked[request_plan.READ] = (flow, seq_len)          # its media are read once: the plan sizes them from here
         elif prompt:
             voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice", *ASKED)
                      if asked.get(name) is not None}
@@ -1182,8 +1199,7 @@ class InferenceEngine:
         max_tokens = self._decode_bound(decode, len(token_ids), eff_reach, self._agent_kv.source)
         b_note = bound_note(len(token_ids), eff_reach, self._agent_kv.source, self._max_tokens(decode), max_tokens)
         note = '; '.join(n for n in (yarn_note, b_note) if n) or None
-        from neurobrix.core.state.constraint import constraint_for      # the request's grammar, its vocabulary kept
-        constraint = constraint_for(grammar, tokenizer, self.__dict__.setdefault("_grammar_vocabs", {}))
+        constraint = self._constraint_of(grammar)
         self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
         try:
             result = self._generate_from_token_ids(token_ids, {**decode, "global.max_tokens": max_tokens},

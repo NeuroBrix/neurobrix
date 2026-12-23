@@ -90,3 +90,45 @@ def test_an_answer_said_aloud_is_planned_again_for_a_longer_one(asked, monkeypat
     assert asked({"prompt": "a", "mode": mode, "max_tokens": 7}, flow=flow) is None
     longer = asked({"prompt": "a", "mode": mode, "max_tokens": 8}, flow=flow)
     assert (longer.decode_tokens, longer.seq_len) == (8, PLANNED) if planned_again else longer is None
+
+
+@pytest.fixture
+def conversed(asked, tmp_path, monkeypatch):
+    """(messages, rows of their prompt) -> the config the conversation is planned with; `ear` takes the longest sound, a
+    recording its name's letters."""
+    bindings = branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
+    monkeypatch.setattr(bindings, "sound_inputs", lambda self, comp: {
+        "wave": [1, max(map(len, self.heard)), 4]} if comp == "ear" and self.heard else {})
+
+    def config(messages, rows, **more):
+        topology = {**decoding("audio_llm", "lm", components=("ear", "words")), "connections": []}
+        params = {"messages": messages, **more}
+        return asked({**params, request_plan.READ: (request_plan.flow_of(params, topology, tmp_path, "org/m"), rows)}, flow="audio_llm")
+    return config
+
+
+def _said(*parts):
+    return [{"role": "user", "content": [{"type": "audio", "path": "a" * n} if isinstance(n, int) else {"type": "text", "text": n} for n in parts]}]
+
+
+def test_a_conversation_the_plan_holds_plans_nothing(conversed):
+    assert conversed(_said(CLIP, "why?"), PLANNED) is None
+    assert conversed(_said(2, 3, CLIP, "why?"), 5) is None, "several sounds, none longer than the plan's"
+
+
+def test_a_longer_sound_anywhere_in_the_conversation_is_planned(conversed):
+    longer = conversed(_said(2, CLIP + 1, 3), 5)
+    assert longer.seq_len == PLANNED and longer.flow.heard == ["a" * 2, "a" * (CLIP + 1), "a" * 3]
+    assert conversed([*_said(CLIP + 1), {"role": "assistant", "content": "x"}, *_said(2)], 5) is not None, "of an earlier turn too"
+
+
+def test_a_longer_conversation_is_planned_at_the_power_of_two_that_holds_it_within_the_window(conversed):
+    assert conversed(_said(2, "why?"), PLANNED + 1).seq_len == 2 * PLANNED
+    assert conversed(_said(2, "why?"), WINDOW - 1, max_tokens=5).decode_tokens == 5
+    assert conversed(_said(2, "why?"), WINDOW - 1).seq_len == WINDOW
+
+
+def test_one_sound_beside_a_prompt_is_planned_the_same(conversed):
+    assert conversed(None, 5, audio_path="a" * (CLIP + 1)).flow.heard == ["a" * (CLIP + 1)]
+    assert conversed(None, PLANNED, audio_path="a" * CLIP) is None
+    assert conversed(None, PLANNED + 1, prompt="a text alone") is None, "prefilled as the plan has it"
