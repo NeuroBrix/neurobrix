@@ -462,6 +462,7 @@ class SynonymRegistry:
         "condition_embedder": "cond_embed",
         "time_embedder": "time_embed",
         "time_proj": "time_proj",
+        "time_emb_proj": "time_proj",        # the time embedding a residual block adds (diffusers ResnetBlock2D)
         "resample": "resample",          # spatial up/down resampler (canonical)
         "time_conv": "temporal_conv",
         "to_qkv": "qkv",
