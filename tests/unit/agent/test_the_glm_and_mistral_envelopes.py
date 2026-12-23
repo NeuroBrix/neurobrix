@@ -13,7 +13,7 @@ from tests.unit.grammar_engine import load  # noqa: E402
 
 nbxgrammar = load()
 from neurobrix.serving.tool_calls.envelope import envelope  # noqa: E402
-from neurobrix.serving.tool_calls.parsers import GlmToolCallParser, MistralArgsToolCallParser  # noqa: E402
+from neurobrix.serving.tool_calls.parsers import GlmToolCallParser, MistralArgsToolCallParser, MistralListToolCallParser  # noqa: E402
 
 # the markers as one id each, as in the vendors' tokenizers (GLM: added tokens; Devstral: special tokens)
 MARKERS = {"<tool_call>": 1000, "</tool_call>": 1001, "<arg_key>": 1002, "</arg_key>": 1003, "<arg_value>": 1004,
@@ -140,3 +140,15 @@ def test_two_names_one_a_prefix_of_the_other_are_refused_by_name_where_a_marker_
             envelope(parser, tools, encode)
     # spelled markers make each literal the name and its marker's text: told apart, so not refused
     assert _walk(envelope(GlmToolCallParser(), tools, spelled), GLM_CALL, markers={})
+
+
+def test_a_list_of_calls_is_accepted_read_back_and_nothing_else():
+    parser, call, time = MistralListToolCallParser(), '{"name": "get_weather", "arguments": {"city": "Paris", "days": 2}}', \
+        '{"name": "get_time", "arguments": {"tz": "UTC"}}'
+    listed = lambda *calls: "[TOOL_CALLS][" + ", ".join(calls) + "]"   # noqa: E731
+    d = envelope(parser, TOOLS, encode)
+    assert _walk(d, listed(call)) and _walk(d, listed(call, time))
+    assert [c.name for c in parser.parse(listed(call, time)).calls] == ["get_weather", "get_time"]
+    assert not _walk(d, "Sure! " + listed(call)) and not _walk(d, listed()) and not _walk(d, listed(call.replace("weather", "wether")))
+    only = envelope(parser, TOOLS, encode, only="get_time")
+    assert _walk(only, listed(time)) and not _walk(only, listed(call)) and not _walk(only, listed(time, time))

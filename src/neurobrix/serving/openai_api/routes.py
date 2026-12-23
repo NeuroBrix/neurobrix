@@ -5,7 +5,7 @@ Which endpoint a model serves is read from its FAMILY's declaration (config/fami
 
   * /v1/chat/completions - a family declaring the `agent` mode: the caller's messages through the chat template
     (`complete_turn`), tools included; a family declaring `chat` (or a multimodal family's `text` mode) without
-    `agent`: one user message, its text and the ONE image or audio part the family requires, through `generate`;
+    `agent`: the whole conversation, each image and sound where its message holds it, through `generate`;
   * /v1/completions - a family declaring `agent`: the raw prompt, no template (`generate`, chat_mode off);
   * /v1/images/generations - a family with a prompt-only mode whose output is a `.png`;
   * /v1/audio/speech - a family with a prompt-only mode whose output is a `.wav`;
@@ -198,6 +198,8 @@ class Served:
         modes = cfg.get("modes") or {}
         self.supported: List[str] = list(modes.get("supported") or [])
         self.default_mode = modes.get("default")
+        #: a call to a function is a turn of its chat: the agent mode's, or a conversation the family's templates write
+        self.takes_tools = "agent" in self.supported or bool((cfg.get("tools") or {}).get("in_a_conversation"))
         self.strict = bool(modes.get("multimodal_strict"))
         self.required: list = list((cfg.get("inputs") or {}).get("required") or [])     # a list: one of its flags
         self.ext: Dict[str, str] = dict((cfg.get("output") or {}).get("default_extension_per_mode") or {})
@@ -356,8 +358,9 @@ def _spool(door, op_hint: str) -> Path:
     return path
 
 
-def _media_part(part: Dict[str, Any], spool: Path) -> Tuple[str, Path]:
-    """An `image_url` (a data URL) or `input_audio` (base64 + format) part, written to the request's spool."""
+def _media_part(part: Dict[str, Any], spool: Path, where: str) -> Dict[str, str]:
+    """An `image_url` (a data URL) or `input_audio` (base64 + format) part as the turn's own ({type, path}), written to the
+    request's spool under `where` it stands in the conversation."""
     kind = part.get("type")
     if kind == "image_url":
         url = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else None
@@ -368,14 +371,13 @@ def _media_part(part: Dict[str, Any], spool: Path) -> Tuple[str, Path]:
         if ";base64" not in head:
             raise errors.ApiError(400, "an image data URL must be base64", param="image_url")
         suffix = "." + head[5:].split(";")[0].split("/")[-1]
-        payload, name = data, "image"
-        flag = "--input-image"
+        payload, sense = data, "image"
     elif kind == "input_audio":
         audio = part.get("input_audio") if isinstance(part.get("input_audio"), dict) else {}
         payload, fmt = audio.get("data"), audio.get("format")
         if not isinstance(payload, str) or not isinstance(fmt, str) or not fmt.isalnum():
             raise errors.ApiError(400, "input_audio needs `data` (base64) and `format` (e.g. wav)", param="input_audio")
-        suffix, name, flag = "." + fmt, "audio", "--audio"
+        suffix, sense = "." + fmt, "audio"
     elif kind in ("video_url", "input_video"):
         raise errors.unsupported(kind, "video input is not wired on HTTP serving yet")
     else:
@@ -384,9 +386,9 @@ def _media_part(part: Dict[str, Any], spool: Path) -> Tuple[str, Path]:
         raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):
         raise errors.ApiError(400, f"the {kind} part is not valid base64", param=kind)
-    path = spool / f"{name}{suffix if suffix[1:].isalnum() else ''}"
+    path = spool / f"{where}{suffix if suffix[1:].isalnum() else ''}"
     path.write_bytes(raw)
-    return flag, path
+    return {"type": sense, "path": str(path)}
 
 
 def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
@@ -406,6 +408,23 @@ def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
         else:
             media.append(part)
     return "".join(texts), media
+
+
+def _parts_of(content, spool: Path, message: str):
+    """What a message says, as a turn of the conversation holds it: its text, or its parts in the order the caller wrote
+    them, the media written to `spool`."""
+    if not isinstance(content, list):
+        return _text_of(content)[0]
+    _text_of(content)                                                       # each part is an object
+    return [{"type": "text", "text": str(part.get("text", ""))} if part.get("type") == "text" else
+            _media_part(part, spool, f"{message}-{i}") for i, part in enumerate(content)]
+
+
+def _text_alone(content, message: str) -> str:
+    text, media = _text_of(content)
+    if media:
+        raise errors.unsupported(f"messages[{message}].content", "this model's family reads text only")
+    return text
 
 
 def _copy_message_extras(m: Dict[str, Any], msg: Dict[str, Any], idx: int) -> None:
@@ -448,8 +467,8 @@ def _template_kwargs_and_notes(body: Dict[str, Any], template: str,
     return ctk, [*ctk_notes, *_apply_documents_and_controls(raw_docs, template, ctk)]
 
 
-def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
-    """The caller's OpenAI messages as the chat template reads them (the transformers convention): text content,
+def _template_messages(messages, template: str, family: str, content_of=_text_alone) -> List[Dict[str, Any]]:
+    """The caller's OpenAI messages as the chat template reads them (the transformers convention): `content_of` each,
     an assistant's tool calls with their arguments as an object, each tool result answering an earlier call where
     the template has no tool-call format of its own (_results_answered)."""
     if not isinstance(messages, list) or not messages:
@@ -458,11 +477,8 @@ def _template_messages(messages, template: str, family: str) -> List[Dict[str, A
     for i, m in enumerate(messages):
         if not isinstance(m, dict) or m.get("role") not in ("system", "developer", "user", "assistant", "tool"):
             raise errors.ApiError(400, f"messages[{i}] needs a role among system, developer, user, assistant, tool", param="messages")
-        text, media = _text_of(m.get("content"))
-        if media:
-            raise errors.unsupported(f"messages[{i}].content", "this model's family reads text only")
         role = "system" if m["role"] == "developer" else m["role"]
-        msg: Dict[str, Any] = {"role": role, "content": text}
+        msg: Dict[str, Any] = {"role": role, "content": content_of(m.get("content"), str(i))}
         if m.get("tool_calls"):
             calls = []
             for c in m["tool_calls"]:
@@ -497,7 +513,7 @@ def _results_answered(messages, template: str, family: str) -> List[Dict[str, An
 
 def _call_record(op_id: str, index: int, call, tools) -> Dict[str, Any]:
     arguments = typed_arguments(call.arguments, call.name, tools)
-    return {"id": f"call_{op_id}_{index}", "type": "function",
+    return {"id": call.call_id(op_id, index), "type": "function",
             "function": {"name": call.name, "arguments": json.dumps(arguments, ensure_ascii=False)}}
 
 
@@ -526,7 +542,7 @@ def held_tool_choices(engine, template: str) -> List[str]:
     from neurobrix.core.state.constraint import grammar_engine_installed
     from neurobrix.serving.tool_calls.parsers import select_parser
     served = Served(engine)
-    parser = select_parser(template, served.family) if "agent" in served.supported else None
+    parser = select_parser(template, served.family) if served.takes_tools else None
     if parser is None:
         return []
     grammar = grammar_engine_installed()
@@ -610,59 +626,79 @@ def _turn_reader(tokenizer, parser, reasoning, opens, hold_unparsed=False) -> Tu
                       gap=reply_gap(tokenizer), hold_unparsed=hold_unparsed)
 
 
-def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer):
+def _creators_order(package) -> Optional[List[str]]:
+    """The order the container of a model that converses puts a prompt and its media in (`prompt_order`); None where it
+    has no chat template, or states none: its one form takes them in whatever order they were written."""
+    from neurobrix.core.module.tokenizer.chat_template import has_a_chat_template
+    flow = (getattr(package, "topology", None) or {}).get("flow") or {}
+    order = (flow.get("vlm") or flow).get("prompt_order")
+    return order if order and has_a_chat_template(package.cache_path) else None
+
+
+def _one_question(turns, order: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+    """The request of a conversation that one prompt and one of each medium say: a single message of the user, after a
+    system text or none, whose parts are one text and one image and one sound at most, in the `order` the model's creator
+    puts them in; None for any other, which keeps its turns as they were written."""
+    system = turns[0]["content"] if turns[0]["role"] == "system" else None
+    asked = turns[1:] if system is not None else turns
+    if [turn["role"] for turn in asked] != ["user"]:
+        return None
+    parts = asked[0]["content"]
+    parts = [{"type": "text", "text": parts}] if isinstance(parts, str) else parts
+    kinds = [part["type"] for part in parts]
+    if len(set(kinds)) != len(kinds) or (order and [name for name in order if name in kinds] != kinds):
+        return None
+    text, media = _text_of(parts)
+    if not isinstance(system or "", str):
+        system, of_system = _text_of(system)
+        if of_system:
+            return None
+    names = {"image": "image_path", "audio": "audio_path"}
+    return {"prompt": text, **({"system": system} if system else {}), **{names[part["type"]]: part["path"] for part in media}}
+
+
+def _calls_of(served, model, body, tokenizer, template, tools, choice):
+    """(the tools a conversation about images and sounds states, the reader of their calls, the grammar its answer
+    follows): what the family's chat template writes and reads, else a refusal by name."""
+    from neurobrix.serving.tool_calls.parsers import select_parser
+    if not served.takes_tools:
+        if _constrained(body, None, False, None, None, None, None) is not None:
+            raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
+                                    "a grammar binds the agent path's decode; this family serves chat without it")
+        if tools:
+            raise errors.not_served("/v1/chat/completions with tools", model, served.family,
+                                    "its family does not declare the agent mode")
+        return None, None, None
+    parser = select_parser(template, served.family) if tools else None
+    if tools and parser is None:
+        raise errors.not_served("/v1/chat/completions with tools", model, served.family, "its chat template declares no tool-call format")
+    if choice == "none":
+        parser = None
+    named = choice["function"]["name"] if isinstance(choice, dict) else None
+    return tools, parser, _constrained(body, tokenizer, choice == "required" or named is not None, tools, parser, named, None)
+
+
+def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
     mode = "chat" if "chat" in served.supported else ("text" if served.strict and "text" in served.supported else None)
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/chat/completions", model, served.family,
                                 served.refusal(mode) or "its family declares no chat or text-answer mode")
-    if _constrained(body, None, False, None, None, None, None) is not None:
-        raise errors.not_served("/v1/chat/completions with response_format json_schema", model, served.family,
-                                "a grammar binds the agent path's decode; this family serves chat without it")
-    if tools:
-        raise errors.not_served("/v1/chat/completions with tools", model, served.family,
-                                "its family does not declare the agent mode")
-    if body.get("chat_template_kwargs"):
-        raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
-    enable_thinking = body.get("enable_thinking")
-    if enable_thinking is not None:
-        if not isinstance(enable_thinking, bool):
-            raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
-    messages = body.get("messages")
-    roles = [(m or {}).get("role") for m in messages] if isinstance(messages, list) else []
-    if roles not in (["user"], ["system", "user"], ["developer", "user"]):
-        raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
-                                 "its media), after a system message when there is one; it keeps no history")
-    text, media = _text_of(messages[-1].get("content"))
-    system, of_system = _text_of(messages[0].get("content")) if len(messages) == 2 else ("", [])
-    if of_system:
-        raise errors.unsupported("messages", "a system message is a text; its media go in the user's")
+    tools, parser, grammar = _calls_of(served, model, body, tokenizer, template, tools, body.get("tool_choice"))
+    enable_thinking = ctk.pop("enable_thinking", None)
     spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
-        params: Dict[str, Any] = {"prompt": text, **decode, **served.mode_arg(mode)}
-        if system:
-            params["system"] = system
-        given = {}
-        for part in media:
-            flag, path = _media_part(part, spool)
-            if flag in given:
-                raise errors.unsupported("messages", f"one {part.get('type')} part per request")
-            given[flag] = path
-        for flag in ("--input-image", "--audio"):
-            if flag in served.required and flag not in given:
-                raise errors.ApiError(400, f"a {served.family} model needs a "
-                                     f"{'image_url' if flag == '--input-image' else 'input_audio'} part", param="messages")
-        flag_keys = {"--input-image": "image_path", "--audio": "audio_path"}
-        for flag, path in given.items():
-            params[flag_keys[flag]] = str(path)
-        if enable_thinking is not None:
-            params["enable_thinking"] = enable_thinking
+        turns = _template_messages(body.get("messages"), template, served.family, lambda said, where: _parts_of(said, spool, where))
+        params: Dict[str, Any] = {**(_one_question(turns, _creators_order(served.package)) or {"messages": turns}), **decode, **served.mode_arg(mode)}
+        for name, value in (("tools", tools), ("grammar", grammar), ("enable_thinking", enable_thinking), ("chat_template_kwargs", ctk or None)):
+            if value is not None:
+                params[name] = value
         _what_the_model_reads(door, params)
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
-    reader = TurnReader(tokenizer) if tokenizer is not None else None
+    reader = TurnReader(tokenizer, parser=parser) if tokenizer is not None else None
     work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
-    return spool, reader, work, None
+    return spool, reader, work, tools
 
 
 def _tools(body) -> Optional[list]:
@@ -740,7 +776,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
-        spool, reader, work, tools = _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
+        handler.note, (spool, reader, work, tools) = "; ".join(notes) or None, _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk)
         again = None
 
     created = int(time.time())
@@ -1061,14 +1097,18 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     """The mode the request runs as on the served model, `params` left with what that model reads
     (`core/runtime/request_options`, the command line's own reader: the rest is ignored, said in one line of the
     daemon's log). An input the model cannot do without, when absent, is the client's error."""
+    from neurobrix.core.flow.conversation import ConversationRefused
     from neurobrix.core.runtime.request_options import MissingInput, RefusedInput, model_of, refuse_a_missing_input, settle
     from neurobrix.serving.openai_api.media_params import served_package
     pkg = served_package(door)
     model = model_of(pkg.cache_path, pkg.manifest, pkg.topology, pkg.defaults)
-    settled = settle(model, params, mode_required=False)
+    try:
+        settled = settle(model, params, mode_required=False)
+    except ConversationRefused as exc:
+        raise errors.ApiError(400, str(exc), param="messages", code=exc.api_code) from exc
     for name in settled.unread:
         del params[name]
-    params.update(settled.first)
+    params.update(settled.runs_as)
     if settled.said:
         _log.info(settled.said)
     try:

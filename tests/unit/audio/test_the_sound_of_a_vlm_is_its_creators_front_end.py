@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.module.audio.vlm_sound import FRAMES as FRAME_TYPES, one_window, read_sound, sound_facts, whisper_windows
+from neurobrix.core.module.audio.vlm_sound import FRAMES as FRAME_TYPES, read_sound, sound_facts, whisper_mels
 from tests.unit.sound_facts import loading
 from tests.unit.vlm_container import FRONT_ENDS, front_end
 
@@ -103,6 +103,12 @@ def test_a_model_that_takes_no_sound_and_a_sound_without_a_frame_are_refused(tmp
 
 # -- Whisper's log-mel, against `transformers` 5.5.1 `WhisperFeatureExtractor` on the same clip -------------------------
 
+def _mels(root, clip):
+    """The frames of each window of `clip`, heard alone."""
+    held, = whisper_mels(root, [clip])
+    return [one.frames for one in held]
+
+
 BINS, INSTANTS = (0, 3, 40, 79), (0, 1, 10, 19)
 WHISPER = {
     "qwen3_omni": [[1.11325, 0.54048, -0.00637, -0.55521], [1.24073, 0.99549, 0.23283, -0.33352],
@@ -113,28 +119,21 @@ WHISPER = {
 
 @pytest.mark.parametrize("creator,samples,windows", [
     ("qwen3_omni", 3340, [(128, 20)]), ("minicpm", 3340, [(80, 21)]), ("qwen3_omni", 700000, [(128, 4375)]),
-    ("minicpm", 700000, [(80, 3000), (80, 1375)]), ("minicpm", 480000, [(80, 3000)])])
+    ("minicpm", 700000, [(80, 3000), (80, 3000)]), ("minicpm", 480000, [(80, 3000)])])
 def test_a_sound_is_heard_whole_or_in_windows_as_its_creator_hears_it(creator, samples, windows, tmp_path):
     """Over its own length the last piece of a frame is dropped; in a window filled with zeros it is one more frame."""
     front_end(tmp_path, creator)
-    heard = whisper_windows(tmp_path, str(_clip(tmp_path, samples)))
+    heard = _mels(tmp_path, str(_clip(tmp_path, samples)))
     assert [mel.shape for mel in heard] == windows and all(mel.dtype == np.float32 for mel in heard)
     if samples == SAMPLES:
         assert np.abs(heard[0][np.ix_(BINS, INSTANTS)] - np.array(WHISPER[creator])).max() < 1e-4
-
-
-def test_a_model_that_reads_one_window_refuses_two(tmp_path):
-    front_end(tmp_path, "minicpm")
-    assert one_window(tmp_path, str(_clip(tmp_path))).shape == (80, 21)
-    with pytest.raises(RuntimeError, match="makes 2 windows"):
-        one_window(tmp_path, str(_clip(tmp_path, 480001)))
 
 
 @pytest.mark.parametrize("key", ["type", "windowing", "sample_rate", "n_fft", "hop_length", "n_mels", "n_samples"])
 def test_every_fact_of_the_windows_is_refused_when_absent(key, tmp_path):
     front_end(tmp_path, "minicpm", audio={k: v for k, v in FRONT_ENDS["minicpm"]["audio"].items() if k != key})
     with pytest.raises(ContractRefusal, match=f"'{key}'"):
-        whisper_windows(tmp_path, str(_clip(tmp_path)))
+        _mels(tmp_path, str(_clip(tmp_path)))
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
@@ -164,7 +163,7 @@ def test_the_plan_sizes_the_tower_at_the_request_s_own_sound(branch, tmp_path):
 def test_a_way_to_window_no_creator_has_is_refused(tmp_path):
     front_end(tmp_path, "minicpm", audio={**FRONT_ENDS["minicpm"]["audio"], "windowing": "third"})
     with pytest.raises(ContractRefusal, match="'windowing' = 'third'"):
-        whisper_windows(tmp_path, str(_clip(tmp_path)))
+        _mels(tmp_path, str(_clip(tmp_path)))
 
 
 def test_the_last_window_is_filled_up_to_the_windows_length(tmp_path, monkeypatch):
@@ -172,5 +171,5 @@ def test_the_last_window_is_filled_up_to_the_windows_length(tmp_path, monkeypatc
     front_end(tmp_path, "minicpm")
     handed = []
     monkeypatch.setattr(vlm_sound.mel_dsp, "whisper_log_mel", lambda samples, *_a: handed.append(samples) or np.zeros((80, 3000)))
-    whisper_windows(tmp_path, str(_clip(tmp_path, 480100)))
+    _mels(tmp_path, str(_clip(tmp_path, 480100)))
     assert [len(samples) for samples in handed] == [480000, 480000] and not handed[1][100:].any()

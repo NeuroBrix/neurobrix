@@ -1,0 +1,324 @@
+"""A conversation with images and sounds over HTTP: a real daemon and its real door, and the engine's own reading of the
+request (`InferenceEngine.generate_steps`), over a container the test writes. What the model runs is recorded in place of
+its weights: every message and every part in the order the caller wrote them, the functions it may call, and the grammar a
+forced call follows."""
+import base64
+import re
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from neurobrix.core.flow.conversation import MESSAGES
+from neurobrix.serving.engine import InferenceEngine
+from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said import _hears, _sees
+from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _container, _engine
+from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
+    FakeEngine, _get, _post, _sse, make, pytestmark)
+from tests.unit.vlm_container import block_of
+
+WRITES_CALLS = "{% for m in messages %}{{ m.content }}{% endfor %}[TOOL_CALLS]["
+WEATHER = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+    "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+
+
+class Reads(FakeEngine):
+    """The daemon's engine, `generate` read by the real one up to what its executor is handed."""
+
+    def __init__(self, root, model, template="", **kw):
+        super().__init__(family=model.family, template=template, **kw)
+        self.package = SimpleNamespace(cache_path=root, defaults=model.defaults, topology=model.topology,
+                                       manifest={"model_name": model.name, "family": model.family})
+        self.reader, self.runs, self.held = _engine(root, model), [], threading.Event()
+        self.reader._is_loaded, self.reader._executor = True, SimpleNamespace(modules={"tokenizer": self.tokenizer})
+        self.reader.max_context = None
+        self.reader._plan_for = lambda asked: None
+        self.reader._release_cold_request = lambda: None
+        self.reader._execute_steps = self._execute
+
+    def _execute(self, inputs, constraint=None):
+        media = [open(part["path"], "rb").read() for turn in inputs.get(MESSAGES, ()) if isinstance(turn["content"], list)
+                 for part in turn["content"] if part["type"] != "text"]
+        self.runs.append(({k: v for k, v in inputs.items() if k != "global.image"}, media, constraint))
+        ids = self._decode(inputs.get("global.max_tokens"))
+        return {"global.generated_token_ids": ids}
+        yield
+
+    def generate(self, prompt="", **kw):
+        out = {}
+
+        def ran(inputs, **kwargs):
+            out["ids"] = (yield from self._execute(inputs, **kwargs))["global.generated_token_ids"]
+            return {}
+        self.reader._execute_steps = ran
+        InferenceEngine.generate(self.reader, prompt, **kw)
+        return {"text": self.tokenizer.decode(out["ids"]), "token_ids": out["ids"]}
+
+
+@pytest.fixture(autouse=True)
+def _on_the_host(monkeypatch):
+    from neurobrix.core.module.vision import input_processor
+    from neurobrix.serving import engine
+    monkeypatch.setattr(engine, "device_sync", lambda device: None)
+    monkeypatch.setattr(engine.InferenceEngine, "_extract_llm_output", lambda self, outputs: {})
+    monkeypatch.setattr(input_processor, "read_visual", lambda root, sense, path, fps=None: (sense, open(path, "rb").read()))
+
+
+def _shown(root, **kw):
+    """A model that sees, whose container names the variable its images are read from."""
+    model = _sees(root, **kw)
+    model.topology["flow"]["vlm"]["image_variable"] = "global.image"
+    return model
+
+
+def _image(data):
+    return {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(data).decode()}}
+
+
+def _sound(data):
+    return {"type": "input_audio", "input_audio": {"data": base64.b64encode(data).decode(), "format": "wav"}}
+
+
+def _text(text):
+    return {"type": "text", "text": text}
+
+
+def _asked(url, messages, **more):
+    return _post(f"{url}/v1/chat/completions", {"model": "fake-model", "messages": messages, **more})
+
+
+def test_every_message_and_every_part_keeps_its_place(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path, ears="ear", creator="qwen3_omni"))
+    srv, url = make(engine)
+    status, body, _ = _asked(url, [
+        {"role": "developer", "content": "be brief"}, {"role": "user", "content": [_text("this"), _image(b"one"), _text("or"), _image(b"two")]},
+        {"role": "assistant", "content": "one"}, {"role": "user", "content": [_sound(b"three"), _text("and this?")]}])
+    assert status == 200 and body["choices"][0]["message"]["content"] == "Hello world."
+    (inputs, media, _grammar), = engine.runs
+    turns = inputs[MESSAGES]
+    assert [turn["role"] for turn in turns] == ["system", "user", "assistant", "user"]
+    assert [[part["type"] for part in turn["content"]] if isinstance(turn["content"], list) else turn["content"] for turn in turns] == [
+        "be brief", ["text", "image", "text", "image"], "one", ["audio", "text"]]
+    assert media == [b"one", b"two", b"three"] and "global.prompt" not in inputs and "global.system" not in inputs
+    assert not list(srv._door.spool_root.iterdir()), "the media leave with their request"
+
+
+def test_the_images_of_the_turns_are_read_in_order(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path))
+    seen = []
+    keep = engine._execute
+    engine._execute = lambda inputs, **kw: seen.append(inputs["global.image"]) or keep(inputs, **kw)
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "user", "content": [_image(b"one"), _image(b"two"), _text("which?")]}])[0] == 200
+    assert _asked(url, [{"role": "user", "content": [_image(b"one"), _text("a")]}, {"role": "assistant", "content": "b"},
+                        {"role": "user", "content": [_image(b"two"), _text("which?")]}])[0] == 200
+    assert seen == [(("image", b"one"), ("image", b"two"))] * 2, "two images that stand at one place of two messages are two files"
+
+
+def test_one_question_with_one_of_each_is_the_request_it_always_was(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path))
+    _srv, url = make(engine)
+    for content, prompt in (([_sound(b"x"), _text("why?")], "why?"), ([_sound(b"x")], None), ("why?", "why?")):
+        assert _asked(url, [{"role": "system", "content": [_text("be "), _text("brief")]}, {"role": "user", "content": content}])[0] == 200
+        inputs = engine.runs.pop()[0]
+        assert MESSAGES not in inputs and inputs.get("global.prompt") == prompt and inputs["global.system"] == "be brief"
+        assert ("global.audio_path" in inputs) is (content != "why?")
+
+
+def test_a_text_written_before_the_sound_stays_before_it(make, tmp_path):   # noqa: F811
+    """The model's creator writes the sound first; the caller wrote its question first, and is read as written."""
+    engine = Reads(tmp_path, _hears(tmp_path))
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "user", "content": [_text("why?"), _sound(b"x")]}])[0] == 200
+    assert [part["type"] for part in engine.runs[0][0][MESSAGES][0]["content"]] == ["text", "audio"]
+
+
+def test_two_texts_around_a_sound_are_not_joined(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path))
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "user", "content": [_text("a"), _sound(b"x"), _text("b")]}])[0] == 200
+    assert [part["type"] for part in engine.runs[0][0][MESSAGES][0]["content"]] == ["text", "audio", "text"]
+
+
+@pytest.mark.parametrize("messages,param", [
+    ([{"role": "user", "content": [_image(b"x"), _image(b"y")]}], "messages"),
+    ([{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}], "messages"),
+    ([], "messages"), ([{"role": "bot", "content": "x"}], "messages"),
+    ([{"role": "user", "content": [{"type": "video_url"}]}], "video_url"), ([{"role": "user", "content": [{"type": "smell"}]}], None),
+])
+def test_what_the_model_cannot_be_asked_is_a_400_and_runs_nothing(make, tmp_path, messages, param):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path))
+    srv, url = make(engine)
+    status, body, _ = _asked(url, messages)
+    assert status == 400 and not engine.runs and (param is None or body["error"]["param"] == param), body
+    assert not srv._door.spool_root.exists() or not list(srv._door.spool_root.iterdir())
+
+
+def test_a_refusal_of_the_model_s_own_template_is_a_400_in_its_words(make, tmp_path):   # noqa: F811
+    from neurobrix.core.flow.conversation import ConversationRefused
+    engine = Reads(tmp_path, _hears(tmp_path))
+
+    def refuses(prompt, asked, inputs):
+        raise ConversationRefused("System messages are not yet allowed when audio is present")
+    engine.reader._check_generate_context = refuses
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "system", "content": "x"}, {"role": "user", "content": [_sound(b"x")]}])
+    assert (status, body["error"]["code"]) == (400, "invalid_conversation") and "not yet allowed" in body["error"]["message"]
+
+
+def test_what_a_request_tells_the_template_reaches_it_and_the_rest_is_said(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path), template="{% if tone %}{{ tone }}{% endif %}{% for m in messages %}{{ m.content }}{% endfor %}")
+    _srv, url = make(engine)
+    status, _body, headers = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], chat_template_kwargs={"tone": "dry", "colour": 1})
+    assert status == 200 and engine.runs[0][0]["global.chat_template_kwargs"] == {"tone": "dry"}
+    assert "'colour' is not read by this model's chat template" in headers["X-NeuroBrix-Note"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_two_conversations_at_once_each_see_their_own_image(make, tmp_path, stream):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path))
+    _srv, url = make(engine)
+    said = lambda name: [{"role": "user", "content": [_image(name), _image(name), _text(name.decode())]}]   # noqa: E731
+    ask = (lambda turns: _sse(f"{url}/v1/chat/completions", {"model": "fake-model", "stream": True, "messages": turns})) if stream else (
+        lambda turns: _asked(url, turns))
+    threads = [threading.Thread(target=ask, args=(said(name),)) for name in (b"one", b"two", b"six")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    got = {inputs[MESSAGES][0]["content"][2]["text"]: media for inputs, media, _ in engine.runs}
+    assert got == {name.decode(): [name, name] for name in (b"one", b"two", b"six")}
+
+
+# ---- functions called from the voice ---------------------------------------------------------------------------------
+
+CALL = '[TOOL_CALLS][{"name": "get_weather", "arguments": {"city": "Paris"}}]'
+
+
+def _calls(root, **kw):
+    pieces = ["[TOOL_CALLS]", CALL[len("[TOOL_CALLS]"):], "</s>"]
+    return Reads(root, _hears(root), template=WRITES_CALLS, pieces=pieces, special=(0, 2), answer=(0, 1, 2), **kw)
+
+
+def test_a_function_is_called_from_the_voice_and_its_result_goes_back(make, tmp_path):   # noqa: F811
+    engine = _calls(tmp_path)
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], tools=WEATHER)
+    choice = body["choices"][0]
+    call, = choice["message"]["tool_calls"]
+    assert status == 200 and choice["finish_reason"] == "tool_calls" and choice["message"]["content"] is None
+    assert call["function"] == {"name": "get_weather", "arguments": '{"city": "Paris"}'} and re.fullmatch("[a-zA-Z0-9]{9}", call["id"])
+    assert engine.runs[0][0]["global.tools"] == WEATHER and engine.runs[0][2] is None
+    status, body, _ = _asked(url, [{"role": "user", "content": [_sound(b"x")]}, choice["message"],
+                                   {"role": "tool", "tool_call_id": call["id"], "content": "22"}], tools=WEATHER, tool_choice="none")
+    turns = engine.runs[1][0][MESSAGES]
+    assert turns[1]["tool_calls"] == [{"id": call["id"], "type": "function", "function": {"name": "get_weather", "arguments": {"city": "Paris"}}}]
+    assert turns[2] == {"role": "tool", "content": "22", "tool_call_id": call["id"]}
+    assert "tool_calls" not in body["choices"][0]["message"], "tool_choice none reads no call"
+
+
+def test_a_streamed_call_has_the_same_form(make, tmp_path):   # noqa: F811
+    engine = _calls(tmp_path)
+    _srv, url = make(engine)
+    events = _sse(f"{url}/v1/chat/completions", {"model": "fake-model", "stream": True, "tools": WEATHER,
+                                                    "messages": [{"role": "user", "content": [_sound(b"x")]}]})
+    calls = [c for e in events if isinstance(e, dict) for ch in e["choices"] for c in ch["delta"].get("tool_calls", ())]
+    assert [c["function"]["name"] for c in calls] == ["get_weather"] and re.fullmatch("[a-zA-Z0-9]{9}", calls[0]["id"])
+
+
+def test_a_forced_call_follows_a_grammar(make, tmp_path):   # noqa: F811
+    pytest.importorskip("nbxgrammar")
+    engine = _calls(tmp_path)
+    given = []
+    engine.reader._constraint_of = lambda grammar: given.append(grammar) or grammar
+    _srv, url = make(engine)
+    for choice in ("required", {"type": "function", "function": {"name": "get_weather"}}):
+        assert _asked(url, [{"role": "user", "content": [_sound(b"x")]}], tools=WEATHER, tool_choice=choice)[0] == 200
+        assert given[-1] is not None and engine.runs[-1][2] is given[-1]
+    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == ["auto", "none", "required"]
+
+
+def test_tools_need_a_template_that_writes_calls_and_a_family_that_takes_them(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path / "a", _hears(tmp_path / "a"))
+    _srv, url = make(engine)
+    asked = [{"role": "user", "content": "x"}]
+    status, body, _ = _asked(url, asked, tools=WEATHER)
+    assert status == 409 and "declares no tool-call format" in body["error"]["message"] and not engine.runs
+    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == []
+    sees = Reads(tmp_path / "b", _sees(tmp_path / "b"), template=WRITES_CALLS)
+    _srv, url = make(sees)
+    assert _asked(url, asked, tools=WEATHER)[0] == 409 and not sees.runs
+    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == [], "a family that takes no tools offers no choice"
+
+
+def test_an_image_in_a_system_message_is_not_dropped(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _shown(tmp_path))
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "system", "content": [_text("as"), _image(b"one")]}, {"role": "user", "content": "why?"}])[0] == 200
+    (inputs, media, _), = engine.runs
+    assert media == [b"one"] and [turn["role"] for turn in inputs[MESSAGES]] == ["system", "user"]
+
+
+def test_a_request_that_asks_for_no_reasoning_is_heard(make, tmp_path):   # noqa: F811
+    reads = "{% if enable_thinking %}<think>{% endif %}{% for m in messages %}{{ m.content }}{% endfor %}"
+    model = _container(tmp_path, "vlm", {"type": "vlm", "vlm": {"vision_component": "vision", "audio_component": None, "prompt_order": ["image", "text"]}},
+                       defaults={"prompt_template": None}, template=reads, processor=block_of("qwen3_vl"))
+    engine = Reads(tmp_path, model, template=reads)
+    _srv, url = make(engine)
+    assert _asked(url, [{"role": "user", "content": "why?"}], enable_thinking=False)[0] == 200
+    assert engine.runs[0][0]["global.enable_thinking"] is False
+
+
+def test_a_sense_the_model_has_not_is_a_400_that_names_the_conversation(make, tmp_path):   # noqa: F811
+    engine = Reads(tmp_path, _hears(tmp_path))
+    _srv, url = make(engine)
+    status, body, _ = _asked(url, [{"role": "user", "content": [_image(b"x"), _image(b"y")]}])
+    assert (status, body["error"]["code"]) == (400, "invalid_conversation") and "reads no image" in body["error"]["message"]
+
+
+def test_the_order_of_a_creator_is_kept_where_a_template_can_say_another(tmp_path):
+    """A container without a chat template writes one form whatever the order; one with it can write the caller's."""
+    from neurobrix.serving.openai_api.routes import _creators_order
+    flow = {"type": "audio_llm", "prompt_order": ["audio", "text"]}
+    for name, template, order in (("with", WRITES_CALLS, ["audio", "text"]), ("without", None, None)):
+        model = _container(tmp_path / name, "audio_llm", flow, template=template)
+        assert _creators_order(SimpleNamespace(topology=model.topology, cache_path=model.cache_path)) == order
+
+
+def test_the_plan_is_told_the_conversation_the_request_became(tmp_path):
+    engine, told = Reads(tmp_path, _shown(tmp_path)), []
+    for name in ("a", "b"):
+        (tmp_path / name).write_bytes(name.encode())
+    engine.reader._plan_for = told.append
+    engine.generate("which?", image_path=[str(tmp_path / "a"), str(tmp_path / "b")])
+    assert [part["type"] for part in told[0]["messages"][0]["content"]] == ["image", "image", "text"] and told[0]["prompt"] is None
+    assert "global.prompt" not in engine.runs[0][0], "the turns say it"
+
+
+def test_the_media_of_a_request_are_read_once_for_its_length_and_its_plan(tmp_path, monkeypatch):
+    from neurobrix.serving import request_plan
+    engine = Reads(tmp_path, _hears(tmp_path)).reader
+    engine._pkg.defaults = {"lm_config": {"max_position_embeddings": 64}, "max_tokens": 8}
+    engine._plan = None
+    flow = SimpleNamespace(prompt_rows=lambda inputs: 7)
+    monkeypatch.setattr(request_plan, "flow_of", lambda *a: flow)
+    asked = {"audio_path": "a.wav"}
+    engine._check_generate_context(None, asked, {})
+    assert asked[request_plan.READ] == (flow, 7)
+
+
+def test_two_images_are_no_single_question_whatever_the_order():
+    from neurobrix.serving.openai_api.routes import _one_question
+    image = {"type": "image", "path": "a"}
+    assert _one_question([{"role": "user", "content": [image, image]}]) is None
+    assert _one_question([{"role": "user", "content": [image]}]) == {"prompt": "", "image_path": "a"}
+
+
+def test_a_component_met_for_the_first_time_outgrows_the_plan(monkeypatch):
+    """An axis only the request binds: the plan solved for a text alone priced none of it."""
+    from neurobrix.serving import request_plan
+    monkeypatch.setattr(request_plan._branch_door, "names", lambda *a: (lambda graph: SimpleNamespace(
+        build_symbol_map=lambda asked, placement_floor: asked.axes),))
+    asked = lambda **axes: SimpleNamespace(axes=axes, flow=SimpleNamespace(graph=lambda comp: comp))   # noqa: E731
+    grows = lambda now, held: request_plan._outgrows(asked(**now), asked(**held), {"components": {"ear": {}}})   # noqa: E731
+    assert grows({"time": 3}, {}) and grows({"time": 3}, {"time": 2}) and not grows({"time": 3}, {"time": 3, "other": 1})

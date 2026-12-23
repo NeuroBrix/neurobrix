@@ -87,7 +87,7 @@ class Side:
             variable_resolver=SimpleNamespace(
                 resolved=resolved, get=lambda key, default=None: resolved.get(key, default), resolve_all=lambda: {}),
             modules={"tokenizer": runner(eos_token_id=0, pad_token_id=0)}, executors=executors, persistent_mode=True,
-            primary_device="cpu", nbx_path_str=str(tmp_path))
+            primary_device="cpu", nbx_path_str=str(tmp_path), constraint=None)
         ctx.compute_dtype = FlowContext.compute_dtype.__get__(ctx)
         return ctx
 

@@ -57,12 +57,12 @@ FRONT_ENDS = {
     "qwen3_vl": _grid(16, 65536, 16777216, audio=None, video=_grid(
         16, 4096, 25165824, frames=True, frame_sampling="fps_linspace", fps=2, min_frames=4, max_frames=768,
         frame_layout="<{seconds:.1f} seconds>{frame}", frame_separator="", frame_time="mean", placeholder="video")),
-    "qwen3_omni": _grid(16, 3136, 12845056, twice=_twice(3136, 12845056), background_color=[255] * 3, audio=_WHISPER,
+    "qwen3_omni": _grid(16, 3136, 12845056, twice=_twice(3136, 12845056), background_color=[255] * 3, audio={**_WHISPER, "several_sounds": "padded_sounds"},
                         video=_grid(16, 131072, 786432, twice=_twice(100352, 602112, total_pixels=90316800),
                                     frame_sampling="fps_floor_linspace", fps=2.0, min_frames=4, max_frames=768,
                                     frame_layout=None, placeholder="video", second_per_grid=2.0)),
     "ming": _grid(14, 78400, 802816, twice=_twice(3136, 802816), values=_CLIP, text_after="\n",
-                  audio={**_WHISPER, "text_after": ""}, video=_grid(
+                  audio={**_WHISPER, "text_after": "", "several_sounds": "padded_features"}, video=_grid(
                       14, 100352, 602112, twice=_twice(100352, 602112, total_pixels=7225344), values=_CLIP,
                       frame_sampling="fps_interval_middle", fps=2.0, min_frames=4, max_frames=128, frame_layout=None,
                       placeholder="image", text_after="\n")),
@@ -76,7 +76,7 @@ FRONT_ENDS = {
               "image_seq_length": 576, "exif_transpose": False, **_HALF, "video": None, "audio": None},
     "minicpm": _slices(9, True, part_separator="\n", video=_slices(
         1, False, frame_sampling="per_second", max_frames=64, frame_layout="{frame}", frame_separator="\n",
-        placeholder="image"), audio={**_WHISPER, "n_mels": 80, "windowing": "split", "n_samples": 480000}),
+        placeholder="image"), audio={**_WHISPER, "n_mels": 80, "windowing": "split", "n_samples": 480000, "several_sounds": "joined_in_a_message"}),
 }
 
 

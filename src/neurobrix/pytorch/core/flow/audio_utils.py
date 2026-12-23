@@ -7,8 +7,9 @@ ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 from neurobrix.core.flow.base import FlowContext
+from neurobrix.core.flow.conversation import sounds_of
 from neurobrix.core.flow.audio_utils import log, get_component_input_shape, model_config_path  # this file's pure names: one object, shared state
 from neurobrix.core.module.audio import mel_dsp
 
@@ -61,12 +62,12 @@ def _extract_audio_features(ctx: FlowContext, audio_path, front: dict, input_sha
 
 
 def preprocess_audio_input(
-    ctx: FlowContext, audio_config: Dict, stages: List[Dict],
+    ctx: FlowContext, audio_config: Dict, stages: List[Dict], sound: Optional[str] = None,
 ) -> None:
-    """Load audio file and extract features. Input shape read from graph (DATA-DRIVEN)."""
+    """Load the `sound` (None: the request's one, `--audio`) and extract features. Input shape read from graph (DATA-DRIVEN)."""
     import torch  # the ATen branch's flows are the callers
     input_config = audio_config.get("input", {})
-    audio_path = ctx.variable_resolver.resolved.get("global.audio_path")
+    audio_path = sound or ctx.variable_resolver.resolved.get("global.audio_path")
     if audio_path is None:
         raise RuntimeError(
             "ZERO FALLBACK: Audio model requires global.audio_path.\n"
@@ -80,7 +81,7 @@ def preprocess_audio_input(
     first_comp = stages[0]["component"] if stages else None
     dtype = ctx.compute_dtype(first_comp)   # the features are the first stage's input
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = mel_dsp.audio_front_end(model_config_path(ctx.nbx_path_str))
+    front = mel_dsp.front_end_for(model_config_path(ctx.nbx_path_str), sounds_of(ctx.variable_resolver.resolved))
     preprocessing = front["type"]
 
     log.debug(f"   [Audio] Loading: {audio_path}")

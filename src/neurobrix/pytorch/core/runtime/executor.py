@@ -29,6 +29,7 @@ from neurobrix.core.runtime.factory import ExecutorFactory
 from neurobrix.nbx.cache import ensure_extracted
 from neurobrix.core.flow import FlowContext
 from neurobrix.core.flow.base import requests_speech
+from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.core.flow.shared_steps import sole_input_name
 from neurobrix.core.module import vendor_tiling as vendor_cut
 from neurobrix.core.runtime.resolution.input_resolver import InputResolver
@@ -199,7 +200,8 @@ class RuntimeExecutor:
                 _resolved = self.variable_resolver.resolved
                 _has_modal = (
                     _resolved.get(_img_var) is not None
-                    or _resolved.get("global.audio_path") is not None)
+                    or _resolved.get("global.audio_path") is not None
+                    or bool(_resolved.get(MESSAGES)))
                 # In-graph-splice builds never take the AR shortcut: their
                 # LM graph's FIRST op is a mandatory bool-mask
                 # masked_scatter fed by modality embed + pos-mask inputs

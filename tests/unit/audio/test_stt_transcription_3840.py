@@ -703,7 +703,7 @@ def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
         variable_resolver=SimpleNamespace(resolved=resolved_pt),
         pkg=SimpleNamespace(topology={"flow": {"generation": {"lm_component": "lm", "head_component": None}}}),
         executors={},
-        persistent_mode=True,
+        persistent_mode=True, constraint=None,
     )
     pt_engine._ensure_weights_loaded = lambda name: None
     pt_engine._prepare_ar_decoder = lambda audio_embeds, defaults: (

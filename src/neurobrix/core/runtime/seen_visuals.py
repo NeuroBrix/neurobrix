@@ -1,8 +1,8 @@
-"""What each component that reads the image or the video of a request receives, before anything runs: what a plan sizes
+"""What each component that reads the images or the videos of a request receives, before anything runs: what a plan sizes
 that component at. The preparation is the one the run makes, for both branches."""
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Mapping, Tuple
+from typing import Any, Callable, Dict, Mapping, Sequence, Tuple
 
 import numpy as np
 
@@ -10,12 +10,12 @@ from neurobrix.core.module.vision.visual import Visual, VisualPass, graph_inputs
 
 
 def visual_shapes(topology: Mapping[str, Any], comp: str, graph: Callable[[str], Mapping[str, Any]],
-                  visual: Visual) -> Dict[str, Any]:
+                  visuals: Sequence[Visual]) -> Dict[str, Any]:
     """{input name of `comp`: its shape, or the array itself where its values bind symbols (a grid, the sizes, the mask)}
-    for the largest pass of `visual`: the tower on the pixels, its projection on the vectors the tower makes of them."""
+    for the largest pass of `visuals`: the tower on the pixels, its projection on the vectors the tower makes of them."""
     vlm = topology["flow"]["vlm"]
     tower, projection = vlm.get("vision_component"), vlm.get("vision_projection_component")
-    largest = max(visual.passes, key=lambda one: one.pixels.size)
+    visual, largest = max(((visual, one) for visual in visuals for one in visual.passes), key=lambda run: run[1].pixels.size)
     seen = _handed(graph(tower), tower, largest, largest.pixels)
     if comp == tower:
         return seen

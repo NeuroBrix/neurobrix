@@ -16,7 +16,8 @@ planned before its first step, then each one of another size.
 A decode session's plan prices its reach, not an image's size: of its axes only a batch larger than the planned one (an
 image generation the request guides) is planned again, for the plan of the larger batch holds the smaller. A request to
 speak also sizes the parts of the voice: its prompt where the flow reads it in one pass (`ONE_PASS`), its sound to copy;
-one that hands a component more than the plan in force priced (`_outgrows`) is planned again.
+one that hands a component more than the plan in force priced (`_outgrows`) is planned again. So does a request about
+images, videos and sounds: its largest medium for each tower, its whole conversation for the language model.
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ from neurobrix.core.runtime_values import resolve
 ONE_PASS = ("dual_ar", "next_token_diffusion", "tts_llm")
 #: what a request says of the text to speak and of the voices to speak it in, as the run's variables
 VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text", *ASKED)
+#: under this key a request carries (its flow, the rows of its prompt), once they are read
+READ = "_flow_read"
 #: the request's axes: the `InputConfig` field, and how a refusal names it
 AXES = {"height": "height", "width": "width", "num_frames": "frames", "batch_size": "batch"}
 
@@ -47,6 +50,15 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
                            **{name: params.get(name) for name in ("num_images", "pag_scale", "guidance_mode",
                                                                   "negative_prompt", "tile", "tile_pad", "tile_overlap",
                                                                   "patches_size", "padding", "pre_pad")})
+
+
+def flow_of(params: Mapping[str, Any], topology: Mapping[str, Any], cache_path: Any, name: Optional[str]) -> Any:
+    """The flow of a request to a model that sees or hears: its media, or the turns that hold them, and its voice."""
+    voice = {f"global.{key}": params[key] for key in VOICE if params.get(key) is not None}
+    return _branch_door.names("prism", "flow_bindings", "FlowBindings")[0](
+        topology, cache_path, name, image_path=params.get("image_path"),
+        video_path=params.get("video_path") or params.get("input_video"), fps=params.get("fps"),
+        sound_path=params.get("audio_path"), messages=params.get("messages"), voice=voice)
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
@@ -102,21 +114,27 @@ def _flow_of(voice, planned, topology, cache_path, sound: Optional[str] = None) 
 
 
 def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[Any]:
-    """`planned` with the voice and the prompt of a request to speak, None when the plan in force already holds them."""
+    """`planned` with the voice and the prompt of a request to speak, or the media and the turns of a request about them;
+    None when the plan in force already holds them."""
     from neurobrix.core.flow.speech_cfm import causal_ar_bucket
     from neurobrix.core.runtime.prompt_length import model_context_window, run_prompt_tokens
     from neurobrix.core.flow.base import requests_speech
     kind = topology["flow"].get("type")
+    read, rows = params.get(READ) or (None, None)
+    if read is not None and not (read.seen or read.heard or read.messages):
+        read = rows = None                                                 # a text alone is prefilled as the plan has it
     one_pass = kind in ONE_PASS and params.get("prompt")
     # an answer said aloud is as long as its tokens and the voice named make it
-    if not (one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
+    if not (read or one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
     voice = {f"global.{name}": params[name] for name in VOICE if params.get(name)}
-    asked = dataclasses.replace(planned, flow=_flow_of(voice, planned, topology, cache_path, params.get("audio_path") if kind == "tts_llm" else None),
-                                decode_tokens=params.get("max_tokens") or planned.decode_tokens)
+    flow = read or _flow_of(voice, planned, topology, cache_path, params.get("audio_path") if kind == "tts_llm" else None)
+    flow.graph = planned.flow.graph                                      # read once a load, not once a request
+    asked = dataclasses.replace(planned, flow=flow, decode_tokens=params.get("max_tokens") or planned.decode_tokens)
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice,
                                  check_window=False)
+    if rows:
         # a power of two, a whole number of the cache's pages: the next longer prompt is not planned yet again; within
         # the window of a model that declares one (a voice is held by its tables of positions, checked where they are read)
         held = causal_ar_bucket(rows)
@@ -137,7 +155,7 @@ def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
-        if any(extent > held[symbol] for symbol, extent in now.items()):
+        if any(extent > held.get(symbol, 0) for symbol, extent in now.items()):
             return True
     return False
 

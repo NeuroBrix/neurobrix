@@ -21,6 +21,7 @@ from typing import Optional
 from neurobrix.cli import slow_consent
 from neurobrix.cli.utils import find_model, plan_why_unsaid
 
+from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -103,6 +104,7 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "profile_kernels", None) is not None
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
+        or getattr(args, "messages", None) is not None
         or getattr(args, "last_image", None) is not None
         or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
@@ -921,7 +923,7 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     prompt = getattr(args, 'prompt', None)
     if (prompt is None or "tokenizer" not in (manifest.get("modules") or {}) or not topo_path.exists()
-            or any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))
+            or any(getattr(args, a, None) for a in ("input_image", "input_video", "audio", "messages"))
             or topology["flow"].get("type") == "audio_llm"          # counted with its turn: `_rows_seen_or_heard`
             or answers_in_words(topology, resolve_mode(family, args))):
         return None
@@ -954,12 +956,16 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
 
 
 def _inputs_carried(args) -> frozenset:
-    """The input modalities the request carries (the CLI's --input-image, --input-video, --audio, --reference-audio) and
-    what a voice that reads phonemes is asked for, which decides the parts it loads."""
-    carried = {name for name, flag in (("image", "input_image"), ("image", "last_image"), ("video", "input_video"),
-                                       ("audio", "audio"), ("voice", "reference_audio"), ("phonemes", "phonemes"),
-                                       ("phonemes_only", "phonemes_only")) if getattr(args, flag, None)}
-    return frozenset(carried | ({"transformer_tagger"} if getattr(args, "tagger", None) == "transformer" else set()))
+    """The senses a request speaks to: its images, videos, sounds and voice, beside its prompt or in its turns; and what a
+    voice that reads phonemes is asked for, which decides the parts it loads."""
+    from neurobrix.core.runtime.prompt_rows import media_asked
+    given = {name: getattr(args, name, None) for name in ("input_image", "last_image", "input_video", "audio", "reference_audio",
+                                                          "phonemes", "phonemes_only")}
+    seen, heard = media_asked(getattr(args, "messages", None), given["input_image"] or given["last_image"],
+                              given["input_video"], given["audio"])
+    asked = {"audio": heard, "voice": given["reference_audio"], "phonemes": given["phonemes"], "phonemes_only": given["phonemes_only"],
+             "transformer_tagger": getattr(args, "tagger", None) == "transformer"}
+    return frozenset([*(sense for sense, _path in seen), *(name for name, there in asked.items() if there)])
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -991,6 +997,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     temporal_compression = vae_temporal_ratio(cache_path)
 
     _single = 1 if (getattr(args, 'input_image', None)
+                    or getattr(args, 'messages', None)
                     or getattr(args, 'audio', None)
                     or getattr(args, 'prompt', None)) else None
     request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
@@ -1012,7 +1019,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
                           video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
-                          sound_path=getattr(args, "audio", None),
+                          sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
                           voice={"global.mode": resolve_mode(family, args), **_voice})
              if _topo_path.exists() else None)
 
@@ -1199,18 +1206,20 @@ def _resolve_plan_hw_profile(args, execution_mode: str, cache_path: Path):
 
 
 def model_context(cache_path, components, args) -> Optional[dict]:
-    """The context a request without --prompt nor --turns is planned for: the window the model declares
+    """The context a request that states nothing to read is planned for: the window the model declares
     (`lm_facts.declared_context`, its config's max_position_embeddings), capped by --max-context
     (`price.effective_kv_window`, the serving session's rule). {"tokens", "declared", "max_context"}, or None when the
-    request carries a prompt or the model declares no context window."""
-    if getattr(args, "prompt", None) or getattr(args, "turns", None) is not None:
+    request carries a prompt, a conversation or a sound counted as one (`_rows_seen_or_heard`), or the model declares no
+    context window."""
+    if any(getattr(args, name, None) is not None and getattr(args, name) != "" for name in ("prompt", "turns", "messages")):
         return None
     from neurobrix.core.runtime.lm_facts import declared_context
     from neurobrix.core.state.price import effective_kv_window, validate_max_context
     topo_path = Path(cache_path) / "topology.json"
     topology = json.loads(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else {}
     declared = declared_context(container_defaults(cache_path), topology)
-    if not declared:
+    listens = (topology.get("flow") or {}).get("type") in ("audio_llm", "vlm") and getattr(args, "audio", None)
+    if not declared or listens:
         return None
     cap = validate_max_context(getattr(args, "max_context", None))
     from neurobrix.core.runtime.long_context import effective_long_context_window
@@ -1334,7 +1343,7 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
     if getattr(args, "input", None) and route_generic_input(model.family, args) is None:
         log.info(f"--input is not read by {model.name}: ignored")
     settled = settle(model, vars(args))
-    for name, value in {**dict.fromkeys(settled.unread), **settled.first}.items():
+    for name, value in {**dict.fromkeys(settled.unread), **settled.runs_as}.items():
         setattr(args, name, value)
     if settled.said:
         log.info(settled.said)
@@ -1529,13 +1538,15 @@ def _run_the_request(executor, inputs, args):
 
 
 def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
-    """The video a request asks about (--input-video), its frames taken at the rate it names (--fps)."""
+    """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), frames taken
+    at the rate it names (--fps)."""
+    from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_video_inputs
+    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), fps=getattr(args, "fps", None)))
     if not getattr(args, "input_video", None):
         return
     if getattr(args, "input_image", None):
         raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
                            "not both.")
-    from neurobrix.core.module.vision.input_processor import prepare_video_inputs
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
                                        fps=getattr(args, "fps", None)))
 
@@ -1543,6 +1554,8 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
 def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
     if args.prompt:
         inputs["global.prompt"] = args.prompt
+    if getattr(args, "messages", None):
+        inputs[MESSAGES] = args.messages
     if getattr(args, 'audio', None):
         inputs["global.audio_path"] = args.audio
         inputs["global.from_cli"] = True

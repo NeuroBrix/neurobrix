@@ -15,7 +15,7 @@ whisper_mel (Whisper/Voxtral), nemo_mel (Canary/Parakeet), conformer_mel
 """
 import json
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -163,9 +163,32 @@ def audio_front_end(model_path: Path) -> dict:
     return {"type": kind, "sound_loading": sound_loading(cfg, where), **p}
 
 
+#: How a creator puts together the sounds of one request (contract 2.5 `several_sounds`): each as if it were alone; its
+#: samples completed with zeros up to the longest of the request, or its mel; the sounds of a message end to end, then the
+#: mel of each window completed. A sound keeps the vectors of its own length.
+SEVERAL_SOUNDS = APART, PADDED_SOUNDS, PADDED_FEATURES, JOINED = (
+    "apart", "padded_sounds", "padded_features", "joined_in_a_message")
+
+
+def several_sounds(block: dict, where: str, allowed: Tuple[str, ...] = SEVERAL_SOUNDS) -> str:
+    """How the container's creator puts together the sounds of one request, one of `allowed`."""
+    from neurobrix.core.config.container_contract import read_fact
+    return read_fact(block, "several_sounds", where=where, kind=str, allowed=allowed)
+
+
+def front_end_for(model_path: Path, sounds: Sequence[str]) -> dict:
+    """The audio front end of the container for a request that gives `sounds` to listen to, one at a time: with
+    `completed_to`, the samples of the longest, when its creator completes the others with zeros."""
+    front = audio_front_end(model_path)
+    if len(sounds) > 1 and several_sounds(*_preprocessor_config(model_path, "an audio model"), (APART, PADDED_SOUNDS)) != APART:
+        front["completed_to"] = max(len(_heard(sound, front)) for sound in sounds)
+    return front
+
+
 def _heard(audio_path: str, p: dict) -> np.ndarray:
-    """The clip as the front end `p` of the container reads a sound file."""
-    return read_sound(audio_path, p["sound_loading"], p["sample_rate"])
+    """The clip as the front end `p` of the container reads a sound file, with the zeros `front_end_for` asks for."""
+    wave = read_sound(audio_path, p["sound_loading"], p["sample_rate"])
+    return np.pad(wave, (0, max(0, p.get("completed_to", 0) - len(wave))))
 
 
 def _whisper_mel(audio_path: str, p: dict) -> np.ndarray:

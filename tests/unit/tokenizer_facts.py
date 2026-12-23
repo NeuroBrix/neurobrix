@@ -14,7 +14,7 @@ BASE = {
     "padding_side": "right", "truncation_side": "right",
     "legacy": None, "do_lower_case": None,
     "added_tokens_decoder": None,
-    "chat_template": None,
+    "chat_template": None, "chat_template_kwargs": None,
 }
 
 

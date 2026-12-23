@@ -37,7 +37,7 @@ def test_an_audio_llm_prompt_is_framed_by_its_container_s_ids():
     from neurobrix.core.flow.audio_llm import heard_prompt
     whole = {"stt_prefix_ids": [1], "stt_suffix_ids": [], "lm_config": {"audio_token_id": 7}}
     asked = SimpleNamespace(resolved={"global.audio_path": "a.wav"})
-    prompt = lambda facts: heard_prompt(SimpleNamespace(pkg=SimpleNamespace(defaults=facts), variable_resolver=asked), 2)   # noqa: E731
+    prompt = lambda facts: heard_prompt(SimpleNamespace(pkg=SimpleNamespace(defaults=facts), variable_resolver=asked), [2])   # noqa: E731
     assert prompt(whole).ids == [1, 7, 7]
     for gone in whole:
         with pytest.raises(ContractRefusal, match=f"no '{gone}'"):

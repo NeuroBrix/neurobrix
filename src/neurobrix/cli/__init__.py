@@ -136,19 +136,19 @@ def _add_accel_flags(p):
                    help="Drop extracted unquantized weight shards after NBXQ1 cache write (requires --quantize-weights)")
 
 
-def _add_run_input_args(p):
-    p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
-    p.add_argument('--audio', default=None,
-                   help='The sound to read: the speech to write down, the sound to answer about, or, for a voice that can '
-                        'say it again, the one to say in the voice of --reference-audio, in place of --prompt')
-
-
 class _OneOrSeveral(argparse.Action):
     """An option a request may give several times: its value, or the list of them in the order they were given."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         held = getattr(namespace, self.dest, None)
         setattr(namespace, self.dest, values if held is None else [*(held if isinstance(held, list) else [held]), values])
+
+
+def _add_run_input_args(p):
+    p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
+    p.add_argument('--audio', default=None, action=_OneOrSeveral,
+                   help='The sound to read: the speech to write down, the sound to answer about (given again for each), or, for a '
+                        'voice that can say it again, the one to say in the voice of --reference-audio, in place of --prompt')
 
 
 def _add_audio_speech_flags(p):
@@ -298,12 +298,17 @@ def _add_diffusion_and_thinking_args(p):
 
 
 def _add_picture_flags(p):
-    p.add_argument('--input-image', default=None, dest='input_image',
-                   help='Input image path (vlm, img2img, inpainting, upscaler, multimodal)')
+    p.add_argument('--input-image', default=None, dest='input_image', action=_OneOrSeveral,
+                   help='Input image path (vlm, img2img, inpainting, upscaler, multimodal); given again for each image a '
+                        'question is asked about (vlm, multimodal)')
     p.add_argument('--last-image', default=None, dest='last_image',
                    help='Image the video ends on, alone or with --input-image (a video model told its last image)')
-    p.add_argument('--input-video', default=None, dest='input_video',
-                   help='Input video path for understanding (vlm/multimodal)')
+    p.add_argument('--input-video', default=None, dest='input_video', action=_OneOrSeveral,
+                   help='Input video path for understanding (vlm/multimodal); given again for each video asked about')
+    p.add_argument('--messages', default=None, metavar='FILE',
+                   help='A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of '
+                        '{"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": '
+                        '"image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
                    help='Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip)')
     _add_image_gen_args(p)
@@ -556,14 +561,16 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
     p.add_argument('--prompt', default=None, help='Optional prompt for prompt-token sizing')
     p.add_argument('--input', default=None, dest='input', help='Optional input file path routed by container capability')
-    p.add_argument('--input-image', default=None, dest='input_image', help='Optional input image path')
+    p.add_argument('--input-image', default=None, dest='input_image', action=_OneOrSeveral, help='Optional input image path')
     p.add_argument('--last-image', default=None, dest='last_image', help='Optional path of the image a video ends on')
     p.add_argument('--video', default=None, help='Optional path of the video a video starts from')
     p.add_argument('--video-at', default=None, dest='video_at', choices=['start', 'end'],
                    help='Where the video given stands in the one planned')
     p.add_argument('--video-frames', type=int, default=None, dest='video_frames',
                    help='How many frames of the video given the model is told')
-    p.add_argument('--audio', default=None, help='Optional input audio path')
+    p.add_argument('--audio', default=None, action=_OneOrSeveral, help='Optional input audio path')
+    p.add_argument('--input-video', default=None, dest='input_video', action=_OneOrSeveral, help='Optional input video path')
+    p.add_argument('--messages', default=None, metavar='FILE', help='Optional JSON file of a whole conversation, as `run` reads it')
     p.add_argument('--no-resolution-binning', action='store_true', dest='no_resolution_binning',
                    help='Disable vendor resolution binning when sizing')
     p.add_argument('--json', action='store_true',

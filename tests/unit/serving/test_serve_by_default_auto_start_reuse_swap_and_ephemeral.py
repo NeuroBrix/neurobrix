@@ -80,6 +80,9 @@ class _FakeDaemonState:
                     raise RuntimeError("not running")
                 state.events.append(("connect", state.model))
 
+            def new_chat(self):
+                state.events.append(("new_chat", state.model))
+
             def status(self):
                 return {
                     "model": state.model,
@@ -347,7 +350,7 @@ def test_chat_auto_starts_and_auto_swaps_when_model_is_given(monkeypatch):
 
     st = _FakeDaemonState(initial_model="TinyLlama-1.1B-Chat-v1.0", initial_mode="triton", family="llm").install(monkeypatch)
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
-    monkeypatch.setattr(chat_mod, "banner", lambda entry: f"{entry} - /quit")
+    monkeypatch.setattr(chat_mod, "banner", lambda entry, commands: f"{entry} - /quit")
     monkeypatch.setattr(builtins, "input", lambda _prompt="": "/quit")
 
     args = SimpleNamespace(

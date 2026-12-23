@@ -18,10 +18,6 @@
     68,
     3
    ],
-   "src/neurobrix/cli/commands/chat.py::cmd_chat": [
-    80,
-    6
-   ],
    "src/neurobrix/cli/commands/coverage.py::_fields_of": [
     19,
     5
@@ -179,7 +175,7 @@
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
-    204,
+    203,
     3
    ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_staged_splice": [
@@ -459,7 +455,7 @@
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::_template_messages": [
-    28,
+    25,
     5
    ],
    "src/neurobrix/serving/openai_api/routes.py::chat_completions": [

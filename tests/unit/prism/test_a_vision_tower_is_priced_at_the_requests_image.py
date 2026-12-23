@@ -77,10 +77,10 @@ def test_a_tower_is_handed_the_shape_of_the_pixels_and_the_values_beside_them(br
 @BRANCHES
 def test_the_largest_run_of_the_tower_prices_it(branch, tmp_path, monkeypatch):
     bindings, _ = _bindings(branch, tmp_path, "minicpm")
-    whole = bindings.request_visual()
+    whole, = bindings.request_visuals()
     small = whole.passes[0]._replace(pixels=np.zeros((1, 4, 588), np.float32), places=np.array([[2, 2]]),
                                      mask=np.ones((1, 1, 4), bool))
-    monkeypatch.setattr(type(bindings), "request_visual", lambda self: whole._replace(passes=(small, *whole.passes, small)))
+    monkeypatch.setattr(type(bindings), "request_visuals", lambda self: (whole._replace(passes=(small, *whole.passes, small)),))
     assert bindings.vision_inputs("vision")["tgt_sizes"].tolist() == [[32, 32]]
 
 
@@ -106,7 +106,7 @@ def test_a_projection_is_sized_at_the_vectors_of_the_largest_pass(branch, rank, 
     bindings.flow["vlm"]["vision_projection_component"] = "bridge"
     bindings._graphs.update(vision=tower, bridge={"tensors": {"input::x": {
         "input_name": "x", "is_input": True, "dtype": "float32", "shape": [1, 9, 6][-rank:]}}})
-    bindings._visual = Visual("image", tuple(VisualPass(np.zeros((1, n, 3), np.float32)) for n in (20, 40)), (VisualGroup((7, 9)),), {})
+    bindings._visuals = (Visual("image", tuple(VisualPass(np.zeros((1, n, 3), np.float32)) for n in (20, 40)), (VisualGroup((7, 9)),), {}),)
     assert bindings.vision_inputs("bridge") == {"x": (1, rows, 6)[-rank:]}
 
 

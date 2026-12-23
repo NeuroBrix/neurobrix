@@ -32,6 +32,13 @@ def step_mask(constraint, vocab: int) -> np.ndarray:
     return words
 
 
+def one_sequence(constraint, beams: int) -> None:
+    """A constrained decode follows one sequence: several beams under a constraint are refused by name."""
+    if constraint is not None and beams > 1:
+        raise RuntimeError(f"ZERO FALLBACK: a constrained answer (a forced function call, a JSON schema) follows one "
+                           f"sequence, and this request decodes {beams} beams: ask for one (--beam-size 1).")
+
+
 def allowed_tokens(words: np.ndarray, vocab: int) -> np.ndarray:
     """The words decoded to one bool per token (bit v % 32 of word v // 32) - the compiled engine's mask."""
     return np.unpackbits(words.astype("<i4").view(np.uint8), bitorder="little")[:int(vocab)].astype(bool)

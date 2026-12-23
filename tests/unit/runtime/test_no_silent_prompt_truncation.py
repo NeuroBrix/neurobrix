@@ -326,6 +326,7 @@ def test_door_turns_counts_system_and_history_against_window(tmp_path, case, mml
 def test_door_image_vlm_expanded_tokens_checked_against_window(tmp_path, case, mml, window):
     """VLM `placed_prompt` expands image placeholders without truncating to model_max_length, and
     `refuse_past_window` judges the full expanded sequence (system + image tokens + text)."""
+    from neurobrix.core.flow.conversation import one_turn
     from neurobrix.core.flow.placed_prompt import placed_prompt
     from neurobrix.core.module.vision.visual import Visual, VisualGroup
 
@@ -352,15 +353,16 @@ def test_door_image_vlm_expanded_tokens_checked_against_window(tmp_path, case, m
     )
     # Visual with 10 image tokens + 2 bounds (<img_s>, <img_e>) = 12 tokens; system "ssss\n\n" = 6 tokens
     vis = Visual(sense="image", facts={"type": "fixed", "placeholder": "image"}, groups=(VisualGroup(runs=(10,)),), passes=())
-    sample = placed_prompt(ctx, {}, "", visuals=(vis,))
+    asked = lambda text: one_turn(["image", "text"], "the template", text, [{"type": "image"}], "ssss")   # noqa: E731
+    sample = placed_prompt(ctx, {}, asked(""), visuals=(vis,))
     overhead = len(sample.ids)  # system + expanded image tokens
 
     at_limit_text = _text_of_len(window - 4 - overhead)
-    turn_ok = placed_prompt(ctx, {}, at_limit_text, visuals=(vis,))
+    turn_ok = placed_prompt(ctx, {}, asked(at_limit_text), visuals=(vis,))
     assert len(turn_ok.ids) == window - 4
     refuse_past_window(len(turn_ok.ids), defaults, 4)
 
-    turn_bad = placed_prompt(ctx, {}, at_limit_text + "a", visuals=(vis,))
+    turn_bad = placed_prompt(ctx, {}, asked(at_limit_text + "a"), visuals=(vis,))
     assert len(turn_bad.ids) == window - 3
     with pytest.raises(ContextLengthExceeded) as exc:
         refuse_past_window(len(turn_bad.ids), defaults, 4)
@@ -672,7 +674,7 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
             return {"text": "ok"}
             yield
 
-        eng._settle = lambda prompt, kwargs: None
+        eng._settle = lambda prompt, kwargs, asked=None: None
         eng._plan_for = lambda asked: None
         eng._execute_steps = _exec_steps
         eng._release_cold_request = lambda: None
@@ -832,7 +834,7 @@ def test_kill_remaining_7_qa_mutants(tmp_path, monkeypatch):
     eng._container = SimpleNamespace(_cache_path=vlm_root)
     eng._executor = SimpleNamespace(modules={"tokenizer": load_tokenizer_from_path(vlm_root / "modules" / "tokenizer", "v")}, kv_tier=None)
     eng._plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=64, max_cache_len=64))
-    eng._settle = lambda prompt, kwargs: None
+    eng._settle = lambda prompt, kwargs, asked=None: None
     eng._plan_for = lambda asked: None
     eng._release_cold_request = lambda: None
     monkeypatch.setattr("neurobrix.serving.engine.device_sync", lambda dev: None)
