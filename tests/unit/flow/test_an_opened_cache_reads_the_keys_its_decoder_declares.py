@@ -84,7 +84,7 @@ def test_the_triton_text_session_gets_the_declared_window(monkeypatch):
     flow = Handler.__new__(Handler)
     flow.ctx = types.SimpleNamespace(kv_quant="none", mode="triton")
     cache = types.SimpleNamespace(num_layers=3, num_kv_heads=2, kv_quant="none")
-    monkeypatch.setattr(Handler, "_get_or_create_kv_cache", lambda self, *_a: cache)
+    monkeypatch.setattr(Handler, "_get_or_create_kv_cache", lambda self, *_a, **_kw: cache)
     registered = {}
     executor = types.SimpleNamespace(register_triton_interceptors=registered.update)
     sdpa = "aten::scaled_dot_product_attention"

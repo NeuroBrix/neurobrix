@@ -1076,7 +1076,9 @@ class RuntimeExecutor:
             self.executors[c] = self._build_executor(c)
             self.__dict__.get("_stream_runtime", {}).pop(c, None)      # its stream pieces borrowed the old executor
         self._init_strategy()
-        if self._flow_ctx is not None:         # None: a plan taken before the first request
+        if self._input_synthesizer is None:    # before the first request: _init_helpers will read self.plan
+            return
+        if self._flow_ctx is not None:
             self._flow_ctx.plan, self._flow_ctx.strategy = self.plan, self.strategy
         self._input_synthesizer.plan = self.plan
         self._apply_plan_tiling(components=set(changed))

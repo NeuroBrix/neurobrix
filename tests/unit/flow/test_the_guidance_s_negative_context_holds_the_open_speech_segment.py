@@ -96,7 +96,7 @@ def _run(monkeypatch, side, script, scale=2.0, streams=None, fed=None):
         up, read = _host(monkeypatch, NTD)
     session = _Session(script, up, read)
     monkeypatch.setattr(Handler, "__init__", lambda self, *a, **k: None)
-    monkeypatch.setattr(Handler, "_create_session", lambda self: session)
+    monkeypatch.setattr(Handler, "_create_session", lambda self, **_kw: session)
     flow = Engine.__new__(Engine)
     flow.ctx = SimpleNamespace(
         primary_device="cpu", pkg=SimpleNamespace(topology=decoder_facts.decoding("next_token_diffusion", LM)),
@@ -259,7 +259,7 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
     monkeypatch.setattr(NTD, "speech_diffusion_ids", lambda *_a: (START, END, DIFF))
     monkeypatch.setattr(NTD, "spoken_script", lambda *_a: SpokenScript([START], None, (), []))
     monkeypatch.setattr(NTD, "speech_latent_facts", lambda *_a: (4, 1.0, 0.0))
-    monkeypatch.setattr(NTD, "most_spoken_steps", lambda *_a: 8)
+    monkeypatch.setattr(NTD, "most_spoken_steps", lambda *_a, **_kw: 8)
     log = []
 
     @contextmanager
@@ -272,7 +272,7 @@ def test_the_flow_opens_both_streams_at_the_lengths_it_feeds_and_closes_them(mon
     flow = Engine.__new__(Engine)
     flow.ctx = SimpleNamespace(
         primary_device="cpu", executors={}, modules={"tokenizer": object()}, persistent_mode=True, open_stream=open_stream,
-        compute_dtype=lambda _c: None, variable_resolver=SimpleNamespace(resolved={"global.prompt": "a", "global.seed": 1}),
+        compute_dtype=lambda _c: None, variable_resolver=SimpleNamespace(resolved={"global.prompt": "a", "global.seed": 1}), plan=None,
         pkg=SimpleNamespace(cache_path="c", manifest={}, topology=decoder_facts.decoding("next_token_diffusion", LM),
                             defaults={"num_inference_steps": 2, "guidance_scale": 1.0}))
     flow._ensure_weights_loaded = lambda _c: None

@@ -244,14 +244,15 @@ def speech_diffusion_ids(defaults, where: str) -> Tuple[int, int, int]:
     return start, end, diffusion
 
 
-def most_spoken_steps(request, defaults, prompt_length: int) -> int:
+def most_spoken_steps(request, defaults, prompt_length: int, *, plan=None) -> int:
     """The most tokens a next-token diffusion draws after a prompt of `prompt_length`: the request's bound, else the
     container's; where its creator fixes none (`max_tokens` null), the window the prompt leaves, tightened by its
     `max_length_times` (contract 2.7.3 and 2.7.5, amendment 7)."""
     from neurobrix.core.config.container_contract import read_fact
     from neurobrix.core.runtime_values import max_tokens_of, window_bound
     return int(max_tokens_of(request, defaults, open_bound=lambda: window_bound(
-        defaults, prompt_length, times=read_fact(defaults, "max_length_times", where="runtime/defaults.json", kind=int))))
+        defaults, prompt_length, times=read_fact(defaults, "max_length_times", where="runtime/defaults.json", kind=int),
+        plan=plan, active_window=(request or {}).get("global.active_window"))))
 
 
 AUDIO_TOKEN_OUTPUT = "snac_codec"     # the one audio token output the contract types (2.7.5)
