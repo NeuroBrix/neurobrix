@@ -42,7 +42,7 @@ from neurobrix.serving.openai_api.turn import TurnReader, marks_of_a_request, op
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "fps", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", "fps", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
@@ -80,7 +80,7 @@ _WHY = {
     "store": "nothing is stored",
     "metadata": "nothing is stored",
     "service_tier": "one tier",
-    "reasoning_effort": "the reasoning length is the model's own",
+    "reasoning_effort": "a chat template reads it, and a completion has none",
 }
 
 
@@ -269,7 +269,10 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     top_think = body.get("enable_thinking")
     if top_think is not None and not isinstance(top_think, bool):
         raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
-    if raw is None and top_think is None:
+    effort = body.get("reasoning_effort")
+    if effort is not None and not isinstance(effort, str):
+        raise errors.ApiError(400, "`reasoning_effort` must be a string", param="reasoning_effort")
+    if raw is None and top_think is None and effort is None:
         return {}
     if raw is not None and not isinstance(raw, dict):
         raise errors.ApiError(400, "`chat_template_kwargs` must be an object", param="chat_template_kwargs")
@@ -279,6 +282,8 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
             raise errors.ApiError(400, "`enable_thinking` conflicts with `chat_template_kwargs.enable_thinking`",
                                   param="enable_thinking")
         raw["enable_thinking"] = top_think
+    if effort is not None and raw.setdefault("reasoning_effort", effort) != effort:
+        raise errors.ApiError(400, "`reasoning_effort` conflicts with `chat_template_kwargs.reasoning_effort`", param="reasoning_effort")
     if len(raw) > _MAX_CHAT_TEMPLATE_KWARGS_KEYS:
         raise errors.ApiError(400, f"`chat_template_kwargs` accepts at most {_MAX_CHAT_TEMPLATE_KWARGS_KEYS} keys", param="chat_template_kwargs")
     try:
@@ -297,11 +302,12 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
         allowed_set.add("documents")
     allowed = frozenset(allowed_set)
     notes: List[str] = []
-    if top_think is not None and "enable_thinking" not in allowed and "enable_thinking" not in (body.get("chat_template_kwargs") or {}):
-        _msg = "enable_thinking is not read by this model's chat template: ignored"
-        _log.info(_msg)
-        notes.append(_msg)
-        del raw["enable_thinking"]
+    for name in ("enable_thinking", "reasoning_effort"):
+        if body.get(name) is not None and name not in allowed and name not in (body.get("chat_template_kwargs") or {}):
+            _msg = f"{name} is not read by this model's chat template: ignored"
+            _log.info(_msg)
+            notes.append(_msg)
+            del raw[name]
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
         if not isinstance(k, str) or not k:
@@ -839,7 +845,7 @@ def _run_nonstream(door, handler, method, reader, work, stops, again, *, prefix_
     stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
     op, result = _run(door, handler, method, work, deliver=stop_deliver, on_op=on_op, prefix_key=prefix_key)
     turn = _read_turn(reader, result, stop_deliver)
-    retried = again(turn) if (again is not None and turn is not None and not stopper.stopped) else None
+    retried = again(turn) if (again is not None and turn is not None and not stopper.stopped and not _at_its_bound(result)) else None
     if retried is not None:                     # the unparsed block is not the answer: the turn, once more, forced
         reader, work = retried
         stopper, stop_deliver, on_op = make_nonstream_stopper(stops, reader)
@@ -876,7 +882,7 @@ def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
         message["tool_calls"] = [_call_record(op.op_id, i, c, tools) for i, c in enumerate(calls)]
     out = {"id": f"chatcmpl-{op.op_id}", "object": "chat.completion", "created": created, "model": model,
            "choices": [{"index": 0, "message": message,
-                        "finish_reason": "stop" if hit_stop else _finish(result, calls, ids, turn.malformed if turn else ())}]}
+                        "finish_reason": "stop" if hit_stop else _finish(result, calls, turn.malformed if turn else ())}]}
     usage = _usage(result, ids)
     if usage is not None:
         out["usage"] = usage
@@ -885,14 +891,17 @@ def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
     return out
 
 
-def _finish(result, calls, ids, unparsed=()) -> str:
+def _finish(result, calls, unparsed=()) -> str:
     """Why a turn ended; `unparsed`: the call blocks it wrote that did not parse, the last of which a bound may have cut."""
-    if calls and not unparsed:
-        return "tool_calls"
-    bound = result.get("max_tokens")
-    if bound is not None and ids is not None and len(ids) >= int(bound):
+    if _at_its_bound(result) and (unparsed or not calls):
         return "length"
     return "tool_calls" if calls else "stop"
+
+
+def _at_its_bound(result) -> bool:
+    """Whether the reply holds as many tokens as it could: its last words may be missing."""
+    bound, ids = result.get("max_tokens"), result.get("token_ids")
+    return bound is not None and ids is not None and len(ids) >= int(bound)
 
 
 def _usage(result, ids) -> Optional[Dict[str, int]]:
@@ -948,7 +957,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         op, result = _run(door, handler, method, work, deliver=lambda *a: sse.guard(deliver, *a), on_op=lambda o: state.__setitem__("op", o), prefix_key=prefix_key)
         if reader is not None and again is not None and not stopper.stopped:
             last = reader.finish()
-            retried = again(reader.turn)
+            retried = None if _at_its_bound(result) else again(reader.turn)
             if retried is None:                 # no retry: the answer kept back goes out after the rest
                 last += reader.release_held()
             else:                               # the unparsed block is not the answer: the turn, once more, forced
@@ -981,7 +990,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if text:
             sse.send(chunk({"content": text}))
         calls = []
-    final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids, reader.turn.malformed if reader else ()))
+    final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, reader.turn.malformed if reader else ()))
     if result.get("compaction"):            # the history was compacted before the ceiling: announced on the last chunk
         final["compaction"] = result["compaction"]
     sse.send(final)
@@ -1014,7 +1023,7 @@ def completions(door, handler, body) -> Optional[Dict[str, Any]]:
     op, result = _run(door, handler, "generate", work)
     from neurobrix.serving.openai_api.stop_buffer import StopBuffer, apply_stop_to_content
     text, hit = apply_stop_to_content(StopBuffer(stop_seqs), result.get("text", ""))
-    finish = "stop" if hit else _finish(result, [], result.get("token_ids"))
+    finish = "stop" if hit else _finish(result, [])
     return {"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
             "choices": [{"index": 0, "text": text, "finish_reason": finish, "logprobs": None}]}
 
@@ -1056,7 +1065,7 @@ def _stream_completion(door, handler, engine, model: str, created: int, work, st
                 break
         if not stopper.stopped:
             tail += stopper.flush()
-    finish = "stop" if stopper.stopped else _finish(result, [], result.get("token_ids"))
+    finish = "stop" if stopper.stopped else _finish(result, [])
     sse.send({"id": f"cmpl-{op.op_id}", "object": "text_completion", "created": created, "model": model,
               "choices": [{"index": 0, "text": tail, "finish_reason": finish}]})
     sse.done()

@@ -668,3 +668,12 @@ def test_the_speech_route_takes_a_voice_for_each_speaker(monkeypatch, tmp_path):
         with pytest.raises(errors.ApiError, match=next(iter(wrong))) as refused:
             routes.audio_speech(door, None, {"model": "m", "input": "hi", **wrong})
         assert refused.value.status == 400
+
+
+@pytest.mark.parametrize("family,flow", [("llm", LLM), ("vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}),
+                                         ("audio_llm", {"type": "audio_llm"}), ("multimodal", {"type": "multimodal", "vlm": {"vision_component": "vision"}})])
+def test_a_level_of_reasoning_is_read_by_a_template_that_names_it(tmp_path, family, flow):
+    asked = {"prompt": "hi", "reasoning_effort": "low", **({"mode": "text"} if family == "multimodal" else {})}
+    for name, template in (("reads", "{{ reasoning_effort|default('xhigh') }}"), ("silent", "{{ messages }}")):
+        assert settle(_container(tmp_path / name, family, flow, template=template), dict(asked)).unread == (
+            () if name == "reads" else ("reasoning_effort",))

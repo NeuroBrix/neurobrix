@@ -1,4 +1,4 @@
-"""Tests for OpenAI API `chat_template_kwargs`, `stop` (streaming & non-streaming), and `reasoning_effort` refusal."""
+"""Tests for OpenAI API `chat_template_kwargs`, `stop` (streaming & non-streaming), and `reasoning_effort`."""
 from __future__ import annotations
 
 import pytest
@@ -70,11 +70,19 @@ def test_parse_stop_validation():
         routes._parse_stop({"stop": ["a", "b", "c", "d", "e"]})
 
 
-def test_reasoning_effort_remains_refused_by_name():
-    with pytest.raises(errors.ApiError) as exc:
-        routes._check_keys({"model": "x", "messages": [], "reasoning_effort": "high"}, routes._CHAT_KEYS, "/v1/chat/completions")
-    assert exc.value.status == 400
-    assert exc.value.param == "reasoning_effort"
+def test_reasoning_effort_reaches_a_template_that_reads_it_and_is_said_of_another():
+    routes._check_keys({"model": "x", "messages": [], "reasoning_effort": "high"}, routes._CHAT_KEYS, "/v1/chat/completions")
+    reads, notes = "{{ reasoning_effort|default('xhigh') }}", []
+    assert routes._parse_chat_template_kwargs({"reasoning_effort": "low"}, reads, notes_out=notes) == {"reasoning_effort": "low"} and not notes
+    assert routes._parse_chat_template_kwargs({"reasoning_effort": "low", "chat_template_kwargs": {"reasoning_effort": "low"}}, reads) == {"reasoning_effort": "low"}
+    assert routes._parse_chat_template_kwargs({"reasoning_effort": "low"}, "{{ messages }}", notes_out=notes) == {}
+    assert notes == ["reasoning_effort is not read by this model's chat template: ignored"]
+    for body in ({"reasoning_effort": 3}, {"reasoning_effort": "low", "chat_template_kwargs": {"reasoning_effort": "xhigh"}}):
+        with pytest.raises(errors.ApiError) as exc:
+            routes._parse_chat_template_kwargs(body, reads)
+        assert (exc.value.status, exc.value.param) == (400, "reasoning_effort")
+    with pytest.raises(errors.ApiError, match="a completion has none"):
+        routes._check_keys({"model": "x", "prompt": "x", "reasoning_effort": "high"}, routes._COMPLETION_KEYS, "/v1/completions")
 
 
 # ── Review Finding Regression Gates (B2, M1) ────────────────────────────────────────

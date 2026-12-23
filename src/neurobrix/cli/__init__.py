@@ -354,6 +354,8 @@ def _add_text_turn_arguments(p):
                           help='Clear past-turn thinking blocks where the chat template declares clear_thinking')
     ct_group.add_argument('--no-clear-thinking', action='store_false', dest='clear_thinking',
                           help='Preserve past-turn thinking blocks where the chat template declares clear_thinking')
+    p.add_argument('--reasoning-effort', default=None, metavar='LEVEL', dest='reasoning_effort',
+                   help='How long the model reasons, one of the levels its chat template names (such as low, medium, xhigh)')
     p.add_argument('--template-arg', action='append', default=None, metavar='KEY=VALUE', dest='template_args',
                    help='Chat template variable KEY=VALUE (JSON value or string; repeatable; ignored with a note if unread)')
 

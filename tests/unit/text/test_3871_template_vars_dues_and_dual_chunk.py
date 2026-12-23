@@ -18,9 +18,9 @@ import pytest
 
 def test_part1_parse_template_args_types_and_conflicts():
     from neurobrix.core.module.tokenizer.chat_template import (
-        check_template_arg_conflicts,
         parse_template_args,
         resolve_template_kwargs,
+        template_args_of,
     )
 
     parsed = parse_template_args(["preserve_thinking=true", "level=3", 'label="3"', "reasoning_effort=high"])
@@ -34,14 +34,18 @@ def test_part1_parse_template_args_types_and_conflicts():
     with pytest.raises(ValueError, match="more than once"):
         parse_template_args(["a=1", "a=2"])
 
-    with pytest.raises(ValueError, match="--thinking.*enable_thinking"):
-        check_template_arg_conflicts({"enable_thinking": False}, thinking=True)
-    with pytest.raises(ValueError, match="--clear-thinking.*clear_thinking"):
-        check_template_arg_conflicts({"clear_thinking": False}, clear_thinking=True)
-    with pytest.raises(ValueError, match="--documents.*documents"):
-        check_template_arg_conflicts({"documents": []}, documents="/tmp/d.json")
-    with pytest.raises(ValueError, match="--citations.*controls"):
-        check_template_arg_conflicts({"controls": {}}, citations=True)
+    def asked(*given, **options):
+        return template_args_of(types.SimpleNamespace(template_args=list(given), **options))
+    for given, option, named in (("enable_thinking=false", {"thinking": False}, "--thinking.*enable_thinking"),
+                                 ("clear_thinking=false", {"clear_thinking": True}, "--clear-thinking.*clear_thinking"),
+                                 ("documents=[]", {"documents": "/tmp/d.json"}, "--documents.*documents"),
+                                 ("controls={}", {"citations": True}, "--citations.*controls"),
+                                 ("controls={}", {"hallucinations": True}, "--hallucinations.*controls"),
+                                 ("reasoning_effort=low", {"reasoning_effort": "low"}, "--reasoning-effort.*reasoning_effort")):
+        with pytest.raises(ValueError, match=named):
+            asked(given, **option)
+    assert asked("controls={}", citations=False, hallucinations=False, thinking=None) == {"controls": {}}
+    assert asked("x=1", reasoning_effort="low", thinking=True) == {"x": 1, "reasoning_effort": "low"} and asked() == {}
 
     tpl = "{% if preserve_thinking %}<keep>{% endif %}{% if reasoning_effort %}[{{ reasoning_effort }}]{% endif %}{{ messages[0].content }}"
     cleaned, notes = resolve_template_kwargs(
@@ -107,14 +111,15 @@ def test_part1_rendered_text_matches_creator_and_plan_counts_it(tmp_path):
 def test_part1_cli_audio_llm_documents_and_template_arg_wired():
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.chat import _chat_gen_kwargs
-    from neurobrix.cli.commands.run import _cli_template_args
+    from neurobrix.core.module.tokenizer.chat_template import template_args_of
 
     parser = create_parser()
     args = parser.parse_args(["run", "--model", "m.nbx", "--prompt", "hi", "--template-arg", "preserve_thinking=true", "--template-arg", 'tag="3"'])
-    assert _cli_template_args(args) == {"preserve_thinking": True, "tag": "3"}
+    assert template_args_of(args) == {"preserve_thinking": True, "tag": "3"}
 
-    chat_args = parser.parse_args(["chat", "--model", "m.nbx", "--template-arg", "reasoning_effort=high"])
-    assert _chat_gen_kwargs(chat_args)["chat_template_kwargs"] == {"reasoning_effort": "high"}
+    for written in (["--template-arg", "reasoning_effort=high"], ["--reasoning-effort", "high"]):
+        chat_args = parser.parse_args(["chat", "--model", "m.nbx", *written])
+        assert _chat_gen_kwargs(chat_args)["chat_template_kwargs"] == {"reasoning_effort": "high"}
 
     # audio_llm.yml declares --documents, --citations, --hallucinations, --template-arg (granite-speech)
     audio_txt = Path("src/neurobrix/config/families/audio_llm.yml").read_text()

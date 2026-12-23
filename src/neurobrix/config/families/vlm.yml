@@ -28,6 +28,7 @@ inputs:
     - flag: "--top-p"
     - flag: "--repetition-penalty"
     - flag: "--presence-penalty"
+    - flag: "--reasoning-effort"
     - flag: "--template-arg"
     - flag: "--rope-factor"
     - flag: "--max-tokens"

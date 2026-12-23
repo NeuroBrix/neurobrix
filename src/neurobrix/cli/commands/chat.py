@@ -101,18 +101,8 @@ def _chat_gen_kwargs(args) -> dict:
             log.info("--citations / --hallucinations has no effect without --documents")
         else:
             ctk["controls"] = controls
-    from neurobrix.core.module.tokenizer.chat_template import check_template_arg_conflicts, parse_template_args
-    extra_ctk = parse_template_args(getattr(args, "template_args", None))
-    if extra_ctk:
-        check_template_arg_conflicts(
-            extra_ctk,
-            thinking=getattr(args, "thinking", None),
-            clear_thinking=getattr(args, "clear_thinking", None),
-            documents=getattr(args, "documents", None),
-            citations=bool(getattr(args, "citations", False)),
-            hallucinations=bool(getattr(args, "hallucinations", False)),
-        )
-        ctk.update(extra_ctk)
+    from neurobrix.core.module.tokenizer.chat_template import template_args_of
+    ctk.update(template_args_of(args))
     if ctk:
         gen_kwargs["chat_template_kwargs"] = ctk
     if getattr(args, "accept_slow", False):

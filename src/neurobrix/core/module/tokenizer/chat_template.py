@@ -180,7 +180,12 @@ def with_its_json_rewritten(message: dict) -> dict:
         out["tool_calls"] = [{**call, "function": {**call["function"], "arguments": rewritten(call["function"]["arguments"])}}
                              for call in message["tool_calls"]]
     if message.get("role") == "tool":
-        out["content"] = rewritten(message["content"])
+        said = message["content"]
+        parts = [part["type"] for part in said] if isinstance(said, list) else None
+        if parts == ["text"]:
+            said = said[0]["text"]
+        if parts in (None, ["text"]):             # several parts are the template's to join, or an image to place
+            out["content"] = rewritten(said)
     return out
 
 
@@ -370,34 +375,27 @@ def parse_template_args(pairs) -> dict:
     return out
 
 
-def check_template_arg_conflicts(
-    template_args: dict | None,
-    *,
-    thinking=None,
-    clear_thinking=None,
-    documents=None,
-    citations: bool = False,
-    hallucinations: bool = False,
-) -> None:
-    """Refuse when a dedicated CLI flag and `--template-arg` target the same chat template variable."""
-    if not template_args:
-        return
-    if thinking is not None and "enable_thinking" in template_args:
-        raise ValueError(
-            "Conflict: --thinking / --no-thinking and --template-arg enable_thinking=... both set 'enable_thinking'."
-        )
-    if clear_thinking is not None and "clear_thinking" in template_args:
-        raise ValueError(
-            "Conflict: --clear-thinking / --no-clear-thinking and --template-arg clear_thinking=... both set 'clear_thinking'."
-        )
-    if documents is not None and "documents" in template_args:
-        raise ValueError(
-            "Conflict: --documents and --template-arg documents=... both set 'documents'."
-        )
-    if (citations or hallucinations) and "controls" in template_args:
-        raise ValueError(
-            "Conflict: --citations / --hallucinations and --template-arg controls=... both set 'controls'."
-        )
+#: The options of the command that set one variable of the chat template: (the argument, the variable, how it is written).
+_OPTIONS_OF_A_VARIABLE = (
+    ("thinking", "enable_thinking", "--thinking / --no-thinking"),
+    ("clear_thinking", "clear_thinking", "--clear-thinking / --no-clear-thinking"),
+    ("reasoning_effort", "reasoning_effort", "--reasoning-effort"),
+    ("documents", "documents", "--documents"),
+    ("citations", "controls", "--citations / --hallucinations"),
+    ("hallucinations", "controls", "--citations / --hallucinations"),
+)
+
+
+def template_args_of(args) -> dict:
+    """The variables a command sets itself: its `--template-arg`, and `--reasoning-effort`. A variable that another option
+    of the same command sets is refused by both names."""
+    given = parse_template_args(getattr(args, "template_args", None))
+    for name, variable, written in _OPTIONS_OF_A_VARIABLE:
+        value = getattr(args, name, None)
+        if variable in given and value is not None and not (variable == "controls" and not value):
+            raise ValueError(f"Conflict: {written} and --template-arg {variable}=... both set '{variable}'.")
+    effort = getattr(args, "reasoning_effort", None)
+    return given if effort is None else {**given, "reasoning_effort": effort}
 
 
 def resolve_template_kwargs(

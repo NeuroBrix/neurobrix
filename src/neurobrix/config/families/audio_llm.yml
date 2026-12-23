@@ -21,6 +21,7 @@ inputs:
     - flag: "--top-p"
     - flag: "--repetition-penalty"
     - flag: "--presence-penalty"
+    - flag: "--reasoning-effort"
     - flag: "--template-arg"
     - flag: "--documents"
     - flag: "--citations"

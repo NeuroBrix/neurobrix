@@ -280,6 +280,20 @@ def test_a_call_that_does_not_parse_is_decoded_once_more_forced(make, tmp_path):
         assert [constraint is not None for _, _, constraint in engine.runs] == [False, True] and engine.runs[0][0] == engine.runs[1][0]
 
 
+def test_a_first_call_its_bound_cut_is_not_asked_again(make, tmp_path):   # noqa: F811
+    """What was received is given, and why it stops: another decode would be cut at the same place."""
+    engine = _calls(tmp_path)
+    engine.tokenizer.pieces.append('[{"name": "get_wea')
+    engine.answer = (0, 3, 1, 2)
+    _srv, url = make(engine)
+    asked = {"tools": WEATHER, "max_tokens": 2, "messages": [{"role": "user", "content": [_sound(b"x")]}]}
+    sent = [ch for e in _sse(f"{url}/v1/chat/completions", {"model": "fake-model", "stream": True, **asked}) if isinstance(e, dict) for ch in e["choices"]]
+    choice, = _asked(url, asked.pop("messages"), **asked)[1]["choices"]
+    assert choice["finish_reason"] == sent[-1]["finish_reason"] == "length" and len(engine.runs) == 2
+    assert choice["message"]["content"] == "".join(ch["delta"].get("content") or "" for ch in sent) == '[TOOL_CALLS][{"name": "get_wea'
+    assert "tool_calls" not in choice["message"]
+
+
 def test_a_turn_its_bound_cut_inside_a_call_says_so(make, tmp_path):   # noqa: F811
     tagged = '{% for m in messages %}{{ m.content }}{% endfor %}<tool_call>\n{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call>'
     engine = Reads(tmp_path, _hears(tmp_path), template=tagged, special=(3,), answer=(0, 1, 2, 0, 1, 2, 3), pieces=[
