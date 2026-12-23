@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
+  own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
+  A product with a single tile has nothing to choose and asks for no certified setting.
+- **Far fewer settings to certify**: each kernel family classes its lengths by the fraction of an octave it was measured to
+  need. For the matrix products, norms, softmax, reductions and paged decodes the tables hold 7549 keys where they held 19052
+  (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
+- **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
+  A certificate without it is still served.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
+- A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
   `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,
   `topology.flow.type`, family contract, or component `weights_index.json` by name instead of substituting empty
@@ -62,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version, and says so when it starts.
 - A component run in slices sums what each slice contributes in 32 bits from its first launch: the first slice ran once in
   half precision for nothing, under a setting no certificate covers.
+- What a model's creator computes in 64-bit floats is computed in 64 bits on every card that has them, on both engines:
+  the positions of Flex.1-alpha, Z-Image-Turbo, PixArt and Sana 4K, the rotation of Wan 2.1. On a chip without them (Apple's),
+  the table goes where its creator computes it, as the container says: on the processor, in 64 bits or in 32, or on the chip,
+  in 32, with a line that says so. A 64-bit value a model stores or is handed is read there in 32 bits in the operation by
+  operation mode too, which stopped on it.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves

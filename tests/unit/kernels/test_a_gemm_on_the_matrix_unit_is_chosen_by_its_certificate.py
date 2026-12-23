@@ -3,9 +3,7 @@
 The list of what remains (2026-11-03, 1.8): `mm` and `addmm` took the m8n8k4 unit whenever the operands had a
 representation and M filled the smallest tile (`launch_keys.matrix_unit_operands`), at the first profile tile that
 fit - a launch with no key, so the certification never compared the unit with the FMA kernel. Now the FMA launch
-keeps its key on the unit too, the certifier times the unit's tiles beside the FMA configurations against the same
-oracle (`autotune_certify._unit_runs`), and the entry names the unit's tile only when it was measured faster
-(`autotune_certified.unit_choice`, `linalg_wrappers._gemm_route`). A batched product keeps its unit route (its dtypes
+keeps its key on the unit too, and the certifier times the unit's tiles against the same oracle (`H.unit_runs`). A batched product keeps its unit route (its dtypes
 differ between the two routes) and its no-key rule.
 
 Since the matrix-family rule (library 863bf47, 2026-11-22) WHICH unit runs is the rule's, never the certificate's: a GEMM
@@ -45,7 +43,7 @@ def test_the_fma_key_exists_where_the_unit_can_take_the_gemm(volta):
     assert LK.matrix_unit_takes(D.float16, D.float16, 128)
     assert LK.mm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False)
     assert LK.addmm_launches(128, 256, 256, D.float16, D.float16, D.float16, native_bf16=False)
-    assert LK.mm_launches(256, 512, 512, D.float32, D.float32, native_bf16=False)      # the split representation too
+    assert LK.mm_launches(256, 512, 512, D.float32, D.float32, native_bf16=False) == []      # one split tile: no choice
     assert LK.bmm_launches(128, 256, 256, D.float16, D.float16, native_bf16=False) == []
 
 
@@ -53,7 +51,7 @@ def test_the_fma_key_exists_where_the_unit_can_take_the_gemm(volta):
 def test_every_row_of_a_unit_keyed_bucket_forms_its_key(volta):
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor import DType as D
-    mb = LK.bucket_of("M", 100)
+    mb = LK.bucket_of("gemm_rows", 100)
     m = LK.gemm_row_representative(mb, D.float16, D.float16, unit_keyed=True)
     assert m == mb and LK.mm_launches(m, 64, 64, D.float16, D.float16, native_bf16=False)[0][1][0] == mb
     assert LK.gemm_row_representative(mb, D.float16, D.float16) is None      # a batched GEMM's bucket: the unit's
@@ -115,7 +113,7 @@ def _card():
 
 
 @pytest.mark.skipif(not _card(), reason="needs a device to run the kernels")
-def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
+def test_a_unit_gemm_key_is_certified_on_the_unit_s_tiles(monkeypatch):
     import numpy as np
     from nbxtensor.ops import launch_keys as LK
     from nbxtensor.ops import autotune_certified as C
@@ -136,12 +134,9 @@ def test_a_unit_gemm_key_is_certified_with_both_routes_measured(monkeypatch):
     qual = "matmul"
     cert = A.certify_key(qual, matmul_kernel, key, 2e-2, np.random.default_rng(0))
     measured = cert["proof"]["unit_measured"]
-    assert measured["tiles"] and measured["fma_best_ms"] == cert["proof"]["best_ms"]
     best_unit = min(t["ms"] for t in measured["tiles"])
-    if best_unit < measured["fma_best_ms"]:
-        assert cert["unit"]["best_ms"] == best_unit and set(C._UNIT_TILE_FIELDS) <= set(cert["unit"]["tile"])
-    else:
-        assert "unit" not in cert
+    assert cert["unit"]["best_ms"] == cert["proof"]["best_ms"] == best_unit
+    assert set(C._UNIT_TILE_FIELDS) <= set(cert["unit"]["tile"])
 
 
 def test_the_certificate_is_read_once_per_key_and_class(monkeypatch):

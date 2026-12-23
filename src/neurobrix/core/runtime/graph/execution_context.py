@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dataclasses import dataclass, field
-from typing import Dict, Any, Optional
+from typing import Any, Callable, Dict, Optional
 
 if TYPE_CHECKING:
     from neurobrix.core.runtime.symbols import SymbolResolver
@@ -40,6 +40,8 @@ class ExecutionContext:
     # Hardware settings (from Prism allocation)
     device: str
     dtype: Any
+    # The dtype this device holds a given one in (`DtypeEngine.storage_dtype`); None where no engine decides it
+    storage_dtype: Optional[Callable[[Any], Any]] = None
 
     # Mutable tensor store (populated during execution)
     tensor_store: Dict[str, Any] = field(default_factory=dict)
@@ -61,6 +63,10 @@ class ExecutionContext:
 
     # Legacy: op_outputs for stats/debugging (maps op_uid -> outputs)
     op_outputs: Dict[str, Any] = field(default_factory=dict)
+
+    def held(self, dtype: Any) -> Any:
+        """The dtype this device holds `dtype` in: float32 for float64 on a chip without it."""
+        return dtype if dtype is None or self.storage_dtype is None else self.storage_dtype(dtype)
 
     def clear_runtime_state(self) -> None:
         """
