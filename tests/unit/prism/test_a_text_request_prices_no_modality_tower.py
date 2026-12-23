@@ -38,6 +38,15 @@ def test_inputs_not_known_or_a_served_session_price_every_tower():
     assert unloaded_by_request(FLOW, "text", served=True, inputs=frozenset()) == set()
 
 
+def test_the_encoders_of_a_voice_are_loaded_for_a_request_that_brings_one():
+    speech = {"components": {"speaker_encoder": "spk", "speech_tokenizer": "tok", "backbone": "talker"}}
+    flow = {"flow": {**FLOW["flow"], "speech": speech}} if "flow" in FLOW else {**FLOW, "speech": speech}
+    unloaded = lambda *inputs: unloaded_by_request(flow, "audio", inputs=frozenset(inputs))   # noqa: E731
+    assert unloaded() == VISION | AUDIO | {"spk", "tok"}
+    assert unloaded("voice") == VISION | AUDIO
+    assert unloaded_by_request(flow, "audio") == set()
+
+
 def test_a_tower_the_decode_reads_stays():
     flow = decoding("vlm", "lm", vlm={"vision_component": "lm"})
     assert unloaded_by_request(flow, "text", inputs=frozenset()) == set()
