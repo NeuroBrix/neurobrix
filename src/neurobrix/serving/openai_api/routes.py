@@ -1256,7 +1256,7 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     for bkey in ("word_timestamps", "condition_on_previous_text", "carry_initial_prompt", "score_norm"):
         if form.get(bkey) not in (None, ""):
             params[bkey] = _parse_bool_form(form[bkey])
-    for ikey in ("beam_size", "best_of", "max_tokens", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    for ikey in ("beam_size", "best_of", "max_tokens", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_beta", "segment_gap_threshold"):
         if form.get(ikey) not in (None, ""):
             try:
                 params[ikey] = int(form[ikey])

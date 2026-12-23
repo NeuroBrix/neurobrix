@@ -66,12 +66,34 @@ def search_of(defaults: Mapping[str, Any]) -> Search:
 
 
 def beam_config_of(defaults: Mapping[str, Any], asked: Mapping[str, Any]) -> BeamConfig:
-    """Resolve TDT decoding strategy and beam/MAES options from request and container defaults."""
+    """Resolve TDT decoding strategy and beam/MAES options from request overrides and `generation.search` (Amendment 50)."""
+    where = "runtime/defaults.json generation.search"
+    gen = defaults.get("generation") if isinstance(defaults.get("generation"), Mapping) else None
+    search_cfg = gen.get("search") if isinstance(gen, Mapping) and isinstance(gen.get("search"), Mapping) else None
+
     raw_strategy = asked.get("global.decoding_strategy")
     beam_size_raw = asked.get("global.beam_size")
-    beam_size = int(beam_size_raw) if beam_size_raw is not None else 1
+    wants_non_greedy = (
+        (raw_strategy is not None and str(raw_strategy).strip().lower() != "greedy")
+        or (beam_size_raw is not None and int(beam_size_raw) > 1)
+    )
+    if search_cfg is None:
+        if raw_strategy is not None and str(raw_strategy).strip().lower() in _UNSUPPORTED_TDT_STRATEGIES:
+            raise NotImplementedError(
+                f"TDT decoding strategy {raw_strategy!r} is not implemented by the creator (NeMo 2.2.0 supports greedy, beam, maes)."
+            )
+        if wants_non_greedy:
+            raise ContractRefusal(
+                f"ZERO FALLBACK (red line 23): runtime/defaults.json declares no `generation.search` block "
+                f"(required for non-greedy TDT decoding)."
+            )
+        return BeamConfig(strategy="greedy", beam_size=1)
+
+    default_strategy = read_fact(search_cfg, "strategy", where=where, kind=str)
+    default_beam = read_fact(search_cfg, "beam_size", where=where, kind=int)
+    beam_size = int(beam_size_raw) if beam_size_raw is not None else default_beam
     if raw_strategy is None:
-        strategy = "beam" if beam_size > 1 else "greedy"
+        strategy = "beam" if (beam_size_raw is not None and beam_size > 1 and default_strategy == "greedy") else default_strategy
     else:
         strategy = str(raw_strategy).strip().lower()
     if strategy in _UNSUPPORTED_TDT_STRATEGIES:
@@ -82,18 +104,18 @@ def beam_config_of(defaults: Mapping[str, Any], asked: Mapping[str, Any]) -> Bea
         raise ValueError(f"Unsupported TDT decoding_strategy {strategy!r} (expected 'greedy', 'beam', or 'maes').")
     if beam_size < 1:
         raise ValueError(f"beam_size cannot be less than 1, got {beam_size}")
-    score_norm = bool(asked["global.score_norm"]) if asked.get("global.score_norm") is not None else True
-    softmax_temp = float(asked["global.softmax_temperature"]) if asked.get("global.softmax_temperature") is not None else 1.0
+    score_norm = bool(asked["global.score_norm"]) if asked.get("global.score_norm") is not None else read_fact(search_cfg, "score_norm", where=where, kind=bool)
+    softmax_temp = float(asked["global.softmax_temperature"]) if asked.get("global.softmax_temperature") is not None else read_fact(search_cfg, "softmax_temperature", where=where, kind=float)
     if softmax_temp <= 0:
         raise ValueError(f"softmax_temperature must be > 0, got {softmax_temp}")
-    maes_num_steps = int(asked["global.maes_num_steps"]) if asked.get("global.maes_num_steps") is not None else 2
-    maes_prefix_alpha = int(asked["global.maes_prefix_alpha"]) if asked.get("global.maes_prefix_alpha") is not None else 1
-    maes_expansion_gamma = float(asked["global.maes_expansion_gamma"]) if asked.get("global.maes_expansion_gamma") is not None else 2.3
-    maes_expansion_beta = int(asked["global.maes_expansion_beta"]) if asked.get("global.maes_expansion_beta") is not None else 2
+    maes_num_steps = int(asked["global.maes_num_steps"]) if asked.get("global.maes_num_steps") is not None else read_fact(search_cfg, "maes_num_steps", where=where, kind=int)
+    maes_prefix_alpha = int(asked["global.maes_prefix_alpha"]) if asked.get("global.maes_prefix_alpha") is not None else read_fact(search_cfg, "maes_prefix_alpha", where=where, kind=int)
+    maes_expansion_gamma = float(asked["global.maes_expansion_gamma"]) if asked.get("global.maes_expansion_gamma") is not None else read_fact(search_cfg, "maes_expansion_gamma", where=where, kind=float)
+    maes_expansion_beta = int(asked["global.maes_expansion_beta"]) if asked.get("global.maes_expansion_beta") is not None else read_fact(search_cfg, "maes_expansion_beta", where=where, kind=int)
     ngram_lm_model = asked.get("global.ngram_lm_model")
     if ngram_lm_model is not None:
         ngram_lm_model = str(ngram_lm_model)
-    ngram_lm_alpha = float(asked["global.ngram_lm_alpha"]) if asked.get("global.ngram_lm_alpha") is not None else 0.3
+    ngram_lm_alpha = float(asked["global.ngram_lm_alpha"]) if asked.get("global.ngram_lm_alpha") is not None else read_fact(search_cfg, "ngram_lm_alpha", where=where, kind=float)
     if strategy == "default":
         strategy = "beam"
     return BeamConfig(
@@ -578,9 +600,21 @@ class TransducerSteps:
         def ids_to_str(ids: List[int]) -> str:
             return tokenizer.decode(ids, skip_special_tokens=True)
 
+        import unicodedata
+        defaults = self.ctx.pkg.defaults or {}
+        gen = defaults.get("generation") if isinstance(defaults.get("generation"), Mapping) else {}
+        wt_cfg = gen.get("word_timestamps") if isinstance(gen.get("word_timestamps"), Mapping) else defaults.get("word_timestamps")
+        where_wt = "runtime/defaults.json generation.word_timestamps"
+        seg_seps = read_fact(wt_cfg, "segment_separators", where=where_wt, kind=list)
+        default_gap = read_fact(wt_cfg, "segment_gap_threshold", where=where_wt, kind=int, nullable=True)
         gap_raw = resolved.get("global.segment_gap_threshold")
-        gap_thresh = int(gap_raw) if gap_raw is not None else None
-        supported_punct = {".", ",", "?", "!", ":", ";"}
+        gap_thresh = int(gap_raw) if gap_raw is not None else default_gap
+        # Detect punctuation tokens in vocabulary via Unicode category P (Amendment 50, RL23)
+        supported_punct = {
+            tok_str for tid in set(tokens)
+            for tok_str in (ids_to_str([tid]),)
+            if tok_str and all(unicodedata.category(ch).startswith("P") for ch in tok_str)
+        }
         segments, words = build_transducer_timestamps(
             tokens,
             start_frames,
@@ -589,6 +623,7 @@ class TransducerSteps:
             decode_tokens_to_str=ids_to_str,
             seconds_per_frame=sec_per_frame,
             supported_punctuation=supported_punct,
+            segment_delimiter_tokens=tuple(str(x) for x in seg_seps),
             segment_gap_threshold=gap_thresh,
         )
         resolved["global.segments"] = segments

@@ -291,26 +291,39 @@ def rules_of(defaults: Mapping[str, Any], asked: Mapping[str, Any], tokenizer) -
     req_max_tokens = _parse_optional_int(asked.get("global.max_tokens"), "max_tokens")
     max_tokens = int(decode_bound(req_max_tokens if req_max_tokens is not None else default_max_tokens))
 
-    # Beam search / best_of / patience / length_penalty:
-    # Creator CLI (`whisper/transcribe.py` L541-542) defaults to beam_size=5, best_of=5;
-    # Creator Python API (`whisper.transcribe()`) defaults to None (greedy).
+    # Beam search / best_of / patience / length_penalty (Amendment 50 + RL23):
+    # CLI (`from_cli=True`) reads container `generation.search`; Python/HTTP without explicit options stays greedy (None).
     from_cli = bool(asked.get("global.from_cli", False))
-    cli_beam_default = 5 if (from_cli and any(t == 0 for t in temperatures)) else None
-    cli_best_default = 5 if (from_cli and any(t > 0 for t in temperatures)) else None
+    search_cfg: Optional[Mapping[str, Any]] = None
+    if from_cli:
+        gen = read_fact(defaults, "generation", where=_WHERE, kind=dict)
+        search_cfg = read_fact(gen, "search", where=f"{_WHERE} generation", kind=dict)
+        where_s = f"{_WHERE} generation.search"
+        cfg_beam = read_fact(search_cfg, "beam_size", where=where_s, kind=int, nullable=True)
+        cfg_best = read_fact(search_cfg, "best_of", where=where_s, kind=int, nullable=True)
+        cfg_pat = read_fact(search_cfg, "patience", where=where_s, kind=float, nullable=True)
+        cfg_lp = read_fact(search_cfg, "length_penalty", where=where_s, kind=float, nullable=True)
+        cli_beam_default = cfg_beam if any(t == 0 for t in temperatures) else None
+        cli_best_default = cfg_best if any(t > 0 for t in temperatures) else None
+        cli_pat_default = cfg_pat if cli_beam_default is not None else None
+        cli_lp_default = cfg_lp
+    else:
+        cli_beam_default = cli_best_default = cli_pat_default = cli_lp_default = None
+
     beam_size = _parse_optional_int(
-        asked["global.beam_size"] if "global.beam_size" in asked else block.get("beam_size", cli_beam_default),
+        asked["global.beam_size"] if "global.beam_size" in asked else cli_beam_default,
         "beam_size",
     )
     best_of = _parse_optional_int(
-        asked["global.best_of"] if "global.best_of" in asked else block.get("best_of", cli_best_default),
+        asked["global.best_of"] if "global.best_of" in asked else cli_best_default,
         "best_of",
     )
     patience = _parse_optional_float(
-        asked["global.patience"] if "global.patience" in asked else block.get("patience"),
+        asked["global.patience"] if "global.patience" in asked else cli_pat_default,
         "patience",
     )
     length_penalty = _parse_optional_float(
-        asked["global.length_penalty"] if "global.length_penalty" in asked else block.get("length_penalty"),
+        asked["global.length_penalty"] if "global.length_penalty" in asked else cli_lp_default,
         "length_penalty",
     )
     verify_decoding_options(
@@ -501,22 +514,7 @@ def _penalize(row: np.ndarray, ids: Sequence[int], penalty: float) -> None:
         row[seen] = np.where(row[seen] > 0, row[seen] / penalty, row[seen] * penalty)
 
 
-def _call_begin(decoder: Decoder, n_beams: int) -> None:
-    try:
-        decoder.begin(n_beams)
-    except TypeError:
-        if n_beams != 1:
-            raise
-        decoder.begin()
 
-
-def _call_logits(decoder: Decoder, ids: Sequence[int], at: Sequence[int], beam: int) -> np.ndarray:
-    if beam == 0:
-        try:
-            return decoder.logits(ids, at, beam=0)
-        except TypeError:
-            return decoder.logits(ids, at)
-    return decoder.logits(ids, at, beam=beam)
 
 
 def _call_rearrange(decoder: Decoder, source_indices: Sequence[int]) -> None:
@@ -536,12 +534,12 @@ def _decode_beam(
 ) -> Attempt:
     """Beam search decoding at T=0 matching openai/whisper@86098128 `BeamSearchDecoder` (decoding.py L301-405)."""
     max_candidates = round(beam_size * (patience or 1.0))
-    _call_begin(decoder, beam_size)
+    decoder.begin(beam_size)
 
     # Step 0: prefill once on beam 0, then duplicate beam 0's KV cache to all beam slots
     prompt_len = len(prompt)
     at0 = [prompt_len - start_len, prompt_len - 1]
-    rows0 = _call_logits(decoder, prompt, at0, beam=0)
+    rows0 = decoder.logits(prompt, at0, beam=0)
     silence = float(np.exp(_log_softmax(rows0[0])[rules.no_speech]))
     if beam_size > 1:
         _call_rearrange(decoder, [0] * beam_size)
@@ -557,7 +555,7 @@ def _decode_beam(
             step_rows = []
             for b in range(beam_size):
                 seq = beam_seqs[b]
-                r = _call_logits(decoder, seq, [len(seq) - 1], beam=b)
+                r = decoder.logits(seq, [len(seq) - 1], beam=b)
                 step_rows.append(np.array(r[-1], dtype=np.float32))
 
         scores: Dict[Tuple[int, ...], float] = {}
@@ -672,10 +670,10 @@ def _decode_single_trajectory(
     temperature: float,
 ) -> Tuple[List[int], float, float]:
     ids, total, silence = list(prompt), 0.0, 0.0
-    _call_begin(decoder, 1)
+    decoder.begin(1)
     for step in range(rules.max_tokens):
         at = [len(ids) - 1] if step else [len(prompt) - start_len, len(prompt) - 1]
-        rows = _call_logits(decoder, ids, at, beam=0)
+        rows = decoder.logits(ids, at, beam=0)
         if not step:
             silence = float(np.exp(_log_softmax(rows[0])[rules.no_speech]))
         row = np.array(rows[-1], dtype=np.float32)
@@ -750,8 +748,8 @@ def _says_something(segment: Sequence[int], paired: bool, rules: Rules, tokenize
 
 def language_of(decoder: Decoder, rules: Rules) -> int:
     """The language's token the encoded window is likeliest in, among the languages the model declares."""
-    _call_begin(decoder, 1)
-    row = _call_logits(decoder, [rules.start[0]], [0], beam=0)[0]
+    decoder.begin(1)
+    row = decoder.logits([rules.start[0]], [0], beam=0)[0]
     return max(rules.languages.values(), key=lambda token: row[token])
 
 
@@ -926,9 +924,15 @@ def transcribe_detailed(
             text_tokens_all = list(itertools.chain.from_iterable(
                 [t for t in seg["tokens"] if t < rules.eos] for seg in current_segments
             ))
+            heads = read_fact(wt_cfg, "alignment_heads", where=f"{_WHERE} generation.word_timestamps", kind=list)
             if text_tokens_all:
                 reread_ids = [*start, rules.no_timestamps, *text_tokens_all, rules.eos]
                 align_logits, align_scores = decoder.align(reread_ids)
+                if align_scores.shape[0] != len(heads):
+                    raise ContractRefusal(
+                        f"ZERO FALLBACK (red line 23): decoder alignment_scores has {align_scores.shape[0]} heads, "
+                        f"but {_WHERE} generation.word_timestamps.alignment_heads declares {len(heads)}."
+                    )
                 alignment = find_alignment(
                     align_scores,
                     align_logits,

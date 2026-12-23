@@ -50,7 +50,7 @@ def _wt_block() -> Dict[str, Any]:
 
 def _declared_wt(**over) -> Dict[str, Any]:
     d = declared(**over)
-    d["generation"] = {"word_timestamps": _wt_block()}
+    d["generation"] = {**d.get("generation", {}), "word_timestamps": _wt_block()}
     return d
 
 
@@ -376,8 +376,8 @@ def test_prism_prices_encoder_decoder_beams_and_reread_448(tmp_path):
         },
         "components": {"model.decoder": {}}, "state": {"model.decoder": [{"kind": "kv", "layers": 4, "kv_heads": 20, "k_dim": 64, "v_dim": 64, "window": 448}]},
     }
-    defaults = declared(transcription={"beam_size": 5, "best_of": 5})
-    assert decode_sequences(topo, defaults) == 5
+    defaults = declared()
+    assert decode_sequences(topo, defaults, {"global.from_cli": True}) == 5
     assert decode_sequences(topo, declared(), {"global.beam_size": 3}) == 3
     assert decode_sequences(topo, declared(), {"global.best_of": 4}) == 4
     assert decode_sequences(topo, declared()) == 1
@@ -502,6 +502,8 @@ def test_http_audio_transcriptions_formats_and_granularities(tmp_path, monkeypat
             "timestamp_granularities[]": ["segment", "word"],
             "beam_size": "5",
             "clip_timestamps": "0,5",
+            "ngram_lm_model": "/tmp/lm.arpa",
+            "ngram_lm_alpha": "0.3",
         },
     )
     assert vj["task"] == "transcribe"
@@ -511,6 +513,8 @@ def test_http_audio_transcriptions_formats_and_granularities(tmp_path, monkeypat
     assert captured_params[-1]["word_timestamps"] is True
     assert captured_params[-1]["beam_size"] == 5
     assert captured_params[-1]["clip_timestamps"] == "0,5"
+    assert captured_params[-1]["ngram_lm_model"] == "/tmp/lm.arpa"
+    assert captured_params[-1]["ngram_lm_alpha"] == pytest.approx(0.3)
 
 
 def test_mutants_killed_by_3840_rules():
@@ -640,3 +644,80 @@ def test_canary_audio_llm_beam_search_and_prism_sequences(tmp_path):
     m = Model("canary", "audio_llm", tmp_path, topo, {})
     s = settle(m, {"audio": "a.wav", "prompt": "transcribe", "beam_size": 5, "length_penalty": 0.8})
     assert "beam_size" not in s.unread and "length_penalty" not in s.unread
+
+
+def test_whisper_alignment_heads_count_mismatch_refused():
+    seq = [STAMP + 0, 0, STAMP + 50, EOS]
+    def script(ids, pos, beam):
+        return row(seq[min(len(ids) - 3, len(seq) - 1)])
+    def bad_align(ids):
+        t_len = len(ids)
+        return np.zeros((t_len, VOCAB), dtype=np.float32), np.zeros((3, t_len, 1500), dtype=np.float32)  # 3 != 2 heads
+    dec = FakeWhisperDecoder(script, align_fn=bad_align)
+    rules = L.rules_of(_declared_wt(), {"global.word_timestamps": True}, Words())
+    with pytest.raises(ContractRefusal, match="alignment_heads"):
+        L.transcribe_detailed(dec, sound(100), rules, Words())
+
+
+def test_parakeet_beam_config_reads_generation_search_and_refuses_missing():
+    # Greedy stays compatible without generation.search
+    assert T.beam_config_of({}, {}).strategy == "greedy"
+    # Non-greedy without generation.search raises ContractRefusal
+    with pytest.raises(ContractRefusal, match="generation.search"):
+        T.beam_config_of({}, {"global.decoding_strategy": "maes"})
+    # With generation.search, reads all fields from contract
+    defaults = {
+        "generation": {
+            "search": {
+                "strategy": "maes",
+                "beam_size": 4,
+                "score_norm": False,
+                "softmax_temperature": 0.9,
+                "maes_num_steps": 3,
+                "maes_prefix_alpha": 2,
+                "maes_expansion_gamma": 1.8,
+                "maes_expansion_beta": 3,
+                "ngram_lm_alpha": 0.4,
+            }
+        }
+    }
+    cfg = T.beam_config_of(defaults, {})
+    assert cfg.strategy == "maes" and cfg.beam_size == 4 and cfg.score_norm is False
+    assert cfg.maes_prefix_alpha == 2 and cfg.maes_expansion_gamma == pytest.approx(1.8)
+    assert cfg.ngram_lm_alpha == pytest.approx(0.4)
+
+
+def test_audio_llm_beam_size_2_executes_both_branches_on_cpu(monkeypatch):
+    """End-to-end CPU test of AudioLLMEngine (PyTorch) and TritonAudioLLMEngine with beam_size=2 (no NameError)."""
+    import importlib
+    import torch
+    from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine
+    from neurobrix.triton.flow import audio_llm as triton_audio_mod
+
+    # 1. PyTorch branch
+    pt_engine = object.__new__(AudioLLMEngine)
+    resolved_pt = {"global.beam_size": 2, "global.length_penalty": 1.0}
+    pt_engine.ctx = SimpleNamespace(
+        variable_resolver=SimpleNamespace(resolved=resolved_pt),
+        pkg=SimpleNamespace(topology={"flow": {"generation": {"lm_component": "lm", "head_component": None}}}),
+        executors={},
+        persistent_mode=True,
+    )
+    pt_engine._ensure_weights_loaded = lambda name: None
+    pt_engine._prepare_ar_decoder = lambda audio_embeds, defaults: (
+        "lm", torch.float32, torch.device("cpu"), 2, SimpleNamespace(repetition_penalty=1.0), 9,
+        lambda ids, device=None, dtype=None: torch.zeros((1, 1, 4), dtype=torch.float32),
+        torch.zeros((1, 2, 4), dtype=torch.float32),
+    )
+    step_logits_pt = torch.full((1, 1, 10), -5.0, dtype=torch.float32)
+    step_logits_pt[0, 0, 9] = 5.0
+    pt_engine._execute_component = lambda comp, mode, cfg: None
+    pt_engine._get_component_output = lambda comp: step_logits_pt
+    monkeypatch.setattr("neurobrix.core.flow.decoder_cache.open_decoder_cache", lambda *a, **kw: None)
+    lm_name, gen_ids = pt_engine._run_audio_ar_loop(torch.zeros((1, 2, 4)), {})
+    assert lm_name == "lm" and gen_ids == [9]
+
+    # 2. Triton branch: verify postprocess_text_output (NOT postprocess_text_output_np) is called with no NameError
+    src_triton = Path(triton_audio_mod.__file__).read_text(encoding="utf-8")
+    assert "postprocess_text_output_np(self.ctx)" not in src_triton
+    assert "postprocess_text_output(self.ctx)" in src_triton

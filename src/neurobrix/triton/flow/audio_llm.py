@@ -145,7 +145,21 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         res = self.ctx.variable_resolver.resolved
         req_beams = res.get("global.beam_size")
         beam_size = int(req_beams) if req_beams is not None else int(defaults.get("num_beams") or 1)
-        length_penalty = float(res.get("global.length_penalty") if res.get("global.length_penalty") is not None else defaults.get("length_penalty", 1.0))
+        length_penalty = None
+        if beam_size > 1:
+            req_lp = res.get("global.length_penalty")
+            if req_lp is not None:
+                length_penalty = float(req_lp)
+            else:
+                gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
+                search_cfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+                if "length_penalty" in search_cfg and search_cfg["length_penalty"] is not None:
+                    length_penalty = float(search_cfg["length_penalty"])
+                elif "length_penalty" in defaults and defaults["length_penalty"] is not None:
+                    length_penalty = float(defaults["length_penalty"])
+                else:
+                    from neurobrix.core.config.container_contract import ContractRefusal
+                    raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens}, beams={beam_size})...")
         start = time.perf_counter()
 
@@ -214,7 +228,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
                 if head_component(self.ctx.pkg.topology):
                     self._unload_component_weights(head_component(self.ctx.pkg.topology))
                 release_flow_memory(self.ctx.primary_device)
-            postprocess_text_output_np(self.ctx)
+            postprocess_text_output(self.ctx)
             return self.ctx.variable_resolver.resolve_all()
 
         generated_ids: List[int] = []

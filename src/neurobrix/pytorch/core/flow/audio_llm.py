@@ -145,7 +145,21 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         resolved = self.ctx.variable_resolver.resolved
         req_beams = resolved.get("global.beam_size")
         beam_size = int(req_beams) if req_beams is not None else int(defaults.get("num_beams") or 1)
-        length_penalty = float(resolved.get("global.length_penalty") if resolved.get("global.length_penalty") is not None else defaults.get("length_penalty", 1.0))
+        length_penalty = None
+        if beam_size > 1:
+            req_lp = resolved.get("global.length_penalty")
+            if req_lp is not None:
+                length_penalty = float(req_lp)
+            else:
+                gen = defaults.get("generation") if isinstance(defaults.get("generation"), dict) else {}
+                search_cfg = gen.get("search") if isinstance(gen.get("search"), dict) else {}
+                if "length_penalty" in search_cfg and search_cfg["length_penalty"] is not None:
+                    length_penalty = float(search_cfg["length_penalty"])
+                elif "length_penalty" in defaults and defaults["length_penalty"] is not None:
+                    length_penalty = float(defaults["length_penalty"])
+                else:
+                    from neurobrix.core.config.container_contract import ContractRefusal
+                    raise ContractRefusal("ZERO FALLBACK (red line 23): runtime/defaults.json declares no `length_penalty` (or `generation.search.length_penalty`) for audio_llm beam search.")
         log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens}, beams={beam_size})...")
         start = time.perf_counter()
         if beam_size > 1:
@@ -154,7 +168,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
             beam_steps = [DecodeSteps(wrapper, wrapper.branch_state() if wrapper is not None else None)] + [None] * (beam_size - 1)
             beam_contexts = [context_embeds] * beam_size
 
-            def _run_one(b_idx: int, ctx_emb: torch.Tensor) -> np.ndarray:
+            def _run_one(b_idx: int, ctx_emb: torch.Tensor):
                 st = beam_steps[b_idx]
                 s_len = ctx_emb.shape[1]
                 feed = st.feed(ctx_emb, ctx_emb[:, -1:])
@@ -185,7 +199,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
                     beam_steps = new_s
                 beam_contexts = [beam_contexts[s_i] for s_i in src_indices]
 
-            def _step_fn(b_idx: int, last_tok: int, _off: int) -> np.ndarray:
+            def _step_fn(b_idx: int, last_tok: int, _off: int):
                 emb = token_rows([[last_tok]], device=beam_contexts[b_idx].device, dtype=dtype)
                 beam_contexts[b_idx] = torch.cat([beam_contexts[b_idx], emb], dim=1)
                 return _run_one(b_idx, beam_contexts[b_idx])

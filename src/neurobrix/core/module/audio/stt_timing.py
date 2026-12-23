@@ -99,10 +99,7 @@ def dtw(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 
 def _decode_with_specials(tokenizer: Any, tokens: Sequence[int]) -> str:
     """Decode token IDs without stripping special tokens, matching Whisper `decode_with_timestamps`."""
-    try:
-        return tokenizer.decode(list(tokens), skip_special_tokens=False)
-    except TypeError:
-        return tokenizer.decode(list(tokens))
+    return tokenizer.decode(list(tokens), skip_special_tokens=False)
 
 
 def split_tokens_on_unicode(tokens: Sequence[int], tokenizer: Any) -> Tuple[List[str], List[List[int]]]:
