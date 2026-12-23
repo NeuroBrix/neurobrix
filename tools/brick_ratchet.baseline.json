@@ -114,10 +114,6 @@
     48,
     5
    ],
-   "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._init_from_dag": [
-    74,
-    2
-   ],
    "src/neurobrix/core/runtime/graph_executor.py::GraphExecutor._normalize_sdpa_scaling": [
     68,
     4
@@ -267,7 +263,7 @@
     6
    ],
    "src/neurobrix/pytorch/core/runtime/graph/tensor_resolver.py::TensorResolver.resolve_normalized": [
-    33,
+    32,
     5
    ],
    "src/neurobrix/pytorch/kernels/ops/residual_chain_torch.py::band_streamed_chain_torch": [
@@ -439,8 +435,8 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    107,
-    4
+    99,
+    3
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
     69,
@@ -563,11 +559,11 @@
     4
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key": [
-    154,
+    147,
     4
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::certify_key.certifying_run": [
-    88,
+    82,
     2
    ],
    "src/neurobrix/triton/kernels/autotune_certify.py::price_key": [
@@ -699,7 +695,7 @@
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._solve_at_rung": [
-    528,
+    525,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._spatial_component_tiling": [
@@ -743,8 +739,8 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    110,
-    4
+    102,
+    3
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
     69,
@@ -804,12 +800,12 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1512,
+   "src/neurobrix/core/runtime/graph_executor.py": 1511,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5141,
+   "src/neurobrix/pytorch/prism/solver.py": 5136,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5686,
+   "src/neurobrix/triton/prism/solver.py": 5660,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [

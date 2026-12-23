@@ -761,10 +761,10 @@ class TritonDtypeEngine:
         contiguity normalisation IS kept (contiguous-guard pattern).
 
         This rule concerns TENSOR OPERANDS. It does not contradict the
-        deliberate narrowing of complex128/float64 CONSTANTS at attribute
-        resolution (`sequence.py`, `sequential.py`): a constant is materialised
-        by this branch, and NBX complex64 is a pair of fp32, while an operand's
-        width is whatever the producing op handed over.
+        narrowing of complex128/float64 CONSTANTS at attribute resolution
+        (`sequence.py`, `sequential.py`) on a device that holds no float64: a
+        constant is materialised by this branch, while an operand's width is
+        whatever the producing op handed over.
 
         Defensive rather than load-bearing today: Tensor has no complex32
         representation at all (complex64 = fp32 pairs), and `complex_wrapper`

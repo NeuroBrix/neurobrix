@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
+- YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
+- Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
+
 
 ### Added
 - **VACE video/mask control, serving, `control_scale`, and dual-expert `guidance_scale_2`** on both branches, CLI (`run`), and HTTP serving (`/v1/videos/generations`): VACE `--video` now follows the creator's aspect-preserving source-clip sizing, `spread_to_last` frame sampling, rotation, all-active video-only mask, greyscale mask preservation in folded masks, single-image mask broadcast, and first/last image conditioning through one shared brick used by both CLI and serving; `--control-scale` / `control_scale` reads `runtime/defaults.json` `control_scale` with no silent default; dual-expert video models honor `--cfg-2` / `guidance_scale_2` for the low-noise expert (`t < boundary`), apply `--cfg` alone to both experts, and run a single pass when neither scale guides.
@@ -19,8 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A model that hears answers a text alone**, a question about a sound, or transcribes the sound, as its creator's
   program does; the part of the model that serves the sound is set aside for a text.
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
-  where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
-  (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+  where the model's creator offers it.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
@@ -39,6 +43,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- A video decoded in its creator's tiles fits larger requests on one card: the convolutions a tile's memory peaks at run
+  a few images at a time, with the same result, and the plan counts them as they run. A refusal names `neurobrix
+  calibrate` when measuring the model on a smaller request would make room.
+- **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
+  own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
+  A product with a single tile has nothing to choose and asks for no certified setting.
+- **Far fewer settings to certify**: each kernel family classes its lengths by the fraction of an octave it was measured to
+  need. For the matrix products, norms, softmax, reductions and paged decodes the tables hold 7549 keys where they held 19052
+  (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
+- **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
+  A certificate without it is still served.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
+- A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
   repeated, so a part asked at its end was not its end.
 - A video model told a part of a clip (`--video-at`, `--video-frames`) starts from noise alone and asks for no `--strength`;
@@ -94,6 +111,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version, and says so when it starts.
 - A component run in slices sums what each slice contributes in 32 bits from its first launch: the first slice ran once in
   half precision for nothing, under a setting no certificate covers.
+- What a model's creator computes in 64-bit floats is computed in 64 bits on every card that has them, on both engines:
+  the positions of Flex.1-alpha, Z-Image-Turbo, PixArt and Sana 4K, the rotation of Wan 2.1. On a chip without them (Apple's),
+  the table goes where its creator computes it, as the container says: on the processor, in 64 bits or in 32, or on the chip,
+  in 32, with a line that says so. A 64-bit value a model stores or is handed is read there in 32 bits in the operation by
+  operation mode too, which stopped on it.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves
@@ -328,6 +350,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Universal dual-mode `autoregressive_image` + `flow.vlm` readiness (#3517): `build_refuses_mode`, `/v1/capabilities`, `unloaded_by_request`, `decode_sequences`, `cli/commands/run.py`, `pad_square_resize` vision preprocessing, symmetric `pytorch/` + `triton/` executor dispatch to VLM on `--mode text`/`chat`, and direct-logits `[B, S, V]` backbone support in both `VLMEngine._compute_logits` and `TritonVLMEngine._compute_logits`.
 - Data-driven multi-encoder `--reference-audio` DSP (`ve_linear_mel`, `kaldi_fbank`, `whisper_log_mel` with 1- or 2-input graphs, `ref_fmin`/`ref_fmax`, `up_rate` prompt mel/token alignment, and `speech_tokenizer_dsp.t3_cond_prompt_len` -> `cond_enc`) across `core/`, `pytorch/`, and `triton/` (#3525).
 ### Changed
+- Japanese MeCab dependency switched to `fugashi-ng==1.5.2.post1` across all 6 targets and Python 3.10-3.15 (enabling Python 3.15 and Windows ARM64 without a compiler).
 - **M-K7 derived catalogue census tables (`#3339`):** Re-derived `apple/apple_m4_pro/18g`, `nvidia/volta/16g`, and `nvidia/volta/32g` census tables across all 53 catalogue models on CPU with `nbxtensor` fused launch keys (`84fb094238`), normalized `home:` input paths, and produced the certified-directory diff lists (`to_certify` / `dead_certified`).
 - **Triton calibrated fp16 self-managed GEMM/conv & first-run auto-calibration (#3315)**: Wired first-run precision calibration in `triton/` and applied `_wrap_lower_precision` to self-managed `AMP_FP16_OPS` (`mm`, `bmm`, `addmm`, `conv2d`, `_convolution`, fused epilogues) when `activations_fp16_safe=True` (mirrored in `triton/prism/runtime_widths.py`), eliminating `fp32_split` leakage on diffusion spatial GEMMs and SDPA (Wan2.1-T2V-1.3B Volta `flash_attention_m8n8k4` 92.15 ms -> 17.21 ms, warm execution 178.9 s -> 84.39 s). Bumped `nbxtensor` pin to `0aa112936a0b` (#3504, #3506).
 - **CFGEngine purity and PyTorch/Triton lockstep**: extracted `_synthesize_position_ids` (`txt_ids`/`img_ids`) and `global.guidance` tensor injection out of `CFGEngine` / `TritonCFGEngine` into dedicated conditioning bricks (`core/runtime/resolution/guidance_conditioning_spec.py`, `pytorch/core/runtime/resolution/guidance_conditioning.py`, `triton/guidance_conditioning.py`) invoked unconditionally in both executors so guidance-embedding denoisers work at `guidance_scale <= 1.0`; aligned `TritonCFGEngine.from_topology` on `core.guidance_cascade.guidance_cascade` (`MissingRuntimeValue` + `NBX_CFG_SEQUENTIAL=1`), aligned `_get_encoder_hidden_states_key` (Pass 1 `"image" not in ti` and Pass 2 `global.encoder_hidden_state`), and aligned `CFGEngine._execute_batched_cfg` post-CFG `resolved[output_0]`.

@@ -78,10 +78,13 @@ def _check(tuners, lo=0.85, hi=1.65):
     return off
 
 
-def test_the_price_is_within_the_measured_peaks(tuners, as_the_m4_pro):
+def test_the_price_is_within_the_measured_peaks(tuners, as_the_m4_pro, monkeypatch):
     # the points were measured on the M4 Pro: priced under ITS profile (its ladder, no matrix unit), not under the one
     # where the cell runs (on a V100 the volta ladder and unit refused its keys as census defects - red on the rack
-    # until 2026-10-29)
+    # until 2026-10-29). Two of the points are products of 608 and 10 240 rows, tops of the `default` ladder they were
+    # measured under and of no class of `gemm_rows`: what they check is the price of that many rows, so the ladder of
+    # that day is bound
+    monkeypatch.delitem(as_the_m4_pro["autotune"]["buckets"], "gemm_rows")
     off = _check(tuners)
     assert not off, "the price left the measured band on:\n  " + "\n  ".join(off)
 

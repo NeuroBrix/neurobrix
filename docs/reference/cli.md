@@ -98,8 +98,6 @@ neurobrix run [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
-| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
@@ -575,8 +573,6 @@ neurobrix plan [options] [target]
 | `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |
 | `--last-image` `LAST_IMAGE` | - | Optional path of the image a video ends on |
-| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
-| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--video` `VIDEO` | - | Optional path of the video a video starts from |
 | `--video-at` `{start,end}` | - | Where the video given stands in the one planned |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told |
@@ -672,8 +668,6 @@ neurobrix calibrate [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
-| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
@@ -886,8 +880,6 @@ neurobrix drift [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
-| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |

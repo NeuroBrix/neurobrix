@@ -52,7 +52,7 @@ dependencies = [
     # between releases (maintainer 23/11 01:01: engine main never imports what its pinned library lacks; a version
     # string does not move between commits) and, in a release, by a FLOOR on the published version: the oldest release
     # the engine is proven with, so pip pulls the latest library (owner 03/12) (tools/library_pin.py reads both forms).
-    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@6fe1f56c3186ba4c00a236ce54665a3d60e05652",
+    "nbxtensor @ git+https://github.com/NeuroBrix/nbxtensor.git@269becbbd453d40f8491014bffcb6976f5a3edb3",
     # The grammar engine of constrained decoding (its own package, github.com/NeuroBrix/nbxgrammar): a floor on the
     # latest release (the ecosystem's dependency floors follow its latest releases), and only where a wheel of that release is published on PyPI (recorded and checked by tests/unit/packaging). Elsewhere pip installs nothing for it (no Rust build) and a
     # constrained request answers 501 constrained_decoding_not_installed, by name.
@@ -86,7 +86,7 @@ dependencies = [
     # the resize of a creator who calls cv2.resize (container contract 2.5 resample "opencv_cubic"): the same tool
     "opencv-python-headless>=4.5.0",
     "soundfile>=0.12.0",
-    "imageio-ffmpeg>=0.4.0",
+    "imageio-ffmpeg>=0.6.0",
     # The rate change of a sound with the library the model's creator calls (container contract `sound_loading`
     # `resampler`), both branches: soxr, and resampy (minicpmo-utils 1.0.6 pins librosa 0.9.0, whose default it is).
     # Each only where its wheels are published (resampy: where numba's are), recorded and checked by
@@ -97,10 +97,10 @@ dependencies = [
     # the Mandarin dictionaries it calls. They run in a process of their own (`core/components/misaki_process.py`),
     # never in the engine's. Where their wheels are published; elsewhere a voice model is refused by name.
     "misaki-ng[en-core,zh]==0.9.4.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.11')",
-    # Japanese: MeCab, and the kana of its readings; its dictionary, in no package, is
-    # `neurobrix setup --dictionary`'s. Asked for where fugashi's wheels are published; elsewhere a request in Japanese is refused by name
-    "fugashi>=1.5.2; ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')) and python_version < '3.15'",
-    "jaconv>=0.5.0; ((sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64')) and python_version < '3.15'",
+    # Japanese: MeCab (benkelaya/fugashi, MIT+BSD-3-Clause, 6 targets cp310-cp315), and the kana of its readings; its
+    # dictionary, in no package, is `neurobrix setup --dictionary`'s.
+    "fugashi-ng==1.5.2.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    "jaconv>=0.5.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # N-gram language model scoring for TDT MAES shallow fusion (benkelaya/kenlm, LGPL-2.1, 6 targets cp310-cp315).
     "kenlm-ng==0.3.0.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # Registry + CLI

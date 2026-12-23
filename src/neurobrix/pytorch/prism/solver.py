@@ -688,9 +688,8 @@ def _graph_constant_bytes(graph: Optional[Dict], stores_fp64: bool) -> int:
 
     `GraphExecutor._load_constants_from_graph` loads every tensor carrying
     `constant: True` and its bytes (`constant_key`, `constant_inline` or `constant_data`), each in the dtype its branch
-    STORES it in: a store without fp64 (`stores_fp64` False - the Triton engine,
-    `triton.dtype.stores_fp64`; a device whose profile declares no fp64 under the
-    DtypeEngine) holds a float64 as float32 and a complex128 as complex64. The
+    STORES it in: a device whose profile declares no fp64 (`stores_fp64` False)
+    holds a float64 as float32 and a complex128 as complex64. The
     width priced is the dtype table's for that stored dtype
     (`pytorch/torch_dtypes.storage_dtype`), so the figure is what stays resident
     rather than what the graph declares. The caller answers `stores_fp64` from
@@ -8822,6 +8821,12 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     return rec
 
 
+#: what a component's op-level tiling cuts, as `explain_plan` says it: its words, the list of `OpLevelTilingPlan`
+_OP_TILING_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", "tiled_ops"), ("in-place adds", "inplace_adds"),
+                   ("in-place activations", "inplace_unary"), ("residual chains", "residual_chains"),
+                   ("3-D convolutions in chunks of frames", "conv3d_chunks"))
+
+
 def explain_plan(plan: "ExecutionPlan") -> str:
     """The placement plan as a user reads it: what was chosen, why, what it beat,
     what was refused, and where every component lands with its memory.
@@ -8913,15 +8918,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         # silence as no rendering.
         for _cname in sorted(plan.runtime_op_tiling):
             _p = plan.runtime_op_tiling[_cname]
-            _parts = []
-            for _label, _attr in (("fused upsample+conv", "fusion_pairs"),
-                                  ("tiled ops", "tiled_ops"),
-                                  ("in-place adds", "inplace_adds"),
-                                  ("in-place activations", "inplace_unary"),
-                                  ("residual chains", "residual_chains")):
-                _v = getattr(_p, _attr, None)
-                if _v:
-                    _parts.append(f"{len(_v)} {_label}")
+            _parts = [f"{len(cut)} {said}" for said, name in _OP_TILING_SAID if (cut := getattr(_p, name, None))]
             lines.append(f"op-level tiling {_cname}: "
                          + (", ".join(_parts) if _parts else "nothing planned"))
             for _u, _c, _f in (getattr(_p, "fusion_pairs", None) or [])[:6]:

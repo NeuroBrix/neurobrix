@@ -51,7 +51,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image"
                "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
                "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
-               "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
+               "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
                "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
@@ -1153,32 +1153,6 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     return {"created": int(time.time()), "data": data}
 
 
-def _picture_first(body: Dict[str, Any], params: Dict[str, Any]) -> None:
-    """`picture_first` (true: the image the video starts on is drawn by another model) and `aspect_ratio` ("16:9")."""
-    for key, kind, said in (("picture_first", bool, "true or false"), ("aspect_ratio", str, 'a string such as "16:9"')):
-        if body.get(key) is not None:
-            if not isinstance(body[key], kind):
-                raise errors.ApiError(400, f"`{key}` is {said}", param=key)
-            if body[key]:
-                params[key] = body[key]
-
-
-def _check_the_first_picture(door, params: Dict[str, Any]) -> None:
-    """What cannot go with a picture drawn first, or with an aspect ratio, is the client's error, before anything runs."""
-    from neurobrix.core.runtime import picture_first
-    from neurobrix.serving.openai_api.media_params import served_package
-    if "picture_first" not in params and "aspect_ratio" not in params:
-        return
-    package = served_package(door)
-    try:
-        first = picture_first.asked(picture_first.served_request(params, params["prompt"]), package.topology, package.defaults)
-        if first.picture is not None:
-            from neurobrix.serving.first_picture import find_the_model
-            find_the_model(first.facts)
-    except (picture_first.SizeRefused, FileNotFoundError) as refused:
-        raise errors.ApiError(400, str(refused), param="picture_first" if "picture_first" in params else "aspect_ratio") from refused
-
-
 def _check_the_part_of_the_video(door, params: Dict[str, Any]) -> None:
     """A part of the video its model is not told is the client's error, before anything runs."""
     from neurobrix.core.config.container_contract import ContractRefusal
@@ -1244,9 +1218,7 @@ def videos_generations(door, handler, body) -> Any:
         if v is not None:
             params[dst] = v
     _negative_prompt(body, params)
-    _picture_first(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
-    _check_the_first_picture(door, params)
     _check_the_part_of_the_video(door, params)
     check_strength(door, params)
     files = [file for file in files if file[1] in params]
