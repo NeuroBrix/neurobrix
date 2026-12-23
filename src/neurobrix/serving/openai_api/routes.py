@@ -39,10 +39,10 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: Parameters read by each endpoint. A key outside its set is refused by name; a key of `_NEUTRAL` is accepted
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
-              "temperature", "top_p", "top_k", "repetition_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "user"}
+              "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
-                    "repetition_penalty", "seed", "stop", "user"}
+                    "repetition_penalty", "presence_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "strength", "size",
@@ -56,7 +56,7 @@ _TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"
 
 _NEUTRAL = {
     "n": (1,), "logprobs": (False, None), "top_logprobs": (None, 0), "echo": (False,),
-    "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None), "presence_penalty": (0, 0.0, None),
+    "suffix": (None,), "best_of": (1, None), "frequency_penalty": (0, 0.0, None),
     "logit_bias": (None,), "speed": (1, 1.0, None), "response_format": (None,), "store": (False, None),
     "metadata": (None,), "service_tier": (None, "auto"), "reasoning_effort": (None,),
 }
@@ -68,7 +68,6 @@ _WHY = {
     "suffix": "no insertion mode",
     "best_of": "one sample per request",
     "frequency_penalty": "not a sampling control of the engine (it reads repetition_penalty)",
-    "presence_penalty": "not a sampling control of the engine (it reads repetition_penalty)",
     "logit_bias": "the decode takes no logit bias",
     "speed": "the speech flow has no speed control",
     "store": "nothing is stored",
@@ -168,7 +167,7 @@ def _sampling(body) -> Dict[str, Any]:
     out = {}
     for key, kind, low, high in (("temperature", float, 0, None), ("top_p", float, 0, 1),
                                  ("top_k", int, 0, None), ("repetition_penalty", float, 0, None),
-                                 ("seed", int, None, None)):
+                                 ("presence_penalty", float, -2.0, 2.0), ("seed", int, None, None)):
         v = _number(body, key, kind, low, high)
         if v is not None:
             out[key] = v
@@ -385,6 +384,42 @@ def _text_of(content) -> Tuple[str, List[Dict[str, Any]]]:
     return "".join(texts), media
 
 
+def _copy_message_extras(m: Dict[str, Any], msg: Dict[str, Any], idx: int) -> None:
+    """Copy past-turn reasoning_content (null = absent, non-str = 400) and tool_call_id / name."""
+    if msg["role"] == "assistant":
+        rc = m.get("reasoning_content") if m.get("reasoning_content") is not None else m.get("reasoning")
+        if rc is not None:
+            if not isinstance(rc, str):
+                raise errors.ApiError(400, f"messages[{idx}].reasoning_content must be a string", param="messages")
+            msg["reasoning_content"] = rc
+    for key in ("tool_call_id", "name"):
+        if key in m:
+            msg[key] = m[key]
+
+
+def _apply_documents_and_controls(body: Dict[str, Any], template: str, ctk: Dict[str, Any]) -> List[str]:
+    """Validate top-level `documents` and `controls` against the chat template; return client-visible info notes."""
+    from neurobrix.core.module.tokenizer.chat_template import controls_without_documents_note, validate_documents
+    notes: List[str] = []
+    if "documents" in body and body["documents"] is not None:
+        try:
+            docs, doc_note = validate_documents(body["documents"], template)
+        except ValueError as exc:
+            raise errors.ApiError(400, str(exc), param="documents") from exc
+        if docs is not None:
+            ctk["documents"] = docs
+        if doc_note:
+            notes.append(doc_note)
+    if ctrl_note := controls_without_documents_note(ctk.get("controls"), ctk.get("documents")):
+        notes.append(ctrl_note)
+    return notes
+
+
+def _template_kwargs_and_notes(body: Dict[str, Any], template: str) -> Tuple[Dict[str, Any], List[str]]:
+    ctk = _parse_chat_template_kwargs(body, template)
+    return ctk, _apply_documents_and_controls(body, template, ctk)
+
+
 def _template_messages(messages, template: str, family: str) -> List[Dict[str, Any]]:
     """The caller's OpenAI messages as the chat template reads them (the transformers convention): text content,
     an assistant's tool calls with their arguments as an object, each tool result answering an earlier call where
@@ -413,9 +448,7 @@ def _template_messages(messages, template: str, family: str) -> List[Dict[str, A
                 calls.append({"id": c.get("id"), "type": "function",
                               "function": {"name": fn.get("name"), "arguments": args}})
             msg["tool_calls"] = calls
-        for key in ("tool_call_id", "name"):
-            if key in m:
-                msg[key] = m[key]
+        _copy_message_extras(m, msg, i)
         out.append(msg)
     return _results_answered(out, template, family)
 
@@ -646,7 +679,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     stops = _parse_stop(body)
     tokenizer = engine.tokenizer
     template = engine.chat_template_text()
-    ctk = _parse_chat_template_kwargs(body, template)
+    ctk, notes = _template_kwargs_and_notes(body, template)
     if "agent" in served.supported:
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
@@ -672,7 +705,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
         try:          # a prompt that alone fills what a served session holds: refused before it runs (OpenAI's code)
-            handler.note = engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)
+            handler.note = "; ".join(n for n in (*notes, engine.check_context(messages, tools=tools, chat_template_kwargs=ctk or None, **decode)) if n) or None
         except (ContextLengthExceeded, ConversationNotKept) as e:    # the request's fault: a 400 naming it
             raise errors.ApiError(400, str(e), param="messages", code=e.api_code) from e
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)

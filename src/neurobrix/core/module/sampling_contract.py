@@ -36,6 +36,7 @@ _NEUTRAL = {
     "top_k": 0,
     "top_p": 1.0,
     "repetition_penalty": 1.0,
+    "presence_penalty": 0.0,
     "min_p": 0.0,
 }
 
@@ -122,19 +123,38 @@ _WARNED = set()
 # The parameters every LLM-headed decode samples with, through its branch's ONE sampler (core/module/autoregressive/
 # samplers.CombinedSampler, triton/samplers.CombinedSampler): text, vlm and audio_llm decodes of both branches.
 SAMPLING_KEYS = ("temperature", "top_k", "top_p", "repetition_penalty")
+#: Optional sampling keys (contract 2.7.3: absent from container defaults means the creator advises none -> neutral 0.0).
+OPTIONAL_SAMPLING_KEYS = ("presence_penalty",)
 #: each key's type in contract 2.7.3 (`runtime/defaults.json`), the cast of a request's value
-_CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float, "min_p": float}
+_CASTS = {"temperature": float, "top_k": int, "top_p": float, "repetition_penalty": float,
+          "presence_penalty": float, "min_p": float}
 #: What the sampler implements - the contract enforce_sampling_support checks every other configured key against.
-SAMPLER_IMPLEMENTS = SAMPLING_KEYS
+SAMPLER_IMPLEMENTS = (*SAMPLING_KEYS, *OPTIONAL_SAMPLING_KEYS)
 
 
 #: What the decode of each flow (topology.json `flow.type`) samples with; a flow that is not here draws no token by them.
 FLOW_SAMPLING = {
-    "autoregressive_generation": SAMPLING_KEYS, "vlm": SAMPLING_KEYS, "audio_llm": SAMPLING_KEYS,
+    "autoregressive_generation": SAMPLER_IMPLEMENTS, "vlm": SAMPLER_IMPLEMENTS, "audio_llm": SAMPLER_IMPLEMENTS,
     "encoder_decoder": ("temperature", "repetition_penalty"),
     "tts_llm": ("temperature", "top_p", "min_p", "repetition_penalty"),
     "dual_ar": ("temperature", "top_p", "repetition_penalty"),
 }
+
+
+_WITHOUT_THINKING_KEYS = ("temperature", "top_k", "top_p", "min_p", "presence_penalty", "repetition_penalty")
+
+
+def _effective_defaults(resolved, container_defaults, site: str) -> dict:
+    """Container defaults for this request: when `global.enable_thinking` is False and the container declares
+    `without_thinking` (Amendment 60), its six creator values replace the root keys (request overrides still win)."""
+    defaults = container_defaults or {}
+    if (resolved or {}).get("global.enable_thinking") is False and defaults.get("without_thinking") is not None:
+        from neurobrix.core.config.container_contract import read_fact
+        where = f"sampling: {site} runtime/defaults.json"
+        wt = read_fact(defaults, "without_thinking", where=where, kind=dict)
+        validated = {k: read_fact(wt, k, where=f"{where} without_thinking", kind=_CASTS[k]) for k in _WITHOUT_THINKING_KEYS}
+        return {**defaults, **validated}
+    return defaults
 
 
 def resolve_sampling(resolver, container_defaults, site: str) -> dict:
@@ -142,14 +162,35 @@ def resolve_sampling(resolver, container_defaults, site: str) -> dict:
 
     Order, the first that carries a value wins:
       1. the request - `global.<key>`, set by the CLI flag (`--temperature`, `--top-k`, `--top-p`,
-         `--repetition-penalty`) or a serving request;
-      2. the container - its `runtime/defaults.json` (contract 2.7.3: the creator's generation values, as the registry
-         wrote them).
+         `--repetition-penalty`, `--presence-penalty`) or a serving request;
+      2. the container - its `runtime/defaults.json` (or `without_thinking` when `global.enable_thinking` is False,
+         Amendment 60; contract 2.7.3).
     A key the request leaves out is read with the contract's reader (`container_contract.read_fact`): absent, null or
     of the wrong type, it is refused by name - never a literal, never a family file (red line 23).
     """
     resolved = getattr(resolver, "resolved", None) or {}
-    return {key: sampling_value(resolved, container_defaults, key, site) for key in SAMPLING_KEYS}
+    effective = _effective_defaults(resolved, container_defaults, site)
+    out = {key: sampling_value(resolved, effective, key, site) for key in SAMPLING_KEYS}
+    for key in OPTIONAL_SAMPLING_KEYS:
+        out[key] = optional_sampling_value(resolved, effective, key, site)
+    return out
+
+
+def optional_sampling_value(resolved, container_defaults, key: str, site: str) -> float:
+    """An optional sampling key (contract 2.7.3: `presence_penalty`): request > container > neutral 0.0 when absent
+    (creator advises none). Validated finite and in [-2.0, 2.0]."""
+    import math
+    from neurobrix.core.config.container_contract import read_fact
+    value = (resolved or {}).get(f"global.{key}")
+    if value is None:
+        if key in (container_defaults or {}) and (container_defaults or {})[key] is not None:
+            value = read_fact(container_defaults, key, where=f"sampling: {site} runtime/defaults.json", kind=_CASTS[key])
+        else:
+            return float(_NEUTRAL[key])
+    val = float(value)
+    if not math.isfinite(val) or val < -2.0 or val > 2.0:
+        raise ValueError(f"sampling: {key} = {value!r} must be a finite number in [-2.0, 2.0].")
+    return val
 
 
 def sampling_value(resolved, container_defaults, key: str, site: str):

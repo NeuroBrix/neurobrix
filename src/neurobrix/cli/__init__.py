@@ -259,6 +259,31 @@ def _add_picture_flags(p):
                    help='Style reference image (no model of this version reads one: ignored)')
 
 
+def _add_text_turn_arguments(p):
+    """Sampling and chat-template flags shared by `run` and `chat`."""
+    p.add_argument('--presence-penalty', type=float, default=None, dest='presence_penalty',
+                   help='Presence penalty in [-2.0, 2.0] (0.0 = none; penalizes already-generated tokens)')
+    p.add_argument('--documents', default=None, metavar='FILE',
+                   help='JSON file holding a list of document objects for RAG templates that read documents')
+    p.add_argument('--citations', action='store_true', default=False,
+                   help='Ask a document-capable template for inline citations (requires --documents)')
+    p.add_argument('--hallucinations', action='store_true', default=False,
+                   help='Ask a document-capable template for a hallucination list (requires --documents)')
+    ct_group = p.add_mutually_exclusive_group()
+    ct_group.add_argument('--clear-thinking', action='store_true', default=None, dest='clear_thinking',
+                          help='Clear past-turn thinking blocks where the chat template declares clear_thinking')
+    ct_group.add_argument('--no-clear-thinking', action='store_false', dest='clear_thinking',
+                          help='Preserve past-turn thinking blocks where the chat template declares clear_thinking')
+
+
+def _add_chat_sampling_and_turn_arguments(p):
+    """Sampling and turn flags of `chat` (temperature, repetition_penalty, plus shared text-turn flags)."""
+    p.add_argument('--temperature', type=float, default=None, help='Sampling temperature')
+    p.add_argument('--repetition-penalty', type=float, default=None, dest='repetition_penalty',
+                   help='Repetition penalty (1.0 = none)')
+    _add_text_turn_arguments(p)
+
+
 def _add_run_arguments(p):
     """The request arguments shared by `run` and `calibrate` (one list, one help)."""
     p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
@@ -311,6 +336,7 @@ def _add_run_arguments(p):
                             help='Output frame rate (video)')
     p.add_argument('--system', default=None,
                             help='System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm)')
+    _add_text_turn_arguments(p)
     p.add_argument('--mode', default=None,
                             choices=['auto', 'text', 'chat', 'image', 'audio', 'video',
                                      't2i', 'img2img', 'inpainting', 't2v', 'i2v', 'v2v'],
@@ -848,11 +874,7 @@ Slash commands (inside chat):
         """
     )
     _add_chat_serving_flags(chat_parser)
-    chat_parser.add_argument('--temperature', type=float, default=None,
-                             help='Sampling temperature')
-    chat_parser.add_argument('--repetition-penalty', type=float, default=None,
-                             dest='repetition_penalty',
-                             help='Repetition penalty (1.0 = none)')
+    _add_chat_sampling_and_turn_arguments(chat_parser)
 
     # ========================================
     # STOP command

@@ -117,6 +117,7 @@ class AutoregressiveGenerator:
         self.top_p = config["top_p"]
         self.top_k = config["top_k"]
         self.repetition_penalty = config["repetition_penalty"]
+        self.presence_penalty = float(config.get("presence_penalty", 0.0))
         self.eos_token_id = config["eos_token_id"]      # the tokenizer's EOS fact the flow put in (None: no stop id)
         # the contract types it int | list[int] | null: eos_token_id may be a single id
         # or a list of ids (e.g. <|im_end|> + <|endoftext|>). Normalize once;
@@ -136,6 +137,8 @@ class AutoregressiveGenerator:
         self._prompt_ids: List[int] = []
         self._seen: Optional[torch.Tensor] = None   # the ids the repetition penalty reads, on the device (`_penalty_context`)
         self._seen_len = 0
+        self._gen_seen: Optional[torch.Tensor] = None
+        self._gen_seen_len = 0
 
         # Initialize state
         self._state = GenerationState()
@@ -158,6 +161,7 @@ class AutoregressiveGenerator:
             "top_k": self.top_k,
             "min_tokens_to_keep": 1,
             "repetition_penalty": self.repetition_penalty,
+            "presence_penalty": self.presence_penalty,
         }
 
         # Use CombinedSampler for flexibility
@@ -172,6 +176,8 @@ class AutoregressiveGenerator:
         """Set prompt token IDs for repetition penalty context."""
         self._prompt_ids = prompt_ids
         self._seen = None
+        self._gen_seen = None
+        self._gen_seen_len = 0
 
     def _penalty_context(self, device) -> Optional[torch.Tensor]:
         """The token ids the repetition penalty reads this step, `[1, n]` on `device`: None when there is no penalty
@@ -188,19 +194,35 @@ class AutoregressiveGenerator:
             self._seen_len = len(prompt)
         return self._seen[:, :self._seen_len] if self._seen_len else None
 
+    def _presence_context(self, device: torch.device) -> Optional[torch.Tensor]:
+        """This response's generated token ids for presence_penalty (never prompt or past turns)."""
+        if self.presence_penalty == 0.0 or self._gen_seen is None or self._gen_seen_len == 0:
+            return None
+        return self._gen_seen[:, :self._gen_seen_len]
+
     def _remember(self, next_token: torch.Tensor) -> None:
-        """The sampled token joins the penalty's ids, device to device (`_penalty_context`)."""
-        if self._seen is None:
-            return
-        if self._seen_len == self._seen.size(1):
-            self._seen = torch.cat([self._seen, torch.empty_like(self._seen)], dim=1)
-        self._seen[:, self._seen_len:self._seen_len + 1].copy_(next_token.reshape(-1)[:1].view(1, 1))
-        self._seen_len += 1
+        """The sampled token joins the repetition and presence penalty ids, device to device."""
+        tok = next_token.reshape(-1)[:1].view(1, 1)
+        if self._seen is not None:
+            if self._seen_len == self._seen.size(1):
+                self._seen = torch.cat([self._seen, torch.empty_like(self._seen)], dim=1)
+            self._seen[:, self._seen_len:self._seen_len + 1].copy_(tok)
+            self._seen_len += 1
+        if self.presence_penalty != 0.0:
+            if self._gen_seen is None:
+                self._gen_seen = torch.empty((1, max(int(self.max_tokens), 1)), dtype=torch.long, device=next_token.device)
+                self._gen_seen_len = 0
+            if self._gen_seen_len == self._gen_seen.size(1):
+                self._gen_seen = torch.cat([self._gen_seen, torch.empty_like(self._gen_seen)], dim=1)
+            self._gen_seen[:, self._gen_seen_len:self._gen_seen_len + 1].copy_(tok)
+            self._gen_seen_len += 1
 
     def reset(self) -> None:
         """Reset generator state for new generation."""
         self._state = GenerationState(device=self._state.device)
         self._seen = None
+        self._gen_seen = None
+        self._gen_seen_len = 0
 
     def __iter__(self) -> Iterator[int]:
         """
@@ -275,7 +297,7 @@ class AutoregressiveGenerator:
             from neurobrix.core.state.constraint import allowed_tokens, step_mask
             allowed = allowed_tokens(step_mask(self.constraint, logits.shape[-1]), logits.shape[-1])
             logits = logits.masked_fill(~torch.from_numpy(allowed).to(logits.device), float("-inf"))
-        next_token = self._sampler(logits, input_ids=context_ids)
+        next_token = self._sampler(logits, input_ids=context_ids, generated_ids=self._presence_context(logits.device))
         self._remember(next_token)
         return next_token
 
