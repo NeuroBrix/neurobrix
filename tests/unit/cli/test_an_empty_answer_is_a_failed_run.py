@@ -54,7 +54,7 @@ def _warm(monkeypatch, answer):
             return answer
     monkeypatch.setattr(C, "DaemonClient", _Client)
     args = types.SimpleNamespace(model="org/m", prompt="p", output=None, mode=None, speaker=None, seed=None,
-                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None,
+                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None, presence_penalty=None,
                                  top_k=None, top_p=None, max_tokens=None, chat_mode=None, height=None, width=None)
     return R._try_warm_path(args)
 

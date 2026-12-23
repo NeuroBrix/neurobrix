@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - STT transcription (#3840): Whisper segment and cross-attention DTW word timestamps, Parakeet NeMo 2.2.0 TDT token/word/segment timestamps, CLI/HTTP output formats (`txt`, `srt`, `vtt`, `tsv`, `json`, `verbose_json`, `timestamp_granularities`), Whisper beam search (`beam_size`, `best_of`, `patience`, `length_penalty`) with per-beam KV cache cloning on both branches, Parakeet TDT `beam` and `maes` (with optional KenLM shallow fusion `ngram_lm_model`/`ngram_lm_alpha`), Canary `audio_llm` beam search on both branches, full Whisper request settings (`clip_timestamps`, `hallucination_silence_threshold`, `carry_initial_prompt`, `suppress_tokens`, `condition_on_previous_text`, thresholds, `max_tokens`), and Prism memory pricing for beam caches and uncached 448-token alignment reread.
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
+### Added
+- **Past-turn reasoning, document RAG, and presence penalty** on both branches, CLI (`run`, `chat`), and HTTP serving:
+  assistant `reasoning_content` is preserved across multi-turn chats and `clear_thinking` can be controlled when the
+  chat template declares it; document-capable templates receive `documents` plus `citations` and `hallucinations`
+  controls (validating required document keys and reporting ignored options to the caller); `presence_penalty` in
+  `[-2.0, 2.0]` penalizes tokens already generated in the current response in vLLM order (repetition, presence, then
+  greedy/temperature, top-k, top-p), and containers declaring `without_thinking` apply that sampling profile when
+  thinking is disabled.
+
 ### Fixed
 - Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
   `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,

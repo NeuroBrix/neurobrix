@@ -203,12 +203,14 @@ class ConversationSession:
     ZERO HARDCODE: the ceiling is the plan's (`session_ceiling`), passed in; nothing here knows a model.
     """
 
-    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: PolicySource):
+    def __init__(self, tokenizer: Any, ceiling: int, ceiling_source: str, policy: PolicySource,
+                 chat_template_kwargs: Optional[Dict[str, Any]] = None):
         if not callable(getattr(tokenizer, "apply_chat_template", None)):
             raise RuntimeError("ZERO FALLBACK: a chat session renders the conversation with the model's chat "
                                "template, and this tokenizer has no apply_chat_template()")
-        self.messages: List[Dict[str, str]] = []
+        self.messages: List[Dict[str, Any]] = []
         self._tokenizer = tokenizer
+        self.chat_template_kwargs: Dict[str, Any] = dict(chat_template_kwargs or {})
         from neurobrix import branch_door
         KVSession = branch_door.names("kv_session", "", "KVSession")[0]
         self.kv = KVSession(ceiling, ceiling_source)
@@ -219,19 +221,27 @@ class ConversationSession:
     def ceiling(self) -> int:
         return self.kv.ceiling
 
+    @property
+    def tokenizer(self) -> Any:
+        return self._tokenizer
+
     def add_user_message(self, content: str) -> None:
         """Add a user message to the conversation."""
         self.messages.append({"role": "user", "content": content})
 
-    def add_assistant_message(self, content: str) -> None:
-        """Add an assistant response to the conversation."""
-        self.messages.append({"role": "assistant", "content": content})
+    def add_assistant_message(self, content: str, reasoning_content: Optional[str] = None) -> None:
+        """Add an assistant response to the conversation, preserving reasoning_content when present (never empty)."""
+        msg: Dict[str, Any] = {"role": "assistant", "content": content}
+        if reasoning_content is not None:
+            msg["reasoning_content"] = reasoning_content
+        self.messages.append(msg)
 
     def render(self, messages: Messages) -> List[int]:
         """`messages` rendered by the model's chat template, with the generation prompt."""
         from neurobrix.core.runtime.prompt_length import _flatten_tokenizer_output   # the flows' one rule
         ids = _flatten_tokenizer_output(
-            self._tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True))
+            self._tokenizer.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=True, **self.chat_template_kwargs))
         if not ids:
             raise RuntimeError("ZERO FALLBACK: the chat template rendered the conversation as no token at all")
         return [int(t) for t in ids]
@@ -298,7 +308,22 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
     except BaseException:
         session.messages[:] = before
         raise
-    session.add_assistant_message(result.get("text", ""))
+    content, rc = result.get("text", ""), result.get("reasoning_content")
+    if rc is None and result.get("token_ids") is not None:
+        from neurobrix.core.module.tokenizer.chat_template import tokenizer_chat_template_text
+        from neurobrix.serving.openai_api.turn import TurnReader, select_reasoning
+        tpl = tokenizer_chat_template_text(session.tokenizer) or ""
+        if (markers := select_reasoning(tpl)) is not None:
+            prompt_text = session.tokenizer.apply_chat_template(
+                session.messages, tokenize=False, add_generation_prompt=True, **session.chat_template_kwargs)
+            reader = TurnReader(session.tokenizer, reasoning=markers,
+                                opens_in_reasoning=prompt_text.rstrip().endswith(markers[0]))
+            deltas = [d for tid in result["token_ids"] for d in reader.push(int(tid))] + reader.finish()
+            r_parts = [d.text for d in deltas if d.channel == "reasoning"]
+            c_parts = [d.text for d in deltas if d.channel == "content"]
+            if r_parts:
+                content, rc = "".join(c_parts), "".join(r_parts)
+    session.add_assistant_message(content, reasoning_content=rc)
     result = dict(result)
     result["max_tokens"] = bound
     note = bound_note(len(token_ids), session.kv.ceiling, session.kv.source, max_tokens, bound)

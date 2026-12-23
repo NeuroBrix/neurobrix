@@ -72,8 +72,35 @@ def _say_reply(result) -> None:
     if result.get("summarized") and compaction:
         print(f"[Context] {compaction['compacted_messages']} earlier messages compacted into the model's own summary "
               f"to stay within the context")
+    if result.get("note"):
+        print(f"[Info] {result['note']}")
     text = result.get("text", "")
     print(f"Assistant: {text}" if text else "[No response generated]")
+
+
+def _chat_gen_kwargs(args) -> dict:
+    gen_kwargs = {k: getattr(args, k) for k in ("max_tokens", "temperature", "repetition_penalty", "presence_penalty")
+                  if getattr(args, k, None) is not None}
+    ctk = {}
+    if getattr(args, "thinking", None) is not None:
+        ctk["enable_thinking"] = bool(args.thinking)
+    if getattr(args, "clear_thinking", None) is not None:
+        ctk["clear_thinking"] = bool(args.clear_thinking)
+    if getattr(args, "documents", None):
+        import json
+        from pathlib import Path
+        ctk["documents"] = json.loads(Path(args.documents).read_text(encoding="utf-8"))
+    controls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)}
+    if controls:
+        if "documents" not in ctk:
+            log.info("--citations / --hallucinations has no effect without --documents")
+        else:
+            ctk["controls"] = controls
+    if ctk:
+        gen_kwargs["chat_template_kwargs"] = ctk
+    if getattr(args, "accept_slow", False):
+        gen_kwargs["accept_slow"] = True          # the request's consent to a slow plan reaches the daemon
+    return gen_kwargs
 
 
 def cmd_chat(args):
@@ -106,11 +133,7 @@ def cmd_chat(args):
         client.close()
         sys.exit(1)
 
-    # Build generation kwargs from CLI args
-    gen_kwargs = {k: getattr(args, k) for k in ("max_tokens", "temperature", "repetition_penalty")
-                  if getattr(args, k, None) is not None}
-    if getattr(args, 'accept_slow', False):
-        gen_kwargs["accept_slow"] = True          # the request's consent to a slow plan reaches the daemon
+    gen_kwargs = _chat_gen_kwargs(args)
 
     print(banner(model_name))
 

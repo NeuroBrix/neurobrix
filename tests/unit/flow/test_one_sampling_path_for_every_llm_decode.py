@@ -34,7 +34,7 @@ def test_the_request_wins_then_the_container():
     from neurobrix.core.module.sampling_contract import resolve_sampling
     container = {"temperature": 0.6, "top_k": 20, "top_p": 0.9, "repetition_penalty": 1.2}
     got = resolve_sampling(_resolver({"top_k": 3}), container, "test")
-    assert got == {"temperature": 0.6, "top_k": 3, "top_p": 0.9, "repetition_penalty": 1.2}
+    assert got == {"temperature": 0.6, "top_k": 3, "top_p": 0.9, "repetition_penalty": 1.2, "presence_penalty": 0.0}
     assert isinstance(got["top_k"], int) and isinstance(got["temperature"], float)
 
 

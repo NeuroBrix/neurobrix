@@ -245,6 +245,27 @@ def _apply_repetition_penalty(
     rows.copy_(torch.where(seen, torch.where(rows > 0, rows / penalty, rows * penalty), rows))
 
 
+def _apply_presence_penalty(
+    logits: torch.Tensor,
+    generated_ids: Optional[torch.Tensor],
+    penalty: float,
+) -> None:
+    """Apply presence penalty in place once per distinct generated token id (OpenAI / vLLM / Qwen3 semantics):
+    `logit[t] -= penalty` for tokens generated in this response (never prompt tokens)."""
+    if generated_ids is None or penalty == 0.0 or generated_ids.numel() == 0:
+        return
+    vocab_size = logits.size(-1)
+    ids = generated_ids.to(device=logits.device, dtype=torch.long)
+    if ids.dim() == 1:
+        ids = ids.unsqueeze(0)
+    ids = torch.where((ids < 0) | (ids >= vocab_size), vocab_size, ids)
+    seen = torch.zeros(ids.size(0), vocab_size + 1, dtype=torch.bool, device=logits.device)
+    seen.scatter_(1, ids, True)
+    seen = seen[: logits.size(0), :vocab_size]
+    rows = logits[: seen.size(0)]
+    rows.copy_(torch.where(seen, rows - penalty, rows))
+
+
 class CombinedSampler(SamplerBase):
     """
     Combined Sampler with all filtering strategies.
@@ -267,17 +288,22 @@ class CombinedSampler(SamplerBase):
         self.top_k = validated["top_k"]
         self.top_p = validated["top_p"]
         self.repetition_penalty = validated["repetition_penalty"]
+        self.presence_penalty = float(validated.get("presence_penalty", 0.0))
         self.min_tokens_to_keep = validated["min_tokens_to_keep"]
 
     def process_logits(
         self,
         logits: torch.Tensor,
         input_ids: Optional[torch.Tensor] = None,
+        generated_ids: Optional[torch.Tensor] = None,
         **kwargs
     ) -> torch.Tensor:
-        """Apply all filtering strategies."""
-        # 1. Repetition penalty
+        """Apply all filtering strategies (vLLM order: repetition -> presence -> temperature -> top-k -> top-p)."""
+        # 1. Repetition penalty (prompt + generated)
         _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
+
+        # 2. Presence penalty (this response's generated tokens only)
+        _apply_presence_penalty(logits, generated_ids, self.presence_penalty)
 
         # 2. Temperature scaling
         if self.temperature != 1.0 and self.temperature > 0:
@@ -312,15 +338,16 @@ class CombinedSampler(SamplerBase):
         self,
         logits: torch.Tensor,
         input_ids: Optional[torch.Tensor] = None,
+        generated_ids: Optional[torch.Tensor] = None,
         **kwargs
     ) -> torch.Tensor:
         """Sample with all filters applied."""
-        # Greedy needs no candidate set and draws nothing: the repetition penalty, then the argmax of the
-        # logits (the Triton twin's greedy path). No top-k mask, no sort, no softmax over the vocabulary.
+        # Greedy needs no candidate set and draws nothing: repetition then presence penalty, then argmax.
         if self.temperature <= 0:
             _apply_repetition_penalty(logits, input_ids, self.repetition_penalty)
+            _apply_presence_penalty(logits, generated_ids, self.presence_penalty)
             return logits.argmax(dim=-1, keepdim=True)
-        processed = self.process_logits(logits, input_ids=input_ids, **kwargs)
+        processed = self.process_logits(logits, input_ids=input_ids, generated_ids=generated_ids, **kwargs)
         probs = torch.softmax(processed, dim=-1)
         return device_multinomial(probs, num_samples=1)
 
@@ -346,4 +373,6 @@ def sample_next_id(sampler: CombinedSampler, logits: torch.Tensor, context_ids, 
         row[:, list(refused)] = float("-inf")
     ids = (torch.tensor([sorted(set(context_ids))], device=row.device)
            if context_ids and sampler.repetition_penalty != 1.0 else None)
-    return int(sampler(row, input_ids=ids).reshape(-1)[0].item())
+    gen = (torch.tensor([sorted(set(context_ids))], device=row.device)
+           if context_ids and sampler.presence_penalty != 0.0 else None)
+    return int(sampler(row, input_ids=ids, generated_ids=gen).reshape(-1)[0].item())

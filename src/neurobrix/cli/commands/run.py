@@ -173,11 +173,17 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
 def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
     for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
-                           ("repetition_penalty", "repetition_penalty"), ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
+                           ("top_k", "top_k"), ("top_p", "top_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{variable}"] = value
+    docs, ctrls = _cli_documents_and_controls(args)
+    if docs is not None:
+        inputs["global.documents"] = docs
+    if ctrls is not None:
+        inputs["global.controls"] = ctrls
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
@@ -185,6 +191,13 @@ def _bind_audio_speech_inputs(args, inputs: dict) -> None:
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
+
+
+def _cli_documents_and_controls(args) -> tuple:
+    docs_path = getattr(args, "documents", None)
+    docs = json.loads(Path(docs_path).read_text(encoding="utf-8")) if docs_path else None
+    ctrls = {k: True for k in ("citations", "hallucinations") if getattr(args, k, False)} or None
+    return docs, ctrls
 
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
@@ -207,6 +220,11 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
+    docs, ctrls = _cli_documents_and_controls(args)
+    if docs is not None:
+        kwargs["documents"] = docs
+    if ctrls is not None:
+        kwargs["controls"] = ctrls
 
 
 def _empty_answer(text, tokens) -> Optional[str]:
@@ -343,7 +361,8 @@ def _try_warm_path(args) -> bool:
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
-                                            "top_k", "top_p", "max_tokens", "chat_mode") if getattr(args, k) is not None}
+                                            "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+              if getattr(args, k) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here - the
@@ -422,6 +441,26 @@ def load_turns(args):
     return turns
 
 
+def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
+    """Template kwargs (`enable_thinking`, `clear_thinking`, `documents`, `controls`) from CLI flags, validated."""
+    from neurobrix.core.module.tokenizer.chat_template import (
+        apply_document_kwargs, declared_kwargs, tokenizer_chat_template_text, validate_thinking_toggle,
+    )
+    tpl = tokenizer_chat_template_text(tokenizer)
+    ctk: dict = {}
+    if getattr(args, "thinking", None) is not None:
+        ctk.update(validate_thinking_toggle(bool(args.thinking), tpl, defaults=defaults))
+    if getattr(args, "clear_thinking", None) is not None:
+        if "clear_thinking" in declared_kwargs(tpl):
+            ctk["clear_thinking"] = bool(args.clear_thinking)
+        else:
+            log.info("--clear-thinking / --no-clear-thinking is not read by this model's chat template: ignored")
+    docs, controls = _cli_documents_and_controls(args)
+    for _note in apply_document_kwargs(ctk, docs, controls, tpl):
+        log.info(_note)
+    return ctk
+
+
 def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
     daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
@@ -439,8 +478,10 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
     if tokenizer is None:
         raise SystemExit("ERROR: --turns renders the conversation with the model's tokenizer; the run loaded none")
     ceiling, source = session_ceiling(getattr(execution_plan, "kv_cache_plan", None))
+    ctk = _session_template_kwargs(args, tokenizer, defaults=pkg.defaults)
     session = ConversationSession(tokenizer=tokenizer, ceiling=ceiling, ceiling_source=source,
-                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")))
+                                  policy=lambda: compaction_policy(pkg.defaults, pkg.manifest.get("family")),
+                                  chat_template_kwargs=ctk)
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
     max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,
@@ -459,7 +500,8 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
         refused = _empty_answer(text, extract_token_count(outputs))
         if refused:
             raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
-        return {"text": text}
+        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
+        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
 
     for i, message in enumerate(turns, 1):
         drain()
@@ -678,10 +720,12 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
             or answers_in_words(topology, resolve_mode(family, args))):
         return None
     from neurobrix.core.runtime.prompt_length import run_prompt_tokens
+    _docs, _ctrls = _cli_documents_and_controls(args)
     return run_prompt_tokens(
         cache_path, prompt, defaults, getattr(args, "max_tokens", None),
         enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
         chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
+        documents=_docs, controls=_ctrls,
     )
 
 
