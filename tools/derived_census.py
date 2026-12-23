@@ -1574,13 +1574,21 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
     return launches, outs
 
 
+def generation_bound(defaults: dict, asked, prompt: int, times=None) -> int:
+    """The tokens a generation may decode after `prompt` tokens, by the flows' own readers: the request's bound, else
+    the container's, a null one being the window the prompt leaves (tightened to `times` prompts)."""
+    from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.runtime_values import max_tokens_of, window_bound
+    return int(decode_bound(max_tokens_of({"global.max_tokens": asked}, defaults,
+                                          open_bound=lambda: window_bound(defaults, prompt, times))))
+
+
 def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str = "",
                  audio_path=None, max_tokens_req=None, image_path=None, has_native_bf16: bool = False,
                  sdpa=(0, 1, 1)):
     """The flows' value-derived extents - each site of `census.walk_extent` in the Triton flows -
     as (name, lo, hi, chain) with chain(n) = [(component, {input: shape} | callable of the
     previous stage's outputs)], built from the flows' own functions and bounds."""
-    from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
     comps = {c["name"] for c in plan["components"]}
     flow = topo.get("flow") or {}
@@ -1588,7 +1596,6 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # dual_ar (triton/flow/dual_ar.py `_decode_codes`): the acoustic code grid [1, codebooks, n]
     # through codec.quantizer, whose features feed every later codec stage; n in 1..max_tokens.
     if flow.get("type") == "dual_ar" and "codec.quantizer" in comps:
-        mt = decode_bound(require_max_tokens(defaults))
         gq = raw_graph(model, "codec.quantizer")
         cb = gq["tensors"]["input::indices"]["shape"][1]
         later = [st["component"] for st in ((flow.get("audio") or {}).get("stages") or [])[1:]
@@ -1597,7 +1604,6 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         def chain(n, cb=cb, later=later):
             return [("codec.quantizer", {"indices": [1, cb, n]})] + [
                 (c, lambda outs: {"x": next(iter(outs.values()))}) for c in later]
-        sites.append(("codec frames", 1, int(mt), chain))
         # The slow model on its KV cache (core/flow/decoder_cache): the prefill over the prompt grid
         # [1, rows, P] (P the prompt column count, the flows' own `dual_ar_prompt_ids` over
         # `tts_llm_token_ids`), then one column per generated position against the cache.
@@ -1618,8 +1624,8 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
             gm = json.loads((root / "components" / "model" / "graph.json").read_text())
             rows = gm["tensors"]["input::inp"]["shape"][1]
 
-            sites.extend(_decoder_sites(model, "model", plan, P, mt,
-                                        lambda n, rows=rows: {"inp": [1, rows, n]}))
+            sites.append(("codec frames", 1, generation_bound(defaults, max_tokens_req, P), chain))
+            sites.extend(_decoder_sites(model, "model", plan, P, lambda n, rows=rows: {"inp": [1, rows, n]}))
     # the codec of generated audio tokens (triton/flow/autoregressive.py `_decode_audio_tokens`): it runs once per
     # window, and every window has the one extent its stage declares.
     from neurobrix.core.flow.audio_utils import audio_token_codec
@@ -1687,7 +1693,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         root = CACHE / model
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
-        mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
+        from neurobrix.core.config.container_contract import read_fact
+        mt = generation_bound(defaults, max_tokens_req, P, times=read_fact(
+            defaults, "max_length_times", where=f"{model} runtime/defaults.json", kind=int))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
@@ -1696,10 +1704,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         if not plan.get("kv_cache"):
             raise SystemExit(f"{model}: the plan carries no KV cache for {lm} - the session refuses "
                              f"it; the census cannot key a decode the run would not reach")
-        from neurobrix.core.config.container_contract import read_fact
         kvp = session_kv_params(SimpleNamespace(**plan["kv_cache"]),
                                 read_fact(lmc, "max_position_embeddings", kind=int,
-                                          where=f"{model} runtime/defaults.json lm_config"), decode_bound(mt))
+                                          where=f"{model} runtime/defaults.json lm_config"), mt)
 
         def prefill(n, lm=lm, dim=dim, kvp=kvp):
             return [(lm, {"inputs_embeds": [1, n, dim], "position_ids": [1, n],
@@ -1721,13 +1728,13 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # CFG runs its uncond context as a second branch of the same cache, batch 1. Its audio is
     # the speech leg's token2wav (topology.flow.speech), which no site here derives.
     if flow.get("type") == "tts_llm" and prompt:
-        sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req))
+        sites.extend(_tts_llm_sites(model, topo, defaults, plan, prompt))
     # vlm (triton/flow/vlm.py): the image through the container's own preparation,
     # the vision tower on its patch grid (value-bound symbols from the grid itself), then the LM
     # over the WHOLE context every step - the prompt with its places for the image's vectors
     # (`placed_prompt`, the flow's own): L0 .. L0 + max_tokens - 1.
     if flow.get("type") == "vlm" and image_path and prompt:
-        sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
+        sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
     # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
     # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
@@ -1740,19 +1747,15 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # prefix and suffix ids, then the language model over the WHOLE context every step - its
     # length from L0 to L0 + max_tokens - 1.
     if flow.get("type") == "audio_llm" and audio_path:
-        sites.extend(_audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req,
-                                      has_native_bf16, sdpa))
+        sites.extend(_audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
     return sites
 
 
-def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
-    from neurobrix.core.runtime.decode_bound import decode_bound
-    from neurobrix.core.runtime_values import require_max_tokens
+def _tts_llm_sites(model, topo, defaults, plan, prompt):
     from neurobrix.core.flow.audio_utils import speech_start_positions
     from neurobrix.core.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
     lm = tts_llm_stages(topo)[1]["component"]
-    mt = int(decode_bound(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults)))
     # the conditioning encoder's output length: its graph's output, which must not be symbolic
     gc = raw_graph(model, COND_ENCODER)
     out = gc["tensors"][gc["output_tensor_ids"][0]]
@@ -1769,7 +1772,7 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     # the speech LM on its KV cache (core/flow/decoder_cache): the prefill over [cond, text, speech starts],
     # then one position per speech token; the CFG uncond context is a second branch of the same
     # cache, the same lengths at batch 1 - the same keys
-    return _decoder_sites(model, lm, plan, L0, mt,
+    return _decoder_sites(model, lm, plan, L0,
                           lambda n, dim=dim: {"inputs_embeds": [1, n, dim], "position_ids": [1, n]})
 
 
@@ -1917,7 +1920,7 @@ def _visual_steps(model, topo, plan, visual, has_native_bf16=False, sdpa=(0, 1, 
     return steps, (visual.count, made[0][1]), outs
 
 
-def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16=False,
+def _vlm_sites(model, topo, defaults, plan, image_path, prompt, has_native_bf16=False,
                sdpa=(0, 1, 1)):
     """The sites of an image+text request on each of the flow's contracts: the tower and its projection on the image as
     the container's preparation makes it (`visual.read_visual`), then the LM over the prompt with its places for the
@@ -1929,7 +1932,6 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, 
         return []
     from neurobrix.core.flow.placed_prompt import placed_prompt
     from neurobrix.core.module.vision.visual import read_visual
-    from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime.lm_facts import lm_component
     v, lm = topo["flow"]["vlm"], lm_component(topo)
     visual = read_visual(CACHE / model, "image", str(image_path))
@@ -1942,7 +1944,6 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, 
     levels = sorted((k[len("input::"):] for k in gl if k.startswith("input::deepstack_visual_embeds.")),
                     key=lambda n: int(n.rsplit(".", 1)[1]))
     ple = gl.get("input::per_layer_inputs")
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
 
     def feed(n):
         inputs = {"inputs_embeds": [1, n, H], "position_ids": [3, 1, n] if planes else [1, n]}
@@ -1961,7 +1962,7 @@ def _vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, 
         return inputs
     return [("vision tower and projection" if v.get("vision_projection_component") else "vision tower", 1, 1,
              lambda _n, st=steps: st),
-            *_decoder_sites(model, lm, plan, L0, mt, feed)]
+            *_decoder_sites(model, lm, plan, L0, feed)]
 
 
 def _cache_reach(model, lm, plan, L0):
@@ -1983,7 +1984,7 @@ def _cache_reach(model, lm, plan, L0):
     return max(int(L0), reach)
 
 
-def _decoder_sites(model, lm, plan, L0, mt, feed, batch=1):
+def _decoder_sites(model, lm, plan, L0, feed, batch=1):
     """The two sites of a decoder on its KV cache (core/flow/decoder_cache, step 3): the PREFILL over the
     context - every length from the gate request's own `L0` up to what the planned cache holds
     (`_cache_reach`; the flow's own inputs through `feed`, the attention through the interceptor's prefill,
@@ -2028,11 +2029,10 @@ def _lm_prompt_feed(model, lm):
     return feed
 
 
-def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, has_native_bf16=False,
+def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=False,
                      sdpa=(0, 1, 1)):
-    from neurobrix.core.flow.audio_utils import get_component_input_shape
-    from neurobrix.core.module.audio.mel_dsp import extract_features_np, fixed_window_mels
-    from neurobrix.core.runtime.decode_bound import decode_bound
+    from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path, resolve_audio_llm_prompt_ids
+    from neurobrix.core.module.audio.mel_dsp import audio_front_end, extract_features_np, fixed_window_mels
     from neurobrix.core.runtime.lm_facts import lm_component
     from neurobrix.triton import audio_frontend as AF
     root = CACHE / model
@@ -2042,16 +2042,15 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, ha
     fwd = [st["component"] for st in stages if st.get("execution", "forward") != "autoregressive"]
     lm = lm_component(topo)
     graph = lambda c: json.loads((root / "components" / c / "graph.json").read_text())
-    ctx = _Stub(executors={fwd[0]: _Stub(_dag=graph(fwd[0]))}, nbx_path_str=str(root))
+    ctx = _Stub(executors={fwd[0]: _Stub(_dag=graph(fwd[0]))})
     input_shape = get_component_input_shape(ctx, fwd[0])   # the one reader both branches import
-    prep = AF.resolve_preprocessing((audio.get("input") or {}).get("preprocessing"), input_shape)
-    cfg = AF._model_config_path(ctx)
+    front = audio_front_end(model_config_path(root))       # the front end the container declares, as the flow reads it
+    prep = front["type"]
     wins = None
-    if prep == "mel_spectrogram" and os.environ.get("NBX_DISABLE_STT_CHUNKING") != "1":
-        wins = fixed_window_mels(str(audio_path), Path(cfg), input_shape)
-    feats = (AF.fit_features(wins[0][None], input_shape, prep) if wins is not None
-             else AF.fit_features(extract_features_np(prep, str(audio_path), Path(cfg), input_shape),
-                                  input_shape, prep))
+    if prep == "whisper_mel" and os.environ.get("NBX_DISABLE_STT_CHUNKING") != "1":
+        wins = fixed_window_mels(str(audio_path), front)
+    feats = AF.fit_features(wins[0][None] if wins is not None
+                            else extract_features_np(front, str(audio_path), input_shape)[0], input_shape, prep)
     n_win = len(wins) if wins is not None else 1
     variable = (audio.get("input") or {}).get("variable", "global.input_features")
     conns = topo.get("connections") or []
@@ -2092,12 +2091,12 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, max_tokens_req, ha
     last_out = next(iter(v for k, v in produced.items() if k.startswith(fwd[-1] + ".")))
     A = int(last_out[1]) * n_win
     dim = int(last_out[-1])
-    L0 = len(defaults.get("stt_prefix_ids", [1])) + A + len(defaults.get("stt_suffix_ids", []))
-    mt = decode_bound(max_tokens_req if max_tokens_req is not None else defaults.get("max_tokens"))
+    prefix, suffix = resolve_audio_llm_prompt_ids({}, defaults)
+    L0 = len(prefix) + A + len(suffix)
     sites.append(("audio forward stages", 1, 1, lambda _n, st=list(fwd_steps): st))
     # the LM on its KV cache (core/flow/decoder_cache): the prefill over the context, then one
     # position per generated token
-    sites.extend(_decoder_sites(model, lm, plan, L0, mt,
+    sites.extend(_decoder_sites(model, lm, plan, L0,
                                 lambda n, dim=dim: {"inputs_embeds": [1, n, dim], "position_ids": [1, n]}))
     return sites
 
