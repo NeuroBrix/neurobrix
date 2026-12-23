@@ -31,10 +31,10 @@ class PictureStart(NamedTuple):
         return int(height or cut[0]), int(width or cut[1])
 
 
-def picture_start(cache_path: Any, topology: Optional[Mapping[str, Any]], model: str) -> Optional[PictureStart]:
+def picture_start(cache_path: Any, topology: Mapping[str, Any], model: str) -> Optional[PictureStart]:
     """What the loop's denoiser declares, None for a model that declares nothing of the kind."""
     from neurobrix.core.config.container_contract import component_config, read_fact
-    for denoiser in (((topology or {}).get("flow") or {}).get("loop") or {}).get("components") or ():
+    for denoiser in topology["flow"].get("loop", {}).get("components", ()):
         config, where = component_config(cache_path, denoiser, model)
         if "picture_start" not in config:
             continue
@@ -48,6 +48,6 @@ def picture_start(cache_path: Any, topology: Optional[Mapping[str, Any]], model:
     return None
 
 
-def zero_is_a_strength(cache_path: Any, topology: Optional[Mapping[str, Any]], model: str) -> bool:
+def zero_is_a_strength(cache_path: Any, topology: Mapping[str, Any], model: str) -> bool:
     """Whether a request may ask for a strength of 0: its creator admits it where the model starts from a picture."""
     return picture_start(cache_path, topology, model) is not None

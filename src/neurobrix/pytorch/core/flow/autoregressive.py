@@ -1276,9 +1276,10 @@ class AutoregressiveHandler(FlowHandler):
     def _bind_served_wrapper(self, executor, kv_wrapper, lm_config: Dict[str, Any]) -> None:
         """Attach host spill policy and record `kv_wrapper` as the executor's single served wrapper."""
         from neurobrix.core.state.kv_tier import attach_spill, session_chunk_reserve
+        from neurobrix.core.runtime.long_context import effective_long_context_window
         log.info(attach_spill(kv_wrapper.cache, self.ctx.kv_tier,
                               getattr(self.ctx.plan, 'kv_cache_plan', None),
-                              int(lm_config.get("max_position_embeddings") or 0)))
+                              effective_long_context_window({"lm_config": lm_config}, serve_mode=True) or 0))
         kv_wrapper.spill_scores_bytes = session_chunk_reserve(getattr(self.ctx.plan, "kv_cache_plan", None), _itemsize)
         executor.__dict__["_kv_served_wrapper"] = kv_wrapper
 

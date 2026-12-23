@@ -66,6 +66,10 @@ def test_a_voice_is_named_whole_or_in_part(name, tmp_path):
     assert _voices(speaking(tmp_path), speaker=name) == {0: BOB}
 
 
+def test_a_whole_name_wins_over_a_longer_one_that_holds_it():
+    assert SV._known_voice("Bob", ["Bobby", "Bob"]) == "Bob" and SV._known_voice("bo", ["Bobby", "Bob"]) == "Bobby"
+
+
 def test_a_voice_the_container_has_not_is_refused_with_those_it_has(tmp_path):
     with pytest.raises(RuntimeError, match="called 'Carl'.*en-Ana_woman, en-Bob_man"):
         _voices(speaking(tmp_path), speaker=["Bob", "Carl"])
@@ -93,6 +97,13 @@ def test_a_voice_too_loud_after_its_level_is_brought_under_one(tmp_path):
     assert _voices(tmp_path, speaker="Bob") == {0: [1.0, 0.0, -1.0]}
     speaking(tmp_path, processor={"db_normalize": False})
     assert _voices(tmp_path, speaker="Bob") == {0: [0.5, 0.0, -0.5]}
+
+
+def test_the_creator_s_epsilon_is_in_both_divisions(tmp_path):
+    speaking(tmp_path, processor={"target_dB_FS": 20, "db_normalize_eps": 0.5})
+    level = 0.5 * 10 / ((0.5 / 3) ** 0.5 + 0.5)
+    first, middle, last = _voices(tmp_path, speaker="Bob")[0]
+    assert (first, middle, last) == (pytest.approx(level / (level + 0.5), abs=1e-5), 0.0, -first)
 
 
 # -- the prompt ---------------------------------------------------------------------------------------------------------
@@ -205,7 +216,37 @@ def test_a_prompt_without_a_voice_draws_nothing_and_runs_no_encoder(branch, tmp_
     asked = lambda: pytest.fail("the prompt's rows were read")  # noqa: E731
     assert flow._with_the_voices(SV.SpokenScript([START], None, (), []), asked, SCALING, BIAS) is None
     encoder = NEXT_TOKEN_PARTS["acoustic_encoder"]
-    assert encoder not in flow._components(False) and encoder in flow._components(True)
+    assert encoder not in flow._components(False) and encoder in flow._components(True) and encoder in flow._components()
+
+
+@pytest.mark.parametrize("sounds", [None, np.zeros((1, 1, 4), np.float32)])
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_request_loads_the_encoder_of_the_voices_when_it_speaks_in_some(branch, sounds, tmp_path, monkeypatch):
+    import sys
+
+    from neurobrix.core.module.tokenizer import contract
+    flow, _, _ = _flow(branch, tmp_path, {})
+    module, loaded = sys.modules[type(flow).__module__], []
+
+    class Ready(Exception):
+        """Every component is loaded: the streams are asked for."""
+
+    def ready(*_):
+        raise Ready
+    monkeypatch.setattr(contract, "facts_of", lambda *_: SimpleNamespace(require_one=lambda _k: 1, bos_token_id=None))
+    monkeypatch.setattr(module, "speech_latent_facts", lambda *_: (VAE, SCALING, BIAS))
+    monkeypatch.setattr(module, "spoken_script", lambda *_: SV.SpokenScript([START], sounds, (1,), [0]))
+    monkeypatch.setattr(module, "most_spoken_steps", lambda *_: 1)
+    if branch == "triton":
+        monkeypatch.setattr(module, "control_token_ids", lambda *_: (1, 2, 3, 4, [1, 2, 3, 4]))
+        monkeypatch.setattr(module, "_nbx_device", SimpleNamespace(select=lambda _i: None))
+    flow.ctx.modules, flow.ctx.primary_device, flow.ctx.open_stream = {"tokenizer": Words()}, "cuda:0", ready
+    flow.ctx.pkg.defaults, flow.ctx.pkg.manifest = {**DEFAULTS, "num_inference_steps": 2, "guidance_scale": 1.0}, {"model_name": "m"}
+    flow.ctx.variable_resolver = SimpleNamespace(resolved={"global.prompt": "a"})
+    flow._ensure_weights_loaded = loaded.append
+    with pytest.raises(Ready):
+        flow.execute()
+    assert (NEXT_TOKEN_PARTS["acoustic_encoder"] in loaded) is (sounds is not None) and NEXT_TOKEN_PARTS["acoustic_tokenizer"] in loaded
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])

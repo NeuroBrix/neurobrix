@@ -113,7 +113,7 @@ def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
     """What a request that starts from its image or its video starts at, in a schedule of `steps` steps: by the
     denoiser's `picture_start` where it declares one, else by the share of the steps its strength keeps."""
     from neurobrix.core.flow.picture_start import picture_start
-    start = picture_start(pkg.cache_path, pkg.topology, (getattr(pkg, "manifest", None) or {}).get("model_name") or "the container")
+    start = picture_start(pkg.cache_path, pkg.topology, pkg.manifest["model_name"])
     component, latent = resolve_vae_encoder_latent(pkg.topology, resolver.resolved, start and start.component)
     if latent is None:
         raise RuntimeError(f"ZERO FALLBACK: --mode {mode} requires a resolved vae_encoder latent before denoising "

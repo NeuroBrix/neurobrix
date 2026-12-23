@@ -91,6 +91,7 @@ neurobrix run [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -100,7 +101,7 @@ neurobrix run [options]
 | `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -163,6 +164,8 @@ neurobrix run [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -369,6 +372,7 @@ neurobrix serve [options]
 | `--hardware` `HARDWARE` | - | Hardware profile ID. Auto-detected if omitted. |
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
 | `--max-concurrent` `MAX_CONCURRENT` | `1` | Requests whose decode steps interleave on the one model (default 1: one at a time). Above 1, greedy text requests that keep no session run side by side; every other request still runs alone, in its place in the queue |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
@@ -411,6 +415,7 @@ neurobrix chat [options]
 
 | argument | default | description |
 |---|---|---|
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--model` `MODEL` | - | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID when auto-starting or swapping the serving daemon |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
@@ -557,6 +562,7 @@ neurobrix plan [options] [target]
 | `--num-frames` `NUM_FRAMES` | - | Planned video frame count |
 | `--fps` `FPS` | - | Planned video fps |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
 | `--batch-size` `BATCH_SIZE` | - | Planned batch size |
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
@@ -643,6 +649,7 @@ neurobrix calibrate [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -652,7 +659,7 @@ neurobrix calibrate [options]
 | `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -715,6 +722,8 @@ neurobrix calibrate [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
@@ -849,6 +858,7 @@ neurobrix drift [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -858,7 +868,7 @@ neurobrix drift [options]
 | `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
-| `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
+| `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
@@ -921,6 +931,8 @@ neurobrix drift [options]
 | `--no-chat` | off | Force raw text completion |
 | `--steps` `STEPS` | - | Number of inference steps |
 | `--cfg` `CFG` | - | Guidance scale |
+| `--cfg-2` `CFG_2` | - | Low-noise expert guidance scale for dual-expert video models (when --cfg is given alone, it applies to both experts) |
+| `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
 | `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |

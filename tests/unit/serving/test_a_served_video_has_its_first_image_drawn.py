@@ -163,3 +163,39 @@ def test_a_painter_not_installed_is_the_client_s_error(door, monkeypatch):
     with pytest.raises(errors.ApiError, match="neurobrix import"):
         door(picture_first=True)
     assert door(aspect_ratio="1:1") == b"mp4"
+
+
+@pytest.mark.parametrize("key", ["num_frames", "fps", "input_video_frames"])
+def test_a_count_starts_at_one(door, key):
+    door(**{key: 1})
+    assert 1 in door.sent.values()
+    with pytest.raises(errors.ApiError):
+        door(**{key: 0})
+
+
+@pytest.mark.parametrize("at_the_request", [True, False])
+def test_an_engine_told_to_wait_plans_at_its_request_with_the_package_retold(monkeypatch, tmp_path, caplog, at_the_request):
+    import neurobrix.cli.utils as utils
+    import neurobrix.core.runtime.loader as loader
+    import neurobrix.core.workspace as workspace
+    import neurobrix.nbx as nbx
+    import neurobrix.serving.engine as serving
+    import neurobrix.serving.request_plan as request_plan
+    container = SimpleNamespace(_cache_path=tmp_path, cache_path=tmp_path, get_manifest=lambda: {"family": "image", "model_name": "P"},
+                                has_preloaded_plan_metadata=False, get_neural_components=lambda: [])
+    monkeypatch.setattr(utils, "find_model", lambda name: tmp_path)
+    monkeypatch.setattr(nbx.NBXContainer, "load", staticmethod(lambda path: container))
+    monkeypatch.setattr(loader.NBXRuntimeLoader, "load", lambda self, path: "its own package")
+    monkeypatch.setattr(workspace, "weight_reader_said", lambda: None)
+    monkeypatch.setattr(request_plan, "waits_for_a_request", lambda config, cache: not at_the_request)
+    monkeypatch.setattr(serving, "_branch_door", SimpleNamespace(
+        choose=lambda mode: None, names=lambda *a, **k: (lambda *a, **k: None,), module=lambda *a, **k: None))
+    engine = InferenceEngine("P", "card", mode="triton", plan_at_the_request=at_the_request,
+                             **({"retold": lambda package: f"{package}, retold"} if at_the_request else {}))
+    engine._served_input_config = lambda *a: None
+    engine._name_on_disk = lambda: "P"
+    engine._stand_up = lambda *a: pytest.fail("planned before its request")
+    with caplog.at_level("INFO"):
+        engine.load()
+    assert engine._pkg == ("its own package, retold" if at_the_request else "its own package")
+    assert f"the size of the first {'request' if at_the_request else 'image'}" in caplog.text

@@ -175,7 +175,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
 
 def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
-    for name, variable in (("cfg", "guidance_scale"), ("image_cfg", "image_guidance_scale"), ("temperature", "temperature"),
+    for name, variable in (("cfg", "guidance_scale"), ("cfg_2", "guidance_scale_2"), ("image_cfg", "image_guidance_scale"), ("control_scale", "control_scale"), ("temperature", "temperature"),
                            ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
                            ("top_k", "top_k"), ("top_p", "top_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
@@ -240,8 +240,12 @@ def _cli_documents_and_controls(args) -> tuple:
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
+    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path')):
+        val = getattr(args, attr, None)
+        if val is not None:
+            kwargs[key] = str(Path(val).resolve())
     for attr, key in (*((name, name) for name in SPOKEN), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
                       ('length_penalty', 'length_penalty'),
@@ -401,9 +405,10 @@ def _try_warm_path(args) -> bool:
 
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
-    kwargs = {k: getattr(args, k) for k in ("steps", "height", "width", "cfg", "temperature", "repetition_penalty",
-                                            "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
-              if getattr(args, k) is not None}
+    kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
+                                                  "image_cfg", "control_scale", "temperature", "repetition_penalty",
+                                                  "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+              if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
     # cold path ships them to the flow. Mode resolves once, here - the
@@ -505,6 +510,53 @@ def _session_template_kwargs(args, tokenizer, defaults=None) -> dict:
     return ctk
 
 
+def _switch_yarn_for_turn(executor, defaults: dict, prompt_len: int, args, kv_session) -> Optional[int]:
+    from neurobrix.core.runtime.long_context import parse_long_context, resolve_yarn_turn
+    if parse_long_context(defaults) is None:
+        return None
+    y_plan, active_window = resolve_yarn_turn(
+        defaults, prompt_len, getattr(args, "max_tokens", None),
+        rope_factor=getattr(args, "rope_factor", None), max_context=getattr(args, "max_context", None))
+    setter = getattr(executor, "set_yarn_plan", None)
+    if setter is not None and setter(y_plan):
+        kv_session.forget()
+        print(f"\n[NeuroBrix] long context switched (YaRN factor={getattr(y_plan, 'factor', None)}); re-prefilling conversation")
+    return active_window
+
+
+def _turn_max_tokens(args, defaults: dict, ceiling: int) -> int:
+    from neurobrix.core.runtime_values import resolve as _resolve_runtime
+    raw = getattr(args, "max_tokens", None)
+    if raw is None and "max_tokens" in (defaults or {}) and defaults["max_tokens"] is None:
+        return int(ceiling)
+    return int(_resolve_runtime("max_tokens", container=defaults, extra=[("the request", raw)],
+                                why="It bounds each turn's generation."))
+
+
+def _make_turn_generator(args, executor, defaults: dict, base: dict, drain):
+    from neurobrix.core.runtime import run_timings
+    from neurobrix.core.runtime.output_dispatch import extract_text, extract_token_count
+
+    def generate(token_ids, kv_session, bound):
+        active_window = _switch_yarn_for_turn(executor, defaults, len(token_ids), args, kv_session)
+        if getattr(args, "max_tokens", None) is None and active_window is not None:
+            bound = min(bound, max(1, active_window - len(token_ids)))
+        run_timings.begin_request()
+        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False,
+                                    "global.max_tokens": bound,
+                                    **({"global.active_window": active_window} if active_window is not None else {})},
+                                   kv_session=kv_session)
+        drain()
+        run_timings.end_request()
+        text = extract_text(outputs, executor)
+        refused = _empty_answer(text, extract_token_count(outputs))
+        if refused:
+            raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
+        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
+        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
+    return generate
+
+
 def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int:
     """`neurobrix run --turns`: the messages played as one session through `serving.session.play_turn` - the turn the
     daemon's `chat` plays - on this run's executor and plan: the cache is the session's between turns, each turn
@@ -528,24 +580,12 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
                                   chat_template_kwargs=ctk)
     if getattr(args, "system", None):
         session.messages.append({"role": "system", "content": args.system})
-    max_tokens = int(_resolve_runtime("max_tokens", container=pkg.defaults,
-                                      extra=[("the request", getattr(args, "max_tokens", None))],
-                                      why="It bounds each turn's generation."))
+    max_tokens = _turn_max_tokens(args, pkg.defaults, ceiling)
     base = {k: v for k, v in inputs.items() if k not in ("global.prompt", "global.chat_mode")}
     print(f"\n[Turns] {len(turns)} turns, one session; ceiling {ceiling} positions ({source})")
 
-    def generate(token_ids, kv_session, bound):
-        run_timings.begin_request()
-        outputs = executor.execute({**base, "global.input_token_ids": token_ids, "global.chat_mode": False,
-                                    "global.max_tokens": bound}, kv_session=kv_session)
-        drain()
-        run_timings.end_request()
-        text = extract_text(outputs, executor)
-        refused = _empty_answer(text, extract_token_count(outputs))
-        if refused:
-            raise RuntimeError(f"ZERO FALLBACK: {refused} ({list(outputs.keys())})")
-        out_toks = outputs.get("global.token_ids") or outputs.get("token_ids")
-        return {"text": text, **({"token_ids": list(out_toks)} if out_toks is not None else {})}
+    # Each turn switches YaRN and clamps its reply bound to active_window (`_switch_yarn_for_turn`).
+    generate = _make_turn_generator(args, executor, pkg.defaults, base, drain)
 
     for i, message in enumerate(turns, 1):
         drain()
@@ -718,6 +758,16 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
+def _vace_video_dims(args, cache_path, topology, defaults, manifest, height, width, num_frames):
+    if getattr(args, "video", None) and topology:
+        from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
+        vg = vace_video_geometry(cache_path, topology, defaults, args.video,
+                                 getattr(args, "mask_image", None), manifest.get("model_name") or "the container")
+        if vg is not None:
+            return vg
+    return height, width, num_frames
+
+
 def planned_size(args, cached_defaults, cache_path) -> tuple:
     """(height, width) a request is planned at, None for a model with no spatial extent: one rule for a run, for a
     daemon at its load (a request that names nothing) and for each request a daemon serves (`serving/request_plan`)."""
@@ -730,6 +780,13 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
     from neurobrix.core.module.vision.input_processor import is_upscaler, upscale_input_size
     if is_upscaler(cache_path):
         return upscale_input_size(cache_path, _request_image_hw(args, cache_path)) or (None, None)
+    topo_path = Path(cache_path) / "topology.json"
+    if getattr(args, "video", None) and topo_path.exists():
+        from neurobrix.core.module.vision.vace_inputs import vace_video_geometry
+        _vg = vace_video_geometry(cache_path, json.loads(topo_path.read_text(encoding="utf-8")), cached_defaults,
+                                  args.video, getattr(args, "mask_image", None))
+        if _vg is not None:
+            return _vg[0], _vg[1]
     # The image request's size (`_request_image_hw`): a conditioning image's from the container's size policy,
     # any other image's own.
     _img_hw = _request_image_hw(args, cache_path)
@@ -770,7 +827,7 @@ def _text_prompt_tokens(args, manifest: dict, family, cache_path, topo_path, top
         cache_path, prompt, defaults, getattr(args, "max_tokens", None),
         enable_thinking=getattr(args, "thinking", None), system=getattr(args, "system", None), voice=voice,
         chat_mode=getattr(args, "chat_mode", None), max_context=getattr(args, "max_context", None),
-        documents=_docs, controls=_ctrls,
+        documents=_docs, controls=_ctrls, rope_factor=getattr(args, "rope_factor", None),
     )
 
 
@@ -785,8 +842,18 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     if rows is not None and defaults is not None:
         from neurobrix.core.runtime.prompt_length import refuse_past_window
         refuse_past_window(rows, defaults, getattr(args, "max_tokens", None),
-                           max_context=getattr(args, "max_context", None))
+                           max_context=getattr(args, "max_context", None),
+                           rope_factor=getattr(args, "rope_factor", None))
     return rows
+
+
+def _inputs_carried(args) -> frozenset:
+    """The input modalities the request carries (the CLI's --input-image, --input-video, --audio, --reference-audio) and
+    what a voice that reads phonemes is asked for, which decides the parts it loads."""
+    carried = {name for name, flag in (("image", "input_image"), ("image", "last_image"), ("video", "input_video"),
+                                       ("audio", "audio"), ("voice", "reference_audio"), ("phonemes", "phonemes"),
+                                       ("phonemes_only", "phonemes_only")) if getattr(args, flag, None)}
+    return frozenset(carried | ({"transformer_tagger"} if getattr(args, "tagger", None) == "transformer" else set()))
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -814,6 +881,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     # here: the run refuses by name, the container named, when neither the request nor the container declares it.
     # Any other family has no temporal axis, and absent is its answer for the frame count.
     num_frames = _require_container_values(args, manifest, family, cache_path, cached_defaults)
+    height, width, num_frames = _vace_video_dims(args, cache_path, _topology, cached_defaults, manifest, height, width, num_frames)
     temporal_compression = vae_temporal_ratio(cache_path)
 
     _single = 1 if (getattr(args, 'input_image', None)
@@ -845,7 +913,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         seq_len = _rows_seen_or_heard(args, _flow, cached_defaults)
 
     from neurobrix.core.runtime.resolution.i2v_spec import frames_told_of
-    told_frames = frames_told_of(args, cache_path, _topology, manifest.get("model_name") or str(cache_path), num_frames)
+    told_frames = frames_told_of(args, cache_path, _topology, manifest["model_name"], num_frames)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it
     # decides the legs the flow runs, so the components Prism prices.
@@ -855,6 +923,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         width=width,
         seq_len=seq_len,
         max_tokens=request_decode_bound(args, cached_defaults, _flow, resolve_mode(family, args), seq_len),
+        rope_factor=getattr(args, 'rope_factor', None),
         # the weights `--quantize-weights` casts are priced at the width the run holds them in (Prism's quant_price)
         max_context=getattr(args, "max_context", None), quantize_weights=getattr(args, "quantize_weights", None),
         decode_tokens=_request_decode_tokens(args, _flow, resolve_mode(family, args)),
@@ -864,13 +933,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         scoring=scoring_request(args),
         guidance_passes=guidance_passes,
         mode=resolve_mode(family, args),
-        # the input modalities the request carries (the CLI's --input-image, --input-video, --audio, --reference-audio)
-        # and what a voice that reads phonemes is asked for, which decides the parts it loads
-        inputs=frozenset([*(m for m, flag in (("image", "input_image"), ("image", "last_image"), ("video", "input_video"),
-                                              ("audio", "audio"), ("voice", "reference_audio"), ("phonemes", "phonemes"),
-                                              ("phonemes_only", "phonemes_only"))
-                            if getattr(args, flag, None)),
-                          *(["transformer_tagger"] if getattr(args, "tagger", None) == "transformer" else [])]),
+        inputs=_inputs_carried(args),
         vae_scale=vae_scale,
         num_frames=num_frames,
         told_frames=told_frames,
@@ -1044,7 +1107,12 @@ def model_context(cache_path, components, args) -> Optional[dict]:
     if not declared:
         return None
     cap = validate_max_context(getattr(args, "max_context", None))
-    return {"tokens": effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
+    from neurobrix.core.runtime.long_context import effective_long_context_window
+    eff = effective_long_context_window(
+        container_defaults(cache_path), serve_mode=True,
+        rope_factor=getattr(args, "rope_factor", None), max_context=cap,
+    )
+    return {"tokens": eff or effective_kv_window(declared, cap), "declared": declared, "max_context": cap}
 
 
 def context_line(context: dict) -> str:
@@ -1086,6 +1154,28 @@ def _say_the_plan(args, planned: dict) -> int:
 def _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode: str, args):
     executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
     _attach_serving_kv_runtime(executor, args, execution_mode)
+    return executor
+
+
+def _apply_cold_yarn(executor, pkg, seq_len: Optional[int], args, inputs: Optional[dict]):
+    from neurobrix.core.runtime.long_context import clamp_turn_max_tokens, parse_long_context, resolve_yarn_turn
+    defaults = getattr(pkg, "defaults", None)
+    if not defaults or parse_long_context(defaults) is None:
+        return executor
+    if seq_len is None and getattr(args, "rope_factor", None) is None:
+        return executor
+    plan, active_window = resolve_yarn_turn(
+        pkg.defaults, int(seq_len or 0), getattr(args, "max_tokens", None),
+        rope_factor=getattr(args, "rope_factor", None), max_context=getattr(args, "max_context", None),
+    )
+    if plan is not None and hasattr(executor, "set_yarn_plan"):
+        executor.set_yarn_plan(plan)
+    if inputs is not None and active_window is not None:
+        inputs["global.active_window"] = active_window
+        if seq_len and inputs.get("global.max_tokens") is None and pkg.defaults.get("max_tokens") is not None:
+            clamped = clamp_turn_max_tokens(pkg.defaults, int(seq_len), getattr(args, "max_tokens", None), active_window)
+            if clamped is not None:
+                inputs["global.max_tokens"] = clamped
     return executor
 
 
@@ -1574,28 +1664,14 @@ def cmd_run(args):
     # folds the pixel mask M into the mask channels. No --input-image: V is zeros and M ones
     # (the all-generate path); an image: V is its padded clip and its frame is the kept one.
     # Data-driven by the loop denoiser's declared vace_control_conditioning (contract 2.2).
-    from neurobrix.core.runtime.resolution.vace_spec import declaration as _vace_declaration
-    if _vace_declaration(pkg.cache_path, pkg.topology, pkg.manifest.get("model_name")) is not None:
-        import numpy as _np
-        from neurobrix.core.module.vision.image_dsp import vace_control_pair_np
-        _clip = inputs.get("global.image")
-        if _clip is not None and not isinstance(_clip, _np.ndarray):
-            raise RuntimeError(
-                f"ZERO FALLBACK: the VACE control clip must reach the CLI as an array, got {type(_clip)}")
-        if _clip is None and None in (height, width, num_frames):
-            raise RuntimeError(
-                "ZERO FALLBACK: the VACE all-generate control needs a resolved height, width and "
-                f"frame count (got {height}, {width}, {num_frames})")
-        _pair, _mask = vace_control_pair_np(
-            _clip, 0 if _clip is None else (int(_clip.shape[2]) if getattr(args, "video", None) else 1), int(num_frames or 0), int(height or 0), int(width or 0))
-        # Arrays, like every CLI input: the resolver puts them in the engine's container. The pair is built at the
-        # run's resolved size, which rides with it: the executor no longer reads a size off the image (an
-        # all-generate run has no conditioning image, and its size is the one cmd_run resolved, as before).
-        inputs.update({"global.image": _pair, "global.vace_pixel_mask": _mask,
-                       "global.height": int(height), "global.width": int(width)})
-        _vace_desc = ("video frames kept" if getattr(args, "video", None) else "image frame kept") if _clip is not None else "all-generate"
-        log.debug(f"   VACE control: pair {list(_pair.shape)} ({_vace_desc}) "
-                  f"-> vae_encoder, pixel mask {list(_mask.shape)}")
+    from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs as _prepare_vace
+    _vace_desc = _prepare_vace(
+        pkg.cache_path, pkg.topology, cached_defaults, pkg.manifest.get("model_name") or "the container", inputs,
+        height=height, width=width, num_frames=num_frames,
+        video_path=getattr(args, "video", None), mask_path=getattr(args, "mask_image", None))
+    if _vace_desc is not None:
+        log.debug(f"   VACE control: pair {list(inputs['global.image'].shape)} ({_vace_desc}) "
+                  f"-> vae_encoder, pixel mask {list(inputs['global.vace_pixel_mask'].shape)}")
 
     _bind_draws(args, inputs)
     # Resolved output mode travels to the flow handlers (the speech leg
@@ -1677,7 +1753,7 @@ def cmd_run(args):
     # What the runtime itself grows to during the run, outside every allocator (core/runtime/runtime_growth.py): read
     # before the executor exists and at the run's end, on the Triton engine with accelerators; recorded per model.
     _growth = growth_baseline(execution_mode, hw_profile)
-    executor = _create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args)
+    executor = _apply_cold_yarn(_create_executor(RuntimeExecutor, pkg, execution_plan, execution_mode, args), pkg, getattr(input_config, "seq_len", None), args, inputs)
 
     def _drain_device():
         # The wall clock below brackets the device work: each engine drains

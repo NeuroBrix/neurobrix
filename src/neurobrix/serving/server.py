@@ -181,7 +181,7 @@ class ServingDaemon:
         idle_timeout: float = 1800.0,
         engine=None,
         http: Optional[Dict[str, Any]] = None,
-        max_context: Optional[int] = None,
+        max_context: Optional[int] = None, rope_factor: Optional[float] = None,
         keep_alive: Optional[float] = None,
         watchdog_exit_fn=None,
         accept_slow: bool = False,
@@ -201,7 +201,7 @@ class ServingDaemon:
         self._watchdog_exit_fn = watchdog_exit_fn or os._exit
         # `engine` is injected only by a test (a fake engine that yields tokens
         # without a model); the daemon builds its InferenceEngine.
-        self._accept_slow = bool(accept_slow)
+        self._accept_slow, self._rope_factor = bool(accept_slow), rope_factor
         self._ssd_stream_budget_mb = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
         from neurobrix.core.state.price import validate_kv_runtime_options
         _kv_opts = validate_kv_runtime_options(execution_mode=mode, kv_quant=kv_quant, hicache_l2_mb=hicache_l2_mb, hicache_l3_dir=hicache_l3_dir, chunked_prefill_tokens=chunked_prefill_tokens)
@@ -396,6 +396,8 @@ class ServingDaemon:
                "--timeout", str(int(self._idle_timeout)),
                *(["--max-context", str(self._engine.max_context)]
                  if getattr(self._engine, "max_context", None) is not None else []),
+               *(["--rope-factor", str(self._rope_factor)]
+                 if getattr(self, "_rope_factor", None) is not None else []),
                *(["--keep-alive", str(self._keep_alive)]
                  if self._keep_alive is not None else []),
                *(["--max-concurrent", str(self._max_concurrent)] if self._max_concurrent > 1 else []),
@@ -442,7 +444,7 @@ class ServingDaemon:
         name, profile and mode alone, so a daemon started with `--accept-slow` lost that consent after it."""
         kw = {"ssd_stream_budget_mb": self._ssd_stream_budget_mb} if getattr(self, "_ssd_stream_budget_mb", 0) > 0 else {}
         kw.update(getattr(self, "_kv_runtime_kw", None) or {})
-        return engine_cls(model_name, hardware_id, mode, max_context=max_context, accept_slow=self._accept_slow,
+        return engine_cls(model_name, hardware_id, mode, max_context=max_context, accept_slow=self._accept_slow, **({'rope_factor': self._rope_factor} if self._rope_factor is not None else {}),
                           defer_slow_consent=(self._http is not None), **kw)
 
     def _reload_after_intel_refusal(self, exc: BaseException) -> Optional[str]:

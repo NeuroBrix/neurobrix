@@ -2,9 +2,9 @@
 # A new finding is written into the engine: delete it, or move it into nbxtensor. Rule (ruling 17/11 16:11):
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
-# nbxtensor: 6fe1f56c3186ba4c00a236ce54665a3d60e05652
-# engine_lines: 121445
-# findings: 123
+# nbxtensor: cfc9c03f88073d84982718db57ff1c09b964698e
+# engine_lines: 127890
+# findings: 121
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -30,7 +30,6 @@ wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dim
 wrapper	src/neurobrix/cli/json_out.py	close	the writer's close of the JSON-lines protocol its callers hold
 wrapper	src/neurobrix/cli/utils.py	get_cache_dir	the command line's door to core.paths, asked at each call: a value frozen at import would miss a changed home
 wrapper	src/neurobrix/cli/utils.py	get_store_dir	the command line's door to core.paths, asked at each call: a value frozen at import would miss a changed home
-wrapper	src/neurobrix/core/config/container_contract.py	ContractRefusal	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/config/system.py	get_prism_defaults	a defensive copy of the defaults (3 callers): a caller editing it never edits the table
 wrapper	src/neurobrix/core/flow/base.py	unload_component_weights	the public name the branches' flows call to free one component: the private method is the base flow's own
 wrapper	src/neurobrix/core/library_pin.py	identity_line(library_dir)	the test names the checkout it judges; a run passes none and judges the engine and the library it imports
@@ -124,7 +123,6 @@ wrapper	src/neurobrix/triton/sequence.py	_fuse_swiglu_ops	its one caller is the 
 wrapper	src/neurobrix/triton/sequential.py	bind_inputs	the interface every sequence implements (TritonSequence.bind_inputs, CompiledSequence.bind_inputs): the flows bind through it
 wrapper	src/neurobrix/triton/session.py	_embed_from_ids	the session's one step from ids to rows, under the name the PyTorch session gives it: its five passes call it
 wrapper	src/neurobrix/triton/session.py	prefill(chunk)	the Triton twin of the PyTorch flow's prefill(chunk), dropped together in the file open PR 418 rewrites
-wrapper	src/neurobrix/triton/session.py	prefill(ids)	the chunked prefill reads ids; dropped together with chunk once both twins move
 wrapper	src/neurobrix/triton/session.py	use_branch	the session is the flows' handle; the KV wrapper behind it is the session's to replace
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import ShardMaps	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)
 wrapper	src/neurobrix/triton/strategies/disk_tensor_stream.py	from neurobrix.triton.mapped_pages import can_drop_pages	the branch's mapped-page names read from its one mapped_pages module, as the PyTorch twin reads them from pytorch/mapped_pages (ShardMaps types the stream's maps, can_drop_pages answers disk_stream_supported)

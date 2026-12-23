@@ -19,8 +19,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Tuple
 
-from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_passes_of, guided_decode_component
-from neurobrix.core.guidance_cascade import asked_scale
+from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guided_decode_component
+from neurobrix.core.guidance_cascade import asked_scales, diffusion_passes
 from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import resolve
 
@@ -39,16 +39,16 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
                          default=ENGINE_BATCH_SIZE)
     flow = topology["flow"]
-    scale = asked_scale(request)
-    scale = cached_defaults.get("guidance_scale") if scale is None else scale
+    scales = asked_scales(request)
     passes = 1                                  # [uncond, cond]: the branches the CFG engines join on the batch axis
     if flow.get("type") == DIFFUSION_FLOW:
         image = any(getattr(request, name, None) for name in ("input_image", "last_image", "video"))
-        passes = guidance_passes_of(cache_path, topology, scale, image)
+        passes = diffusion_passes(cache_path, topology, cached_defaults, scales, image)
     elif flow.get("type") == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image" and \
             not answers_in_words(topology, getattr(request, "mode", None)):
         # None is a legitimate answer here: a head whose guidance_mode is not cfg reads no scale
+        scale = scales.get("global.guidance_scale", cached_defaults.get("guidance_scale"))
         passes = 2 if component_guides(cache_path, guided_decode_component(topology), scale) else 1
     return batch_size * passes, passes if passes > 1 else None
 

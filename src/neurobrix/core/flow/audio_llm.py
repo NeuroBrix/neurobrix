@@ -36,8 +36,7 @@ def heard_prompt(ctx, vectors: Optional[int]) -> PlacedPrompt:
     before, after = ([int(i) for i in read_fact(defaults, name, where=DEFAULTS, kind=list)]
                      for name in ("stt_prefix_ids", "stt_suffix_ids"))
     spoken = _language_ids(ctx, asked.get("global.language"))
-    if spoken:
-        after = [*after[:-1], *spoken, *after[-1:]]
+    after = [*after[:-1], *spoken, *after[-1:]]
     place = read_fact(read_fact(defaults, "lm_config", where=DEFAULTS, kind=dict), "audio_token_id", where=LM_CONFIG, kind=int)
     return PlacedPrompt([*before, *[place] * vectors, *after],
                         (PlacedRun("audio", len(before), len(before) + vectors, 0, None),))

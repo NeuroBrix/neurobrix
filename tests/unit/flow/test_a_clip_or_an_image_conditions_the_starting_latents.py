@@ -98,7 +98,7 @@ def test_a_mode_that_starts_from_an_image_refuses_a_run_without_its_latent(branc
     handler.ctx = SimpleNamespace(
         variable_resolver=SimpleNamespace(
             resolved={}, get=lambda k, default=None: "img2img" if k == "global.mode" else default),
-        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}, cache_path=None))
+        pkg=SimpleNamespace(topology={"flow": {}, "components": {"vae_encoder": {}}}, manifest={"model_name": "m"}, defaults={}, cache_path=None))
     with pytest.raises(RuntimeError, match="requires a resolved vae_encoder latent"):
         handler._maybe_condition_vae_latents(tensor(branch, np.ones((1, 4, 2, 2), np.float32)), "global.latents",
                                              _scheduler(branch), 4)
@@ -121,7 +121,7 @@ def test_a_run_reads_its_encoder_s_facts_and_the_latent_it_gave(branch, tmp_path
     handler = object.__new__(Handler)
     handler.ctx = SimpleNamespace(
         variable_resolver=SimpleNamespace(resolved=held, set=held.__setitem__, get=lambda k, default=None: asked.get(k, default)),
-        pkg=SimpleNamespace(topology={"components": {"vae_encoder": {}}}, manifest={}, defaults={}, cache_path=tmp_path))
+        pkg=SimpleNamespace(topology={"flow": {}, "components": {"vae_encoder": {}}}, manifest={"model_name": "m"}, defaults={}, cache_path=tmp_path))
     state, left = handler._maybe_condition_vae_latents(tensor(branch, np.full((1, 4, 2, 2), -1.0, np.float32)),
                                                        "global.latents", _scheduler(branch, {**FLOW, "shift": 1.0}, 8), 8)
     np.testing.assert_allclose(numbers(state), 0.25 * 2.0 + 0.75 * -1.0, rtol=1e-6)
@@ -130,3 +130,10 @@ def test_a_run_reads_its_encoder_s_facts_and_the_latent_it_gave(branch, tmp_path
     handler.ctx.pkg.defaults = {"strength": None}
     with pytest.raises(RuntimeError, match="given no strength"):
         handler._maybe_condition_vae_latents(state, "global.latents", _scheduler(branch, {**FLOW, "shift": 1.0}, 8), 8)
+
+
+def test_a_strength_of_nothing_starts_nowhere():
+    from neurobrix.core.flow.latent_conditioning import strength_start_step
+    assert strength_start_step(10, 0.5) == (5, 5)
+    with pytest.raises((ValueError, RuntimeError), match="strength"):
+        strength_start_step(10, 0.0)

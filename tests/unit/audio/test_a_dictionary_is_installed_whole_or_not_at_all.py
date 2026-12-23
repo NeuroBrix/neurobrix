@@ -18,7 +18,7 @@ from neurobrix.cli.commands import registry, setup
 from neurobrix.core.components import dictionaries
 
 NAME = "unidic-3.1.0"
-FILES = {"dicrc": b"rc", "sys.dic": b"words" * 100, "licenses/BSD": b"free"}
+FILES = {"dicrc": b"rc", "sys.dic": b"words" * 100, "licenses/BSD": b"free", "licenses/of/others/GPL": b"free"}
 
 
 def _topology(languages=("a", "j")):
@@ -63,8 +63,8 @@ def test_it_is_installed_whole_with_its_licenses_and_once(tmp_path, site):
     assert folder == dictionaries.installed(NAME) == tmp_path / "home" / "store" / "dictionaries" / NAME
     assert _left(tmp_path) == sorted(f"{NAME}/{name}" for name in (*FILES, "mecabrc"))
     assert (folder / "sys.dic").read_bytes() == FILES["sys.dic"] and sum(told) == len(site.content)
-    dictionaries.install(NAME)
-    assert site.asked == ["https://authors/unidic.zip"]
+    assert not (folder / "given").exists() and dictionaries.missing([NAME, "other-1"]) == ["other-1"]
+    assert dictionaries.install(NAME) == folder and site.asked == ["https://authors/unidic.zip"]
 
 
 @pytest.mark.parametrize("wrong", ["another archive", "cut"])
@@ -92,6 +92,12 @@ def test_a_disk_too_small_is_refused_before_any_byte(site, monkeypatch):
     with pytest.raises(RuntimeError, match="GB free"):
         dictionaries.install(NAME)
     assert site.asked == []
+    monkeypatch.setattr(dictionaries.shutil, "disk_usage", lambda path: SimpleNamespace(free=len(site.content) + 1000))
+    assert dictionaries.install(NAME).is_dir()
+
+
+def test_asking_whether_one_is_there_writes_nothing(tmp_path, site):
+    assert dictionaries.missing([NAME]) == [NAME] and list((tmp_path / "home").iterdir()) == []
 
 
 def test_a_name_the_engine_does_not_install_is_refused(site):
@@ -122,12 +128,23 @@ def test_installing_a_model_installs_what_it_reads_with_its_size_said_first(tmp_
     assert len(site.asked) == 1 and dictionaries.installed(NAME)
 
 
+def test_the_bar_is_closed_whatever_happens(site, monkeypatch):
+    log = []
+    monkeypatch.setattr(registry, "_bar", lambda args, event: lambda **k: SimpleNamespace(
+        update=lambda n: log.append(n), close=lambda: log.append("closed")))
+    site.cut = 10
+    assert len(registry.install_dictionaries(ARGS, [NAME])) == 1 and log[-1] == "closed"
+
+
 def test_a_model_stays_installed_when_its_dictionary_cannot_be_fetched(tmp_path, site, capsys):
     site.cut = 10
     model = _installed_model(tmp_path / "speaks", _topology())
     registry._install_what_it_reads_with(ARGS, model)
     said = capsys.readouterr().err
     assert "WARNING" in said and "neurobrix setup" in said and (model / "manifest.json").is_file()
+    registry._install_what_it_reads_with(SimpleNamespace(**{**vars(ARGS), "json": True}), model)
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert events[-1]["event"] == "warning" and f"the dictionary {NAME} is not installed" in events[-1]["message"]
 
 
 def test_setup_installs_what_the_models_already_there_read_with(tmp_path, site, monkeypatch, capsys):
@@ -142,7 +159,7 @@ def test_setup_installs_what_the_models_already_there_read_with(tmp_path, site, 
     site.cut = 10
     assert setup.cmd_setup(ARGS) == 1 and "is not installed" in capsys.readouterr().err
     site.cut = None
-    assert setup.cmd_setup(ARGS) == 0 and dictionaries.installed(NAME)
+    assert setup.cmd_setup(SimpleNamespace()) == 0 and dictionaries.installed(NAME)
     monkeypatch.setattr(setup, "_set_up_the_runtime", lambda args: 3)
     assert setup.cmd_setup(ARGS) == 3
 
@@ -156,3 +173,8 @@ def test_what_is_published_is_pinned():
     entry = dictionaries.published()[NAME]
     assert entry["url"].startswith("https://") and len(entry["sha256"]) == 64
     assert {"dicrc", "sys.dic", "unk.dic", "char.bin", "matrix.bin", "licenses/BSD"} <= set(entry["files"])
+
+
+def test_the_command_that_installs_one_is_read():
+    from neurobrix.cli import create_parser
+    assert create_parser().parse_args(["setup", "--dictionary", NAME]).dictionary == NAME

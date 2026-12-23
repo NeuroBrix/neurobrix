@@ -261,7 +261,7 @@ def test_the_plan_is_sized_at_the_resolution_bin_the_run_uses(tmp_path):
         "bins": {"0.6": [768, 1280], "1.0": [1024, 1024]}}}}))
     args = create_parser().parse_args(["run", "--model", "x", "--prompt", "p", "--height", "320",
                                        "--width", "512"])
-    ic = request_input_config(args, {"family": "image", "dtype": "float16"}, "image", tmp_path)
+    ic = request_input_config(args, {"model_name": "m", "family": "image", "dtype": "float16"}, "image", tmp_path)
     assert (ic.height, ic.width) == (768, 1280)
 
 

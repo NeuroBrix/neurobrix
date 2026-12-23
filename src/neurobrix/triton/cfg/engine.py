@@ -18,7 +18,7 @@ import nbxtensor as nt
 from nbxtensor import DType, Tensor
 from neurobrix.core.runtime.debug import DEBUG
 from neurobrix.core.cfg_steps import CFGMode, CFGSteps
-from neurobrix.core.guidance_cascade import guidance_cascade   # shared CFG rules
+from neurobrix.core.guidance_cascade import SCALES, guidance_cascade, low_noise_scale_of   # shared CFG rules
 from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
@@ -85,7 +85,7 @@ class TritonCFGEngine(CFGSteps):
         unguided pass).
         """
         resolver = ctx.variable_resolver
-        asked = {name: resolver.get(name, default=None) for name in ("global.guidance_scale", *PLACES.values())}
+        asked = {name: resolver.get(name, default=None) for name in (*SCALES, *PLACES.values())}
         guidance_scale, do_cfg = guidance_cascade(ctx.pkg.topology, ctx.pkg.defaults, asked, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
@@ -93,6 +93,8 @@ class TritonCFGEngine(CFGSteps):
                 f"'guidance_scale' is required to run this model and nothing declares it: container "
                 f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json and the "
                 f"request states none. Declare it in the container, or pass it with the request.")
+
+        guidance_scale_2 = low_noise_scale_of(ctx.pkg.cache_path, ctx.pkg.topology, ctx.pkg.defaults, asked)
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":
@@ -104,6 +106,7 @@ class TritonCFGEngine(CFGSteps):
             extract_primary_output_fn=extract_primary_output_fn,
             guidance_scale=guidance_scale,
             mode=mode,
+            guidance_scale_2=guidance_scale_2,
         )
 
         return engine

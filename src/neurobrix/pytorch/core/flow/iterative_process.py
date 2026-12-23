@@ -366,6 +366,33 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         self.ctx.variable_resolver.set(state_key, current_state)
         return current_state, len(driver.timesteps)
 
+    def _bind_vace_control(self, loop_comp0: Optional[str]) -> None:
+        spec = vace_control_conditioning.conditioning_spec(self.ctx, loop_comp0) if loop_comp0 else None
+        if spec is None:
+            return
+        ctrl = vace_control_conditioning.build_control(self.ctx, spec)
+        if ctrl is None:
+            return
+        from neurobrix.core.runtime.resolution.vace_spec import resolve_control_scale
+        cscale = resolve_control_scale(self.ctx.variable_resolver.resolved, self.ctx.pkg.defaults,
+                                       self.ctx.pkg.manifest.get("model_name") or "the container")
+        scale = vace_control_conditioning.build_scale(spec, ctrl.device, ctrl.dtype, cscale)
+        for var, val in ((vace_control_conditioning.CONTROL_VAR, ctrl), (vace_control_conditioning.SCALE_VAR, scale)):
+            self.ctx.variable_resolver.set(var, val)
+            self.ctx.variable_resolver.resolved[var] = val
+
+    def _step_cfg_scale(self, dual: Optional[dict], timestep: Any, guidance_scale: float) -> float:
+        g2 = getattr(self._cfg_engine, "guidance_scale_2", None) if self._cfg_engine else None
+        return g2 if (dual is not None and g2 is not None and timestep < dual["boundary"]) else guidance_scale
+
+    def _step_uses_cfg(self, do_cfg: bool, dual: Optional[dict], comp_name: str, scale: float) -> bool:
+        if not do_cfg or not self._cfg_engine:
+            return False
+        if dual is None:
+            return True
+        from neurobrix.core.cfg_steps import component_guides
+        return component_guides(self.ctx.pkg.cache_path, comp_name, scale)
+
     def _execute_main_loop(
         self,
         driver_name: str,
@@ -429,21 +456,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # from the vae_encoder pass (control video latents) and stored as globals
         # the InputResolver binds by the global.<name> fallback. CFG batches the
         # control to batch=2 inside the CFG engine (the scale is batch-invariant).
-        _vace_spec = (vace_control_conditioning.conditioning_spec(self.ctx, loop_comp0)
-                      if loop_comp0 else None)
-        if _vace_spec is not None:
-            _ctrl = vace_control_conditioning.build_control(self.ctx, _vace_spec)
-            if _ctrl is not None:
-                _scale = vace_control_conditioning.build_scale(
-                    _vace_spec, _ctrl.device, _ctrl.dtype)
-                self.ctx.variable_resolver.set(
-                    vace_control_conditioning.CONTROL_VAR, _ctrl)
-                self.ctx.variable_resolver.set(
-                    vace_control_conditioning.SCALE_VAR, _scale)
-                self.ctx.variable_resolver.resolved[
-                    vace_control_conditioning.CONTROL_VAR] = _ctrl
-                self.ctx.variable_resolver.resolved[
-                    vace_control_conditioning.SCALE_VAR] = _scale
+        self._bind_vace_control(loop_comp0)
 
         # What the scheduler's shift may read: the packed length of the latents, and the latent frame count when the
         # container names the pointer that holds it (`dynamic_shift_length`).
@@ -502,6 +515,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             # t >= boundary, low-noise for t < boundary); non-denoiser loop
             # components (if any) always run. Single-denoiser models: unchanged.
             step_components = components
+            _step_cfg_scale = self._step_cfg_scale(dual, timestep, guidance_scale)
             if dual is not None:
                 _active = dual["high"] if timestep >= dual["boundary"] else dual["low"]
                 # Expert lifecycle: the boundary transition is ONE-WAY (diffusion
@@ -543,8 +557,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 scaled_timestep = torch.tensor([_t], dtype=getattr(torch, _t_dtype))
                 self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
                 output = self._run_loop_step_component(
-                    comp_name, state_key, scaled_state, scaled_timestep, do_cfg,
-                    self._step_guidance(_flow_conv, guidance_scale, step_idx, timestep, num_steps),
+                    comp_name, state_key, scaled_state, scaled_timestep, self._step_uses_cfg(do_cfg, dual, comp_name, _step_cfg_scale),
+                    self._step_guidance(_flow_conv, _step_cfg_scale, step_idx, timestep, num_steps),
                     _list_spec, _flow_conv, i2v_conditioning.apply,
                     self._image_pull(comp_name, step_idx, num_steps))
 

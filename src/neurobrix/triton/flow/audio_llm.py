@@ -195,7 +195,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         prompt = heard_prompt(self.ctx, None if heard is None else int(heard.shape[1]))
         parts: List[Tensor] = [token_rows([prompt.ids[start:end]], dtype=dtype) if sense == "text" else heard[:, start:end]
                                for sense, start, end in prompt.pieces()]
-        context_embeds = nbxtensor.cat(parts, dim=1) if len(parts) > 1 else parts[0]
+        context_embeds = nbxtensor.cat(parts, dim=1)
         adapter = adapter_scale(defaults, heard is not None)
         if adapter is not None:
             scale = Tensor.from_numpy(np.array([adapter.value], np.float32)).to(self.ctx.compute_dtype(adapter.component))

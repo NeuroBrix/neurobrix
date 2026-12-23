@@ -226,12 +226,12 @@ WHOLE_GRAPHS = {**{name: GRAPHS[name] for name in ("draw", "head", "codes", "sol
 def questioned(tmp_path, monkeypatch):
     """A model whose talker reads the whole question (`talker_facts`): its marks are eight rows, its voices eight and seven
     codes, sixteen and fourteen frames, for seven and three signs of words; it draws nine tokens at most."""
-    def made(branch, voice, rows):
+    def made(branch, voice, rows, tokens=None, root=tmp_path):
         topology = {**decoding("vlm", "lm", components=WHOLE_GRAPHS), "connections": []}
         topology["flow"]["speech"] = {**talker_facts.SPEECH, "components": WHOLE}
-        held = _bindings(branch, tmp_path, {**WHOLE_GRAPHS, "lm": _graph(x=[1, 23, 8])}, topology, voice)
-        talker_facts.write_constants(tmp_path)
-        asked = SimpleNamespace(decode_tokens=None, seq_len=rows)
+        held = _bindings(branch, root, {**WHOLE_GRAPHS, "lm": _graph(x=[1, 23, 8])}, topology, voice)
+        talker_facts.write_constants(root)
+        asked = SimpleNamespace(decode_tokens=tokens, seq_len=rows)
 
         def shape(comp):
             got = held._received(comp, held.graph(comp), asked)
@@ -267,13 +267,18 @@ def test_a_load_that_counted_no_question_plans_its_talker_at_the_margin(branch, 
 
 
 @BRANCHES
-def test_a_copied_voice_says_the_prompt_without_a_question(branch, questioned, monkeypatch):
+def test_a_copied_voice_says_the_prompt_without_a_question(branch, questioned, monkeypatch, tmp_path):
     """Ten codes of a sound of two signs: the slowest pace; its codes are read by the talker, not by the sound engine."""
     from neurobrix.core.runtime import spoken_lengths
     monkeypatch.setattr(spoken_lengths, "_prompt", lambda _s: (10, 0))
     shape = questioned(branch, {"global.mode": "audio", "global.reference_audio": "a.wav", "global.reference_text": "ab"}, 30)
     assert shape("codes") == {"input": [1, 8 + 10]}
     assert shape("encode")["token"] == [1, 250] and shape("sound") == {"speech_feat": [1, MEL, 250]}
+    untold = questioned(branch, {"global.mode": "audio", "global.reference_audio": "a.wav"}, 30, root=tmp_path / "untold")
+    assert untold("encode")["token"] == [1, 117]                                  # no words to measure its pace by
+    unsaid = questioned(branch, {"global.mode": "audio", "global.reference_text": "a" * 2}, 30, root=tmp_path / "unsaid")
+    monkeypatch.undo()
+    assert unsaid("encode")["token"] == [1, 8 + 117]                              # words without a sound are no voice
 
 
 # -- a next-token diffusion: one latent a step ---------------------------------------------------------------------------
@@ -311,3 +316,6 @@ def test_the_voices_of_a_next_token_diffusion_are_planned_at_the_request_s(branc
     read = _diffusion(branch, tmp_path, {f"global.{k}": v for k, v in asked.items()})
     assert read("acoustic_encoder") == {"sounds0": voices, "sounds1": 1, "sounds2": samples}
     assert read("acoustic_connector") == {"features0": voices, "features1": rows, "features2": 64}
+    topology = decoding("next_token_diffusion", "lm")
+    assert heard_sounds.sound_shapes(topology, tmp_path, NEXT_TOKEN_PARTS["acoustic_encoder"], None, None,
+                                     {"global.mode": "audio", "global.reference_audio": "a.wav"}) == {}

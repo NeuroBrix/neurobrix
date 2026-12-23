@@ -57,7 +57,7 @@ def test_a_ramp_starts_at_one_and_one_frame_is_its_start():
 
 
 def test_an_unknown_schedule_is_refused():
-    with pytest.raises(ContractRefusal, match="image_guidance_schedule 'other'"):
+    with pytest.raises(ContractRefusal, match="image_guidance_schedule 'other' is not in .*opensora_oscillation_10_ramp.*'opensora_oscillation_10'"):
         cfg_steps.image_guidance_factors("other", 3.0, 0, 50, 5)
 
 

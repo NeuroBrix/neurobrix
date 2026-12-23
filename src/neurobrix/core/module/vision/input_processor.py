@@ -16,6 +16,7 @@ from neurobrix.core.module.vision.photo import photo_size, read_photo
 from neurobrix.core.module.vision.visual import clip_view_np, read_visual
 from neurobrix.core.flow.picture_start import picture_start
 from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES, PLACES, clip_conditioning, told_clip
+from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
 
 
 def find_upscale_input_variable(topology: dict) -> str:
@@ -214,7 +215,7 @@ def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: P
     """The image a video starts (`place` 0) or ends (-1) on, [1, 3, T, H, W] with zeros behind it up to `pad_to` frames;
     of a video given for it, a model told a video reads the first or the last frame."""
     from neurobrix.core.module.vision.video_frames import is_a_video
-    clip = clip_conditioning(cache_path, topology, model_name or str(cache_path))
+    clip = clip_conditioning(cache_path, topology, model_name)
     if clip is not None and is_a_video(path):
         return image_dsp.told_frames_np(path, place, 1, height, width, clip["fit"])
     return image_dsp.i2v_vae_condition_np(path, height=height, width=width, pad_to_num_frames=pad_to, fit=fit)
@@ -224,7 +225,7 @@ def _told_video(topology: dict, model_name: Optional[str], cache_path: Path, vid
                 frames: Optional[int], height: int, width: int, num_frames: Optional[int], fit: dict) -> dict:
     """The video a request starts from: the part the model is told, under the variable of its place, else the whole
     video over the frames asked for."""
-    told = told_clip(cache_path, topology, model_name or str(cache_path), at, frames, num_frames)
+    told = told_clip(cache_path, topology, model_name, at, frames, num_frames)
     if told is None:
         return {PLACES[0]: image_dsp.v2v_vae_condition_np(video_path, height=height, width=width, num_frames=num_frames,
                                                           fit=fit)}
@@ -279,6 +280,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # pop it before the runtime sees the dict.
         return {find_upscale_input_variable(topology): tensor, "_upscale_orig_hw": orig_hw}
 
+    if video_path and vace_declaration(cache_path, topology, model_name) is not None:
+        return {}                            # a clip edited under a mask is built with it (`vace_inputs`)
     if video_path and (image_path or last_image_path):
         raise RuntimeError("ZERO FALLBACK: --video and --input-image or --last-image cannot be combined in the same run; "
                            "pass the video or the images.")
@@ -297,7 +300,7 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # The vendor's own fit of the conditioning image, the container's (crop none|center, resample
         # lanczos|bicubic|linear, in the vendor's order), refused by name when undeclared (`size_policy`).
         from neurobrix.core.runtime.size_policy import condition_image_fit_of
-        fit = condition_image_fit_of(topology, model_name or str(cache_path))
+        fit = condition_image_fit_of(topology, model_name)
         # The size the run generates at, from the container's size policy (`size_policy.resolve_size`), never the
         # image's own: handed only the request's, a 512 image met 480x720 noise (CogVideoX-5b-I2V 'Expected size
         # 60 but got size 64', Wan2.1-VACE 'cannot broadcast 21504 against 32760', Allegro-TI2V). The resolved
@@ -305,7 +308,7 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         size_asked = bool(height or width) if size_asked is None else size_asked
         height, width = conditioning_image_size(cache_path, image_path or last_image_path or video_path, height, width)
         inputs["global.height"], inputs["global.width"] = height, width
-        if not video_path and picture_start(cache_path, topology, model_name or str(cache_path)) is not None:
+        if picture_start(cache_path, topology, model_name) is not None:
             return {**inputs, PLACES[0]: image_dsp.picture_np(image_path, height, width, fit, keep_size=not size_asked)}
         if video_path:
             inputs.update(_told_video(topology, model_name, cache_path, video_path, video_at, video_frames, height, width,

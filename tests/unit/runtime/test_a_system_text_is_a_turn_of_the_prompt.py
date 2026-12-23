@@ -212,3 +212,29 @@ def test_a_system_message_may_stand_before_the_one_user_message(monkeypatch, tmp
                     [{"role": role, "content": [{"type": "image_url"}]}, user]):
         with pytest.raises(errors.ApiError):
             ask(*refused)
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_thinking_is_asked_through_the_chat_template_alone(branch, monkeypatch):
+    import importlib
+    module = importlib.import_module({"pytorch": "neurobrix.pytorch.core.module.text.processor",
+                                      "triton": "neurobrix.triton.core.module.text.processor"}[branch])
+    from neurobrix.core.module.tokenizer import chat_template
+    seen = []
+    monkeypatch.setattr(chat_template, "tokenizer_chat_template_text", lambda tok: "the template")
+
+    class Read(Exception):
+        """The template's text was asked about."""
+
+    def asked(thinking, text, defaults=None):
+        seen.append(text)
+        raise Read
+    monkeypatch.setattr(chat_template, "validate_thinking_toggle", asked)
+    encode = next(cls for cls in vars(module).values() if isinstance(cls, type) and hasattr(cls, "tokenize_for_diffusion"))
+    for template, chat in ((TALKS, True), (TALKS, False), (None, True)):
+        made = encode.__new__(encode)
+        made._tokenizer, made._defaults = Tokenizer(template), {}
+        made._resolver = SimpleNamespace(get=lambda key, default=None, _c=chat: {"global.chat_mode": _c}.get(key, default))
+        with pytest.raises(Read):
+            made.tokenize("hi", "cpu")
+    assert seen == ["the template", None, None]

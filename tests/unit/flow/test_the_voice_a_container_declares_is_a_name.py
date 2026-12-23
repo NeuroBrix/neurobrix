@@ -14,3 +14,9 @@ def test_a_declared_voice_is_read_as_its_name():
 def test_a_voice_that_is_no_name_is_refused(value):
     with pytest.raises(RuntimeError, match="is no voice name"):
         AU.declared_voice({"voice": value})
+
+
+def test_the_voice_a_request_does_not_name_is_the_container_s(tmp_path):
+    assert AU.validate_declared_voice(None, {"default_speaker": " Ana ", "voices": ["Ana"]}) == "Ana"
+    assert AU.voice_listing(tmp_path, {"voices": ["Ana", "Bob"]}) == {"default": None, "voices": [{"id": "Ana"}, {"id": "Bob"}]}
+    assert AU.voice_listing(tmp_path, {"voices": ["Ana"], "voice": "Ana"})["default"] == "Ana"

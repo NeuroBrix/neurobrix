@@ -435,7 +435,7 @@ def test_a_run_request_s_input_config_reads_its_quantize_weights_flag(tmp_path, 
     from neurobrix.pytorch.prism import quant_price as QP
     args = create_parser().parse_args(["run", "--model", "m", "--prompt", "hi", "--compiled", *flag])
     (tmp_path / "topology.json").write_text('{"flow": {"type": "a flow of one pass"}}')
-    cfg = request_input_config(args, {"family": "llm", "dtype": "float16"}, "llm", tmp_path)
+    cfg = request_input_config(args, {"model_name": "m", "family": "llm", "dtype": "float16"}, "llm", tmp_path)
     q = QP.weight_quant(_component(), cfg, "float16")
     assert (q.mode if q else None) == expect
 

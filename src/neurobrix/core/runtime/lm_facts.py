@@ -181,7 +181,7 @@ def defaults_of_the_request(defaults: Mapping[str, Any], topology: Mapping[str, 
     otherwise."""
     if answers_in_words(topology, asked.get("global.mode")):
         kind = "understanding"
-    elif (topology.get("flow") or {}).get("type") == "audio_llm" and not transcribes(asked):
+    elif topology["flow"].get("type") == "audio_llm" and not transcribes(asked):
         kind = "conversation"
     else:
         return dict(defaults)

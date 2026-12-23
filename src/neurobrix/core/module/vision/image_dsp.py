@@ -190,17 +190,13 @@ VACE_CONTROL_CLIPS = ("inactive", "reactive")
 
 
 def vace_control_pair_np(clip: Optional[np.ndarray], keep_frames: int, num_frames: int,
-                         height: int, width: int):
-    """The VACE control encoder's input and its pixel mask (vendor WanVACEPipeline).
+                         height: int, width: int, *, mask: Optional[np.ndarray] = None,
+                         keep_indices: Optional[list] = None, threshold: float = 0.5):
+    """The VACE control encoder's input and its pixel mask (vendor WanVACEPipeline, Amendment 63).
 
-    The vendor encodes TWO clips from a control video V and a mask M (1 = generate, 0 = keep):
-    ``inactive = V * (1 - M)`` and ``reactive = V * M`` (prepare_video_latents), and folds M
-    into the mask channels (prepare_masks). With no control video V is zeros and M is ones
-    (preprocess_conditions: the all-generate path); a still image is the clip's first
-    ``keep_frames`` frames, the rest padding, and those frames are the kept ones.
-
-    Returns ``(pair [2, 3, T, H, W], mask [1, 1, T, H, W])`` float32: the two clips stacked on
-    the batch axis so ONE encoder pass makes both latents (batch 0 = inactive, 1 = reactive).
+    Splits V into ``inactive = V * (1 - B)`` and ``reactive = V * B`` where ``B = (M > threshold)``
+    (a local thresholded copy, `wan/vace.py:149`), while returning the UN-THRESHOLDED pixel mask M
+    so `vace_fold_mask_np` keeps greyscale mask levels (`wan/vace.py:234-235,372-374`).
     """
     if clip is None:
         v = np.zeros((1, 3, num_frames, height, width), dtype=np.float32)
@@ -210,13 +206,25 @@ def vace_control_pair_np(clip: Optional[np.ndarray], keep_frames: int, num_frame
         if v.ndim != 5 or v.shape[0] != 1:
             raise ValueError(f"VACE control: the clip must be [1, 3, T, H, W], got {tuple(v.shape)}")
     t = v.shape[2]
-    if not 0 <= keep_frames <= t:
-        raise ValueError(f"VACE control: {keep_frames} kept frames in a {t}-frame clip")
-    m = np.ones((1, 1) + tuple(v.shape[2:]), dtype=np.float32)
-    m[:, :, :keep_frames] = 0.0
-    clips = {"inactive": v * (1.0 - m), "reactive": v * m}
+    if mask is not None:
+        m = np.asarray(mask, dtype=np.float32)
+        expected = (1, 1) + tuple(v.shape[2:])
+        if tuple(m.shape) != expected:
+            raise ValueError(f"VACE control: mask must be {expected}, got {tuple(m.shape)}")
+        binary = (m > float(threshold)).astype(np.float32)
+    else:
+        m = np.ones((1, 1) + tuple(v.shape[2:]), dtype=np.float32)
+        if keep_indices is not None:
+            for idx in keep_indices:
+                m[:, :, idx] = 0.0
+        else:
+            if not 0 <= keep_frames <= t:
+                raise ValueError(f"VACE control: {keep_frames} kept frames in a {t}-frame clip")
+            m[:, :, :keep_frames] = 0.0
+        binary = m
+    clips = {"inactive": v * (1.0 - binary), "reactive": v * binary}
     pair = np.concatenate([clips[name] for name in VACE_CONTROL_CLIPS], axis=0)
-    return np.ascontiguousarray(pair), m
+    return np.ascontiguousarray(pair), np.ascontiguousarray(m)
 
 
 def vace_fold_mask_np(mask: np.ndarray, latent_t: int, latent_h: int, latent_w: int,

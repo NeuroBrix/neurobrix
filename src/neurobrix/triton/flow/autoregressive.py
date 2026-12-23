@@ -809,7 +809,8 @@ class TritonAutoregressiveHandler:
         # exceeds the plan's margin - both data-driven, read here
         # and consumed by the paged cache when it sizes its pools at the prefill.
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-        _window = int(lm_config.get("max_position_embeddings") or 0)
+        from neurobrix.core.runtime.long_context import effective_long_context_window
+        _window = effective_long_context_window({"lm_config": lm_config}, serve_mode=True) or 0
         # Decode budget mirrors the generator's resolver cascade
         # (R30 - the compiled generator honors global.max_tokens):
         # a CLI --max-tokens larger than defaults must size the

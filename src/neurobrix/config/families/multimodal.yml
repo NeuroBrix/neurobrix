@@ -47,6 +47,7 @@ inputs:
     - flag: "--hallucinations"
     - flag: "--clear-thinking"
     - flag: "--no-clear-thinking"
+    - flag: "--rope-factor"
     - flag: "--max-tokens"
     - flag: "--fps"
 

@@ -44,7 +44,7 @@ def installed(dictionary: str) -> Path:
 def asked_by(topology: Mapping[str, Any]) -> List[str]:
     """The dictionaries a container's languages are read with."""
     from neurobrix.core.config.container_contract import read_fact
-    block = (topology.get("flow") or {}).get("text_front_end")
+    block = topology["flow"].get("text_front_end")
     if block is None:
         return []
     where = "topology.json flow.text_front_end"

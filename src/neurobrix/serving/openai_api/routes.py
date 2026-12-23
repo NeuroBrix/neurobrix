@@ -20,6 +20,7 @@ behind every request of both doors.
 from __future__ import annotations
 
 import base64
+import math
 import binascii
 import json
 import logging
@@ -41,14 +42,15 @@ from neurobrix.serving.openai_api.turn import TurnReader, reasoning_gap, select_
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
-                    "repetition_penalty", "presence_penalty", "seed", "stop", "user"}
+                    "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
-_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video",
-               "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size",
-               "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
+_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
+               "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
+               "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
+               "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "input_type", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
@@ -155,7 +157,7 @@ def _number(body, key, kind=float, low=None, high=None):
     if key not in body or body[key] is None:
         return None
     v = body[key]
-    ok = isinstance(v, (int, float)) and not isinstance(v, bool) if kind is float else \
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) if kind is float else \
         isinstance(v, int) and not isinstance(v, bool)
     if not ok or (low is not None and v < low) or (high is not None and v > high):
         raise errors.ApiError(400, f"`{key}` must be a {'number' if kind is float else 'integer'}"
@@ -172,6 +174,12 @@ def _sampling(body) -> Dict[str, Any]:
         v = _number(body, key, kind, low, high)
         if v is not None:
             out[key] = v
+    if body.get("rope_factor") is not None:
+        from neurobrix.core.runtime.long_context import validate_rope_factor
+        try:
+            out["rope_factor"] = validate_rope_factor(body["rope_factor"])
+        except ValueError as exc:
+            raise errors.ApiError(400, str(exc), param="rope_factor") from exc
     return out
 
 
@@ -1140,24 +1148,29 @@ def _check_the_first_picture(door, params: Dict[str, Any]) -> None:
         raise errors.ApiError(400, str(refused), param="picture_first" if "picture_first" in params else "aspect_ratio") from refused
 
 
-#: the images and the video a video request gives: the key of its body, the engine's name for it, its kind and the
-#: extension of a file that states none
+#: the images and the video a video request gives (`video` is `input_video`, by its other name): the key of its body, the
+#: engine's name for it, its kind and the extension of a file that states none
 _VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "last_image_path", "image", ".png"),
-                ("input_video", "video", "video", ".mp4"))
+                ("input_video", "video_path", "video", ".mp4"), ("video", "video_path", "video", ".mp4"),
+                ("mask_image", "mask_path", "image", ".png"))
 
 
 def videos_generations(door, handler, body) -> Any:
-    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video`, with
-    `input_video_at` and `input_video_frames` for a model told a part of it)."""
+    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video` or `video`,
+    with `input_video_at` and `input_video_frames` for a model told a part of it, and `mask_image` for one that edits
+    what a mask shows)."""
     from neurobrix.serving.openai_api.media_params import check_strength, served_capabilities, spool_data_url
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
     if served.family != "video":
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
-    if body.get("input_video") is not None and "v2v" not in (served_capabilities(door).get("modes", {}).get("supported") or []):
-        _log.info(f"input_video is not read by {model}: ignored")
-        body = {key: given for key, given in body.items() if key != "input_video"}
+    if body.get("input_video") is not None and body.get("video") is not None:
+        raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
+    given_video = any(body.get(key) is not None for key in ("input_video", "video"))
+    if given_video and "v2v" not in (served_capabilities(door).get("modes", {}).get("supported") or []):
+        _log.info(f"the video given is not read by {model}: ignored")
+        body = {key: given for key, given in body.items() if key not in ("input_video", "video")}
     if not isinstance(body.get("prompt"), str) or not body["prompt"]:
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
@@ -1166,14 +1179,16 @@ def videos_generations(door, handler, body) -> Any:
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
     params: Dict[str, Any] = {"prompt": body["prompt"]}
-    for key, name in (("strength", "strength"), ("input_video_at", "video_at"), *(file[:2] for file in _VIDEO_FILES)):
+    files = [file for file in _VIDEO_FILES if body.get(file[0]) is not None]
+    for key, name in (("strength", "strength"), ("input_video_at", "video_at"), *(file[:2] for file in files)):
         if body.get(key) is not None:
             params[name] = body[key]
     _parse_size(body, params)
     for k, dst, typ, lo in (
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1), ("input_video_frames", "video_frames", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
-        ("image_guidance_scale", "image_cfg", float, 0), ("seed", "seed", int, None),
+        ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
+        ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
     ):
         v = _number(body, k, typ, lo)
         if v is not None:
@@ -1183,7 +1198,7 @@ def videos_generations(door, handler, body) -> Any:
     mode = params["mode"] = _what_the_model_reads(door, params)
     _check_the_first_picture(door, params)
     check_strength(door, params)
-    files = [file for file in _VIDEO_FILES if file[1] in params]
+    files = [file for file in files if file[1] in params]
     spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None
     try:
         for key, name, kind, extension in files:
@@ -1419,8 +1434,8 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
     if not isinstance(upload, tuple):
         raise errors.ApiError(400, "`file` (multipart/form-data) is required", param="file")
     filename, raw = upload
-    read = {name: value for name, value in (("audio_path", filename or "file"), ("prompt", prompt), ("language", language),
-                                            ("task", task)) if value}
+    read = {"audio_path": "file", **{name: value for name, value in (("prompt", prompt), ("language", language), ("task", task))
+                                     if value}}
     _what_the_model_reads(door, read)
     spoken = {name: read[name] for name in ("language", "task") if name in read}
     if default_task and "task" not in spoken:

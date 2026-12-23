@@ -174,6 +174,9 @@ def cmd_serve(args):
 
     try:
         extra_kw = _build_daemon_kwargs(max_context, int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+        if getattr(args, "rope_factor", None) is not None:
+            from neurobrix.core.runtime.long_context import validate_rope_factor
+            extra_kw["rope_factor"] = validate_rope_factor(args.rope_factor)
         max_concurrent = getattr(args, "max_concurrent", 1)
         if max_concurrent != 1:
             extra_kw["max_concurrent"] = max_concurrent          # validated by the daemon (an integer >= 1)
@@ -314,12 +317,15 @@ def accel_runtime_kwargs_from(obj) -> dict:
     return out
 
 
-def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None) -> dict:
+def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None, rope_factor=None) -> dict:
     from neurobrix.core.state.price import validate_ssd_stream_budget_mb
     kw = {"max_context": max_context} if max_context is not None else {}
     budget = validate_ssd_stream_budget_mb(ssd_stream_budget_mb)
     if budget > 0:
         kw["ssd_stream_budget_mb"] = budget
+    if rope_factor is not None:
+        from neurobrix.core.runtime.long_context import validate_rope_factor
+        kw["rope_factor"] = validate_rope_factor(rope_factor)
     if kv_kwargs:
         kw.update(kv_kwargs)
     return kw
@@ -327,7 +333,7 @@ def _build_daemon_kwargs(max_context, ssd_stream_budget_mb: int, kv_kwargs=None)
 
 def _daemon_swap_reason(
     st: dict, current_model: str | None, model_name: str, resolved_mode: str,
-    hardware_id, max_context, kv_kwargs: dict,
+    hardware_id, max_context, kv_kwargs: dict, rope_factor=None,
 ) -> str:
     """Summarize why an already-running daemon is being replaced."""
     reasons = []
@@ -345,10 +351,12 @@ def _daemon_swap_reason(
         reasons.append("drop_original_weights changed")
     if st.get("mode") != resolved_mode:
         reasons.append(f"mode {st.get('mode')} -> {resolved_mode}")
+    if rope_factor is not None and (st.get("rope_factor") is None or float(st["rope_factor"]) != float(rope_factor)):
+        reasons.append(f"rope_factor {st.get('rope_factor')} -> {rope_factor}")
     return ", ".join(reasons) or "configuration changed"
 
 
-def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict) -> bool:
+def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context, kv_kwargs: dict, rope_factor=None) -> bool:
     """True when the running daemon matches model, mode, hardware, context, and accel flags in both directions."""
     req_qw = kv_kwargs.get("quantize_weights") or "none"
     req_spec = kv_kwargs.get("speculative") or "none"
@@ -358,6 +366,7 @@ def _can_reuse_daemon(st: dict, model_name: str, mode, hardware_id, max_context,
         and (mode is None or st.get("mode") == mode)
         and (hardware_id is None or st.get("hardware") == hardware_id)
         and (max_context is None or st.get("max_context") == max_context)
+        and (rope_factor is None or (st.get("rope_factor") is not None and float(st["rope_factor"]) == float(rope_factor)))
         and req_qw == (st.get("quantize_weights") or "none")
         and req_spec == (st.get("speculative") or "none")
         and req_drop == bool(st.get("drop_original_weights", False))
@@ -372,6 +381,7 @@ def ensure_serving(
     max_context=None,
     accept_slow: bool = False,
     ssd_stream_budget_mb: int = 0,
+    rope_factor=None,
     **kv_kwargs,
 ) -> str:
     """Ensure a serving daemon is running with `model_name` (and `mode`/`hardware_id` if explicitly requested).
@@ -397,7 +407,7 @@ def ensure_serving(
     if daemon_running:
         st = _query_running_daemon()
         current_model = st.get("model")
-        if _can_reuse_daemon(st, model_name, mode, hardware_id, max_context, kv_kwargs):
+        if _can_reuse_daemon(st, model_name, mode, hardware_id, max_context, kv_kwargs, rope_factor=rope_factor):
             return "reused"
 
     if mode is None:
@@ -416,7 +426,7 @@ def ensure_serving(
 
     action = "started"
     if daemon_running:
-        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, hardware_id, max_context, kv_kwargs)
+        reason_str = _daemon_swap_reason(st, current_model, model_name, resolved_mode, hardware_id, max_context, kv_kwargs, rope_factor=rope_factor)
         log.info(
             f"[Serve] Auto-swapping daemon from {current_model or 'unknown'} to {model_name} "
             f"({reason_str}; unloading VRAM cleanly)..."
@@ -429,7 +439,7 @@ def ensure_serving(
         action = "swapped"
 
     log.info(f"[Serve] Auto-starting daemon for {model_name} (mode={resolved_mode})...")
-    daemon_kwargs = _build_daemon_kwargs(max_context, ssd_stream_budget_mb, kv_kwargs)
+    daemon_kwargs = _build_daemon_kwargs(max_context, ssd_stream_budget_mb, kv_kwargs, rope_factor=rope_factor)
 
     _start_with_slow_consent(
         lambda allow_slow: ServingDaemon(

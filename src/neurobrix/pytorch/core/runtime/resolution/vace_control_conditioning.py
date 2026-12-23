@@ -96,9 +96,9 @@ def build_control(ctx: Any, spec: dict) -> Optional[torch.Tensor]:
     return control
 
 
-def build_scale(spec: dict, device, dtype) -> torch.Tensor:
-    """control_hidden_states_scale = ones(len(vace_layers))."""
-    return torch.ones(len(spec["vace_layers"]), device=device, dtype=dtype)
+def build_scale(spec: dict, device, dtype, scale: float) -> torch.Tensor:
+    """control_hidden_states_scale = full(len(vace_layers), scale) (Amendment 63 section 2)."""
+    return torch.full((len(spec["vace_layers"]),), float(scale), device=device, dtype=dtype)
 
 
 def batch_for_cfg(control: torch.Tensor) -> torch.Tensor:

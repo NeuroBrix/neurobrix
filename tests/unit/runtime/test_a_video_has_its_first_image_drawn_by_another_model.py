@@ -70,7 +70,10 @@ def test_a_ratio_alone_sizes_the_video_and_draws_nothing():
     ({"picture_first": True, "input_image": "a.png"}, "--input-image"), ({"picture_first": True, "last_image": "a.png"}, "--last-image"),
     ({"picture_first": True, "video": "a.mp4"}, "--video"), ({"aspect_ratio": "21:9"}, "2.39:1, 2:1, 16:9"),
     ({"picture_first": True, "height": 480, "width": 832}, "16:9 192x336, 576x1024"),
-    ({"aspect_ratio": "1:1", "height": 192, "width": 336}, "at --aspect-ratio 1:1.*1:1 256x256, 768x768")])
+    ({"aspect_ratio": "1:1", "height": 256}, "--height 256 --width 336 is not"),
+    ({"aspect_ratio": "1:1", "width": 256}, "--height 192 --width 256 is not"),
+    ({"picture_first": True, "height": 1, "width": 2}, r"^--height 1 --width 2 is not a size of this model\. Its sizes, height x width: 2\.39:1 160x384"),
+    ({"aspect_ratio": "1:1", "height": 192, "width": 336}, r"at --aspect-ratio 1:1\. .*1:1 256x256, 768x768\.$")])
 def test_what_cannot_go_together_is_refused_naming_it(request_, said):
     with pytest.raises(P.SizeRefused, match=said):
         _asked(**request_)
@@ -85,6 +88,8 @@ def test_every_word_of_the_block_is_required(key):
 @pytest.mark.parametrize("changed, said", [
     ({"place": -1}, "'place' = -1"), ({"same_as_the_video": ["fps"]}, "'fps'"), ({"sizes": {}}, "'sizes' is empty"),
     ({"sizes": {"1:1": {"videos": [[256]], "picture": [768, 768]}}}, r"holds \[256\]"),
+    ({"sizes": {"1:1": {"videos": [256], "picture": [768, 768]}}}, "holds 256,"),
+    ({"sizes": {"1:1": {"videos": [[256, True]], "picture": [768, 768]}}}, r"holds \[256, True\]"),
     ({"sizes": {"1:1": {"videos": [[256, 256]], "picture": [768, 0]}}}, r"holds \[768, 0\]")])
 def test_a_block_the_contract_does_not_know_is_refused(changed, said):
     with pytest.raises(ContractRefusal, match=said):
@@ -92,8 +97,8 @@ def test_a_block_the_contract_does_not_know_is_refused(changed, said):
 
 
 def test_a_container_whose_own_size_is_in_no_row_is_refused():
-    with pytest.raises(ContractRefusal, match="100x100"):
-        _asked(defaults={**DEFAULTS, "height": 100, "width": 100}, aspect_ratio="1:1")
+    with pytest.raises(ContractRefusal, match="100x120"):
+        _asked(defaults={**DEFAULTS, "height": 100, "width": 120}, aspect_ratio="1:1")
 
 
 def test_the_painter_is_asked_the_video_s_prompt_steps_and_seed():
@@ -108,6 +113,16 @@ def test_the_painter_is_asked_the_video_s_prompt_steps_and_seed():
         "prompt": None, "steps": 8, "seed": 7, "cfg": 4.0, "height": 576, "width": 1024}
 
 
+def test_a_container_without_the_block_draws_nothing_and_says_so():
+    assert P.facts_of({"flow": {"type": "iterative_process"}}) is None
+    with pytest.raises(ContractRefusal, match="has no 'topology.json flow.picture_first'"):
+        _asked({"flow": {"type": "iterative_process"}}, aspect_ratio="1:1")
+
+
+def test_a_ratio_alone_goes_with_an_image():
+    assert _asked(aspect_ratio="1:1", input_image="a.png", video=None).video == (256, 256)
+
+
 def test_a_seed_left_to_chance_is_drawn_once_for_both_and_only_when_shared():
     request, chance = SimpleNamespace(seed=None), {**DEFAULTS, "seed": None}
     assert isinstance(P.seed_for_both(request, P.facts_of(_topology()), chance), int)
@@ -115,6 +130,10 @@ def test_a_seed_left_to_chance_is_drawn_once_for_both_and_only_when_shared():
     assert P.seed_for_both(request, alone, chance) is None
     first = P.asked(SimpleNamespace(picture_first=True), _topology(same_as_the_video=[]), DEFAULTS)
     assert set(P.drawing_request(first, SimpleNamespace(prompt="a", steps=9), DEFAULTS, 5)) == {"prompt", "cfg", "height", "width"}
+    without = {name: value for name, value in DEFAULTS.items() if name != "num_inference_steps"}
+    assert "steps" not in P.drawing_request(first, SimpleNamespace(prompt="a"), without, 5)
+    shared = P.asked(SimpleNamespace(picture_first=True), _topology(), DEFAULTS)
+    assert "seed" not in P.drawing_request(shared, SimpleNamespace(prompt="a"), DEFAULTS, None)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -138,7 +157,7 @@ def test_the_painter_s_package_carries_the_video_s_words_and_keeps_its_own():
     told = P.told_for_the_video(own, P.facts_of(_topology()))
     assert told.defaults == {"prompt_template": None, "guidance_scale": 3.5, "output_processing": {"rounding": "half_up", "normalize": True}}
     assert told.modules["scheduler"]["config"] == {**SCHEDULER, "time_shift_type": "linear", "base_shift": 1.0, "max_shift": 3.0}
-    assert told.modules["tokenizer"] == own.modules["tokenizer"]
+    assert told.modules["scheduler"]["type"] == "scheduler" and told.modules["tokenizer"] == own.modules["tokenizer"]
     assert own == _package()                                                      # the package read is not written in
 
 
@@ -238,6 +257,27 @@ def test_a_drawing_that_fails_gives_the_card_back(painter):
     with pytest.raises(RuntimeError, match="no room to draw"):
         run.draw("v100-16g", "compiled")
     assert painter.log[-1] == "painter unloaded"
+
+
+def test_a_run_that_consents_to_nothing_says_so_to_the_painter(painter, caplog):
+    first = P.asked(SimpleNamespace(picture_first=True), _topology(), DEFAULTS)
+    run = first_picture.FirstPictureRun(first, SimpleNamespace(prompt="a"), DEFAULTS)
+    assert run.request.accept_slow is False and run.request.ssd_stream_budget_mb == 0
+    with caplog.at_level("INFO"), run as held:
+        assert held is run
+        run.draw("v100-16g", "triton")
+    assert "some-painter draws the image the video starts on (1024x576)" in caplog.text
+
+
+def test_a_painter_removed_since_the_plan_is_refused_before_its_engine_is_made(painter, monkeypatch):
+    _, run = _run(picture_first=True)
+
+    def absent(name):
+        raise FileNotFoundError(name)
+    monkeypatch.setattr("neurobrix.cli.utils.find_model", absent)
+    with pytest.raises(FileNotFoundError, match="neurobrix import <org>/some-painter"):
+        run.draw("v100-16g", "triton")
+    assert painter.log == []
 
 
 def test_a_shadow_run_draws_nothing(painter, monkeypatch):

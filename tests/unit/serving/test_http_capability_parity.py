@@ -163,8 +163,8 @@ def test_videos_generations_t2v_i2v_v2v_and_refusal(tmp_path, monkeypatch):
     # a video is written to a file of its kind for the engine, and leaves with the request
     routes.videos_generations(door_v, h_v, {"model": "demo-video", "prompt": "waves", "input_video": b64_vid, "strength": 0.7})
     asked = calls[-1][1]
-    assert (asked["mode"], asked["strength"], Path(asked["video"]).name) == ("v2v", 0.7, "input_video.mp4")
-    assert not Path(asked["video"]).exists()
+    assert (asked["mode"], asked["strength"], Path(asked["video_path"]).name) == ("v2v", 0.7, "input_video.mp4")
+    assert not Path(asked["video_path"]).exists()
 
     # A model that reads no video ignores it
     door_no, h_no, calls_no = _fake_door(
@@ -211,7 +211,7 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
         door, _, _ = _fake_door(tmp_path / name, family=family, **kw)
         eng = InferenceEngine.__new__(InferenceEngine)
         eng._family, eng._pkg = family, door.daemon._engine.package
-        eng._container = SimpleNamespace(_cache_path=eng._pkg.cache_path)
+        eng._container = SimpleNamespace(_cache_path=eng._pkg.cache_path, cache_path=eng._pkg.cache_path)
         return eng
 
     inp, _ = _real("img", "image", topology=_diffusion(("dit", "vae_encoder"), "cfg"))._request_inputs(
@@ -239,8 +239,8 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert inp_t["global.speaker"] == "af_bella"
     assert inp_t["global.reference_audio"] == "/tmp/r.wav"
 
-    # Unwired keys (video_path, chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs
-    for dead_key in ("video_path", "chat_template_kwargs", "reference_audio_path"):
+    # Unwired keys (chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs (video_path is now wired)
+    for dead_key in ("chat_template_kwargs", "reference_audio_path"):
         with pytest.raises(ValueError, match="not read"):
             eng_vid._request_inputs("waves", _ReadKeys({dead_key: "x"}))
 

@@ -86,6 +86,18 @@ def test_what_cannot_be_made_is_refused_before_any_plan(planner, options, said):
     assert planner.seen == []
 
 
+def test_a_strength_the_mode_does_not_take_is_refused_before_any_plan(planner, monkeypatch):
+    asked = []
+
+    def refuse(mode, topology, strength, *, zero):
+        asked.append((mode, strength, zero))
+        raise ValueError("no such mode")
+    monkeypatch.setattr("neurobrix.core.flow.latent_conditioning.refuse_an_unserved_mode", refuse)
+    with pytest.raises(R._PlanGateRefusal, match="no such mode"):
+        R.plan_container(planner.path, _args("--strength", "0.5"), "triton")
+    assert asked == [(None, 0.5, False)] and planner.seen == []
+
+
 def test_a_painter_not_installed_is_refused_before_any_plan(planner, monkeypatch):
     def absent(name):
         raise FileNotFoundError(name)
@@ -171,3 +183,77 @@ def test_the_plan_s_record_holds_both_and_leaves_no_image(monkeypatch, planner):
                                                 total_weights_hint=None)
     assert record["model"] == "V" and record["first_picture"]["model"] == "some-painter"
     assert list(planner.work.iterdir()) == []
+
+
+def test_a_plan_as_data_names_the_context_and_the_painter(monkeypatch):
+    seen = []
+    monkeypatch.setattr(R._branch_door, "names", lambda *a, **k: (None, lambda plan: {"strategy": plan}))
+    monkeypatch.setattr("neurobrix.cli.json_out.emit", lambda name, record: seen.append((name, record)))
+    drawing = types.SimpleNamespace(facts=types.SimpleNamespace(container="P"), planned={"execution_plan": "painter's"})
+    args = types.SimpleNamespace(json=True, model="V")
+    assert R._say_the_plan(args, {"context": None, "execution_plan": "video's", "first_picture": drawing}) == 0
+    assert R._say_the_plan(args, {"context": {"tokens": 9}, "execution_plan": "text's", "first_picture": None}) == 0
+    assert seen == [("explain-plan", {"model": "V", "strategy": "video's", "first_picture": {"model": "P", "strategy": "painter's"}}),
+                    ("explain-plan", {"model": "V", "strategy": "text's", "context": {"tokens": 9}})]
+
+
+def test_the_plan_command_says_the_picture_and_its_memory(monkeypatch, capsys):
+    monkeypatch.setattr(plan_command, "choose_engine", lambda args, log: "triton")
+    record = {"model": "V", "family": "video", "mode": "triton", "hardware_id": "card", "download_size_bytes": None,
+              "total_weights_bytes": 1, "memory_need_mb": 9.0, "card_memory_mb": None, "strategy": "single_gpu",
+              "strategy_tier": "a", "strategy_label": "b", "components": [], "needs_consent": False}
+    for drawn in ({}, {"first_picture": {"model": "P", "memory_need_mb": 9.0, "strategy": "zero3"}}):
+        monkeypatch.setattr(plan_command, "plan_model", lambda *a, _drawn=drawn, **k: {**record, **_drawn})
+        assert plan_command.cmd_plan(create_parser().parse_args(["plan", "V"])) == 0
+        assert ("drawn first by P, then unloaded: 9 MB, zero3" in capsys.readouterr().out) is bool(drawn)
+
+
+@pytest.mark.parametrize("options, height, width, frames, told", [
+    (("--input-image", "a.png"), 16, 24, None, (False, 0)), (("--input-image", "a.png", "--height", "16"), 16, 24, 17, (True, 17)),
+    (("--last-image", "b.png", "--width", "24"), 16, 24, 17, (True, 17))])
+def test_a_run_prepares_its_images_as_it_was_asked(monkeypatch, tmp_path, options, height, width, frames, told):
+    """What the run hands the preparation: whether a size was asked for (a side is enough), the frames it resolved; then
+    the rest of the request joins the inputs."""
+    plan = types.SimpleNamespace(strategy="single_gpu", components={}, total_memory_mb=5.0, host_footprint=None)
+    pkg = types.SimpleNamespace(topology={"flow": {}}, manifest={"model_name": "V"}, defaults={}, cache_path=tmp_path)
+    monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda model: model)
+    monkeypatch.setattr(R, "_settle_before_any_work", lambda args: None)
+    monkeypatch.setattr(R, "_dispatch_served_or_guard_ephemeral", lambda args, turns: None)
+    monkeypatch.setattr(R, "find_model", lambda model: tmp_path)
+    monkeypatch.setattr("neurobrix.cli.engine_choice.choose_engine", lambda args, log: "compiled")
+    monkeypatch.setattr(R._branch_door, "module", lambda *a, **k: types.SimpleNamespace(RuntimeExecutor=None))
+    monkeypatch.setattr(R._branch_door, "names", lambda *a, **k: (lambda plan: "", None))
+    monkeypatch.setattr(R, "plan_container", lambda *a, **k: {
+        "container": None, "manifest": {}, "family": "video", "mode": "i2v", "cache_path": tmp_path, "context": None,
+        "hw_profile": types.SimpleNamespace(cpu=None, id="card"), "cached_defaults": {}, "execution_plan": plan,
+        "input_config": types.SimpleNamespace(height=height, width=width, num_frames=frames), "first_picture": None})
+    monkeypatch.setattr(R, "plan_why_unsaid", lambda plan: None)
+    monkeypatch.setattr("neurobrix.cli.slow_consent.gate_run_plan", lambda *a, **k: None)
+    monkeypatch.setattr("neurobrix.core.runtime.loader.NBXRuntimeLoader", lambda: types.SimpleNamespace(load=lambda path: pkg))
+    seen = []
+    monkeypatch.setattr("neurobrix.core.module.vision.input_processor.prepare_image_inputs",
+                        lambda *a, **k: seen.append((k["size_asked"], k["num_frames"])) or {"global.image": None})
+
+    class Joined(Exception):
+        """The rest of the request is asked for."""
+
+    def joined(args, inputs):
+        assert "global.image" in inputs
+        raise Joined
+    monkeypatch.setattr(R, "_attach_input_video", lambda *a: None)
+    monkeypatch.setattr(R, "_attach_run_conditioning_inputs", joined)
+    with pytest.raises(Joined):
+        R.cmd_run(_args(*options))
+    assert seen == [told]
+
+
+def test_the_command_line_reads_the_options_of_a_video():
+    asked = _args("--last-image", "b.png", "--video", "a.mp4", "--video-at", "end", "--video-frames", "9")
+    assert (asked.last_image, asked.video, asked.video_at, asked.video_frames) == ("b.png", "a.mp4", "end", 9)
+    with pytest.raises(SystemExit):
+        _args("--video-at", "middle")
+
+
+@pytest.mark.parametrize("given, held", [((), None), (("a",), "a"), (("a", "b", "c"), ["a", "b", "c"])])
+def test_an_option_given_again_joins_the_ones_before(given, held):
+    assert _args(*(word for one in given for word in ("--reference-audio", one))).reference_audio == held
