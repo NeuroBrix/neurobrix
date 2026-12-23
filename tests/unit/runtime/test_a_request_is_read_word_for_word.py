@@ -106,3 +106,34 @@ def test_a_render_is_named_by_the_image_it_was_given(monkeypatch, branch):
         variable_resolver=SimpleNamespace(get=lambda name, default=None: held.get(name, default))))
     named = handler._open_checkpoint(flow, 4)
     assert named["engine"] == {"pytorch": "compiled", "triton": "triton"}[branch] and len(named["global.image"]) == 64
+
+
+def test_a_plan_is_asked_with_every_word_that_changes_the_passes_or_the_size():
+    from neurobrix.serving.request_plan import request_of
+    said = {name: object() for name in ("num_images", "pag_scale", "guidance_mode", "negative_prompt", "tile", "tile_pad",
+                                        "tile_overlap", "patches_size", "padding", "pre_pad", "mode", "input_video")}
+    asked = request_of(said)
+    assert {name: getattr(asked, name) for name in said} == said and request_of({}).negative_prompt is None
+
+
+@pytest.mark.parametrize("mode", ["inpaint", "reference"])
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_image_kept_in_part_starts_as_its_own_mode_says(monkeypatch, branch, mode):
+    from neurobrix.core.flow import latent_conditioning
+    from neurobrix.core.runtime.resolution import latent_statistics
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler as handler
+    else:
+        pytest.importorskip("nbxtensor")
+        from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as handler
+    noise, picture = SimpleNamespace(dim=lambda: 4), SimpleNamespace(dim=lambda: 4, of="the picture")
+    driver = SimpleNamespace(timesteps=[3, 2, 1])
+    monkeypatch.setattr(latent_conditioning, "has_vace_control", lambda *a: False)
+    monkeypatch.setattr(latent_conditioning, "latent_start", lambda *a: ("vae_encoder", picture, 1, 0.6))
+    monkeypatch.setattr(latent_statistics, "latent_scale", lambda root, name: (root, name))
+    flow = SimpleNamespace(_pixart_mode=mode, _condition_pixart_masked_latents=lambda *a: a, ctx=SimpleNamespace(
+        pkg=SimpleNamespace(cache_path="root", topology={}, manifest={}),
+        variable_resolver=SimpleNamespace(get=lambda name, default=None: default)))
+    started = handler._maybe_condition_vae_latents(flow, noise, "global.latents", driver, 3)
+    assert started == (picture, noise, driver, 0.6, ("root", "vae_encoder"), "global.latents")

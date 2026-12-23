@@ -35,6 +35,8 @@ def _defaults(scale, low):
 
 
 def _engine_guides(branch, root, scale, low=None, topology=TOPOLOGY, **resolved):
+    if branch == "pytorch":
+        pytest.importorskip("torch")
     module, name = BRANCHES[branch]
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(topology=topology, defaults=_defaults(scale, low), cache_path=root, manifest={}),

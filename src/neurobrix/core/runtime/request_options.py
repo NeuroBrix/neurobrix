@@ -351,9 +351,7 @@ def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
     """A negative prompt has a pass of its own only where a denoiser makes more than one at the request's scales, or
     where a model that takes its scale as an input can be guided by two passes instead (the prompt asks for them)."""
     from neurobrix.core.cfg_steps import DIFFUSION_FLOW
-    from neurobrix.core.guidance_cascade import asked_guidance, diffusion_passes, two_pass_guidance
-    if two_pass_guidance(m.defaults):
-        return True
+    from neurobrix.core.guidance_cascade import asked_guidance, diffusion_passes
     if m.flow.get("type") != DIFFUSION_FLOW:
         return False
     images = _starts_from_an_image(m, given) or "video" in given

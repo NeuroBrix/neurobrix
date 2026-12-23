@@ -18,8 +18,10 @@ from neurobrix.core.flow.picture_start import picture_start, zero_is_a_strength
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.module.vision.input_processor import conditioning_image_size, prepare_image_inputs
 from neurobrix.core.runtime.render_checkpoint import asked_of
-from tests.unit.flow.denoising_loop import BRANCHES, FLOW, PLAIN, Loop, numbers, put_under_the_triton_flows, tensor
-from tests.unit.run_draws import Stream, unarmed  # noqa: F401
+
+pytest.importorskip("torch")
+from tests.unit.flow.denoising_loop import BRANCHES, FLOW, PLAIN, Loop, numbers, put_under_the_triton_flows, tensor  # noqa: E402
+from tests.unit.run_draws import Stream, unarmed  # noqa: E402,F401
 
 START = {"condition_component": "vae_encoder", "first_step": "floor_of_steps_left", "mix": "flow_interpolation",
          "size_without_request": {"multiple": 16, "cut": "top_left"}}
