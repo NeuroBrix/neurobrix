@@ -922,7 +922,8 @@ def test_qa_fixes_torch_free_store_http_control_task_and_defaults(tmp_path, monk
         assert "global.image" not in vace_inputs
 
 
-def _write_mini_component(cdir: Path, name: str, in_specs, out_specs, ops_dict, exec_order, extra_tensors=None):
+
+def _write_mini_component(cdir: Path, name: str, in_specs, out_specs, ops_dict, exec_order, weights=None, extra_tensors=None):
     import json
     from safetensors.numpy import save_file as _save_st
 
@@ -933,10 +934,12 @@ def _write_mini_component(cdir: Path, name: str, in_specs, out_specs, ops_dict, 
         "interface": {"inputs": [n for n, _ in in_specs], "outputs": [n for n, _ in out_specs]},
         "weights_size_mb": 0.1, "activation_memory_mb": 0.1,
     }), encoding="utf-8")
+    w_dict = weights if weights is not None else {"conv.bias": np.zeros((1,), dtype=np.float32)}
     tensors = {f"input::{n}": {"input_name": n, "dtype": "float32", "shape": sh} for n, sh in in_specs}
-    tensors["weight::conv.bias"] = {"type": "weight", "weight_name": "conv.bias", "dtype": "float32", "shape": [1]}
-    for idx, (_, sh) in enumerate(out_specs):
-        tensors[f"op::out_{idx}"] = {"dtype": "float32", "shape": sh}
+    for wn, arr in w_dict.items():
+        tensors[f"param::{wn}"] = {"type": "weight", "weight_name": wn, "dtype": "float32", "shape": list(arr.shape)}
+    for idx_o, (_, sh) in enumerate(out_specs):
+        tensors[f"op::out_{idx_o}"] = {"dtype": "float32", "shape": sh}
     if extra_tensors:
         tensors.update(extra_tensors)
     (comp_dir / "graph.json").write_text(json.dumps({
@@ -945,20 +948,21 @@ def _write_mini_component(cdir: Path, name: str, in_specs, out_specs, ops_dict, 
         "output_tensor_ids": [f"op::out_{i}" for i in range(len(out_specs))],
         "tensors": tensors, "ops": ops_dict, "execution_order": exec_order,
     }), encoding="utf-8")
-    _save_st({"conv.bias": np.zeros((1,), dtype=np.float32)}, str(comp_dir / "weights" / "model.safetensors"))
-    (comp_dir / "weights.safetensors.index.json").write_text(
-        json.dumps({"weight_map": {"conv.bias": "model.safetensors"}, "weight_sizes": {"conv.bias": 4}}), encoding="utf-8"
-    )
-    (comp_dir / "weights_index.json").write_text(
-        json.dumps({"tensors": {"conv.bias": {"size_bytes": 4, "dtype": "float32", "shape": [1], "shard": "model.safetensors"}}}),
-        encoding="utf-8",
-    )
+    _save_st({k: np.ascontiguousarray(v, dtype=np.float32) for k, v in w_dict.items()}, str(comp_dir / "weights" / "model.safetensors"))
+    (comp_dir / "weights.safetensors.index.json").write_text(json.dumps({
+        "weight_map": {k: "model.safetensors" for k in w_dict},
+        "weight_sizes": {k: int(v.nbytes) for k, v in w_dict.items()},
+    }), encoding="utf-8")
+    (comp_dir / "weights_index.json").write_text(json.dumps({
+        "tensors": {k: {"size_bytes": int(v.nbytes), "dtype": "float32", "shape": list(v.shape), "shard": "model.safetensors"} for k, v in w_dict.items()},
+    }), encoding="utf-8")
 
 
 @pytest.mark.parametrize("mode", ["compiled", "triton"])
 def test_real_companion_container_e2e_no_mocks(mode, tmp_path):
     """QA Blocker 1 + Carbon Point 2/4: ZERO-MOCK E2E of both a real mini `preparer` container and a real mini
-    `face_restoration` container (2 frames via FaceEnhancementSession with run_stream cleared between frames)."""
+    `face_restoration` container (1 real face detected -> restorer with noise_0 + parser + paste, 2 frames via
+    FaceEnhancementSession with run_stream cleared between frames, bit-exact reproducible)."""
     import json
     from neurobrix.core.module.vision.face_restoration import FaceEnhancementSession
     from neurobrix.core.module.vision.vace_prepare_chain import run_companion_container
@@ -1006,7 +1010,7 @@ def test_real_companion_container_e2e_no_mocks(mode, tmp_path):
     assert out["global.prepared_frames"][0].shape == (16, 16, 3)
     assert int(out["global.prepared_frames"][0][0, 0, 0]) == 128
 
-    # 2. Real mini face_restoration container (3 components, 2 noise inputs in graph.json) via FaceEnhancementSession
+    # 2. Real mini face_restoration container (64x64, 168 priors, 1 REAL FACE detected -> restorer + parser + paste!)
     fdir = tmp_path / mode / "MiniFace"
     (fdir / "runtime").mkdir(parents=True)
     (fdir / "manifest.json").write_text(json.dumps({
@@ -1032,62 +1036,84 @@ def test_real_companion_container_e2e_no_mocks(mode, tmp_path):
         },
         "connections": [], "variables": {},
     }), encoding="utf-8")
-    # Detector returns 3 zero-score tensors (42 priors for 32x32) via aten::zeros_like / aten::relu
+
+    # Detector weights: 168 priors for 64x64; prior 164 has score 0.99 (>0.97) and 5 spaced landmarks (eye_dist >= 10)
+    w_boxes = np.zeros((1, 168, 4), dtype=np.float32)
+    w_scores = np.zeros((1, 168, 2), dtype=np.float32)
+    w_scores[0, 164, 1] = 0.99
+    w_lmks = np.zeros((1, 168, 10), dtype=np.float32)
+    w_lmks[0, 164] = [-1.5, -1.5, 1.5, -1.5, 0.0, 0.0, -1.0, 1.5, 1.0, 1.5]
     _write_mini_component(
-        fdir, "face_detector", [("image", [1, 3, 32, 32])],
-        [("boxes", [1, 42, 4]), ("scores", [1, 42, 2]), ("landmarks", [1, 42, 10])],
+        fdir, "face_detector", [("image", [1, 3, 64, 64])],
+        [("boxes", [1, 168, 4]), ("scores", [1, 168, 2]), ("landmarks", [1, 168, 10])],
         {
-            "op0": {"op_type": "aten::mul", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::t0"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}, {"type": "scalar", "value": 0.0}]}},
-            "op1": {"op_type": "aten::reshape", "input_tensor_ids": ["op::t0"], "output_tensor_ids": ["op::flat"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::t0"}, {"type": "list", "value": [1, 3072]}]}},
-            "op2": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s0"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 168}]}},
-            "op3": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s0"], "output_tensor_ids": ["op::out_0"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s0"}, {"type": "list", "value": [1, 42, 4]}]}},
-            "op4": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s1"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 84}]}},
-            "op5": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s1"], "output_tensor_ids": ["op::out_1"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s1"}, {"type": "list", "value": [1, 42, 2]}]}},
-            "op6": {"op_type": "aten::slice", "input_tensor_ids": ["op::flat"], "output_tensor_ids": ["op::s2"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::flat"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 420}]}},
-            "op7": {"op_type": "aten::reshape", "input_tensor_ids": ["op::s2"], "output_tensor_ids": ["op::out_2"],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": "op::s2"}, {"type": "list", "value": [1, 42, 10]}]}},
+            "op_z": {"op_type": "aten::mean", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::m0"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}]}},
+            "op_z0": {"op_type": "aten::mul", "input_tensor_ids": ["op::m0"], "output_tensor_ids": ["op::z0"],
+                      "attributes": {"args": [{"type": "tensor", "tensor_id": "op::m0"}, {"type": "scalar", "value": 0.0}]}},
+            "op_b": {"op_type": "aten::add", "input_tensor_ids": ["param::block.0.conv.bias", "op::z0"], "output_tensor_ids": ["op::out_0"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "param::block.0.conv.bias"}, {"type": "tensor", "tensor_id": "op::z0"}]}},
+            "op_s": {"op_type": "aten::add", "input_tensor_ids": ["param::block.1.conv.bias", "op::z0"], "output_tensor_ids": ["op::out_1"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "param::block.1.conv.bias"}, {"type": "tensor", "tensor_id": "op::z0"}]}},
+            "op_l": {"op_type": "aten::add", "input_tensor_ids": ["param::block.2.conv.bias", "op::z0"], "output_tensor_ids": ["op::out_2"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "param::block.2.conv.bias"}, {"type": "tensor", "tensor_id": "op::z0"}]}},
         },
-        ["op0", "op1", "op2", "op3", "op4", "op5", "op6", "op7"],
-        extra_tensors={
-            "op::t0": {"dtype": "float32", "shape": [1, 3, 32, 32]},
-            "op::flat": {"dtype": "float32", "shape": [1, 3072]},
-            "op::s0": {"dtype": "float32", "shape": [1, 168]},
-            "op::s1": {"dtype": "float32", "shape": [1, 84]},
-            "op::s2": {"dtype": "float32", "shape": [1, 420]},
-        },
+        ["op_z", "op_z0", "op_b", "op_s", "op_l"],
+        weights={"block.0.conv.bias": w_boxes, "block.1.conv.bias": w_scores, "block.2.conv.bias": w_lmks},
+        extra_tensors={"op::m0": {"dtype": "float32", "shape": []}, "op::z0": {"dtype": "float32", "shape": []}},
     )
+    # Restorer: output = image * 0.0 + mean(noise_0) * 5.0 (clamped in decode_restored_face to [-1, 1]) -> depends on noise_0!
     _write_mini_component(
         fdir, "face_restorer",
         [("image", [1, 3, 512, 512]), ("noise_0", [1, 1, 4, 4]), ("noise_1", [1, 1, 8, 8])],
         [("restored", [1, 3, 512, 512])],
-        {"op": {"op_type": "aten::relu", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::out_0"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}]}}},
-        ["op"],
+        {
+            "op_z": {"op_type": "aten::mul", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::z_img"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}, {"type": "scalar", "value": 0.0}]}},
+            "op_nm": {"op_type": "aten::mean", "input_tensor_ids": ["input::noise_0"], "output_tensor_ids": ["op::n_mean"],
+                      "attributes": {"args": [{"type": "tensor", "tensor_id": "input::noise_0"}]}},
+            "op_ns": {"op_type": "aten::mul", "input_tensor_ids": ["op::n_mean"], "output_tensor_ids": ["op::n_scaled"],
+                      "attributes": {"args": [{"type": "tensor", "tensor_id": "op::n_mean"}, {"type": "scalar", "value": 5.0}]}},
+            "op_out": {"op_type": "aten::add", "input_tensor_ids": ["op::z_img", "op::n_scaled"], "output_tensor_ids": ["op::out_0"],
+                       "attributes": {"args": [{"type": "tensor", "tensor_id": "op::z_img"}, {"type": "tensor", "tensor_id": "op::n_scaled"}]}},
+        },
+        ["op_z", "op_nm", "op_ns", "op_out"],
+        extra_tensors={
+            "op::z_img": {"dtype": "float32", "shape": [1, 3, 512, 512]},
+            "op::n_mean": {"dtype": "float32", "shape": []},
+            "op::n_scaled": {"dtype": "float32", "shape": []},
+        },
     )
+    # Parser: [1, 19, 512, 512] with channel 1 = 10.0 (class 1 -> 255 in class_values -> active face mask!)
+    w_parse = np.zeros((1, 19, 1, 1), dtype=np.float32)
+    w_parse[0, 1, 0, 0] = 10.0
     _write_mini_component(
-        fdir, "face_parser", [("image", [1, 3, 512, 512])], [("logits", [1, 3, 512, 512])],
-        {"op": {"op_type": "aten::relu", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::out_0"],
-                "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}]}}},
-        ["op"],
+        fdir, "face_parser", [("image", [1, 3, 512, 512])], [("logits", [1, 19, 512, 512])],
+        {
+            "op_s": {"op_type": "aten::slice", "input_tensor_ids": ["input::image"], "output_tensor_ids": ["op::ch0"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "input::image"}, {"type": "scalar", "value": 1}, {"type": "scalar", "value": 0}, {"type": "scalar", "value": 1}]}},
+            "op_z": {"op_type": "aten::mul", "input_tensor_ids": ["op::ch0"], "output_tensor_ids": ["op::z1"],
+                     "attributes": {"args": [{"type": "tensor", "tensor_id": "op::ch0"}, {"type": "scalar", "value": 0.0}]}},
+            "op_out": {"op_type": "aten::add", "input_tensor_ids": ["op::z1", "param::conv.weight"], "output_tensor_ids": ["op::out_0"],
+                       "attributes": {"args": [{"type": "tensor", "tensor_id": "op::z1"}, {"type": "tensor", "tensor_id": "param::conv.weight"}]}},
+        },
+        ["op_s", "op_z", "op_out"],
+        weights={"conv.weight": w_parse},
+        extra_tensors={"op::ch0": {"dtype": "float32", "shape": [1, 1, 512, 512]}, "op::z1": {"dtype": "float32", "shape": [1, 1, 512, 512]}},
     )
-    orig32 = np.full((32, 32, 3), 100, dtype=np.uint8)
-    bg32 = np.full((32, 32, 3), 100, dtype=np.uint8)
+    orig64 = np.full((64, 64, 3), 100, dtype=np.uint8)
+    bg64 = np.full((64, 64, 3), 100, dtype=np.uint8)
     from neurobrix import branch_door
     rs_mod = branch_door.module("run_stream", mode=mode)
     with FaceEnhancementSession(fdir, mode=mode, hardware_id=hwid, seed=42) as sess1:
-        f0_a = sess1.enhance(orig32, bg32, 1.0)
+        f0_a = sess1.enhance(orig64, bg64, 1.0)
         rs_mod.set_run_seed(None)  # simulate upscaler disarming global run_stream between frames!
-        f1_a = sess1.enhance(orig32, bg32, 1.0)
+        f1_a = sess1.enhance(orig64, bg64, 1.0)
         assert sess1._resolved_seed == 42 and sess1._session_gen is not None
     with FaceEnhancementSession(fdir, mode=mode, hardware_id=hwid, seed=42) as sess2:
-        f0_b = sess2.enhance(orig32, bg32, 1.0)
+        f0_b = sess2.enhance(orig64, bg64, 1.0)
         rs_mod.set_run_seed(None)
-        f1_b = sess2.enhance(orig32, bg32, 1.0)
-    assert np.array_equal(f0_a, f0_b) and np.array_equal(f1_a, f1_b)
+        f1_b = sess2.enhance(orig64, bg64, 1.0)
+    assert not np.array_equal(f0_a, bg64)  # 1 real face detected, restored, parsed, and pasted!
+    assert not np.array_equal(f0_a, f1_a)  # frame 1 drew the next noise from Generator(42)!
+    assert np.array_equal(f0_a, f0_b) and np.array_equal(f1_a, f1_b)  # bit-exact reproducible!
