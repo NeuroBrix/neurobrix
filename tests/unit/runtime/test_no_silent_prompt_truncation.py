@@ -735,3 +735,114 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
         seq_len: int = 8
     monkeypatch.setattr(request_plan, "_outgrows", lambda asked, planned, topo: False)
     assert request_plan._spoken_config({"prompt": _text_of_len(10), "max_tokens": 500}, _FakeCfg(), vv_defaults, vv_topo, vv_root) is None
+
+
+def test_kill_remaining_7_qa_mutants(tmp_path, monkeypatch):
+    """Kills the 7 remaining mutants noted by QA on hand-in 3267 (m551c.out):
+    1-3: generate_steps passes sound (audio_path), video (video_path), and enable_thinking into length check;
+    4-5: request_input_config passes system and --max-context with an image;
+    6: max_tokens: null uses decode_bound (message names no room to generate, not a literal 1);
+    7: tts_llm_token_ids explicitly passes padding=False to tokenizer.encode."""
+    from neurobrix.cli.commands.run import request_input_config
+    from neurobrix.core.runtime.steps import drain
+    from neurobrix.serving.engine import InferenceEngine
+
+    # Mutant 7: tts_llm_token_ids passes padding=False explicitly
+    seen_kw = {}
+    class _SpyTok:
+        def encode(self, text, **kw):
+            seen_kw.update(kw)
+            return [1, 2]
+    assert tts_llm_token_ids(_SpyTok(), "hi", templated=True) == [1, 2]
+    assert seen_kw == {"padding": False, "add_special_tokens": False}
+
+    # Mutant 6: max_tokens: null -> decode_bound ("leaves none to generate")
+    root_null = tmp_path / "mt_null_msg"
+    _, defaults_null = _make_lm_container(root_null, model_max_length=16, window=40, max_tokens=None, chat_mode=False)
+    with pytest.raises(ContextLengthExceeded, match="leaves none to generate"):
+        run_prompt_tokens(root_null, _text_of_len(40), defaults_null, None, chat_mode=False)
+
+    # Mutants 4 & 5: request_input_config with image passes system and --max-context
+    vlm_root = tmp_path / "cli_vlm_sys_ctx"
+    vlm_root.mkdir()
+    _write_char_tokenizer(vlm_root, model_max_length=128)
+    (vlm_root / "topology.json").write_text(json.dumps({
+        "flow": {"type": "vlm", "vlm": {"kind": "generic"}},
+        "modules": {"tokenizer": {"path": "modules/tokenizer"}},
+        "components": {},
+    }), encoding="utf-8")
+    (vlm_root / "runtime").mkdir()
+    (vlm_root / "runtime" / "defaults.json").write_text(json.dumps({
+        "max_tokens": 4, "lm_config": {"max_position_embeddings": 64},
+    }), encoding="utf-8")
+    (vlm_root / "modules" / "processor").mkdir(parents=True, exist_ok=True)
+    (vlm_root / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({"exif_transpose": False}), encoding="utf-8")
+    from PIL import Image
+    img_path = vlm_root / "img.png"
+    Image.new("RGB", (16, 16)).save(img_path)
+    vlm_manifest = {"model_name": "cli_vlm_sys_ctx", "family": "vlm", "modules": {"tokenizer": {"path": "modules/tokenizer"}}}
+
+    from neurobrix.pytorch.prism.flow_bindings import FlowBindings as PtFB
+    from neurobrix.triton.prism.flow_bindings import FlowBindings as TrFB
+    seen_asked = {}
+    def _spy_rows(self, asked):
+        seen_asked.update(asked)
+        return 20 + len(str(asked.get("global.system") or ""))
+    monkeypatch.setattr(PtFB, "prompt_rows", _spy_rows)
+    monkeypatch.setattr(TrFB, "prompt_rows", _spy_rows)
+
+    base_args = dict(
+        height=None, width=None, num_frames=None, input_image=str(img_path), last_image=None, input_video=None,
+        audio=None, fps=None, reference_audio=None, reference_text=None, speaker=None, language=None,
+        guidance_scale=None, mode=None, thinking=None, steps=None, speculative=None, quantize_weights=None, set=None,
+    )
+    # With --max-context=30 and system="ssssss" (6 chars): 20 + 6 = 26 + 4 == 30 passes
+    args_ok = SimpleNamespace(**base_args, prompt="hi", system="ssssss", max_tokens=4, chat_mode=None, max_context=30)
+    assert request_input_config(args_ok, vlm_manifest, "vlm", vlm_root).seq_len == 26
+    assert seen_asked.get("global.system") == "ssssss"
+    # With --max-context=29: 26 + 4 == 30 > 29 -> refused!
+    args_bad = SimpleNamespace(**base_args, prompt="hi", system="ssssss", max_tokens=4, chat_mode=None, max_context=29)
+    with pytest.raises(ContextLengthExceeded):
+        request_input_config(args_bad, vlm_manifest, "vlm", vlm_root)
+
+    # Mutants 1, 2, 3: generate_steps forwards audio_path (sound), video_path (video), and enable_thinking
+    eng = object.__new__(InferenceEngine)
+    eng.mode = "compiled"
+    eng.max_context = None
+    eng._is_loaded = True
+    eng._family = "vlm"
+    eng._device = "cpu"
+    vlm_topo = json.loads((vlm_root / "topology.json").read_text(encoding="utf-8"))
+    vlm_defaults = json.loads((vlm_root / "runtime" / "defaults.json").read_text(encoding="utf-8"))
+    eng._pkg = SimpleNamespace(defaults=vlm_defaults, topology=vlm_topo, manifest=vlm_manifest)
+    eng._container = SimpleNamespace(_cache_path=vlm_root)
+    eng._executor = SimpleNamespace(modules={"tokenizer": load_tokenizer_from_path(vlm_root / "modules" / "tokenizer", "v")}, kv_tier=None)
+    eng._plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=64, max_cache_len=64))
+    eng._settle = lambda prompt, kwargs: None
+    eng._plan_for = lambda asked: None
+    eng._release_cold_request = lambda: None
+    monkeypatch.setattr("neurobrix.serving.engine.device_sync", lambda dev: None)
+    from neurobrix import branch_door
+    monkeypatch.setattr(branch_door.module("core.runtime", "output_dispatch"), "extract_result", lambda *a, **kw: {"text": "ok"})
+    def _exec(inputs, **kw):
+        return {"text": "ok"}
+        yield
+    eng._execute_steps = _exec
+
+    fb_seen = {}
+    orig_init = PtFB.__init__
+    def _spy_init(self, topology, cache_path, name=None, **kw):
+        fb_seen.update(kw)
+        orig_init(self, topology, cache_path, name, **kw)
+    monkeypatch.setattr(PtFB, "__init__", _spy_init)
+    monkeypatch.setattr(PtFB, "prompt_rows", lambda self, asked: (fb_seen.setdefault("asked", {}).update(asked) or 10))
+
+    # Sound (audio_path) + enable_thinking passed to FlowBindings + prompt_rows
+    drain(eng.generate_steps("hi", audio_path="a.wav", enable_thinking=True, max_tokens=4))
+    assert fb_seen.get("sound_path") == "a.wav"
+    assert fb_seen["asked"].get("global.enable_thinking") is True
+
+    # Video (video_path) passed to FlowBindings (via _check_generate_context directly since _request_inputs does not accept video_path yet)
+    fb_seen.clear()
+    eng._check_generate_context("hi", {"video_path": "v.mp4"}, {"global.prompt": "hi", "global.max_tokens": 4})
+    assert fb_seen.get("video_path") == "v.mp4"
