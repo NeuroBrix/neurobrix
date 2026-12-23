@@ -20,16 +20,10 @@ Algorithm (standard tiktoken byte-level BPE):
 1. Split special-token strings out of the text first (they are emitted as their
    ids with no BPE), mirroring ``Encoding.encode(text, allowed_special="all")``.
 2. Split each remaining text segment into chunks with the model's pre-tokenizer
-   regex (``PAT_STR`` below).
+   regex, which the file does not hold: the container gives it (`split_pattern`).
 3. Within each chunk, byte-pair-merge by rank: repeatedly merge the adjacent
    pair whose merged bytes have the lowest rank, until no mergeable pair
    remains. The resulting pieces map directly to ids via ``mergeable_ranks``.
-
-Pre-tokenizer pattern
----------------------
-``PAT_STR`` is the pattern the creator of these files writes in its tokenizer (fish-speech@d3df5050
-``fish_speech/tokenizer.py:14-25``, ``FISH_TIKTOKEN_PATTERN``), clause for clause: each punctuation mark is a chunk of
-its own, and the clause ``\s+(\?!\S)`` matches a literal ``?!``, so a run of blanks stays one chunk.
 
 stdlib regex note
 -----------------
@@ -49,19 +43,6 @@ from neurobrix.core.module.tokenizer.json_bpe import CACHE_MAX_WORD_BYTES, CACHE
 import base64
 import json
 import re
-
-
-# The creator's own pattern (see the module docstring), its literal `\?!` included.
-PAT_STR = (
-    r"""(?i:'s|'t|'re|'ve|'m|'ll|'d)"""
-    r"""|\p{P}"""
-    r"""|[^\r\n\p{L}\p{N}]?\p{L}+"""
-    r"""|\p{N}"""
-    r"""| ?[^\s\p{L}\p{N}]+[\r\n]*"""
-    r"""|\s*[\r\n]+"""
-    r"""|\s+(\?!\S)"""
-    r"""|\s+"""
-)
 
 
 # ---------------------------------------------------------------------------
@@ -164,8 +145,8 @@ class PyTiktoken:
     def __init__(
         self,
         mergeable_ranks: Dict[bytes, int],
-        special_tokens: Optional[Dict[str, int]] = None,
-        pat_str: str = PAT_STR,
+        special_tokens: Optional[Dict[str, int]],
+        pat_str: str,
     ):
         self._ranks = mergeable_ranks
         self._decoder: Dict[int, bytes] = {v: k for k, v in mergeable_ranks.items()}
@@ -191,9 +172,10 @@ class PyTiktoken:
     def from_file(
         cls,
         tiktoken_path: str,
+        pat_str: str,
         special_tokens_path: Optional[str] = None,
     ) -> "PyTiktoken":
-        """Build from a ``*.tiktoken`` file (+ optional ``special_tokens.json``).
+        """Build from a ``*.tiktoken`` file, its split pattern (+ optional ``special_tokens.json``).
 
         If ``special_tokens_path`` is given it is read as a JSON ``{str: int}``
         mapping (the openaudio ``special_tokens.json`` format). If neither is
@@ -230,7 +212,7 @@ class PyTiktoken:
                 elif isinstance(info, int):
                     specials[name] = info
 
-        return cls(ranks, specials, PAT_STR)
+        return cls(ranks, specials, pat_str)
 
     # ----- core encoding ----------------------------------------------------
 

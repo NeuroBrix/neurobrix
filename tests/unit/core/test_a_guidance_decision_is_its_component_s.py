@@ -22,6 +22,7 @@ from neurobrix.core.cfg_steps import (NEUTRAL_SCALE, component_guides, guidance_
                                       neutral_scale_of)
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.guidance_cascade import guidance_cascade
+from tests.unit.decoder_facts import NEXT_TOKEN_PARTS, decoding
 
 
 def _profile(root, component, **config):
@@ -186,9 +187,7 @@ def test_save_audio_refuses_a_container_without_its_rate(branch, monkeypatch, tm
 
 # ── a next-token diffusion: its prediction head's formula sets the neutral scale ─────────────────────────────────
 
-NEXT_TOKEN = {"flow": {"type": "next_token_diffusion",
-                       "stages": [{"component": "lm", "execution": "forward"},
-                                  {"component": "head", "execution": "diffusion", "diffusion": {"condition_from": "lm"}}]}}
+NEXT_TOKEN = decoding("next_token_diffusion", "lm")
 
 
 @pytest.mark.parametrize("formula, scale, sequences", [
@@ -197,14 +196,26 @@ NEXT_TOKEN = {"flow": {"type": "next_token_diffusion",
 ])
 def test_a_next_token_diffusion_keeps_its_negative_context_off_its_neutral_scale(formula, scale, sequences, tmp_path):
     from neurobrix.core.runtime.lm_facts import decode_sequences
-    root = _profile(tmp_path, "head", cfg_formula=formula)
+    root = _profile(tmp_path, NEXT_TOKEN_PARTS["diffusion_head"], cfg_formula=formula)
     assert decode_sequences(NEXT_TOKEN, {"guidance_scale": scale}, None, root) == sequences
 
 
-def test_a_next_token_diffusion_names_one_head(tmp_path):
-    from neurobrix.core.runtime.lm_facts import decode_sequences
-    with pytest.raises(ContractRefusal, match="0 diffusion head"):
-        decode_sequences({"flow": {"type": "next_token_diffusion", "stages": []}}, {"guidance_scale": 1.3}, None, tmp_path)
+def test_a_next_token_diffusion_runs_the_five_parts_its_container_names():
+    from neurobrix.core.runtime.lm_facts import next_token_parts
+    named = {part: f"c{i}" for i, part in enumerate(("diffusion_head", "acoustic_tokenizer", "semantic_tokenizer",
+                                                     "acoustic_connector", "semantic_connector"))}
+
+    def parts(**given):
+        return next_token_parts(decoding("next_token_diffusion", "lm", components=named.values(), next_token_diffusion={
+            "components": {k: v for k, v in {**named, **given}.items() if v is not None}}))
+    assert parts()._asdict() == named
+    for part in named:
+        with pytest.raises(ContractRefusal, match=f"components has no '{part}'"):
+            parts(**{part: None})
+    with pytest.raises(ContractRefusal, match="components 'acoustic_connector' = 'gone' is no component"):
+        parts(acoustic_connector="gone")
+    with pytest.raises(ContractRefusal, match=r"components names \['vocoder'\]"):
+        parts(vocoder="c0")
 
 
 # ── an image-AR generation's components are the container's names ───────────────────────────────────────────────

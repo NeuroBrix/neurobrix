@@ -228,15 +228,15 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             grid_cols.append([slow_token] + ctx)
             # A census shadow walks the grid by bucket classes, not by columns (the
             # positions up to the bucket's top produce this step's keys): triton/census.py.
-            _skip = min(_triton_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
+            _skip = min(_triton_census.pace(len(grid_cols)), max_tokens - len(acoustic_codes))
             if _skip:
                 grid_cols.extend([[slow_token] + list(ctx)] * _skip)
                 slow_history.extend([slow_token] * _skip)
                 for k in range(1, num_codebooks):
                     residual_history[k].extend([ctx[k]] * _skip)
                 acoustic_codes.extend([list(ctx)] * _skip)
-                if len(grid_cols) >= max_tokens:
-                    break
+            if len(acoustic_codes) >= max_tokens:
+                break
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {elapsed:.0f}ms")

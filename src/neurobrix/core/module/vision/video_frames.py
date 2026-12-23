@@ -49,14 +49,14 @@ def _a_step_apart(count: int, n: int) -> List[int]:
 
 
 def _fps_arange(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    most = _whole_steps(min(f["max_frames"], video.count), step)
+    most = _whole_steps(f["max_frames"], step)
     n = _whole_steps(min(max(video.count / video.rate * f["fps"], f["min_frames"]), most, video.count), step)
     _refuse_a_count(n, 1, video.count, f)
     return _a_step_apart(video.count, n)
 
 
 def _fps_floor_linspace(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
-    most = _whole_steps(min(f["max_frames"], video.count), step)
+    most = _whole_steps(f["max_frames"], step)
     n = _whole_steps(min(max(video.count / video.rate * f["fps"], f["min_frames"]), most, video.count), step)
     _refuse_a_count(n, 2, video.count, f)
     return np.linspace(0, video.count - 1, n, dtype=np.float32).round().astype(int).tolist()
@@ -81,7 +81,7 @@ def _per_second(video: VideoFacts, f: Dict[str, Any], step: int) -> List[int]:
     seconds, most = video.count / video.rate, f["max_frames"]
     if seconds <= most:
         return [int(i * video.rate) for i in range(math.ceil(seconds))]
-    tenths = [min(int(round(0.1 * i, 1) * video.rate), video.count - 1) for i in range(int(seconds / 0.1))]
+    tenths = [int(round(0.1 * i, 1) * video.rate) for i in range(int(seconds / 0.1))]
     return [tenths[i] for i in np.linspace(0, len(tenths) - 1, most).astype(int)]
 
 

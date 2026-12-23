@@ -14,7 +14,7 @@ from neurobrix.cli.commands import run
 from neurobrix.core.runtime.size_policy import resolve_size, size_notice
 
 NOTE = "Trained at 480x720; other sizes run outside the vendor documentation."
-STATIC = {"size_policy": "default", "height": 480, "width": 720, "size_note": NOTE, "size_static": True}
+STATIC = {"size_policy": "fixed", "height": 480, "width": 720, "size_note": NOTE, "size_static": True}
 RANGED = {"size_policy": "from_image", "max_area": 399360, "size_multiple": 16, "size_note": "Wan sizes.",
           "size_range": {"min": 256, "max": 1280, "multiple": 16}}
 
@@ -37,7 +37,7 @@ def test_the_note_is_not_shown_for_the_default_or_no_size(caplog, h, w):
 def test_a_from_image_container_shows_its_note_and_range_for_any_requested_size():
     assert size_notice(RANGED, 480, 832) == "[size] Wan sizes. The vendor documents 256 to 1280, a multiple of 16."
     assert size_notice(RANGED, None, None) is None
-    assert size_notice({"size_policy": "default", "height": 480, "width": 720}, 368, 640) is None
+    assert size_notice({"size_policy": "fixed", "height": 480, "width": 720}, 368, 640) is None
 
 
 @pytest.mark.parametrize("h,w", [(368, 640), (720, 1280), (16, 16)])

@@ -16,6 +16,7 @@ from neurobrix.core import cfg_steps
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime.resolution.latent_statistics import LatentScale
 from neurobrix.core.flow import image_gen as IG
+from tests.unit.decoder_facts import decoding
 from tests.unit.flow.denoising_loop import (
     BRANCHES, FLOW, NEGATED, PLAIN, dtype_of, flow_sigmas, guided, model_t, numbers, put_under_the_triton_flows, tensor)
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
@@ -208,7 +209,7 @@ def test_the_speech_head_samples_as_its_container_declares(tmp_path, side, conv,
     else:
         from neurobrix.triton.flow.next_token_diffusion import TritonNextTokenDiffusionEngine as Engine
     flow, seen = Engine.__new__(Engine), []
-    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=tmp_path, manifest={}))
+    flow.ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=tmp_path, manifest={}, topology=decoding("next_token_diffusion", "lm")))
 
     def head_forward(noisy, timesteps, condition):
         assert dtype_of(noisy) == "float32"

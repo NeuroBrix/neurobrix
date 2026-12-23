@@ -58,7 +58,8 @@ class Census:
             fed[comp] += 1
             return [], D.Outputs({f"output_{i}": [1, count + (0 if i else patches), H] for i in range(3)}, ["output_0"] if kept_of else [])
         self.projects = PROJ in graphs
-        self.topology = decoding("vlm", LM, components=[c for c in (VISION, PROJ) if c in graphs], vlm={
+        graphs["head"] = graph_of({"hidden": ("float32", [1, 1, H])})
+        self.topology = decoding("vlm", LM, head="head", components=[c for c in (VISION, PROJ) if c in graphs], vlm={
             "vision_component": VISION, "vision_projection_component": PROJ if self.projects else None, "prompt_order": order})
         self.defaults = {"max_tokens": 8, "prompt_template": template, "lm_config": {f"{n}_token_id": NAMES[n] for n in names}}
         self.plan = {"components": [{"name": name, "dtype": "bfloat16"} for name in graphs]}
@@ -93,7 +94,11 @@ def test_the_tower_and_the_projection_are_derived_under_the_profile(creator, nat
 @ALL
 def test_the_tower_is_fed_the_picture_the_flow_feeds_it(creator, tmp_path, monkeypatch):
     census = Census(creator, tmp_path, monkeypatch)
-    ((_, _, _, steps),) = census.sites()
+    ((label, _, _, steps), (head, *_)) = census.sites()
+    assert (label, head) == ("vision tower and projection" if census.projects else "vision tower", "head last position")
+    for inputs in (inputs for comp, inputs, *_ in census.seen if comp == PROJ):         # as many axes as its graph declares
+        assert {name: np.ndim(np.empty(one) if isinstance(one, list) else one) for name, one in inputs.items()} == {
+            name: len(shape) for name, (_, shape) in GRAPHS[creator][PROJ].items()}
     towers = [inputs for comp, inputs, *_ in census.seen if comp == VISION]
     declared = GRAPHS[creator][VISION]
     for inputs, one in zip(towers, census.visual.passes):
@@ -116,7 +121,8 @@ def test_the_decoder_is_derived_over_the_prompt_the_flow_writes(creator, tmp_pat
     assert census.visual.count + written < first <= census.visual.positions + written + 16
     assert set(inputs) == set(GRAPHS[creator][LM])
     assert inputs["inputs_embeds"] == [1, first, H] and inputs["position_ids"][-1] == first
-    assert len(inputs["position_ids"]) == len(GRAPHS[creator][LM]["position_ids"][1])
+    for name in {"position_ids", "visual_pos_masks"} & set(inputs):
+        assert len(inputs[name]) == len(GRAPHS[creator][LM][name][1])
 
 
 @pytest.mark.parametrize("creator", ["gemma", "glm"])
@@ -144,3 +150,33 @@ def test_a_tower_that_gives_its_patches_first_is_counted_by_the_merged_ones(tmp_
     assert not census.projects
     census.sites()
     assert census.decoder[1] > census.visual.count
+
+
+def test_a_request_runs_its_tower_its_projection_its_decoder_and_its_head(tmp_path, monkeypatch):
+    assert D.vlm_runs("M", Census("gemma", tmp_path, monkeypatch).topology) == {VISION, PROJ, LM, "head"}
+    (tmp_path / "bare").mkdir()
+    assert D.vlm_runs("M", Census("glm", tmp_path / "bare", monkeypatch).topology) == {VISION, LM, "head"}
+
+
+def test_places_that_do_not_share_out_among_the_passes_are_refused(tmp_path, monkeypatch):
+    census = Census("gemma", tmp_path, monkeypatch, kept_of=5000)
+    (one,) = census.visual.passes
+    two = census.visual._replace(passes=(one, one), groups=(census.visual.groups[0]._replace(runs=(5,)),))
+    assert two.count == 5
+    with pytest.raises(SystemExit, match="2 pass.es. are to fill the 5 places"):
+        D._visual_steps("M", census.topology, census.plan, two)
+
+
+@pytest.mark.parametrize("rows,width,why", [
+    ((4, 4), 8, None), ((9, 4), 9, None), ((9, 6), None, "gives 9 vectors"), ((9,), None, "gives 9 vectors")],
+    ids=["its first output", "its merged ones", "neither", "one output"])
+def test_the_vectors_of_a_tower_are_its_first_output_that_fills_the_places(rows, width, why, tmp_path, monkeypatch):
+    census = Census("glm", tmp_path, monkeypatch)
+    seen = census.visual._replace(groups=(census.visual.groups[0]._replace(runs=(4,)),))
+    monkeypatch.setattr(D, "run_at_inputs", lambda *a, **k: ([], D.Outputs(
+        {f"output_{i}": [n, 8 + i] for i, n in enumerate(rows)}, [])))
+    if why:
+        with pytest.raises(SystemExit, match=why):
+            D._visual_steps("M", census.topology, census.plan, seen)
+    else:
+        assert D._visual_steps("M", census.topology, census.plan, seen)[1] == (4, width)

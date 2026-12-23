@@ -3,8 +3,8 @@
 The encoder-decoder flow (whisper) built its decoder cache from the decoder's graph and max_tokens, and
 the plan priced none (`kv_cache: null`) - VibeVoice's class, small here (whisper-large-v3-turbo: 11.8 MB).
 Now `core.runtime.lm_facts.decode_lm_component` reads the decoder the flow names, so Prism prices
-its cache with the one LM-facts reader (`lm_config_of`, the decoder's extracted values - equal to the
-graph's self-attention geometry on both whispers, measured), and each flow takes the plan's cache
+its cache as `topology.json` `state` declares it (equal to the graph's self-attention geometry on both whispers,
+measured), and each flow takes the plan's cache
 (`decoder_cache_from_plan`), refusing a plan without one, of another geometry than its graph's
 (`decoder_cache_facts`, the flow's own reader), or shorter than the window it decodes.
 
@@ -30,6 +30,24 @@ def test_the_decoder_is_the_one_the_flow_names():
         {"component": "model.encoder", "execution": "forward"},
         {"component": "model.decoder", "execution": "autoregressive", "cross_attention_from": "model.encoder"}])
     assert F.decode_lm_component(topo) == "model.decoder"
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_encoder_decoder_is_planned_without_an_lm_config(branch, monkeypatch):
+    """Contract 2.7.2 gives `lm_config` to the families whose decoder is a language model: speech recognition carries
+    none, its decoder's facts are its graph's. Any other decoding flow without one is refused by name."""
+    import importlib
+    from neurobrix.core.config.container_contract import ContractRefusal
+    solver = object.__new__(importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver)
+    monkeypatch.setattr(solver, "_read_defaults", lambda container: {"max_tokens": 448}, raising=False)
+    monkeypatch.setattr(solver, "_flow_topology", lambda container: container, raising=False)
+    whisper = decoding("encoder_decoder", "model.decoder")
+    assert solver._read_lm_config(whisper) is None
+    assert F.declared_context({"max_tokens": 448}, whisper) is None
+    assert F.decoder_masks(SimpleNamespace(topology=whisper, defaults={}), "model.decoder", 2) == F.decoder_masks(
+        SimpleNamespace(topology={}, defaults={}), "model.decoder", 2)
+    with pytest.raises(ContractRefusal, match="the decode cache of 'lm'"):
+        solver._read_lm_config(decoding("audio_llm", "lm"))
 
 
 def test_the_plan_prices_the_decoders_cache_at_its_graphs_geometry(monkeypatch):

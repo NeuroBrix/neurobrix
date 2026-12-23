@@ -290,7 +290,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         start = time.perf_counter()
         generated_ids: List[int] = []
 
-        if has_deepstack and not request.visuals:
+        if not request.visuals:
             # Audio requests on a DeepStack graph feed the empty-stub
             # form (all-False mask + zero-length embeds) - R30 mirror.
             _h_ds = context_embeds.shape[2]
@@ -747,9 +747,6 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            if request.visuals or request.audio_path is not None:
-                raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this request also "
-                                   "carries an image, a video or a sound.")
             from neurobrix.triton.flow.image_gen import ImageGenLeg
             from neurobrix.triton.flow.image_gen import _require as _ig_req
             _scales = [int(s) for s in

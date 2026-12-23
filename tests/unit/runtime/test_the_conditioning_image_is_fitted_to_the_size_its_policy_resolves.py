@@ -27,10 +27,10 @@ RULINGS = {
                             {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
     "Wan2.2-I2V-A14B": ({"size_policy": "from_image", "max_area": 921600, "size_multiple": 16},
                         {"exif_transpose": True, "crop": "none", "resample": "bicubic"}),
-    "CogVideoX-5b-I2V": ({"size_policy": "default", "height": 480, "width": 720},
+    "CogVideoX-5b-I2V": ({"size_policy": "fixed", "height": 480, "width": 720},
                           {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
-    "Allegro-TI2V": ({"size_policy": "default", "height": 720, "width": 1280}, LINEAR),
-    "Wan2.1-VACE-1.3B": ({"size_policy": "default", "height": 480, "width": 832},
+    "Allegro-TI2V": ({"size_policy": "fixed", "height": 720, "width": 1280}, LINEAR),
+    "Wan2.1-VACE-1.3B": ({"size_policy": "multiple", "height": 480, "width": 832},
                          {"exif_transpose": True, "crop": "none", "resample": "lanczos"}),
 }
 

@@ -97,7 +97,11 @@ def read_request(ctx, vlm: Mapping[str, Any]) -> VLMRequest:
     if len({v.sense for v in visuals}) > 1:
         raise RuntimeError("ZERO FALLBACK: one visual modality per request - provide --input-image or --input-video, "
                            "not both.")
-    return VLMRequest(str(prompt), tuple(visuals), resolved.get("global.audio_path"))
+    audio_path = resolved.get("global.audio_path")
+    if resolved.get("global.mode") == "image" and (visuals or audio_path is not None):
+        raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this request also carries an "
+                           "image, a video or a sound.")
+    return VLMRequest(str(prompt), tuple(visuals), audio_path)
 
 
 def time_scale(ctx, visuals: Sequence[Visual]) -> float:
@@ -153,7 +157,7 @@ class _Tokens:
     def text(self, name: str) -> str:
         token = self.id(name)
         text = self._tokenizer.decode([token], skip_special_tokens=False)
-        if not text or [int(i) for i in self._tokenizer.encode(text, padding=False, add_special_tokens=False)] != [token]:
+        if [int(i) for i in self._tokenizer.encode(text, padding=False, add_special_tokens=False)] != [token]:
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {LM_CONFIG} '{name}_token_id' = {token} is no token of "
                                   f"this container's tokenizer (it reads {text!r}).")
         return text
@@ -300,7 +304,7 @@ def _with_marks_written(text: str, marks: Sequence[str], items: Sequence[Tuple[s
         item = waiting[m[0]].pop(0)
         opening, closing = item[1].bounds
         start, end = m.span()
-        if opening and text[at:start].endswith(opening) and text.startswith(closing, end):
+        if text[at:start].endswith(opening) and text.startswith(closing, end):
             start, end = start - len(opening), end + len(closing)
         out += [text[at:start], item[1].text]
         order.append(item)

@@ -820,7 +820,7 @@ def _unnamed_length(g: dict, uid: str, fixed: set) -> bool:
     after it: its launches would be keyed at the one length the build happened to make."""
     o = g["ops"][uid]
     ins, outs = o.get("input_tensor_ids") or [], o.get("output_tensor_ids") or []
-    if o["op_type"] not in _VALUE_SIZED or not outs or outs[0] not in g["tensors"] or all(t in fixed for t in ins):
+    if o["op_type"] not in _VALUE_SIZED or all(t in fixed for t in ins):
         return False                         # a constant's values are the build's: its extent is too
     if o["op_type"] == "aten::repeat_interleave" and _args_name_a_size(o):
         return False
@@ -829,7 +829,7 @@ def _unnamed_length(g: dict, uid: str, fixed: set) -> bool:
         return False
     order = g["execution_order"]
     reach = set(outs)
-    for u in order[order.index(uid) + 1:]:
+    for u in order[order.index(uid):]:
         if any(t in reach for t in (g["ops"][u].get("input_tensor_ids") or [])):
             reach.update(g["ops"][u].get("output_tensor_ids") or [])
             if g["ops"][u]["op_type"] in _KEYED_KINDS:
@@ -1565,7 +1565,7 @@ def run_at_inputs(model: str, comp: str, cdtype: str, mode: str, inputs: dict, h
                else list(meta["shape"]))
         # the executor stores an output under its name AND its position (`output_<i>`), and the
         # topology's connections use either
-        if born and mentioned_symbols(ss, born):
+        if mentioned_symbols(ss, born):
             outs.made |= {f"output_{i}", meta.get("output_name")} - {None}
         outs[f"output_{i}"] = shp
         if meta.get("output_name"):
@@ -1679,7 +1679,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     # its KV cache, P + 1 .. P + max_steps, and every later diffusion step one of the negative, 2 .. max_steps at most.
     if flow.get("type") == "next_token_diffusion" and prompt:
         from types import SimpleNamespace
-        from neurobrix.core.runtime.lm_facts import lm_component
+        from neurobrix.core.runtime.lm_facts import decode_sequences, lm_component
         from neurobrix.triton.flow import next_token_diffusion as NTD
         from neurobrix.triton.flow.autoregressive import session_kv_params, session_lm_config
         lm = lm_component(topo)
@@ -1687,7 +1687,6 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
         tok = container_tokenizer(model)
         P = len(NTD.speaker_prompt_ids(tok, prompt, defaults))
         mt = int(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults))
-        cfg = float(NTD._require_default(defaults, "guidance_scale"))
         gl = json.loads((root / "components" / lm / "graph.json").read_text())
         dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
         # The cache the session builds: the plan's (a plan without one is refused by the session's
@@ -1710,7 +1709,7 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
                                          "heads": kvp["num_kv_heads"]}})]
         sites.append((f"{lm} prompt prefill", P, P, prefill))
         lo = P + 1
-        if cfg != 1.0:
+        if decode_sequences(topo, defaults, None, root) == 2:
             sites.append((f"{lm} negative prefill", 1, 1, prefill))
             lo = 2
         sites.append((f"{lm} decode KV length", lo, P + mt, decode))

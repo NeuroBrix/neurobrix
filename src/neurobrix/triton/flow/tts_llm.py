@@ -324,7 +324,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             # A census shadow walks the context by bucket classes, not by tokens: the
             # positions up to the current bucket's top produce the keys this step produced,
             # so they are appended at once (triton/census.py::pace; 0 outside the shadow).
-            _skip = min(_triton_census.pace(seq_len), max(0, max_tokens - len(generated_ids)))
+            _skip = min(_triton_census.pace(seq_len), max_tokens - len(generated_ids))
             if _skip:
                 token_embed = np.repeat(token_embed, 1 + _skip, axis=1)
                 generated_ids.extend([next_token] * _skip)
@@ -334,7 +334,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
                 context_np = np.concatenate([context_np, token_embed], axis=1)
                 if do_cfg:
                     uncond_context_np = np.concatenate([uncond_context_np, token_embed], axis=1)
-            if _skip and len(generated_ids) >= max_tokens:
+            if len(generated_ids) >= max_tokens:
                 break
 
         elapsed = (time.perf_counter() - start) * 1000

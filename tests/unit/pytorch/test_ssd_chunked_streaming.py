@@ -567,7 +567,6 @@ def test_is_fully_disk_streamed_and_vlm_flow_disk_streaming(tmp_path):
     from neurobrix.pytorch.prism.disk_stream_plan import is_fully_disk_streamed, plan_disk_stream_for_components
 
     page = mmap.PAGESIZE
-    vocab = 4 * page // (32 * 4)          # a table and a head of four pages each
     nbx_dir = tmp_path / "vlm.nbx"
     emb_ref, head_ref = torch.randn(VOCAB, 32, dtype=torch.float32), torch.randn(VOCAB, 32, dtype=torch.float32)
     sizes_by_comp = {"llm.model": _component(nbx_dir, "llm.model", {TABLE: emb_ref})[0],
@@ -789,6 +788,17 @@ def test_choose_disk_stream_keys_stops_once_one_promotion_fits():
     )
     assert promoted == {"a": mb64}
     assert effective == 2 * gib + mb64
+
+
+def test_a_streamed_table_is_given_no_bias(tmp_path):
+    """The bias beside a streamed weight is a head's: a table read row by row is handed none."""
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    nbx_dir = tmp_path / "table.nbx"
+    _component(nbx_dir, "lm", {TABLE: torch.randn(VOCAB, 32), TABLE.replace("weight", "bias"): torch.randn(VOCAB)})
+    strat = _streaming(nbx_dir, decoding("vlm", "lm", head="lm_head"), {"lm": {TABLE: 256}})
+    executor = SimpleNamespace(_weights={}, weight_loader=None, _dag={"tensors": {}}, non_block_keys=GraphExecutor.non_block_keys)
+    strat._wire_disk_stream_sources("lm", executor)
+    assert sorted(executor.disk_stream_specs) == [TABLE] and "bias" not in executor.disk_stream_specs[TABLE]
 
 
 def test_wire_disk_stream_sources_refuses_unresolvable_key(tmp_path):

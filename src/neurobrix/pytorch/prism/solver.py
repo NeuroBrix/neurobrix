@@ -3999,13 +3999,13 @@ class PrismSolver:
         carrying none is refused by name (`core.runtime.lm_facts.lm_config_of`, one reader for the
         plan and both engines): its KV-cached decoder once ran unplanned (VibeVoice, 2026-09-29:
         714 MiB)."""
-        from neurobrix.core.runtime.lm_facts import lm_config_of
+        from neurobrix.core.runtime.lm_facts import configured_decoder, lm_config_of
         defaults = self._read_defaults(container)
         if not defaults:
             return None
         if defaults.get("lm_config"):
             return defaults.get("lm_config")
-        lm = self._decoder_component(container)
+        lm = configured_decoder(self._flow_topology(container))
         return None if lm is None else lm_config_of(defaults, lm)      # a decoder without its facts: refused by name
 
     def _kv_sequences(self, container) -> int:

@@ -89,7 +89,7 @@ def _merged(run: Sequence[Any], count: Optional[int]) -> Tensor:
     """The vectors of a tower without a projection. One that also returns its patches before they are merged gives those
     first, and the merged ones as output 1."""
     vectors, second = run
-    if count is None or second is None or int(vectors.shape[1]) == count or second.ndim not in (2, 3) \
+    if second is None or int(vectors.shape[1]) == count or second.ndim not in (2, 3) \
             or int(second.shape[-2]) != count:
         return vectors
     return second.reshape(1, *second.shape) if second.ndim == 2 else second

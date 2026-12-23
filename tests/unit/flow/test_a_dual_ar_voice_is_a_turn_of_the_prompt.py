@@ -5,6 +5,7 @@ The expected grids are the creator's construction written out (fish-speech@d3df5
 content_sequence.py:140-152 and 277-292). Before, both flows refused the recording by name.
 """
 import importlib
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -201,10 +202,10 @@ def test_the_two_options_are_read_where_the_container_can_imitate(tmp_path):
     topology, asked = _topology(), {"prompt": "ab", "reference_audio": "v.wav", "reference_text": "cd"}
     model = Model("s", "tts", tmp_path, topology, DEFAULTS)
     assert settle(model, asked).unread == () and has_reference_audio_cloning(topology, topology["components"])
-    refuse_a_missing_input(model, asked)
-    refuse_a_missing_input(model, {"prompt": "ab"})
+    refuse_a_missing_input(model, asked, None)
+    refuse_a_missing_input(model, {"prompt": "ab"}, None)
     with pytest.raises(MissingInput, match="--reference-text"):
-        refuse_a_missing_input(model, {"prompt": "ab", "reference_audio": "v.wav"})
+        refuse_a_missing_input(model, {"prompt": "ab", "reference_audio": "v.wav"}, None)
     del topology["components"]["codec.encoder"]
     assert settle(model, asked).unread == ("reference_audio", "reference_text")
     assert not has_reference_audio_cloning(topology, topology["components"])
@@ -227,11 +228,32 @@ def test_the_plan_sizes_the_encoder_at_the_voice(branch, tmp_path, monkeypatch):
     assert Bindings(_topology(), tmp_path, "s").sound_inputs("codec.encoder") == {}
 
 
-def test_the_text_is_cut_where_the_creator_cuts_it():
-    """fish-speech@d3df5050 tokenizer.py:14-25: a punctuation mark is a chunk of its own, a run of blanks one chunk."""
-    from neurobrix.core.module.tokenizer.tiktoken_bpe import PyTiktoken
+#: fish-speech@d3df5050 tokenizer.py:12-23, as s1-mini's container carries it (contract 2.3, amendment 39)
+FISH = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|\p{P}|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+"
+        r"|\s+(\?!\S)|\s+")
+
+
+def _tiktoken(folder, ranks, **facts):
+    """The tokenizer of a container whose merges are `ranks`."""
+    from base64 import b64encode
+    from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
+    from tests.unit.tokenizer_facts import config
+    (folder / "tokenizer.tiktoken").write_text("".join(f"{b64encode(k).decode()} {v}\n" for k, v in ranks.items()))
+    (folder / "tokenizer_config.json").write_text(json.dumps(config(tokenizer_class="TiktokenTokenizer", **facts)))
+    return load_tokenizer_from_path(folder)
+
+
+def test_the_text_is_cut_by_the_pattern_the_container_carries(tmp_path):
+    """The creator's: a punctuation mark is a chunk of its own, a run of blanks one chunk."""
     ranks = {bytes([i]): i for i in range(256)}
     ranks.update({b"?!": 300, b"  ": 301, b" a": 302, b"'c": 303, b"\n\n": 304})
-    encode = PyTiktoken(ranks, {}).encode
+    encode = lambda text: _tiktoken(tmp_path, ranks, split_pattern=FISH).encode(text, add_special_tokens=False)
     assert encode("?!") == [63, 33] and encode("  a") == [301, 97] and encode(" a") == [302]
     assert encode("o'c") == [111, 39, 99] and encode("a\n\n") == [97, 304]
+    assert _tiktoken(tmp_path, ranks, split_pattern=r"\S+|\s+").encode("?!", add_special_tokens=False) == [300]
+
+
+@pytest.mark.parametrize("facts", [{}, {"split_pattern": None}], ids=["absent", "null"])
+def test_a_tiktoken_vocabulary_without_its_pattern_is_refused(facts, tmp_path):
+    with pytest.raises(ContractRefusal, match="'split_pattern'"):
+        _tiktoken(tmp_path, {b"a": 0}, **facts)

@@ -18,7 +18,7 @@ def read_photo(path, exif_transpose: bool, background: Optional[Sequence[int]] =
     img = Image.open(path)
     if exif_transpose:
         img = ImageOps.exif_transpose(img)
-    if background is None or img.mode == "RGB":
+    if background is None:
         return img.convert("RGB")
     img = img.convert("RGBA")
     sheet = Image.new("RGB", img.size, tuple(background))

@@ -304,7 +304,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         start = time.perf_counter()
         generated_ids: List[int] = []
 
-        if has_deepstack and not request.visuals:
+        if not request.visuals:
             # Audio (and any non-visual) requests on a DeepStack graph
             # feed the empty-stub form: all-False mask + zero-length
             # embeds - the injection ops become exact no-ops (the vendor
@@ -816,9 +816,6 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                 raise RuntimeError(
                     "ZERO FALLBACK: --mode image on a build without "
                     "topology.flow.image_gen (P-OMNI-GEN image leg).")
-            if request.visuals or request.audio_path is not None:
-                raise RuntimeError("ZERO FALLBACK: --mode image makes an image from the text alone; this request also "
-                                   "carries an image, a video or a sound.")
             from neurobrix.pytorch.core.flow.image_gen import ImageGenLeg
             from neurobrix.core.flow.image_gen import require as _ig_req
             _scales = [int(s) for s in

@@ -155,3 +155,18 @@ def test_the_plan_sizes_the_tower_at_the_request_s_own_sound(branch, tmp_path):
     assert Bindings(topology, root, "m").sound_inputs("ears") == {}
     _container(tmp_path, RAW)
     assert Bindings(topology, root, "m", sound_path=clip).sound_inputs("ears") == {"samples": (1, 6, 640)}
+
+
+def test_a_way_to_window_no_creator_has_is_refused(tmp_path):
+    front_end(tmp_path, "minicpm", audio={**FRONT_ENDS["minicpm"]["audio"], "windowing": "third"})
+    with pytest.raises(ContractRefusal, match="'windowing' = 'third'"):
+        whisper_windows(tmp_path, str(_clip(tmp_path)))
+
+
+def test_the_last_window_is_filled_up_to_the_windows_length(tmp_path, monkeypatch):
+    from neurobrix.core.module.audio import vlm_sound
+    front_end(tmp_path, "minicpm")
+    handed = []
+    monkeypatch.setattr(vlm_sound.mel_dsp, "whisper_log_mel", lambda samples, *_a: handed.append(samples) or np.zeros((80, 3000)))
+    whisper_windows(tmp_path, str(_clip(tmp_path, 480100)))
+    assert [len(samples) for samples in handed] == [480000, 480000] and not handed[1][100:].any()

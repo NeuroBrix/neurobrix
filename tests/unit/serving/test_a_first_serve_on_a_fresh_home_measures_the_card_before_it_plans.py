@@ -73,7 +73,7 @@ def fresh_home(tmp_path, monkeypatch):
             return planned[-1]
         monkeypatch.setattr(L, "load_profile", load_profile)
         monkeypatch.setattr(PRISM, "load_profile", load_profile)
-    monkeypatch.setattr(ENGINE, "_container_extent", lambda *a, **k: (_ for _ in ()).throw(_Stop()))
+    monkeypatch.setattr(ENGINE.InferenceEngine, "_served_input_config", lambda *a, **k: (_ for _ in ()).throw(_Stop()))
     return NS(hw=hw, read=read, planned=planned)
 
 
