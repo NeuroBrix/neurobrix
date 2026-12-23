@@ -20,6 +20,7 @@ behind every request of both doors.
 from __future__ import annotations
 
 import base64
+import math
 import binascii
 import json
 import logging
@@ -45,8 +46,9 @@ _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens",
                     "repetition_penalty", "presence_penalty", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
                "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
-_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "strength", "size",
-               "num_frames", "fps", "steps", "guidance_scale", "image_guidance_scale", "seed", "response_format", "output_format", "user"}
+_VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
+               "strength", "size", "num_frames", "fps", "steps", "guidance_scale", "guidance_scale_2",
+               "image_guidance_scale", "control_scale", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
@@ -154,7 +156,7 @@ def _number(body, key, kind=float, low=None, high=None):
     if key not in body or body[key] is None:
         return None
     v = body[key]
-    ok = isinstance(v, (int, float)) and not isinstance(v, bool) if kind is float else \
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) if kind is float else \
         isinstance(v, int) and not isinstance(v, bool)
     if not ok or (low is not None and v < low) or (high is not None and v > high):
         raise errors.ApiError(400, f"`{key}` must be a {'number' if kind is float else 'integer'}"
@@ -1097,22 +1099,26 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     return {"created": int(time.time()), "data": data}
 
 
-#: the images a video request gives: the key of its body and the engine's name for it
-_VIDEO_IMAGES = (("input_image", "image_path"), ("last_image", "last_image_path"))
+#: the media a video request gives: (body key, engine param, media kind, default suffix)
+_VIDEO_MEDIA = (
+    ("input_image", "image_path", "image", ".png"),
+    ("last_image", "last_image_path", "image", ".png"),
+    ("input_video", "video_path", "video", ".mp4"),
+    ("video", "video_path", "video", ".mp4"),
+    ("mask_image", "mask_path", "image", ".png"),
+)
 
 
 def videos_generations(door, handler, body) -> Any:
-    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), and v2v (`input_video` + `strength`)."""
-    from neurobrix.serving.openai_api.media_params import check_strength, served_capabilities, spool_data_url
+    """`POST /v1/videos/generations`: t2v, i2v (`input_image`, `last_image`), v2v/VACE (`input_video`/`video`, `mask_image`)."""
+    from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
     if served.family != "video":
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
-    if body.get("input_video") is not None:
-        if "v2v" in (served_capabilities(door).get("modes", {}).get("supported") or []):
-            raise errors.unsupported("input_video", "video-to-video input_video is not wired on HTTP serving yet")
-        _log.info(f"input_video is not read by {model}: ignored")
+    if body.get("input_video") is not None and body.get("video") is not None:
+        raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
     if not isinstance(body.get("prompt"), str) or not body["prompt"]:
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
@@ -1121,14 +1127,17 @@ def videos_generations(door, handler, body) -> Any:
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
     params: Dict[str, Any] = {"prompt": body["prompt"]}
-    for key, name in (("strength", "strength"), *_VIDEO_IMAGES):
-        if body.get(key) is not None:
-            params[name] = body[key]
+    if body.get("strength") is not None:
+        params["strength"] = body["strength"]
+    media_in = [(k, dst, kind, ext) for k, dst, kind, ext in _VIDEO_MEDIA if body.get(k) is not None]
+    for k, dst, _kind, _ext in media_in:
+        params[dst] = body[k]
     _parse_size(body, params)
     for k, dst, typ, lo in (
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
-        ("image_guidance_scale", "image_cfg", float, 0), ("seed", "seed", int, None),
+        ("guidance_scale_2", "cfg_2", float, 0), ("image_guidance_scale", "image_cfg", float, 0),
+        ("control_scale", "control_scale", float, None), ("seed", "seed", int, None),
     ):
         v = _number(body, k, typ, lo)
         if v is not None:
@@ -1136,11 +1145,11 @@ def videos_generations(door, handler, body) -> Any:
     _negative_prompt(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     check_strength(params)
-    images = [(key, name) for key, name in _VIDEO_IMAGES if name in params]
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if images else None
+    active_media = [(k, dst, kind, ext) for k, dst, kind, ext in media_in if dst in params]
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if active_media else None
     try:
-        for key, name in images:
-            params[name] = str(spool_data_url(body[key], spool, kind="image", param=key, default_ext=".png"))
+        for k, dst, kind, ext in active_media:
+            params[dst] = str(spool_data_url(body[k], spool, kind=kind, param=k, default_ext=ext))
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
         if spool is not None:

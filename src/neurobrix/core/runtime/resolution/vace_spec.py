@@ -1,5 +1,6 @@
 """The VACE control-conditioning facts both branches read (core/runtime/resolution/vace_control_conditioning and
 triton/vace_control_conditioning): the denoiser's declared spec and the VAE profile, no tensor. Torch-free."""
+import math
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
@@ -24,7 +25,60 @@ def spec_of(cache_path: Any, component: str, model: str = "the container") -> Op
     for key in ("z_dim", "mask_channels", "items_per_pass"):
         spec[key] = read_fact(raw, key, where=w, kind=int)
     spec["vace_layers"] = list(read_fact(config, "vace_layers", where=where, kind=list))
+    if "source_clip" in raw:
+        spec["source_clip"] = read_fact(raw, "source_clip", where=w, kind=dict)
     return spec
+
+
+def source_clip_spec(spec: Mapping[str, Any], model: str = "the container") -> dict:
+    """Validated `config.vace_control_conditioning.source_clip` (Amendment 63 section 1), refused by name if absent."""
+    from neurobrix.core.config.container_contract import read_fact
+    w = f"{model} vace_control_conditioning"
+    sc = read_fact(spec, "source_clip", where=w, kind=dict)
+    ws = f"{w}.source_clip"
+    size_mode = read_fact(sc, "size", where=ws, kind=str, allowed=("from_clip_area",))
+    max_tokens = read_fact(sc, "max_tokens", where=ws, kind=int)
+    frames_mode = read_fact(sc, "frames", where=ws, kind=str, allowed=("spread_to_last",))
+    fit = read_fact(sc, "fit", where=ws, kind=dict)
+    wf = f"{ws}.fit"
+    fit_out = {
+        "exif_transpose": read_fact(fit, "exif_transpose", where=wf, kind=bool),
+        "crop": read_fact(fit, "crop", where=wf, kind=str, allowed=("fill_center",)),
+        "crop_start": read_fact(fit, "crop_start", where=wf, kind=str, allowed=("floor",)),
+        "resample": read_fact(fit, "resample", where=wf, kind=str, allowed=("bicubic", "linear")),
+        "antialias": read_fact(fit, "antialias", where=wf, kind=bool),
+        "align_corners": read_fact(fit, "align_corners", where=wf, kind=bool),
+    }
+    mask = read_fact(sc, "mask", where=ws, kind=dict)
+    wm = f"{ws}.mask"
+    mask_out = {
+        "fit": read_fact(mask, "fit", where=wm, kind=str, allowed=("as_the_clip",)),
+        "channel": read_fact(mask, "channel", where=wm, kind=int),
+        "threshold": read_fact(mask, "threshold", where=wm, kind=float),
+        "absent": read_fact(mask, "absent", where=wm, kind=str, allowed=("all_active",)),
+    }
+    return {"size": size_mode, "max_tokens": max_tokens, "frames": frames_mode, "fit": fit_out, "mask": mask_out}
+
+
+def resolve_control_scale(
+    resolved: Optional[Mapping[str, Any]],
+    defaults: Optional[Mapping[str, Any]],
+    model: str = "the container",
+) -> float:
+    """VACE `control_hidden_states_scale` scalar: request `global.control_scale`, else container
+    `runtime/defaults.json` `control_scale` (Amendment 63 section 2). Refuses absent or non-finite values;
+    negative and zero values are valid (`vace_model.py:61`: `x + hints * context_scale`)."""
+    from neurobrix.core.config.container_contract import read_fact
+    raw = (resolved or {}).get("global.control_scale")
+    if raw is None:
+        val = read_fact(defaults or {}, "control_scale", where=f"{model} runtime/defaults.json", kind=float)
+    else:
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError(f"control_scale must be a finite number, got {raw!r}")
+        val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"control_scale must be finite, got {val!r}")
+    return float(val)
 
 
 def declaration(cache_path: Any, topology: Optional[Mapping[str, Any]],

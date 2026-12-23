@@ -86,14 +86,29 @@ class TritonCFGEngine(CFGSteps):
             cli = ctx.variable_resolver.get("global.guidance_scale")
         except KeyError:
             cli = None
+        try:
+            cli2 = ctx.variable_resolver.get("global.guidance_scale_2")
+        except KeyError:
+            cli2 = None
+        resolved_cfg = {"global.guidance_scale": cli, "global.guidance_scale_2": cli2}
         guidance_scale, do_cfg = guidance_cascade(
-            ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli}, ctx.pkg.cache_path)
+            ctx.pkg.topology, ctx.pkg.defaults, resolved_cfg, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(
                 f"'guidance_scale' is required to run this model and nothing declares it: container "
                 f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json and the "
                 f"request states none. Declare it in the container, or pass it with the request.")
+
+        guidance_scale_2 = None
+        from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of, guidance_passes_of
+        if (ctx.pkg.topology.get("flow") or {}).get("type") == DIFFUSION_FLOW and guidance_mode_of(ctx.pkg.cache_path, ctx.pkg.topology) == "cfg":
+            from neurobrix.core.guidance_cascade import low_noise_guidance_scale
+            guidance_scale_2 = low_noise_guidance_scale(ctx.pkg.topology, ctx.pkg.defaults, resolved_cfg)
+            if guidance_scale_2 is not None:
+                do_cfg = guidance_passes_of(
+                    ctx.pkg.cache_path, ctx.pkg.topology, False, scales=(guidance_scale, guidance_scale_2)
+                ) > 1
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":
@@ -105,6 +120,7 @@ class TritonCFGEngine(CFGSteps):
             extract_primary_output_fn=extract_primary_output_fn,
             guidance_scale=guidance_scale,
             mode=mode,
+            guidance_scale_2=guidance_scale_2,
         )
 
         return engine
