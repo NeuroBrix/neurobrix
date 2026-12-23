@@ -52,6 +52,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
+         "reference_text": "--reference-text",
          "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "image_cfg": "--image-cfg",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
@@ -60,7 +61,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
-                "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",),
+                "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
 #: The components a sound to imitate is read by, beside those of `flow.speech.components`.
 REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
@@ -144,6 +145,10 @@ def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
     return has_reference_audio_cloning(m.topology, components) or any(c in components for c in REFERENCE_ENCODERS)
 
 
+def _reads_the_words_of_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") == "dual_ar" and _imitates_a_voice(m, given)
+
+
 def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
     """A text a transcriber continues: only a decoder that carries its own from window to window reads one."""
     return m.family != "stt" or m.flow.get("type") == "encoder_decoder"
@@ -220,7 +225,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _starts_from_a_video,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
-    "reference_audio": _imitates_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
+    "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
     "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away}
@@ -258,8 +263,12 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     return Settled(mode, tuple(names[o] for o in unread), said)
 
 
-def refuse_a_missing_image(model: Model, given: Mapping[str, Any]) -> None:
-    """A model that makes its video from an image is refused without one, naming the option that gives it."""
+def refuse_a_missing_input(model: Model, given: Mapping[str, Any]) -> None:
+    """What the model cannot run without is refused when absent, naming the option that gives it: the image a video is
+    made from; the words of the voice to imitate, or its sound, where the model reads the two together."""
+    if model.flow.get("type") == "dual_ar":
+        from neurobrix.core.flow.dual_ar import refuse_half_a_reference
+        refuse_half_a_reference(given.get("reference_audio"), given.get("reference_text"))
     if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required

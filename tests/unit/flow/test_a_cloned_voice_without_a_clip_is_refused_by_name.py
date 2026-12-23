@@ -1,5 +1,5 @@
 """A container that declares its voice is cloned from a reference clip (`runtime/defaults.json` voice
-`{"reference_clip_required": true}`, builder 1237: s1-mini and VibeVoice-1.5B) is refused by name, and that
+`{"reference_clip_required": true}`, builder 1237: VibeVoice-1.5B) is refused by name, and that
 declaration is never read as a voice (supervisor 23/11 08:00, order B; qa 1237-3).
 
 Before: two readers took `defaults["voice"]` as truthy - `voices_to_choose` returned no list to choose from,
@@ -48,10 +48,9 @@ def test_a_cloned_voice_run_is_refused_by_name_and_a_named_voice_is_not():
     AU.refuse_without_reference_clip({})
 
 
-@pytest.mark.parametrize("module", ["neurobrix.pytorch.core.flow.dual_ar", "neurobrix.triton.flow.dual_ar",
-                                    "neurobrix.pytorch.core.flow.next_token_diffusion",
+@pytest.mark.parametrize("module", ["neurobrix.pytorch.core.flow.next_token_diffusion",
                                     "neurobrix.triton.flow.next_token_diffusion"])
-def test_both_engines_flows_of_the_two_models_ask_before_anything_runs(module):
+def test_the_flow_of_both_engines_asks_before_anything_runs(module):
     if ".pytorch." in module:
         pytest.importorskip("torch")
     import importlib

@@ -144,7 +144,9 @@ neurobrix run --model hexgrad/Kokoro-82M \
 | `--prompt` | yes | Text to speak |
 | `--speaker` | no | Speaker preset id (model-specific) |
 
-`--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording.
+`--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording. A model that reads the
+recording together with the words it says (s1-mini) needs both: `--reference-text "..."` gives the words, exactly as
+spoken.
 
 Output: `.wav` (24 kHz mono unless model overrides).
 

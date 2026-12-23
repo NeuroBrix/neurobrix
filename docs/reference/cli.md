@@ -101,6 +101,7 @@ neurobrix run [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
@@ -588,6 +589,7 @@ neurobrix calibrate [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
@@ -744,6 +746,7 @@ neurobrix drift [options]
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |

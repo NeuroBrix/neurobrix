@@ -64,6 +64,14 @@ def test_the_resamplers_are_told_apart(tmp_path, monkeypatch):
     assert min(np.abs(a - b).max() for a, b in ((waves[0], waves[1]), (waves[0], waves[2]), (waves[1], waves[2]))) > 1e-6
 
 
+def test_each_tool_runs_at_the_quality_the_container_names():
+    soxr, resampy = pytest.importorskip("soxr"), pytest.importorskip("resampy")
+    wave = SOUND[:, 0]
+    assert np.array_equal(S.resampled(wave, 22050, 16000, {**SOXR, "length": "tool"}, "t"), soxr.resample(wave, 22050, 16000, quality="HQ"))
+    best = resampy.resample(wave, 22050, 16000, filter="kaiser_best")
+    assert np.array_equal(S.resampled(wave, 22050, 16000, RESAMPY, "t")[:len(best)], best)
+
+
 def test_a_sound_at_the_model_s_rate_meets_no_tool_and_another_rate_is_refused_without_one(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "_tool", lambda name, where: pytest.fail("a tool was called"))
     path = _file(tmp_path)
@@ -92,6 +100,31 @@ def test_ffmpeg_reads_with_the_creator_s_options_alone(tmp_path, monkeypatch):
     assert command[0] == "the-ffmpeg" and command[-len(FFMPEG_ARGS):] == FFMPEG_ARGS and str(path) in command
     with pytest.raises(ContractRefusal, match="ask for 16000 samples per second and the model reads 24000"):
         S.read_sound(path, _facts(**BY_FFMPEG), 24000)
+
+
+def test_ffmpeg_opens_a_file_and_nothing_a_name_or_a_list_points_to(tmp_path, monkeypatch):
+    pytest.importorskip("imageio_ffmpeg")
+    monkeypatch.chdir(tmp_path)
+    _file(tmp_path, SOUND, 16000, name="concat:s.wav")
+    assert len(S.read_sound("concat:s.wav", _facts(**BY_FFMPEG), 16000)) == 28700
+    command = []
+    monkeypatch.setattr(S.subprocess, "run", lambda c, **kw: command.extend(c) or subprocess.CompletedProcess(c, 0, b"\0\0", b""))
+    S.read_sound("concat:s.wav", _facts(**BY_FFMPEG), 16000)
+    assert command[command.index("-protocol_whitelist") + 1] == "file" and command.index("-protocol_whitelist") < command.index("-i")
+
+
+def test_a_file_ffmpeg_does_not_read_is_refused_with_its_words(tmp_path):
+    pytest.importorskip("imageio_ffmpeg")
+    (tmp_path / "s.wav").write_bytes(b"not a sound")
+    with pytest.raises(RuntimeError, match="ffmpeg does not read .*s.wav"):
+        S.read_sound(tmp_path / "s.wav", _facts(**BY_FFMPEG), 16000)
+
+
+def test_a_block_of_an_odd_size_before_the_samples_is_passed_over():
+    fmt = b"fmt " + (16).to_bytes(4, "little") + b"\1\0\1\0" + (8000).to_bytes(4, "little") + bytes(8)
+    raw = b"RIFF\xff\xff\xff\xffWAVE" + fmt + b"LIST\3\0\0\0abc\0" + b"data\xff\xff\xff\xff" + np.array([8192, -16384], "<i2").tobytes()
+    samples, rate = S._wav16(raw, "s")
+    assert rate == 8000 and samples.tolist() == [[0.25], [-0.5]]
 
 
 def test_a_file_the_reader_does_not_open_goes_to_ffmpeg_only_when_the_container_says_so(tmp_path):

@@ -91,7 +91,7 @@ def _english(*words):
     # what is left after a cut counts toward the next one
     ([("a", "aa", ""), (".", ".", " "), ("b", "bbbb", " "), ("c", "cccc", " "), ("d", "dddd", "")], ["aa.", "bbbb cccc", "dddd"]),
     # the last of the marks of one strength
-    ([("a", "a", ""), (".", ".", " "), ("b", "b", ""), (".", ".", " "), ("c", "c" * 8, "")], ["a. b.", "c" * 8]),
+    ([("a", "a", ""), (".", ".", " "), ("b", "b", ""), (".", ".", " "), ("c", "c" * 6, "")], ["a. b.", "c" * 6]),
     ([("a", "a" * 14, "")], ["a" * 10]), ([("a", None, "")], []),
 ])
 def test_an_english_segment_is_cut_after_the_strongest_mark_it_holds(tmp_path, words, cut):
@@ -198,7 +198,7 @@ def test_the_program_answers_alone_on_its_output_and_imports_nothing_beside_it(t
     (folder / "phonemizer" / "__init__.py").write_text("raise ImportError('the neighbour')")
     (folder / "misaki_process.py").write_text(real.read_text())
     (libraries / "phonemizer").mkdir(parents=True)
-    (libraries / "phonemizer" / "__init__.py").write_text("print('a greeting')\nraise ImportError('the library')")
+    (libraries / "phonemizer" / "__init__.py").write_text("print('a greeting', flush=True)\nraise ImportError('the library')")
     monkeypatch.setenv("PYTHONPATH", str(libraries))
     monkeypatch.setattr(brick, "__file__", str(folder / "text_to_phonemes.py"))
     with pytest.raises(RuntimeError, match="refused: ImportError: the library .*reinstall it"):

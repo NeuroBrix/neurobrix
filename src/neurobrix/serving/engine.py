@@ -417,7 +417,7 @@ class InferenceEngine:
     _GENERATE_INPUTS = {"steps": "global.num_inference_steps", "height": "global.height", "width": "global.width",
                         "cfg": "global.guidance_scale", "temperature": "global.temperature",
                         "repetition_penalty": "global.repetition_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
-                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio",
+                        "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
                         "enable_thinking": "global.enable_thinking"}
@@ -425,7 +425,7 @@ class InferenceEngine:
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
         without; returns the mode it runs as (`core/runtime/request_options`, the command line's own reader)."""
-        from neurobrix.core.runtime.request_options import model_of, refuse_a_missing_image, settle
+        from neurobrix.core.runtime.request_options import model_of, refuse_a_missing_input, settle
         pkg = self._pkg
         model = model_of(self._container._cache_path, pkg.manifest, pkg.topology, pkg.defaults)
         settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
@@ -433,7 +433,7 @@ class InferenceEngine:
             kwargs.pop(name, None)
         if settled.said:
             _log.info(settled.said)
-        refuse_a_missing_image(model, kwargs)
+        refuse_a_missing_input(model, kwargs)
         return settled.mode
 
     def _request_inputs(self, prompt: str, kwargs):

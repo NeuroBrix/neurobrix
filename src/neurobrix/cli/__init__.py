@@ -138,6 +138,8 @@ def _add_run_input_args(p):
 def _add_audio_speech_flags(p):
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
                    help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it)')
+    p.add_argument('--reference-text', default=None, dest='reference_text',
+                   help='The words the --reference-audio recording says, for a model that reads the two together')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker',
                    help='Voice or speaker preset id (tts, speech)')
     p.add_argument('--language', default=None, dest='language',

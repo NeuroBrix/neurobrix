@@ -17,9 +17,10 @@ from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch tw
 from neurobrix.pytorch.core.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
-from neurobrix.core.flow.audio_utils import (bind_waveform, refuses_a_cloned_voice_without_its_clip, dual_ar_sampling, ends_turn,
+from neurobrix.core.flow.audio_utils import (bind_waveform, dual_ar_sampling, ends_turn,
                                               creator_penalty_window)
-from neurobrix.core.flow.dual_ar import log  # this file's pure names: one object, shared state
+from neurobrix.core.flow.shared_steps import sole_output
+from neurobrix.core.flow.dual_ar import log, prompt_columns, reference_turns
 
 
 @register_flow("dual_ar")
@@ -36,6 +37,18 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             execution: forward
     """
 
+    def _reference_codes(self, component: str, inputs) -> np.ndarray:
+        """The codes [1, codebooks, frames] of a reference sound, by the container's own encoder."""
+        self._ensure_weights_loaded(component)
+        device = self.ctx.primary_device
+        out = self.ctx.executors[component].run(
+            {name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for name, a, dt in inputs})
+        codes = sole_output(out, component).cpu().numpy()
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(component)
+            release_flow_memory(device)
+        return codes
+
     def _setup_dual_ar(self, stages: List[Dict[str, Any]], defaults: Dict[str, Any]):
         """Resolve sampling overrides, the control ids, model executors, and prompt IDs."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
@@ -50,6 +63,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # The control ids: creator facts the container declares (contract 2.6 and 2.7.3, amendment 15).
         semantic_begin_id, modality_id, stop_ids = dual_ar_ids(self.ctx.pkg.topology, defaults,
                                                                "dual_ar (compiled)")
+        turns = reference_turns(self.ctx, self._reference_codes)   # before the slow model takes its memory
         self._ensure_weights_loaded(comp_name)
         slow_exec = self.ctx.executors[comp_name]
         fast_exec = self.ctx.executors.get("model.fast")
@@ -82,12 +96,14 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             modality_id, self.ctx.modules.get("tokenizer"),
             voice=request_voice_from_resolved(_ov), defaults=defaults,
         )
+        grid_cols = prompt_columns(self.ctx, prompt_ids, turns, num_codebooks, semantic_begin_id)
+        prompt_ids = [col[0] for col in grid_cols]
         log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
         # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
         max_tokens = decode_bound(max_tokens_of(_ov, defaults,
                                                 open_bound=lambda: window_bound(defaults, len(prompt_ids))))
-        return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids
+        return comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, grid_cols
 
     @staticmethod
     def _run_fast_codebooks(fast_exec, hidden_pos: torch.Tensor, slow_token: int, semantic_begin_id: int,
@@ -131,7 +147,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             repetition_penalty=sampling["repetition_penalty"],
             seen_ids=creator_penalty_window(slow_history, sampling["repetition_window"]), rng=sampler_rng)
 
-    def _run_dual_ar_loop(self, comp_name: str, slow_exec, fast_exec, prompt_ids: List[int], n_rows: int,
+    def _run_dual_ar_loop(self, comp_name: str, slow_exec, fast_exec, grid_cols: List[List[int]], n_rows: int,
                           num_codebooks: int, semantic_begin_id: int, stop_ids: tuple, max_tokens: int,
                           temperature: float, top_p: float, defaults: Dict[str, Any], device):
         """Run the slow+fast DualAR generation loop and pack acoustic codes into `[1, N, T]`."""
@@ -139,9 +155,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
         log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens}, N={num_codebooks})...")
         start = time.perf_counter()
-        # Grid columns: each is [semantic, cb_1..cb_N]. Prompt columns carry the
-        # text token in row 0 and zero acoustic codes.
-        grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
+        # `grid_cols` opens with the prompt (`prompt_columns`); each drawn position adds its own column.
         acoustic_codes: List[List[int]] = []
         # The creator's sampling facts (penalty, window, codebook sizes: contract 2.7.5, amendment 7).
         _ov = self.ctx.variable_resolver.resolved
@@ -241,7 +255,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
                 self._unload_component_weights(codec_name)
                 release_flow_memory(device)
 
-    @refuses_a_cloned_voice_without_its_clip
     def execute(self) -> Dict[str, Any]:
         """Execute DualAR pipeline."""
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -259,11 +272,12 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # per position are dequantized (codec.quantizer.decode) into the features
         # the codec decoder consumes. Replaces the old text-embedding shortcut
         # that fed the codec garbage (the 689 Hz carrier-tone bug).
-        comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, prompt_ids = (
+        comp_name, device, max_tokens, temperature, top_p, semantic_begin_id, stop_ids, slow_exec, fast_exec, n_rows, num_codebooks, grid_cols = (
             self._setup_dual_ar(stages, defaults)
         )
+        prompt_ids = [col[0] for col in grid_cols]
         acoustic_codes = self._run_dual_ar_loop(
-            comp_name, slow_exec, fast_exec, prompt_ids, n_rows, num_codebooks,
+            comp_name, slow_exec, fast_exec, grid_cols, n_rows, num_codebooks,
             semantic_begin_id, stop_ids, max_tokens, temperature, top_p, defaults, device,
         )
         # ── Step 3 & 4: codes -> codec.quantizer.decode -> codec.decoder ──

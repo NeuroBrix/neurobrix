@@ -25,9 +25,10 @@
   under the placement floor: Ming-Lite-Omni-1.5's tower was priced at its build's 17 020 patches (4 x 17 020 x 17 020
   fp32 attention, 9.9 GB of activations) for a 448x448 image of about a thousand, and its Triton plan was refused on
   Apple silicon and on a 16 GB card (2026-10-14).
-* **A sound's encoder** - the request's sound reaches the first stage of a listening flow as the container's front end
-  makes it (`mel_dsp.features_extent`, the function the run calls): a graph that leaves the time open runs at the
-  sound's own length, not at the build's.
+* **A sound's encoder** - the request's sound reaches the first stage of a listening flow, or the tower of a model that
+  also reads images, as the container's front end makes it, and a voice to imitate reaches the encoder of a dual-AR
+  prompt the same way (`core/flow/heard_sounds`, by the functions the run calls): a graph that leaves the time open
+  runs at the sound's own length, not at the build's.
 * **A transducer's step** - its decoder and its joint network run one token and one frame of one sound at a time
   (`core/flow/transducer.py`), whatever the extents their graphs were built at.
 * **A length another component makes** - a stage fed by a component that learns a length while it runs (a speech decoder,
@@ -87,12 +88,14 @@ class FlowBindings:
 
     def __init__(self, topology: Dict[str, Any], cache_path, container_name: Optional[str] = None,
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
-                 fps: Optional[float] = None, sound_path: Optional[str] = None):
+                 fps: Optional[float] = None, sound_path: Optional[str] = None,
+                 voice_path: Optional[str] = None):
         self.topology = topology or {}
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
         self.image_path, self.video_path, self.fps = image_path, video_path, fps
-        self.sound_path = sound_path          # the sound the request gives to listen to (`--audio`)
-        self._visual = self._sound = None
+        # the sound the request gives to listen to (`--audio`), and the one whose voice it imitates (`--reference-audio`)
+        self.sound_path, self.voice_path = sound_path, voice_path
+        self._visual, self._sounds = None, {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
         # the name the container registers its flags under: its MANIFEST model_name, never the
         # name the request used (a path, an alias)
@@ -383,20 +386,13 @@ class FlowBindings:
         return out
 
     def sound_inputs(self, comp: str) -> Dict[str, tuple]:
-        """{input name: shape} of the request's sound as the first stage of a listening flow receives it: the shape the
-        container's front end gives it. Empty for any other component, or a request with no sound."""
-        audio = self.flow.get("audio") or {}
-        heard = audio.get("input") or {}
-        if (not self.sound_path or self.cache_path is None or heard.get("modality") != "audio"
-                or comp != audio["stages"][0]["component"]):
-            return {}
-        if self._sound is None:
-            from neurobrix.core.flow.audio_utils import first_input_dims
-            from neurobrix.core.module.audio.mel_dsp import audio_front_end, features_extent
-            self._sound = features_extent(audio_front_end(self.cache_path / "modules" / "processor"),
-                                          str(self.sound_path), first_input_dims(self.graph(comp)))
-        return {edge["to"].partition(".")[2]: self._sound for edge in self.topology["connections"]
-                if edge["from"] == heard["variable"] and edge["to"].partition(".")[0] == comp}
+        """{input name: shape} of the request's sound, or of the voice it gives to imitate, as `comp` receives it
+        (`core/flow/heard_sounds`); empty for a component that reads neither."""
+        if comp not in self._sounds and self.cache_path is not None:
+            from neurobrix.core.flow.heard_sounds import sound_shapes
+            self._sounds[comp] = sound_shapes(self.topology, self.cache_path, comp, self.graph, self.sound_path,
+                                              self.voice_path)
+        return self._sounds.get(comp, {})
 
     def runs_one_step_at_a_time(self, comp: str) -> bool:
         """Is `comp` a transducer's decoder or joint network, which the flow runs a token and a frame at a time?"""

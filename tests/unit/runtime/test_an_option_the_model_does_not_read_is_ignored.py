@@ -12,7 +12,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.runtime import capabilities
-from neurobrix.core.runtime.request_options import MissingInput, installed_model, refuse_a_missing_image, settle
+from neurobrix.core.runtime.request_options import MissingInput, installed_model, refuse_a_missing_input, settle
 from tests.unit.tokenizer_facts import config
 
 THINKS = "{% for m in messages %}{{ m.content }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
@@ -79,6 +79,7 @@ def test_a_negative_prompt_is_read_by_two_guided_passes_alone(tmp_path):
     assert settle(model, asked).unread == ()
     assert settle(model, {**asked, "cfg": 1.0}).unread == ("negative_prompt",)
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0"]}).unread == ("negative_prompt",)
+    assert settle(model, {**asked, "set": ["global.guidance_scale=1.0", "global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "one", defaults={"guidance_scale": 1.0}), asked).unread == ("negative_prompt",)
     assert settle(_diffusion(tmp_path / "in", guidance="embedded", defaults={"guidance_scale": 5.0}),
                   asked).unread == ("negative_prompt",)
@@ -100,17 +101,17 @@ def _video(root, required=True, **block):
 def test_a_model_that_needs_an_image_names_the_option_that_gives_it(tmp_path):
     model = _video(tmp_path)
     with pytest.raises(MissingInput, match="pass --input-image <file>") as missing:
-        refuse_a_missing_image(model, {"prompt": "waves"})
+        refuse_a_missing_input(model, {"prompt": "waves"})
     assert missing.value.flag == "--input-image" and "some-video" in str(missing.value)
     for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}):
-        refuse_a_missing_image(model, given)
+        refuse_a_missing_input(model, given)
 
 
 def test_the_need_for_an_image_is_the_containers_word(tmp_path):
-    refuse_a_missing_image(_video(tmp_path / "a", required=False), {"prompt": "waves"})
-    refuse_a_missing_image(_diffusion(tmp_path / "b", "video"), {"prompt": "waves"})
+    refuse_a_missing_input(_video(tmp_path / "a", required=False), {"prompt": "waves"})
+    refuse_a_missing_input(_diffusion(tmp_path / "b", "video"), {"prompt": "waves"})
     with pytest.raises(ContractRefusal, match="image_required"):
-        refuse_a_missing_image(_video(tmp_path / "c", required=None), {"prompt": "waves"})
+        refuse_a_missing_input(_video(tmp_path / "c", required=None), {"prompt": "waves"})
 
 
 TOLD = {"style": "opensora_mask_video", "cond_frame_indices": [0, -1], "mask_channels": 1, "restore_latents": True}
@@ -142,7 +143,7 @@ def test_a_control_model_takes_an_image_and_does_without(tmp_path):
     vace = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1}
     model = _diffusion(tmp_path, "video", components=("vae_encoder",),
                        denoiser={"vace_control_conditioning": vace, "vace_layers": [0, 2]})
-    refuse_a_missing_image(model, {"prompt": "waves"})
+    refuse_a_missing_input(model, {"prompt": "waves"})
     assert settle(model, {"prompt": "waves", "input_image": "a.png"})[:2] == ("i2v", ())
     assert settle(model, {"prompt": "waves", "video": "a.mp4", "strength": 0.6})[:2] == ("v2v", ("strength",))
 
@@ -209,6 +210,18 @@ def test_a_model_of_several_media_reads_an_option_in_its_own_mode(tmp_path):
     with pytest.raises(RuntimeError, match="--mode is required"):
         settle(model, {"prompt": "a cat"})
     assert settle(model, {"prompt": "a cat"}, mode_required=False).mode is None
+    assert settle(model, {"prompt": "hi", "mode": "text", "steps": 4, "strength": 0.5}).unread == ("steps", "strength")
+
+
+def test_what_goes_with_another_input_is_read_with_it_alone(tmp_path):
+    talks = _container(tmp_path / "a", "llm", LLM)
+    assert settle(talks, {"prompt": "hi", "system": "be brief"}).unread == ("system",)
+    assert settle(talks, {"turns": "t.json", "system": "be brief"}).unread == ()
+    sees = _container(tmp_path / "b", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {}})
+    assert settle(sees, {"prompt": "hi", "fps": 2.0}).unread == ("fps",)
+    assert settle(sees, {"prompt": "hi", "input_video": "a.mp4", "fps": 2.0}).unread == ()
+    grows = _container(tmp_path / "c", "upscaler", {"type": "forward_pass"})
+    assert settle(grows, {"input_image": "a.png"}).unread == ()
 
 
 # -- the doors -------------------------------------------------------------------------------------------------------
@@ -370,6 +383,21 @@ def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypa
     door, seen = _http(monkeypatch, tmp_path / "b", held)
     with pytest.raises(errors.ApiError, match="reference_audio"):
         routes.audio_speech(door, None, body)
+
+
+def test_the_speech_route_takes_a_voice_with_its_words(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, routes
+    flow = {"type": "dual_ar", "dual_ar": {"reference": {"component": "codec.encoder"}}}
+    door, seen = _http(monkeypatch, tmp_path, _container(tmp_path, "tts", flow, components=("codec.encoder",)))
+    body = {"model": "m", "input": "hi", "reference_audio": "data:audio/wav;base64,AAAA"}
+    with pytest.raises(errors.ApiError, match="`reference_text` is required") as missing:
+        routes.audio_speech(door, None, body)
+    assert missing.value.param == "reference_text" and not seen
+    with pytest.raises(errors.ApiError, match="`reference_audio` is required"):
+        routes.audio_speech(door, None, {"model": "m", "input": "hi", "reference_text": "my words"})
+    routes.audio_speech(door, None, {**body, "reference_text": "my words"})
+    ((mode, params),) = seen
+    assert mode == "audio" and params["reference_text"] == "my words" and params["reference_audio"].endswith(".wav")
 
 
 FRONT_END = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "f"],

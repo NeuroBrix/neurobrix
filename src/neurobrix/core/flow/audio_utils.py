@@ -148,29 +148,25 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, modality_id: int, tokenizer
     (contract 2.7.5: required, a literal when the creator varies no speaker - amendment 7, s1-mini `<|speaker:0|>`;
     a `{voice}` in it takes `--voice`/`--speaker` or the container's voice, refused by name when neither names
     one). Both dual-AR flows and the derived census call it."""
-    from neurobrix.core.config.container_contract import read_fact
     ids = [int(x) for x in input_ids]
     if bos_id is not None and ids and ids[0] == bos_id:
         ids = ids[1:]
+    return [int(modality_id)] + speaker_tag_ids(tokenizer, voice, defaults) + ids
+
+
+def speaker_tag_ids(tokenizer, voice: Optional[str], defaults: Optional[Dict[str, Any]]) -> List[int]:
+    """The ids of the container's `speaker_tag_template`, which opens each turn of a dual-AR prompt."""
+    from neurobrix.core.config.container_contract import read_fact
     d = defaults or {}
-    tag_tpl = read_fact(d, "speaker_tag_template", where="dual_ar runtime/defaults.json", kind=str)
-    if "{voice}" in tag_tpl:
-        resolved_voice = validate_declared_voice(voice, d, required=False)
-        if resolved_voice is None:
+    tag = read_fact(d, "speaker_tag_template", where="dual_ar runtime/defaults.json", kind=str)
+    if "{voice}" in tag:
+        named = validate_declared_voice(voice, d, required=False)
+        if named is None:
             raise RuntimeError(
-                f"ZERO FALLBACK (red line 23): the speaker tag {tag_tpl!r} names a voice and neither the request "
+                f"ZERO FALLBACK (red line 23): the speaker tag {tag!r} names a voice and neither the request "
                 f"nor the container names one; the engine does not choose a speaker.")
-        tag = tag_tpl.replace("{voice}", str(resolved_voice))
-    else:
-        tag = tag_tpl
-    speaker = []
-    if tokenizer is not None:
-        try:
-            s = tokenizer.encode(tag, add_special_tokens=False)
-        except TypeError:
-            s = tokenizer.encode(tag)
-        speaker = [int(x) for x in (s.tolist() if hasattr(s, "tolist") else s)]
-    return [int(modality_id)] + speaker + ids
+        tag = tag.replace("{voice}", str(named))
+    return [] if tokenizer is None else encode_no_special(tokenizer, tag)
 
 
 def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str, Any]],
@@ -409,7 +405,7 @@ def reference_audio_path(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
 
 def refuses_a_cloned_voice_without_its_clip(execute):
     """A flow's `execute`, preceded by `refuse_without_reference_clip` on its container's defaults (one line at each
-    audio flow that can meet such a container: the dual-AR pair and the next-token diffusion)."""
+    audio flow that can meet such a container: the next-token diffusion)."""
     import functools
 
     @functools.wraps(execute)
@@ -418,7 +414,7 @@ def refuses_a_cloned_voice_without_its_clip(execute):
         refuse_without_reference_clip(self.ctx.pkg.defaults, resolved=resolved)
         check_reference_audio_component(
             resolved, getattr(self.ctx, "executors", None),
-            required_components=("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder"),
+            required_components=("reference_encoder", "acoustic_tokenizer", "voice_encoder"),
             flow_name=type(self).__name__, topology=self.ctx.pkg.topology,
         )
         return execute(self, *a, **k)
@@ -524,7 +520,7 @@ def requested_voice(engine, available) -> str:
         f"with --speaker: {', '.join(available)}.")
 
 
-def _encode_no_special(tokenizer, text: str) -> List[int]:
+def encode_no_special(tokenizer, text: str) -> List[int]:
     ids = None
     for kwargs in (
         {"add_special_tokens": False, "padding": False},
@@ -548,7 +544,7 @@ def _render_audio_prompt_template(
 ) -> Tuple[List[int], List[int]]:
     rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
     pre_txt, post_txt = rendered.split("{audio}", 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def _render_audio_chat_template(
@@ -565,7 +561,7 @@ def _render_audio_chat_template(
     if placeholder not in rendered:
         return None
     pre_txt, post_txt = rendered.split(placeholder, 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def resolve_audio_llm_prompt_ids(
@@ -604,8 +600,8 @@ def resolve_audio_llm_prompt_ids(
             "ZERO FALLBACK: this audio_llm container declares no audio_prompt_template, "
             "no audio_placeholder chat template, and no stt_suffix_ids turn marker to frame a custom prompt."
         )
-    prefix_ids = default_prefix + (_encode_no_special(tokenizer, system_prompt) if system_prompt else [])
-    prompt_ids = _encode_no_special(tokenizer, user_prompt) if user_prompt else []
+    prefix_ids = default_prefix + (encode_no_special(tokenizer, system_prompt) if system_prompt else [])
+    prompt_ids = encode_no_special(tokenizer, user_prompt) if user_prompt else []
     tail = defaults.get("stt_suffix_tail_ids")
     turn_suffix = [int(x) for x in tail] if isinstance(tail, list) and tail else _custom_prompt_turn_suffix(tokenizer, default_suffix)
     return prefix_ids, prompt_ids + turn_suffix
@@ -627,9 +623,12 @@ def _custom_prompt_turn_suffix(tokenizer, default_suffix: List[int]) -> List[int
 
 def has_reference_audio_cloning(topology: Dict[str, Any], components) -> bool:
     """Single non-raising predicate: True only when the container declares a complete
-    reference-audio cloning path (`speaker_encoder` + `speech_tokenizer` in `topology.flow.speech.components`)."""
+    reference-audio cloning path: `speaker_encoder` + `speech_tokenizer` in `topology.flow.speech.components`, or the
+    encoder of a dual-AR prompt's reference turns (`topology.flow.dual_ar.reference.component`)."""
     comp_set = set(components or ())
     flow = (topology or {}).get("flow") or {}
+    if ((flow.get("dual_ar") or {}).get("reference") or {}).get("component") in comp_set:
+        return True
     speech = flow.get("speech") or {}
     sp_comps = speech.get("components") or {}
     has_sp = any(sp_comps.get(k) and str(sp_comps.get(k)) in comp_set for k in ("speaker_encoder", "voice_encoder", "ve"))

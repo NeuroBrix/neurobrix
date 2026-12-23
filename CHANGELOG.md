@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the prompt pulls at each step; the engine pulled the same at every step. The words a creator adds around a prompt
   (Open-Sora's frame rate and motion score, SANA-Video's motion score) are now added, Mochi's empty negative prompt is
   masked whole as its creator does, and a model with two text encoders reads the prompt through both of their tokenizers.
+- s1-mini speaks in the voice of a recording: `--reference-audio FILE` with `--reference-text "..."`, the words it says
+  (`reference_audio` and `reference_text` on `/v1/audio/speech`), on both branches. One of the two alone is refused, naming
+  the other; a recording longer than the model's encoder reads, or a prompt past the model's bound, is refused with both
+  lengths. The model's text is also cut into tokens where its creator cuts it: a run of blanks, two punctuation marks in
+  a row and an apostrophe between two words gave other tokens before.
+- A model that also reads images, given a sound, is planned at the length of that sound, not at the length its container
+  was built at.
 - **Kokoro reads a text as its creator does, in eight languages**: words, numbers, names and letters are turned into
   phonemes by the creator's own programs (misaki 0.9.4 and eSpeak NG 1.52.0), installed with neurobrix and run in a
   process of their own; the nature of each English word is named by the network the model carries. American and
