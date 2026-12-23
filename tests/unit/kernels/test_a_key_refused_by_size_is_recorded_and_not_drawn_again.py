@@ -67,7 +67,7 @@ def _loop(monkeypatch, tmp_path, memory_mb, calls, say=lambda _m: None):
                "kernels": {}, "started": 0.0}
     dev = {"memory_mb": memory_mb, "name": "card", "ordinal": 0, "visible_devices": "0"}
     return AC._certify_loop({RMS: [KEY]}, {RMS: object()}, "nvidia", "volta", tmp_path, None, True, False, False,
-                            dev, 16, None, None, None, summary, say, types.SimpleNamespace(add=None), None)
+                            dev, 16, None, None, None, summary, say, types.SimpleNamespace(add=None, owe=lambda *a: None), None)
 
 
 def test_a_pass_that_fills_what_is_missing_does_not_draw_a_refused_key_again(monkeypatch, tmp_path):

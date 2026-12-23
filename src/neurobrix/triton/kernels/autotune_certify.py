@@ -1691,7 +1691,7 @@ def certify(profile: str, vendor: Optional[str] = None, census_path: Optional[st
 
     `generators` (a `certify_generators.GeneratorCover`, the CLI's): handed to the pass's writer (`_BoundedWriter`),
     which binds it to the generator this pass runs - refused there, before any key is measured, when another pinned
-    generator has no interpreter - and tells it of every key filed, so the keys still unserved under another pinned
+    generator has no interpreter - and tells it of every key filed or found proven, so those unserved under another pinned
     generator are re-proven under it after the pass.
 
     `working_set_mb`: the budget this run may hold - every key is priced by its phases before any
@@ -1784,7 +1784,7 @@ class _BoundedWriter:
     what this writer proved into the file as it stands, under the file's lock (`_write_file`).
 
     `generators` (a `certify_generators.GeneratorCover`): bound here to the generator this pass runs, before any key
-    is measured (refused when another pinned generator has no interpreter), and told of every key filed (`add`)."""
+    is measured (refused when another pinned generator has no interpreter), and told of every key done (`owe`)."""
 
     def __init__(self, vendor: str, profile: str, share: float = _WRITE_SHARE, write=None, clock=time.time,
                  generators=None):
@@ -1803,8 +1803,13 @@ class _BoundedWriter:
         at, cost = self.last.get(path, (float("-inf"), 0.0))
         if self.clock() - at >= cost / self.share:
             self.flush(path)
-        if self.generators is not None:      # still unserved under another pinned generator: re-proven there after the pass
-            self.generators.note(C.entry_for_generator, qual, ktext, cache.get(ktext))
+        self.owe(qual, ktext, cache.get(ktext))
+
+    def owe(self, qual: str, ktext: str, *held: Optional[Dict]) -> None:
+        """A key this generator is done with, filed now or by an earlier pass that was cut: still unserved under another
+        pinned generator by every entry `held` for it, it is re-proven there after the pass."""
+        if self.generators is not None:
+            self.generators.note(C.entry_for_generator, qual, ktext, *held)
 
     def flush(self, path: Path) -> None:
         fresh = self.pending.pop(path, None)
@@ -2072,13 +2077,12 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             path = C.file_for(vendor, profile, qual, dtype, root=root)
             entries = _file_entries(per_dtype, dtype, path)
             ktext = C.key_repr(key)
-            if skip_keys and (qual, ktext) in skip_keys:
-                continue                      # listed done by the caller (a resumed sweep: `--skip-keys`)
-            if skip_proven_since is not None:
-                # resume a sweep: a key this card's class re-proved at or after the given time (ISO, UTC like the
-                # proofs) is done - a stopped re-sweep restarts where it was instead of from the first key
-                if C.class_proven_since(C.entry_for_memory_gb(entries.get(ktext), certifying_class), skip_proven_since):
-                    continue
+            # A resumed sweep: a key listed done by the caller (`--skip-keys`), or one this card's class re-proved at or
+            # after the given time (ISO, UTC like the proofs), is not swept again under this generator.
+            if (skip_keys and (qual, ktext) in skip_keys) or (skip_proven_since is not None and C.class_proven_since(
+                    C.entry_for_memory_gb(entries.get(ktext), certifying_class), skip_proven_since)):
+                writer.owe(qual, ktext, entries.get(ktext))
+                continue
             if reprove_from is not None and C.entry_for_memory_gb(entries.get(ktext), certifying_class) is not None:
                 continue                      # the draft holds this class's re-proof already (a resumed re-prove)
             shipped = None if shipped_root is None else _shipped_entries(
@@ -2086,6 +2090,7 @@ def _certify_loop(shapes, tuners, vendor, profile, root, limit, only_missing, re
             covered, owed = _coverage(qual, key, ktext, entries, shipped, certifying_class, only_missing, reprove_unclocked,
                                       reprove_generator, ledger is None, summary)
             if covered:
+                writer.owe(qual, ktext, entries.get(ktext), (shipped or {}).get(ktext))
                 continue
             _r = refused.get((qual, ktext))
             if only_missing and _r is not None and int(_r.get("usable_bytes", -1)) == usable_now:

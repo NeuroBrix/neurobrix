@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A text the model could not name the words of leaves the next one its place: the text-to-phoneme program was kept waiting
   for the first and refused the second.
 - A model computed in 16-bit floats keeps in 32 bits what a base-10 or base-2 logarithm reads, as it did for the natural one.
+- `neurobrix autotune certify`, stopped before it proved its keys under the second code generator and started again, now
+  proves them there too: a key found done already is checked under every generator, and a pass that leaves one owed ends
+  in error.
+- An upscaler runs again on both engines: its plan took it for an image encoder and refused it, and before that sized it for
+  a 224x224 image whatever the one given. It is planned at the size of its own image.
+- A component too large to have its weights streamed around it on a card is cut in slices there too: on the Triton engine
+  the plan kept the first way as possible until its last check refused it, and tried no other (Sana 4K on a 24 GB card).
 - The size a model runs at is read under the four rules its file may state: one fixed size, any multiple, the creator's own
   list, or the size of the image given. A speech recognition model is planned from its own decoder, without the settings
   of a language model, and a served text cut into tokens follows the pattern the model's file carries.
