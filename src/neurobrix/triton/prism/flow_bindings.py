@@ -419,6 +419,15 @@ class FlowBindings:
             out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
         return out
 
+    def _received(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
+        """{symbol id: value} of what `comp` is handed at this request: the lengths another component made, the sound of
+        a first listening stage, and the inputs of a vision tower - every symbol of the tower's inputs, the patch-row
+        axis included (the builder names `hidden_states`'s dim 0 `batch`; a tower runs no guidance batch)."""
+        out = self.lengths_made_before(comp, dag, input_config)
+        out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
+        out.update(bind_from_shapes(dag, self.vision_inputs(comp) or {}))
+        return out
+
     def overrides(self, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} this component's flow imposes on top of the name-driven map."""
         comp = dag.get("component_name")
@@ -427,13 +436,7 @@ class FlowBindings:
         table = (dag.get("symbolic_context") or {}).get("symbols") or {}
         if self.runs_one_step_at_a_time(comp):
             return {sid: 1 for sid in table}
-        out: Dict[str, int] = self.lengths_made_before(comp, dag, input_config)
-        out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
-        vis = self.vision_inputs(comp)
-        if vis:
-            # every symbol the runtime binder binds from the tower's inputs, the patch-row axis included (the
-            # builder names `hidden_states`'s dim 0 `batch`; a vision tower runs no guidance batch to keep apart)
-            out.update(bind_from_shapes(dag, vis))
+        out = self._received(comp, dag, input_config)
         view = self.pixel_view(comp)
         if view:
             out.update({sid: v for sid, v in bind_from_shapes(dag, view).items()
