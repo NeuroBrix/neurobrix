@@ -6,6 +6,8 @@ import logging
 
 import pytest
 
+from neurobrix.cli import create_parser
+from neurobrix.cli.commands.run import settle_request
 from neurobrix.core.flow import conversation
 from neurobrix.core.flow.conversation import ConversationRefused
 from neurobrix.core.flow.placed_prompt import _in_one_turn, a_users_turn
@@ -97,6 +99,31 @@ def test_an_image_model_has_no_use_for_it_and_a_mode_that_draws_does_not_read_it
     both = _sees(tmp_path, family="multimodal")
     assert settle(both, {"messages": turns, "mode": "text"}).unread == ()
     assert "messages" in settle(both, {"messages": turns, "prompt": "a cat", "mode": "image"}).unread
+
+
+@pytest.mark.parametrize("flag,held", [("--input-image", "a.png"), ("--input-video", "a.mp4"), ("--audio", "a.wav")])
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("mode", [None, "text", "audio"])
+def test_what_is_shown_or_played_says_the_mode_however_often_the_request_is_settled(tmp_path, flag, held, times, mode):
+    """`run` settles a request before any work, then plans it: the second reading finds the same mode in the turns."""
+    asked = [flag, held] * times + (["--mode", mode] if mode else [])
+    args = create_parser().parse_args(["run", "--model", "m", "--hardware", "h", "--prompt", "say", *asked])
+    model = _sees(tmp_path, ears="ear", family="multimodal")
+    assert [settle_request(args, model) for _ in range(3)] == [mode or "text"] * 3
+    assert len(conversation.media_of(args.messages or [])) == (0 if times == 1 else 2)
+
+
+@pytest.mark.parametrize("sense,path", [("image", "a.png"), ("video", "a.mp4"), ("audio", "a.wav"), (None, None)])
+def test_a_conversation_of_words_alone_does_not_say_its_mode(tmp_path, sense, path):
+    turns = [{"role": "user", "content": [_part(sense, path), SAY] if sense else "say"}]
+    (tmp_path / "talk.json").write_text(json.dumps(turns))
+    model = _sees(tmp_path, ears="ear", family="multimodal")
+    for messages in (turns, str(tmp_path / "talk.json")):
+        if sense:
+            assert settle(model, {"messages": messages}).mode == "text"
+        else:
+            with pytest.raises(RuntimeError, match="--mode is required"):
+                settle(model, {"messages": messages})
 
 
 def test_a_file_holds_the_conversation_and_its_paths_start_at_its_folder(tmp_path):

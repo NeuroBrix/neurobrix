@@ -110,7 +110,9 @@ def test_the_images_of_the_turns_are_read_in_order(make, tmp_path):   # noqa: F8
     engine._execute = lambda inputs, **kw: seen.append(inputs["global.image"]) or keep(inputs, **kw)
     _srv, url = make(engine)
     assert _asked(url, [{"role": "user", "content": [_image(b"one"), _image(b"two"), _text("which?")]}])[0] == 200
-    assert seen == [(("image", b"one"), ("image", b"two"))]
+    assert _asked(url, [{"role": "user", "content": [_image(b"one"), _text("a")]}, {"role": "assistant", "content": "b"},
+                        {"role": "user", "content": [_image(b"two"), _text("which?")]}])[0] == 200
+    assert seen == [(("image", b"one"), ("image", b"two"))] * 2, "two images that stand at one place of two messages are two files"
 
 
 def test_one_question_with_one_of_each_is_the_request_it_always_was(make, tmp_path):   # noqa: F811

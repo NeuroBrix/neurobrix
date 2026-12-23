@@ -502,6 +502,7 @@ def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
 def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = True) -> Settled:
     """What `request` (name to value, the command line's names or the served ones) runs as on `model`, and what of it
     the model does not read. `mode_required`: a family that answers in several media is refused without a mode."""
+    from neurobrix.core.flow import conversation
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     names = {SERVED.get(name, name): name for name in request}
     given = {option: request[name] for option, name in names.items() if request[name] not in (None, "", [], ())}
@@ -511,7 +512,11 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     unread = [o for o in asked if o not in declared or (o in CONTAINER and not CONTAINER[o](model, given))]
     kept = {option: value for option, value in given.items() if option not in unread}
     several = bool((get_family_config(model.family).get("modes") or {}).get("multimodal_strict"))
-    mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**kept))
+    if kept.get("messages"):
+        kept["messages"] = conversation.stated(kept["messages"])
+    # what a conversation shows or plays says its mode as the option of one image, video or sound does
+    shown = {o: held for sense, o in SENSES.items() if (held := conversation.media_of(kept.get("messages") or (), sense))}
+    mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**{**shown, **kept}))
     if several and mode is not None:
         unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))
                    and not (o == "system" and "system_prompt" in model.defaults)]
@@ -552,6 +557,8 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
 
 #: What a conversation says in its turns.
 OF_A_TURN = ("prompt", "system", *ASKED_ABOUT)
+#: The option that gives each thing a turn shows or plays.
+SENSES = dict(zip(("image", "video", "audio"), ASKED_ABOUT))
 
 
 def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optional[list]:
@@ -560,12 +567,12 @@ def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optio
     for a request a prompt and one of each say. What the model neither sees nor hears is refused."""
     from neurobrix.core.flow import conversation
     if kept.get("messages"):
-        turns = conversation.stated(kept["messages"])
+        turns = kept["messages"]
         for sense, reads in (("image", _takes_an_image), ("video", _answers_about_a_video), ("audio", _hears)):
             if conversation.media_of(turns, sense) and not reads(m, {}):
                 raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
         return turns
-    media = [(sense, kept.get(o)) for sense, o in zip(("image", "video", "audio"), ASKED_ABOUT)]
+    media = [(sense, kept.get(o)) for sense, o in SENSES.items()]
     if not _converses(m, kept) or not any(isinstance(given, (list, tuple)) and len(given) > 1 for _sense, given in media):
         return None
     from neurobrix.core.flow.placed_prompt import a_users_turn
