@@ -83,13 +83,6 @@ def test_a_model_that_hears_and_never_writes_is_no_transcriber(monkeypatch):
     assert refused.value.status == 409
 
 
-def test_a_side_of_one_pixel_is_a_size():
-    from neurobrix.core.runtime import picture_first
-    assert picture_first._size([1, 1], "sizes") == (1, 1)
-    with pytest.raises(Exception, match="not a \\[height, width\\]"):
-        picture_first._size([0, 1], "sizes")
-
-
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_a_render_is_named_by_the_image_it_was_given(monkeypatch, branch):
     from neurobrix.core.runtime import render_checkpoint
@@ -134,6 +127,6 @@ def test_an_image_kept_in_part_starts_as_its_own_mode_says(monkeypatch, branch, 
     monkeypatch.setattr(latent_statistics, "latent_scale", lambda root, name: (root, name))
     flow = SimpleNamespace(_pixart_mode=mode, _condition_pixart_masked_latents=lambda *a: a, ctx=SimpleNamespace(
         pkg=SimpleNamespace(cache_path="root", topology={}, manifest={}),
-        variable_resolver=SimpleNamespace(get=lambda name, default=None: default)))
+        variable_resolver=SimpleNamespace(get=lambda name, default=None: "t2i" if name == "global.mode" else default)))
     started = handler._maybe_condition_vae_latents(flow, noise, "global.latents", driver, 3)
     assert started == (picture, noise, driver, 0.6, ("root", "vae_encoder"), "global.latents")

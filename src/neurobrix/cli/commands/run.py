@@ -10,7 +10,6 @@ DATA-DRIVEN DESIGN:
 ZERO HARDCODE: Defaults cascade from CLI > runtime/defaults.json > refusal (never a family file)
 """
 
-import contextlib
 import os as _os_dbg
 import sys
 import json
@@ -19,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from neurobrix.cli import slow_consent
 from neurobrix.cli.utils import find_model, plan_why_unsaid
 
 from neurobrix.core.runtime.lm_facts import answers_in_words
@@ -104,8 +104,6 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "proof_card", None) is not None
         or getattr(args, "input_image", None) is not None
         or getattr(args, "last_image", None) is not None
-        or getattr(args, "picture_first", None) is not None
-        or getattr(args, "aspect_ratio", None) is not None
         or getattr(args, "image_cfg", None) is not None
         or getattr(args, "input_video", None) is not None
         or getattr(args, "mask_image", None) is not None
@@ -1121,9 +1119,8 @@ def compiled_sampler(execution_mode):
 def _replan_consent(args, hw_profile) -> dict:
     """A run's consent for `arm_replan`: `--accept-slow` lets it descend below a plan that ran out of device memory, and
     a plan Prism gives it mid-flight passes the consent the planned one did (`gate_run_plan`)."""
-    from neurobrix.cli.slow_consent import gate_run_plan
     return {"consented": lambda: bool(getattr(args, "accept_slow", False)),
-            "consent": lambda plan: gate_run_plan(args, plan, hw_profile, tokens=getattr(args, "max_tokens", None),
+            "consent": lambda plan: slow_consent.gate_run_plan(args, plan, hw_profile, tokens=getattr(args, "max_tokens", None),
                                                   steps=getattr(args, "steps", None))}
 
 
@@ -1242,19 +1239,13 @@ def _say_the_plan(args, planned: dict) -> int:
     explain_plan, plan_record = _branch_door.names("prism", "solver", "explain_plan", "plan_record")
     log.debug("[plan] --explain-plan: the placement decision, read from the plan the runtime would receive")
     context, execution_plan = planned["context"], planned["execution_plan"]
-    drawing = planned.get("first_picture")
     if getattr(args, "json", False):
         from neurobrix.cli.json_out import emit
         emit("explain-plan", {"model": getattr(args, "model", None), **plan_record(execution_plan),
-                              **({"context": context} if context else {}),
-                              **({"first_picture": {"model": drawing.facts.container,
-                                                    **plan_record(drawing.planned["execution_plan"])}} if drawing else {})})
+                              **({"context": context} if context else {})})
     else:
         if context:
             print(context_line(context))
-        if drawing:
-            print(drawing.said(execution_plan))
-            print(explain_plan(drawing.planned["execution_plan"]))
         print(explain_plan(execution_plan))
     return 0
 
@@ -1413,16 +1404,8 @@ def plan_container(
         raise _PlanGateRefusal(str(e)) from e
 
     _check_build_mode_gates(cache_path, str(label), family, mode)
-    first_picture = _first_picture(args, model)
-    with first_picture or contextlib.nullcontext():            # refused below, its blank image leaves with the refusal
-        planned = _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context,
-                                hw_profile, replan, check_execution_door)
-        if first_picture is not None:
-            first_picture.planned = plan_container(
-                first_picture.container, first_picture.request, execution_mode, hw_profile=hw_profile,
-                validate_inputs=validate_inputs, replan=replan, check_execution_door=check_execution_door)
-            first_picture.keep()
-    return {**planned, "first_picture": first_picture}
+    return _plan_settled(container, manifest, family, mode, args, execution_mode, neural_components, context, hw_profile,
+                         replan, check_execution_door)
 
 
 def _plan_settled(container, manifest: dict, family: str, mode, args, execution_mode: str, neural_components, context,
@@ -1455,27 +1438,6 @@ def _plan_settled(container, manifest: dict, family: str, mode, args, execution_
         "execution_plan": execution_plan,
         "context": context,
     }
-
-
-def _first_picture(args, model):
-    """The image another model draws before the video when `args` asks for one (`serving/first_picture.FirstPictureRun`),
-    `args` left as a request that gives it: a blank image of its size until it is drawn, the video's size, the one seed;
-    None otherwise, the size an aspect ratio stands for put on `args`. Refused by name before any plan."""
-    from neurobrix.core.runtime import picture_first
-    try:
-        first = picture_first.asked(args, model.topology, model.defaults)
-        if first is None:
-            return None
-        args.height, args.width = first.video
-        args.picture_first = args.aspect_ratio = None
-        if first.picture is None:
-            return None
-        from neurobrix.serving.first_picture import FirstPictureRun
-        run = FirstPictureRun(first, args, model.defaults)
-    except (FileNotFoundError, ValueError) as refused:
-        raise _PlanGateRefusal(str(refused)) from refused
-    args.input_image = run.path
-    return run
 
 
 def run_command(args):
@@ -1565,20 +1527,6 @@ def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
     from neurobrix.core.module.vision.input_processor import prepare_video_inputs
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
                                        fps=getattr(args, "fps", None)))
-
-
-def _consent_and_first_picture(args, planned: dict, execution_mode: str) -> None:
-    """The consent a slow plan asks for, the image model's own included, then the picture that model draws before the
-    video is loaded."""
-    from neurobrix.cli.slow_consent import gate_run_plan
-    gate_run_plan(args, planned["execution_plan"], planned["hw_profile"], tokens=getattr(args, "max_tokens", None), steps=args.steps)
-    first = planned.get("first_picture")
-    if first is None:
-        return
-    gate_run_plan(first.request, first.planned["execution_plan"], first.planned["hw_profile"], steps=first.request.steps)
-    first.draw(planned["hw_profile"].id, execution_mode)
-    from neurobrix.core.runtime import run_timings
-    run_timings.open_container()                         # the video's own ledger starts here
 
 
 def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
@@ -1722,7 +1670,7 @@ def cmd_run(args):
         return _say_the_plan(args, planned)
 
     # 3. Slow-plan consent gate + Load RuntimePackage
-    _consent_and_first_picture(args, planned, execution_mode)
+    slow_consent.gate_run_plan(args, execution_plan, planned["hw_profile"], tokens=getattr(args, "max_tokens", None), steps=args.steps)
     pkg = NBXRuntimeLoader().load(str(nbx_path))
 
     # 4. Build Universal Inputs Dictionary

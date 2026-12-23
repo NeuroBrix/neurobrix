@@ -64,8 +64,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "clear_thinking": "--clear-thinking/--no-clear-thinking", "template_args": "--template-arg", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
-         "video_frames": "--video-frames", "picture_first": "--picture-first",
-         "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
+         "video_frames": "--video-frames", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "no_voice": "--no-voice", "exaggeration": "--exaggeration", "tts_model": "--tts-model", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
@@ -143,11 +142,6 @@ def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
     return takes_a_last_image(m.cache_path, m.topology, m.name)
 
 
-def _draws_a_picture_first(m: Model, given: Mapping[str, Any]) -> bool:
-    """Its creator has another model draw the first image, and gives a size to each aspect ratio."""
-    return "picture_first" in m.flow
-
-
 def _asks_one_picture(m: Model, given: Mapping[str, Any]) -> bool:
     """A video of one latent frame is a picture: a model told its images apart from the noise is then told none
     (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/inference.py:316`)."""
@@ -161,8 +155,7 @@ def _of_several_frames(reads: Callable[[Model, Mapping[str, Any]], bool]) -> Cal
 
 
 def _starts_from_an_image(m: Model, given: Mapping[str, Any]) -> bool:
-    return not _asks_one_picture(m, given) and any(name in given for name in ("input_image", "last_image")) or (
-        "picture_first" in given and _of_several_frames(_draws_a_picture_first)(m, given))
+    return not _asks_one_picture(m, given) and any(name in given for name in ("input_image", "last_image"))
 
 
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
@@ -432,7 +425,6 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "template_args": lambda m, g: _has_chat_template(m),
     "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
-    "picture_first": _of_several_frames(_draws_a_picture_first), "aspect_ratio": _draws_a_picture_first,
     "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
@@ -566,7 +558,7 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     if wrong := (_speech_refused if _speaks_by_codes(model, given) else spoken_request.refused_value)(
             model.topology, model.cache_path, given):
         raise RefusedInput(FLAGS[wrong[0]], wrong[1])
-    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "video_path", "picture_first")):
+    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "video_path")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required
     if image_required(model.cache_path, model.topology, model.name):

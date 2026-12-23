@@ -77,7 +77,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
-from neurobrix.core.runtime.op_arguments import adds_unscaled, graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from nbxtensor import tuning as _tuning
@@ -1538,45 +1538,27 @@ class PrismSolver:
             return int(math.prod(int(d) for d in x_shape) * int(x_width) * f) if f else 0
         return vendor_table
 
-    def _conv3d_workspace(self, profile, dtype: Optional[str] = None):
+    def _conv3d_workspace(self, profile, dtype: Optional[str] = None, chunked=()):
         """(x_shape, w_shape, attrs, x_width, out_width) -> the bytes a 3-D convolution holds beside its input and
         output while it runs, by the engine this plan is for: the compiled engine's cuDNN workspace as the vendor file
         states it (triton/prism/op_workspace.py, read at the first conv3d priced); the Triton engines' declared cost
         (`nbxtensor.tuning.conv3d_cost`, the wrapper's own path: the temporal pad, each tap and its conv2d on
         each card's matrix unit, the bias), its peak less the result the walk already counts, at the dearest card the
-        plan may run on. `dtype`: the component's run dtype, the name a 2-byte width stands for. None with no device.
+        plan may run on; those of `chunked` as they run in chunks. `dtype`: the component's run dtype. None with no device.
         It replaced `tiling_sizes.conv3d_one_shot_peak`, a formula of the wrapper written beside it that had drifted
         from it (the matrix unit's contiguous frames and dense result unpriced; the result counted twice) (M3)."""
         if profile is None or not profile.devices:
             return None
         if engine_of(getattr(self, "_mode", "compiled")) == "triton":
-            Spec = _tuning.OperandSpec
-            matrix_unit = _tuning.matrix_unit
-            from nbxtensor.tuning import conv3d_cost
             from neurobrix.core.config.loader import vendor_config_for_device
+            from neurobrix.triton.prism.conv3d_chunks import DeclaredWorkspace
             units = []
             for device in profile.devices:
                 brand = getattr(getattr(device, "brand", None), "value", getattr(device, "brand", None))
-                units.append(matrix_unit(vendor_config_for_device(brand, device.architecture,
-                                                                  getattr(device, "compute_capability", None),
-                                                                  model=getattr(device, "name", None))))
-            half = dtype if dtype and _itemsize.itemsize(dtype) == 2 else "float16"
-            names = {2: half, 4: "float32", 8: "float64"}
-
-            from nbxtensor.shape import contiguous_strides as _contiguous_strides
-            def triton_declared(x_shape, w_shape, attrs, x_width, out_width):
-                xs = tuple(int(d) for d in x_shape)
-                ws = tuple(int(d) for d in w_shape)
-                x = Spec(xs, _contiguous_strides(xs), names[int(x_width)])
-                w = Spec(ws, _contiguous_strides(ws), names[int(x_width)])
-                worst = 0
-                for unit in units:
-                    cost = conv3d_cost(x, w, graph_argument(attrs, "stride", 3, 1), graph_argument(attrs, "padding", 4, 0),
-                                           graph_argument(attrs, "dilation", 5, 1), int(graph_argument(attrs, "groups", 8, 1)),
-                                           bool(attrs.get("has_bias")), names[int(out_width)], unit)
-                    worst = max(worst, cost.peak_bytes - sum(b.nbytes for b in cost.outputs))
-                return worst
-            return triton_declared
+                units.append(_tuning.matrix_unit(vendor_config_for_device(brand, device.architecture,
+                                                                          getattr(device, "compute_capability", None),
+                                                                          model=getattr(device, "name", None))))
+            return DeclaredWorkspace(units, dtype, chunked)
         from neurobrix.triton.prism.attention_scratch import vendor_memory
         from neurobrix.triton.prism.op_workspace import conv3d_workspace_bytes
         memory = vendor_memory(min(profile.devices, key=lambda d: d.memory_mb))
@@ -3201,25 +3183,12 @@ class PrismSolver:
         if _from_rung:
             plan.runtime_op_tiling = {**(plan.runtime_op_tiling or {}), **_from_rung}
 
-        # COHERENCE: a component that Strategy 3.5 already tiles at the
-        # COMPONENT level must not ALSO carry full-extent op-level tiling.
-        # The overflow analysis above ran on full-extent shapes, but the
-        # component executes on (T,)H,W tiles whose per-op extents are the
-        # tile fraction of full - Strategy 3.5's budget check already
-        # guaranteed the whole per-tile activation fits, so no per-op band
-        # streaming is needed or wanted. Stacking both produced H-band
-        # streaming INSIDE each spatial tile with non-integer band extents
-        # (Allegro native VAE: factor-64 bands over H=720 → ~11 px bands →
-        # the #30 horizontal-scanline artifact; frame-count-dependent because
-        # the interceptors only install when the NATIVE-extent profile
-        # overflows). Component-tiled components drop their op-tiling plan.
-        if plan.component_tiling and plan.runtime_op_tiling:
-            for _cn in list(plan.runtime_op_tiling.keys()):
-                if _cn in plan.component_tiling:
-                    del plan.runtime_op_tiling[_cn]
-                    _log.debug(f"   [OpTiling] {_cn}: dropped full-extent op-level "
-                               f"tiling (component-level tiling active - per-tile "
-                               f"extents fit without band streaming)")
+        # COHERENCE: a component that runs in tiles never carries the op-level tiling read above on its whole input,
+        # only what its tile's own price asked (`conv3d_chunks.of_tiled_components`).
+        if plan.component_tiling:
+            from neurobrix.triton.core.module.tiling_engine import OpLevelTilingPlan
+            from neurobrix.triton.prism.conv3d_chunks import of_tiled_components
+            plan.runtime_op_tiling = of_tiled_components(plan.runtime_op_tiling or {}, plan.component_tiling, OpLevelTilingPlan)
 
         # The same coherence for a stretch the plan runs in slices of a token axis
         # (`layer_stream_chunks`): its ops run on slices, the partitioner budgeted the SLICE peak
@@ -3599,31 +3568,9 @@ class PrismSolver:
 
     def _conv3d_chunk_uids(self, comp, profiler, input_config, dtype_bytes: int,
                            budget_bytes: int) -> List[str]:
-        """The component's rank-5 convolutions whose ONE-SHOT peak at this request exceeds the op
-        budget - the ones that stream their temporal output in chunks (`tiling_sizes.conv3d_need`)."""
-        g = comp.graph or {}
-        ops, tensors = g.get("ops", {}), g.get("tensors", {})
-        symbols = profiler.build_symbol_map(input_config)
-        out: List[str] = []
-        for uid in g.get("execution_order", []):
-            op = ops.get(uid, {})
-            if "convolution" not in op.get("op_type", ""):
-                continue
-            ins = op.get("input_tensor_ids") or []
-            if len(ins) < 2 or ins[0] not in tensors or ins[1] not in tensors:
-                continue
-            x = profiler._resolve_shape(tensors[ins[0]], symbols)
-            w = profiler._resolve_shape(tensors[ins[1]], symbols)
-            if len(w) != 5 or len(x) != 5:
-                continue
-            at = op.get("attributes") or {}
-            if graph_argument(at, "transposed", 6, False):
-                continue
-            need, _frame = _ts.conv3d_need(x, w, graph_argument(at, "stride", 3, 1), graph_argument(at, "padding", 4, 0),
-                                           graph_argument(at, "dilation", 5, 1), dtype_bytes, dtype_bytes)
-            if need and need > budget_bytes:
-                out.append(uid)
-        return out
+        """The component's rank-5 convolutions that run in chunks at this request (`conv3d_chunks.over_the_op_budget`)."""
+        from neurobrix.triton.prism.conv3d_chunks import over_the_op_budget
+        return over_the_op_budget(comp.graph or {}, profiler, profiler.build_symbol_map(input_config), dtype_bytes, budget_bytes)
 
     def _identify_residual_chain_specs(self, graph: Dict, input_config=None):
         """Return raw residual-chain specs from a DAG dict. Wrapper around
@@ -4361,7 +4308,7 @@ class PrismSolver:
                         f"as if it had been measured."
                     ) from exc
             else:
-                if category == "diffusion":
+                if category == "diffusion" and comp.name not in unloaded:
                     raise PlanNotComputable(
                         f"component {comp.name!r} is a diffusion component with "
                         f"no graph to profile, so its activation footprint is "
@@ -4481,6 +4428,8 @@ class PrismSolver:
             contract = plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow)
         else:
             contract = conservative_contract("the container has no cache path to read a record from")
+        if contract.unmeasured:
+            self.__dict__.setdefault("_unmeasured", set()).add(comp.name)
         native_bf16 = bool(profile.has_native_bf16) if profile is not None else False
         # Whether the engine priced holds float64 / complex128: its OWN branch's reader over the
         # profile (Triton: `triton_stores_fp64`; compiled: `device_supports_fp64`), which refuses
@@ -6376,15 +6325,35 @@ class PrismSolver:
 
     def _clip_peak(self, container, comp_name: str, ic) -> int:
         """The peak activation bytes of one whole run of `comp_name`'s clip graph on the request `ic`."""
+        return self._clip_walk(container, comp_name, ic)(())[0]
+
+    def _clip_walk(self, container, comp_name: str, ic):
+        """chunked -> (the peak activation bytes of one run of `comp_name`'s clip graph on the request `ic` with the 3-D
+        convolutions of `chunked` run in chunks, the op it sits at, what priced those convolutions)."""
         from types import SimpleNamespace
         from neurobrix.triton.prism.profiler import ActivationProfiler
         clip, dtype = self._clip_graph(comp_name), self._run_dtype(comp_name)
         prof, profile = ActivationProfiler(clip), getattr(self, "_profile", None)
         widths = self._activation_widths(SimpleNamespace(name=comp_name, graph=clip), container, prof, ic, dtype, profile)
-        return int(prof.estimate_peak_memory(
-            input_config=ic, dtype_bytes=_itemsize.itemsize(dtype), widths=widths,
-            attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=self._conv3d_workspace(profile),
-            op_workspace=self._op_workspace(profile)).peak_bytes)
+
+        def walk(chunked):
+            conv3d = self._conv3d_workspace(profile, dtype, chunked)
+            ap = prof.estimate_peak_memory(
+                input_config=ic, dtype_bytes=_itemsize.itemsize(dtype), widths=widths,
+                attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=conv3d,
+                op_workspace=self._op_workspace(profile))
+            return int(ap.peak_bytes), str(ap.peak_op_uid or ""), conv3d
+        return walk
+
+    def _tile_budget(self, comp_name: str, beside_bytes: int) -> float:
+        """The bytes one run of a vendor's tile of `comp_name` may hold on the smallest card: the tile and
+        `beside_bytes`, as the arena holds them (`_live_activation_mb`), beside the component's weights within the op budget."""
+        devices = getattr(getattr(self, "_profile", None), "devices", None)
+        if not devices:
+            return math.inf
+        weights = int(getattr(self.__dict__.get("_cut_basis", {}).get(comp_name), "weight_bytes", 0) or 0)
+        room = _ts.op_budget_bytes(int(min(d.memory_mb for d in devices) * 1024 * 1024), weights)
+        return room / self._triton_arena_factor() - beside_bytes
 
     def _of_components(self, held: str, names) -> Dict[str, Dict]:
         """A copy of what the solve holds under `held` for the components of `names`, for the plan to carry."""
@@ -6421,6 +6390,7 @@ class PrismSolver:
         it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_bytes`) beside them.
         `room_bytes` None: no fit asked (the vendor has no other path)."""
         from neurobrix.triton.prism import temporal_stream as _ts
+        from neurobrix.triton.prism.conv3d_chunks import of_a_tile
         decl = self._vendor_tiling_declaration(comp_name)
         ic = self._input_config
         table = self._clip_graph(comp_name)["symbolic_context"]["symbols"]
@@ -6440,21 +6410,24 @@ class PrismSolver:
             kept = int(out_bytes * ov)
         else:
             kept = 0
-        stream_spec = None
+        stream_spec, chunked = None, ()
+        ends = out_bytes + in_bytes
         saved_ic = self._input_config
         try:
             self._input_config = tic
             if self._stream_declaration(container, comp_name) is not None:
-                stream_spec = self._temporal_stream(container, comp_name, None)
+                # the longest exact chunks that fit where the vendor states none; else its own, whatever they hold
+                stream_spec = (self._temporal_stream(container, comp_name, self._tile_budget(comp_name, ends + kept))
+                               or self._temporal_stream(container, comp_name, None))
                 if stream_spec is None:
                     return self._tiling_decline(comp_name, f"its vendor tile cannot run its temporal stream: "
                                                            f"{self._stream_declined.get(comp_name)}")
                 tile_cost = int(stream_spec["activation_bytes"])
             else:
-                tile_cost = self._clip_peak(container, comp_name, tic)
+                chunked, tile_cost = of_a_tile(self._clip_walk(container, comp_name, tic),
+                                               self._tile_budget(comp_name, ends + kept))
         finally:
             self._input_config = saved_ic
-        ends = out_bytes + in_bytes
         cost = max(tile_cost + ends + kept, self._tail_bytes(container, comp_name, joined, ends))
         if room_bytes is not None and cost > room_bytes:
             return self._tiling_decline(comp_name, f"its vendor's tiles ({decl['method']}) need {cost / 2**20:,.0f} "
@@ -6464,6 +6437,8 @@ class PrismSolver:
         if stream_spec is not None:
             spec["tile_stream"] = stream_spec["schedule"]
             spec["tile_stream_park"] = bool(stream_spec.get("park_states"))
+        if chunked:
+            spec["conv3d_chunks"] = sorted(chunked)
         return spec
 
     def _run_dtype(self, comp_name: str) -> str:
@@ -8391,7 +8366,7 @@ class PrismSolver:
             input_config=input_config, dtype_bytes=dtype_bytes, zero_alloc_uids=fusion | f2a | chains,
             inplace_adds=inplace, widths=widths, source_holding_uids=fusion | f2a,
             in_place_weight_reads=profiler.weight_transposes_free(engine, input_config, comp.name), attention_scratch=self._attention_scratch(profile, comp_dtype),
-            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype), op_workspace=self._op_workspace(profile),
+            conv3d_workspace=self._conv3d_workspace(profile, comp_dtype, tplan.conv3d_chunks), op_workspace=self._op_workspace(profile),
             tiled_convs=tiled, cached_keys=self._cached_keys(container, comp.name, input_config))
         return int(self._scale_activations_to_request(comp, ap.peak_bytes, input_config)), str(ap.peak_op_uid or "")
 
@@ -9521,7 +9496,7 @@ class PrismSolver:
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
-            "What would make it run:\n"
+            "What would make it run:\n" + SP.unmeasured_said(self.__dict__.get("_unmeasured") or ())
             + ("  1. More memory - the streaming path above says what it lacked\n" if (_unified or _triton) else
                f"  1. More host RAM - the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
@@ -9633,6 +9608,12 @@ def plan_record(plan: "ExecutionPlan") -> dict:
     return rec
 
 
+#: what a component's op-level tiling cuts, as `explain_plan` says it: its words, the list of `OpLevelTilingPlan`
+_OP_TILING_SAID = (("fused upsample+conv", "fusion_pairs"), ("tiled ops", "tiled_ops"), ("in-place adds", "inplace_adds"),
+                   ("in-place activations", "inplace_unary"), ("residual chains", "residual_chains"),
+                   ("3-D convolutions in chunks of frames", "conv3d_chunks"))
+
+
 def explain_plan(plan: "ExecutionPlan") -> str:
     """The placement plan as a user reads it: what was chosen, why, what it beat,
     what was refused, and where every component lands with its memory.
@@ -9727,15 +9708,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
         # silence as no rendering.
         for _cname in sorted(plan.runtime_op_tiling):
             _p = plan.runtime_op_tiling[_cname]
-            _parts = []
-            for _label, _attr in (("fused upsample+conv", "fusion_pairs"),
-                                  ("tiled ops", "tiled_ops"),
-                                  ("in-place adds", "inplace_adds"),
-                                  ("in-place activations", "inplace_unary"),
-                                  ("residual chains", "residual_chains")):
-                _v = getattr(_p, _attr, None)
-                if _v:
-                    _parts.append(f"{len(_v)} {_label}")
+            _parts = [f"{len(cut)} {said}" for said, name in _OP_TILING_SAID if (cut := getattr(_p, name, None))]
             lines.append(f"op-level tiling {_cname}: "
                          + (", ".join(_parts) if _parts else "nothing planned"))
             for _u, _c, _f in (getattr(_p, "fusion_pairs", None) or [])[:6]:

@@ -1236,7 +1236,8 @@ def _op_launches(kind, uid, o, ins, shape, dt, LK, contract, cdtype, has_native_
             else:
                 launches = LK.conv_launches(x_s, w_s, stride, padding, dilation, transposed, groups,
                                             xd, wd, comp_d, conv_band_bytes, native_bf16=has_native_bf16,
-                                            contract_half=contract.safe, output_padding=at.get("output_padding", 0))
+                                            contract_half=contract.safe, output_padding=at.get("output_padding", 0),
+                                            chunked=tile_factor == IN_CHUNKS)
         elif kind == "aten::lstm":
             # aten::lstm(input, (h0, c0), params, has_biases, num_layers, dropout, train,
             # bidirectional, batch_first) - `lstm_wrapper`'s signature, the args as built
@@ -1509,6 +1510,10 @@ def launched_whole_or_sliced(launches, comp: str, comp_v: str, b: dict, sliced: 
         yield from (one for one in launches(comp, b_, frozenset(u for u, p in ops_.items() if p)) if one[0] in ops_)
 
 
+#: the tile factor of a 3-D convolution the plan runs in chunks of output frames (`OpLevelTilingPlan.conv3d_chunks`)
+IN_CHUNKS = ("frames",)
+
+
 def plan_tiling(plan: dict, comp: str):
     """(TilingView, {tiled op uid: tile factor}) of a component - the plan's op-level cut as the
     width pass and the tiled launches read it (empty when the component has none)."""
@@ -1525,6 +1530,7 @@ def plan_tiling(plan: dict, comp: str):
     # derives at every band input height (`tiling_sizes.residual_chain_bands`, the loop's own geometry).
     tiled_tf.update({u: ("chain", int(tf), int(halo), tuple(uids)) for uids, tf, halo, _h in ot.get("residual_chains", [])
                      for u in uids})
+    tiled_tf.update(dict.fromkeys(ot.get("conv3d_chunks", []), IN_CHUNKS))
     return view, tiled_tf
 
 
