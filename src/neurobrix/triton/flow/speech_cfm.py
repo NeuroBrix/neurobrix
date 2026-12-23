@@ -32,7 +32,7 @@ model names, no literals (ZERO FALLBACK on missing contract keys).
 """
 
 import time
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 
@@ -45,9 +45,9 @@ from neurobrix.core.flow.base import FlowLeg   # the leg's engine, ctx and resol
 from neurobrix.core.runtime.resolution.denoiser_step import creator_timestep_dtype, timestep_in
 from neurobrix.core.flow.speech_cfm import (   # the token2wav contract's pure readers, both branches
     ENCODER_PROMPT_INPUT, CAUSAL_AR_MIN_BUCKET, causal_ar_bucket, causal_backbone_max_positions, cfm_steps, cfm_time_grid, dump_leg, encoder_trim, graph_input_names,
-    is_causal_backbone_dag, speaker_key, speech_contract, watermarked,
+    is_causal_backbone_dag, speaker_key, speech_contract, start_noise, watermarked,
 )
-from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
+from neurobrix.core.flow.speech_ref_dsp import COPIED, ReferenceVoice, bound_inputs, reference_encoder, reference_voice, token_mel_inputs
 from neurobrix.triton.flow.speech import _require
 import logging
 _log = logging.getLogger(__name__)
@@ -199,15 +199,12 @@ class SpeechCFMLeg(FlowLeg):
         return hidden[:, seq_len - 1 : seq_len].contiguous()
 
     def _generate_codec_codes(self, sp, comps, prefix: Tensor, seed: int) -> List[int]:
-        """The codec AR (shared seeded frontier), full-context re-run per step - the validated omni-leg brick
-        (component forwards hold no KV session between calls)."""
+        """The codes the ChatTTS-class draw of the request's seed gives (shared seeded frontier), at least
+        `min_new_token` of them."""
         codec_eos = int(_require(sp, "codec_eos_token_id", "codec eos"))
         min_new = int(_require(sp, "min_new_token", "AR bounds"))
         max_new = int(_require(sp, "max_new_token", "AR bounds"))
         samp = _require(sp, "talker_sampling", "sampling contract")
-        c_bb = _require(comps, "backbone", "speech components")
-        c_head = _require(comps, "codec_head", "speech components")
-        c_cemb = _require(comps, "codec_embedding", "speech components")
         stream = SeededDrawStream(seed)
         _temp = float(_require(samp, "temperature", "sampling"))
         _top_p = float(_require(samp, "top_p", "sampling"))
@@ -216,6 +213,27 @@ class SpeechCFMLeg(FlowLeg):
                                  "sampling"))
         _rep = float(_require(samp, "repetition_penalty", "sampling"))
         _rep_win = int(_require(samp, "repetition_window", "sampling"))
+
+        def draw(z, codes):
+            return stream.draw_chattts(
+                z, _temp, _top_p, _top_k, min_tokens_to_keep=_min_keep,
+                seen_ids=codes, repetition_penalty=_rep,
+                penalty_window=_rep_win,
+                eos_masked=(len(codes) < min_new), eos_id=codec_eos)
+        codes = self._drawn_tokens(comps, prefix, draw, codec_eos, max_new)
+        if not codes:
+            raise RuntimeError(
+                "ZERO FALLBACK: the codec AR emitted no speech codes.")
+        return codes
+
+    def _drawn_tokens(self, comps, prefix: Tensor, draw: Callable, end: int, max_new: int,
+                      beside: Optional[Tensor] = None) -> List[int]:
+        """The codec AR, full-context re-run per step - the validated omni-leg brick (component forwards hold no KV
+        session between calls): the tokens `draw(logits [V] in fp64, the tokens so far)` gives after `prefix`, until `end`
+        or `max_new` of them. `beside` [1, 1, H]: the row added to each drawn token's own."""
+        c_bb = _require(comps, "backbone", "speech components")
+        c_head = _require(comps, "codec_head", "speech components")
+        c_cemb = _require(comps, "codec_embedding", "speech components")
         codes: List[int] = []
         dtype = self.ctx.compute_dtype(c_bb)   # the context is the backbone's input
         context = prefix.to(dtype)
@@ -225,9 +243,9 @@ class SpeechCFMLeg(FlowLeg):
         _use_buckets = is_causal_backbone_dag(_bb_dag)
         _max_pos = causal_backbone_max_positions(_bb_dag) if _use_buckets else None
         _pos_cache: Dict[int, Tensor] = {}
-        _log.debug(f"   [speech_cfm:triton] codec AR start (min {min_new}, "
+        _log.debug(f"   [speech_cfm:triton] codec AR start ("
                    f"max {max_new}, causal_buckets={_use_buckets}, max_pos={_max_pos})...")
-        for t in range(max_new):
+        for _ in range(max_new):
             last = self._run_codec_backbone_step(
                 c_bb, context, _use_buckets, _pos_cache, _max_pos
             )
@@ -235,21 +253,14 @@ class SpeechCFMLeg(FlowLeg):
             # bf16-safe boundary: exact into fp64 via fp32 (omni idiom).
             z = logits.to(DType.float32).numpy() \
                 .reshape(-1).astype(np.float64)
-            code = stream.draw_chattts(
-                z, _temp, _top_p, _top_k, min_tokens_to_keep=_min_keep,
-                seen_ids=codes, repetition_penalty=_rep,
-                penalty_window=_rep_win,
-                eos_masked=(t < min_new), eos_id=codec_eos)
-            if code == codec_eos:
+            code = draw(z, codes)
+            if code == end:
                 break
             codes.append(code)
-            _c_t = Tensor.from_numpy(
-                np.asarray([[code]], dtype=np.int64), device=self._dev)
+            row = self._run(c_cemb, input=Tensor.from_numpy(
+                np.asarray([[code]], dtype=np.int64), device=self._dev))
             context = nbxtensor.cat(
-                [context, self._run(c_cemb, input=_c_t).to(dtype)], dim=1)
-        if not codes:
-            raise RuntimeError(
-                "ZERO FALLBACK: the codec AR emitted no speech codes.")
+                [context, (row if beside is None else row.to(DType.float32) + beside).to(dtype)], dim=1)
         _log.debug(f"   [speech_cfm:triton] {len(codes)} speech codes")
         return codes
 
@@ -305,9 +316,9 @@ class SpeechCFMLeg(FlowLeg):
         # CFM Euler on the t_scheduler grid; initial noise from the SHARED
         # frontier; CFG batch-2 with zeroed uncond mu/spks/cond
         # (vendor solve_euler verbatim, combine (1+r)*c − r*u).
-        x = Tensor.from_numpy(
-            seeded_gaussian(seed, (1, mel_bins, _Tm)).astype(np.float32),
-            device=self._dev)
+        noise = start_noise(self.ctx, mel_bins, _Tm)
+        noise = seeded_gaussian(seed, (1, mel_bins, _Tm)) if noise is None else noise
+        x = Tensor.from_numpy(noise.astype(np.float32), device=self._dev)
         ts, t_dtype = cfm_time_grid(voc, n_steps), creator_timestep_dtype(self.ctx.pkg.cache_path, slots["flow_decoder"])
         spk_f = spk_p.to(DType.float32)
         mu_in = nbxtensor.cat(
@@ -368,20 +379,26 @@ class SpeechCFMLeg(FlowLeg):
         (the diagnostic dump's)."""
         self._dev = dev
         sp = speech_contract(self.ctx)
+        voice = self._voice(sp)
+        self._bind_wave(sp, self._wave(sp, codes, voice, seed, span_ids))
+
+    def _voice(self, sp, text: Optional[str] = None):
+        """(fingerprint, codes [1, T], mel [frames, mel_bins], name) of the voice to speak in: the request's sound (its
+        name is `COPIED`), else the container's voice asked, or the one the language of the `text` to say has."""
+        voice = reference_voice(self.ctx)
+        if voice is not None:
+            return (*self._encode_reference_audio(sp, voice), COPIED)
+        consts = self._load_speaker_constants_np()
+        _kb, req_spk = speaker_key(sp, self.resolved, consts, text)
+        return (Tensor.from_numpy(consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev),
+                consts[f"{_kb}.prompt_tokens"].astype(np.int64), consts[f"{_kb}.prompt_mel"].astype(np.float32), req_spk)
+
+    def _wave(self, sp, codes: List[int], voice, seed: int, span_ids: List[int]) -> np.ndarray:
+        """The sound [samples] of speech codes said in `voice` (`_voice`)."""
         comps = _require(sp, "components", "functional component slots")
         voc = _require(sp, "vocoder", "vocoder contract")
         slots = {k: _require(comps, k, "speech components") for k in ("flow_encoder", "flow_decoder", "vocoder")}
-        voice = reference_voice(self.ctx)
-        if voice is not None:
-            req_spk = "reference_audio"
-            xvec, ptoks_np, pmel_np = self._encode_reference_audio(sp, voice)
-        else:
-            consts = self._load_speaker_constants_np()
-            _kb, req_spk = speaker_key(sp, self.resolved, consts)
-            xvec = Tensor.from_numpy(
-                consts[f"{_kb}.xvector"].astype(np.float32), device=self._dev)
-            ptoks_np = consts[f"{_kb}.prompt_tokens"].astype(np.int64)
-            pmel_np = consts[f"{_kb}.prompt_mel"].astype(np.float32)
+        xvec, ptoks_np, pmel_np, name = voice
         all_tok = Tensor.from_numpy(
             np.concatenate(
                 [ptoks_np, np.asarray([codes], dtype=np.int64)], axis=1),
@@ -391,8 +408,10 @@ class SpeechCFMLeg(FlowLeg):
         if isinstance(wav, (tuple, list)):
             wav = wav[0]
         wave = wav.reshape((-1,)).to(DType.float32).numpy()
-        dump_leg(span_ids, codes, mel.to(DType.float32).numpy(), wave, req_spk)
+        dump_leg(span_ids, codes, mel.to(DType.float32).numpy(), wave, name)
+        return wave
 
+    def _bind_wave(self, sp, wave: np.ndarray) -> None:
         def marked(component, sound):
             out = self._run(component, _direct=True, **{
                 name: Tensor.from_numpy(a, device=self._dev).to(getattr(DType, dt))
@@ -400,7 +419,7 @@ class SpeechCFMLeg(FlowLeg):
             return out.to(DType.float32).numpy()
         self.resolved["global.output_audio"] = Tensor.from_numpy(
             np.ascontiguousarray(watermarked(self.ctx, wave, marked)), device=self._dev)
-        self.resolved["global.audio_sample_rate"] = int(_require(voc, "sample_rate", "vocoder output"))
+        self.resolved["global.audio_sample_rate"] = int(_require(_require(sp, "vocoder", "vocoder contract"), "sample_rate", "vocoder output"))
 
     def run(self, state: Dict[str, Any]) -> None:
         sp = speech_contract(self.ctx)

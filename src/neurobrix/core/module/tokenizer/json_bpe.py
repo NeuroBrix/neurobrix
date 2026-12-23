@@ -745,6 +745,8 @@ class _BPE:
             word = word[:1] + [self.cont_prefix + c for c in word[1:]]
         if self.end_suffix:
             word[-1] = word[-1] + self.end_suffix
+        if self.unk_token is None:      # merge_word: a character nothing can write leaves its two neighbours side by side
+            word = [w for w in word if w in self.vocab or (self.byte_fallback and self._byte_fallback(w))]
         # tokenizers' Word::merge_all (v0.23.3, models/bpe/word.rs): a min-heap of (rank, position) over a linked list
         # of symbols, the lowest rank then the leftmost merged first. A text with no pre-tokenizer (Llama's Metaspace
         # normalizer) is one word: rescanning every pair for each merge was quadratic in its length.
@@ -799,9 +801,6 @@ class _BPE:
                 else:
                     out.append(self.unk_token)
                     pending_unk = True
-            # if no unk_token, the symbol is dropped (matches tokenizers when
-            # there is genuinely no representation - should not happen for our
-            # byte-level models since every byte maps).
         return out
 
     def _byte_fallback(self, sym: str) -> Optional[List[str]]:

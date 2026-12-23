@@ -7,6 +7,7 @@ value is the container's, refused by name when missing."""
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import Any, Callable, List, Mapping, NamedTuple, Tuple
 
 import numpy as np
@@ -63,6 +64,27 @@ def reference_turns(ctx, run: Callable[[str, List[Tuple[str, np.ndarray, str]]],
     codes = np.asarray(run(component, bound_inputs(component, ctx.executors[component],
                                                    reference_sound(path, topology, defaults))), np.int64)
     return [ReferenceTurn(words, codes[0])]
+
+
+def prompt_length(topology: Mapping[str, Any], defaults: Mapping[str, Any], tokenizer, asked: Mapping[str, Any]) -> int:
+    """The positions of the prompt of a request (`asked`, its variables), before anything runs: the flow's own columns, the
+    reference voice's turn holding one column per code frame of its sound, whatever its codes will be."""
+    from neurobrix.core.flow.audio_utils import apply_tts_template, dual_ar_ids, dual_ar_prompt_ids, tts_llm_token_ids
+    from neurobrix.core.module.tokenizer.contract import facts_of
+    begin, modality, _ = dual_ar_ids(topology, defaults)
+    speaker, template = request_voice_from_resolved(asked), defaults.get("tts_prompt_template")
+    text = apply_tts_template(asked["global.prompt"], template, voice=speaker, defaults=defaults)
+    ids = dual_ar_prompt_ids(tts_llm_token_ids(tokenizer, text, templated=template is not None),
+                             facts_of(tokenizer, "dual_ar plan").bos_token_id, modality, tokenizer, voice=speaker, defaults=defaults)
+    path, words, turns = reference_audio_path(asked), asked.get("global.reference_text"), []
+    refuse_half_a_reference(path, words)
+    if path is not None:
+        per_frame = read_fact(_dual_ar(topology)["reference"], "frame_samples", where=f"{WHERE}.reference", kind=int)
+        frames = reference_sound(path, topology, defaults).shape[-1] // per_frame
+        turns = [ReferenceTurn(words, np.zeros((1, frames), np.int64))]
+    ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults=defaults), modules={"tokenizer": tokenizer},
+                          variable_resolver=SimpleNamespace(resolved=asked))
+    return len(prompt_columns(ctx, ids, turns, 1, begin))
 
 
 def refuse_half_a_reference(path: Any, words: Any) -> None:

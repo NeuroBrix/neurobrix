@@ -9,6 +9,7 @@ Implements: greedy, temperature, top-k, top-p, repetition penalty, combined.
 from typing import Any, Dict, Optional
 
 import nbxtensor as nt
+import numpy as np
 from nbxtensor import DType, Tensor, outside_nucleus, penalize_repeats
 
 # =============================================================================
@@ -228,12 +229,17 @@ class CombinedSampler:
 # =============================================================================
 
 
-def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids) -> int:
+def sample_next_id(sampler: CombinedSampler, logits: Tensor, context_ids, refused=()) -> int:
     """One token id from a decode step's logits ([1, S, V] or [1, V]) through `sampler`. The row is read in fp32 once
     whatever the head stored (the TritonGenerator's rule, as vLLM: never computed in half) and copied when it already
     is fp32 - the penalty scales in place and the logits stay the model's. `context_ids`: host sequence passed directly
-    to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0)."""
+    to `penalize_repeats` (no host->device->host round trip; skipped inside the library when penalty == 1.0).
+    A token of `refused` is never drawn."""
     row = logits[:, -1, :] if logits.ndim == 3 else logits
     row = row.to(DType.float32) if row.nbx_dtype != DType.float32 else row.clone()
+    if refused:
+        held_back = np.zeros((1, int(row.shape[-1])), dtype=np.float32)
+        held_back[:, list(refused)] = -np.inf
+        row = row + Tensor.from_numpy(held_back, device=row.device)
     return int(sampler(row, input_ids=context_ids or None).item())
 

@@ -79,8 +79,9 @@ def sound_loading(member: Mapping[str, Any], where: str) -> SoundLoading:
     return SoundLoading(reader, None if args is None else tuple(map(str, args)), channels, resampler, other, here)
 
 
-def read_sound(path, loading: SoundLoading, rate: int) -> np.ndarray:
-    """The sound file at `path` as one float32 channel at `rate` samples per second."""
+def read_sound(path, loading: SoundLoading, rate: int, slowest: int = 0) -> np.ndarray:
+    """The sound file at `path` as one float32 channel at `rate` samples per second; one sampled less than `slowest` times
+    per second is refused."""
     file = _local_file(path)
     if loading.reader == "ffmpeg":
         asked = int(loading.ffmpeg_args[loading.ffmpeg_args.index("-ar") + 1])
@@ -90,6 +91,9 @@ def read_sound(path, loading: SoundLoading, rate: int) -> np.ndarray:
         wave = np.frombuffer(_ffmpeg(file, loading.ffmpeg_args), np.int16).astype(np.float32) / np.float32(_INT16_SCALE)
     else:
         channels, own_rate = _opened(file, loading)
+        if own_rate < slowest:
+            raise RuntimeError(f"ZERO FALLBACK: {file} is sampled {own_rate} times per second and this model's creator takes "
+                               f"no less than {slowest}. Give a sound of {slowest} or more.")
         wave = resampled(_one_channel(channels, loading.channels, file), own_rate, rate, loading.resampler,
                          f"{file} ({loading.where})")
     if not wave.size:

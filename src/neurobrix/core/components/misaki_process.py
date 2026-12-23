@@ -13,11 +13,10 @@ line is one text; on its output one answer a line. It cuts nothing and chooses n
     -> {"phonemes": <str>}                               another language
     -> {"refused": <sentence>}                in the place of any answer
 
-It imports nothing of neurobrix."""
+It ends with its input, and writes in the temporary folder its caller gives it. It imports nothing of neurobrix."""
 import json
 import os
 import sys
-import tempfile
 
 ENGLISH = {"en-us": False, "en-gb": True}
 MANDARIN = "cmn"
@@ -60,20 +59,11 @@ def _speaker(language, words, ask):
         convert = en.G2P(british=british, fallback=espeak.EspeakFallback(british=british), unk="", nlp=Tagger(words, ask))
         return lambda text: {"tokens": [[t.text, t.phonemes, t.whitespace] for t in convert(text)[1]]}
     if language == MANDARIN:
-        import jieba
         from misaki import zh
-        jieba.dt.tmp_dir = _private_folder()        # its dictionary cache is read back as code objects are: no shared folder
         convert = zh.ZHG2P(version=None)
     else:
         convert = espeak.EspeakG2P(language=language)
     return lambda text: {"phonemes": convert(text)[0]}
-
-
-def _private_folder():
-    import atexit
-    folder = tempfile.TemporaryDirectory()
-    atexit.register(folder.cleanup)
-    return folder.name
 
 
 def _versions():

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- A request for speech that brings no recording is planned without the two encoders that copy a voice.
+- A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
+  written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves
+  unread. A recording without its words is refused.
+- **Ming-Lite-Omni 1.5 answers aloud** (`--mode audio`), on both engines: its talker hears the whole question, the image and
+  the sound with it, and says the answer in the voice of its language, or in the one `--speaker` names. Its answers never
+  write the same run of ten tokens twice, those of the question counted, as its creator has it.
+- A recording sampled slower, or lasting longer, than the creator of a voice model takes to copy a voice is refused, with both
+  figures.
+- **Ming-Lite-Omni 1.5's voice has its text front end**: numbers, dates, hours and amounts are read in the Chinese words its
+  creator writes, in every language, and a text is cut in pieces where the creator cuts it.
+- A character the vocabulary of a model cannot write no longer keeps the two around it apart when a text is cut into tokens.
+- s1-mini is planned at the length of the prompt it reads, the voice of the recording with it: the plan priced its first
+  pass at a fixed 128 positions, whatever the text and the voice.
+- The text-to-phoneme program ends by itself when it is asked nothing more, and what it writes (a copy of the eSpeak NG library,
+  a dictionary) stays in a folder of its own that goes with it, even when it has to be stopped.
+- A text the model could not name the words of leaves the next one its place: the text-to-phoneme program was kept waiting
+  for the first and refused the second.
+- A model computed in 16-bit floats keeps in 32 bits what a base-10 or base-2 logarithm reads, as it did for the natural one.
 - `neurobrix autotune certify`, stopped before it proved its keys under the second code generator and started again, now
   proves them there too: a key found done already is checked under every generator, and a pass that leaves one owed ends
   in error.

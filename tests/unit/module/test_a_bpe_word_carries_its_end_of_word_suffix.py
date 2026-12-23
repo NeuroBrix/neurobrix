@@ -48,6 +48,18 @@ def test_without_either_value_a_word_is_its_characters_merged_as_before():
     assert t.encode("ab a", add_special_tokens=False).ids == [3, 1]
 
 
+def test_a_character_nothing_can_write_leaves_its_neighbours_side_by_side():
+    """`BPE::merge_word` adds no symbol for it, so the two characters around it are merged; with an unknown token it is
+    one, between them, as with the bytes of a byte vocabulary."""
+    vocab = {"a": 0, "b": 1, "ab": 2, "<unk>": 3, "<0x7A>": 4}
+    ids = lambda text, **model: PyTokenizer(_bpe_json({"vocab": vocab, "merges": ["a b"], **model})).encode(  # noqa: E731
+        text, add_special_tokens=False).ids
+    assert ids("azb", unk_token=None) == ids("zabz", unk_token=None) == [2]
+    assert ids("zz", unk_token=None) == []
+    assert ids("azb") == [0, 3, 1]
+    assert ids("azb", unk_token=None, byte_fallback=True) == [0, 4, 1]
+
+
 # tokenizers 0.22.2, Tokenizer.from_file(<Open-Sora-v2>/modules/tokenizer_2/tokenizer.json).encode(p).ids
 CLIP_REFERENCE = {
     "a red apple rolling slowly across a wooden table": [49406, 320, 736, 3055, 6347, 9568, 2500, 320, 9057, 2175, 49407],

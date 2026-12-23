@@ -51,6 +51,7 @@ from neurobrix.core.flow.placed_prompt import (
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
+from neurobrix.core.module.sampling_contract import NoRepeatedRun
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
@@ -466,6 +467,21 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             **extra,
         })
 
+    def _talk(self, text: str, condition: Optional[torch.Tensor]) -> None:
+        """The talker leg of a whole prompt says `text`, conditioned on `condition` [1, S, width] or on nothing."""
+        from neurobrix.pytorch.core.flow.speech_talker import TalkerLeg
+        TalkerLeg(self).run({"text": text, "condition": condition, "device": self.ctx.primary_device})
+
+    def _posed(self, turn, embed, seen: Optional[torch.Tensor], heard: Optional[torch.Tensor], device, dtype) -> torch.Tensor:
+        """The question [1, S, width] with the vectors [n, width] `seen` and `heard` at their places, in fp32."""
+        vectors = {sense: rows[None] for sense, rows in (("image", seen), ("video", seen), ("audio", heard)) if rows is not None}
+        return self._context_of(turn, embed, vectors, device, dtype).float()
+
+    def _let_the_decoder_go(self) -> None:
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(lm_component(self.ctx.pkg.topology))
+            release_flow_memory(self.ctx.primary_device)
+
     def _execute_staged_splice(self, vlm: Dict[str, Any]) -> Dict[str, Any]:
         """Staged VLM contract: vision tower → projection chain, audio
         tower → projection chain, LM with IN-GRAPH bool-mask splice.
@@ -712,6 +728,9 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         ZERO FALLBACK: every id, token count and template comes from the
         topology / the request; a missing one raises by name.
         """
+        if self._says_the_prompt():
+            return self._resolved_with_the_prefilled_ids([])
+        talks = self._talks()
         defaults = self.ctx.pkg.defaults
         resolved = self.ctx.variable_resolver.resolved
         device = self.ctx.primary_device
@@ -755,22 +774,11 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         # number, contract 2.7.3, amendment 15) is the window the prompt leaves.
         max_tokens = decode_bound(max_tokens_of(
             resolved, defaults, open_bound=lambda: window_bound(defaults, len(ids))))
-        # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
-        # container > refusal - core/module/sampling_contract.resolve_sampling).
-        from neurobrix.pytorch.core.module.autoregressive.samplers import CombinedSampler, sample_next_id
-        from neurobrix.core.module.sampling_contract import sampler_config
-        sampler = CombinedSampler(sampler_config(self.ctx.variable_resolver, defaults, "vlm (compiled)"))
+        from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
+        sampler = self._request_sampler(defaults)
         eos_token_id = facts_of(self.ctx.modules.get("tokenizer"), "vlm (compiled)").require("eos_token_id")
         eos_ids = set(eos_token_id if isinstance(eos_token_id, (list, tuple))
                       else [eos_token_id])
-
-        # Sampling-parameter contract: the sampler implements temperature, top-k, top-p and the repetition penalty;
-        # anything else configured (min_p) is refused when asked, reported when inherited (core/module/sampling_contract).
-        from neurobrix.core.module.sampling_contract import (
-            enforce_sampling_support, SAMPLER_IMPLEMENTS)
-        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support(
-            "vlm (compiled)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
         # Declared-MoE fusion (data-driven; no-op on dense builds) - same
         # call as every other branch of this engine.
@@ -896,6 +904,7 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
         _steps = DecodeSteps(open_decoder_cache(self.ctx, lm_name, max_tokens))
         _ctx_buf = _ContextEmbedsBuffer(context_embeds, max_tokens)
+        _runs, _first = NoRepeatedRun(defaults, ids, "vlm (compiled)"), None
         for _step in range(max_tokens):
             n_gen = len(generated_ids)
             if n_gen:
@@ -935,9 +944,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
             output = self._get_component_output(lm_name)
             if output is None:
                 break
+            _first = _first if generated_ids else output
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids))
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -954,9 +964,10 @@ class VLMEngine(StatesThePrefilledIds, VLMSteps, TorchComponentFlowHandler):
                    f"{(time.perf_counter() - start) * 1000:.0f}ms")
         resolved["global.generated_token_ids"] = generated_ids
 
-        if not self.ctx.persistent_mode:
-            self._unload_component_weights(lm_name)
-            release_flow_memory(self.ctx.primary_device)
+        if talks:
+            self._say_the_answer(self._posed(turn, _embed, img_embeds, aud_embeds, device, dtype), _first.float().to(device), generated_ids)
+        else:
+            self._let_the_decoder_go()
 
         from neurobrix.pytorch.core.flow.audio_utils import postprocess_text_output
         postprocess_text_output(self.ctx)
