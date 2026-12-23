@@ -318,12 +318,13 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
     from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
     from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
-    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path')):
-        val = getattr(args, attr, None)
+    for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path'),
+                      ('reference_audio', 'reference_audio'), ('reference_image', 'reference_image'), ('ngram_lm_model', 'ngram_lm_model')):
+        val = getattr(args, attr, None)          # a file is named by its whole path: the daemon runs in another folder
         if val is not None:
-            kwargs[key] = str(Path(val).resolve())
+            kwargs[key] = [str(Path(one).resolve()) for one in val] if isinstance(val, list) else str(Path(val).resolve())
     for attr, key in (*((name, name) for name in (*SPOKEN, *SPEECH)), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
+                      ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
                       ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
                       ('length_penalty', 'length_penalty'),
@@ -337,8 +338,7 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('decoding_strategy', 'decoding_strategy'), ('score_norm', 'score_norm'),
                       ('softmax_temperature', 'softmax_temperature'), ('maes_num_steps', 'maes_num_steps'),
                       ('maes_prefix_alpha', 'maes_prefix_alpha'), ('maes_expansion_gamma', 'maes_expansion_gamma'),
-                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_model', 'ngram_lm_model'), ('ngram_lm_alpha', 'ngram_lm_alpha'),
-                      ('mask_image', 'mask_path'), ('reference_image', 'reference_image'),
+                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_alpha', 'ngram_lm_alpha'),
                       ('num_images', 'num_images'), ('pag_scale', 'pag_scale'),
                       ('guidance_mode', 'guidance_mode'), ('decoder', 'decoder'),
                       ('scheduler', 'scheduler'), ('flow_shift', 'flow_shift'),
@@ -347,8 +347,10 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = _said_of(key, val)
-    if isinstance(kwargs.get("speaker"), str) and any(map(is_a_file, kwargs["speaker"].split(","))):
-        kwargs["speaker"] = from_anywhere(kwargs["speaker"])
+    if (asked := kwargs.get("speaker")) is not None:
+        voices = [from_anywhere(one) if any(map(is_a_file, one.split(","))) else one
+                  for one in (asked if isinstance(asked, list) else [asked])]
+        kwargs["speaker"] = voices if isinstance(asked, list) else voices[0]
     docs, ctrls = _cli_documents_and_controls(args)
     if docs is not None:
         kwargs["documents"] = docs
@@ -518,7 +520,7 @@ def _try_warm_path(args) -> bool:
 
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
-        kwargs["audio_path"] = args.audio
+        kwargs["audio_path"] = str(Path(args.audio).resolve())
         kwargs["from_cli"] = True
 
     # For binary-output families (image, video, audio-wav): pass output_path

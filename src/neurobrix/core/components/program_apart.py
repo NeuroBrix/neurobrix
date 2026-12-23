@@ -39,7 +39,8 @@ def _ended(process: subprocess.Popen, folder: tempfile.TemporaryDirectory) -> No
 
 
 class ProgramApart:
-    """The process of `command`. Its programs write in a folder of its own, never in a shared one. `name` is what a refusal
+    """The process of `command`. Its programs run and write in a folder of its own, never in a shared one
+    nor in the one the engine was called from: a path they are given is whole. `name` is what a refusal
     calls it, `remedy` what makes it run again, `patience` how long an answer is waited for."""
 
     def __init__(self, command: Sequence[str], name: str, remedy: str, patience: float):
@@ -47,7 +48,7 @@ class ProgramApart:
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
         folder = tempfile.TemporaryDirectory(prefix="neurobrix-program-")
         self._process = subprocess.Popen([str(part) for part in command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **flags,
+                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", cwd=folder.name, **flags,
                                          env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), folder.name)})
         self.close = weakref.finalize(self, _ended, self._process, folder)
         threading.Thread(target=_listen, args=(self._process.stdout, self._answers), daemon=True).start()
@@ -84,4 +85,4 @@ class ProgramApart:
 
 def script_beside(module_file: str, script: str) -> list:
     """The command that runs `script`, beside the module that asks it, with the engine's own Python."""
-    return [sys.executable, str(Path(module_file).with_name(script))]
+    return [sys.executable, str(Path(module_file).absolute().with_name(script))]

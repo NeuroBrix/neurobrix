@@ -1310,6 +1310,9 @@ def _voice_asked(voice: Any, spool: Path) -> str:
 
 def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) -> None:
     """What the request says of the speech itself, beside its text and what every generation reads."""
+    for key in ("reference_text", "reference_audio"):
+        if body.get(key) == []:
+            raise errors.ApiError(400, f"`{key}` is an empty list: give one or several, or leave the key out", param=key)
     if body.get("voice") is not None:
         voices = [_voice_asked(voice, spool) for voice in _each(body["voice"])]
         params["speaker"] = voices if isinstance(body["voice"], list) else voices[0]

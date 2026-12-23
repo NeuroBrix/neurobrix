@@ -4,6 +4,7 @@ Runs on CPU in BOTH `nbx_t214` (PyTorch) and `nbx_notorch` (Triton, zero Torch).
 """
 from __future__ import annotations
 
+import os
 import json
 import subprocess
 import sys
@@ -437,7 +438,7 @@ def test_real_doors_cold_warm_c11_c27_and_http_upscaler(tmp_path):
     _attach_vision_cold_inputs(args, cold)
     _attach_optional_warm_kwargs(args, warm)
     assert cold["global.pag_scale"] == 2.5 and cold["global.guidance_interval"] == "0.1,0.9"
-    assert warm["mask_path"] == "m.png" and warm["reference_image"] == "r.png" and warm["num_images"] == 2
+    assert warm["mask_path"] == os.path.abspath("m.png") and warm["reference_image"] == os.path.abspath("r.png") and warm["num_images"] == 2
 
     # 2. C27 real _resolve_loop_state with 16-channel state, num_images=2, seed=42, batch_image_index=0 vs 1
     class _FakeHandler(IterativeSteps):
