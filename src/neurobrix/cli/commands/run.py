@@ -671,7 +671,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
-                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None))
+                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
+                          sound_path=getattr(args, "audio", None))
              if _topo_path.exists() else None)
 
     # The request's output mode, resolved as `cmd_run` resolves it for the flow (`global.mode`): it

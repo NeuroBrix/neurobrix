@@ -2352,11 +2352,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         # cfg_split_components`): their launches are at one branch's batch, as the plan priced them.
         import dataclasses as _dc
         ic = _dc.replace(ic, flow=ic.flow.split_guidance(plan["cfg_split_components"]))
-    if flow.get("type") == "rnnt":
-        # the rnnt flow executes its forward stages' graphs; the greedy decoder and the joint run from their
-        # weights one step at a time, outside their graphs - their launches are derived below (`derive_keys`)
-        runs = {st["component"] for st in ((flow.get("audio") or {}).get("stages") or [])
-                if st.get("execution", "forward") == "forward"}
     if flow.get("type") == "vlm" and vlm_contract(a.model, topo) is not None:
         runs = vlm_runs(a.model, topo)
         # The sites derive the image+text request; every other leg the flow takes is counted by
@@ -2451,42 +2446,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
                                        audio_path=_audio, max_tokens_req=_mt_req,
                                        image_path=_image):
         derived.add((uid, q_, C.key_repr(key)))
-    if flow.get("type") == "rnnt":
-        # the greedy decoder's LSTM runs through `lstm_wrapper` directly, one step at a time in
-        # float32 (`TritonRNNTEngine._run_lstm_np`: [T=1, B=1, I], the weights cast once) - its
-        # launches outside any op, its geometry the component's own built lstm
-        from nbxtensor.ops import launch_keys as LK_
-        from nbxtensor import DType as _Dt
-        for st in (flow.get("audio") or {}).get("stages") or []:
-            if st.get("execution") != "rnnt_greedy":
-                continue
-            g = runtime_graph(a.model, st["component"])
-            for o in (g.get("ops") or {}).values():
-                if o.get("op_type") != "aten::lstm":
-                    continue
-                ins_ = o.get("input_tensor_ids") or []
-                args_ = (o.get("attributes") or {}).get("args") or []
-                I_ = g["tensors"][ins_[0]]["shape"][-1]
-                H_ = g["tensors"][ins_[1]]["shape"][-1]
-                for q_, key in LK_.lstm_launches(1, 1, I_, H_, int(args_[4].get("value")),
-                                                 bool(args_[7].get("value")), _Dt.float32,
-                                                 prof.has_native_bf16):
-                    derived.add((None, q_, C.key_repr(key)))
-        # the joint network runs one encoder frame beside one predictor frame on the device through `linear_wrapper`
-        # (`TritonRNNTEngine._run_joint`: float32, one row): a launch per projection, the [N, K] weights its graph
-        # transposes (`aten::t`), each a [1, K] x [K, N] product
-        for st in (flow.get("audio") or {}).get("stages") or []:
-            if st.get("execution") != "rnnt_joint":
-                continue
-            g = runtime_graph(a.model, st["component"])
-            for o in (g.get("ops") or {}).values():
-                w_ = g["tensors"][(o.get("input_tensor_ids") or [None])[0]]["shape"] \
-                    if o.get("op_type") == "aten::t" else None
-                if not w_ or len(w_) != 2:
-                    continue
-                for q_, key in LK_.matmul_launches([1, w_[1]], [w_[1], w_[0]], _Dt.float32, _Dt.float32,
-                                                   prof.has_native_bf16):
-                    derived.add((None, q_, C.key_repr(key)))
     return derived, plan, P, unhandled
 
 

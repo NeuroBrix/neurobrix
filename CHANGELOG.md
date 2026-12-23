@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
+  the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
+  from the container like every other part.
 - **A photo is turned upright only when the model's creator turns it.** Pictures were turned by their camera's orientation
   mark for every model; the model now says whether its creator does it, and a model that does not say is refused by name.
 - A model that makes a length while it runs (the frames of a voice, the rows a mask keeps) is planned and tuned at the

@@ -34,15 +34,6 @@ def test_iterative_process_latent_affine_uses_fp16_for_fp16_state(monkeypatch):
     assert captured["add_rhs_dtype"] == DType.float16
 
 
-def test_rnnt_to_numpy_f32_decodes_bf16_nbxtensor():
-    from neurobrix.triton.flow import rnnt
-
-    bf16_one = Tensor.from_numpy(np.array([0x3F80], dtype=np.uint16), dtype=DType.bfloat16, device="cpu")
-    out = rnnt._to_numpy_f32(bf16_one)
-    assert out.dtype == np.float32
-    np.testing.assert_allclose(out, np.array([1.0], dtype=np.float32))
-
-
 def test_graph_executor_fp32_constant_binding_uses_nbx_dtype(monkeypatch):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
 

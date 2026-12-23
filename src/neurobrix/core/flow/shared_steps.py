@@ -6,7 +6,7 @@ Triton branch inherits them: R33); the tensors they touch are each branch's own.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from neurobrix import branch_door as _branch_door
 
@@ -63,19 +63,6 @@ class VLMSteps:
         return rank
 
 
-# The RNN-T joint's weights, NeuroTax name -> role (both branches' joint).
-# Named by the running branch's NeuroTax twin AT THE CALL, never bound at import: the branch is chosen after the imports.
-_JOINT_VENDOR = (("enc.weight", "enc_weight"), ("enc.bias", "enc_bias"),
-                 ("pred.weight", "dec_weight"), ("pred.bias", "dec_bias"),
-                 ("joint_net.2.weight", "out_weight"), ("joint_net.2.bias", "out_bias"))
-
-
-def _joint_keys() -> dict:
-    """The joint's weights, NeuroTax name -> role, from the twin of the branch this process runs."""
-    normalize = _branch_door.names("neurotax", "", "normalize_tensor_name_strict")[0]
-    return {normalize(vendor): role for vendor, role in _JOINT_VENDOR}
-
-
 def valid_audio_length(stage: Dict[str, Any], resolved: Dict[str, Any], extent: int) -> int:
     """How many of the `extent` audio vectors of `stage` its creator reads: the count its own graph gives, at the output
     rank `length_output` states (contract, amendment 28), or all of them where that fact is null. Never a formula of
@@ -110,72 +97,6 @@ class AudioLLMSteps:
             raise RuntimeError(f"ZERO FALLBACK: the audio_llm flow reads its audio vectors from {comp!r}, which gave "
                                f"no output.")
         return vectors[:, :valid_audio_length(stage, self.ctx.variable_resolver.resolved, int(vectors.shape[1]))]
-
-
-class RNNTSteps:
-    """The steps the compiled `RNNTEngine` and the Triton `TritonRNNTEngine` ran alike (core/flow/rnnt.py, triton/flow/rnnt.py)."""
-
-    def _get_component_output(self, comp_name: str):
-        """Get the primary output tensor from a component."""
-        resolved = self.ctx.variable_resolver.resolved
-        for key in [f"{comp_name}.output_0", f"{comp_name}.output"]:
-            if key in resolved:
-                return resolved[key]
-        executor = self.ctx.executors.get(comp_name)
-        if executor and hasattr(executor, '_last_outputs') and executor._last_outputs:
-            return executor._last_outputs[0]
-        raise RuntimeError(f"ZERO FALLBACK: No output found for {comp_name}")
-
-    def _find_tokenizer_model(self) -> Optional[Path]:
-        """Find sentencepiece tokenizer.model in NBX cache."""
-        cache_path = self.ctx.pkg.cache_path
-        if cache_path is None:
-            return None
-        sp_paths = list(cache_path.rglob("*.model"))
-        return sp_paths[0] if sp_paths else None
-
-    def _rnnt_facts(self) -> Dict[str, Any]:
-        """The TDT decode's facts from `runtime/defaults.json` (contract 2.7.5), refused by name when
-        absent: the blank id (the joint's token logits are ids 0..blank_id, the blank last, NeMo's
-        layout; the duration logits follow), the durations (their count checked) and the symbols allowed
-        per frame. No value of the engine's own."""
-        from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-        d, where = self.ctx.pkg.defaults, "rnnt runtime/defaults.json"
-        facts = {k: read_fact(d, k, where=where, kind=int) for k in
-                 ("blank_id", "num_tdt_durations", "max_symbols_per_step")}
-        durations = read_fact(d, "tdt_durations", where=where, kind=list)
-        if len(durations) != facts["num_tdt_durations"] or not all(
-                isinstance(x, int) and not isinstance(x, bool) for x in durations):
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'tdt_durations' = {durations!r} is not "
-                                  f"{facts['num_tdt_durations']} ints ('num_tdt_durations').")
-        if facts["max_symbols_per_step"] < 1:
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_symbols_per_step' is > 0: {facts}.")
-        facts["tdt_durations"] = list(durations)
-        return facts
-
-    def _encoder_length(self, extent: int) -> int:
-        """The encoder frames the greedy decode walks, out of the `extent` its graph gave (`valid_audio_length`)."""
-        stages = ((self.ctx.pkg.topology.get("flow") or {}).get("audio") or {}).get("stages") or []
-        stage = next((s for s in stages if s.get("component") == "encoder"), None)
-        if stage is None:
-            raise RuntimeError("ZERO FALLBACK (red line 23): topology.json flow.audio.stages has no 'encoder' stage.")
-        return valid_audio_length(stage, self.ctx.variable_resolver.resolved, extent)
-
-    def _bind_window(self, features, length) -> None:
-        # Bind under all possible keys the executor might look for (each branch's own tensors)
-        for key in ["global.audio_signal", "global.input_features", "audio_signal",
-                     "input::audio_signal", "encoder.audio_signal"]:
-            self.ctx.variable_resolver.resolved[key] = features
-        for key in ["global.length", "length", "input::length", "encoder.length"]:
-            self.ctx.variable_resolver.resolved[key] = length
-
-
-def joint_role(key: str) -> Optional[str]:
-    """The joint-network role of a weight key (the key itself, or the key under a component prefix)."""
-    for canon, role in _joint_keys().items():
-        if key == canon or key.endswith("." + canon):
-            return role
-    return None
 
 
 class StaticGraphSteps:

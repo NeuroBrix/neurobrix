@@ -10,7 +10,7 @@ Provides execution flow handlers for different model architectures:
 - AudioLLMEngine: Audio-conditioned LLM (Voxtral, Granite, Canary)
 - DualAREngine: Fish-Speech DualAR generation
 - AudioEngine: Multi-stage audio pipeline (Kokoro, VibeVoice)
-- RNNTEngine: RNNT transducer (Parakeet)
+- RNNTEngine: transducer (Parakeet): one step graph, one joint graph
 - TTSLLMEngine: Speech LM TTS (Chatterbox)
 
 Usage:
