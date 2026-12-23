@@ -48,10 +48,11 @@ class Seams:
 
 
 class OperationRun:
-    """`op` run through the daemon's `seams`, its per-token events delivered to `deliver` on the connection's thread."""
+    """`op` run through the daemon's `seams`: its per-token events delivered to `deliver`, the pieces of its sound to
+    `hear`, both on the connection's thread."""
 
-    def __init__(self, seams: Seams, op: Operation, deliver=None) -> None:
-        self.seams, self.op, self.deliver = seams, op, deliver
+    def __init__(self, seams: Seams, op: Operation, deliver=None, hear=None) -> None:
+        self.seams, self.op, self.deliver, self.hear = seams, op, deliver, hear
         self._events: "queue.Queue" = queue.Queue()
         self._end = object()
         self._binding = decode_stop.Binding(op.stop_event)
@@ -61,14 +62,18 @@ class OperationRun:
     def _on_token(self, step: int, n: int, token_id: int, done: bool) -> None:
         self.seams.ops.step(self.op, n)
         if self.deliver is not None:
-            self._events.put((step, n, token_id, done))
+            self._events.put((self.deliver, step, n, token_id, done))
+
+    def _hearing(self):
+        """The pieces of the request's sound queued for its listener, where it has one."""
+        return decode_progress.hearing(None if self.hear is None else lambda sound: self._events.put((self.hear, sound)))
 
     @contextmanager
     def _around(self):
         """This request's thread-local state - its stream listener, its stop flag, its consent - around one unit."""
         decode_progress.set_listener(self._on_token)
         try:
-            with self._binding, request_consent(self.op.accept_slow):
+            with self._binding, self._hearing(), request_consent(self.op.accept_slow):
                 yield
         finally:
             decode_progress.clear_listener()
@@ -118,7 +123,7 @@ class OperationRun:
             result, error, api_code, failure = None, None, None, None
             try:
                 d.ensure_loaded()
-                with request_consent(self.op.accept_slow):          # this request's consent, for its work only
+                with self._hearing(), request_consent(self.op.accept_slow):          # this request's consent, for its work only
                     result = work()
             except Exception as e:
                 error, api_code, failure = self._failure(e)
@@ -158,11 +163,13 @@ class OperationRun:
         return SteppedWork(begin, units, self._around, end)
 
     def deliver_until_end(self, job):
-        """On the connection's thread: the per-token events, in order, while the job runs; then its outcome."""
+        """On the connection's thread: the per-token events and the pieces of sound, in order, while the job runs; then its
+        outcome."""
         while True:
             item = self._events.get()
             if item is self._end:
                 break
-            self.deliver(*item)
+            listener, *event = item
+            listener(*event)
         job.done.wait()
         return job.outcome()

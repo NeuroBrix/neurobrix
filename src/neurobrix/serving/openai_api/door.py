@@ -159,6 +159,11 @@ class _SSE:
         except OSError as e:
             self._vanished(e)
 
+    def fail(self, error: Dict[str, Any]) -> None:
+        """The end of an answer already begun that an error stops."""
+        self.send(error)
+        self.done()
+
     def _vanished(self, why) -> None:
         self.gone = True
         op_id = self._h.op_id
@@ -174,6 +179,46 @@ class _SSE:
                 self._h.wfile.flush()
             except OSError as e:
                 self._vanished(e)
+        self._h.close_connection = True
+
+
+class _SoundAnswer(_SSE):
+    """The bytes of one sound sent as they are made, its 200 and headers with the first: in chunks to a client of HTTP/1.1,
+    whose end is told by the last; one cut short by an error has none, and its connection closes."""
+
+    def _open(self) -> None:
+        if self.started:
+            return
+        self.started, h = True, self._h
+        h.send_response(200)
+        h.send_header("Content-Type", "audio/wav")
+        h.send_header("Connection", "close")
+        if self._chunked:
+            h.send_header("Transfer-Encoding", "chunked")
+        if h.op_id is not None:
+            h.send_header("X-NeuroBrix-Op-Id", h.op_id)
+        h.send_note()
+        h.end_headers()
+
+    @property
+    def _chunked(self) -> bool:
+        return self._h.request_version != "HTTP/1.0"
+
+    def send(self, data: bytes) -> None:
+        self.guard(self._write, data)
+
+    def _write(self, data: bytes) -> None:
+        self._open()
+        self._h.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if self._chunked else data)
+        self._h.wfile.flush()
+
+    def done(self) -> None:
+        if self._chunked:
+            self.guard(self._h.wfile.write, b"0\r\n\r\n")
+        self._h.close_connection = True
+
+    def fail(self, error: Dict[str, Any]) -> None:
+        _log.error(f"[HTTP] the sound of {self._h.op_id} is cut short: {error}")
         self._h.close_connection = True
 
 
@@ -232,6 +277,11 @@ class _Handler(BaseHTTPRequestHandler):
     def start_sse(self) -> _SSE:
         """This response's event stream; its 200 goes out with its first event (`_SSE`)."""
         self._sse = _SSE(self)
+        return self._sse
+
+    def start_sound(self) -> _SoundAnswer:
+        """This response's sound, sent as it is made; its 200 goes out with its first bytes (`_SoundAnswer`)."""
+        self._sse = _SoundAnswer(self)
         return self._sse
 
     def _authorized(self) -> bool:
@@ -344,8 +394,11 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/v1/audio/speech":
             body = self._json()
             self._require_slow_consent(body=body)
-            self._send_bytes(200, routes.audio_speech(door, self, body), "audio/wav")
-            return None
+            out = routes.audio_speech(door, self, body)
+            if isinstance(out, bytes):
+                self._send_bytes(200, out, "audio/wav")
+                return None
+            return out
         if path == "/v1/plan":
             return routes.plan(door, self, self._json(), from_query=False)
         if path == "/v1/videos/generations":
@@ -401,8 +454,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, out)
         except errors.ApiError as e:
             if self._sse is not None and self._sse.started:
-                self._sse.send(e.body())
-                self._sse.done()
+                self._sse.fail(e.body())
             else:
                 self._send_json(e.status, e.body())
         except OSError as e:
@@ -412,8 +464,7 @@ class _Handler(BaseHTTPRequestHandler):
             _log.exception("[HTTP] request failed")
             err = errors.ApiError(500, f"{type(e).__name__}: {e}", "server_error", code="engine_error")
             if self._sse is not None and self._sse.started:
-                self._sse.send(err.body())
-                self._sse.done()
+                self._sse.fail(err.body())
             else:
                 try:
                     self._send_json(err.status, err.body())

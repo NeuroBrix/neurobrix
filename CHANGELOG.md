@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program does; the part of the model that serves the sound is set aside for a text.
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
   where the model's creator offers it.
+- **A voice that reads phonemes takes all its creator offers**, on the command line and over HTTP: `--speed`, a number or a
+  table by length; several voices mixed, or one in a file; `--split-pattern`; `--tagger transformer`; a text given in
+  phonemes, or its phonemes alone; and when each word is said (`--word-timestamps`). Without `--language`, the text is read
+  in the language of its voice. Its plan holds the longest sound the speed asked can give.
+- **A sound given while it is made**: `--stream` writes its file, and `stream: true` sends it over HTTP, piece by piece, for
+  the voices whose creators give theirs so: a segment, a window of audio tokens or a token at a time. The samples are the
+  whole sound's own.
+- **A voice drawn code by code takes all its creator offers**, on the command line and over HTTP: a text in any of the
+  languages its model holds (`--language`), each read as its creator reads it, and which of its speech models speaks
+  (`--tts-model`); how strongly it acts the text (`--exaggeration`); `--min-p` beside the other draws; a sound said again in
+  another voice (`--audio`, `input_audio`); several recordings of the voice to copy, each with its words, given in one
+  load of the encoder; and a text in no voice (`--speaker none`). `neurobrix import` and `neurobrix setup` install the
+  programs a language is read with, each checked file by file, in a folder no other program sees.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
@@ -66,7 +79,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   said; so is the voice of a speaker that was given none.
 - `neurobrix setup --plan-only` names the dictionaries it would install and installs none, and `--json` lists them; one
   model that cannot be read no longer stops the setup of the others.
-- Japanese asks for Python 3.14 or older, on x86-64 where the system is Windows: elsewhere the request is refused by name.
 - **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
   to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
   before the run, not only when their option is written.

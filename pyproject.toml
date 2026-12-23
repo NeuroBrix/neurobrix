@@ -101,6 +101,11 @@ dependencies = [
     # dictionary, in no package, is `neurobrix setup --dictionary`'s.
     "fugashi-ng==1.5.2.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     "jaconv>=0.5.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
+    # The words of Chinese and the kana of Japanese for a voice of many languages, in the versions its creator pins, in a
+    # process of their own (`core/components/language_process.py`); spacy-pkuseg where its wheels are published, its model
+    # is `neurobrix setup --dictionary`'s; pykakasi is pure Python (GPL-3.0-or-later, called as a program apart).
+    "spacy-pkuseg==1.0.2; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.11')",
+    "pykakasi==2.3.0",
     # N-gram language model scoring for TDT MAES shallow fusion (benkelaya/kenlm, LGPL-2.1, 6 targets cp310-cp315).
     "kenlm-ng==0.3.0.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # Registry + CLI

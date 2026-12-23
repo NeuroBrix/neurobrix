@@ -13,7 +13,7 @@ from typing import Any, Callable, List, Mapping, NamedTuple, Tuple
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-from neurobrix.core.flow.audio_utils import encode_no_special, reference_audio_path, request_voice_from_resolved, speaker_tag_ids
+from neurobrix.core.flow.audio_utils import encode_no_special, request_voice_from_resolved, speaker_tag_ids
 from neurobrix.core.flow.speech_ref_dsp import bound_inputs, held_component
 from neurobrix.core.module.audio.sound_loading import read_sound, sound_loading
 
@@ -49,26 +49,36 @@ def reference_sound(path: str, topology: Mapping[str, Any], defaults: Mapping[st
     return np.pad(wave, (0, frames * per_frame - len(wave)))[None, None]
 
 
-def reference_turns(ctx, run: Callable[[str, List[Tuple[str, np.ndarray, str]]], np.ndarray]) -> List[ReferenceTurn]:
-    """The request's reference voice as turns of the prompt, none without one. `run(component, inputs)` is the branch's
-    own: it runs the encoder on `inputs`, (name, array, dtype) each, and gives its codes back on the host."""
-    asked = ctx.variable_resolver.resolved
-    path, words = reference_audio_path(asked), asked.get("global.reference_text")
-    if path is None and not words:
+def references_asked(asked: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """(the recording, the words it says) of each reference of a request, in the order given."""
+    paths, words = (_several(asked.get(f"global.{name}")) for name in ("reference_audio", "reference_text"))
+    refuse_half_a_reference(paths, words)
+    return list(zip(paths, words))
+
+
+def _several(given: Any) -> List[str]:
+    return [str(one) for one in (given if isinstance(given, (list, tuple)) else [given]) if one is not None and str(one).strip()]
+
+
+def reference_turns(ctx, run: Callable[[str, List[List[Tuple[str, np.ndarray, str]]]], List[np.ndarray]]) -> List[ReferenceTurn]:
+    """The request's reference voices as turns of the prompt, none without one. `run(component, sounds)` is the branch's
+    own: it runs the encoder on each of `sounds`, its inputs as (name, array, dtype), and gives their codes on the host."""
+    references = references_asked(ctx.variable_resolver.resolved)
+    if not references:
         return []
-    refuse_half_a_reference(path, words)
     topology, defaults = ctx.pkg.topology, ctx.pkg.defaults
     facts = read_fact(_dual_ar(topology), "reference", where=WHERE, kind=dict)
     component = held_component(read_fact(facts, "component", where=f"{WHERE}.reference", kind=str), "reference encoder",
                                ctx.executors)
-    codes = np.asarray(run(component, bound_inputs(component, ctx.executors[component],
-                                                   reference_sound(path, topology, defaults))), np.int64)
-    return [ReferenceTurn(words, codes[0])]
+
+    sounds = [bound_inputs(component, ctx.executors[component], reference_sound(path, topology, defaults)) for path, _ in references]
+    return [ReferenceTurn(words, np.asarray(codes, np.int64)[0])
+            for (_, words), codes in zip(references, run(component, sounds))]
 
 
 def prompt_length(topology: Mapping[str, Any], defaults: Mapping[str, Any], tokenizer, asked: Mapping[str, Any]) -> int:
     """The positions of the prompt of a request (`asked`, its variables), before anything runs: the flow's own columns, the
-    reference voice's turn holding one column per code frame of its sound, whatever its codes will be."""
+    turn of each reference voice holding one column per code frame of its sound, whatever its codes will be."""
     from neurobrix.core.flow.audio_utils import apply_tts_template, dual_ar_ids, dual_ar_prompt_ids, tts_llm_token_ids
     from neurobrix.core.module.tokenizer.contract import facts_of
     begin, modality, _ = dual_ar_ids(topology, defaults)
@@ -76,24 +86,29 @@ def prompt_length(topology: Mapping[str, Any], defaults: Mapping[str, Any], toke
     text = apply_tts_template(asked["global.prompt"], template, voice=speaker, defaults=defaults)
     ids = dual_ar_prompt_ids(tts_llm_token_ids(tokenizer, text, templated=template is not None),
                              facts_of(tokenizer, "dual_ar plan").bos_token_id, modality, tokenizer, voice=speaker, defaults=defaults)
-    path, words, turns = reference_audio_path(asked), asked.get("global.reference_text"), []
-    refuse_half_a_reference(path, words)
-    if path is not None:
+    turns = []
+    for path, words in references_asked(asked):
         per_frame = read_fact(_dual_ar(topology)["reference"], "frame_samples", where=f"{WHERE}.reference", kind=int)
         frames = reference_sound(path, topology, defaults).shape[-1] // per_frame
-        turns = [ReferenceTurn(words, np.zeros((1, frames), np.int64))]
+        turns.append(ReferenceTurn(words, np.zeros((1, frames), np.int64)))
     ctx = SimpleNamespace(pkg=SimpleNamespace(topology=topology, defaults=defaults), modules={"tokenizer": tokenizer},
                           variable_resolver=SimpleNamespace(resolved=asked))
     return len(prompt_columns(ctx, ids, turns, 1, begin))
 
 
 def refuse_half_a_reference(path: Any, words: Any) -> None:
-    """The creator's prompt takes a reference sound and its words together; one alone would be left out unsaid."""
+    """The creator's prompt takes a reference sound and its words together; one alone would be left out unsaid, and as many
+    recordings as texts are needed (`path` and `words`: one each, or the list of them)."""
     from neurobrix.core.runtime.request_options import MissingInput
     for given, missing, flag, what in ((path, words, "--reference-text", "the words the recording says"),
                                        (words, path, "--reference-audio", "the recording that says these words")):
         if given and not missing:
             raise MissingInput(flag, f"a voice is imitated from a recording and the words it says: pass {flag}, {what}.")
+    recordings, texts = len(_several(path)), len(_several(words))
+    if recordings != texts:
+        raise MissingInput("--reference-text" if texts < recordings else "--reference-audio",
+                           f"each recording of a voice goes with the words it says, in the same order: {recordings} "
+                           f"--reference-audio and {texts} --reference-text were given.")
 
 
 def prompt_columns(ctx, prompt_ids: List[int], turns: List[ReferenceTurn], codebooks: int, semantic_begin_id: int

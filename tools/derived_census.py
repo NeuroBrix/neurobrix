@@ -1769,19 +1769,10 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
 
 
 def _tts_llm_sites(model, topo, defaults, plan, prompt):
-    from neurobrix.core.flow.audio_utils import speech_start_positions
-    from neurobrix.core.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
+    from neurobrix.core.runtime.speech_model import tts_llm_stages
+    from neurobrix.core.flow.tts_llm import prompt_length
     lm = tts_llm_stages(topo)[1]["component"]
-    # the conditioning encoder's output length: its graph's output, which must not be symbolic
-    gc = raw_graph(model, COND_ENCODER)
-    out = gc["tensors"][gc["output_tensor_ids"][0]]
-    ss = out.get("symbolic_shape") or {}
-    if isinstance(ss, dict) and ss.get("dims") and not isinstance(ss["dims"][1], int):
-        raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) - "
-                         f"the census cannot read the speech LM's context start from its graph")
-    cond_len = int(out["shape"][1])
-    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults, CACHE / model))
-    L0 = cond_len + text_len + len(speech_start_positions(defaults, f"{model} runtime/defaults.json"))
+    L0 = prompt_length(topo, defaults, CACHE / model, {"global.prompt": prompt})
     gl = raw_graph(model, lm)
     dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
 

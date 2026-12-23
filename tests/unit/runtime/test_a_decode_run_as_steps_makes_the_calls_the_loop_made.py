@@ -139,6 +139,6 @@ def test_the_triton_flow_drops_its_prefill_rows_before_it_drains_the_decode():
     for n in ast.walk(execute):
         if isinstance(n, ast.Delete) and any(getattr(t, "id", "") == "hidden" for t in n.targets):
             lines["del"] = n.lineno
-        if isinstance(n, ast.YieldFrom) and getattr(n.value, "id", "") == "steps":
-            lines["drain"] = n.lineno       # the decode generator is run by `yield from steps`
+        if isinstance(n, ast.YieldFrom) and any(getattr(m, "id", "") == "steps" for m in ast.walk(n.value)):
+            lines["drain"] = n.lineno       # the decode generator is run by the `yield from` that is given it
     assert lines["del"] < lines["drain"]

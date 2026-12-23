@@ -37,13 +37,13 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             execution: forward
     """
 
-    def _reference_codes(self, component: str, inputs) -> np.ndarray:
-        """The codes [1, codebooks, frames] of a reference sound, by the container's own encoder."""
+    def _reference_codes(self, component: str, sounds) -> List[np.ndarray]:
+        """The codes [1, codebooks, frames] of each reference sound, by the container's own encoder, loaded once."""
         self._ensure_weights_loaded(component)
         device = self.ctx.primary_device
-        out = self.ctx.executors[component].run(
-            {name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for name, a, dt in inputs})
-        codes = sole_output(out, component).cpu().numpy()
+        codes = [sole_output(self.ctx.executors[component].run(
+            {name: torch.from_numpy(a).to(device=device, dtype=getattr(torch, dt)) for name, a, dt in inputs}),
+            component).cpu().numpy() for inputs in sounds]
         if not self.ctx.persistent_mode:
             self._unload_component_weights(component)
             release_flow_memory(device)

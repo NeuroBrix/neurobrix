@@ -12,12 +12,11 @@ import json
 import numpy as np
 import pytest
 
-from neurobrix.core.components import text_to_phonemes as brick
+from neurobrix.core.components import program_apart as apart, text_to_phonemes as brick
 
 BLOCK = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "b", "f"],
          "split_pattern": "\\n+", "max_phonemes": 10, "cut_marks": ["!.?", ":;", ","], "cut_closers": [")"],
          "chunk_chars": 12, "tagger": "text_tagger"}
-DEFAULTS = {"phoneme_lang": "a"}
 WORDS = {"attributes": ["NORM", "PREFIX", "SUFFIX", "SHAPE", "SPACY", "IS_SPACE"], "rows": [5000, 1000, 2500, 2500, 50, 50],
          "seeds": [8, 9, 10, 11, 12, 13], "labels": [".", "NN", "VB", "VBD"], "norms": {"1": "one"}}
 #: the rows of "Hello world!" in the creator's own network (en_core_web_sm 3.8.0)
@@ -32,7 +31,7 @@ def _facts(tmp_path, block=None, **changed):
     path = tmp_path / "components" / "text_tagger" / "words.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(WORDS))
-    return brick.front_end_of({"flow": {"text_front_end": {**(block or BLOCK), **changed}}}, DEFAULTS, tmp_path)
+    return brick.front_end_of({"flow": {"text_front_end": {**(block or BLOCK), **changed}}}, tmp_path)
 
 
 # ---- the settings ----
@@ -42,7 +41,7 @@ def test_each_setting_is_the_container_s_or_refused_by_its_name(tmp_path, key):
     block = copy.deepcopy(BLOCK)
     del block[key]
     with pytest.raises(RuntimeError, match=f"flow.text_front_end.*{key}"):
-        brick.front_end_of({"flow": {"text_front_end": block}}, DEFAULTS, tmp_path)
+        brick.front_end_of({"flow": {"text_front_end": block}}, tmp_path)
 
 
 @pytest.mark.parametrize("changed, said", [({"brick": "other"}, "brick"), ({"languages": ["a", "x"]}, "'x'"),
@@ -58,20 +57,17 @@ def test_each_letter_is_the_language_of_its_creator():
     assert brick.LANGUAGES == dict(a="en-us", b="en-gb", e="es", f="fr-fr", h="hi", i="it", j="ja", p="pt-br", z="cmn")
 
 
-def test_the_language_is_the_request_s_by_its_name_or_its_letter_else_the_model_s(tmp_path):
+def test_a_language_is_asked_by_its_name_or_its_letter(tmp_path):
     facts = _facts(tmp_path)
-    assert [brick.language_asked(a, facts) for a in (None, "", "fr-fr", "FR-FR", "b", "en-gb")] == ["a", "a", "f", "f", "b", "b"]
+    assert [brick.language_asked(a, facts) for a in ("fr-fr", "FR-FR", "b", "en-gb")] == ["f", "f", "b", "b"]
     with pytest.raises(RuntimeError, match=r"--language 'es'.*en-us \(a\), en-gb \(b\), fr-fr \(f\)"):
         brick.language_asked("es", facts)
-    for unstated in ({}, {"phoneme_lang": "i"}):
-        with pytest.raises(RuntimeError, match="phoneme_lang"):
-            brick.front_end_of({"flow": {"text_front_end": BLOCK}}, unstated, tmp_path)
 
 
 def test_the_longest_segment_is_priced_with_its_two_pads(tmp_path):
     _facts(tmp_path)
-    assert brick.longest_segment({"flow": {"text_front_end": BLOCK}}, DEFAULTS, tmp_path) == 12
-    assert brick.longest_segment({"flow": {"type": "audio"}}, DEFAULTS, tmp_path) is None
+    assert brick.longest_segment({"flow": {"text_front_end": BLOCK}}, tmp_path) == 12
+    assert brick.longest_segment({"flow": {"type": "audio"}}, tmp_path) is None
 
 
 # ---- the cut ----
@@ -103,7 +99,7 @@ def _english(*words):
     ([("a", "a" * 14, "")], ["a" * 10]), ([("a", None, "")], []),
 ])
 def test_an_english_segment_is_cut_after_the_strongest_mark_it_holds(tmp_path, words, cut):
-    assert list(brick.segments("x", "a", _facts(tmp_path), _english(*words))) == cut
+    assert [s.phonemes for s in brick.segments("x", "a", _facts(tmp_path), _english(*words))] == cut
 
 
 def test_another_language_is_cut_after_its_sentences(tmp_path):
@@ -111,7 +107,7 @@ def test_another_language_is_cut_after_its_sentences(tmp_path):
     out = list(brick.segments("  un deux. trois!! quatre cinq six sept huit?\n\n \nneuf ", "f", _facts(tmp_path),
                               lambda text: read.append(text) or {"phonemes": text.replace(" ", "")}))
     assert read == ["un deux.", "trois!!", "quatre cinq six sept huit?", "neuf"]
-    assert out == ["undeux.", "trois!!", "quatrecinq", "neuf"]          # never past the model's length
+    assert [s.phonemes for s in out] == ["undeux.", "trois!!", "quatrecinq", "neuf"]          # never past the model's length
     read.clear()
     list(brick.segments("un. deux. ab. cd.", "f", _facts(tmp_path), lambda text: read.append(text) or {"phonemes": text}))
     assert read == ["un. deux.", "ab. cd."]                             # as many sentences as the piece holds
@@ -192,8 +188,8 @@ def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, 
     monkeypatch.setenv("SAID_BY_THE_CHILD", str(tmp_path / "said"))
     shared = tmp_path / "shared"
     shared.mkdir()
-    monkeypatch.setattr(brick.tempfile, "tempdir", str(shared))
-    monkeypatch.setattr(brick, "FAREWELL", 20.0 if last else 0.5)
+    monkeypatch.setattr(apart.tempfile, "tempdir", str(shared))
+    monkeypatch.setattr(apart, "FAREWELL", 20.0 if last else 0.5)
     stays = "\nimport time\n" + CHILD.replace('if asked["text"] == "wait": sys.stdin.read()', 'if asked["text"] == "wait for ever": time.sleep(600)')
     (child("0.9.4") / "misaki_process.py").write_text(LEAVES + stays % "0.9.4")
     programs = brick.Misaki(_facts(tmp_path), patience=20.0 if last else 1.0)
@@ -212,8 +208,8 @@ def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, 
 def test_another_version_is_refused_and_leaves_no_process(tmp_path, child, monkeypatch):
     child("0.9.5")
     opened = []
-    real = brick.subprocess.Popen
-    monkeypatch.setattr(brick.subprocess, "Popen", lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
+    real = apart.subprocess.Popen
+    monkeypatch.setattr(apart.subprocess, "Popen", lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
     with pytest.raises(RuntimeError, match="misaki 0.9.4, and misaki 0.9.5"):
         brick.Misaki(_facts(tmp_path))
     assert opened[0].poll() is not None
@@ -236,7 +232,7 @@ def test_a_process_that_ends_or_does_not_answer_is_said(tmp_path, child):
 @pytest.mark.parametrize("key", sorted(WORDS))
 def test_an_empty_table_of_the_tagger_is_refused_before_any_process(tmp_path, monkeypatch, key):
     facts = _facts(tmp_path)
-    monkeypatch.setattr(brick.subprocess, "Popen", lambda *a, **k: pytest.fail("a process was started"))
+    monkeypatch.setattr(apart.subprocess, "Popen", lambda *a, **k: pytest.fail("a process was started"))
     facts.words.write_text(json.dumps({**WORDS, key: type(WORDS[key])()}))
     with pytest.raises(RuntimeError, match=f"words.json '{key}' is empty"):
         brick.Misaki(facts)
@@ -308,9 +304,9 @@ def test_the_process_opens_no_window_on_windows(platform, tmp_path, monkeypatch)
 
     def popen(*_a, **said):
         raise Opened(said.get("creationflags"))
-    monkeypatch.setattr(brick, "sys", SimpleNamespace(platform=platform, executable="python"))
-    monkeypatch.setattr(brick.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
-    monkeypatch.setattr(brick.subprocess, "Popen", popen)
+    monkeypatch.setattr(apart, "sys", SimpleNamespace(platform=platform, executable="python"))
+    monkeypatch.setattr(apart.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(apart.subprocess, "Popen", popen)
     with pytest.raises(Opened) as opened:
         brick.Misaki(_facts(tmp_path))
     assert opened.value.args == ((0x08000000,) if platform == "win32" else (None,))
@@ -325,13 +321,13 @@ def test_the_creator_s_programs_read_a_sentence(tmp_path):
     def tag(rows):
         seen.append(rows)
         return [1] * len(rows)
-    said = list(brick.segments("Hello world!", "a", facts, lambda t: programs.read(t, "a", tag)))
+    said = list(s.phonemes for s in brick.segments("Hello world!", "a", facts, lambda t: programs.read(t, "a", tag)))
     assert said == ["h\u0259l\u02c8O w\u02c8\u025c\u0279ld!"]
     assert seen == [HELLO]
-    read = {label: list(brick.segments("I read it.", "a", facts, lambda t: programs.read(t, "a", lambda rows: [label] * len(rows))))
+    read = {label: list(s.phonemes for s in brick.segments("I read it.", "a", facts, lambda t: programs.read(t, "a", lambda rows: [label] * len(rows))))
             for label in (2, 3)}
     assert read == {2: ["\u02c8I \u0279\u02c8id \u026at"], 3: ["\u02c8I \u0279\u02c8\u025bd \u026at"]}      # to read, and what was read
-    assert list(brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
+    assert list(s.phonemes for s in brick.segments("Bonjour.", "f", facts, lambda t: programs.read(t, "f", None))) == ["b\u0254\u0303\u0292\u02c8u\u0281."]
     programs.close()
     assert not programs.is_open and programs._process.returncode == 0          # it ended, it was not killed
 
@@ -357,7 +353,7 @@ def test_a_language_read_with_a_dictionary_names_its_version(tmp_path):
 def test_japanese_is_refused_without_its_dictionary_and_another_language_is_not(tmp_path, child, monkeypatch):
     (tmp_path / "home").mkdir()
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(brick.dictionaries, "has_its_reader", lambda: True)
+    monkeypatch.setattr(brick.dictionaries, "reader_missing", lambda name: None)
     child("0.9.4")
     facts = _facts(tmp_path, **JAPANESE_BLOCK)
     assert brick.language_asked("en-us", facts) == "a"
@@ -374,7 +370,7 @@ def test_japanese_is_refused_without_its_dictionary_and_another_language_is_not(
 def test_the_program_is_told_the_folder_of_the_dictionary(tmp_path, monkeypatch):
     monkeypatch.setattr(brick.dictionaries, "installed", lambda name: Path("/d") / name)
     asked = object.__new__(brick.Misaki)
-    asked._dictionaries, asked._asked = {"j": "unidic-3.1.0"}, lambda question: question
+    asked._dictionaries, asked.ask = {"j": "unidic-3.1.0"}, lambda question: question
     assert asked.read("t", "j", None) == {"text": "t", "language": "ja", "dictionary": "/d/unidic-3.1.0"}
     assert asked.read("t", "f", None) == {"text": "t", "language": "fr-fr"}
 
@@ -400,3 +396,11 @@ def test_the_creator_s_programs_read_japanese(tmp_path, monkeypatch):
     programs = brick.Misaki(_facts(tmp_path, max_phonemes=510, chunk_chars=400, **JAPANESE_BLOCK))
     assert {text: programs.read(text, "j", None)["phonemes"] for text in JAPANESE} == JAPANESE
     programs.close()
+
+
+def test_a_request_names_each_language_as_its_creator_does():
+    """`ALIASES` of kokoro `pipeline.py`, in any case; the name the programs give Mandarin is taken too."""
+    creators = {"en-us": "a", "en-gb": "b", "es": "e", "fr-fr": "f", "hi": "h", "it": "i", "pt-br": "p", "ja": "j", "zh": "z"}
+    assert {name: letter for letter, name in brick.ASKED.items()} == creators
+    facts = type("Facts", (), {"languages": list(creators.values()), "dictionaries": {}})
+    assert {name: brick.language_asked(name.upper(), facts) for name in creators} == creators and brick.language_asked("cmn", facts) == "z"

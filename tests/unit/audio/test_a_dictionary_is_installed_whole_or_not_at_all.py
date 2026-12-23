@@ -196,7 +196,7 @@ def test_a_model_that_cannot_be_read_stops_neither_setup_nor_the_others(tmp_path
 
 def test_a_connection_cut_while_it_downloads_is_a_refusal(site, monkeypatch):
     from http.client import IncompleteRead
-    monkeypatch.setattr(dictionaries, "_download", lambda *a: (_ for _ in ()).throw(IncompleteRead(b"")))
+    monkeypatch.setattr(dictionaries, "download", lambda *a: (_ for _ in ()).throw(IncompleteRead(b"")))
     refused, = registry.install_dictionaries(ARGS, [NAME])
     assert NAME in refused and "is not installed" in refused
 

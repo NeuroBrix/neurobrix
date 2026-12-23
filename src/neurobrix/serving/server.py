@@ -49,6 +49,7 @@ ZERO HARDCODE: Model name and hardware profile from CLI args; the dispatcher's
 limits and timeouts from config/system.yml `serving:`.
 """
 
+import contextlib
 import functools
 import json
 import math
@@ -64,6 +65,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from neurobrix import decode_progress
+from neurobrix.core.module.audio.sound_as_made import written_as_made
 from neurobrix.serving.engine import InferenceEngine
 from neurobrix.serving.operations import OperationTable, Operation, serving_settings
 from neurobrix.serving.fault_watchdog import abort_on_sticky_fault
@@ -943,7 +945,7 @@ class ServingDaemon:
                                            deliver, prefix_key=request_prefix_key(method, params))
         return self._work_reply(op, state, result)
 
-    def run_operation(self, op: Operation, work, deliver=None, *, prefix_key: Optional[PrefixKey] = None):
+    def run_operation(self, op: Operation, work, deliver=None, *, prefix_key: Optional[PrefixKey] = None, hear=None):
         """Run `work` (a zero-argument engine call) for the open operation `op`
         on the inference worker, behind every job queued before it; returns
         `(state, result)` - state None when the operation was stopped while it
@@ -952,7 +954,8 @@ class ServingDaemon:
         `deliver(step, n, token_id, done)`, when given, is called on THIS
         (the connection's) thread for every per-token event, in order, while
         the work runs: the worker only queues the event, it never blocks on a
-        client. The stop seam (`decode_stop`) and the step listener
+        client. `hear(samples)`, when given, is called the same way for each piece of the request's sound as it is made
+        (`decode_progress.hearing`). The stop seam (`decode_stop`) and the step listener
         (`decode_progress`) are thread-local: they are bound on the worker,
         around the call.
 
@@ -961,7 +964,7 @@ class ServingDaemon:
         (serving/operation_run.py); at 1 `work` runs as always."""
         run = OperationRun(Seams(self._ops, lambda: self._engine, self._ensure_loaded, self._check_sticky_fault,
                                  self._reload_after_intel_refusal, self._unload_weights, self._keep_alive == 0.0,
-                                 self._touched), op, deliver)
+                                 self._touched), op, deliver, hear)
         steps = getattr(work, "steps", None)
         if steps is not None and self._worker.max_concurrent > 1:
             job = self._worker.submit_stepped(run.stepped(steps), name=op.op_id, prefix_key=prefix_key)
@@ -995,7 +998,9 @@ class ServingDaemon:
     def _call_engine(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if method == "generate":
             output_path = params.pop("output_path", None)
-            result = self._engine.generate(**params)
+            as_made = params.pop("as_made", None) and output_path
+            with written_as_made(output_path, self._engine.package.defaults) if as_made else contextlib.nullcontext():
+                result = self._engine.generate(**params)
             # For binary-output families (image, video, tts wav): save the
             # tensor to disk and return the path instead of raw tensors.
             # Text families (llm, vlm, multimodal-text, stt, audio_llm) put

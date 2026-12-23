@@ -29,6 +29,8 @@ from typing import Callable, Optional
 
 # Listener signature: fn(step_idx, n_generated, token_id, is_done) -> None
 TokenListener = Callable[[int, int, int, bool], None]
+# What hears a sound as it is made: fn(samples on the host, one channel) -> None
+SoundListener = Callable[[object], None]
 
 _local = threading.local()
 
@@ -57,6 +59,36 @@ def set_listener(fn: TokenListener) -> None:
 def clear_listener() -> None:
     """Remove the current thread's listener (always pair with set_listener)."""
     _local.listener = None
+
+
+class hearing:
+    """`with hearing(fn):` the pieces of a sound made on this thread are given to `fn` as they are made, in order; None
+    hears nothing. What heard before hears again on exit."""
+
+    def __init__(self, fn: Optional[SoundListener]) -> None:
+        self._fn = fn
+
+    def __enter__(self):
+        self._before = getattr(_local, "sound", None)
+        _local.sound = self._fn
+        return self
+
+    def __exit__(self, *exc):
+        _local.sound = self._before
+        return False
+
+
+def sound_is_heard() -> bool:
+    """Whether a listener hears the sound this thread makes: only then is a piece made, or read back, before its time."""
+    return getattr(_local, "sound", None) is not None
+
+
+def emit_sound(sound, read: Callable[[object], object] = lambda sound: sound):
+    """`sound`, one more piece of the request's, told as `read` gives it back on the host to a listener alone."""
+    fn: Optional[SoundListener] = getattr(_local, "sound", None)
+    if fn is not None:
+        fn(read(sound))
+    return sound
 
 
 class withheld:

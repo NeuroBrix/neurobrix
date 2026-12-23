@@ -138,7 +138,9 @@ def _add_accel_flags(p):
 
 def _add_run_input_args(p):
     p.add_argument('--input', default=None, dest='input', help='Input file path routed by family declaration')
-    p.add_argument('--audio', default=None, help='Input audio file path (for speech-to-text models)')
+    p.add_argument('--audio', default=None,
+                   help='The sound to read: the speech to write down, the sound to answer about, or, for a voice that can '
+                        'say it again, the one to say in the voice of --reference-audio, in place of --prompt')
 
 
 class _OneOrSeveral(argparse.Action):
@@ -152,16 +154,39 @@ class _OneOrSeveral(argparse.Action):
 def _add_audio_speech_flags(p):
     p.add_argument('--reference-audio', default=None, dest='reference_audio', action=_OneOrSeveral,
                    help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); '
-                        'given again for each speaker of a text that has several')
-    p.add_argument('--reference-text', default=None, dest='reference_text',
-                   help='The words the --reference-audio recording says, for a model that reads the two together')
+                        'given again for each speaker of a text that has several, or for each recording of a voice that is told '
+                        'their words')
+    p.add_argument('--reference-text', default=None, dest='reference_text', action=_OneOrSeveral,
+                   help='The words the --reference-audio recording says, for a model that reads the two together; given again '
+                        'for each recording, in the same order')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker', action=_OneOrSeveral,
-                   help='Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, '
-                        'written "Speaker 1: ...", one turn a line')
+                   help='Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their '
+                        'mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, '
+                        'written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one')
     p.add_argument('--no-voice', action='store_true', default=None, dest='no_voice',
                    help='Give no voice to a model that takes one for each speaker: it finds them alone')
     p.add_argument('--language', default=None, dest='language',
                    help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
+    p.add_argument('--tts-model', default=None, dest='tts_model', metavar='NAME',
+                   help='The speech model that speaks, by its name, for a voice that holds several of many languages (tts)')
+    p.add_argument('--exaggeration', type=float, default=None, dest='exaggeration', metavar='STRENGTH',
+                   help='How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it)')
+    p.add_argument('--speed', default=None, dest='speed', metavar='SPEED',
+                   help='How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of '
+                        'phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes)')
+    p.add_argument('--split-pattern', default=None, dest='split_pattern', metavar='REGEX',
+                   help='Where the text is cut, in the place of the model\'s own expression; "" cuts it nowhere (a voice that '
+                        'reads phonemes)')
+    p.add_argument('--tagger', default=None, dest='tagger', choices=['default', 'transformer'],
+                   help='The network that names the nature of each English word, which decides how some are said (a voice '
+                        'that reads phonemes)')
+    p.add_argument('--phonemes', action='store_true', default=None, dest='phonemes',
+                   help='The --prompt is given in phonemes, said as they are (a voice that reads phonemes)')
+    p.add_argument('--phonemes-only', action='store_true', default=None, dest='phonemes_only',
+                   help='Print the phonemes of the text, a line for each part said at once, and make no sound; with --output, '
+                        'a JSON file (a voice that reads phonemes)')
+    p.add_argument('--stream', action='store_true', default=None, dest='as_made',
+                   help='Write the sound to its file as it is made, for a voice whose creator gives it piece by piece (tts)')
     p.add_argument('--task', default=None, dest='task',
                    choices=['transcribe', 'translate'],
                    help='Audio task: transcribe or translate (stt)')
@@ -169,8 +194,9 @@ def _add_audio_speech_flags(p):
 
 
 def _add_stt_transcription_flags(p):
-    p.add_argument('--word-timestamps', action='store_true', default=None, dest='word_timestamps',
-                   help='Extract word-level timestamps (stt)')
+    p.add_argument('--word-timestamps', nargs='?', const=True, default=None, dest='word_timestamps', metavar='FILE',
+                   help='When each word is said: in the transcription (stt), or in a JSON file beside the sound, or at FILE, '
+                        'with the text and the phonemes of what is said (a voice that reads phonemes)')
     p.add_argument('--output-format', default=None, dest='output_format',
                    choices=['txt', 'srt', 'vtt', 'tsv', 'json', 'all'],
                    help='Transcription output format: txt, srt, vtt, tsv, json, all (stt)')
@@ -337,18 +363,8 @@ def _add_chat_sampling_and_turn_arguments(p):
     _add_text_turn_arguments(p)
 
 
-def _add_run_arguments(p):
-    """The request arguments shared by `run` and `calibrate` (one list, one help)."""
-    p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
-    p.add_argument('--hardware', default=None, help='Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted.')
-    p.add_argument('--explain-plan', action='store_true', dest='explain_plan',
-                   help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
-    p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
-    p.add_argument('--prompt', default=None, help='Text prompt for generation')
-    _add_run_input_args(p)
-    _add_size_arguments(p)
-    p.add_argument('--output', help='Output file path (default: output.png)')
-    p.add_argument('--seed', type=int, help='Random seed for reproducibility')
+def _add_sampling_flags(p):
+    """How a token is drawn; a flag left out keeps the container's value."""
     p.add_argument('--temperature', type=float, default=None, help='Sampling temperature (0 = greedy)')
     p.add_argument('--repetition-penalty', type=float, default=None, dest='repetition_penalty',
                             help='Repetition penalty (1.0 = none, 1.1-1.5 recommended)')
@@ -364,6 +380,24 @@ def _add_run_arguments(p):
                             help='Nucleus sampling: keep the smallest set of '
                                  'tokens whose probability sums to p '
                                  '(1.0 = disabled)')
+    p.add_argument('--min-p', type=float, default=None, dest='min_p',
+                            help='Drop the tokens less probable than this part of the likeliest one, from 0 to 1 '
+                                 '(0 = disabled; a model that takes it)')
+
+
+def _add_run_arguments(p):
+    """The request arguments shared by `run` and `calibrate` (one list, one help)."""
+    p.add_argument('--model', default=None, help='Model name (auto-detected from running daemon if omitted)')
+    p.add_argument('--hardware', default=None, help='Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted.')
+    p.add_argument('--explain-plan', action='store_true', dest='explain_plan',
+                   help='Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything')
+    p.add_argument('--json', action='store_true', help='with --explain-plan: the plan as one JSON record on stdout')
+    p.add_argument('--prompt', default=None, help='Text prompt for generation')
+    _add_run_input_args(p)
+    _add_size_arguments(p)
+    p.add_argument('--output', help='Output file path (default: output.png)')
+    p.add_argument('--seed', type=int, help='Random seed for reproducibility')
+    _add_sampling_flags(p)
     p.add_argument('--set', action='append', metavar='KEY=VALUE',
                             help='Set arbitrary runtime variable (e.g., --set global.cfg=7.5)')
     # Execution modes (mutually exclusive), the one rule of every command that runs a model (cli/engine_choice.py).
