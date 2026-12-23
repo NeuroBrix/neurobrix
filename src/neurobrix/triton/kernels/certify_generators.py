@@ -8,8 +8,9 @@ filed that way, the census cell `test_every_entry_on_disk_is_served_under_each_p
 So a certification pass names, at entry, an interpreter for every OTHER pinned generator (`--generator-python`, the
 interpreter of a virtual environment that holds it; each is asked which generator it runs, nothing is assumed from
 its path) or says deliberately that it proves one generator (`--one-generator`), and is refused otherwise before any
-key is measured. Every key it files that is still not served under one of those generators is noted
-(`GeneratorCover.note`); after the pass, the same command re-proves exactly those keys under each such interpreter
+key is measured. Every key it files, or finds proven already, that is still not served under one of those generators is
+noted (`GeneratorCover.note`): a pass cut before its re-proof leaves keys of one generator, which the resumed pass owes
+as it owes its own. After the pass, the same command re-proves exactly those keys under each such interpreter
 (`--keys`, `--only-missing --reprove-generator`: the stored configuration proven again by the oracle and one timing),
 on the same card and into the same directory, its proof added beside the first one.
 
@@ -91,10 +92,11 @@ class GeneratorCover:
         self.interpreters = {g: named[g] for g in owed}
         self.owed = {g: [] for g in owed}
 
-    def note(self, entry_for_generator: Callable, qual: str, ktext: str, entry: Optional[dict]) -> None:
-        """A key just filed: owed to every bound generator its entry is still not served under."""
+    def note(self, entry_for_generator: Callable, qual: str, ktext: str, *held: Optional[dict]) -> None:
+        """A key the running generator is done with: owed to every bound generator under which no entry `held` for it is
+        served."""
         for gen, keys in self.owed.items():
-            if entry_for_generator(entry, gen) is None:
+            if all(entry_for_generator(entry, gen) is None for entry in held):
                 line = f"{qual}::{ktext}"
                 if line not in keys:
                     keys.append(line)
@@ -111,7 +113,7 @@ class GeneratorCover:
             f.write_text("".join(k + "\n" for k in keys), encoding="utf-8")
             cmd = [self.interpreters[gen], "-m", "neurobrix", "autotune", "certify", *argv, "--keys", str(f),
                    "--only-missing", "--reprove-generator", "--one-generator"]
-            say(f"[certify] {len(keys)} key(s) filed are not served under {gen}: re-proven there ({f})")
+            say(f"[certify] {len(keys)} key(s) are not served under {gen}: re-proven there ({f})")
             give_the_cards_back(say)
             rcs[gen] = self.run(cmd).returncode
             say(f"[certify] the re-proof under {gen} ended rc {rcs[gen]}")

@@ -72,7 +72,7 @@ def _loop(monkeypatch, tmp_path, entries, keys, calls, ledger=None, shipped_root
                "kernels": {}, "started": 0.0}
     dev = {"memory_mb": 16384, "name": "card", "ordinal": 0, "visible_devices": "0"}
     return AC._certify_loop({MM: keys}, {MM: object()}, "nvidia", "volta", tmp_path, None, True, False, False,
-                            dev, 16, None, None, None, summary, lambda _m: None, types.SimpleNamespace(add=None), None,
+                            dev, 16, None, None, None, summary, lambda _m: None, types.SimpleNamespace(add=None, owe=lambda *a: None), None,
                             ledger=ledger, shipped_root=shipped_root)
 
 
