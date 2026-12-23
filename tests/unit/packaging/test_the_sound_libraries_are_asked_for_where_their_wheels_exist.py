@@ -26,9 +26,9 @@ PUBLISHED = {
     "resampy": (">=0.4.3", _on(LINUX | {ARM_MAC, WIN}) | _on({WIN_ARM}, ("3.12", "3.13", "3.14"))),
     # spaCy 3.8.21's wheels, and espeakng_loader 0.2.4's: the version of misaki is the one the voice models name
     "misaki-ng": ("==0.9.4.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}) | _on({WIN_ARM}, PYTHONS[1:])),
-    # fugashi 1.5.2's wheels; jaconv is pure Python and is asked for beside it alone
-    "fugashi": (">=1.5.2", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}, PYTHONS[:-1])),
-    "jaconv": (">=0.5.0", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}, PYTHONS[:-1])),
+    # fugashi-ng 1.5.2.post1 wheels (benkelaya/fugashi, 6 targets cp310-cp315); jaconv is pure Python beside it
+    "fugashi-ng": ("==1.5.2.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
+    "jaconv": (">=0.5.0", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
     # spacy-pkuseg 1.0.2's wheels and srsly's, which it calls; pykakasi and what it calls are pure Python
     "spacy-pkuseg": ("==1.0.2", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}) | _on({WIN_ARM}, PYTHONS[1:])),
     "pykakasi": ("==2.3.0", EVERY),

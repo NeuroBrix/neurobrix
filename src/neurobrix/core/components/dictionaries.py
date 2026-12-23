@@ -28,7 +28,7 @@ OF_LANGUAGE = {"j": "unidic"}
 #: the file MeCab is started with beside its dictionary, so that no setting of the machine is read in its place; the last
 #: one written, it tells a folder that is whole
 SETTINGS = "mecabrc"
-#: a dictionary -> the package that opens it, a dependency of the engine where its wheels are published
+#: a dictionary -> the package that opens it, a dependency of the engine
 READERS = {"unidic": "fugashi"}
 
 
@@ -52,8 +52,8 @@ def installed(dictionary: str) -> Path:
     """The folder of `dictionary` (`unidic-3.1.0`), or its refusal with the command that installs it."""
     if (reader := reader_missing(dictionary)) is not None:
         raise RuntimeError(f"the words of this language are read with {reader}, which is not installed here (Python "
-                           f"{platform.python_version()}, {platform.machine()}). It comes with neurobrix up to Python 3.14, on "
-                           f"x86-64 alone where the system is Windows: reinstall neurobrix there.")
+                           f"{platform.python_version()}, {platform.machine()}). It comes with neurobrix: "
+                           f"reinstall neurobrix.")
     folder = folder_of(dictionary)
     if not (folder / SETTINGS).is_file():
         raise RuntimeError(f"ZERO FALLBACK: the dictionary {dictionary} is not installed; the words of this language are "
