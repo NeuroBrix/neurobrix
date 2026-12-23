@@ -108,15 +108,13 @@ def _run_negative_encoding(monkeypatch, module_name, prompt, encoded_len, attend
     if hasattr(flow, "_torch_interop"):                # the Triton flow converts at its boundary; the stand-ins pass through
         monkeypatch.setattr(flow._torch_interop, "torch_to_nbx", lambda t, *a, **k: t)
 
-    finalizer = SimpleNamespace(
-        finalize_embeddings=lambda **kw: TextEncoderComponentHandler.finalize_embeddings(None, **kw))
     resolver = _Resolver({"global.input_ids": "POS_IDS", "global.attention_mask": "POS_MASK",
                           "text_encoder.last_hidden_state": "POS_HIDDEN"})
     handler = handler_cls.__new__(handler_cls)
     handler.ctx = SimpleNamespace(
         variable_resolver=resolver, modules={"tokenizer": object()}, primary_device="cpu",
         pkg=SimpleNamespace(defaults={}, topology={}),
-        executors={"text_encoder": SimpleNamespace(_component_handler=finalizer)})
+        executors={"text_encoder": object()})
     handler._prompt_facts_of = lambda encoder: facts
     handler._execute_component = lambda name, phase, arg: resolver.set(
         "text_encoder.last_hidden_state", torch.randn(1, encoded_len, 8))
@@ -230,13 +228,13 @@ def test_finalize_embeddings_chi_prefix_true_vs_false_torch(monkeypatch):
     hidden = torch.arange(1 * 6 * 2, dtype=torch.float32).reshape(1, 6, 2)
     mask = torch.tensor([[1, 1, 1, 0, 1, 1]])
     pos = TextEncoderComponentHandler.finalize_embeddings(
-        None, hidden, mask, cfg, has_chi_prefix=True
+        hidden, mask, cfg, has_chi_prefix=True
     )
     assert [int(pos["hidden_state"][0, i, 0]) for i in range(4)] == [0, 6, 8, 10]
     assert [int(pos["attention_mask"][0, i]) for i in range(4)] == [1, 0, 1, 1]
 
     neg = TextEncoderComponentHandler.finalize_embeddings(
-        None, hidden, mask, cfg, has_chi_prefix=False
+        hidden, mask, cfg, has_chi_prefix=False
     )
     assert [int(neg["hidden_state"][0, i, 0]) for i in range(4)] == [0, 2, 4, 6]
     assert [int(neg["attention_mask"][0, i]) for i in range(4)] == [1, 1, 1, 0]

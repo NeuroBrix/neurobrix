@@ -58,6 +58,14 @@ def model_config_path(nbx_path: str) -> Path:
                        f"configuration of an audio front end is.")
 
 
+def bind_waveform(resolved: Dict[str, Any], component: str) -> None:
+    """The sound a request answers with: the primary output of the component that ends its flow."""
+    wave = resolved.get(f"{component}.output_0")
+    if wave is None:
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} ends the flow and gave no sound.")
+    resolved["global.output_audio"] = wave
+
+
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the requested `--voice`/`--speaker` value from resolved inputs, or None."""
     if not isinstance(resolved, dict):

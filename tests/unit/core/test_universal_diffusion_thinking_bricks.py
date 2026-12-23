@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import json
 import numpy as np
 
 from types import SimpleNamespace
@@ -22,7 +21,6 @@ from neurobrix.core.flow.latent_conditioning import (
     has_vae_encoder,
     refuse_an_unserved_mode,
     strength_start_step,
-    read_vae_latent_spec,
     validate_strength,
 )
 from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
@@ -100,34 +98,6 @@ def test_diffusion_conditioning_honesty_gates():
     refuse_an_unserved_mode("img2img", topo_with_vae, 0.7)
     with pytest.raises(ValueError, match="strength"):
         refuse_an_unserved_mode("img2img", topo_with_vae, 1.7)
-
-
-def test_read_vae_latent_spec_from_component_profiles_and_refusal(tmp_path):
-    # Scale/shift from components/vae/profile.json (3424-4)
-    vae_dir = tmp_path / "components" / "vae"
-    vae_dir.mkdir(parents=True)
-    (vae_dir / "profile.json").write_text(
-        json.dumps({"config": {"scaling_factor": 0.18215, "shift_factor": 0.1159, "latent_channels": 4}}),
-        encoding="utf-8",
-    )
-    spec = read_vae_latent_spec(tmp_path, None)
-    assert spec["mode"] == "scale_shift"
-    assert spec["scaling_factor"] == pytest.approx(0.18215)
-    assert spec["shift_factor"] == pytest.approx(0.1159)
-    assert spec["latent_channels"] == 4
-
-    # Channel stats from profile.json
-    (vae_dir / "profile.json").write_text(
-        json.dumps({"config": {"latents_mean": [0.1, 0.2], "latents_std": [0.5, 0.5]}}),
-        encoding="utf-8",
-    )
-    spec2 = read_vae_latent_spec(tmp_path, None)
-    assert spec2["mode"] == "channel_stats"
-    assert spec2["latent_channels"] == 2
-
-    # Missing config -> refused by name (no silent (1.0, 0.0) fallback)
-    with pytest.raises(RuntimeError, match="neither scaling_factor nor latents_mean"):
-        read_vae_latent_spec(None, {})
 
 
 def test_validate_thinking_toggle_and_serve_enable_thinking():

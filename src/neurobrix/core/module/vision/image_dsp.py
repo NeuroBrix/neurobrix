@@ -6,11 +6,11 @@ NO transformers image processors, NO torchvision - the engine boundary
 (torch.Tensor for compiled, NBXTensor for triton) is applied by the caller.
 
 PIL usage note (R34): PIL decodes the file (boundary I/O) AND performs the
-resize/crop resampling, because the creators of the two types below resize
+resize/crop resampling, because the creators of the type below resize
 with PIL. All arithmetic beyond resampling (scale, normalize, transpose,
 pad) is numpy.
 
-Preprocessing types implemented here:
+Preprocessing type implemented here:
   i2v_vae_condition - the video I2V conditioning contract (vendor
       VideoProcessor.preprocess semantics): fitted to the run
       height/width the caller resolved, as the container declares
@@ -19,24 +19,15 @@ Preprocessing types implemented here:
       normalize to [-1, 1], single conditioning frame
       [1, 3, 1, H, W]; optionally zero-padded to [1, 3, T, H, W] for
       temporal-VAE denoisers (Wan-I2V class).
-  clip_centercrop - the CLIP preprocessor contract, data-driven from the
-      embedded preprocessor_config.json (resize shortest side, center
-      crop, scale to [0, 1], normalize by mean/std) → [1, 3, cs, cs].
-The image or the video a model answers about is prepared in `visual.py`.
+The image or the video a model answers about, and the view an image encoder reads, are prepared in `visual.py`.
 """
 
 from typing import Optional
 
 import numpy as np
 
-from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.video_frames import decode_frames, frame_count
-
-# CLIP defaults - used ONLY when the embedded preprocessor_config.json
-# omits the keys (mirrors the config's own documented defaults).
-_CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
-_CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 
 
 def _center_crop_box(h: int, w: int, th: int, tw: int):
@@ -147,50 +138,6 @@ def i2v_vae_condition_np(
         out[:, :, 0] = clip[:, :, 0]
         return out
     return np.ascontiguousarray(clip)
-
-
-def _clip_sizes(pc: dict):
-    """(resize side, crop side) of the CLIP view `clip_centercrop_np` produces."""
-    def _dim(d, k, default):
-        v = d.get(k)
-        if isinstance(v, dict):
-            return int(v.get("height", v.get("shortest_edge", default)))
-        return int(v) if v is not None else default
-
-    rs = _dim(pc, "size", 224)
-    return rs, _dim(pc, "crop_size", rs)
-
-
-def clip_view_shape(preprocessor_config: dict) -> tuple:
-    """The shape of the CLIP view `clip_centercrop_np` produces, [1, 3, cs, cs] - the plan binds the
-    image encoder's input to it (`pytorch/prism/flow_bindings.FlowBindings.pixel_view`)."""
-    cs = _clip_sizes(preprocessor_config)[1]
-    return (1, 3, cs, cs)
-
-
-def clip_centercrop_np(image_path: str, preprocessor_config: dict) -> np.ndarray:
-    """CLIP-preprocessed view [1,3,cs,cs] float32, data-driven from the
-    embedded modules/image_processor/preprocessor_config.json."""
-    from PIL import Image
-    pc = preprocessor_config
-    rs, cs = _clip_sizes(pc)
-    mean = np.asarray(pc.get("image_mean", list(_CLIP_MEAN)), dtype=np.float32)
-    std = np.asarray(pc.get("image_std", list(_CLIP_STD)), dtype=np.float32)
-
-    img = read_photo(image_path, read_fact(pc, "exif_transpose", where="modules/processor/preprocessor_config.json",
-                                           kind=bool))
-    if pc.get("do_resize", True):
-        scale = rs / min(img.width, img.height)
-        img = img.resize(
-            (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
-            Image.BICUBIC)
-    left = (img.width - cs) // 2
-    top = (img.height - cs) // 2
-    img = img.crop((left, top, left + cs, top + cs))
-    a = np.asarray(img, dtype=np.float32) / 255.0
-    if pc.get("do_normalize", True):
-        a = (a - mean) / std
-    return np.ascontiguousarray(a.transpose(2, 0, 1))[np.newaxis]  # 1,3,cs,cs
 
 
 #: The clips the VACE control encoder encodes in one pass, stacked on its batch axis in this order

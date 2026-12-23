@@ -173,7 +173,7 @@ class Decoder(Protocol):
     def encode(self, mel: np.ndarray) -> int:
         """Run the encoder on one window's mel [n_mels, frames]; returns how many frames it gave."""
 
-    def open(self) -> None:
+    def begin(self) -> None:
         """Start a sequence of the decoder: nothing of the one before is kept."""
 
     def logits(self, ids: Sequence[int], at: Sequence[int]) -> np.ndarray:
@@ -248,7 +248,7 @@ def decode_once(decoder: Decoder, rules: Rules, start: Sequence[int], before: Se
     """One window decoded at one temperature, after the text `before` it (`[previous, its last tokens, start]`)."""
     prompt = [*((rules.previous, *before[-rules.previous_max:]) if before else ()), *start]
     ids, total, silence = list(prompt), 0.0, 0.0
-    decoder.open()
+    decoder.begin()
     for step in range(rules.max_tokens):
         at = [len(ids) - 1] if step else [len(prompt) - len(start), len(prompt) - 1]
         rows = decoder.logits(ids, at)
@@ -304,7 +304,7 @@ def _says_something(segment: Sequence[int], paired: bool, rules: Rules, tokenize
 
 def language_of(decoder: Decoder, rules: Rules) -> int:
     """The language's token the encoded window is likeliest in, among the languages the model declares."""
-    decoder.open()
+    decoder.begin()
     row = decoder.logits([rules.start[0]], [0])[0]
     return max(rules.languages.values(), key=lambda token: row[token])
 

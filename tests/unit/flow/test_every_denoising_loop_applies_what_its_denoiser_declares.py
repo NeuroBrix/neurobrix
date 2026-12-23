@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.resolution.latent_statistics import LatentScale
 from neurobrix.core.flow import image_gen as IG
 from tests.unit.flow.denoising_loop import (
     BRANCHES, FLOW, NEGATED, PLAIN, dtype_of, flow_sigmas, guided, model_t, numbers, put_under_the_triton_flows, tensor)
@@ -30,7 +31,8 @@ def _host_tensors(monkeypatch, unarmed):  # noqa: F811
 
 # ── the unified image leg ─────────────────────────────────────────────────────────────────────────────────────────
 
-VAE = {"vae_scale_factor": 8, "latent_channels": 4, "scaling_factor": 0.5, "shift_factor": 0.25}
+VAE = {"vae_scale_factor": 8, "latent_channels": 4, "scaling_factor": 0.5, "shift_factor": 0.25,
+       "scaling_applied_by": "engine", "latents_mean": None, "latents_std": None}
 DEFAULTS = {"num_inference_steps": 3, "guidance_scale": 5.0, "height": 16, "width": 32}
 
 
@@ -54,7 +56,7 @@ def test_the_image_leg_reads_each_value_at_its_contract_place(tmp_path):
     assert _facts(_leg_ctx(tmp_path)) == {
         "connector": "the_connector", "denoiser": "the_denoiser", "vae": "the_vae", "steps": 3, "guidance_scale": 5.0,
         "height": 16, "width": 32, "seed": 7, "scheduler": (FLOW, "M modules/scheduler/scheduler_config.json"),
-        "convention": NEGATED, **VAE}
+        "convention": NEGATED, "vae_scale_factor": 8, "latents": LatentScale(4, 0.5, 0.25, None, None)}
 
 
 def test_an_image_run_with_no_seed_is_refused(tmp_path):
@@ -82,14 +84,14 @@ def test_a_vae_value_the_container_does_not_declare_is_refused_by_name(tmp_path,
         _facts(_leg_ctx(tmp_path, vae={k: v for k, v in VAE.items() if k != key}))
 
 
-@pytest.mark.parametrize("key", ["vae_scale_factor", "latent_channels", "scaling_factor"])
+@pytest.mark.parametrize("key", ["vae_scale_factor", "latent_channels", "scaling_factor", "scaling_applied_by"])
 def test_a_null_vae_value_is_refused_where_the_contract_types_a_number(tmp_path, key):
     with pytest.raises(ContractRefusal, match=key):
         _facts(_leg_ctx(tmp_path, vae={**VAE, key: None}))
 
 
 def test_a_null_shift_is_the_creator_s_no_shift(tmp_path):
-    assert _facts(_leg_ctx(tmp_path, vae={**VAE, "shift_factor": None}))["shift_factor"] is None
+    assert _facts(_leg_ctx(tmp_path, vae={**VAE, "shift_factor": None}))["latents"].shift is None
 
 
 @pytest.mark.parametrize("key", sorted(NEGATED))

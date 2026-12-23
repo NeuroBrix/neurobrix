@@ -25,14 +25,14 @@ class Told:
         self.heard.append(mel)
         return ENCODED
 
-    def open(self):
+    def begin(self):
         if self.spoken is None:
             self.k += 1
         self.asked.append(None)
 
     def logits(self, ids, at):
         if self.spoken is not None:                     # the language is asked first
-            out, self.spoken = np.stack([row(self.spoken)]), None
+            out, self.spoken = np.stack([row(self.spoken, 9.0, silence=20.0)]), None      # a louder id is no language
             assert (list(ids), list(at)) == ([SOT], [0])
             return out
         if self.asked[-1] is None:
@@ -267,7 +267,7 @@ def test_a_stop_ends_the_recording_without_a_retry():
     stop.set()
     decode_stop.bind(stop)
     try:
-        told = Told([STAMP, 7], [STAMP, 7])
+        told = Told([(STAMP, 0.5)], [(STAMP, 0.5)])                            # a missed window
         run(told, content=5000)
         assert told.k == 0 and decode_stop.honoured_at() == 1
     finally:

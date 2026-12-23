@@ -89,10 +89,8 @@ def test_a_vae_that_declares_no_temporal_ratio_gives_no_latent_frames(branch, tm
 
 # a component's own VAE scale
 def _handler(root):
-    from neurobrix.core.components.base import ComponentConfig, ComponentHandler
-    plain = type("Plain", (ComponentHandler,), {n: (lambda self, *a, **k: None)
-                                                for n in ComponentHandler.__abstractmethods__})
-    return plain(ComponentConfig(class_name="AVae", component_type="vae"), str(root))
+    from neurobrix.core.components.base import ComponentHandler
+    return ComponentHandler(str(root), "vae")
 
 
 def test_a_component_reads_the_declared_vae_scale(tmp_path):

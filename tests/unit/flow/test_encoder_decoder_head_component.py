@@ -70,7 +70,7 @@ class _Cache:
 def _flow(branch, monkeypatch, attempts, *, cached=True, persistent=False, content=2000, asked=None, dtype="float32"):
     """(the branch's engine on a made-up model, what it was seen doing)."""
     from neurobrix.core.module.audio import mel_dsp
-    seen = SimpleNamespace(loaded=[], unloaded=[], fed=[], heads=[], windows=[], moved=[], caches=[], released=[])
+    seen = SimpleNamespace(loaded=[], unloaded=[], fed=[], heads=[], places=[], windows=[], moved=[], caches=[], released=[])
     if branch == "pytorch":
         torch = pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.encoder_decoder as flow
@@ -111,6 +111,7 @@ def _flow(branch, monkeypatch, attempts, *, cached=True, persistent=False, conte
         def run(self, inputs):
             seen.heads.append(tuple(inputs["input"].shape))
             place = int(host(inputs["input"])[0, 0, 0])                       # the row carries its position
+            seen.places.append(place)
             said = attempts[len(seen.fed) - 1]
             step = place - (seen.prompt - 1)
             token = said[step] if 0 <= step < len(said) else EOS
@@ -153,12 +154,32 @@ def test_a_recording_is_written_by_the_declared_components(branch, monkeypatch):
     assert seen.fed == [[START, *([t] for t in SAID)]]                        # the prompt whole, then one token a step
     assert (seen.cache.offsets, seen.cache.decode) == (len(SAID), 1)
     assert seen.heads == [(1, 1, WIDTH)] * (2 + len(SAID)), "a head run on more rows than are read"
+    assert seen.places == [0, 2, 3, 4, 5, 6, 7], "silence is read where the text starts, then the last row"
     assert seen.moved == ([1] * len(seen.heads) if branch == "triton" else [])
     assert seen.caches == [("model.decoder", 448)]
     (window,) = seen.windows
     assert window.shape == (1, 4, 3000) and window.dtype == np.float32
     assert np.array_equal(window[0, :, :2000], sound(2000)["mel"][:, :2000]) and not window[0, :, 2000:].any()
     assert seen.unloaded == ["model.encoder", "model.decoder", "proj_out"] and len(seen.released) == 1
+
+
+@BRANCHES
+def test_a_row_is_read_back_in_float32(branch, monkeypatch):
+    engine, _ = _flow(branch, monkeypatch, [SAID])
+    values = np.array([[[0.1, 70000.0]]], dtype=np.float32)
+    if branch == "pytorch":
+        import torch
+        got = engine._row(torch.from_numpy(values))
+    else:
+        got = engine._row(_HostNBXTensor(values))
+    assert got.dtype == np.float32 and np.array_equal(got, values[0, 0])
+
+
+@BRANCHES
+def test_the_encoder_is_the_forward_stage_wherever_it_stands(branch, monkeypatch):
+    engine, seen = _flow(branch, monkeypatch, [SAID])
+    engine.ctx.pkg.topology["flow"]["audio"]["stages"].reverse()
+    assert engine.execute()["global.generated_token_ids"] == SAID
 
 
 @BRANCHES

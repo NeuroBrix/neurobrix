@@ -13,44 +13,7 @@ import numpy as np
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.module.vision.photo import photo_size, read_photo
-from neurobrix.core.module.vision.visual import read_visual
-
-
-class ImageInputProcessor:
-    """The two views of a conditioning image."""
-
-    SUPPORTED = ("i2v_vae_condition", "clip_centercrop")
-
-    @staticmethod
-    def process(
-        preprocessing_type: str,
-        image_path: str,
-        *,
-        height: Optional[int] = None,
-        width: Optional[int] = None,
-        pad_to_num_frames: int = 0,
-        preprocessor_config: Optional[dict] = None,
-        fit: Optional[dict] = None,
-    ) -> np.ndarray:
-        """The float32 array of `preprocessing_type` for the image file at `image_path`."""
-        if preprocessing_type not in ImageInputProcessor.SUPPORTED:
-            raise RuntimeError(
-                f"ZERO FALLBACK: Unknown image preprocessing type "
-                f"'{preprocessing_type}'.\n"
-                f"Supported: {', '.join(ImageInputProcessor.SUPPORTED)}. "
-                f"(New preprocessing types land with their consumer models.)"
-            )
-        if not Path(image_path).exists():
-            raise FileNotFoundError(f"Image file not found: {image_path}")
-        if preprocessing_type == "i2v_vae_condition":
-            arr = image_dsp.i2v_vae_condition_np(
-                str(image_path), height=height, width=width,
-                pad_to_num_frames=pad_to_num_frames, fit=fit)
-        else:
-            if not isinstance(preprocessor_config, dict):
-                raise RuntimeError(f"ZERO FALLBACK: {preprocessing_type} requires the embedded preprocessor_config.json.")
-            arr = image_dsp.clip_centercrop_np(str(image_path), preprocessor_config)
-        return np.ascontiguousarray(arr)
+from neurobrix.core.module.vision.visual import clip_view_np, read_visual
 
 
 def find_upscale_input_variable(topology: dict) -> str:
@@ -274,13 +237,10 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # size rides with the inputs, so the executor generates at the size the image was fitted to.
         height, width = conditioning_image_size(cache_path, image_path, height, width)
         inputs["global.height"], inputs["global.width"] = height, width
-        inputs["global.image"] = ImageInputProcessor.process(
-            "i2v_vae_condition", image_path,
-            height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
+        inputs["global.image"] = image_dsp.i2v_vae_condition_np(
+            image_path, height=height, width=width, pad_to_num_frames=pad_nf, fit=fit)
         # The image view of an image encoder the topology feeds (`global.pixel_values`), through the container's
         # one preprocessor (contract 2.5, amendment 17); fed by the wiring, never by which files are present.
         if any(c.get("from") == "global.pixel_values" for c in topology.get("connections") or []):
-            inputs["global.pixel_values"] = ImageInputProcessor.process(
-                "clip_centercrop", image_path,
-                preprocessor_config=read_member(cache_path / "modules" / "processor" / "preprocessor_config.json"))
+            inputs["global.pixel_values"] = clip_view_np(cache_path, image_path)
     return inputs

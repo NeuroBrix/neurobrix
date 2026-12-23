@@ -16,8 +16,6 @@ import numpy as np
 import pytest
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.components.base import ComponentConfig
-from neurobrix.pytorch.core.components.handlers.vae_handler import VAEComponentHandler
 from neurobrix.pytorch.core.module.text.processor import TextProcessor   # mode "compiled": the PyTorch branch's
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import _repeat_timestep as _triton_repeat_timestep
 from neurobrix.triton.core.runtime.resolution.list_batched_denoiser import (  # noqa: E402
@@ -262,29 +260,6 @@ def test_build_and_unpack_list_batched_all_modes(slots, do_cfg):
         # pos + 5 * (pos - neg) = 3 + 5 * 2 = 13
         assert tuple(out.shape) == (1, 4, 8, 8)
         assert torch.allclose(out, torch.full((1, 4, 8, 8), 13.0))
-
-
-# ---------------------------------------------------------------------------
-# 7. VAE shift_factor
-# ---------------------------------------------------------------------------
-
-def test_vae_handler_applies_scaling_and_shift_factor():
-    cfg = ComponentConfig(
-        class_name="AutoencoderKL",
-        component_type="vae",
-        scaling_factor=0.3611,
-        shift_factor=0.1159,
-    )
-    handler = VAEComponentHandler(cfg, cache_path=Path("/tmp"))
-    z = torch.ones(1, 16, 4, 4, dtype=torch.float32) * 2.0
-    out = handler.transform_inputs({"z": z}, phase="post_loop")["z"]
-    expected = (z / 0.3611) + 0.1159
-    assert torch.allclose(out, expected, atol=1e-6)
-
-    # Absent shift_factor: only scaling_factor applied
-    cfg_no_shift = ComponentConfig(class_name="AutoencoderKL", component_type="vae", scaling_factor=0.5)
-    out2 = VAEComponentHandler(cfg_no_shift, cache_path=Path("/tmp")).transform_inputs({"z": z}, phase="post_loop")["z"]
-    assert torch.allclose(out2, z / 0.5, atol=1e-6)
 
 
 # ---------------------------------------------------------------------------

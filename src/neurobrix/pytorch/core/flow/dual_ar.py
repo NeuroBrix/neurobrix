@@ -17,7 +17,7 @@ from neurobrix.pytorch.seeded_draw import draw_from_probabilities   # PyTorch tw
 from neurobrix.pytorch.core.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
-from neurobrix.core.flow.audio_utils import (refuses_a_cloned_voice_without_its_clip, dual_ar_sampling, ends_turn,
+from neurobrix.core.flow.audio_utils import (bind_waveform, refuses_a_cloned_voice_without_its_clip, dual_ar_sampling, ends_turn,
                                               creator_penalty_window)
 from neurobrix.core.flow.dual_ar import log  # this file's pure names: one object, shared state
 
@@ -234,8 +234,6 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # no build-seq chunking, no inter-block seams.
         for stage in stages[1:]:
             codec_name = stage["component"]
-            if codec_name not in self.ctx.executors:
-                continue
             self._ensure_weights_loaded(codec_name)
             log.debug(f"   [{codec_name}] Running forward pass...")
             self._execute_component(codec_name, "forward", None)
@@ -251,7 +249,7 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         if not stages:
             raise RuntimeError("ZERO FALLBACK: dual_ar flow requires at least one stage.")
         # ── Step 1: Tokenize text input ──
-        from neurobrix.pytorch.core.flow.audio_utils import postprocess_audio_output, preprocess_text_input
+        from neurobrix.pytorch.core.flow.audio_utils import preprocess_text_input
         preprocess_text_input(self.ctx)
         # ── Step 2: DualAR generation (slow backbone + fast/depth transformer) ──
         # Per position: slow backbone -> semantic token + hidden; then the fast
@@ -271,5 +269,5 @@ class DualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # ── Step 3 & 4: codes -> codec.quantizer.decode -> codec.decoder ──
         self._dequantize_and_decode(stages, num_codebooks, acoustic_codes, device)
         # ── Step 5: Output waveform ──
-        postprocess_audio_output(self.ctx)
+        bind_waveform(self.ctx.variable_resolver.resolved, stages[-1]["component"])
         return self._resolved_with_the_prefilled_ids(prompt_ids)

@@ -20,6 +20,7 @@ from typing import Any, Dict, List
 
 from neurobrix.core.flow.base import register_flow
 from neurobrix.pytorch.core.flow.base import TorchComponentFlowHandler   # its components' outputs read as torch tensors
+from neurobrix.core.flow.shared_steps import stage_execution
 from neurobrix.pytorch.core.flow.shared_steps import AudioSteps   # the steps both branches share
 import logging
 _log = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
         # -- Step 2: Execute stages in order --
         for stage in stages:
             comp_name = stage["component"]
-            execution = stage.get("execution", "forward")
+            execution = stage_execution(stage)
 
             if comp_name not in self.ctx.executors:
                 raise RuntimeError(

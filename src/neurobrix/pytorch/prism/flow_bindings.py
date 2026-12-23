@@ -223,9 +223,9 @@ class FlowBindings:
         if not names:
             return None
         # the image view's preprocessing: the container's one preprocessor (contract 2.5, amendment 17)
-        from neurobrix.core.config.container_contract import read_member
-        from neurobrix.core.module.vision.image_dsp import clip_view_shape
-        shape = clip_view_shape(read_member(self.cache_path / "modules" / "processor" / "preprocessor_config.json"))
+        from neurobrix.core.module.vision.visual_facts import clip_view_facts
+        facts = clip_view_facts(self.cache_path)
+        shape = (1, 3, facts["height"], facts["width"])
         return {n: shape for n in names}
 
     def vision_inputs(self, comp: str) -> Optional[Dict[str, Any]]:

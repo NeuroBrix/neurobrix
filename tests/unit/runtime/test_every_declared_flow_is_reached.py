@@ -43,7 +43,7 @@ LABELS_ONLY = {
 
 # A flow that runs its forward stages by their `execution` and its decoder by its declared name
 # (`flow.generation.lm_component`): the decoder's stage carries its execution as a label.
-DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}}
+DECODER_BY_NAME = {"encoder_decoder": {"autoregressive"}, "audio_llm": {"autoregressive"}}
 
 # A flow both branches inherit from one module of `core/flow`, which reads its stages.
 SHARED = {"encoder_decoder": ROOT / "core" / "flow" / "encoder_decoder.py"}
@@ -158,11 +158,11 @@ def test_a_flow_that_reads_executions_names_every_declared_one_and_the_others_ar
             assert all(f"from neurobrix.core.flow.{SHARED[t].stem} import" in s for s in srcs), t
             srcs = (SHARED[t].read_text(),) * 2
         declared = _executions(t)
-        if all('"execution"' not in s for s in srcs):
+        if all('"execution"' not in s and "stage_execution(" not in s for s in srcs):
             assert declared == LABELS_ONLY.get(t, set()), (t, declared)
             continue
         if t in DECODER_BY_NAME:
-            assert all(re.search(r"\blm_component\((self\.)?ctx\.pkg\.topology\)", s) for s in srcs), t
+            assert all(re.search(r"\blm_component\(((self\.)?ctx\.pkg\.)?topology\)", s) for s in srcs), t
         for e in sorted(declared - DECODER_BY_NAME.get(t, set())):
             for s, p in zip(srcs, (core, triton)):
                 assert f'"{e}"' in s, f"{p.name} reads executions and never names '{e}' ({t})"

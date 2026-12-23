@@ -6,7 +6,6 @@ component profiles, family configuration, and request flags (zero model-name har
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
@@ -19,15 +18,7 @@ def has_vae_encoder(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
     if not isinstance(topology, Mapping):
         return None
     components = topology.get("components")
-    if isinstance(components, Mapping):
-        if "vae_encoder" in components:
-            return "vae_encoder"
-        for name, spec in components.items():
-            low = str(name).lower()
-            role = str((spec or {}).get("role", "")).lower() if isinstance(spec, Mapping) else ""
-            if "vae_encoder" in low or role == "vae_encoder":
-                return str(name)
-    return None
+    return "vae_encoder" if isinstance(components, Mapping) and "vae_encoder" in components else None
 
 
 def has_inpaint_mask_input(topology: Optional[Mapping[str, Any]]) -> bool:
@@ -98,63 +89,6 @@ def refuse_an_unserved_mode(mode: Optional[str], topology: Optional[Mapping[str,
         validate_strength(strength)
 
 
-def _read_component_cfg(cache_path: Optional[Path], topology: Optional[Mapping[str, Any]], name: str) -> dict:
-    if cache_path is not None:
-        prof = Path(cache_path) / "components" / name / "profile.json"
-        if prof.is_file():
-            data = json.loads(prof.read_text(encoding="utf-8"))
-            cfg = data.get("config")
-            return dict(cfg) if isinstance(cfg, Mapping) else dict(data)
-    if isinstance(topology, Mapping):
-        comps = topology.get("components")
-        if isinstance(comps, Mapping) and isinstance(comps.get(name), Mapping):
-            cfg = comps[name].get("config")
-            return dict(cfg) if isinstance(cfg, Mapping) else dict(comps[name])
-    return {}
-
-
-def read_vae_latent_spec(
-    cache_path: Optional[Path] = None,
-    topology: Optional[Mapping[str, Any]] = None,
-) -> dict:
-    """Read container-declared VAE latent normalization and layout from component profiles/configs.
-
-    Refuses by name when neither `latents_mean`/`latents_std` nor `scaling_factor` is declared.
-    """
-    vae_cfg = _read_component_cfg(cache_path, topology, "vae")
-    ve_cfg = _read_component_cfg(cache_path, topology, "vae_encoder")
-    merged = {**vae_cfg, **{k: v for k, v in ve_cfg.items() if v is not None}}
-    mean = merged.get("latents_mean")
-    std = merged.get("latents_std")
-    ch = (
-        merged.get("latent_channels")
-        or merged.get("z_dim")
-        or merged.get("out_channels")
-        or (len(mean) if isinstance(mean, (list, tuple)) else None)
-    )
-    layout = ve_cfg.get("output_layout") or vae_cfg.get("output_layout")
-    if mean is not None and std is not None:
-        return {
-            "mode": "channel_stats",
-            "latents_mean": [float(x) for x in mean],
-            "latents_std": [float(x) for x in std],
-            "latent_channels": int(ch) if ch is not None else len(mean),
-            "output_layout": layout,
-        }
-    if merged.get("scaling_factor") is not None:
-        return {
-            "mode": "scale_shift",
-            "scaling_factor": float(merged["scaling_factor"]),
-            "shift_factor": float(merged.get("shift_factor") or 0.0),
-            "latent_channels": int(ch) if ch is not None else None,
-            "output_layout": layout,
-        }
-    raise RuntimeError(
-        "ZERO FALLBACK: container vae/vae_encoder config declares neither scaling_factor nor "
-        "latents_mean/latents_std for img2img/v2v latent conditioning."
-    )
-
-
 def strength_start_step(total_steps: int, strength: float) -> Tuple[int, int]:
     """Return `(start_idx, active_steps)` for `total_steps` and `strength` in `(0.0, 1.0]`."""
     if total_steps < 1:
@@ -169,11 +103,4 @@ def resolve_vae_encoder_latent(topology: Optional[Mapping[str, Any]], resolved: 
     vae_enc = has_vae_encoder(topology)
     if not vae_enc:
         return None, None
-    for cand in (f"{vae_enc}.latents", f"{vae_enc}.latent_dist", f"{vae_enc}.output"):
-        if cand in resolved and resolved[cand] is not None:
-            return vae_enc, resolved[cand]
-    prefix = f"{vae_enc}."
-    for k, v in resolved.items():
-        if k.startswith(prefix) and v is not None:
-            return vae_enc, v
-    return vae_enc, None
+    return vae_enc, resolved.get(f"{vae_enc}.output_0")

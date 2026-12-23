@@ -163,7 +163,7 @@ def test_trim_then_zero_pad_zeroes_the_padding_and_extends_to_the_length(torch_s
     torch = torch_side
     f = prompt_facts(text_embedding_padding_policy="trim_then_zero_pad")
     mask = torch.tensor([[1, 1, 1, 0, 0, 0]])
-    out = TE.finalize_embeddings(None, _seq(torch, 6), mask, f)
+    out = TE.finalize_embeddings(_seq(torch, 6), mask, f)
     h = out["hidden_state"]
     assert h.shape[1] == 8 and out["attention_mask"].shape[1] == 8
     assert bool((h[0, :3] != 0).all()) and bool((h[0, 3:] == 0).all())
@@ -173,14 +173,14 @@ def test_trim_then_zero_pad_zeroes_the_padding_and_extends_to_the_length(torch_s
 def test_trim_then_zero_pad_without_its_mask_is_refused(torch_side):
     f = prompt_facts(text_embedding_padding_policy="trim_then_zero_pad")
     with pytest.raises(ContractRefusal, match="trim_then_zero_pad"):
-        TE.finalize_embeddings(None, _seq(torch_side, 6), None, f)
+        TE.finalize_embeddings(_seq(torch_side, 6), None, f)
 
 
 @pytest.mark.parametrize("policy", ["pad_to_max", "none"])
 def test_pad_to_max_and_none_hand_the_encoder_output_as_it_is(torch_side, policy):
     torch = torch_side
     hidden = _seq(torch, 6)
-    out = TE.finalize_embeddings(None, hidden, torch.tensor([[1, 1, 1, 0, 0, 0]]),
+    out = TE.finalize_embeddings(hidden, torch.tensor([[1, 1, 1, 0, 0, 0]]),
                                  prompt_facts(text_embedding_padding_policy=policy))
     assert torch.equal(out["hidden_state"], hidden)
 
@@ -190,9 +190,9 @@ def test_the_instruction_is_cut_from_the_conditional_and_the_negative_keeps_its_
     f = prompt_facts(max_sequence_length=4, **CHI)           # encoder at 12, denoiser at 4
     hidden = _seq(torch, 12, d=1)
     mask = torch.ones(1, 12, dtype=torch.long)
-    pos = TE.finalize_embeddings(None, hidden, mask, f, has_chi_prefix=True)
+    pos = TE.finalize_embeddings(hidden, mask, f, has_chi_prefix=True)
     assert pos["hidden_state"][0, :, 0].tolist() == [1.0, 10.0, 11.0, 12.0]
-    neg = TE.finalize_embeddings(None, hidden, mask, f, has_chi_prefix=False)
+    neg = TE.finalize_embeddings(hidden, mask, f, has_chi_prefix=False)
     assert neg["hidden_state"][0, :, 0].tolist() == [1.0, 2.0, 3.0, 4.0]
 
 

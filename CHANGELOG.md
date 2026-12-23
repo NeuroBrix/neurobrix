@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **The image encoder of an image-to-video model reads the whole photo.** The view it is handed is resized to the
+  size its creator declares, whatever the photo's proportions, instead of being cropped to the centre. Every setting
+  of that view comes from the model file; a missing one is an error that names it.
+- **A video or image decoder is handed its latent in the space its creator trained it on, once.** Whether the scale is
+  the engine's step or already in the decoder is read from the model file; a model whose decoder scales by itself was
+  scaled a second time.
+- **Components are fed and read by the names their own graph gives.** An input or an output is no longer looked for
+  under a list of usual names, and a missing setting is an error that names it.
 - **A recording is transcribed by Whisper as its creator does it, on both engines.** Every recording, short ones
   included, is decoded with timestamps. A window that comes out repetitive or unlikely is decoded again at the higher
   temperatures the model declares, one where nobody speaks is passed over, and the text already written is given to the

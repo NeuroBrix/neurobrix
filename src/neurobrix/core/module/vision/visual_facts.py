@@ -86,14 +86,8 @@ def visual_facts(cache_path, sense: str) -> Dict[str, Any]:
     counts, flags = _READS[kind]
     facts: Dict[str, Any] = {"type": kind, "where": where}
     facts.update({key: _count(block, key, where) for key in counts})
-    facts.update({key: read_fact(block, key, where=where, kind=bool) for key in (*flags, "do_rescale", "do_normalize")})
-    facts["resample"] = read_fact(block, "resample", where=where, kind=(int, str), allowed=RESIZE_TOOLS)
-    if facts["do_rescale"]:
-        facts["rescale_factor"] = float(read_fact(block, "rescale_factor", where=where, kind=float))
-    if facts["do_normalize"]:
-        facts.update({key: _three(block, key, where) for key in ("image_mean", "image_std")})
-        if 0 in facts["image_std"]:
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'image_std' = {facts['image_std']}; it divides.")
+    facts.update({key: read_fact(block, key, where=where, kind=bool) for key in flags})
+    facts.update(_pixel_facts(block, where))
     if kind.startswith("native_patch_grid"):
         facts["pre_resize"] = _pre_resize(block, sense, where)
     if kind == "longest_edge_patch_grid":
@@ -113,6 +107,17 @@ def visual_facts(cache_path, sense: str) -> Dict[str, Any]:
     return {**facts, **_frame_facts(block, where)}
 
 
+def clip_view_facts(cache_path) -> Dict[str, Any]:
+    """Every setting the view a CLIP image encoder reads is prepared by (`type` "clip_centercrop"): its size is the
+    container's `size` {height, width}, the image resized to it whatever its own proportions."""
+    block = read_member(Path(cache_path) / MEMBER)
+    read_fact(block, "type", where=MEMBER, kind=str, allowed=("clip_centercrop",))
+    facts = {key: read_fact(block, key, where=MEMBER, kind=bool) for key in ("exif_transpose", "do_resize")}
+    size = read_fact(block, "size", where=MEMBER, kind=dict)
+    return {**facts, **{key: _count(size, key, f"{MEMBER} size") for key in ("height", "width")},
+            **_pixel_facts(block, MEMBER)}
+
+
 def image_places(cache_path) -> int:
     """The places an image of this container takes in the prompt at most, where its creator states a number (per image,
     or per slice with their number); 0 where the image's own size decides."""
@@ -123,6 +128,19 @@ def image_places(cache_path) -> int:
     if kind == "patch_pos_grid":
         return facts["max_soft_tokens"]
     return facts["image_seq_length"] * (1 + facts.get("max_slice_nums", 0))
+
+
+def _pixel_facts(block: Mapping[str, Any], where: str) -> Dict[str, Any]:
+    """The function an image is resized with, and the arithmetic of its pixels."""
+    facts: Dict[str, Any] = {key: read_fact(block, key, where=where, kind=bool) for key in ("do_rescale", "do_normalize")}
+    facts["resample"] = read_fact(block, "resample", where=where, kind=(int, str), allowed=RESIZE_TOOLS)
+    if facts["do_rescale"]:
+        facts["rescale_factor"] = float(read_fact(block, "rescale_factor", where=where, kind=float))
+    if facts["do_normalize"]:
+        facts.update({key: _three(block, key, where) for key in ("image_mean", "image_std")})
+        if 0 in facts["image_std"]:
+            raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'image_std' = {facts['image_std']}; it divides.")
+    return facts
 
 
 def _pre_resize(block: Mapping[str, Any], sense: str, where: str) -> Optional[Dict[str, int]]:

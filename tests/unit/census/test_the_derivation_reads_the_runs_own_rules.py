@@ -58,8 +58,7 @@ def test_the_handler_produces_the_length_the_rule_names():
     handed to it on the PyTorch side; the file's default side is Triton."""
     torch = pytest.importorskip("torch")
     from neurobrix.core.components.handlers.text_encoder_handler import TextEncoderComponentHandler
-    h = TextEncoderComponentHandler.__new__(TextEncoderComponentHandler)
-    out = h.finalize_embeddings(hidden_state=torch.ones(1, 226, 8),
+    out = TextEncoderComponentHandler.finalize_embeddings(hidden_state=torch.ones(1, 226, 8),
                                 attention_mask=torch.ones(1, 226, dtype=torch.long),
                                 prompt=prompt_facts(max_sequence_length=512,
                                                     text_embedding_padding_policy="trim_then_zero_pad"))

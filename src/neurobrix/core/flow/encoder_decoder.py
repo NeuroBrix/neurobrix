@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Sequence
 import numpy as np
 
 from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.flow.shared_steps import effective_sampling, maybe_log_topk
+from neurobrix.core.flow.shared_steps import effective_sampling, maybe_log_topk, stage_execution
 from neurobrix.core.runtime.lm_facts import head_component, lm_component
 
 log = logging.getLogger(__name__)
@@ -28,8 +28,7 @@ log = logging.getLogger(__name__)
 
 def encoder_component(stages: Sequence[Dict[str, Any]]) -> str:
     """The flow's encoder: its one stage declared `forward`."""
-    found = [stage["component"] for i, stage in enumerate(stages)
-             if read_fact(stage, "execution", where=f"topology.json flow.audio.stages[{i}]", kind=str) == "forward"]
+    found = [stage["component"] for stage in stages if stage_execution(stage) == "forward"]
     if len(found) != 1:
         raise RuntimeError(f"ZERO FALLBACK: encoder_decoder flow requires one 'forward' stage, its encoder; it declares {found}.")
     return found[0]
@@ -93,7 +92,7 @@ class WindowedTranscription:
         self.ctx.variable_resolver.resolved[f"{self._encoder}.output_0"] = output      # what the cross-attentions read
         return int(output.shape[1])
 
-    def open(self) -> None:
+    def begin(self) -> None:
         self._ensure_weights_loaded(self._decoder)
         self._cached = self._steps(self._open_cache(self._decoder, self._rules.cache_positions))
 

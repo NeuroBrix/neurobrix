@@ -15,6 +15,7 @@ import numpy as np
 from typing import Any, Dict, List
 
 from nbxtensor import Tensor
+from neurobrix.core.flow.shared_steps import stage_execution
 from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.triton.kernels.torch_interop as _torch_interop
@@ -66,7 +67,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         # -- Step 2: Execute stages in order --
         for stage in stages:
             comp_name = stage["component"]
-            execution = stage.get("execution", "forward")
+            execution = stage_execution(stage)
 
             if comp_name not in self.ctx.executors:
                 raise RuntimeError(

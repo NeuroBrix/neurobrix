@@ -14,15 +14,12 @@ All strategies are EXECUTABLE:
 - FGP (Fine-Grained Pipeline): Block-level sharding
 - TP (Tensor Parallel): Head-parallel attention across GPUs
 
-Component Handlers:
-- Each component has a handler (VAE, Transformer, TextEncoder)
-- Handlers encapsulate component-specific behavior (scaling, tiling, etc.)
-- DATA-DRIVEN: All values from profile.json + runtime.json
+Each component is given the hooks it runs beside its graph (`core/components/base.ComponentHandler`).
 """
 
 import json
 from pathlib import Path
-from typing import Dict, Any, Optional, TYPE_CHECKING
+from typing import Dict, Any, TYPE_CHECKING
 
 from .graph_executor import GraphExecutor
 from neurobrix.nbx.cache import ensure_extracted
@@ -30,7 +27,6 @@ from neurobrix import branch_door as _branch_door
 
 if TYPE_CHECKING:
     ComponentAllocation = _branch_door.names("prism", "solver", "ComponentAllocation")[0]
-    from neurobrix.core.components.base import ComponentHandler
 
 
 class ExecutorFactory:
@@ -310,71 +306,11 @@ class ExecutorFactory:
         family = manifest.get("family")
         if not family:
             raise RuntimeError(
-                f"ZERO FALLBACK: 'family' missing in manifest.json.\n"
-                f"Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
+                "ZERO FALLBACK: 'family' missing in manifest.json.\n"
+                "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
             )
 
         return family
-
-    @classmethod
-    def _infer_component_type(cls, component: str, dag: Dict[str, Any]) -> str:
-        """
-        Infer component type from name and DAG metadata.
-
-        Args:
-            component: Component name (e.g., "vae", "transformer", "text_encoder")
-            dag: Component's TensorDAG
-
-        Returns:
-            Component type string
-        """
-        name_lower = component.lower()
-
-        # Direct name matches
-        if "vae" in name_lower:
-            return "vae"
-        if "transformer" in name_lower:
-            return "transformer"
-        if "text_encoder" in name_lower or "encoder" in name_lower:
-            return "text_encoder"
-        if "unet" in name_lower:
-            return "unet"
-
-        # Check DAG metadata if available
-        metadata = dag.get("metadata", {})
-        class_name = metadata.get("class_name", "")
-        class_lower = class_name.lower()
-
-        if "autoencoder" in class_lower or "vae" in class_lower:
-            return "vae"
-        if "transformer" in class_lower or "dit" in class_lower:
-            return "transformer"
-        if "t5" in class_lower or "clip" in class_lower or "encoder" in class_lower:
-            return "text_encoder"
-
-        return "unknown"
-
-    @classmethod
-    def _create_component_handler(
-        cls,
-        component: str,
-        component_type: str,
-        cache_path: str
-    ) -> Optional["ComponentHandler"]:
-        """
-        Create component handler for the given component.
-
-        Args:
-            component: Component name
-            component_type: Inferred component type
-            cache_path: Path to extracted NBX cache
-
-        Returns:
-            ComponentHandler instance or None if creation fails
-        """
-        from neurobrix.core.components.registry import get_component_handler
-        handler = get_component_handler(component, component_type, cache_path)
-        return handler
 
     @classmethod
     def _create_graph_executor(
@@ -434,10 +370,8 @@ class ExecutorFactory:
         executor.load_graph_from_dict(dag)
         executor._component_name = component
 
-        # Create and attach component handler (DATA-DRIVEN)
-        component_type = cls._infer_component_type(component, dag)
-        handler = cls._create_component_handler(component, component_type, cache_path)
-        executor._component_handler = handler
+        from neurobrix.core.components.base import ComponentHandler
+        executor._component_handler = ComponentHandler(cache_path, component)
 
         # Store weight loading params for lazy loading
         shard_map = getattr(allocation, "shard_map", {})

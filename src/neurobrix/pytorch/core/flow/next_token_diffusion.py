@@ -36,7 +36,7 @@ from .prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids me
 from neurobrix.core.cfg_steps import NEUTRAL_SCALE   # amendment 14: one pass at the formula's neutral scale
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
+    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.pytorch import run_stream
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
@@ -329,33 +329,15 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         out = self.ctx.executors[self.HEAD].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition}
         )
-        return self._require_tensor(out, self.HEAD)
+        return sole_output(out, self.HEAD)
 
     def _connector(self, comp_name, x, device) -> torch.Tensor:
         """[B,T,D] -> [B,T,H], the creator's connectors' own form."""
         executor = self.ctx.executors[comp_name]
         out = executor.run({sole_input_name(executor, comp_name): x.to(
             device=device, dtype=self.ctx.compute_dtype(comp_name))})
-        return self._require_tensor(out, comp_name)
-
-    def _require_tensor(self, out, comp_name: str) -> torch.Tensor:
-        t = self._primary(out)
-        if t is None:
-            raise RuntimeError(f"ZERO FALLBACK: {comp_name} produced no tensor output.")
-        return t
+        return sole_output(out, comp_name)
 
     # ─── Helpers ───────────────────────────────────────────────────────────────
 
     _encode_nopad = staticmethod(encode_nopad)
-
-    @staticmethod
-    def _primary(out):
-        if isinstance(out, dict):
-            for k in ("last_hidden_state", "output", "output_0"):
-                if k in out and isinstance(out[k], torch.Tensor):
-                    return out[k]
-            for v in out.values():
-                if isinstance(v, torch.Tensor):
-                    return v
-            return None
-        return out
