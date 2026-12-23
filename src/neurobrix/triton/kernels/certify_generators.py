@@ -11,7 +11,8 @@ its path) or says deliberately that it proves one generator (`--one-generator`),
 key is measured. Every key it files, or finds proven already, that is still not served under one of those generators is
 noted (`GeneratorCover.note`): a pass cut before its re-proof leaves keys of one generator, which the resumed pass owes
 as it owes its own. After the pass, the same command re-proves exactly those keys under each such interpreter
-(`--keys`, `--only-missing --reprove-generator`: the stored configuration proven again by the oracle and one timing),
+(`--keys`, `--only-missing --recertify-shipped --reprove-generator`: the stored configuration proven again by the oracle
+and one timing, whatever the shipped tables hold for the key: an older proof there is another setting's),
 on the same card and into the same directory, its proof added beside the first one.
 
 A generator the engine does not pin (a Metal build, whose proof label names its backend; a development triton) owes
@@ -103,7 +104,8 @@ class GeneratorCover:
 
     def reprove_owed(self, argv: Sequence[str], keys_dir: Path, say=print) -> Dict[str, int]:
         """After the pass: the owed keys re-proven under each generator's interpreter, by the same command with
-        `argv` (its profile, vendor, directory and doors) plus the key list. {generator: return code}."""
+        `argv` (its profile, vendor, directory and doors) plus the key list. The list is exact (`note` read all that
+        serves each key), so the shipped tables are not asked again. {generator: return code}."""
         rcs: Dict[str, int] = {}
         for gen, keys in self.owed.items():
             if not keys:
@@ -112,7 +114,7 @@ class GeneratorCover:
             f = keys_dir / f"owed_{gen.replace(' ', '_')}_{time.strftime('%Y%m%dT%H%M%S')}.txt"
             f.write_text("".join(k + "\n" for k in keys), encoding="utf-8")
             cmd = [self.interpreters[gen], "-m", "neurobrix", "autotune", "certify", *argv, "--keys", str(f),
-                   "--only-missing", "--reprove-generator", "--one-generator"]
+                   "--only-missing", "--recertify-shipped", "--reprove-generator", "--one-generator"]
             say(f"[certify] {len(keys)} key(s) are not served under {gen}: re-proven there ({f})")
             give_the_cards_back(say)
             rcs[gen] = self.run(cmd).returncode
@@ -146,7 +148,8 @@ def reprove_after(cover: Optional[GeneratorCover], args, summary: Dict, say=prin
 
 def child_argv(args) -> List[str]:
     """The arguments of a certify command a re-proof under another generator repeats: where it writes and the doors
-    the first pass was let through, never the key source (the owed keys replace it)."""
+    the first pass was let through. Never what chooses its keys (`--keys`, `--kernels`, `--models`, `--limit`,
+    `--skip-keys`, `--skip-proven-since`, `--reprove-unclocked`): the owed keys, listed one by one, replace it."""
     out = ["--profile", args.profile]
     if getattr(args, "vendor", None):
         out += ["--vendor", args.vendor]
