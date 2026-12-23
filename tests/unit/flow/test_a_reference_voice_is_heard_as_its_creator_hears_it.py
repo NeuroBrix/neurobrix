@@ -14,7 +14,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.flow.speech_ref_dsp import ReferenceVoice, bound_inputs, mean_voice, reference_voice
 from neurobrix.core.module.audio import vlm_sound
 from neurobrix.core.module.audio.sound_loading import sound_loading
-from tests.unit.sound_facts import OMNI_VOICE, RESAMPY, TTS_VOICE, loading, voice_sound
+from tests.unit.sound_facts import OMNI_VOICE, RESAMPY, TTS_VOICE, WHOLE_PROMPT_VOICE, loading, voice_sound
 
 sf = pytest.importorskip("soundfile")
 pytest.importorskip("soxr")
@@ -137,6 +137,58 @@ def test_a_request_without_a_voice_has_none_and_a_component_takes_as_many_arrays
     assert [(name, a.shape, dtype) for name, a, dtype in bound] == [("mel", (1, 2), "float16"), ("mel_len", (1,), "int32")]
     with pytest.raises(RuntimeError, match="takes 2 inputs"):
         bound_inputs("tok", graph, np.zeros(1))
+
+
+# -- the voice of a talker conditioned on the whole question ------------------------------------------------------
+
+def _whole_prompt_voice(tmp_path, monkeypatch, branch="triton", sound=None, rate=48000, **changed):
+    monkeypatch.setattr(branch_door, "_CHOSEN", [branch])
+    one = voice_sound(rate, 4.3) if sound is None else sound
+    sf.write(str(tmp_path / "voice.wav"), one, rate, subtype="FLOAT")
+    speech = {**copy.deepcopy(WHOLE_PROMPT_VOICE), **changed}
+    return ReferenceVoice(str(tmp_path / "voice.wav"), {"flow": {"type": "vlm", "speech": speech}}, tmp_path)
+
+
+@BRANCHES
+def test_a_talker_of_a_whole_prompt_copies_the_whole_sound_once(branch, tmp_path, monkeypatch):
+    """Its creator's `load_wav` then `_extract_spk_embedding` on two channels at 48 kHz, their mean brought to 16 kHz."""
+    one = voice_sound(48000, 4.3)
+    voice = _whole_prompt_voice(tmp_path, monkeypatch, branch, np.stack([one, one[::-1] * 0.5], 1))
+    got = np.squeeze(voice.fingerprint_features())
+    assert got.shape == (428, 80) and abs(got.mean()) < 2e-3 and abs(got.std() - 3.5302) < 2e-3
+    for place, value in {29125: 2.362, 21809: 0.467, 17501: -0.112, 9237: -0.27, 10540: -0.113, 1402: -0.114}.items():
+        assert abs(got.reshape(-1)[place] - value) < 2e-3 * max(1.0, abs(value)), place
+    (mel,), codes = voice.token_mels(), np.arange(215)[None]
+    assert mel.shape == (1, 128, 430)
+    prompt, kept = voice.fitted_mel(codes)
+    assert prompt.shape == (0, 80) and prompt.dtype == np.float32 and kept is codes
+
+
+def test_a_sound_too_slow_or_too_long_for_its_creator_is_refused(tmp_path, monkeypatch):
+    slow = _whole_prompt_voice(tmp_path, monkeypatch, rate=8000)
+    with pytest.raises(RuntimeError, match="sampled 8000 times per second.*no less than 16000"):
+        slow.fingerprint_features()
+    least = _whole_prompt_voice(tmp_path, monkeypatch, rate=16000)
+    assert least.token_mels()[0].shape == (1, 128, 430)
+    for seconds in (4, 5):
+        voice = _whole_prompt_voice(tmp_path, monkeypatch, rate=16000)
+        voice.speech["speech_tokenizer_dsp"]["max_seconds"] = seconds
+        if seconds == 5:
+            assert len(voice.token_mels()) == 1
+            continue
+        with pytest.raises(RuntimeError, match="lasts 4.3 seconds.*from 4 at most"):
+            voice.token_mels()
+
+
+@pytest.mark.parametrize("block,key", [(None, "reference_min_sample_rate"), (None, "sound_loading"), (None, "flow_prompt"),
+                                       ("speech_tokenizer_dsp", "max_seconds"), ("speaker_encoder_dsp", "sample_rate"),
+                                       ("vocoder", "mel_bins")])
+def test_a_missing_fact_of_a_whole_prompt_s_voice_is_refused_by_name(block, key, tmp_path, monkeypatch):
+    voice = _whole_prompt_voice(tmp_path, monkeypatch)
+    del (voice.speech[block] if block else voice.speech)[key]
+    with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
+        voice.token_mels()
+        voice.fitted_mel(np.zeros((1, 9), np.int64))
 
 
 # -- the flows of both branches ----------------------------------------------------------------------------------
