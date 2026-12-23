@@ -367,7 +367,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -626,7 +626,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _keep_forward_rows(_kept_rows, resolved, output, _was_whole)
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -882,7 +882,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _first = _first if generated_ids else output
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids))
+            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids), constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -1038,7 +1038,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 break
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             _stop = next_token not in eos_ids and decode_stop.requested(len(generated_ids))
             decode_progress.emit(len(generated_ids) - 1, len(generated_ids),

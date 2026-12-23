@@ -41,6 +41,13 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
     autoregressive decode with audio embeddings. Mirror of
     core/flow/audio_llm.py AudioLLMEngine."""
 
+    def _beams(self, defaults) -> int:
+        """The sequences the decode follows: the request's --beam-size, else the container's, one under a constraint."""
+        from neurobrix.core.state.constraint import one_sequence
+        beams = int(self.ctx.variable_resolver.resolved.get("global.beam_size") or defaults.get("num_beams") or 1)
+        one_sequence(self.ctx.constraint, beams)
+        return beams
+
     def _run_audio_ar_beam(self, lm_name, dtype, max_tokens, sampler, eos_token_id, token_rows,
                            context_embeds, logits_of, forward_stages, defaults, beam_size: int):
         from nbxtensor import DType as _NbxDType
@@ -188,8 +195,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # when inherited (core/module/sampling_contract).
         from neurobrix.core.module.sampling_contract import (
             enforce_sampling_support, SAMPLER_IMPLEMENTS)
-        _samp_cfg, _samp_explicit = _effective_sampling(
-            self.ctx, defaults)
+        _samp_cfg, _samp_explicit = _effective_sampling(self.ctx, defaults)
         enforce_sampling_support(
             "audio_llm (triton)", SAMPLER_IMPLEMENTS, _samp_cfg, explicit=_samp_explicit)
 
@@ -213,8 +219,8 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
                                                 open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
 
-        if int(self.ctx.variable_resolver.resolved.get("global.beam_size") or defaults.get("num_beams") or 1) > 1:
-            return self._run_audio_ar_beam(lm_name, dtype, max_tokens, sampler, eos_token_id, token_rows, context_embeds, logits_of, forward_stages, defaults, int(self.ctx.variable_resolver.resolved.get("global.beam_size") or defaults.get("num_beams")))
+        if (beams := self._beams(defaults)) > 1:
+            return self._run_audio_ar_beam(lm_name, dtype, max_tokens, sampler, eos_token_id, token_rows, context_embeds, logits_of, forward_stages, defaults, beams)
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()
         from neurobrix.triton.flow.decoder_cache import DecodeSteps, open_decoder_cache
@@ -244,7 +250,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
             logits = logits_of(output[:, -1:, :])
             from neurobrix.triton.flow.decode_topk import log_topk
             log_topk(logits, _step)
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             _done = next_token == eos_token_id or _step + 1 >= max_tokens
             # The stop seam (Studio request 3, decode_stop): ends the decode

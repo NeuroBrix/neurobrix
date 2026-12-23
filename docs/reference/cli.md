@@ -66,7 +66,7 @@ neurobrix run [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | Input audio file path; given again for each sound a question is asked about (audio_llm, vlm, multimodal) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -96,9 +96,10 @@ neurobrix run [options]
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal); given again for each image a question is asked about (vlm, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
+| `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
@@ -577,6 +578,8 @@ neurobrix plan [options] [target]
 | `--video-at` `{start,end}` | - | Where the video given stands in the one planned |
 | `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told |
 | `--audio` `AUDIO` | - | Optional input audio path |
+| `--input-video` `INPUT_VIDEO` | - | Optional input video path |
+| `--messages` `FILE` | - | Optional JSON file of a whole conversation, as `run` reads it |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -636,7 +639,7 @@ neurobrix calibrate [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | Input audio file path; given again for each sound a question is asked about (audio_llm, vlm, multimodal) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -666,9 +669,10 @@ neurobrix calibrate [options]
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal); given again for each image a question is asked about (vlm, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
+| `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
@@ -848,7 +852,7 @@ neurobrix drift [options]
 | `--json` | off | with --explain-plan: the plan as one JSON record on stdout |
 | `--prompt` `PROMPT` | - | Text prompt for generation |
 | `--input` `INPUT` | - | Input file path routed by family declaration |
-| `--audio` `AUDIO` | - | Input audio file path (for speech-to-text models) |
+| `--audio` `AUDIO` | - | Input audio file path; given again for each sound a question is asked about (audio_llm, vlm, multimodal) |
 | `--ssd-stream-budget-mb` `SSD_STREAM_BUDGET_MB` | `0` | Chunk buffer budget in MB for disk-backed tensor streaming (0 = off) |
 | `--kv-quant` `KV_QUANT` | `none` | KV cache quantization mode: none, int8, fp8, or int4_asymmetric (default: none) |
 | `--hicache-l2-mb` `HICACHE_L2_MB` | `0` | Cap in MB on the host RAM KV prefix cache (0 = default break-even gate: uses the profile budget only where restoring beats recomputing; &gt; 0 forces on with that cap; serving.kv_host_tier_mb: 0 turns it off) |
@@ -878,9 +882,10 @@ neurobrix drift [options]
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
-| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
+| `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal); given again for each image a question is asked about (vlm, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
-| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
+| `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal); given again for each video asked about |
+| `--messages` `FILE` | - | A JSON file of the whole conversation to answer, in place of --prompt and its media: a list of {"role", "content"}, a content being a text or a list of {"type": "text", "text"} and {"type": "image", "video" or "audio", "path"} in the order the model reads them (vlm, multimodal, audio_llm) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
 | `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |

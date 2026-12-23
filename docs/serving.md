@@ -2,7 +2,7 @@
 
 `neurobrix run` loads a model, runs one request and exits. `neurobrix serve` starts a **daemon**: a background process
 that loads one model once and answers requests over a local socket until it is stopped or stays idle too long.
-`neurobrix chat` is an interactive client of that daemon for language models, and `neurobrix stop` ends it.
+`neurobrix chat` is an interactive client of that daemon for models that answer in text, and `neurobrix stop` ends it.
 
 ```bash
 neurobrix serve --model TinyLlama/TinyLlama-1.1B-Chat-v1.0     # load once; returns when the model is loaded
@@ -80,14 +80,15 @@ neurobrix chat [--max-tokens N] [--temperature T] [--repetition-penalty P]
 | `--temperature` | sampling temperature | the model's default |
 | `--repetition-penalty` | repetition penalty (1.0 = none) | the model's default |
 
-`chat` needs a running daemon (otherwise it prints how to start one and exits 1) whose model is of the `llm` family
-(otherwise it tells you to use `neurobrix run` and exits 1). It then reads lines from the terminal; each line is one
+`chat` needs a running daemon (otherwise it prints how to start one and exits 1) whose model answers in text: a
+language model, or one that sees or hears (otherwise it tells you to use `neurobrix run` and exits 1). It then reads lines from the terminal; each line is one
 user message, and the full answer is printed when it is complete (chat answers are not streamed).
 
 | command inside chat | effect |
 |---|---|
 | `/new` | start a new conversation: the daemon's message history is cleared |
 | `/context` | number of messages, tokens, percentage of the ceiling and tokens held by the cache (see [The `/context` figure](#the-context-figure)) |
+| `/image <file>`, `/video <file>`, `/audio <file>` | add the file to your next message, for a model that sees or hears; several may be added, each stays where it was said for the rest of the conversation |
 | `/status` | model, family, engine mode and the device memory in use |
 | `/quit`, `/exit`, `/q` | leave chat (the daemon keeps running) |
 
@@ -441,7 +442,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | `GET /v1/models`, `GET /v1/models/{id}` | every model | the one loaded model, including `chat_template_kwargs` (sorted list of extra kwargs declared by its embedded chat template, e.g. `["enable_thinking"]`, or `[]`) and `context_length` (the positions a served session holds, for display; `null` before the model is loaded); `tool_choice`: the values the server holds for that model (`["auto", "none", "required"]` when its chat template declares a tool-call format and the grammar engine is installed, so a forced call is shaped by the grammar; without the grammar engine `["auto", "none"]`; `[]` when it takes no tools; `null` before it is loaded); `tool_choice_withheld`: each value its tool format allows that the server does not hold, with why (today only the grammar engine `nbxgrammar` missing; `{}` when nothing is withheld, `null` before it is loaded) |
 | `GET /v1/capabilities` | every model | the loaded model's container-driven description: `model`, `family`, `specialties` (the list of strings its manifest declares, `[]` when it declares none; a value that is not a list of strings is `[]` with one line in the daemon's log naming the model) and `capabilities` (its modes, inputs, controls and defaults) |
 | `POST /v1/chat/completions` | a family declaring the `agent` mode (`llm`) | your messages through the model's chat template (the daemon keeps no history for them); `tools` too |
-| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | ONE user message: its text and the one `image_url` (a `data:` URL) or `input_audio` part the family needs; a system message may stand before it |
+| | a family declaring `chat` (`vlm`, `audio_llm`) or a multimodal family's `text` mode | the whole conversation: every message, its texts, its `image_url` (a `data:` URL) and `input_audio` parts in the order you wrote them; `tools` for a model that hears, when its chat template declares a call format. What the model's own template refuses (a system text beside a sound, for one) is a 400 in its words |
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
 | `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; `language`, for a model that speaks several, is the one the text is read in; `reference_audio` (a data URL) is a voice to imitate, with `reference_text`, the words it says, for a model that reads the two together; the body is WAV |
@@ -484,7 +485,8 @@ The server parses the answer. The tool-call format is the one the model's chat t
 template's markers: `<tool_call>{"name", "arguments"}</tool_call>` (JSON), `<tool_call><function=…><parameter=…>`
 (XML; each value is read with its JSON-schema type from your `tools`), `<tool_call>NAME<arg_key>…</arg_key><arg_value>…
 </arg_value></tool_call>` (key and value pairs, GLM's form; each value read with its type, as in XML),
-`[TOOL_CALLS]NAME[ARGS]{…}` (Mistral's form, one per call), and a marker token followed by a JSON list
+`[TOOL_CALLS]NAME[ARGS]{…}` (Mistral's form, one per call), `[TOOL_CALLS][{"name", "arguments"}, ...]` (Mistral's older
+form, a list), and a marker token followed by a JSON list
 (`<|tool_call|>[...]`). A template that declares none refuses `tools` by name. In the two forms that write a tool's
 name bare before a marker token, a forced call (`tool_choice: "required"` or a named function) refuses, by name, two
 tools whose names begin the same way (`read` and `read_file`): they cannot be told apart before the marker. Calls come back as

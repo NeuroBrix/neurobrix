@@ -12,7 +12,7 @@ from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, Too
 from neurobrix.serving.tool_calls.parsers.glm import GlmToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonfmt import JsonToolCallParser
 from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
-from neurobrix.serving.tool_calls.parsers.mistral import MistralArgsToolCallParser
+from neurobrix.serving.tool_calls.parsers.mistral import MistralArgsToolCallParser, MistralListToolCallParser
 from neurobrix.serving.tool_calls.parsers.xml import XmlToolCallParser
 
 __all__ = [
@@ -24,6 +24,7 @@ __all__ = [
     "XmlToolCallParser",
     "JsonToolCallParser",
     "MistralArgsToolCallParser",
+    "MistralListToolCallParser",
     "JsonListToolCallParser",
     "select_parser",
 ]
@@ -31,7 +32,7 @@ __all__ = [
 
 #: the dialects by their format name (a family's declared format names one: config/families/<family>.yml)
 _DIALECTS = {cls.format_name: cls for cls in (GlmToolCallParser, XmlToolCallParser, JsonToolCallParser,
-                                              MistralArgsToolCallParser, JsonListToolCallParser)}
+                                              MistralArgsToolCallParser, MistralListToolCallParser, JsonListToolCallParser)}
 
 
 def select_parser(template_text: str, family: Optional[str] = None) -> Optional[ToolCallParser]:
@@ -52,6 +53,8 @@ def select_parser(template_text: str, family: Optional[str] = None) -> Optional[
         return JsonToolCallParser()
     if MistralArgsToolCallParser.start_marker in template_text and MistralArgsToolCallParser.inner_markers[0] in template_text:
         return MistralArgsToolCallParser()
+    if MistralListToolCallParser.start_marker in template_text:
+        return MistralListToolCallParser()
     if JsonListToolCallParser.start_marker in template_text:
         return JsonListToolCallParser()
     if family is None:

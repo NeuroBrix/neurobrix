@@ -13,7 +13,7 @@ execution:
 inputs:
   # The prompt alone is a request: with no image, video or audio the language model reads the chat-formatted
   # prompt alone (the flow's text-only form, core/flow/shared_steps.VLMSteps._text_only_request).
-  required: ["--prompt"]
+  required: [["--prompt", "--messages"]]
   optional:
     - flag: "--input-image"
     - flag: "--input-video"

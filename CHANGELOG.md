@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Added
+- **A conversation with images, videos and sounds.** A question may be asked about several of them (`--input-image`,
+  `--input-video`, `--audio` given again), a whole conversation may be given to a model that sees or hears
+  (`--messages file.json`, the full `messages` over HTTP) with every image and sound read where it was said, and
+  `neurobrix chat` talks to those models (`/image`, `/video`, `/audio`). A model that hears may call functions from the
+  voice (`tools`, `tool_choice` and `tool` messages over HTTP). What the model's own chat template refuses is said in its
+  words, and a conversation longer than the model's context is refused before it runs.
 - **A voice for each speaker of a script**: `--reference-audio` and `--speaker` are repeated, one a speaker in the order
   of their numbers, on the command line and over HTTP; without one, the voices the model ships are taken as its creator
   takes them, and `--no-voice` speaks in none.

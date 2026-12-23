@@ -7,17 +7,29 @@ Matches templates that write each call of a turn as (Devstral Small 2's template
 
 The calls have no closing marker: they run to the end of the turn. Text before the first `[TOOL_CALLS]` is prose.
 Both markers are special tokens in the vendor's tokenizer, so `[ARGS]` is declared inside the block, and the decode
-keeps it. The older list form (`[TOOL_CALLS][{"name": ...}]`, no `[ARGS]`) is not this dialect. If any call of the
-block fails to read, the whole block is malformed and nothing of it is taken.
+keeps it. If any call of the block fails to read, the whole block is malformed and nothing of it is taken.
+
+The older form, one marker then a JSON list of calls (`[TOOL_CALLS][{"name": ..., "arguments": {...}}]`, no `[ARGS]`:
+Voxtral's), is the JSON-list dialect with this marker. An id of either is nine letters and digits, the only form the
+vendor's own checks take back with a result (mistral-common 1.12.0 `protocol/instruct/validator.py`, `^[a-zA-Z0-9]{9}$`).
 """
+import hashlib
 import json
 import re
 
 from neurobrix.serving.tool_calls.parsers.base import ParseResult, ToolCall, ToolCallParser
+from neurobrix.serving.tool_calls.parsers.jsonlist import JsonListToolCallParser
 
 _OPEN = "[TOOL_CALLS]"
 _ARGS = "[ARGS]"
 _NAME_RE = re.compile(r"[^\s\[\]{}]+")
+
+
+class MistralToolCall(ToolCall):
+    """A call whose id has the vendor's form."""
+
+    def call_id(self, request: str, index: int) -> str:
+        return hashlib.sha256(super().call_id(request, index).encode()).hexdigest()[:9]
 
 
 def _call(piece: str):
@@ -32,7 +44,7 @@ def _call(piece: str):
         return None
     if not isinstance(arguments, dict) or raw.lstrip()[end:].strip():
         return None
-    return ToolCall(name=name, arguments=arguments)
+    return MistralToolCall(name=name, arguments=arguments)
 
 
 class MistralArgsToolCallParser(ToolCallParser):
@@ -58,3 +70,10 @@ class MistralArgsToolCallParser(ToolCallParser):
             return result
         result.calls.extend(calls)
         return result
+
+
+class MistralListToolCallParser(JsonListToolCallParser):
+    format_name = "mistral_list"
+    start_marker = _OPEN
+    start_markers = (_OPEN,)
+    call = MistralToolCall

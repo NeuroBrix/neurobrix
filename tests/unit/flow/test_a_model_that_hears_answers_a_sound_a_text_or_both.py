@@ -156,7 +156,7 @@ class _Asked:
         monkeypatch.setattr(front, names[0], lambda *a: self.read.append("the sound"))
         monkeypatch.setattr(front, names[1], lambda *a: None)
         monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: self.read.append(cfg) or self.sampler(cfg))
-        monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids: (11, 12, EOS)[len(ids)])
+        monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids, **_: (11, 12, EOS)[len(ids)])
         rows = np.repeat(np.arange(1200, dtype=np.float32)[:, None], 4, axis=1)
         self.table, self.tmp_path = self.side.tensor(rows, "float32"), tmp_path
 

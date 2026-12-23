@@ -674,7 +674,7 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
             return {"text": "ok"}
             yield
 
-        eng._settle = lambda prompt, kwargs: None
+        eng._settle = lambda prompt, kwargs, asked=None: None
         eng._plan_for = lambda asked: None
         eng._execute_steps = _exec_steps
         eng._release_cold_request = lambda: None
@@ -832,7 +832,7 @@ def test_kill_remaining_7_qa_mutants(tmp_path, monkeypatch):
     eng._container = SimpleNamespace(_cache_path=vlm_root)
     eng._executor = SimpleNamespace(modules={"tokenizer": load_tokenizer_from_path(vlm_root / "modules" / "tokenizer", "v")}, kv_tier=None)
     eng._plan = SimpleNamespace(kv_cache_plan=SimpleNamespace(session_reach=64, max_cache_len=64))
-    eng._settle = lambda prompt, kwargs: None
+    eng._settle = lambda prompt, kwargs, asked=None: None
     eng._plan_for = lambda asked: None
     eng._release_cold_request = lambda: None
     monkeypatch.setattr("neurobrix.serving.engine.device_sync", lambda dev: None)

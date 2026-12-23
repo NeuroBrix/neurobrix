@@ -17,7 +17,7 @@ execution:
   flow_type: "autoregressive_generation"
 
 inputs:
-  required: ["--prompt"]
+  required: [["--prompt", "--messages"]]
   optional:
     - flag: "--input-image"
       triggers_mode: "text"

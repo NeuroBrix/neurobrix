@@ -74,7 +74,7 @@ def _sampling(monkeypatch, samplers, tokens):
     monkeypatch.setattr(rules, "sampler_config", lambda *a, **k: {})
     monkeypatch.setattr(rules, "enforce_sampling_support", lambda *a, **k: None)
     monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: None)
-    monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids: tokens[len(ids)])
+    monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids, **_: tokens[len(ids)])
 
 
 def _record_head(monkeypatch, flow):

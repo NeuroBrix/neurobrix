@@ -9,6 +9,8 @@ order the container's creator asks for. Host values only: no tensor of a branch.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from neurobrix.core.config.container_contract import ContractRefusal
@@ -58,6 +60,22 @@ def checked(messages: Any) -> List[Dict[str, Any]]:
                       **{name: message[name] for name in _OF_A_TURN if message.get(name) is not None}})
     if turns[-1]["role"] not in ("user", "tool"):
         raise ConversationRefused(f"the last message is of role {turns[-1]['role']}: there is nothing to answer.")
+    return turns
+
+
+def stated(messages: Any) -> List[Dict[str, Any]]:
+    """The turns of a request that states them: a list, or a JSON file that holds it (alone, or under "messages"); a
+    relative path in the file is read from the file's own folder."""
+    if isinstance(messages, (list, tuple)):
+        return checked(messages)
+    path = Path(messages)
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConversationRefused(f"--messages {str(messages)!r}: {error}") from error
+    turns = checked(held.get("messages") if isinstance(held, Mapping) else held)
+    for part in media_of(turns):
+        part["path"] = str(path.parent / part["path"])          # an absolute path stays as it is
     return turns
 
 

@@ -11,7 +11,7 @@ execution:
   flow_type: "audio_llm"
 
 inputs:
-  required: [["--audio", "--prompt"]]     # a sound, a text, or both: a model that answers no text alone says so
+  required: [["--audio", "--prompt", "--messages"]]     # a sound, a text, or both: a model that answers no text alone says so
   optional:
     - flag: "--system"
     - flag: "--chat"
@@ -30,6 +30,9 @@ modes:
   supported: ["text", "chat"]
   default: "text"
   multimodal_strict: false
+
+tools:
+  in_a_conversation: true     # a function may be called from the voice, where the container's chat template writes calls
 
 output:
   default_extension_per_mode:

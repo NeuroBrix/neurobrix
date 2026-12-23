@@ -6,24 +6,33 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from neurobrix.core.flow.conversation import MESSAGES
+from neurobrix.core.flow.conversation import MESSAGES, SEEN, media_of
 from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
 
 Graphs = Callable[[str], Mapping[str, Any]]
 
 
 def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: Mapping[str, Any], visuals: Sequence[Any],
-                heard: Sequence[str]) -> Optional[int]:
+                heard: Sequence[str], messages: Optional[Sequence[Mapping[str, Any]]] = None) -> Optional[int]:
     """The rows of the prompt pass of a request whose variables are `asked` (`global.prompt`, `global.system` or
-    `global.messages`, the mode, the voice), with its `visuals` (`visual.Visual`, images or videos) and the sounds to
-    listen to `heard`; None for a
-    flow whose prompt holds neither, or a request that states nothing to read."""
-    flow = topology["flow"]
+    the turns `messages`, the mode, the voice), with its `visuals` (`visual.Visual`, images or videos) and the sounds to
+    listen to `heard`; None for a flow whose prompt holds neither, or a request that states nothing to read."""
+    flow, asked = topology["flow"], {**asked, **({MESSAGES: messages} if messages else {})}
     if flow.get("type") == "audio_llm":
         return _listened_rows(topology, cache_path, graph, _with_its_sounds(asked, heard), heard)
     if not flow.get("vlm") or not (asked.get("global.prompt") or asked.get(MESSAGES)):
         return None
     return _placed_rows(topology, cache_path, graph, _with_its_sounds(asked, heard), visuals, heard)
+
+
+def media_asked(messages: Optional[Sequence[Mapping[str, Any]]], image=None, video=None,
+                sound=None) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """(the images and videos a request shows, each with its sense, the sounds it gives to listen to), in order: those its
+    turns `messages` hold, or the ones given beside its prompt."""
+    if messages:
+        return ([(part["type"], part["path"]) for part in media_of(messages, *SEEN)],
+                [part["path"] for part in media_of(messages, "audio")])
+    return [(sense, str(path)) for sense, path in (("image", image), ("video", video)) if path], [str(sound)] if sound else []
 
 
 def _with_its_sounds(asked: Mapping[str, Any], heard: Sequence[str]) -> Dict[str, Any]:

@@ -210,6 +210,17 @@ def prepare_video_inputs(topology: dict, model_name: Optional[str], video_path: 
     return {_visual_variable(vlm): read_visual(cache_path, "video", video_path, fps)}
 
 
+def conversation_visuals(topology: dict, cache_path: Path, messages, fps: Optional[float] = None) -> dict:
+    """The images and the videos the turns of a conversation hold, in order, under the variable its container names; empty
+    for a request that states no turn, or whose turns show nothing."""
+    from neurobrix.core.flow.conversation import SEEN, media_of
+    shown = media_of(messages or (), *SEEN)
+    if not shown:
+        return {}
+    return {_visual_variable(_reads_images(topology)): tuple(
+        read_visual(cache_path, part["type"], part["path"], None if part["type"] == "image" else fps) for part in shown)}
+
+
 def _conditioning_image(topology: dict, model_name: Optional[str], cache_path: Path, path: str, place: int, height: int,
                         width: int, pad_to: int, fit: dict) -> np.ndarray:
     """The image a video starts (`place` 0) or ends (-1) on, [1, 3, T, H, W] with zeros behind it up to `pad_to` frames;

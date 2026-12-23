@@ -202,6 +202,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         """Prepare decoder context and run KV-cached autoregressive decode loop (owning table lifetime)."""
         from neurobrix.pytorch.core.module.autoregressive.samplers import sample_next_id
         from neurobrix.core.flow.decoder_cache import DecodeSteps, open_decoder_cache
+        from neurobrix.core.state.constraint import one_sequence
         from neurobrix.pytorch.core.flow.decode_topk import log_topk
         lm_name, dtype, device, max_tokens, sampler, eos_token_id, token_rows, context_embeds = (
             self._prepare_ar_decoder(heard, defaults)
@@ -210,6 +211,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         resolved = self.ctx.variable_resolver.resolved
         req_beams = resolved.get("global.beam_size")
         beam_size = int(req_beams) if req_beams is not None else int(defaults.get("num_beams") or 1)
+        one_sequence(self.ctx.constraint, beam_size)
         length_penalty = self._resolve_length_penalty(resolved, defaults) if beam_size > 1 else None
         log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens}, beams={beam_size})...")
         start = time.perf_counter()
@@ -240,7 +242,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
                 break
             logits = logits_of(output[:, -1:, :])
             log_topk(logits, step)
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             _done = next_token == eos_token_id or step + 1 >= max_tokens
             # The stop seam (Studio request 3, decode_stop): ends the decode

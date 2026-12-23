@@ -33,12 +33,12 @@ class Model(NamedTuple):
 class Settled(NamedTuple):
     """`mode`, what the request runs as; `unread`, the names (as the request carries them) of what the model does not
     read; `said`, the line that tells it and how a recorded voice is used where that is not the mode's own way, None when
-    there is nothing to tell; `first`, the value kept (by the request's names) of what was given several times to a model
-    that reads it once."""
+    there is nothing to tell; `runs_as`, the values (by the request's names) the run takes in place of the ones given:
+    the first of what a model reads once, and the turns of a conversation in place of what they say."""
     mode: Optional[str]
     unread: Tuple[str, ...]
     said: Optional[str]
-    first: Mapping[str, Any]
+    runs_as: Mapping[str, Any]
 
 
 class MissingInput(RuntimeError):
@@ -56,7 +56,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
          "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
          "clear_thinking": "--clear-thinking/--no-clear-thinking", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
-         "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
+         "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "messages": "--messages", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
          "video_frames": "--video-frames", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
@@ -91,11 +91,11 @@ SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_p
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
-                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
+                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages")}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
-#: What may be given several times, a voice for each speaker of the text.
-SEVERAL = ("speaker", "reference_audio")
+#: What may be given several times: a voice for each speaker of the text, and what a question is asked about.
+VOICES, ASKED_ABOUT = ("speaker", "reference_audio"), ("input_image", "input_video", "audio")
 
 
 def model_of(cache_path: Any, manifest: Mapping[str, Any], topology: Mapping[str, Any],
@@ -237,6 +237,11 @@ def _speaks_for_several(m: Model, given: Mapping[str, Any]) -> bool:
     return m.flow.get("type") == "next_token_diffusion"
 
 
+def _converses(m: Model, given: Mapping[str, Any]) -> bool:
+    """A model that answers about what it sees or hears, over the turns of a conversation."""
+    return bool(m.vlm) or m.flow.get("type") == "audio_llm"
+
+
 def _finds_its_voices_alone(m: Model, given: Mapping[str, Any]) -> bool:
     return "no_voice" in given and _speaks_for_several(m, given)
 
@@ -261,7 +266,7 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
-        return (not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
+        return (not {"prompt", "system", "messages"} & set(given)       # the words of a turn say it themselves
                 and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
     if m.flow.get("text_front_end") is not None:
         return True
@@ -349,7 +354,7 @@ def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
-    return m.family == "video" or "input_video" in given
+    return m.family == "video" or bool({"input_video", "messages"} & set(given))
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
@@ -375,7 +380,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
     "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
     "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
-    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
+    "messages": _converses, "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
@@ -458,17 +463,49 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         unread.append("strength")
     unread.sort(key=asked.index)
     said = []
-    first = {} if _speaks_for_several(model, given) else {
-        o: kept[o][0] for o in SEVERAL if o in kept and o not in unread and isinstance(kept[o], (list, tuple))}
-    if more := [FLAGS[o] for o in first if len(kept[o]) > 1]:
-        said.append(f"{model.name} speaks in one voice: the first {' and the first '.join(more)} is read, the others are ignored")
+    lists = [o for o in (*VOICES, *ASKED_ABOUT) if o in kept and o not in unread and isinstance(kept[o], (list, tuple))]
+    turns = asked_turns(model, {o: value for o, value in kept.items() if o not in unread}, mode)
+    several = {*(VOICES if _speaks_for_several(model, given) else ()), *(ASKED_ABOUT if _converses(model, given) else ())}
+    runs_as = {o: kept[o][0] for o in lists if o not in several or len(kept[o]) == 1}
+    for some, where in ((VOICES, "speaks in one voice"), (ASKED_ABOUT, "reads one at a time")):
+        if more := [FLAGS[o] for o in runs_as if o in some and len(kept[o]) > 1]:
+            said.append(f"{model.name} {where}: the first {' and the first '.join(more)} is read, the others are ignored")
+    if turns is not None:
+        if "messages" in kept and (beside := [FLAGS[o] for o in OF_A_TURN if o in kept and o not in unread]):
+            said.append(f"--messages states the whole conversation: {', '.join(beside)} beside it "
+                        f"{'is' if len(beside) == 1 else 'are'} ignored")
+        runs_as.update({**dict.fromkeys(o for o in OF_A_TURN if o in kept), "messages": turns})
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if unread:
         one = len(unread) == 1
         said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
                     f"{f' in mode {mode}' if mode else ''}: ignored")
-    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None, {names[o]: v for o, v in first.items()})
+    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None, {names.get(o, o): v for o, v in runs_as.items()})
+
+
+#: What a conversation says in its turns.
+OF_A_TURN = ("prompt", "system", *ASKED_ABOUT)
+
+
+def asked_turns(m: Model, kept: Mapping[str, Any], mode: Optional[str]) -> Optional[list]:
+    """The conversation a request asks a model that sees or hears to answer: the turns it states (`--messages`: a list of
+    them, or the file that holds it), or one turn of the user when it asks about several images, videos or sounds; None
+    for a request a prompt and one of each say. What the model neither sees nor hears is refused."""
+    from neurobrix.core.flow import conversation
+    if kept.get("messages"):
+        turns = conversation.stated(kept["messages"])
+        for sense, reads in (("image", _takes_an_image), ("video", _answers_about_a_video), ("audio", _hears)):
+            if conversation.media_of(turns, sense) and not reads(m, {}):
+                raise conversation.ConversationRefused(f"{m.name} reads no {sense}, and a message holds one.")
+        return turns
+    media = [(sense, kept.get(o)) for sense, o in zip(("image", "video", "audio"), ASKED_ABOUT)]
+    if not _converses(m, kept) or not any(isinstance(given, (list, tuple)) and len(given) > 1 for _sense, given in media):
+        return None
+    from neurobrix.core.flow.placed_prompt import a_users_turn
+    return a_users_turn(m.topology, m.defaults, {f"global.{name}": kept.get(name) for name in ("prompt", "system")} | {"global.mode": mode},
+                        [{"type": sense, "path": str(path)} for sense, given in media if given
+                         for path in (given if isinstance(given, (list, tuple)) else [given])])
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
@@ -482,11 +519,13 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
         if given.get("strength") is None and strength_of(None, model.defaults, zero=zero) is None:
             raise MissingInput("--strength", f"{model.name} states no strength of its own: pass --strength, over 0 up to 1, "
                                              f"how far the image or the video given is made anew.")
-    if model.family == "audio_llm" and not given.get("audio", given.get("audio_path")):
+    heard = given.get("audio", given.get("audio_path")) or any(
+        part["type"] == "audio" for turn in given.get("messages") or () if isinstance(turn["content"], list) for part in turn["content"])
+    if model.family == "audio_llm" and not heard:
         from neurobrix.core.module.tokenizer.chat_template import has_a_chat_template
-        if not given.get("prompt") or not has_a_chat_template(model.cache_path):
+        if not (given.get("prompt") or given.get("messages")) or not has_a_chat_template(model.cache_path):
             raise MissingInput("--audio", f"{model.name} was given no sound and " + (
-                "no text: pass --audio, a sound, or --prompt, a text." if not given.get("prompt") else
+                "no text: pass --audio, a sound, or --prompt, a text." if not (given.get("prompt") or given.get("messages")) else
                 "answers about a sound only (its container has no chat template): pass --audio."))
     if model.flow.get("type") == "dual_ar":
         from neurobrix.core.flow.dual_ar import refuse_half_a_reference

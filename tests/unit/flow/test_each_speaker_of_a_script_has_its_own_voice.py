@@ -295,7 +295,7 @@ def test_a_model_of_several_speakers_reads_every_voice(tmp_path):
     from neurobrix.core.runtime.request_options import settle
     asked = {"prompt": "a", "speaker": ["Ana", "Bob"], "reference_audio": ["a.wav", "b.wav"]}
     settled = settle(_model(tmp_path), asked)
-    assert (settled.unread, settled.said, settled.first) == ((), None, {})
+    assert (settled.unread, settled.said, settled.runs_as) == ((), None, {})
     settled = settle(_model(tmp_path), {**asked, "no_voice": True})
     assert settled.unread == ("speaker", "reference_audio") and "--speaker, --reference-audio are not read" in settled.said
 
@@ -305,10 +305,10 @@ def test_a_model_of_one_voice_reads_the_first_and_says_so(tmp_path):
     speech = {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}, "speakers": ["Ana"]}
     one = _model(tmp_path, {"components": {"ve": {}, "tok": {}}, "flow": {"type": "tts_llm", "speech": speech}}, {})
     settled = settle(one, {"prompt": "a", "speaker": ["Ana", "Bob"], "reference_audio": ["a.wav", "b.wav"], "no_voice": True})
-    assert settled.first == {"speaker": "Ana", "reference_audio": "a.wav"} and settled.unread == ("no_voice",)
+    assert settled.runs_as == {"speaker": "Ana", "reference_audio": "a.wav"} and settled.unread == ("no_voice",)
     assert "the first --speaker and the first --reference-audio is read" in settled.said
     settled = settle(one, {"prompt": "a", "speaker": ["Ana"]})
-    assert settled.first == {"speaker": "Ana"} and settled.said is None
+    assert settled.runs_as == {"speaker": "Ana"} and settled.said is None
 
 
 def test_the_command_line_takes_a_voice_for_each_speaker():

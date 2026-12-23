@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
@@ -126,6 +127,19 @@ def conversation_of(ctx, vlm: Mapping[str, Any], prompt: Optional[str], visuals:
     return one_turn(*_order_of(ctx, vlm, media), str(prompt or ""), media, system_text(resolved))
 
 
+def a_users_turn(topology: Mapping[str, Any], defaults: Mapping[str, Any], asked: Mapping[str, Any],
+                 media: Sequence[Mapping[str, str]]) -> List[Dict[str, Any]]:
+    """The conversation of a request that asks about several `media` ({type, path}), `asked` its variables: one turn of
+    the user, in the order its creator asks for; its media alone when it says nothing of them."""
+    from neurobrix.core.runtime.lm_facts import defaults_of_the_request
+    flow = topology["flow"]
+    ctx = SimpleNamespace(pkg=SimpleNamespace(defaults=defaults_of_the_request(defaults, topology, asked)),
+                          variable_resolver=SimpleNamespace(resolved=asked))
+    turns = one_turn(*_order_of(ctx, flow.get("vlm") or flow, media), str(asked.get("global.prompt") or ""), media, system_text(asked))
+    turns[-1]["content"] = [part for part in turns[-1]["content"] if part.get("text") != ""]
+    return turns
+
+
 def _order_of(ctx, vlm: Mapping[str, Any], media: Sequence[Any]) -> Tuple[List[str], str]:
     """(the order of a turn's media and text, where the container states it)."""
     if not media:
@@ -219,7 +233,7 @@ class _Tokens:
         return tuple(self.text(f"{'video' if own else 'image'}_{end}") for end in ("start", "end"))
 
 
-def _visual_written(tokens: _Tokens, visual: Visual, index: int) -> _Written:
+def _visual_written(tokens: _Tokens, visual: Visual, index: int, step: float) -> _Written:
     """An image, or a video's groups of frames, as its creator writes it; `index`: its rank among the request's."""
     facts, kind = visual.facts, visual.facts["type"]
     name = "image" if visual.sense == "image" else facts["placeholder"]
@@ -228,7 +242,7 @@ def _visual_written(tokens: _Tokens, visual: Visual, index: int) -> _Written:
         rows = visual.groups[0].runs
         breaks = [tokens.text("image_break")] * (len(rows) - 1) + [tokens.text("image_end")]
         return _Written("".join(place * n + end for n, end in zip(rows, breaks)), tokens.id(name),
-                        tuple((n, None) for n in rows), ("", ""))
+                        tuple((n, None) for n in rows), ("", ""), step)
     opening, closing = tokens.bounds(visual)
 
     def picture(group) -> str:
@@ -247,7 +261,7 @@ def _visual_written(tokens: _Tokens, visual: Visual, index: int) -> _Written:
     else:
         text = facts["frame_separator"].join(layout.format(frame=picture(g), **_instant(g.seconds)) for g in visual.groups)
     return _Written(text + facts.get("text_after", ""), tokens.id(name),
-                    tuple((n, group.cells) for group in visual.groups for n in group.runs), (opening, closing))
+                    tuple((n, group.cells) for group in visual.groups for n in group.runs), (opening, closing), step)
 
 
 def _instant(seconds: Optional[float]) -> Dict[str, Any]:
@@ -291,7 +305,7 @@ def _items(ctx, vlm: Mapping[str, Any], messages, visuals: Sequence[Visual], sou
     tokens = _Tokens(ctx, ctx.modules["tokenizer"])
     facts = {} if _only_hears(vlm) or not sounds else read_member(Path(ctx.pkg.cache_path) / MEMBER)["audio"]
     heard = iter([("audio", _sound_written(tokens, n, facts)) for n in sounds])
-    seen = iter([(v.sense, _visual_written(tokens, v, i)._replace(step=time_scale(ctx, v))) for i, v in enumerate(visuals)])
+    seen = iter([(v.sense, _visual_written(tokens, v, i, time_scale(ctx, v))) for i, v in enumerate(visuals)])
     met = [] if voice is None else [next(heard)]
     met += [next(heard if part["type"] == "audio" else seen, None) for part in media_of(messages)]
     if None in met or next(heard, None) or next(seen, None):

@@ -4,7 +4,7 @@ reste_apres_064 point 9a; the reference GPU host's review 2026-11-09 22:21).
 The dialect is the template's (agent/parsers: the parser select_parser picked), never a model's name. Each dialect's
 format is the one its parser reads back: json (`<tool_call>\\n{"name": ..., "arguments": {...}}\\n</tool_call>`), xml
 (`<tool_call>\\n<function=NAME>\\n<parameter=K>\\nVALUE\\n</parameter>\\n...</function>\\n</tool_call>`), json_list
-(`<|tool_call|>[{"name": ..., "arguments": {...}}, ...]`). A marker the tokenizer writes as ONE id is a token step (the
+(`<|tool_call|>[{"name": ..., "arguments": {...}}, ...]`; mistral_list: the same after `[TOOL_CALLS]`). A marker the tokenizer writes as ONE id is a token step (the
 model emits it only as that id), any other marker its text. The function is chosen by its name, its arguments by the
 tool's own JSON schema. `required`: at least one call; a named function: only that one; `parallel`: False -> one call.
 After the calls, only the end of the turn. The xml dialect writes the required parameters in their declared order
@@ -171,7 +171,7 @@ def envelope(parser, tools: List[Dict[str, Any]], encode: Callable[[str], List[i
         choice = [{"lit": f"{n}>", "then": {"seq": [_xml_call(t, inner), close]}} for n, t in zip(names, chosen)]
         head = [marker(parser.start_marker, encode), {"lit": "\n" + inner[0]}]
         return {"repeat": {"seq": [*head, {"choice": choice}]}, **rep, "sep": parser.call_separator}
-    if dialect == "json_list":
+    if dialect in ("json_list", "mistral_list"):
         choice = [{"lit": "{\"name\": " + json.dumps(n) + ", ", "then": {"seq": [
             {"lit": "\"arguments\": "}, {"schema": _params(t)}, {"lit": "}"}]}} for n, t in zip(names, chosen)]
         return {"seq": [marker(parser.start_marker, encode), {"lit": "["},

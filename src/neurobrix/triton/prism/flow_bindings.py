@@ -49,7 +49,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
-from neurobrix.core.flow.conversation import MESSAGES, SEEN, media_of
+from neurobrix.core.runtime.prompt_rows import media_asked, prompt_rows
 from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
 
 
@@ -97,13 +97,9 @@ class FlowBindings:
         self.topology = topology or {}
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
         self.fps, self.messages = fps, messages
-        # a request that is a conversation (`core/flow/conversation.py`) holds its images, videos and sounds in its turns
-        self.seen = ([(part["type"], part["path"]) for part in media_of(messages, *SEEN)] if messages else
-                     [(sense, str(path)) for sense, path in (("image", image_path), ("video", video_path)) if path])
-        # the sounds the request gives to listen to (`--audio`), and what it says of the voice to
-        # speak in, by the run's variables (`global.mode`, `global.reference_audio`, `global.speaker`)
-        self.heard = ([part["path"] for part in media_of(messages, "audio")] if messages else
-                      [str(sound_path)] if sound_path else [])
+        # and the sounds it gives to listen to (`--audio`), a conversation's in its turns; and what it says of the voice
+        # to speak in, by the run's variables (`global.mode`, `global.reference_audio`, `global.speaker`)
+        self.seen, self.heard = media_asked(messages, image_path, video_path, sound_path)
         self.voice = voice or {}
         self._visuals, self._sounds = None, {}
         self.cache_path = Path(cache_path) if cache_path is not None else None
@@ -157,10 +153,8 @@ class FlowBindings:
     def prompt_rows(self, asked: Dict[str, Any]) -> Optional[int]:
         """The rows the language model of a model that sees or hears reads in its prompt pass at the request, `asked` its
         text variables (`core/runtime/prompt_rows`); None for any other model."""
-        from neurobrix.core.runtime.prompt_rows import prompt_rows
-        said = {MESSAGES: self.messages} if self.messages else {}
-        return prompt_rows(self.topology, self.cache_path, self.graph, {**self.voice, **asked, **said},
-                           self.request_visuals(), self.heard)
+        return prompt_rows(self.topology, self.cache_path, self.graph, {**self.voice, **asked}, self.request_visuals(),
+                           self.heard, self.messages)
 
     def head_rows(self, comp: str, input_config=None) -> Optional[int]:
         """The rows the flow feeds its generation HEAD in one pass: 1 - both engines project the last position only
