@@ -71,6 +71,7 @@ from neurobrix.pytorch import dtype_rules as _dtypes
 from neurobrix.core.config import engine_facts, get_prism_defaults
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
+from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled, graph_argument
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
@@ -3902,10 +3903,10 @@ class PrismSolver:
         from neurobrix.pytorch.prism.runtime_widths import (
             conservative_contract, plan_time_contract, profile_runs_cuda, runtime_widths)
         cache_path = getattr(container, "cache_path", None)
-        if cache_path:
-            contract = plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow)
-        else:
-            contract = conservative_contract("the container has no cache path to read a record from")
+        contract = (plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow) if cache_path
+                    else conservative_contract("the container has no cache path to read a record from"))
+        if contract.unmeasured:
+            self.__dict__.setdefault("_unmeasured", set()).add(comp.name)
         native_bf16 = bool(profile.has_native_bf16) if profile is not None else False
         # Whether the engine priced holds float64 / complex128: its OWN branch's reader over the
         # profile (Triton: `triton_stores_fp64`; compiled: `device_supports_fp64`), which refuses
@@ -3914,12 +3915,11 @@ class PrismSolver:
         # (`triton/strategies/cpu_execution.py`): the host's own answer is priced, on either branch.
         from neurobrix.core.dtype.config import profile_device_supports_fp64
         stores_fp64 = profile_device_supports_fp64(profile)
-        operands = profile.attention_operands if profile is not None else "widest"
         tensors = comp.graph.get("tensors", {})
         symbol_map = profiler.build_symbol_map(input_config, placement_floor=True)
         return runtime_widths(
             comp.graph, compute_dtype, self._mode, has_native_bf16=native_bf16, cuda_devices=profile_runs_cuda(profile),
-            attention_operands=operands, contract=contract, stores_fp64=stores_fp64, tiling=tiling,
+            attention_operands=profile.attention_operands if profile is not None else "widest", contract=contract, stores_fp64=stores_fp64, tiling=tiling,
             shape_of=lambda tid: profiler._resolve_shape(tensors[tid], symbol_map), seams=seams)
 
     def _graph_as_executed(self, comp, container):
@@ -8696,7 +8696,7 @@ class PrismSolver:
             _bound = (f"The last rung needs only the largest single component to fit in "
                       f"memory, and it does not:\n"
                       f"  largest component: {biggest} at {peak_mb:.0f}MB\n\n")
-        raise SP.capacity_refusal(
+        raise naming(SP.capacity_refusal(
             f"\n\nEvery strategy was tried, down to streaming one component at a "
             f"time from disk:\n  {tried_str}\n\n"
             f"{_bound}"
@@ -8705,7 +8705,7 @@ class PrismSolver:
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
-            "What would make it run:\n"
+            "What would make it run:\n" + unmeasured_said(self.__dict__.get("_unmeasured") or ())
             + ("  1. More memory - the streaming path above says what it lacked\n" if _unified else
                f"  1. More host RAM - the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
@@ -8713,7 +8713,7 @@ class PrismSolver:
             f"  4. A smaller model"
             f"{_reshape_block}",
             unified=_unified, devices=devices, sorted_comps=sorted_comps, host_mb=host_mb,
-            biggest=(biggest, _biggest_mb))
+            biggest=(biggest, _biggest_mb)), self.__dict__.get("_unmeasured") or ())
 
     def _print_summary(self, devices: List[DeviceState], plan: ExecutionPlan, profile: PrismProfile):
         """Print allocation summary."""

@@ -272,11 +272,11 @@ def test_the_solver_s_refusal_names_the_components_it_never_measured(tmp_path, m
 
 def test_a_refusal_says_what_was_never_measured(monkeypatch):
     """A plan refused on activations held in fp32 for want of a record names the command that measures one."""
-    from neurobrix.core.runtime import precision_contract
-    from neurobrix.triton.prism import runtime_widths, slow_plan
-    said = slow_plan.unmeasured_said({"vae", "transformer"})
+    from neurobrix.core.runtime import first_measure, precision_contract
+    from neurobrix.triton.prism import runtime_widths
+    said = first_measure.unmeasured_said({"vae", "transformer"})
     assert "`neurobrix calibrate`" in said and "transformer, vae held in fp32" in said and said.endswith("\n")
-    assert slow_plan.unmeasured_said(()) == ""
+    assert first_measure.unmeasured_said(()) == ""
     monkeypatch.delenv(precision_contract.FLAG_ENV, raising=False)
     monkeypatch.setattr(precision_contract, "load_calibration", lambda *a: None)
     priced = {dtype: runtime_widths.plan_time_contract("a_model", "vae", {"ops": {}}, dtype) for dtype in ("float16", "float32")}

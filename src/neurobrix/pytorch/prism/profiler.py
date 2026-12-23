@@ -18,9 +18,11 @@ from typing import Any, Dict, List, Optional, Set
 from dataclasses import dataclass
 
 from neurobrix.pytorch import dtype_rules as _dtypes
+from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
 from neurobrix.core.runtime_values import MissingRuntimeValue
 from neurobrix.core.runtime import symexpr as _symexpr
 from neurobrix.core.runtime import liveness as _liveness
+from neurobrix.core.runtime.liveness import ViewStorage, allocation_event
 from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.core.runtime.symbols import output_symbols, size_output_symbols
 
@@ -541,25 +543,6 @@ class ActivationProfile:
             f"overflow_ops={ov})"
         )
 
-
-#: Ops whose output is a STRIDE-0 broadcast view at runtime: they allocate nothing (see the
-#: simulation loop in `ActivationProfiler.estimate_peak_memory`). Shared with the layer partitioner,
-#: which sizes the same graph's activations and must not count what this one does not.
-ZERO_ALLOC_OP_TYPES = ("aten::expand", "aten::broadcast_to")
-
-#: ATen ops whose output is a VIEW of their first input (https://docs.pytorch.org/docs/2.14/tensor_view.html),
-#: in both engines for the contiguous tensors a graph hands them: the op allocates nothing WHILE it
-#: runs. ONE rule for every walk of a graph's activations - the placement estimate
-#: (`ActivationProfiler.estimate_peak_memory`: its peak and its overflow scan) and the layer
-#: partitioner's reserve (`LayerPartitioner.op_peak_curve`) - so a graph has one figure. The
-#: output is still counted once the op has run (both walks): a consumer that cannot read the
-#: strided view copies it, and that copy is not in the graph. Not `reshape` or `contiguous` (they
-#: copy a strided input), and not `expand` (allocation-free for its whole life, above).
-VIEW_OP_TYPES = frozenset({
-    "aten::view", "aten::_unsafe_view", "aten::t", "aten::transpose", "aten::permute",
-    "aten::unsqueeze", "aten::squeeze", "aten::slice", "aten::select", "aten::narrow",
-    "aten::as_strided", "aten::alias",
-})
 
 #: The prefixes of a tensor id that names a stored weight (a parameter or a buffer of the container).
 WEIGHT_TENSOR_PREFIXES = ("param::", "buffer::")
@@ -1260,9 +1243,7 @@ class ActivationProfiler:
                     size = self._compute_size(shape, tensor_meta)
                 live_tensors[tid] = size
                 current_bytes += size
-                if events is not None:
-                    events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                allocation_event((events, events_now), "alloc", tid, size)
             peak_bytes = current_bytes
 
         # The invariant state (state engine step 4, core/state/invariant.py): a run that reuses it holds the whole
@@ -1287,14 +1268,10 @@ class ActivationProfiler:
                 live_tensors[tid] = size
                 current_bytes += size
                 held_tids.add(tid)
-                if events is not None:
-                    events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                allocation_event((events, events_now), "alloc", tid, size)
             for tid in _copies:
                 current_bytes += _held_size(tid)
-                if events is not None:
-                    events.append(("alloc", ("copy", tid), _held_size(tid)))
-                    events_now.append(("alloc", ("copy", tid), _held_size(tid)))
+                allocation_event((events, events_now), "alloc", ("copy", tid), _held_size(tid))
             peak_bytes = max(peak_bytes, current_bytes)
 
         # Diagnostic (default off): NBX_PRISM_CURVE_DUMP=<dir> writes this walk op by op - the in-op figure and the
@@ -1304,6 +1281,7 @@ class ActivationProfiler:
         _curve_dump: Optional[List] = [] if _curve_dir else None
         _peak_live: List = []
 
+        storage = ViewStorage(alias, (events, events_now))
         # Simulation loop
         for step, op_uid in enumerate(self.execution_order):
             op = self.ops.get(op_uid, {})
@@ -1318,9 +1296,7 @@ class ActivationProfiler:
                     size = self._compute_size(shape, self.tensors.get(tid, {}))
                 live_tensors[tid] = size
                 current_bytes += size
-                if events is not None:
-                    events.append(("alloc", tid, size))
-                    events_now.append(("alloc", tid, size))
+                allocation_event((events, events_now), "alloc", tid, size)
             live_before_op[op_uid] = current_bytes
             # where this op's own transients go in the sequence: allocated before its outputs, freed when it returns
             events_at = len(events) if events is not None else 0
@@ -1362,10 +1338,9 @@ class ActivationProfiler:
                     size = 0
 
                 live_tensors[out_tid] = size
+                storage.made(op_uid, op, out_tid, live_tensors, lambda t: self._resolve_shape(self.tensors[t], symbol_map))
                 current_bytes += size
-                if events is not None:
-                    events.append(("alloc", out_tid, size))
-                    events_now.append(("alloc", out_tid, size))
+                allocation_event((events, events_now), "alloc", out_tid, size)
 
             # 2. PEAK: Track maximum. A view (`VIEW_OP_TYPES`) allocates nothing WHILE it runs:
             # its in-op figure is the live set before it (the partitioner's `op_peak_curve`).
@@ -1436,7 +1411,7 @@ class ActivationProfiler:
                 if tid in graph_outputs or tid in held_tids:
                     continue
                 if tid in live_tensors:
-                    current_bytes -= live_tensors[tid]
+                    current_bytes += storage.freed(tid, live_tensors[tid]) - live_tensors[tid]
                     if events is not None:
                         events_now.append(("free", tid, 0))
                         if drain_cliff > 0:
@@ -1447,10 +1422,8 @@ class ActivationProfiler:
                     del live_tensors[tid]
             for tid in output_tids:
                 if parked_outputs and tid in parked_outputs and tid in live_tensors:
-                    current_bytes -= live_tensors.pop(tid)     # copied to the host by the op that made it
-                    if events is not None:
-                        events.append(("free", tid, 0))
-                        events_now.append(("free", tid, 0))
+                    current_bytes += storage.freed(tid, live_tensors[tid]) - live_tensors.pop(tid)     # copied to the host by the op that made it
+                    allocation_event((events, events_now), "free", tid, 0)
             if queued and (queued_bytes >= drain_cliff or (drain_count and len(queued) >= drain_count)):
                 events.extend(("free", tid, 0) for tid in queued)     # the hot loop's drain, after this op
                 queued, queued_bytes = [], 0

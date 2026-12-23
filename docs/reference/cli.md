@@ -642,6 +642,7 @@ neurobrix calibrate [options]
 | argument | default | description |
 |---|---|---|
 | `--time-arms` `N` | `0` | after the census, run the request N times under each arm (conservative, calibrated), keep the least execution time of each and byte-compare the outputs; a calibrated arm that is identical and not faster marks the record "prefer conservative" for this hardware profile |
+| `--only-missing` | off | Write only the records of the components that have no usable one: a record measured on a larger request stays as it is |
 | `--model` `MODEL` | - | Model name (auto-detected from running daemon if omitted) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID (e.g., "v100-32g"). Auto-detected if omitted. |
 | `--explain-plan` | off | Print the placement plan - the strategy, why it won and what it beat, every component with its device and memory - then exit without loading anything |

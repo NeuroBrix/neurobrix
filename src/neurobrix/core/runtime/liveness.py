@@ -15,11 +15,14 @@ a VAE's never-read conv-cache clones, a transformer's layer-norm statistics woul
 the end of the pass). The caller passes its own execution order - after its own fusions - and
 removes what it never frees (weights, graph inputs, graph outputs) through `dead_at_op`.
 
-Standard library only: imported by the Triton branch (R33) and by the compiled engine alike.
+Plain graph data only, no torch and no tensor library: imported by the Triton branch (R33) and by the compiled engine alike.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
+
+from neurobrix.core.aten_names import STORAGE_SHARERS
+from neurobrix.core.runtime.op_arguments import graph_argument
 
 
 def _collect(arg: Any, out: List[str]) -> None:
@@ -86,3 +89,76 @@ def dead_at_op(last: Mapping[Any, int], protected: Iterable[Any]) -> Dict[int, L
         if key not in keep:
             out.setdefault(idx, []).append(key)
     return out
+
+
+#: the ops that cut their input along one dimension: its schema position
+_CUTS = {"aten::split": 2, "aten::split_with_sizes": 2, "aten::chunk": 2, "aten::unbind": 1, "aten::slice": 1,
+         "aten::select": 1, "aten::narrow": 1}
+#: the op uid of a temporal stream's state outputs (`stream.state_out::<k>`): the stream's own boundary, where a chunk's
+#: state is copied out (`core/module/temporal_stream_runner.materialize_state`) and what the chunk before made is dead
+STATE_OUT_PREFIX = "stream.state_out::"
+
+
+def allocation_event(logs: Iterable[Any], kind: str, tid: Any, size: int = 0) -> None:
+    """One allocation or free of a walk, written in each of its logs that is kept (None: not asked)."""
+    for log in logs:
+        if log is not None:
+            log.append((kind, tid, size))
+
+
+class ViewStorage:
+    """The bytes a walk of a graph holds for a storage read by views: both engines free it with the last tensor that
+    reads it, so a value cut in two and dead by its name is held whole while one part lives. A walk counts each view at
+    its own size once it is made; what the storage holds beyond the views left is added here once its owner is freed.
+    A stream's state is copied where it is made (`STATE_OUT_PREFIX`): no view. `alias`: {tensor: the buffer it lives
+    in}; `logs`: the walk's allocation logs."""
+
+    def __init__(self, alias: Mapping[Any, Any] = {}, logs: Iterable[Any] = ()) -> None:
+        self._alias, self._logs = alias, tuple(logs)
+        self._source: Dict[Any, Any] = {}               # view -> the storage it reads
+        self._views: Dict[Any, Dict[Any, int]] = {}     # storage -> {live view: its bytes}
+        self._strided: Dict[Any, int] = {}              # a part cut across the rows of its storage -> its bytes
+        self._dead: Dict[Any, int] = {}
+        self._held: Dict[Any, int] = {}
+
+    def made(self, uid: str, op: Mapping[str, Any], view: Any, live: Mapping[Any, int], shape_of: Any) -> None:
+        """`op` made `view`, counted in `live` at its bytes: remembered when it reads the storage of a live tensor."""
+        kind, source = op.get("op_type"), (op.get("input_tensor_ids") or (None,))[0]
+        if kind not in STORAGE_SHARERS or view in self._alias or uid.startswith(STATE_OUT_PREFIX):
+            return
+        while source in self._alias:
+            source = self._alias[source]
+        if source not in live:
+            return
+        root = self._source[view] = self._source.get(source, source)
+        self._views.setdefault(root, {})[view] = live[view]
+        if source in self._strided or (kind in _CUTS and self._across_the_rows(kind, op.get("attributes") or {}, shape_of(source))):
+            self._strided[view] = live[view]
+
+    @staticmethod
+    def _across_the_rows(kind: str, attrs: Dict[str, Any], shape: Sequence[int]) -> bool:
+        dim = int(graph_argument(attrs, "dim", _CUTS[kind], 0))
+        stepped = kind == "aten::slice" and graph_argument(attrs, "step", 4, 1) != 1
+        return stepped or any(int(n) != 1 for n in shape[:dim if dim >= 0 else len(shape) + dim])
+
+    def copied(self, op: Mapping[str, Any]) -> int:
+        """The bytes a kernel of the tensor library copies while `op` runs: each part it reads that is cut across the rows
+        of its storage, brought to one run first. A view reads nothing."""
+        if op.get("op_type") in STORAGE_SHARERS:
+            return 0
+        return sum(self._strided.get(t, 0) for t in set(op.get("input_tensor_ids") or ()))
+
+    def freed(self, tid: Any, size: int) -> int:
+        """What the storage of `tid` adds to the live bytes (or gives back) once the walk frees `tid`, counted at `size`."""
+        root = self._source.get(tid, tid)
+        if root == tid:
+            self._dead[tid] = size
+        else:
+            self._views[root].pop(tid, None)
+        left, before = self._views.get(root), self._held.get(root, 0)
+        now = self._held[root] = max(0, self._dead[root] - sum(left.values())) if left and root in self._dead else 0
+        if before and before != now:
+            allocation_event(self._logs, "free", ("held", root))
+        if now and before != now:
+            allocation_event(self._logs, "alloc", ("held", root), now)
+        return now - before

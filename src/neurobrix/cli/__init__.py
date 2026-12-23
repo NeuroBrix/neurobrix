@@ -446,6 +446,19 @@ def _add_run_arguments(p):
     _add_diffusion_and_thinking_args(p)
 
 
+def _add_calibrate_arguments(calibrate_parser) -> None:
+    """`calibrate`'s own, over every argument of a request."""
+    calibrate_parser.add_argument('--time-arms', type=int, default=0, metavar='N',
+                                  help='after the census, run the request N times under each arm (conservative, '
+                                       'calibrated), keep the least execution time of each and byte-compare the '
+                                       'outputs; a calibrated arm that is identical and not faster marks the record '
+                                       '"prefer conservative" for this hardware profile')
+    calibrate_parser.add_argument('--only-missing', action='store_true', dest='only_missing',
+                                  help='Write only the records of the components that have no usable one: a record '
+                                       'measured on a larger request stays as it is')
+    _add_run_arguments(calibrate_parser)
+
+
 #: Developer commands: listed by `neurobrix --help -v`, hidden from the user's `--help` (they still run).
 DEV_COMMANDS = ("calibrate", "autotune", "drift", "coverage")
 
@@ -773,12 +786,7 @@ def create_parser(show_dev: bool = False):
                     'later run derives its fp32 islands from. Same request arguments as `run`; '
                     'a family without media inputs takes its stimulus from config/families/<family>.yml.'
     )
-    calibrate_parser.add_argument('--time-arms', type=int, default=0, metavar='N',
-                                  help='after the census, run the request N times under each arm (conservative, '
-                                       'calibrated), keep the least execution time of each and byte-compare the '
-                                       'outputs; a calibrated arm that is identical and not faster marks the record '
-                                       '"prefer conservative" for this hardware profile')
-    _add_run_arguments(calibrate_parser)
+    _add_calibrate_arguments(calibrate_parser)
 
     _add_autotune_subparser(subparsers)
 

@@ -41,6 +41,8 @@ import os
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
+from neurobrix.core.aten_names import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
+from neurobrix.core.runtime.liveness import ViewStorage
 from neurobrix.core.runtime.symbols import (OutputSource, lengths_read, mentioned_symbols, op_symbols, source_of,
                                             source_tensor)
 from neurobrix.pytorch import dtype_rules as _dtypes
@@ -343,8 +345,12 @@ class LayerPartitioner:
             return tensor_bytes(t) or 0
         # the width by the tensor's id in the graph - its key, which an entry need not repeat inside it
         if tid in self._widths:
-            return math.prod(int(d) for d in self._resolver._resolve_shape(t, self._symbol_map)) * int(self._widths[tid])
-        return self._resolver._compute_size(self._resolver._resolve_shape(t, self._symbol_map), t)
+            return math.prod(int(d) for d in self._shape(tid)) * int(self._widths[tid])
+        return self._resolver._compute_size(self._shape(tid), t)
+
+    def _shape(self, tid: str) -> Sequence[int]:
+        t = self.tensors[tid]
+        return t.get("shape") or () if self._resolver is None else self._resolver._resolve_shape(t, self._symbol_map)
 
     # -- dataflow ---------------------------------------------------------
 
@@ -397,7 +403,7 @@ class LayerPartitioner:
         counted once - and the Triton run died at aten.gelu::16 asking 5 569 MB with 11 050 MB live
         (split16, 2026-10-05).
 
-        A view (`profiler.VIEW_OP_TYPES`, the profiler's own rule) allocates nothing while it runs:
+        A view (`aten_names.VIEW_OP_TYPES`, the rule of both walks) allocates nothing while it runs:
         its output IS its input's storage, so its in-op figure is the live set before it. Counted as a new buffer, Ming-Lite-Omni-1.5's
         vision tower on the busy Mac read 9 878 MB at an `_unsafe_view` of a 4 420 MB bmm output -
         the same buffer twice - and the plan that streams it was refused."""
@@ -407,7 +413,6 @@ class LayerPartitioner:
 
     def _walk_liveness(self) -> None:
         """One walk of the order, filling both curves (`live_activation_curve`, `op_peak_curve`)."""
-        from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
         last = self._last_use()
         outputs = set(self._dag.get("output_tensor_ids") or [])
         curve, during, live = [], [], 0
@@ -416,6 +421,7 @@ class LayerPartitioner:
         # produced - and drove the curve negative, reporting a peak of 0 on a
         # graph whose activations were 64 MB. A live set, not a running total.
         alive: Dict[str, int] = {}
+        storage = ViewStorage()
         for i, op_uid in enumerate(self.order):
             op = self.ops.get(op_uid) or {}
             zero = op.get("op_type") in ZERO_ALLOC_OP_TYPES
@@ -425,13 +431,14 @@ class LayerPartitioner:
                 if t is not None and not t.get("is_parameter") and tid not in alive:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
+                    storage.made(op_uid, op, tid, alive, self._shape)
             during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + self._op_extra.get(op_uid, 0))
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
             for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
                         *self._lengths.get(op_uid, ())):
                 if tid in alive and last.get(tid) == i and tid not in outputs:
-                    live -= alive.pop(tid)
+                    live += storage.freed(tid, alive[tid]) - alive.pop(tid)
             curve.append(live)
         # the graph, the request and the widths are fixed at construction, and the parked-change
         # search (`partition`) cuts again many times over the same curve
@@ -595,7 +602,6 @@ class LayerPartitioner:
         memo = self.__dict__.setdefault("_intervals_memo", {})
         if memo_key in memo:
             return memo[memo_key]
-        from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, ZERO_ALLOC_OP_TYPES
         last = dict(self._last_use())
         prod: Dict[str, int] = {}
         size: Dict[str, int] = {}
@@ -1324,13 +1330,12 @@ def is_seam_tensor(meta: Optional[Dict[str, Any]]) -> bool:
 
 def weight_views(graph: Dict[str, Any]) -> Dict[str, Tuple[str, List[str]]]:
     """{tensor id: (its producing op, the parameters it is a view of)} for every VIEW of weights alone
-    (`profiler.VIEW_OP_TYPES` reading only parameters or such views - a linear's `aten::t`, a weight's
+    (`aten_names.VIEW_OP_TYPES` reading only parameters or such views - a linear's `aten::t`, a weight's
     `view`). Such a value is never a seam's: each piece that reads it makes it itself from the weight
     it loads (`build_segment_graph`), and the partitioner counts that weight for the reading op
     (`LayerPartitioner._op_weight_names`). Carried across a seam it outlived the weights its piece
     unloaded - HAT-S at 2048 px on 16 GB: the next piece's addmm read a linear's transposed weight at
     an address its piece had freed (2026-10-22)."""
-    from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES
     tensors = graph.get("tensors") or {}
     ops = graph.get("ops") or {}
     out: Dict[str, Tuple[str, List[str]]] = {}

@@ -60,6 +60,8 @@ class _FakeDaemonState:
             def is_running():
                 return state.running
 
+            another_is_running = is_running
+
             @staticmethod
             def get_pid():
                 return state.pid if state.running else None
