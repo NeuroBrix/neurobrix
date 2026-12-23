@@ -158,12 +158,11 @@ def refused_value(topology: Mapping[str, Any], cache_path: Any, given: Mapping[s
     """(the option, why) of the first value of `given` the speech models of this container cannot follow; None when they
     follow them all. A language read with a program that is not installed is refused here, before a weight loads."""
     from neurobrix.core.components.language_steps import LanguageRules
-    asked = {"global.language": given.get("language"), "global.tts_model": given.get("tts_model")}
 
     def language() -> None:
         code = language_of_the_text(given["language"], topology)
         LanguageRules(cache_path, read_fact(of_many_languages(topology), "tokenizer", where=WHERE, kind=str)).is_read(code)
-    checks = {"language": language, "tts_model": lambda: speech_model(topology, {**asked, "global.language": None}),
+    checks = {"language": language, "tts_model": lambda: speech_model(topology, {"global.tts_model": given["tts_model"]}),
               "exaggeration": lambda: voice_strength(given["exaggeration"]), "min_p": lambda: _least_probability(given["min_p"])}
     for option, check in checks.items():
         if given.get(option) in (None, ""):

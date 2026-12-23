@@ -14,7 +14,7 @@ from neurobrix import branch_door
 from neurobrix.core.flow import speech_ref_dsp
 from neurobrix.core.flow.base import unloaded_by_request
 from neurobrix.core.runtime import prompt_length
-from neurobrix.core.runtime.heard_sounds import codes_said_again
+from neurobrix.core.runtime.heard_sounds import _said_again, codes_said_again
 from neurobrix.serving import request_plan
 from tests.unit.flow.test_the_speech_model_of_a_request_is_the_one_it_asks import _topology
 from tests.unit.vlm_container import graph_of
@@ -68,6 +68,8 @@ def test_a_sound_said_again_is_planned_at_its_own_codes(branch, container):
     assert sized["mel"] == (1, 128, 120) and np.asarray(sized["mel_len"]).tolist() == [120]
     assert codes_said_again(again.topology, again.graph, "a" * 30) == 30
     assert _bindings(branch, container, language="fr").sound_inputs("codes") == {}
+    hears = {"flow": {"type": "vlm", "speech": {"components": {"speech_tokenizer": "codes"}}}}
+    assert _said_again(hears, "codes", again.graph, "a" * 30) == [], "a sound a model answers about is not said again"
 
 
 @pytest.fixture(params=["compiled", "triton"])

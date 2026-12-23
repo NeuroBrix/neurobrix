@@ -47,7 +47,8 @@ def _zip():
     return out.getvalue()
 
 
-PROGRAM = P.Program("https://example.test/who/program", "a" * 40, {DATA: hashlib.sha256(_zip()).hexdigest()}, {"thing": "1.2"})
+ARCHIVE = _zip()                                 # made once: an archive holds the time it was made at
+PROGRAM = P.Program("https://example.test/who/program", "a" * 40, {DATA: hashlib.sha256(ARCHIVE).hexdigest()}, {"thing": "1.2"})
 ENTRY = {"repository": PROGRAM.repository, "revision": PROGRAM.revision, "url": URL, "files_sha256": _digest(FILES),
          "archive_bytes": 10, "installed_bytes": 10, "data_folder": "resources"}
 
@@ -55,7 +56,7 @@ ENTRY = {"repository": PROGRAM.repository, "revision": PROGRAM.revision, "url": 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The table, the network and pip of a test: what each was asked, what it answers."""
-    seen = SimpleNamespace(asked=[], pip=[], held={URL: _source(), DATA: _zip()}, code=0, home=tmp_path / "programs")
+    seen = SimpleNamespace(asked=[], pip=[], held={URL: _source(), DATA: ARCHIVE}, code=0, home=tmp_path / "programs")
     monkeypatch.setattr(P, "store_dir", lambda create=True: tmp_path)
     monkeypatch.setattr(setup_resolver, "load_runtime_matrix", lambda: {"programs": {PROGRAM.name: dict(ENTRY)}})
 
