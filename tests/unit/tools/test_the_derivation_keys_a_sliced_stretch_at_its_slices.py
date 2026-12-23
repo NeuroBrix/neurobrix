@@ -33,11 +33,13 @@ def test_a_sliced_stretch_is_keyed_at_each_length_its_slices_take(monkeypatch):
         assert "aten.mul::0" not in ops                           # the piece before the stretch
 
 
-def test_an_even_split_adds_one_length_and_a_whole_one_none(monkeypatch):
+def test_an_even_split_gives_one_length_and_no_stretch_none(monkeypatch):
     monkeypatch.setattr(D, "runtime_graph", lambda model, comp: G._graph())
     assert [b["s1"] for _o, b in D.sliced_bindings("M", "c", {"s0": 2, "s1": 12}, _plan(4),
                                                    collections.Counter())] == [4]
-    assert D.sliced_bindings("M", "c", {"s0": 2, "s1": 3}, _plan(3), collections.Counter()) == []
+    # one slice reads the whole axis: the stretch is listed at that length, its ops derived nowhere else
+    assert [b["s1"] for _o, b in D.sliced_bindings("M", "c", {"s0": 2, "s1": 3}, _plan(3),
+                                                   collections.Counter())] == [3]
     assert D.sliced_bindings("M", "c", {"s0": 2, "s1": 3}, {}, collections.Counter()) == []
 
 
@@ -65,3 +67,37 @@ def test_a_contraction_s_producer_is_derived_pinned_on_its_sliced_pass(monkeypat
         assert ops["aten.bmm::0"] is True, ops       # K^T V: the contraction over the tokens
         assert ops["aten.bmm::1"] is False, ops      # q @ kv reads the stored sum
         assert not any(p for u, p in ops.items() if u != "aten.bmm::0"), ops
+
+
+def _launches(asked):
+    """Stand-in deriver: one launch per op of the component, named by the length and the pin it is derived at."""
+    def launches(comp, b, pins=frozenset()):
+        asked.append((comp, b["s1"]))
+        return [(u, "k", (comp, b["s1"], u in pins)) for u in ("before", "sum", "read", "after")]
+    return launches
+
+
+def test_an_op_run_in_slices_has_no_key_at_the_request_s_length():
+    """`ChunkedPiece` never launches a sliced pass at the whole axis: a key there is certified for nothing, and on a
+    large picture its sweep does not even fit the card (SANA 4K's decoder at 3328x4608)."""
+    ops = {"sum": True, "read": False}
+    sliced = [(ops, {"s1": 4}), (ops, {"s1": 3})]
+    got = list(D.launched_whole_or_sliced(_launches([]), "c", "c", {"s1": 11}, sliced))
+    assert sorted(k for u, _q, k in got if u in ops) == [
+        ("c", 3, False), ("c", 3, True), ("c", 4, False), ("c", 4, True)], got
+    assert [(u, k) for u, _q, k in got if u not in ops] == [
+        ("before", ("c", 11, False)), ("after", ("c", 11, False))], got
+    assert {(u, k[2]) for u, _q, k in got if u in ops} == {("sum", True), ("read", False)}
+
+
+def test_a_component_without_a_sliced_stretch_is_derived_whole_once():
+    asked = []
+    got = list(D.launched_whole_or_sliced(_launches(asked), "c", "c", {"s1": 11}, []))
+    assert [u for u, _q, _k in got] == ["before", "sum", "read", "after"] and asked == [("c", 11)]
+
+
+def test_a_temporal_stream_s_piece_keeps_every_op_whole():
+    """A stream's chunk graph runs on its own piece executors, which slice nothing."""
+    got = list(D.launched_whole_or_sliced(_launches([]), "c", "c#stream_next", {"s1": 2}, [({"sum": True}, {"s1": 1})]))
+    assert [(u, k[1]) for u, _q, k in got if k[0] == "c#stream_next"] == [
+        ("before", 2), ("sum", 2), ("read", 2), ("after", 2)]
