@@ -97,7 +97,7 @@ def _env_force() -> Optional[bool]:
 # a real island (a sinusoid: exp → mul → sin; a hand-rolled norm: pow → mean)
 # the terminal op at its end names it - the fixpoint below walks back to them.
 _PRECISION_CONSUMERS = frozenset({
-    "sin", "cos", "log", "log1p", "rsqrt", "reciprocal", "div",
+    "sin", "cos", "log", "log10", "log1p", "log2", "rsqrt", "reciprocal", "div",
     "cumsum", "sum", "mean", "var", "std", "norm",
 })
 

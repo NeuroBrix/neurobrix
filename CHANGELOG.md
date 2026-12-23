@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- A model computed in 16-bit floats keeps in 32 bits what a base-10 or base-2 logarithm reads, as it did for the natural one.
 - The size a model runs at is read under the four rules its file may state: one fixed size, any multiple, the creator's own
   list, or the size of the image given. A speech recognition model is planned from its own decoder, without the settings
   of a language model, and a served text cut into tokens follows the pattern the model's file carries.
