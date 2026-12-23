@@ -432,7 +432,7 @@ class LayerPartitioner:
                     alive[tid] = 0 if zero else self._activation_bytes(tid, t)
                     live += alive[tid]
                     storage.made(op_uid, op, tid, alive, self._shape)
-            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + self._op_extra.get(op_uid, 0))
+            during.append((before if op.get("op_type") in VIEW_OP_TYPES else live) + storage.copied_by_torch(op) + self._op_extra.get(op_uid, 0))
             # Every tensor dead after this op: its inputs at their last use and its own outputs
             # no op reads.
             for tid in (*(op.get("input_tensor_ids") or []), *(op.get("output_tensor_ids") or []),
