@@ -300,9 +300,10 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
         speech = run_stream.next_normal((cond.shape[0], vae_dim), getattr(torch, scheduler.noise_dtype)).to(
             device=device, dtype=getattr(torch, scheduler.latents_dtype))                                # [2, 64]
 
+        from neurobrix.core.cfg_steps import step_guidance_scale
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
         conv = self._step_convention()
-        for t in scheduler.timesteps:
+        for step, t in enumerate(scheduler.timesteps):
             half = speech[: speech.shape[0] // 2]
             combined = torch.cat([half, half], dim=0)                        # [2, 64]
             value, t_dtype = model_timestep(t, conv)
@@ -311,7 +312,10 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
             cond_eps, uncond_eps = torch.split(eps, eps.shape[0] // 2, dim=0)
             # CFG guidance via the unified CFGEngine (single formula authority), signed as the head declares.
             half_eps = signed_prediction(
-                CFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
+                CFGEngine.apply_guidance(
+                    cond_eps, uncond_eps,
+                    step_guidance_scale(conv["guidance_schedule"], cfg_scale, step, float(t), ddpm_steps),
+                    conv["cfg_formula"]), conv)
             eps = torch.cat([half_eps, half_eps], dim=0)
             speech = scheduler.step(eps, speech)
         return speech[: speech.shape[0] // 2]                                # [1, 64]

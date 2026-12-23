@@ -90,7 +90,7 @@ class ImageGenLeg(FlowLeg):
                 if isinstance(noise_pred, (tuple, list)):
                     noise_pred = noise_pred[0]
                 uncond, text = noise_pred.chunk(2)
-                guided = guided_prediction(uncond, text, facts)
+                guided = guided_prediction(uncond, text, facts, i, t)
                 if sc is not None:
                     sc.observe(guided)
             latents = scheduler.step(guided, latents)

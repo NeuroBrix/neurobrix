@@ -4,6 +4,7 @@ loads torch); the tensors `apply_guidance` combines are each branch's own.
 """
 from __future__ import annotations
 
+import math
 from enum import Enum, auto
 from typing import Any, Callable
 
@@ -12,6 +13,8 @@ CFG_FORMULAS = ("uncond_plus_scale_diff", "pos_plus_scale_diff")
 #: contract 2.2 `config.guidance_mode` of a diffusion denoiser (closed set): `cfg` runs the two guidance passes
 #: [uncond, cond], `embedded` takes the scale as an input of one pass (Flux-style), `none` runs one unguided pass
 GUIDANCE_MODES = ("cfg", "embedded", "none")
+#: contract 2.2 `config.guidance_schedule`: what the guidance scale is at each step of the loop (closed set)
+GUIDANCE_SCHEDULES = ("constant", "cogvideox_cosine_pow5", "opensora_oscillation_10")
 #: the flow whose loop components are the diffusion denoisers contract 2.2 gives a `guidance_mode`
 DIFFUSION_FLOW = "iterative_process"
 
@@ -29,6 +32,25 @@ def cfg_formula_of(cache_path: Any, component: str) -> str:
     """Contract 2.2 `config.cfg_formula` of `component`: a guidance combination is the creator's fact, never
     assumed."""
     return _component_fact(cache_path, component, "cfg_formula", CFG_FORMULAS)
+
+
+def guidance_schedule_of(cache_path: Any, component: str) -> str:
+    """Contract 2.2 `config.guidance_schedule` of `component`: how its creator moves the guidance scale step by step."""
+    return _component_fact(cache_path, component, "guidance_schedule", GUIDANCE_SCHEDULES)
+
+
+def step_guidance_scale(schedule: str, scale: float, step: int, timestep: float, steps: int) -> float:
+    """The guidance scale of one step, as the creator named by `schedule` computes it. `step` counts from 0 over the
+    `steps` of the request, `timestep` is the scheduler's raw value (what the creator's formula reads, a value of the
+    training schedule and not the step's number)."""
+    if schedule == "constant":
+        return scale
+    if schedule == "cogvideox_cosine_pow5":
+        return 1 + scale * ((1 - math.cos(math.pi * ((steps - timestep) / steps) ** 5.0)) / 2)
+    if schedule == "opensora_oscillation_10":
+        return scale if step < 10 or step % 2 == 0 else 1.0
+    from neurobrix.core.config.container_contract import ContractRefusal
+    raise ContractRefusal(f"ZERO FALLBACK (red line 23): guidance_schedule {schedule!r} is not in {GUIDANCE_SCHEDULES}.")
 
 
 #: the scale at which each contract 2.2 `cfg_formula` gives back its conditioned branch alone, so one pass suffices

@@ -635,7 +635,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 scaled_timestep = torch.tensor([_t], dtype=getattr(torch, _t_dtype))
                 self.ctx.variable_resolver.loop_state[self.ctx.loop_id] = scaled_timestep
                 output = self._run_loop_step_component(
-                    comp_name, state_key, scaled_state, scaled_timestep, do_cfg, guidance_scale,
+                    comp_name, state_key, scaled_state, scaled_timestep, do_cfg,
+                    self._step_guidance(_flow_conv, guidance_scale, step_idx, timestep, num_steps),
                     _list_spec, _flow_conv, i2v_conditioning.apply)
 
                 # Update state via driver step

@@ -88,12 +88,14 @@ def image_gen_facts(ctx, resolved) -> dict:
     }
 
 
-def guided_prediction(uncond, cond, facts: dict):
-    """The denoiser's two passes combined by its declared `cfg_formula`, signed by its `output_sign`."""
-    from neurobrix.core.cfg_steps import CFGSteps
+def guided_prediction(uncond, cond, facts: dict, step: int, timestep: float):
+    """The denoiser's two passes combined by its declared `cfg_formula` at the scale its `guidance_schedule` gives the
+    step, signed by its `output_sign`."""
+    from neurobrix.core.cfg_steps import CFGSteps, step_guidance_scale
     from neurobrix.core.runtime.resolution.denoiser_step import signed_prediction
     conv = facts["convention"]
-    return signed_prediction(CFGSteps.apply_guidance(cond, uncond, facts["guidance_scale"], conv["cfg_formula"]), conv)
+    scale = step_guidance_scale(conv["guidance_schedule"], facts["guidance_scale"], step, float(timestep), facts["steps"])
+    return signed_prediction(CFGSteps.apply_guidance(cond, uncond, scale, conv["cfg_formula"]), conv)
 
 
 def decoded_latents(latents, facts: dict):

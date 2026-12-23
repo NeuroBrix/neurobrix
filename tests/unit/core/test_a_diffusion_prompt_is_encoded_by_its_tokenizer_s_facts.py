@@ -129,6 +129,7 @@ def test_the_finalized_length_follows_the_declared_policy(overrides, encoded, wa
 
 @pytest.mark.parametrize("policy,text,want", [
     ("none", "  A <b>Cat</b>  ", "  A <b>Cat</b>  "),
+    ("empty_masked", "  A <b>Cat</b>  ", "  A <b>Cat</b>  "),
     ("strip_lower", "  A Cat  ", "a cat"),
     ("wan_whitespace_clean", "  a   cat &amp;amp; dog  ", "a cat & dog"),
     ("deepfloyd_clean_caption", "A <b>Cat</b> www.example.com", "a cat"),

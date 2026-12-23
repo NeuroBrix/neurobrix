@@ -121,7 +121,7 @@ class ImageGenLeg(FlowLeg):
             half = int(noise_pred.shape[0]) // 2
             uncond = noise_pred.narrow(0, 0, half).contiguous()
             text = noise_pred.narrow(0, half, half).contiguous()
-            guided = guided_prediction(uncond, text, facts)
+            guided = guided_prediction(uncond, text, facts, i, t)
             if _sc is not None:
                 _sc.observe(guided)
             latents = scheduler.step(guided, latents)

@@ -194,7 +194,8 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
                 "latent_channels": LATENT, "speech_scaling_factor": 1.0, "speech_bias_factor": 0.0}}),
             ("components/model.prediction_head/profile.json", {"config": {
                 "timestep_scale": 1.0, "timestep_convention": "identity", "output_sign": 1,
-                "cfg_formula": "uncond_plus_scale_diff", "timestep_dtype": "bfloat16"}}),
+                "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant",
+                "timestep_dtype": "bfloat16"}}),
             ("modules/scheduler/scheduler_config.json", config("FlowMatchEulerDiscreteScheduler"))):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(json.dumps(content))

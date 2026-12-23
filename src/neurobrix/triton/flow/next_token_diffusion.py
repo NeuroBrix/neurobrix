@@ -321,9 +321,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         speech = run_stream.normal((2, vae_dim), getattr(DType, sched.noise_dtype), cond_nbx.device).to(
             getattr(DType, sched.latents_dtype))                             # [2,vae]
 
+        from neurobrix.core.cfg_steps import step_guidance_scale
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
         conv = self._step_convention()
-        for t in sched.timesteps:
+        for step, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
             combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
             value, t_dtype = model_timestep(t, conv)
@@ -332,7 +333,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
             half_eps = signed_prediction(
-                TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
+                TritonCFGEngine.apply_guidance(
+                    cond_eps, uncond_eps,
+                    step_guidance_scale(conv["guidance_schedule"], cfg_scale, step, float(t), ddpm_steps),
+                    conv["cfg_formula"]), conv)
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             speech = sched.step(eps_full, speech)
         return speech[:1]                                                    # [1,vae]

@@ -7,12 +7,13 @@ from pathlib import Path
 _DIRS = []   # each TemporaryDirectory lives as long as the test process, then is removed
 
 
-def profiled_cache(*components: str, formula: str = "uncond_plus_scale_diff") -> str:
-    """A fresh container folder whose `components` each declare `formula`; its path."""
+def profiled_cache(*components: str, formula: str = "uncond_plus_scale_diff",
+                   schedule: str = "constant") -> str:
+    """A fresh container folder whose `components` each declare `formula` and `schedule`; its path."""
     tmp = tempfile.TemporaryDirectory(prefix="nbx_cfg_profile_")
     _DIRS.append(tmp)
     for name in components:
         d = Path(tmp.name) / "components" / name
         d.mkdir(parents=True)
-        (d / "profile.json").write_text(json.dumps({"config": {"cfg_formula": formula}}), encoding="utf-8")
+        (d / "profile.json").write_text(json.dumps({"config": {"cfg_formula": formula, "guidance_schedule": schedule}}), encoding="utf-8")
     return tmp.name

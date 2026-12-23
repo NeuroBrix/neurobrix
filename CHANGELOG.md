@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **An image or a video follows its prompt as the model's creator guides it.** CogVideoX and Open-Sora change how strongly
+  the prompt pulls at each step; the engine pulled the same at every step. The words a creator adds around a prompt
+  (Open-Sora's frame rate and motion score, SANA-Video's motion score) are now added, Mochi's empty negative prompt is
+  masked whole as its creator does, and a model with two text encoders reads the prompt through both of their tokenizers.
 - **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
   the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
   from the container like every other part.

@@ -154,49 +154,35 @@ class IterativeSteps:
         return latents
 
     def _preprocess_inputs(self) -> None:
-        """
-        Preprocess user inputs for iterative_process models (and the compiled
-        forward_pass handler, which takes this method).
-
-        Delegates to TextProcessor brick for tokenization.
-        """
-        prompt = None
-        for key in ["global.prompt", "prompt"]:
-            if key in self.ctx.variable_resolver.resolved:
-                prompt = self.ctx.variable_resolver.resolved[key]
-                break
-
-        if prompt is None:
-            return
-
-        if "tokenizer" not in self.ctx.modules:
+        """The request's prompt, written in the container's `prompt_template`, as the token ids each text encoder reads
+        with its own tokenizer (`_text_vars`; contract 2.3, one tokenizer per encoder). The forward_pass handlers take
+        this method too: a flow with no tokenizer, or a request with no prompt, has nothing to tokenize."""
+        resolved = self.ctx.variable_resolver.resolved
+        prompt = resolved.get("global.prompt", resolved.get("prompt"))
+        if prompt is None or "tokenizer" not in self.ctx.modules:
             return
 
         from neurobrix import branch_door
+        from neurobrix.core.module.text.written_prompt import written_prompt
+        from neurobrix.core.module.tokenizer.contract import tokenizer_of_text_encoder
         TextProcessor = branch_door.module("core.module.text", "processor").TextProcessor
+        text = written_prompt(prompt, self.ctx.pkg.defaults, resolved)
 
-        tp = TextProcessor(
-            tokenizer=self.ctx.modules["tokenizer"],
-            defaults=self.ctx.pkg.defaults,
-            topology=self.ctx.pkg.topology,
-            variable_resolver=self.ctx.variable_resolver,
-        )
-
-        device = self.ctx.primary_device
-
-        try:
-            input_ids, attention_mask = tp.tokenize_for_diffusion(prompt, device)
-
-            self.ctx.variable_resolver.resolved["global.input_ids"] = input_ids
-            self.ctx.variable_resolver.resolved["input_ids"] = input_ids
-
+        for encoder in self.ctx.pkg.topology["components"]:
+            if tokenizer_of_text_encoder(encoder) is None:
+                continue
+            tokenizer_name, ids_var, mask_var = self._text_vars(encoder)
+            if tokenizer_name not in self.ctx.modules:
+                raise RuntimeError(f"ZERO FALLBACK: '{encoder}' reads the prompt through '{tokenizer_name}', and the "
+                                   f"container holds no such module.")
+            input_ids, attention_mask = TextProcessor(
+                tokenizer=self.ctx.modules[tokenizer_name], defaults=self.ctx.pkg.defaults,
+                topology=self.ctx.pkg.topology, variable_resolver=self.ctx.variable_resolver,
+                tokenizer_name=tokenizer_name,
+            ).tokenize_for_diffusion(text, self.ctx.primary_device)
+            resolved[ids_var] = input_ids
             if attention_mask is not None:
-                self.ctx.variable_resolver.resolved["global.attention_mask"] = attention_mask
-                self.ctx.variable_resolver.resolved["attention_mask"] = attention_mask
-
-        except Exception as e:
-            raise RuntimeError(f"Tokenization failed: {e}") from e
-
+                resolved[mask_var] = attention_mask
 
     def _resolve_loop_state(self, state_key: str):
         """Resolve the loop state variable, aliasing to the declared state_tensor when absent."""
@@ -270,6 +256,12 @@ class IterativeSteps:
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep
         list_spec, flow_conv = self._flow_component_convention(comp_name)
         return model_timestep(timestep, flow_conv), list_spec, flow_conv
+
+    @staticmethod
+    def _step_guidance(flow_conv: Dict[str, Any], guidance_scale: float, step: int, timestep: float, steps: int) -> float:
+        """The guidance scale of this step under the denoiser's declared `guidance_schedule`."""
+        from neurobrix.core.cfg_steps import step_guidance_scale
+        return step_guidance_scale(flow_conv["guidance_schedule"], guidance_scale, step, float(timestep), steps)
 
     def _run_loop_step_component(
         self, comp_name: str, state_key: str, scaled_state, scaled_timestep,
