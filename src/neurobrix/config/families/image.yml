@@ -23,6 +23,17 @@ inputs:
     - flag: "--width"
     - flag: "--negative-prompt"
     - flag: "--strength"
+    - flag: "--reference-image"
+    - flag: "--num-images"
+    - flag: "--pag-scale"
+    - flag: "--guidance-mode"
+    - flag: "--decoder"
+    - flag: "--scheduler"
+    - flag: "--flow-shift"
+    - flag: "--style"
+    - flag: "--cfg-normalization"
+    - flag: "--cfg-truncation"
+    - flag: "--guidance-interval"
 
 modes:
   supported: ["t2i", "img2img", "inpainting"]

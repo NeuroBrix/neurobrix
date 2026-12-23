@@ -61,6 +61,8 @@ def _add_run_engine_and_context_flags(p):
                    help='Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit).')
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens',
                    help='Maximum number of tokens to generate (LLM only)')
+    p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                   help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context',
                    help='Cap the serving KV cache context window in tokens (e.g. 4096)')
     from neurobrix.cli.slow_consent import add_accept_slow_argument
@@ -72,6 +74,8 @@ def _add_serve_tuning_flags(serve_parser):
     serve_parser.add_argument('--keep-alive', type=float, default=None, dest='keep_alive',
                               help='Idle VRAM auto-unload TTL in seconds (0 = unload after each request, '
                                    '-1 = stay resident until --timeout/stop)')
+    serve_parser.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                              help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     serve_parser.add_argument('--max-context', type=int, default=None, dest='max_context',
                               help='Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings)')
     serve_parser.add_argument('--max-concurrent', type=int, default=1, dest='max_concurrent',
@@ -87,6 +91,8 @@ def _add_serve_tuning_flags(serve_parser):
 
 def _add_chat_serving_flags(chat_parser):
     """Add auto-start / auto-swap daemon flags to `chat`."""
+    chat_parser.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                             help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     chat_parser.add_argument('--model', default=None,
                              help='Model name to chat with (auto-starts or swaps the serving daemon if needed; '
                                   'omitted = connect to the running daemon)')
@@ -259,8 +265,32 @@ def _add_picture_flags(p):
                    help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
                    help='Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip)')
+    _add_image_gen_args(p)
     p.add_argument('--reference-image', default=None, dest='reference_image',
-                   help='Style reference image (no model of this version reads one: ignored)')
+                   help='Style reference image (Reference image for container-declared masked_start reference mode: ignored)')
+
+
+def _add_image_gen_args(p):
+    p.add_argument('-n', '--num-images', type=int, default=None, dest='num_images',
+                   help='Number of images to generate from one seed batch noise')
+    p.add_argument('--pag-scale', type=float, default=None, dest='pag_scale',
+                   help='Perturbed-Attention Guidance scale (container-declared)')
+    p.add_argument('--guidance-mode', default=None, dest='guidance_mode',
+                   help='Guidance mode when container declares choices (e.g. embedded, classifier_free)')
+    p.add_argument('--decoder', default=None, dest='decoder',
+                   help='Decoder name when container declares multiple decoders')
+    p.add_argument('--scheduler', default=None, dest='scheduler',
+                   help='Scheduler name when container declares multiple schedulers')
+    p.add_argument('--flow-shift', type=float, default=None, dest='flow_shift',
+                   help='Flow shift override for flow-sigma schedulers')
+    p.add_argument('--style', default=None, dest='style',
+                   help='Prompt style preset name declared by the container')
+    p.add_argument('--cfg-normalization', type=float, default=None, dest='cfg_normalization',
+                   help='CFG L2 norm clamp multiplier relative to conditional prediction')
+    p.add_argument('--cfg-truncation', type=float, default=None, dest='cfg_truncation',
+                   help='Normalized timestep above which CFG is skipped')
+    p.add_argument('--guidance-interval', default=None, dest='guidance_interval',
+                   help='Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9)')
 
 
 def _add_text_turn_arguments(p):
@@ -450,6 +480,8 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
     p.add_argument('--fps', type=int, default=None, help='Planned video fps')
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
+    p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
+                   help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')
     p.add_argument('--max-context', type=int, default=None, dest='max_context', help='Planned max KV context')
     p.add_argument('--batch-size', type=int, default=None, dest='batch_size', help='Planned batch size')
     p.add_argument('--mode', default=None, help='Planned execution mode for multimodal models')
@@ -558,6 +590,29 @@ def _add_upscale_subparser(subparsers):
     upscale_parser.add_argument('--hardware', default=None,
                                 help='Hardware profile ID '
                                      '(auto-detected if omitted)')
+    upscale_parser.add_argument('--outscale', type=float, default=None,
+                                help='Final output scale factor via OpenCV LANCZOS4')
+    upscale_parser.add_argument('--alpha-upsampler', default=None, dest='alpha_upsampler',
+                                choices=['realesrgan', 'bicubic'],
+                                help='Upsampler for alpha channel on transparent inputs')
+    upscale_parser.add_argument('--ext', default=None, choices=['auto', 'png', 'jpg'],
+                                help='Output image format (auto preserves source; jpg+alpha switches to png)')
+    upscale_parser.add_argument('--tile', type=int, default=None,
+                                help='Tile size in pixels (0 disables tiling)')
+    upscale_parser.add_argument('--tile-pad', type=int, default=None, dest='tile_pad',
+                                help='Tile border padding in pixels')
+    upscale_parser.add_argument('--tile-overlap', type=int, default=None, dest='tile_overlap',
+                                help='Tile overlap in pixels for overlap-averaging upscalers')
+    upscale_parser.add_argument('--pre-pad', type=int, default=None, dest='pre_pad',
+                                help='Pre-padding border size in pixels')
+    upscale_parser.add_argument('--patches-size', type=int, default=None, dest='patches_size',
+                                help='Patch size override for patch-based upscalers')
+    upscale_parser.add_argument('--padding', type=int, default=None,
+                                help='Patch padding override for patch-based upscalers')
+    upscale_parser.add_argument('--pad-size', type=int, default=None, dest='pad_size',
+                                help='Edge pad size override for patch-based upscalers')
+    upscale_parser.add_argument('--fps', type=float, default=None,
+                                help='Output frame rate override when upscaling a video')
 
 
 def _add_autotune_subparser(subparsers):

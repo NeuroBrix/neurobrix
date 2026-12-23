@@ -91,6 +91,7 @@ neurobrix run [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -99,7 +100,17 @@ neurobrix run [options]
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
@@ -361,6 +372,7 @@ neurobrix serve [options]
 | `--hardware` `HARDWARE` | - | Hardware profile ID. Auto-detected if omitted. |
 | `--timeout` `TIMEOUT` | `1800` | Idle timeout in seconds (default: 1800) |
 | `--keep-alive` `KEEP_ALIVE` | - | Idle VRAM auto-unload TTL in seconds (0 = unload after each request, -1 = stay resident until --timeout/stop) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096; clamped to model max_position_embeddings) |
 | `--max-concurrent` `MAX_CONCURRENT` | `1` | Requests whose decode steps interleave on the one model (default 1: one at a time). Above 1, greedy text requests that keep no session run side by side; every other request still runs alone, in its place in the queue |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
@@ -403,6 +415,7 @@ neurobrix chat [options]
 
 | argument | default | description |
 |---|---|---|
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--model` `MODEL` | - | Model name to chat with (auto-starts or swaps the serving daemon if needed; omitted = connect to the running daemon) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID when auto-starting or swapping the serving daemon |
 | `--compiled` | off | PyTorch fused graph + cuDNN/cuBLAS (CompiledSequence). Production PyTorch performance. The PyTorch branch runs only when this flag (or --sequential) asks for it; with no execution flag the Triton engine runs. |
@@ -548,6 +561,7 @@ neurobrix plan [options] [target]
 | `--num-frames` `NUM_FRAMES` | - | Planned video frame count |
 | `--fps` `FPS` | - | Planned video fps |
 | `--max-tokens` `MAX_TOKENS` | - | Planned max decode tokens |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Planned max KV context |
 | `--batch-size` `BATCH_SIZE` | - | Planned batch size |
 | `--mode` `MODE` | - | Planned execution mode for multimodal models |
@@ -580,6 +594,17 @@ neurobrix upscale [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--mode` `{compiled,sequential,triton,triton-sequential}` | - | The same choice as the engine flags (--mode triton = --triton) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID (auto-detected if omitted) |
+| `--outscale` `OUTSCALE` | - | Final output scale factor via OpenCV LANCZOS4 |
+| `--alpha-upsampler` `{realesrgan,bicubic}` | - | Upsampler for alpha channel on transparent inputs |
+| `--ext` `{auto,png,jpg}` | - | Output image format (auto preserves source; jpg+alpha switches to png) |
+| `--tile` `TILE` | - | Tile size in pixels (0 disables tiling) |
+| `--tile-pad` `TILE_PAD` | - | Tile border padding in pixels |
+| `--tile-overlap` `TILE_OVERLAP` | - | Tile overlap in pixels for overlap-averaging upscalers |
+| `--pre-pad` `PRE_PAD` | - | Pre-padding border size in pixels |
+| `--patches-size` `PATCHES_SIZE` | - | Patch size override for patch-based upscalers |
+| `--padding` `PADDING` | - | Patch padding override for patch-based upscalers |
+| `--pad-size` `PAD_SIZE` | - | Edge pad size override for patch-based upscalers |
+| `--fps` `FPS` | - | Output frame rate override when upscaling a video |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## calibrate
@@ -628,6 +653,7 @@ neurobrix calibrate [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -636,7 +662,17 @@ neurobrix calibrate [options]
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
@@ -826,6 +862,7 @@ neurobrix drift [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--ephemeral` | off | Run one-shot in-process without starting or using a serving daemon (frees VRAM on exit). |
 | `--max-tokens` `MAX_TOKENS` | - | Maximum number of tokens to generate (LLM only) |
+| `--rope-factor` `ROPE_FACTOR` | - | YaRN RoPE scaling factor &gt;= 1.0 for long-context models (overrides automatic step) |
 | `--max-context` `MAX_CONTEXT` | - | Cap the serving KV cache context window in tokens (e.g. 4096) |
 | `--accept-slow` | off | Proceed without prompting when Prism selects a slow execution plan (CPU offload or full CPU execution). |
 | `--certified-only` | off | Confirmation run: every autotuned kernel is served from the certified directory, or the run fails naming the missing key and its census row - never a runtime sweep, never the local replay cache (NBX_AUTOTUNE_CERTIFIED_ONLY=1). |
@@ -834,7 +871,17 @@ neurobrix drift [options]
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |

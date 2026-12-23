@@ -40,7 +40,11 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), cfg_2=params.get("cfg_2"),
                            input_image=params.get("image_path"), last_image=params.get("last_image_path"),
-                           video=params.get("video_path"), mask_image=params.get("mask_path"), mode=params.get("mode"))
+                           video=params.get("video_path"), mask_image=params.get("mask_path"), mode=params.get("mode"),
+                           tile=params.get("tile"), tile_pad=params.get("tile_pad"),
+                           tile_overlap=params.get("tile_overlap"),
+                           patches_size=params.get("patches_size"), padding=params.get("padding"),
+                           input_video=params.get("input_video"), pre_pad=params.get("pre_pad"))
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
@@ -53,6 +57,14 @@ def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[s
     fields = {"batch_size": batch_size, "guidance_passes": guidance_passes}
     if decode_session:
         spoken = _spoken_config(params, planned, defaults, topology, cache_path)
+        rf = params.get("rope_factor")
+        if rf is not None:
+            from neurobrix.core.runtime.long_context import effective_long_context_window, parse_long_context
+            if parse_long_context(defaults) is not None:
+                cur_w = effective_long_context_window(defaults, serve_mode=True, rope_factor=getattr(planned, "rope_factor", None), max_context=getattr(planned, "max_context", None)) or 0
+                new_w = effective_long_context_window(defaults, serve_mode=True, rope_factor=float(rf), max_context=getattr(planned, "max_context", None)) or 0
+                if new_w > cur_w:
+                    return dataclasses.replace(spoken or planned, rope_factor=float(rf), **fields)
         if spoken is not None:
             return dataclasses.replace(spoken, **fields)
         return dataclasses.replace(planned, **fields) if batch_size > planned.batch_size else None

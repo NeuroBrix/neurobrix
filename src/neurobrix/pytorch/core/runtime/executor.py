@@ -332,6 +332,11 @@ class RuntimeExecutor:
         from neurobrix.pytorch import run_stream
         return [Slot("run_stream", run_stream.held, run_stream.hold)]
 
+    @property
+    def has_live_requests(self) -> bool:
+        shared = self.__dict__.get('_request_shared')
+        return shared is not None and shared.has_live
+
     def _request_state(self):
         """The slots this executor's requests hold per request, built once."""
         shared = self.__dict__.get("_request_shared")
@@ -501,6 +506,7 @@ class RuntimeExecutor:
         # Inject user inputs
         for name, value in inputs.items():
             self.variable_resolver.set(name, value)
+        self.variable_resolver.explicit_keys = frozenset(inputs.keys())
 
         # The container's generation values as global.* variables where the request set none
         _global_default_keys = ("num_inference_steps", "guidance_scale", "height", "width",
@@ -1726,7 +1732,30 @@ class RuntimeExecutor:
                               if t.startswith(("param::", "buffer::"))),
                              container=cache_path.name, component=component_name,
                              what="graph tensor id", unknown_is_literal=True)
+        plan = getattr(self, "_yarn_plan", None)
+        if plan is not None and component_name == plan.component:
+            from neurobrix.core.runtime.long_context import patch_yarn_dag
+            dag = patch_yarn_dag(dag, plan, constants_dir=cache_path / "components" / component_name)
         return dag
+
+    @property
+    def yarn_plan(self):
+        return getattr(self, "_yarn_plan", None)
+
+    def set_yarn_plan(self, plan) -> bool:
+        """Activate or change the YaRN long-context plan; rebuilds the target component if already loaded."""
+        prev = getattr(self, "_yarn_plan", None)
+        prev_f = None if prev is None else prev.factor
+        new_f = None if plan is None else plan.factor
+        if prev_f == new_f:
+            return False
+        self._yarn_plan = plan
+        comp = (plan or prev).component
+        if comp in getattr(self, "executors", {}):
+            self._unload_component_weights(comp)
+            self.executors[comp] = self._build_executor(comp)
+            logger.info(f"[LongContext] Rebuilt '{comp}' for YaRN rope_factor={new_f} (was {prev_f})")
+        return True
 
     def _load_tokenizer(self, module_path: str):
         """Load tokenizer from extracted NBX cache."""

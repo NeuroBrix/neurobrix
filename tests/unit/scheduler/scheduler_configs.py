@@ -32,6 +32,18 @@ CONFIGS = {
     "FlowMatchEulerDiscreteScheduler": {
         **COMMON, "prediction_type": "flow_prediction", "shift": 3.0, "use_dynamic_shifting": False,
         "invert_sigmas": False, "sigma_schedule": {"family": "linspace"}, "custom_sigmas": None},
+    "SASolverScheduler": {
+        **COMMON, "beta_start": 0.0001, "beta_end": 0.02, "beta_schedule": "linear",
+        "timestep_spacing": "linspace", "steps_offset": 0, "thresholding": False,
+        "dynamic_thresholding_ratio": 0.995, "sample_max_value": 1.0, "prediction_type": "epsilon",
+        "predictor_order": 2, "corrector_order": 2, "predictor_corrector_mode": "PEC",
+        "tau": {"value": 1.0, "from_timestep": 200, "to_timestep": 800},
+        "algorithm_type": "data_prediction", "lower_order_final": True, "use_karras_sigmas": False,
+        "lambda_min_clipped": float("-inf"), "variance_type": None},
+    "IDDPMScheduler": {
+        **COMMON, "beta_start": 0.0001, "beta_end": 0.02, "beta_schedule": "linear",
+        "prediction_type": "epsilon", "clip_sample": False, "variance_type": "learned_range",
+        "guided_channels": 3, "noise_batch": "pair", "text_mask": False},
 }
 
 

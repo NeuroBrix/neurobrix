@@ -319,12 +319,43 @@ def _restore_batched_state(slot_tensor: Any, frame_axis: Optional[int]) -> Any:
     return t
 
 
+def _clamp_norm_per_image(pos: Any, guided: Any, norm_cap: float, from_numpy_fn=None) -> Any:
+    """Clamp each image in `guided` so `||guided[b]||_2 <= norm_cap * ||pos[b]||_2` (Z-Image pipeline.py:255-268)."""
+    import math
+    b = int(guided.shape[0])
+    if b <= 1:
+        pos_f = pos.float()
+        g_f = guided.float()
+        if hasattr(pos_f, "sum"):
+            ori_norm = math.sqrt(float((pos_f * pos_f).sum().item()))
+            new_norm = math.sqrt(float((g_f * g_f).sum().item()))
+        else:
+            import numpy as np
+            ori_norm = float(np.linalg.norm(pos_f.numpy()))
+            new_norm = float(np.linalg.norm(g_f.numpy()))
+        max_norm = ori_norm * float(norm_cap)
+        if new_norm > max_norm and new_norm > 0.0:
+            return guided * (max_norm / new_norm)
+        return guided
+    import numpy as np
+    pos_np = pos.detach().float().cpu().numpy() if hasattr(pos, "cpu") else pos.float().numpy()
+    g_np = guided.detach().float().cpu().numpy() if hasattr(guided, "cpu") else guided.float().numpy()
+    axes = tuple(range(1, g_np.ndim))
+    ori_norm = np.linalg.norm(pos_np, axis=axes, keepdims=True)
+    new_norm = np.linalg.norm(g_np, axis=axes, keepdims=True)
+    max_norm = ori_norm * float(norm_cap)
+    scale = np.where((new_norm > max_norm) & (new_norm > 0.0), max_norm / np.maximum(new_norm, 1e-12), 1.0).astype(np.float32)
+    return from_numpy_fn((g_np * scale).astype(np.float32), guided)
+
+
 def unpack_list_batched_output(
     pass_outputs: List[Any],
     spec: Dict[str, Any],
     do_cfg: bool,
     guidance_scale: float,
     cfg_formula: str,
+    cfg_normalization: float = 0.0,
+    from_numpy_fn=None,
 ) -> Any:
     """Unpack list-batched denoiser output(s) back to `[1, C, H, W]` and apply CFG."""
     out_names = spec["output_names"]
@@ -343,6 +374,7 @@ def unpack_list_batched_output(
         neg = _restore_batched_state(_extract_slot_tensor(pass_outputs[1], out_names[0], 0), frame_axis)
 
     diff = pos - neg
-    if cfg_formula == "pos_plus_scale_diff":
-        return pos + diff * float(guidance_scale)
-    return neg + diff * float(guidance_scale)
+    guided = (pos + diff * float(guidance_scale)) if cfg_formula == "pos_plus_scale_diff" else (neg + diff * float(guidance_scale))
+    if float(cfg_normalization or 0.0) > 0.0:
+        guided = _clamp_norm_per_image(pos, guided, float(cfg_normalization), from_numpy_fn=from_numpy_fn)
+    return guided
