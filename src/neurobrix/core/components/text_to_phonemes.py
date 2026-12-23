@@ -155,7 +155,12 @@ class Misaki:
         English, whose words `tag` names from their rows, `{"phonemes": str}` for another."""
         answer = self._asked({"text": text, "language": LANGUAGES[language]})
         if "rows" in answer:
-            answer = self._asked({"labels": [int(label) for label in tag(answer["rows"])]})
+            try:
+                labels = [int(label) for label in tag(answer["rows"])]
+            except BaseException:
+                self.close()                          # it waits for the labels: the next text would be read as them
+                raise
+            answer = self._asked({"labels": labels})
         return answer
 
     @property

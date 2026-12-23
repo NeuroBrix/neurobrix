@@ -154,6 +154,20 @@ def test_the_process_answers_each_text_and_ends_with_its_owner(tmp_path, child):
     assert process.wait(timeout=20) is not None
 
 
+def test_a_text_whose_words_could_not_be_named_leaves_the_next_one_its_place(tmp_path, child):
+    """The process waits for the labels: left open, it read the next text as them and refused it (`KeyError: labels`)."""
+    child("0.9.4")
+
+    def fails(_rows):
+        raise MemoryError("no room for the network")
+    for tag in (fails, lambda rows: ["no label"]):
+        programs = brick.Misaki(_facts(tmp_path))
+        with pytest.raises((MemoryError, ValueError)):
+            programs.read("t", "a", tag)
+        assert not programs.is_open                                      # the flow opens another for the next request
+    assert brick.Misaki(_facts(tmp_path)).read("t", "a", lambda rows: [7]) == {"tokens": [["x", "[7]", ""]]}
+
+
 def test_another_version_is_refused_and_leaves_no_process(tmp_path, child, monkeypatch):
     child("0.9.5")
     opened = []
