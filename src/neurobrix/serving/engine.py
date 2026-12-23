@@ -443,7 +443,7 @@ class InferenceEngine:
                         "repetition_penalty": "global.repetition_penalty", "presence_penalty": "global.presence_penalty", "top_k": "global.top_k", "top_p": "global.top_p",
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "no_voice": "global.no_voice", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
-                        "image_cfg": "global.image_guidance_scale",
+                        "cfg_2": "global.guidance_scale_2", "image_cfg": "global.image_guidance_scale", "control_scale": "global.control_scale",
                         "enable_thinking": "global.enable_thinking", "system": "global.system",
                         "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
                         "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
@@ -486,19 +486,21 @@ class InferenceEngine:
             inputs["global.prompt"] = prompt
         if "audio_path" in kwargs and kwargs["audio_path"]:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
+        cache_path = self._container._cache_path
+        video_path, mask_path = kwargs.pop("video_path", None), kwargs.pop("mask_path", None)
         _upscale_orig_hw = None
-        if any(kwargs.get(name) for name in ("image_path", "last_image_path", "video")):
+        if video_path or any(kwargs.get(name) for name in ("image_path", "last_image_path")):
             # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
             # R30-agnostic: preprocessing is boundary I/O feeding both engines).
             from neurobrix.core.module.vision.input_processor import prepare_image_inputs
             from neurobrix.core.runtime_values import resolve
             inputs.update(prepare_image_inputs(
                 self._pkg.topology, self._pkg.manifest.get("model_name"),
-                kwargs.pop("image_path", None), self._container._cache_path,
+                kwargs.pop("image_path", None), cache_path,
                 height=kwargs.get("height"), width=kwargs.get("width"),
                 num_frames=resolve("num_frames", None, self._pkg.defaults,
                                    extra=[("the request", kwargs.get("num_frames"))], default=None),
-                last_image_path=kwargs.pop("last_image_path", None), video_path=kwargs.pop("video", None),
+                last_image_path=kwargs.pop("last_image_path", None), video_path=video_path,
                 video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None)))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
@@ -515,6 +517,13 @@ class InferenceEngine:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
             inputs["global.seed"] = kwargs["seed"]
+        from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
+        _defaults = self._pkg.defaults or {}
+        _h = inputs.get("global.height", _defaults.get("height"))
+        _w = inputs.get("global.width", _defaults.get("width"))
+        _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        prepare_vace_inputs(cache_path, self._pkg.topology, _defaults, self._pkg.manifest.get("model_name") or "the container",
+                            inputs, height=_h, width=_w, num_frames=_nf, video_path=video_path, mask_path=mask_path)
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
 

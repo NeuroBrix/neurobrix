@@ -69,18 +69,24 @@ def image_guidance_schedule_of(cache_path: Any, component: str) -> Optional[str]
     return read_fact(config, "image_guidance_schedule", where=where, kind=str, allowed=IMAGE_GUIDANCE_SCHEDULES)
 
 
-def guidance_passes_of(cache_path: Any, topology: dict, scale: Optional[float], image: bool) -> int:
+def guidance_passes_of(cache_path: Any, topology: dict, scale: Optional[float], image: bool,
+                       low_noise_scale: Optional[float] = None) -> int:
     """The passes one diffusion step makes, the ONE count of the engines and of their plans: one where no denoiser guides
     by two passes, or where `scale` leaves the prompt's prediction as it is (`guides_at`); [negative, prompt] elsewhere;
     and before them the negative one without the image when an image is given to a denoiser its creator guides by the
     image too, which pulls whatever the prompt's scale. With no scale at all the step is counted guided: the engine
-    refuses it by name before it runs."""
+    refuses it by name before it runs. `low_noise_scale`: the scale of the expert of the low noise, in a model that
+    switches denoiser along its schedule; its steps are counted by the expert that makes the most passes."""
     if guidance_mode_of(cache_path, topology) != "cfg":
         return 1
     denoisers = topology["flow"]["loop"]["components"]
     if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]):
         return 3
-    return 2 if scale is None or any([guides_at(cache_path, c, scale) for c in denoisers]) else 1
+    if scale is None:
+        return 2
+    low_noise = [c for c in denoisers if low_noise_scale is not None
+                 and topology["components"][c].get("role") == "denoiser_low_noise"]
+    return 2 if any([guides_at(cache_path, c, low_noise_scale if c in low_noise else scale) for c in denoisers]) else 1
 
 
 def _linspace(start: float, end: float, count: int) -> np.ndarray:
@@ -198,11 +204,13 @@ class CFGSteps:
         extract_primary_output_fn: Callable[[str, Any], Any],
         guidance_scale: float = 7.5,
         mode: CFGMode = CFGMode.BATCHED,
+        guidance_scale_2: Optional[float] = None,
     ):
         self._ctx = ctx
         self._execute_component = execute_component_fn
         self._extract_primary_output = extract_primary_output_fn
         self.guidance_scale = guidance_scale
+        self.guidance_scale_2 = guidance_scale_2
         self.mode = mode
         self._cfg_formulas: dict = {}
 

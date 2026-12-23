@@ -407,7 +407,7 @@ def test_the_video_route_reads_a_video_where_the_model_makes_one_from_it(monkeyp
     assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
     monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "v2v"]}})
     routes.videos_generations(door, None, {**body, "strength": 0.5})
-    assert seen[1][0] == "v2v" and seen[1][1]["video"].endswith(".mp4") and seen[1][1]["strength"] == 0.5
+    assert seen[1][0] == "v2v" and seen[1][1]["video_path"].endswith(".mp4") and seen[1][1]["strength"] == 0.5
     with pytest.raises(errors.ApiError, match="`strength`") as refused:
         routes.videos_generations(door, None, {**body, "strength": 9})
     assert refused.value.status == 400 and len(seen) == 2

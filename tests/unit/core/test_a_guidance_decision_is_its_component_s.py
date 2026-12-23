@@ -139,7 +139,7 @@ def test_denoisers_that_agree_take_one_decision(tmp_path):
     for name in ("transformer", "transformer_2"):
         _profile(tmp_path, name, guidance_mode="cfg", cfg_formula="uncond_plus_scale_diff")
     assert guidance_mode_of(tmp_path, DIFFUSION) == "cfg"
-    assert guidance_cascade(DIFFUSION, {"guidance_scale": 5.0}, None, tmp_path) == (5.0, True)
+    assert guidance_cascade(DIFFUSION, {"guidance_scale": 5.0, "boundary_ratio": None}, None, tmp_path) == (5.0, True)
 
 
 def test_a_loop_with_no_denoiser_is_refused_by_name(tmp_path):

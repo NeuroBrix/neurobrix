@@ -83,7 +83,7 @@ def _japanese(dictionary):
     """misaki's own Japanese, with MeCab on the dictionary given: `fugashi` opens the one a package `unidic` names."""
     from types import SimpleNamespace
     sys.modules["unidic"] = SimpleNamespace(DICDIR=dictionary)
-    sys.modules["mojimoji"] = Widths
+    sys.modules["mojimoji"] = SimpleNamespace(zen_to_han=Widths.zen_to_han, han_to_zen=Widths.han_to_zen)
     from misaki.cutlet import Cutlet                 # what `misaki.ja.JAG2P` calls, without the program it opens beside
     return Cutlet()
 

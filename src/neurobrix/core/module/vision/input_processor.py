@@ -16,6 +16,7 @@ from neurobrix.core.module.vision.photo import photo_size, read_photo
 from neurobrix.core.module.vision.visual import clip_view_np, read_visual
 from neurobrix.core.flow.picture_start import picture_start
 from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES, PLACES, clip_conditioning, told_clip
+from neurobrix.core.runtime.resolution.vace_spec import declaration as vace_declaration
 
 
 def find_upscale_input_variable(topology: dict) -> str:
@@ -279,6 +280,8 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # pop it before the runtime sees the dict.
         return {find_upscale_input_variable(topology): tensor, "_upscale_orig_hw": orig_hw}
 
+    if video_path and vace_declaration(cache_path, topology, model_name) is not None:
+        return {}                            # a clip edited under a mask is built with it (`vace_inputs`)
     if video_path and (image_path or last_image_path):
         raise RuntimeError("ZERO FALLBACK: --video and --input-image or --last-image cannot be combined in the same run; "
                            "pass the video or the images.")

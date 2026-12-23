@@ -28,17 +28,22 @@ class _Resolver(SimpleNamespace):
         return self.resolved.get(name, default)
 
 
-def _engine_guides(branch, root, scale, **resolved):
+def _defaults(scale, low):
+    """A model of one denoiser, or of two experts, the second guided at `low` unless the request says otherwise."""
+    return {"guidance_scale": scale, **({"boundary_ratio": None} if low is None else {"boundary_ratio": 0.9, "guidance_scale_2": low})}
+
+
+def _engine_guides(branch, root, scale, low=None, topology=TOPOLOGY, **resolved):
     module, name = BRANCHES[branch]
     ctx = SimpleNamespace(
-        pkg=SimpleNamespace(topology=TOPOLOGY, defaults={"guidance_scale": scale}, cache_path=root, manifest={}),
+        pkg=SimpleNamespace(topology=topology, defaults=_defaults(scale, low), cache_path=root, manifest={}),
         variable_resolver=_Resolver(resolved={f"global.{k}": v for k, v in resolved.items()}))
     return getattr(importlib.import_module(module), name).from_topology(ctx, None, None).is_enabled
 
 
-def _plan(branch, root, scale, topology=TOPOLOGY, **asked):
+def _plan(branch, root, scale, topology=TOPOLOGY, low=None, **asked):
     config = importlib.import_module(f"neurobrix.{branch}.prism.request_config")
-    return config.request_batch(SimpleNamespace(**asked), {"guidance_scale": scale}, 1, topology, root)
+    return config.request_batch(SimpleNamespace(**asked), _defaults(scale, low), 1, topology, root)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
@@ -69,6 +74,21 @@ def test_the_plan_reads_the_scale_under_the_names_the_request_gives_it(branch, t
         assert _plan(branch, root, 5.0, topology) == (2, 2)
         for asked in ({"cfg": 1.0}, {"guidance_scale": 1.0}, {"set": ["global.seed=3", "global.guidance_scale=1.0"], "cfg": 4.0}):
             assert _plan(branch, root, 5.0, topology, **asked) == (1, None), asked
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+@pytest.mark.parametrize("scale, low, asked, passes", [
+    (5.0, 5.0, {}, 2), (1.0, 1.0, {}, 1), (1.0, 3.0, {}, 2), (3.0, 1.0, {}, 2), (5.0, 5.0, {"cfg": 1.0}, 1),
+    (5.0, 5.0, {"cfg": 1.0, "cfg_2": 2.0}, 2), (1.0, 5.0, {"cfg_2": 1.0}, 1),
+    (1.0, 5.0, {"set": ["global.guidance_scale_2=1.0"]}, 1)])
+def test_each_expert_of_a_model_of_two_is_counted_at_its_own_scale(branch, scale, low, asked, passes, tmp_path):
+    root = _container(tmp_path, cfg_formula=SUM)
+    # the order of the loop decides nothing: an expert is known by its role
+    topology = {"flow": {"type": "iterative_process", "loop": {"components": ["low", "high"]}},
+                "components": {"high": {"role": "denoiser"}, "low": {"role": "denoiser_low_noise"}}}
+    assert _plan(branch, root, scale, topology, low, **asked) == (passes, passes if passes > 1 else None)
+    said = {"guidance_scale": asked.get("cfg"), "guidance_scale_2": asked.get("cfg_2", 1.0 if "set" in asked else None)}
+    assert _engine_guides(branch, root, scale, low, topology, **said) is (passes > 1)
 
 
 def test_one_denoiser_that_guides_is_enough_and_a_bound_is_a_number(tmp_path):

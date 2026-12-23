@@ -537,7 +537,7 @@ class BPETokenizer:
 
 class _ChatTemplated:
     """The chat template of a tokenizer's container (`_chat_template`, null when it has none), rendered as its creator
-    renders it. `_rendered_ids`: the ids of a rendered text, whose special tokens the template wrote."""
+    renders it."""
 
     def _as_plain_text(self, messages):
         """The messages as the template receives them; a tokenizer whose creator never reads a special token in a user's
@@ -602,7 +602,7 @@ class _ChatTemplated:
 
         # The template has written every special token it wants (its own BOS, or none): encoded as the vendor's
         # apply_chat_template does, with no special token added (transformers: add_special_tokens=False)
-        return self._rendered_ids(formatted)
+        return self.encode(formatted, add_special_tokens=False)
 
 
 class HFTokenizer(_ChatTemplated):
@@ -651,9 +651,6 @@ class HFTokenizer(_ChatTemplated):
         self._eos_id = facts.eos_token_id
         self._bos_id = facts.bos_token_id
         self._chat_template = facts.chat_template
-
-    def _rendered_ids(self, formatted: str) -> List[int]:
-        return self._tokenizer.encode(formatted, add_special_tokens=False).ids
 
     def encode(
         self,
@@ -869,9 +866,6 @@ class TekkenTokenizer(_ChatTemplated):
                 return {key: plain(item) for key, item in value.items()}
             return [plain(item) for item in value] if isinstance(value, list) else value
         return plain(messages)
-
-    def _rendered_ids(self, formatted: str) -> List[int]:
-        return self.encode(formatted, add_special_tokens=False)
 
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
         """The ids of `text`: each special token written in it is its id, what stands between two is encoded alone, as the

@@ -56,7 +56,7 @@ def test_the_istft_is_the_inverse_dft_over_its_frames(tl_dot_gemms):
     out, unhandled = _launches("aten::istft", args, [1, 9, 4801])
     assert not D.unplaced(unhandled), unhandled
     b = LK.bucket_of
-    assert out == [(LK.MATMUL, (b("M", 4801), 16, 9, True, False, "fp32", "fp32", "fp32"))]
+    assert out == [(LK.MATMUL, (b("gemm_rows", 4801), 16, 9, True, False, "fp32", "fp32", "fp32"))]
     out2, _ = _launches("aten::istft", args, [9, 4801])              # a 2-D spectrum: one row
     assert out2 == out
 
@@ -69,4 +69,4 @@ def test_a_power_of_two_stft_forms_no_key_and_another_forms_one(tl_dot_gemms):
     assert not D.unplaced(unhandled), unhandled
     frames = (22096 - 20) // 5 + 1
     b = LK.bucket_of
-    assert out == [(LK.MATMUL, (b("M", 2 * frames), 11, 20, True, False, "fp32", "fp32", "fp32"))]
+    assert out == [(LK.MATMUL, (b("gemm_rows", 2 * frames), 11, 20, True, False, "fp32", "fp32", "fp32"))]

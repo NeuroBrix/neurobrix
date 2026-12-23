@@ -6,9 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-import numpy as np
 
-from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.runtime.connections import index_connections, output_extents, split_port
 
 Graphs = Callable[[str], Mapping[str, Any]]

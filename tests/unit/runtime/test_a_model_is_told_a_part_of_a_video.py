@@ -323,7 +323,7 @@ def test_every_door_plans_the_part_told(tmp_path, monkeypatch, branch):
         return request_plan.input_config_of(params, planned, json.loads((root / "runtime/defaults.json").read_text()), topology,
                                             root, False)
     assert served() is None
-    asked = served(video="a.mp4", video_at="end", video_frames=9)
+    asked = served(video_path="a.mp4", video_at="end", video_frames=9)
     assert (asked.told_frames, asked.batch_size, asked.guidance_passes) == (9, 3, 3)
     given = SimpleNamespace(video="a.mp4", video_at="end", video_frames=9)
     request = plan._build_plan_args(plan._overrides_from_args(given))

@@ -62,7 +62,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
          "speaker": "--speaker", "no_voice": "--no-voice", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
-         "image_cfg": "--image-cfg",
+         "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
@@ -80,7 +80,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
          "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
 #: The names the served requests carry for the same options.
-SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
+SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
@@ -107,6 +107,8 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
 
 
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    if _is_vace(m) and bool(given.get("video")):
+        return False
     if m.family == "upscaler":
         return True
     if m.vlm:
@@ -118,6 +120,8 @@ def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
+    if _is_vace(m) and bool(given.get("video")):
+        return False
     from neurobrix.core.runtime.resolution.i2v_spec import takes_a_last_image
     return takes_a_last_image(m.cache_path, m.topology, m.name)
 
@@ -161,9 +165,27 @@ def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
     return has_vae_encoder(m.topology) is not None
 
 
+def _is_vace(m: Model) -> bool:
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
+    return declaration(m.cache_path, m.topology, m.name) is not None
+
+
 def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
-    return has_inpaint_mask_input(m.topology)
+    return has_inpaint_mask_input(m.topology) or (_is_vace(m) and bool(given.get("video")))
+
+
+def _reads_video_shape(m: Model, given: Mapping[str, Any]) -> bool:
+    return not (_is_vace(m) and bool(given.get("video")))
+
+
+def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
+    from neurobrix.core.runtime.request_runs import denoiser_experts
+    if m.flow.get("type") != DIFFUSION_FLOW or guidance_mode_of(m.cache_path, m.topology) != "cfg":
+        return False
+    loop = list(((m.flow.get("loop") or {}).get("components") or ()))
+    return bool(loop) and denoiser_experts(m.topology, m.defaults, loop) is not None
 
 
 def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
@@ -309,14 +331,13 @@ def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
-    """A negative prompt has a pass of its own only where the denoisers make more than one at the request's scale."""
-    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_passes_of
-    from neurobrix.core.guidance_cascade import asked_scale
+    """A negative prompt has a pass of its own only where a denoiser makes more than one at the request's scales."""
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW
+    from neurobrix.core.guidance_cascade import asked_scales, diffusion_passes
     if m.flow.get("type") != DIFFUSION_FLOW:
         return False
-    scale = asked_scale(given)
     images = _starts_from_an_image(m, given) or "video" in given
-    return guidance_passes_of(m.cache_path, m.topology, m.defaults.get("guidance_scale") if scale is None else scale, images) > 1
+    return diffusion_passes(m.cache_path, m.topology, m.defaults, asked_scales(given), images) > 1
 
 
 #: What the container decides beyond its family's list.
@@ -332,7 +353,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "video_at": _chooses_its_part, "video_frames": _chooses_its_part,
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
-    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
+    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
