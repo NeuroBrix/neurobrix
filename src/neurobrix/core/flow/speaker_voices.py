@@ -74,12 +74,14 @@ def _asked(request: Mapping[str, Any], name: str) -> Any:
 
 
 def _known_voice(name: str, named: List[str]) -> str:
-    """The container's voice `name` stands for: its whole name, or a part of it, whatever the case."""
-    found = name if name in named else next((voice for voice in named if name.lower() in voice.lower()), None)
+    """The container's voice `name` stands for, as its creator finds it: its whole name, else the first whose name holds
+    `name` or is held by it, whatever the case, else the first of all, said."""
+    if name in named:
+        return name
+    found = next((voice for voice in named if name.lower() in voice.lower() or voice.lower() in name.lower()), None)
     if found is None:
-        raise RuntimeError(f"ZERO FALLBACK: no voice of this model is called {name!r}: name one with --speaker "
-                           f"({', '.join(named)}) or give one to copy with --reference-audio.")
-    return found
+        log.info(f"no voice of this model is called {name!r} ({', '.join(named)}): {named[0]} speaks in its place")
+    return found or named[0]
 
 
 def _levelled(sound: np.ndarray, member: Mapping[str, Any]) -> np.ndarray:
@@ -118,6 +120,8 @@ def voices_of(topology: Mapping[str, Any], cache_path, defaults: Mapping[str, An
     if unheard := [n + 1 for n in range(len(readers)) if n not in speakers]:
         log.info(f"voice {', '.join(map(str, unheard))} of the request: no speaker of the text has that number, ignored")
     own = read_fact(defaults, "voice", where=DEFAULTS, kind=str)
+    if readers and (without := [n + 1 for n in speakers if n >= len(readers)]):
+        log.info(f"no voice is given for speaker {', '.join(map(str, without))}: {own} speaks for each")
     return [(speaker, _levelled(readers[speaker]() if speaker < len(readers) else _provided(cache_path, prefix, own), member))
             for speaker in speakers]
 

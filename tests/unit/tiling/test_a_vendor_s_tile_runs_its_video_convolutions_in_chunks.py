@@ -39,6 +39,18 @@ def test_a_convolution_is_priced_as_the_path_it_takes():
     assert wide == _held(conv3d_cost, BIG, WEIGHT, dtype="float32")
 
 
+@pytest.mark.parametrize("dtype, two_bytes", [("float16", "float16"), ("bfloat16", "bfloat16"), ("float32", "float16"), (None, "float16")])
+def test_a_convolution_is_priced_as_its_graph_states_it(monkeypatch, dtype, two_bytes):
+    """Its bias, and the half its two bytes are: the component's own, fp16 where it computes wider."""
+    met = []
+    monkeypatch.setattr("nbxtensor.tuning.conv3d_cost", lambda x, w, s, p, d, groups, bias, out, unit: met.append(
+        (x.dtype, out, groups, bias, unit)) or SimpleNamespace(peak_bytes=10 * unit, outputs=[SimpleNamespace(nbytes=4)]))
+    priced = C3.DeclaredWorkspace([1, 3, 2], dtype)
+    assert priced(BIG, WEIGHT, dict(CONV, op_uid="a"), 2, 2) == 26           # the dearest card's, less its result
+    priced(BIG, WEIGHT, dict(CONV, op_uid="b", has_bias=False, groups=2), 2, 4)
+    assert met[1] == (two_bytes, two_bytes, 1, True, 3) and met[3] == (two_bytes, "float32", 2, False, 1)
+
+
 def test_the_ones_that_hold_as_much_go_with_it_and_a_small_one_stays_whole():
     priced = C3.DeclaredWorkspace([None], "float16", ["done"])
     larger, small = (1, 256, 140, 258, 258), (1, 16, 5, 30, 30)
@@ -82,7 +94,9 @@ def test_a_whole_component_cuts_the_convolutions_over_its_budget():
         graph["tensors"].update({uid + "x": {"shape": x}, uid + "w": {"shape": w}})
         graph["execution_order"].append(uid)
     graph["ops"]["add"] = {"op_type": "aten::add", "input_tensor_ids": ["bigx", "bigx"]}
-    graph["execution_order"].append("add")
+    graph["ops"]["mix"] = {"op_type": "aten::matmul", "input_tensor_ids": ["bigx", "bigw"]}      # five axes, and no convolution
+    graph["ops"]["fed"] = {"op_type": "aten::convolution", "input_tensor_ids": ["bigx"]}         # its weight is no tensor
+    graph["execution_order"] += ["add", "mix", "fed"]
     sized = SimpleNamespace(_resolve_shape=lambda meta, symbols: meta["shape"])
     need, _frame = tiling_sizes().conv3d_need(BIG, WEIGHT, 1, [0, 1, 1], 1, 2, 2)
     assert C3.over_the_op_budget(graph, sized, {}, 2, need - 1) == ["big"]
@@ -119,12 +133,17 @@ def _convolution(channels):
                 "expressions": {}}}
 
 
-def _planned(tmp_path, monkeypatch, budget_mb=None):
+def _v100():
     from neurobrix.triton.prism.loader import load_profile
+    return load_profile("v100-32g")
+
+
+def _planned(tmp_path, monkeypatch, budget_mb=None):
     if not (tmp_path / "components").exists():
         _write(tmp_path, "vae", _convolution(2048), dict(RAMP, **ABOVE))
     s, container, memory = _solver("triton", tmp_path, monkeypatch, (60, 90), frames=1601)
-    s._planned_profile = profile = load_profile("v100-32g")
+    s._planned_profile = profile = _v100()
+    s._container_of_the_test = container
     if budget_mb is not None:
         monkeypatch.setattr(s, "_tile_budget", lambda name, beside: budget_mb * MB)
     s._declared_streams(container, memory, profile)
@@ -139,6 +158,31 @@ def test_the_plan_names_the_convolutions_it_priced_in_chunks(tmp_path, monkeypat
     saved = [_held(c, tile, (2048, 2048, 3, 3, 3), padding=(1, 1, 1)) for c in (conv3d_cost, conv3d_chunked_cost)]
     # the graph's convolution has no bias: the two paths lose the same buffer or none by it
     assert 0 < whole["tiled_activation_bytes"] - cut["tiled_activation_bytes"] <= saved[0]
+
+
+def test_the_room_of_a_tile_leaves_the_images_held_beside_it(tmp_path, monkeypatch):
+    """What the plan counts beside the tile (its ends, and the seam it keeps to blend) is what the tile's room leaves."""
+    held, cut = [], C3.of_a_tile
+    monkeypatch.setattr(C3, "of_a_tile", lambda walk, room: held.append((room, *cut(walk, room))) or held[-1][1:])
+    _write(tmp_path, "vae", _convolution(2048), dict(RAMP, **ABOVE))
+    s, container, memory = _solver("triton", tmp_path, monkeypatch, (60, 90), frames=161)
+    monkeypatch.setattr(s, "_tile_budget", lambda name, beside: -beside)
+    s._planned_profile = profile = _v100()
+    s._declared_streams(container, memory, profile)
+    (room, _names, peak), = held
+    assert -room == s._component_tiling["vae"]["tiled_activation_bytes"] - peak
+
+
+def test_a_component_tiled_op_by_op_is_priced_with_its_convolutions_as_they_run(tmp_path, monkeypatch):
+    from neurobrix.triton.prism.profiler import InputConfig
+    s, _spec = _planned(tmp_path, monkeypatch)
+    s._container_of_the_test.cache_path = tmp_path
+    s._neural_components = [SimpleNamespace(name="vae", graph=_convolution(2048), weights_index=None)]
+    asked = InputConfig(batch_size=1, height=480, width=720, num_frames=161, vae_scale=8, temporal_compression=4)
+    whole, cut = OpLevelTilingPlan("vae"), OpLevelTilingPlan("vae")
+    cut.add_conv3d_chunk("conv")
+    held = [s._tiled_peak_bytes(s._container_of_the_test, "vae", plan, s._profile, asked)[0] for plan in (whole, cut)]
+    assert held[1] < held[0]
 
 
 def test_the_solved_plan_hands_the_run_the_convolutions_of_the_tile(tmp_path, monkeypatch):
@@ -168,7 +212,9 @@ def test_the_solved_plan_hands_the_run_the_convolutions_of_the_tile(tmp_path, mo
         (root / path).write_text(json.dumps(held))
     monkeypatch.setattr(PrismSolver, "_tile_budget", lambda self, name, beside: 1 * MB)
     request = InputConfig(batch_size=1, height=480, width=720, num_frames=161, vae_scale=8, temporal_compression=4)
-    plan = PrismSolver().solve_smart(NBXContainer.load(str(root)), profile(V100_32GB), request, mode="triton")
+    solver = PrismSolver()
+    plan = solver.solve_smart(NBXContainer.load(str(root)), profile(V100_32GB), request, mode="triton")
+    assert solver._unmeasured == {"vae"}                         # fp16, and no record of its magnitudes
     assert plan.component_tiling["vae"]["conv3d_chunks"] == ["conv"]
     assert plan.runtime_op_tiling["vae"].conv3d_chunks == ["conv"]
     assert "1 3-D convolutions in chunks of frames" in explain_plan(plan)
@@ -180,6 +226,8 @@ def test_a_tile_is_held_beside_the_weights_and_the_clip_as_the_arena_holds_them(
     card = min(d.memory_mb for d in s._profile.devices) * MB
     room = tiling_sizes().op_budget_bytes(int(card), 1 * MB)                      # the memory stub's one MB of weights
     assert s._tile_budget("vae", 5 * MB) == pytest.approx(room / s._triton_arena_factor() - 5 * MB)
+    s._profile = SimpleNamespace(devices=[SimpleNamespace(memory_mb=m) for m in (32000, 16000)])      # the smallest card's
+    assert s._tile_budget("vae", 0) == pytest.approx(tiling_sizes().op_budget_bytes(16000 * MB, 1 * MB) / s._triton_arena_factor())
     s._profile = None
     assert s._tile_budget("vae", 5 * MB) == float("inf")
 

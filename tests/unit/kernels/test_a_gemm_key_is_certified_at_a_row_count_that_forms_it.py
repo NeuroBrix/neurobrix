@@ -30,13 +30,13 @@ def test_every_keyed_bucket_s_representative_forms_its_key(bound_profile):
     from nbxtensor import DType as D
     checked = 0
     for a, b in ((D.float32, D.float32), (D.float16, D.float16), (D.float32, D.float16)):
-        buckets = sorted({LK.bucket_of("M", m) for m in range(5, 600)})
+        buckets = sorted({LK.bucket_of("gemm_rows", m) for m in range(5, 600)})
         for mb in buckets:
             m = LK.gemm_row_representative(mb, a, b)
             if m is None:                                        # the unit takes every row of the bucket: no key
-                assert all(LK.matrix_unit_takes(a, b, r) for r in range(5, 600) if LK.bucket_of("M", r) == mb)
+                assert all(LK.matrix_unit_takes(a, b, r) for r in range(5, 600) if LK.bucket_of("gemm_rows", r) == mb)
                 continue
-            assert LK.bucket_of("M", m) == mb and not LK.matrix_unit_takes(a, b, m)
+            assert LK.bucket_of("gemm_rows", m) == mb and not LK.matrix_unit_takes(a, b, m)
             keys = LK.mm_launches(m, 64, 64, a, b, native_bf16=False)
             assert keys and all(k[1][0] == mb for k in keys), (a, b, mb, m, keys)
             checked += 1
@@ -76,5 +76,5 @@ def test_a_batched_gemm_of_a_few_rows_is_certified_at_its_own_rows(apple_profile
             mb = keys[0][1][0]
             assert mb <= 4, (m, mb)
             r = LK.gemm_row_representative(mb, d, d)
-            assert r is not None and LK.bucket_of("M", r) == mb, (m, mb, r)
+            assert r is not None and LK.bucket_of("gemm_rows", r) == mb, (m, mb, r)
             assert LK.bmm_launches(r, 128, 128, d, d, native_bf16=True)[0][1] == keys[0][1]

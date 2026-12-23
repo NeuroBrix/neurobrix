@@ -49,7 +49,8 @@ def _the_plan_counts_every_pass(request_batch, root):
     assert planned(sana) == (6, 2)
     assert planned(sana, pag_scale=2.0) == (9, 3)
     assert planned(sana, pag_scale=0.0) == (6, 2)
-    assert planned(sana, pag_scale=2.0, cfg=1.0) == (3, None)       # an unguided step skips no attention
+    assert planned(sana, pag_scale=2.0, cfg=1.0) == (9, 3)          # it guides at the text's neutral scale too (NVlabs/Sana)
+    assert planned(sana, pag_scale=0.0, cfg=1.0) == (3, None)
     assert planned({**sana, "guidances": {**sana["guidances"], "default": "skipped_attention"}}) == (9, 3)
     _denoiser(root, "embedded")
     flex = {"guidance_scale": 3.5, "guidances": {"default": "embedded", "embedded": {}, "classifier_free": {

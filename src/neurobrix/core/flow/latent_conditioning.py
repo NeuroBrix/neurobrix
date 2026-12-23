@@ -54,6 +54,14 @@ def has_vace_control(
     return declaration(cache_path, topology, model_name or "the container") is not None
 
 
+def starts_from_noised_latents(cache_path: Any, topology: Mapping[str, Any], model_name: str, mode: Optional[str]) -> bool:
+    """Whether a run in `mode` starts from the latents of the image or the video given, noised as far as its strength says:
+    a model told by a control, or told the video apart from the noise, starts from the noise alone and reads no strength."""
+    from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
+    return (mode in ("img2img", "v2v") and not has_vace_control(cache_path, topology, model_name)
+            and clip_conditioning(cache_path, topology, model_name) is None)
+
+
 def strength_of(asked: Optional[float], defaults: Mapping[str, Any], *, zero: bool) -> Optional[float]:
     """How far a request noises the latents it starts from: its own `--strength`, else the container's (contract 2.8
     `strength`, null for a creator that states none), None when neither says. `zero`: whether the model takes 0."""

@@ -86,7 +86,7 @@ def over_the_op_budget(graph: Mapping[str, Any], profiler, symbols, dtype_bytes:
             continue
         stride, padding, dilation, _groups = (graph_argument(at, *one) for one in _ARGUMENTS)
         need, _frame = conv3d_need(x, w, stride, padding, dilation, dtype_bytes, dtype_bytes)
-        if need and need > budget_bytes:
+        if need > budget_bytes:
             out.append(uid)
     return out
 

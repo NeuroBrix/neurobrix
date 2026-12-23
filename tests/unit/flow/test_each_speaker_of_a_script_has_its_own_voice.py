@@ -70,9 +70,21 @@ def test_a_whole_name_wins_over_a_longer_one_that_holds_it():
     assert SV._known_voice("Bob", ["Bobby", "Bob"]) == "Bob" and SV._known_voice("bo", ["Bobby", "Bob"]) == "Bobby"
 
 
-def test_a_voice_the_container_has_not_is_refused_with_those_it_has(tmp_path):
-    with pytest.raises(RuntimeError, match="called 'Carl'.*en-Ana_woman, en-Bob_man"):
-        _voices(speaking(tmp_path), speaker=["Bob", "Carl"])
+def test_a_voice_is_found_as_its_creator_finds_it(tmp_path, caplog):
+    speaking(tmp_path)
+    with caplog.at_level("INFO"):
+        assert _voices(tmp_path, speaker="en-Bob_man_v2") == {0: BOB}           # the name given holds the voice's
+        assert not caplog.records
+        assert _voices(tmp_path, (0, 1), speaker=["Bob", "Carl"]) == {0: BOB, 1: ANA}        # else the first, said
+        assert "called 'Carl' (en-Ana_woman, en-Bob_man): en-Ana_woman speaks" in caplog.text
+
+
+def test_the_speakers_given_no_voice_are_said(tmp_path, caplog):
+    speaking(tmp_path)
+    with caplog.at_level("INFO"):
+        assert _voices(tmp_path, (0, 1, 2)) == {0: ANA, 1: ANA, 2: ANA} and not caplog.records      # none was given
+        assert _voices(tmp_path, (0, 1, 2), speaker="Bob") == {0: BOB, 1: ANA, 2: ANA}
+        assert "no voice is given for speaker 2, 3: en-Ana_woman speaks for each" in caplog.text
 
 
 def test_the_nth_voice_is_the_nth_speaker_s_sounds_before_names(tmp_path, caplog):
@@ -187,11 +199,12 @@ def _flow(branch, root, fed):
     return flow, up, read
 
 
+@pytest.mark.parametrize("voices, frames", [(["Bob", "Ana"], (1, 3)), (["Ana", "Bob"], (3, 1))])      # three samples, ten
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_a_voice_is_drawn_around_its_mean_and_stands_in_its_places(branch, tmp_path, unarmed):
+def test_a_voice_is_drawn_around_its_mean_and_stands_in_its_places(branch, voices, frames, tmp_path, unarmed):
     import torch
     speaking(tmp_path)
-    _, script = _script(tmp_path, "Speaker 1: a\nSpeaker 2: b", speaker=["Bob", "Ana"])
+    _, script = _script(tmp_path, "Speaker 1: a\nSpeaker 2: b", speaker=voices)
     Stream(branch).arm(7)
     fed = {}
     flow, up, read = _flow(branch, tmp_path, fed)
@@ -202,7 +215,7 @@ def test_a_voice_is_drawn_around_its_mean_and_stands_in_its_places(branch, tmp_p
     far = torch.randn(2, generator=drawn, dtype=torch.bfloat16).float().numpy() * FAR
     noise = torch.randn(2, 3, VAE, generator=drawn, dtype=torch.bfloat16).float().numpy()
     latents = (np.arange(12).reshape(2, 3, VAE) + far[:, None, None] * noise + BIAS) * SCALING
-    rows = np.concatenate([latents[0, :1], latents[1, :3]])                       # three samples, then ten
+    rows = np.concatenate([latents[0, :frames[0]], latents[1, :frames[1]]])
     want = table.copy()
     want[0, script.places] = np.concatenate([rows, 2 * rows], -1)
     np.testing.assert_allclose(got, want, rtol=1e-5)

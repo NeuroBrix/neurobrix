@@ -357,6 +357,7 @@ def test_a_language_read_with_a_dictionary_names_its_version(tmp_path):
 def test_japanese_is_refused_without_its_dictionary_and_another_language_is_not(tmp_path, child, monkeypatch):
     (tmp_path / "home").mkdir()
     monkeypatch.setenv("NEUROBRIX_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(brick.dictionaries, "has_its_reader", lambda: True)
     child("0.9.4")
     facts = _facts(tmp_path, **JAPANESE_BLOCK)
     assert brick.language_asked("en-us", facts) == "a"

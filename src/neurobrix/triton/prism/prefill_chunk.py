@@ -76,7 +76,8 @@ def choose(record: Optional[Dict], candidates: List[int], turn_rows: int, served
 
 
 def certified_times(vendor: str, profile: str, memory_gb: Optional[int]) -> Served:
-    """The certified best time (ms) of a key on this memory class, or None when the directory does not serve it."""
+    """The certified best time (ms) of a key on this memory class, or None when the directory does not serve it: the
+    matrix unit's where the entry names its tile, for that is what the launch runs."""
     from nbxtensor import tuning as _tuning
     AC = _tuning.certified()
     generator = AC.running_generator()      # asked once: a plan prices thousands of keys
@@ -85,7 +86,7 @@ def certified_times(vendor: str, profile: str, memory_gb: Optional[int]) -> Serv
         cert = AC.served_certification(vendor, profile, kernel, dtype, key, memory_gb, generator=generator)
         if cert is None:
             return None
-        ms = (cert.get("proof") or {}).get("best_ms")
+        ms = (cert.get("unit") or cert.get("proof") or {}).get("best_ms")
         return float(ms) if ms is not None else None
     return served
 

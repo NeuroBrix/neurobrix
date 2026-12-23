@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
+- YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
+- Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
+
 
 ### Added
 - **VACE video/mask control, serving, `control_scale`, and dual-expert `guidance_scale_2`** on both branches, CLI (`run`), and HTTP serving (`/v1/videos/generations`): VACE `--video` now follows the creator's aspect-preserving source-clip sizing, `spread_to_last` frame sampling, rotation, all-active video-only mask, greyscale mask preservation in folded masks, single-image mask broadcast, and first/last image conditioning through one shared brick used by both CLI and serving; `--control-scale` / `control_scale` reads `runtime/defaults.json` `control_scale` with no silent default; dual-expert video models honor `--cfg-2` / `guidance_scale_2` for the low-noise expert (`t < boundary`), apply `--cfg` alone to both experts, and run a single pass when neither scale guides.
@@ -19,8 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A model that hears answers a text alone**, a question about a sound, or transcribes the sound, as its creator's
   program does; the part of the model that serves the sound is set aside for a text.
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
-  where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
-  (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+  where the model's creator offers it.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
@@ -42,6 +46,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A video decoded in its creator's tiles fits larger requests on one card: the convolutions a tile's memory peaks at run
   a few images at a time, with the same result, and the plan counts them as they run. A refusal names `neurobrix
   calibrate` when measuring the model on a smaller request would make room.
+- **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
+  own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
+  A product with a single tile has nothing to choose and asks for no certified setting.
+- **Far fewer settings to certify**: each kernel family classes its lengths by the fraction of an octave it was measured to
+  need. For the matrix products, norms, softmax, reductions and paged decodes the tables hold 7549 keys where they held 19052
+  (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
+- **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
+  A certificate without it is still served.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
+- A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
+- **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
+  repeated, so a part asked at its end was not its end.
+- A video model told a part of a clip (`--video-at`, `--video-frames`) starts from noise alone and asks for no `--strength`;
+  over HTTP, a part it cannot be told is answered 400 with the name of the field.
+- Perturbed-attention guidance (`--pag-scale`) also guides when `--cfg` is 1.0.
+- A transcription asked with several beams (`--beam-size`) never writes the ids its model forbids.
+- A voice asked by a name the model does not have is matched as the model's creator matches it, and the voice that speaks is
+  said; so is the voice of a speaker that was given none.
+- `neurobrix setup --plan-only` names the dictionaries it would install and installs none, and `--json` lists them; one
+  model that cannot be read no longer stops the setup of the others.
+- Japanese asks for Python 3.14 or older, on x86-64 where the system is Windows: elsewhere the request is refused by name.
 - **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
   to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
   before the run, not only when their option is written.
@@ -86,6 +111,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version, and says so when it starts.
 - A component run in slices sums what each slice contributes in 32 bits from its first launch: the first slice ran once in
   half precision for nothing, under a setting no certificate covers.
+- What a model's creator computes in 64-bit floats is computed in 64 bits on every card that has them, on both engines:
+  the positions of Flex.1-alpha, Z-Image-Turbo, PixArt and Sana 4K, the rotation of Wan 2.1. On a chip without them (Apple's),
+  the table goes where its creator computes it, as the container says: on the processor, in 64 bits or in 32, or on the chip,
+  in 32, with a line that says so. A 64-bit value a model stores or is handed is read there in 32 bits in the operation by
+  operation mode too, which stopped on it.
 - A request for speech that brings no recording is planned without the two encoders that copy a voice.
 - A model that answers aloud in voices of its own, given `--reference-audio` and `--reference-text`, says the prompt as it is
   written in the voice of the recording and does not answer it; one line says so, and names what such a request leaves
@@ -207,7 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   position. What a run goes back to at each step or each segment stays loaded, whatever its name.
 - **A model that answers about an image or a video sees it as its creator prepares it, on both engines.** The size, the resize function, the frames taken from a video, the patches, the sound's passes, the tokens written around each picture and the order of the picture, the sound and the text are read from the model file, one reader for every model. The engine used to carry a preparation of its own for each family and to fill in what a file left out, so some models saw a picture at another size, with other filters, or after the text instead of before it. A setting that is missing is now refused by name. `--fps` chooses the rate a video is read at, for a model whose creator reads by rate; a video handed to a model that takes none is refused.
 - **Every decoding model reads its words and gives its answer through the parts its model file names.** The decoder, the part that turns its last row into word scores, the table its words are looked up in and the factor its creator multiplies that table by are read from the model file, by one reader the memory plan, the streaming and every decoding path of both execution branches share. They used to be found by their names or their shapes, and some answers were computed from the word table rather than from the creator's own output layer. A model file that leaves one of them out is refused by name. The factor is applied as written, in whichever precision the table is held. The plan now counts the reading of a recording, then its answer, as two phases.
-- An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `5ed69707`; its native module is unchanged.
+- An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `6fe1f56c`; its native module is unchanged.
 - A plan on a card that computes in float16 counts the memory of a product the engine widens to float32 to keep it from overflowing: the square of a tensor (Triton engine) and a tensor times a number above 1 (both engines). It counted float16, half of what the step holds.
 - On a Mac, a new hardware profile measures the memory the PyTorch engine takes before any model with the GPU's own work in it, as on an NVIDIA card. It measured the imports alone, 162 MB instead of 289 MB on an M4 Pro. A profile already written keeps its figure.
 - **Gemma 4 and MedGemma 2 models listen to a sound, on both engines, alone or beside a picture.** The frames, the mask of the real ones and the raw samples are made as each creator makes them; only the vectors the creator keeps are read, between the sound's opening and closing tokens, before or after the text as the model asks. A sound given to these models used to be left out without a word; a model that does not describe its sound, or a video given to them, is now refused by name.
