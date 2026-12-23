@@ -96,6 +96,8 @@ def test_the_triton_branch_wraps_it_at_the_widest_float_it_holds(compute, kind, 
         assert e.store_half("u", F64) is False
         half = {"input_dtypes": [compute], "output_dtypes": [compute]}
         assert e.wrap_op(kind, lambda *a: None, op_uid="u", op_record=half) not in ("fp32", "floor")
+        whole = TritonDtypeEngine(DType.float32, graph_dtype=compute, stores_fp64=holds)      # nothing to protect
+        assert whole.wrap_op(kind, fn := (lambda *a: None), op_uid="u", op_record=F64) is fn
 
 
 @pytest.mark.parametrize("kind", ["masked_fill", "where"])

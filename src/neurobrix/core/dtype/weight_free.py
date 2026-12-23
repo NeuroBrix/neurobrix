@@ -45,7 +45,6 @@ def weight_free_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     if not ops:
         return frozenset()
     graph_inputs = set(dag.get("input_tensor_ids") or ())
-    made = {t for op in ops.values() for t in op.get("output_tensor_ids") or ()}
 
     def is_free(tid: str) -> bool:
         meta = tensors.get(tid) or {}
@@ -56,7 +55,7 @@ def weight_free_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
         name = _dtype(meta)
         return bool(name) and (name not in _FLOATING + _COMPLEX or one_number_a_row(meta))
 
-    free = {t for t in tensors if t not in made and is_free(t)}
+    free = {t for t in tensors if is_free(t)}
     found = set()
     for uid in dag.get("execution_order") or list(ops):
         op = ops.get(uid)

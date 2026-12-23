@@ -39,14 +39,16 @@ def _step(graph="float32"):
     return _dag({"input::t": (f, (2,), {"is_input": True}), "input::x": (graph, (2, 8), {"is_input": True}),
                  "param::w": (graph, (8, 8), {"is_parameter": True}), "half": (f, (), BYTES),
                  "r": (f, n, {}), "e": (f, n, {}), "g": (f, n, {}), "a": (f, (2, 8), {}), "s": (f, (2, 8), {}),
-                 "p": (graph, (2, 8), {}), "y": (graph, (2, 8), {}), "z": (graph, (2, 8), {})},
+                 "p": (graph, (2, 8), {}), "y": (graph, (2, 8), {}), "z": (graph, (2, 8), {}), "b": (f, n, {}),
+                 "v": (graph, n, {})},
                 [("arange", "aten::arange", [], "r"), ("div", "aten::div", ["r", "half"], "e"),
                  ("exp", "aten::exp", ["e"], "g"), ("mul", "aten::mul", ["input::t", "g"], "a"),
                  ("sin", "aten::sin", ["a"], "s"), ("mm", "aten::mm", ["s", "param::w"], "p"),
+                 ("table", "aten::exp", ["e"], "b"), ("project", "aten::mv", ["param::w", "b"], "v"),
                  ("div_x", "aten::div", ["input::x", "half"], "y"), ("pow", "aten::pow", ["y"], "z")], graph)
 
 
-TABLE = {"div", "exp"}                    # `arange`, `mul`, `sin` belong to no retyped class: they keep what they read
+TABLE = {"div", "exp", "table"}              # `arange`, `mul`, `sin` belong to no retyped class: they keep what they read
 
 
 def test_the_table_is_found_and_the_layer_is_not():
@@ -68,6 +70,7 @@ def test_the_table_is_found_and_the_layer_is_not():
     (("float32", (4, 8), {"constant": True, "constant_key": "k"}), True),
     (("float32", (4, 8), {"constant": True}), False),         # its bytes are in the shards: a weight
     (("float32", (4, 8), {"constant": True, "constant_key": "k", "is_computable": True}), False),
+    ((None, (2, 8), {"is_input": True}), False),              # an input of no stated dtype
     (("int64", (2, 8), {}), False),                           # a piece's seam: nothing in the graph explains it
 ])
 @pytest.mark.parametrize("built", ["float32", "float64", "bfloat16", "float16", "int64"])
@@ -115,7 +118,7 @@ def test_the_plan_and_the_run_keep_it_in_every_case(branch, env, prefer, monkeyp
         record = cal.CalibrationRecord(model_name="m", component="denoiser", max_abs={u: 1.0 for u in dag["ops"]}, passes=1,
                                        graph_signature=cal.graph_signature(dag), prefer=prefer)
     pins = cal.fp32_contract_op_uids(dag)
-    assert TABLE <= pins
+    assert TABLE <= pins and "table" in pc.narrowable_op_uids(dag)          # only a projection reads it: kept all the same
     for c in ("float16", "bfloat16", "float32"):
         plan = _pins(branch, c, dag, monkeypatch, record)
         assert plan == pc.resolve(None, "denoiser", dag, compute_dtype=c)
