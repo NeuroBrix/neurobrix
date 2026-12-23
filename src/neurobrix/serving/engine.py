@@ -436,7 +436,21 @@ class InferenceEngine:
                         "max_tokens": "global.max_tokens", "mode": "global.mode", "speaker": "global.speaker", "language": "global.language", "task": "global.task", "reference_audio": "global.reference_audio", "reference_text": "global.reference_text",
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "image_cfg": "global.image_guidance_scale",
-                        "enable_thinking": "global.enable_thinking", "system": "global.system"}
+                        "enable_thinking": "global.enable_thinking", "system": "global.system",
+                        "word_timestamps": "global.word_timestamps", "output_format": "global.output_format",
+                        "beam_size": "global.beam_size", "best_of": "global.best_of", "patience": "global.patience",
+                        "length_penalty": "global.length_penalty",
+                        "condition_on_previous_text": "global.condition_on_previous_text",
+                        "compression_ratio_threshold": "global.compression_ratio_threshold",
+                        "logprob_threshold": "global.logprob_threshold", "no_speech_threshold": "global.no_speech_threshold",
+                        "clip_timestamps": "global.clip_timestamps",
+                        "hallucination_silence_threshold": "global.hallucination_silence_threshold",
+                        "suppress_tokens": "global.suppress_tokens", "carry_initial_prompt": "global.carry_initial_prompt",
+                        "prepend_punctuations": "global.prepend_punctuations", "append_punctuations": "global.append_punctuations",
+                        "decoding_strategy": "global.decoding_strategy", "score_norm": "global.score_norm",
+                        "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
+                        "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
+                        "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do

@@ -25,12 +25,12 @@ class Told:
         self.heard.append(mel)
         return ENCODED
 
-    def begin(self):
+    def begin(self, n_beams=1):
         if self.spoken is None:
             self.k += 1
         self.asked.append(None)
 
-    def logits(self, ids, at):
+    def logits(self, ids, at, beam=0):
         if self.spoken is not None:                     # the language is asked first
             out, self.spoken = np.stack([row(self.spoken, 9.0, silence=20.0)]), None      # a louder id is no language
             assert (list(ids), list(at)) == ([SOT], [0])

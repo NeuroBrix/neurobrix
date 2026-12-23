@@ -181,7 +181,7 @@ def _bind_draws(args, inputs: dict) -> None:
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "language", "task", "reference_audio", "reference_text"):
+    for name in ("speaker", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
             inputs[f"global.{name}"] = value
@@ -189,7 +189,21 @@ def _bind_audio_speech_inputs(args, inputs: dict) -> None:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
+                      ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
+                      ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
+                      ('length_penalty', 'length_penalty'),
+                      ('condition_on_previous_text', 'condition_on_previous_text'),
+                      ('compression_ratio_threshold', 'compression_ratio_threshold'),
+                      ('logprob_threshold', 'logprob_threshold'), ('no_speech_threshold', 'no_speech_threshold'),
+                      ('temperature_increment_on_fallback', 'temperature_increment_on_fallback'), ('clip_timestamps', 'clip_timestamps'),
+                      ('hallucination_silence_threshold', 'hallucination_silence_threshold'),
+                      ('suppress_tokens', 'suppress_tokens'), ('carry_initial_prompt', 'carry_initial_prompt'),
+                      ('prepend_punctuations', 'prepend_punctuations'), ('append_punctuations', 'append_punctuations'),
+                      ('decoding_strategy', 'decoding_strategy'), ('score_norm', 'score_norm'),
+                      ('softmax_temperature', 'softmax_temperature'), ('maes_num_steps', 'maes_num_steps'),
+                      ('maes_prefix_alpha', 'maes_prefix_alpha'), ('maes_expansion_gamma', 'maes_expansion_gamma'),
+                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_model', 'ngram_lm_model'), ('ngram_lm_alpha', 'ngram_lm_alpha')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
@@ -208,6 +222,45 @@ def _empty_answer(text, tokens) -> Optional[str]:
             f"(the answer ended at once or held only special or blank tokens)")
 
 
+def _finish_stt_format(args, text: str, outputs: dict, stt_fmt: str) -> int:
+    from neurobrix.core.module.audio.stt_formats import format_transcription
+    payload = {
+        "text": text,
+        "segments": outputs.get("global.segments") or [],
+        "words": outputs.get("global.words") or [],
+        "language": outputs.get("global.language_detected"),
+        "duration": outputs.get("global.duration"),
+    }
+    sub_opts = {
+        "max_line_width": getattr(args, "max_line_width", None),
+        "max_line_count": getattr(args, "max_line_count", None),
+        "max_words_per_line": getattr(args, "max_words_per_line", None),
+        "highlight_words": bool(getattr(args, "highlight_words", False)),
+    }
+    if stt_fmt == "all":
+        stem = Path(args.output).with_suffix("") if args.output else Path(str(getattr(args, "model", "transcription")).replace("/", "_"))
+        try:
+            for ext in ("txt", "srt", "vtt", "tsv", "json"):
+                out_p = stem.with_suffix(f".{ext}")
+                out_p.write_text(format_transcription(payload, ext, **sub_opts), encoding="utf-8")
+                print(f"SAVED: {out_p}")
+        except ValueError as exc:
+            log.error(f"Error: {exc}")
+            return 1
+        return 0
+    try:
+        rendered = format_transcription(payload, stt_fmt, **sub_opts)
+    except ValueError as exc:
+        log.error(f"Error: {exc}")
+        return 1
+    if args.output:
+        Path(args.output).write_text(rendered, encoding="utf-8")
+        print(f"SAVED: {args.output}")
+    else:
+        print(rendered, end="")
+    return 0
+
+
 def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     """A cold run's text answer: printed, or written to --output; its exit code. An answer with no visible text is
     refused (`_empty_answer`): nothing printed, nothing written, exit 1."""
@@ -220,6 +273,13 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
         return 1
     if tokens:
         log.debug(f"[Output] Generated {tokens} tokens")
+    stt_fmt = getattr(args, "output_format", None)
+    if stt_fmt is None and args.output:
+        ext = Path(args.output).suffix.lower().lstrip(".")
+        if ext in ("srt", "vtt", "tsv", "json"):
+            stt_fmt = ext
+    if stt_fmt and (family == "stt" or stt_fmt != "txt"):
+        return _finish_stt_format(args, text, outputs, stt_fmt)
     if args.output:
         output_path = resolve_output_path(args.output, args.model, family, mode)
         save_output(outputs, output_path, family, executor, pkg, mode=mode)
@@ -227,6 +287,36 @@ def finish_text(args, outputs, executor, pkg, family, mode, save_output) -> int:
     else:
         print(text)
     return 0
+
+
+def _print_warm_text_output(args, result: dict, family: str, total_s: float) -> None:
+    text = result.get("text") or result.get("transcription") or ""
+    tokens = result.get("tokens", 0)
+    if tokens:
+        log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
+    refused = _empty_answer(text, tokens)
+    if refused:
+        log.error(f"Error: {refused}; nothing written")
+        sys.exit(1)
+    stt_fmt = getattr(args, "output_format", None)
+    if stt_fmt is None and getattr(args, "output", None):
+        ext = Path(args.output).suffix.lower().lstrip(".")
+        if ext in ("srt", "vtt", "tsv", "json"):
+            stt_fmt = ext
+    if stt_fmt and (family == "stt" or stt_fmt != "txt"):
+        warm_outputs = {
+            "global.segments": result.get("segments") or [],
+            "global.words": result.get("words") or [],
+            "global.language_detected": result.get("language"),
+            "global.duration": result.get("duration"),
+        }
+        if _finish_stt_format(args, text, warm_outputs, stt_fmt) != 0:
+            sys.exit(1)
+    elif getattr(args, "output", None) and family == "stt":
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"SAVED: {args.output}")
+    else:
+        print(text)
 
 
 def _try_warm_path(args) -> bool:
@@ -277,6 +367,7 @@ def _try_warm_path(args) -> bool:
     # Audio models: pass audio_path to daemon
     if getattr(args, 'audio', None):
         kwargs["audio_path"] = args.audio
+        kwargs["from_cli"] = True
 
     # For binary-output families (image, video, audio-wav): pass output_path
     # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
@@ -301,17 +392,7 @@ def _try_warm_path(args) -> bool:
     total_s = timing.get("total_s", 0)
 
     if fmt == "txt":
-        text = result.get("text") or result.get("transcription") or ""
-        tokens = result.get("tokens", 0)
-        if tokens:
-            log.debug(f"[Output] Generated {tokens} tokens in {total_s}s")
-        # a text family's answer rides in the reply, never a saved file: the client sends no output path for it and
-        # the daemon saves none (serving/server.py `_call_engine`)
-        refused = _empty_answer(text, tokens)
-        if refused:
-            log.error(f"Error: {refused}; nothing written")
-            sys.exit(1)
-        print(text)
+        _print_warm_text_output(args, result, family, total_s)
     else:
         saved_path = result.get("output_path")
         if saved_path:
@@ -698,6 +779,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         vae_scale=vae_scale,
         num_frames=num_frames,
         temporal_compression=temporal_compression,
+        resolved={"global.from_cli": True, **{f"global.{k}": getattr(args, k) for k in ("beam_size", "best_of", "temperature") if getattr(args, k, None) is not None}},
     )
 
     # The loop must keep its state's shape at THIS request, read from its graph - refused by name before anything
@@ -1138,6 +1220,7 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         inputs["global.prompt"] = args.prompt
     if getattr(args, 'audio', None):
         inputs["global.audio_path"] = args.audio
+        inputs["global.from_cli"] = True
     if getattr(args, "system", None):
         inputs["global.system"] = args.system
     if getattr(args, "negative_prompt", None) is not None:

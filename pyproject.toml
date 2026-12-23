@@ -97,6 +97,8 @@ dependencies = [
     # the Mandarin dictionaries it calls. They run in a process of their own (`core/components/misaki_process.py`),
     # never in the engine's. Where their wheels are published; elsewhere a voice model is refused by name.
     "misaki-ng[en-core,zh]==0.9.4.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.11')",
+    # N-gram language model scoring for TDT MAES shallow fusion (benkelaya/kenlm, LGPL-2.1, 6 targets cp310-cp315).
+    "kenlm-ng==0.3.0.post1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64')) or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'ARM64'))",
     # Registry + CLI
     "requests>=2.28.0",
     "tqdm>=4.65.0",

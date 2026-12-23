@@ -140,6 +140,8 @@ class InputConfig:
     # reads them from the request), which decide the modality towers a flow runs (`core.flow.base.unloaded_by_request`:
     # a VLM's vision tower loads only for a request with an image or a video). None: not known - every tower is priced.
     inputs: Optional[frozenset] = None
+    # Request-level overrides (e.g. beam_size, best_of, from_cli) for KV sequence pricing.
+    resolved: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------

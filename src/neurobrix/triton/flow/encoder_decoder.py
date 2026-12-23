@@ -39,16 +39,22 @@ class TritonEncoderDecoderEngine(WindowedTranscription, ComponentFlowHandler):
             logits = logits.to(DType.float32)       # a bfloat16 row has no numpy type: widened on its card
         return np.asarray(logits.numpy(), dtype=np.float32).reshape(-1)
 
+    def _rows(self, logits: Tensor) -> np.ndarray:
+        if logits.nbx_dtype != DType.float32:
+            logits = logits.to(DType.float32)
+        arr = np.asarray(logits.numpy(), dtype=np.float32)
+        return arr[0] if arr.ndim == 3 else arr
+
+    def _to_numpy_f32(self, tensor: Tensor) -> np.ndarray:
+        if tensor.nbx_dtype != DType.float32:
+            tensor = tensor.to(DType.float32)
+        return np.asarray(tensor.numpy(), dtype=np.float32)
+
     draw = staticmethod(draw_from_probabilities)
 
     def _release(self) -> None:
         release_flow_memory(self.ctx.primary_device)
 
     def _get_component_output(self, component: str) -> Optional[Tensor]:
-        """A component's primary output tensor; None when it made none."""
-        resolved = self.ctx.variable_resolver.resolved
-        for key in (f"{component}.output_0", f"{component}.last_hidden_state", f"{component}.output"):
-            value = resolved.get(key)
-            if hasattr(value, "shape") and hasattr(value, "dtype"):
-                return value
-        return None
+        """A component's primary output tensor (`<component>.output_0`); None when it made none."""
+        return self.ctx.variable_resolver.resolved.get(f"{component}.output_0")

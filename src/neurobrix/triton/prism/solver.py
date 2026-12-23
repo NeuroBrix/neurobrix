@@ -4593,7 +4593,7 @@ class PrismSolver:
         next-token diffusion - each decided by its component's contract 2.2 facts in the container's cache."""
         from neurobrix.core.runtime.lm_facts import decode_sequences
         return decode_sequences(self._flow_topology(container), self._read_defaults(container) or {},
-                                cache_path=getattr(container, "cache_path", None))
+                                getattr(getattr(self, "_input_config", None), "resolved", None), getattr(container, "cache_path", None))
 
     def _cached_keys(self, container, comp_name: str, input_config) -> Optional[int]:
         """The cached keys `comp_name`'s attention reads beside its own rows: a serving session's prefill chunk over the
