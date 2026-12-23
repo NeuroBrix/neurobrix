@@ -77,7 +77,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import adds_unscaled, graph_argument
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
 from nbxtensor import tuning as _tuning
@@ -3799,7 +3799,7 @@ class PrismSolver:
         for uid in order:
             op = ops.get(uid, {})
             # the in-place kernel adds its input as it is: a + alpha * b takes a buffer of its own
-            if op.get("op_type") != "aten::add" or graph_argument(op.get("attributes") or {}, "alpha", 2, 1) != 1:
+            if op.get("op_type") != "aten::add" or not adds_unscaled(op):
                 continue
             in_tids = op.get("input_tensor_ids", [])
             ishapes = op.get("input_shapes", [])

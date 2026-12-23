@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   precision its creator wrote (the widest an engine holds, for double precision), a step enters the model with the
   precision its creator gives it, and the memory plan counts it so. The speech decoder of Chatterbox and MiniCPM-o takes
   that precision from its container, and refuses a container that does not name it.
+  Nor is it absorbed any more by an operation that adds its terms as they are: a mixture-of-experts router with such a
+  sum is refused by name, and a gated recurrent layer keeps it in its graph.
 - A served image or video request of another size, frame count or batch than the one the daemon planned is planned again before its first step, on both engines, or refused by name before it when no plan holds it. It used to run every step under the first plan and could be refused at the decoder. A request at the planned size plans nothing.
 - **A mixture-of-experts model is planned on the expert layer it runs.** The time and hand-over estimates still read the
   experts one by one as they were written at build time, and a short prompt was refused.

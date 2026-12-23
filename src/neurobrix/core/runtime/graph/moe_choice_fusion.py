@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Dict, List, NamedTuple, Optional, Set
 
-from ..op_arguments import graph_argument
+from ..op_arguments import adds_unscaled, graph_argument
 
 _log = logging.getLogger(__name__)
 
@@ -146,6 +146,8 @@ def _walk_choice_score_chain(ops, tensors, producer_map, topk_in: str, E: int, r
             mask_fill_value, mask_fill_uid, mask_tid, tid = float(sa[0]), pu, ins[1], ins[0]
             routing_ops.add(pu)
         elif t == "aten::add" and len(ins) == 2 and bias_tid is None and any(_tshape(tensors, b) == [E] for b in ins):
+            if not adds_unscaled(p):
+                return declined_cls(f"the choice bias add {pu} scales its second operand")
             bias_tid = next(b for b in ins if _tshape(tensors, b) == [E])
             tid = next((a for a in ins if a != bias_tid), ins[0])
             routing_ops.add(pu)
@@ -309,7 +311,7 @@ def _parse_renorm_pair(ops, consumer_map, w_tid: str, wcs: List[str], routing_op
     elif len(sum_cs) == 1 and ops.get(sum_cs[0], {}).get("op_type") == "aten::add":
         eps_uid = sum_cs[0]
         eps_sa = _sargs(ops[eps_uid])
-        if _in_tids(ops[eps_uid]) != [sum_out] or not eps_sa or not isinstance(eps_sa[0], (int, float)):
+        if _in_tids(ops[eps_uid]) != [sum_out] or not eps_sa or not isinstance(eps_sa[0], (int, float)) or not adds_unscaled(ops[eps_uid]):
             return declined_cls(f"renorm denominator add {eps_uid} is not sum + scalar_eps")
         denom_tid = ops[eps_uid]["output_tensor_ids"][0]
         if consumer_map.get(denom_tid, []) != [div_uid]:
