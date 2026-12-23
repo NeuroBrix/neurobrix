@@ -325,6 +325,10 @@ def test_a_guided_speech_decode_is_measured_with_its_negative_context(tmp_path, 
     sites = {name: (low, high) for name, low, high, _ in D.extent_sites("M", topology, defaults, plan, "a b")}
     assert sites == {"lm prompt prefill": (asked, asked), "lm decode KV length": (2 if guided else asked + 1, asked + 6),
                      **({"lm negative prefill": (1, 1)} if guided else {})}
+    # a creator that fixes no number decodes to twice the prompt, as the flow does
+    defaults.update(max_tokens=None, max_length_times=2, lm_config={**defaults["lm_config"], "max_position_embeddings": 4096})
+    unbounded = {name: high for name, _, high, _ in D.extent_sites("M", topology, defaults, plan, "a b")}
+    assert unbounded["lm decode KV length"] == 3 * asked
 
 
 def test_the_decode_cache_is_the_sessions_own_choice():

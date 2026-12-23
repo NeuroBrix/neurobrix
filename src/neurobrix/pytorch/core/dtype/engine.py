@@ -19,7 +19,7 @@ ZERO SEMANTIC: No model/family knowledge. Only tensor dtype math.
 import os
 import torch
 
-from neurobrix.core.dtype.built_island import is_built_fp32_island
+from neurobrix.core.dtype.built_island import is_built_fp32_island, is_built_fp64
 from neurobrix.core.dtype.op_classes import (
     fp16_gemm_ops as _fp16_gemm_ops,
     fp16_conv_wider_graph_ops as _fp16_conv_wider_graph_ops,
@@ -668,8 +668,10 @@ class DtypeEngine:
         # over the AMP gate, and over the vendor fp32 pin - a pin is a
         # precision choice among REAL dtypes and cannot validly retype a
         # built complex128 contract to complex64.
-        if built_output_is_complex(attrs):
-            return self._make_complex_output_wrapper(func)
+        # An op the build ran in float64 takes the same floor: a pin or a class
+        # would level it to fp32 or to the compute dtype.
+        if built_output_is_complex(attrs) or is_built_fp64(attrs):
+            return self._make_floor_wrapper(func)
 
         # Creation-fill guard: independent of the amp_enabled gate - the
         # Prism dtype remap (bf16→fp16 kwarg) happens regardless of AMP,
@@ -852,9 +854,9 @@ class DtypeEngine:
             return func(inp, dim, half_to_float)
         return safe_softmax
 
-    def _make_complex_output_wrapper(self, func: Callable) -> Callable:
-        """An op the container types as complex-producing never sees a half
-        input - a FLOOR, not a leveller.
+    def _make_floor_wrapper(self, func: Callable) -> Callable:
+        """An op the container types as complex-producing, or as computed in
+        float64, never sees a half input - a FLOOR, not a leveller.
 
         `_make_fp32_wrapper` levels every non-fp32 float to fp32, which would
         downcast the float64 that Wan2.1's RoPE feeds to `view_as_complex`
@@ -1177,7 +1179,7 @@ class DtypeEngine:
         # compile_op's `attrs`, which is the merged dict its caller builds.
         # Without it this path would let --sequential build a complex32 the
         # compiled oracle never builds (R30).
-        if built_output_is_complex(op_record):
+        if built_output_is_complex(op_record) or is_built_fp64(op_record):
             return [
                 a.float() if isinstance(a, torch.Tensor)
                 and a.dtype in (torch.float16, torch.bfloat16) else a
@@ -1327,7 +1329,7 @@ class DtypeEngine:
         square included) is never narrowed. Vendor fp32 pins (fp32_op_uids)
         keep their fp32 result.
         """
-        if self.compute_dtype not in (torch.float16, torch.bfloat16):
+        if self.compute_dtype not in (torch.float16, torch.bfloat16) or is_built_fp64(op_record):
             return result
         if op_uid is not None and op_uid in self.fp32_op_uids:
             return result

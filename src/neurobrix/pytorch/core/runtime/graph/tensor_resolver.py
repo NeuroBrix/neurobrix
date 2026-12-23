@@ -378,7 +378,7 @@ class TensorResolver:
                         if graph_dtype.is_floating_point:
                             # Wider than the graph's OWN parameters (core/dtype/entry_width): a model built
                             # float32 throughout is at its width, not wider (orpheus-3b, 2026-10-18).
-                            if not enters_at_built_width(graph_dtype.itemsize, self._ctx.dtype.itemsize, tensors, _dtypes().itemsize):
+                            if not enters_at_built_width(tensor_info, self._ctx.dtype.itemsize, tensors, _dtypes().itemsize):
                                 return self._ctx.dtype  # Prism dtype
                             return graph_dtype
                         # Non-floating (int64, bool): the graph's own

@@ -21,6 +21,11 @@ def _load_autocast_doc() -> dict:
         return yaml.safe_load(f) or {}
 
 
+def autocast_class(name: str) -> FrozenSet[str]:
+    """The ops of one autocast class (`classes:`), by base op name; a class the file does not state raises."""
+    return frozenset(str(op) for op in _load_autocast_doc()["classes"][name])
+
+
 def fp16_gemm_ops() -> FrozenSet[str]:
     """Matmul/linear ops that hold fp32 outputs on fp16-only hardware unless activations_fp16_safe=True."""
     return frozenset(_load_autocast_doc()["fp16_gemm_fp32_out"])
