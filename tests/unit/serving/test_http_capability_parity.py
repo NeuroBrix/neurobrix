@@ -239,8 +239,8 @@ def test_real_inference_engine_request_inputs_and_cached_capabilities(tmp_path):
     assert inp_t["global.speaker"] == "af_bella"
     assert inp_t["global.reference_audio"] == "/tmp/r.wav"
 
-    # Unwired keys (chat_template_kwargs, reference_audio_path) MUST be refused by _request_inputs (video_path is now wired)
-    for dead_key in ("chat_template_kwargs", "reference_audio_path"):
+    # Unwired keys (reference_audio_path) MUST be refused by _request_inputs (chat_template_kwargs and video_path are wired)
+    for dead_key in ("reference_audio_path",):
         with pytest.raises(ValueError, match="not read"):
             eng_vid._request_inputs("waves", _ReadKeys({dead_key: "x"}))
 

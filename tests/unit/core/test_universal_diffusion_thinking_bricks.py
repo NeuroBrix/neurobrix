@@ -121,9 +121,9 @@ def test_validate_thinking_toggle_and_serve_enable_thinking():
     assert _parse_chat_template_kwargs({"enable_thinking": True}, tpl_with) == {"enable_thinking": True}
     assert _parse_chat_template_kwargs({"enable_thinking": False}, tpl_with) == {"enable_thinking": False}
     assert _parse_chat_template_kwargs({"enable_thinking": True}, tpl_without) == {}
-    with pytest.raises(api_errors.ApiError) as e_undecl:
-        _parse_chat_template_kwargs({"chat_template_kwargs": {"enable_thinking": True}}, tpl_without)
-    assert e_undecl.value.status == 400
+    notes_u: list = []
+    assert _parse_chat_template_kwargs({"chat_template_kwargs": {"enable_thinking": True}}, tpl_without, notes_out=notes_u) == {}
+    assert any("enable_thinking" in n for n in notes_u)
     with pytest.raises(api_errors.ApiError) as e_type:
         _parse_chat_template_kwargs({"enable_thinking": "yes"}, tpl_with)
     assert e_type.value.status == 400
