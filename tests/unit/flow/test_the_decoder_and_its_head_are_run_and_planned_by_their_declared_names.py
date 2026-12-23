@@ -141,6 +141,15 @@ def _diffusion_flow(branch, topology):
 
 
 @BRANCHES
+def test_a_next_token_diffusion_denoises_with_the_head_the_container_names(branch):
+    _, flow = _diffusion_flow(branch, decoding("next_token_diffusion", "lm"))
+    fed, noise = [], SimpleNamespace(shape=(2, 64))
+    flow.ctx.executors = {flow._parts.diffusion_head: SimpleNamespace(run=lambda inputs: fed.append(inputs) or {"eps": noise})}
+    assert flow._head_forward("noisy", "when", "what") is noise
+    assert fed == [{"noisy_images": "noisy", "timesteps": "when", "condition": "what"}]
+
+
+@BRANCHES
 def test_a_next_token_diffusion_runs_the_text_head_the_container_names(branch):
     _, flow = _diffusion_flow(branch, decoding("next_token_diffusion", "lm", head="lm_head"))
     assert flow._components()[:2] == ["lm", "lm_head"] and flow._logits_head()._component == "lm_head"
