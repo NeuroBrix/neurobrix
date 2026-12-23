@@ -72,3 +72,4 @@ def test_a_table_is_priced_at_its_longest_segment_whatever_its_length():
     assert rate_asked("0:0.25,300:1").most_frames(510, 2, 50) == (299 + 2) * 200
     assert rate_asked("0:1,511:0.1").most_frames(510, 2, 50) == 512 * 50                   # a length no segment reaches
     assert rate_asked("0:1,510:0.1").most_frames(510, 2, 50) == 512 * 500
+    assert rate_asked("0:0.1,600:1").most_frames(510, 2, 50) == 512 * 500, "a segment stops at 510 where its step does not"

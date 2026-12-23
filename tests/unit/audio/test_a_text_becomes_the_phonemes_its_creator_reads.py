@@ -176,6 +176,7 @@ LEAVES = """
 import atexit, os, tempfile
 own = tempfile.mkdtemp()
 open(os.path.join(tempfile.gettempdir(), "cache"), "w").write("x" * 1000)
+open("beside", "w").write("x")
 said = os.environ["SAID_BY_THE_CHILD"]
 atexit.register(lambda: open(said, "a").write("ended by itself"))
 open(said, "w").write(own + "\\n")
@@ -195,6 +196,7 @@ def test_a_process_ends_by_itself_or_is_killed_and_what_it_wrote_is_gone(asked, 
     programs = brick.Misaki(_facts(tmp_path), patience=20.0 if last else 1.0)
     own = Path((tmp_path / "said").read_text().splitlines()[0])
     assert own.is_dir() and shared in own.parents and (own.parent / "cache").is_file()
+    assert (own.parent / "beside").is_file() and not Path("beside").exists(), "nothing is written where the engine was called from"
     if last:
         programs.read(asked, "f", None)
         programs.close()

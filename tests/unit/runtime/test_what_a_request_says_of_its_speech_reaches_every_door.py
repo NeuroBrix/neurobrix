@@ -53,6 +53,19 @@ def test_the_command_hands_the_same_request_to_a_run_and_to_a_daemon(voice):
     assert _asked(voice, "--phonemes")[0] == {"global.phonemes": True}
 
 
+def test_a_file_reaches_a_daemon_by_its_whole_path(tmp_path, monkeypatch):
+    """A daemon runs in its own folder: every file of the command is named from the command's."""
+    monkeypatch.chdir(tmp_path)
+    here, warm = str(tmp_path.resolve()), {}
+    run._attach_optional_warm_kwargs(_args(
+        "--reference-audio", "a.wav", "--reference-audio", "/b.wav", "--speaker", "af_x,v.pt", "--speaker", "af_x",
+        "--reference-image", "r.png", "--mask-image", "m.png", "--ngram-lm-model", "lm.bin"), warm)
+    assert warm["reference_audio"] == [f"{here}/a.wav", "/b.wav"] and warm["speaker"] == [f"af_x,{here}/v.pt", "af_x"]
+    assert [warm[key] for key in ("reference_image", "mask_path", "ngram_lm_model")] == [f"{here}/{n}" for n in ("r.png", "m.png", "lm.bin")]
+    run._attach_optional_warm_kwargs(_args("--reference-audio", "a.wav", "--speaker", "v.pt"), warm)
+    assert (warm["reference_audio"], warm["speaker"]) == (f"{here}/a.wav", f"{here}/v.pt")
+
+
 def test_an_option_that_has_nothing_to_act_on_is_ignored(voice, tmp_path, caplog):
     caplog.set_level("INFO")
     inputs, _ = _asked(voice, "--phonemes", "--split-pattern", "x", "--tagger", "transformer")
@@ -120,7 +133,8 @@ def test_the_http_door_reads_them_too(voice, tmp_path, monkeypatch):
     ({"speed": 0}, "speed"), ({"speed": [1]}, "speed"), ({"split_pattern": "("}, "split_pattern"), ({"tagger": "best"}, "tagger"),
     ({"input_type": "ssml"}, "input_type"), ({"word_timestamps": "yes"}, "word_timestamps"), ({"phonemes_only": 1}, "phonemes_only"),
     ({"voice": "nobody"}, "voice"), ({"voice": "/etc/v.pt"}, "voice"), ({"voice": "af_x,v.safetensors"}, "voice"),
-    ({"voice": {"mix": []}}, "voice"), ({"voice": 3}, "voice"), ({"language": "ja"}, "language"),
+    ({"voice": {"mix": []}}, "voice"), ({"voice": 3}, "voice"), ({"voice": []}, "voice"), ({"reference_text": []}, "reference_text"),
+    ({"reference_audio": []}, "reference_audio"), ({"language": "ja"}, "language"),
     ({"input": "abcabca", "input_type": "phonemes"}, "input")])
 def test_a_wrong_value_is_a_400_that_names_its_key(voice, tmp_path, monkeypatch, body, param):
     from neurobrix.serving.openai_api import errors

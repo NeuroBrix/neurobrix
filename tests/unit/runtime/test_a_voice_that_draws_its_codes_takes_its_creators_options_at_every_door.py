@@ -4,6 +4,7 @@ said again, no voice at all. A model that does not read one ignores it and says 
 before a weight loads, naming its option."""
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -78,7 +79,7 @@ def test_the_recordings_of_a_voice_go_in_pairs_in_the_order_given(turns, codes):
     said = [part for n in "12" for part in ("--reference-audio", f"{n}.wav", "--reference-text", f"words {n}")]
     inputs, warm = _asked(turns, *said)
     assert inputs == {"global.reference_audio": ["1.wav", "2.wav"], "global.reference_text": ["words 1", "words 2"]}
-    assert warm["reference_audio"] == ["1.wav", "2.wav"]
+    assert warm["reference_audio"] == [str(Path(name).resolve()) for name in ("1.wav", "2.wav")], "a daemon runs in another folder"
     assert _asked(turns, *said[:4])[0] == {"global.reference_audio": "1.wav", "global.reference_text": "words 1"}
     settled = request_options.settle(codes, {"prompt": "ab", "reference_audio": ["1.wav", "2.wav"]})
     assert settled.runs_as == {"reference_audio": "1.wav"} and "speaks in one voice" in settled.said

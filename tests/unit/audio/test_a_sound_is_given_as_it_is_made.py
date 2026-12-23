@@ -223,6 +223,39 @@ def test_a_client_reads_the_first_piece_before_the_last_is_made(make, version, c
     assert "as_made" not in engine.calls[-1][2] and answer.headers["X-NeuroBrix-Op-Id"]
 
 
+def test_a_request_run_by_steps_is_heard_in_its_own_steps_alone():
+    """Two requests whose units a worker takes in turn: each listener has the sounds of its own."""
+    from neurobrix.serving.operation_run import OperationRun
+
+    def speaking(name):
+        for n in range(3):
+            decode_progress.emit_sound(f"{name}{n}")
+            yield
+    given = {name: [] for name in "abc"}
+    ops = SimpleNamespace(start=lambda op: True, step=lambda op, n: None, finish=lambda op, *told: told)
+    seams = SimpleNamespace(ops=ops, ensure_loaded=lambda: None, engine=lambda: SimpleNamespace(sync_devices=lambda: None),
+                            touch=lambda: None, unload_after_each=False, check_sticky_fault=lambda e: None)
+    runs = {name: OperationRun(seams, SimpleNamespace(stop_event=threading.Event(), accept_slow=False),
+                               hear=None if name == "c" else given[name].append) for name in given}
+    works = {name: run.stepped(lambda name=name: speaking(name)) for name, run in runs.items()}
+    units = {name: (work.begin(), work.steps())[1] for name, work in works.items()}
+    for _ in range(3):
+        for name, work in works.items():
+            with work.around():
+                next(units[name])
+            assert not decode_progress.sound_is_heard()
+    for name, work in works.items():
+        work.end(None, None)
+        runs[name].deliver_until_end(_done())
+    assert given == {"a": ["a0", "a1", "a2"], "b": ["b0", "b1", "b2"], "c": []}
+
+
+def _done():
+    job = SimpleNamespace(done=threading.Event(), outcome=lambda: None)
+    job.done.set()
+    return job
+
+
 def test_a_voice_that_makes_its_sound_at_once_answers_the_whole_file(make, caplog):  # noqa: F811
     caplog.set_level("INFO")
     _, base = make(Voice(in_pieces=False))

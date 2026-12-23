@@ -153,7 +153,7 @@ class Misaki(ProgramApart):
         self._refuse_a_table_the_programs_cannot_read(facts.words)
         super().__init__(script_beside(__file__, "misaki_process.py"), "the text-to-phoneme program",
                          f"the packages installed with neurobrix {neurobrix.__version__}: reinstall it", patience)
-        found = self.ask({"words": str(facts.words)})["ready"]
+        found = self.ask({"words": str(facts.words.absolute())})["ready"]
         for name, wanted in facts.versions.items():
             if re.sub(r"\.post\d+$", "", found[name]) != wanted:
                 self.close()
