@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import functools
 import json
+import operator
 import os
 import subprocess
 import sys
@@ -1801,6 +1804,24 @@ def _text_head_sites(model, topo):
     return [(f"{head} last position", 1, 1, lambda _n: step)]
 
 
+#: The flows that draw a token through `triton/samplers.CombinedSampler`.
+DRAWS = ("autoregressive_generation", "vlm", "audio_llm")
+
+
+def drawn_from(topo: dict, defaults: dict, where: str) -> list:
+    """The launches of a decode step's draw (`triton/samplers.sample_next_id`): the softmax of one fp32 row, as long as
+    the vocabulary or as the candidates `--top-k` keeps, whichever number a request asks."""
+    if (topo.get("flow") or {}).get("type") not in DRAWS:
+        return []
+    from nbxtensor import DType
+    from nbxtensor.ops import launch_keys as LK
+    from neurobrix.core.config.container_contract import read_fact
+    vocabulary = read_fact(read_fact(defaults, "lm_config", where=where, kind=dict), "vocab_size", where=f"{where} lm_config", kind=int)
+    kept = [1 << k for k in range(vocabulary.bit_length()) if 1 << k < vocabulary]
+    return [("draw", *launch) for row in (*kept, vocabulary)
+            for launch in LK.softmax_launches(1, row, False, DType.float32, DType.float32)]
+
+
 def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
     from neurobrix.core.module.audio.stt_longform import prompt_margin
@@ -2112,7 +2133,7 @@ def _audio_llm_sites(model, topo, defaults, plan, audio_path, has_native_bf16=Fa
 def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unhandled, prompt="",
                    audio_path=None, max_tokens_req=None, image_path=None):
     """Every key class of every value-derived extent, by the census's own bisection
-    (`census.bisect_extent`) over the derived keys - nothing runs."""
+    (`census.bisect_extent`) over the derived keys, and the draw's (`drawn_from`) - nothing runs."""
     from neurobrix.kernels import census as _census
     dtypes = {c["name"]: c["dtype"] for c in plan["components"]}
     found = set()
@@ -2177,6 +2198,7 @@ def derive_extents(model, mode, topo, defaults, plan, has_native_bf16, sdpa, unh
                                            has_native_bf16, sdpa, unhandled)
             found.update(keys)
             SESSION_CHUNKS[mode] = record
+    found.update(drawn_from(topo, defaults, f"{model} runtime/defaults.json"))
     return found
 
 
@@ -2307,6 +2329,16 @@ def _session_chunks(model, mode, plan, defaults, session, cdtype, has_native_bf1
     return keys, record
 
 
+def settled_args(model: str, manifest: dict, request: list, mode: str, hardware: str):
+    """The arguments of the run of `request`, what this model does not read of it set aside as the run does."""
+    from neurobrix.cli import create_parser
+    from neurobrix.cli.commands.run import settle_request
+    from neurobrix.core.runtime.request_options import installed_model
+    args = create_parser().parse_args(["run", "--model", model, *request, MODE_FLAGS[mode], "--hardware", hardware])
+    settle_request(args, installed_model(CACHE / model, manifest), required=False)
+    return args
+
+
 def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     """The (op uid, kernel, key) triples one request forms at one rung and mode - DERIVED from the
     plan record and the graphs, never executed - with the plan, the prompt's token count and the
@@ -2353,7 +2385,6 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
     # Every other flow: the component's symbols as Prism binds them for THIS request - the run's own
     # InputConfig (`run.request_input_config`, from the request parsed by the CLI's own parser)
     # through `ActivationProfiler.build_symbol_map` at the request (no placement floor).
-    from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import request_input_config
     from neurobrix.core.runtime.connections import lengths_fed
     from neurobrix.triton.prism.profiler import ActivationProfiler
@@ -2361,8 +2392,7 @@ def derive_keys(model: str, hardware: str, mode: str, rung, request: list):
         raise SystemExit("the plan record names no per-op tiling (`op_level_tiling_ops`): this "
                          "tree's --explain-plan predates it, and the widths need the plan's cut")
     manifest = json.loads((CACHE / a.model / "manifest.json").read_text())
-    args = create_parser().parse_args(["run", "--model", a.model, *request, MODE_FLAGS[a.mode],
-                                       "--hardware", a.hardware])
+    args = settled_args(a.model, manifest, request, a.mode, a.hardware)
     ic = request_input_config(args, manifest, manifest.get("family"), CACHE / a.model)
     if plan.get("cfg_split_components"):
         # The plan runs these components' guidance branches one pass each (`ExecutionPlan.
@@ -2505,13 +2535,53 @@ def _plan_digest(plan=None, refused: str = "") -> str:
     return CI.digest(_norm_logs({k: v for k, v in plan.items() if k not in ROOM_FIELDS}))
 
 
+def _plans_digest(plans: list) -> str:
+    """The digest of a derivation's plans, one for each precision its runs have."""
+    return "+".join(dict.fromkeys(_plan_digest(p) for p in plans))
+
+
 def _job_id(mode, ri, req, rung) -> str:
     import census_inputs as CI
     return f"{mode}|{ri}|r{rung}|{CI.digest(_norm_logs(list(req)))}"
 
 
+#: The two precisions a float16 component runs under: its first run has measured no range and stores its products in
+#: fp32; every later one reads the record that run wrote and stores them in fp16, but for the ops whose range is too wide.
+FIRST_RUN, LATER_RUNS = "0", "1"
+
+
+@contextlib.contextmanager
+def _precision(state: str):
+    """What is planned and derived here runs as the first run does, or as the later ones (`runtime_widths.plan_time_contract`)."""
+    from neurobrix.core.runtime.precision_contract import FLAG_ENV
+    kept = os.environ.get(FLAG_ENV)
+    os.environ[FLAG_ENV] = state
+    _CONTRACTS.clear()
+    _SEQUENCE_GRAPHS.clear()
+    try:
+        yield
+    finally:
+        os.environ.pop(FLAG_ENV, None) if kept is None else os.environ.update({FLAG_ENV: kept})
+
+
+def _measures_a_range(plan: dict) -> bool:
+    """Whether a component of `plan` computes in float16: the others run alike the first time and after."""
+    return any(str(c.get("dtype")).replace("torch.", "") == "float16" for c in plan["components"])
+
+
+def _each_precision(plan_of) -> list:
+    """[(state, `plan_of()`)] of the first run, then of the later ones where they differ. `plan_of()` gives a tuple that
+    ends with the plan."""
+    with _precision(FIRST_RUN):
+        made = [plan_of()]
+    if _measures_a_range(made[0][-1]):
+        with _precision(LATER_RUNS):
+            made.append(plan_of())
+    return made
+
+
 def _derive_job(args):
-    """One (mode, request, rung) derivation in a worker: ("ok", (derived, unhandled), inputs), or the refusal by
+    """One (mode, request, rung) derivation in a worker, at each precision its runs have (`_each_precision`): ("ok", (derived, unhandled), inputs), or the refusal by
     name with its inputs - `inputs` what the derivation was derived FROM (census_inputs: the plan's hash, the
     code it executed, the files it read)."""
     import census_inputs as CI
@@ -2519,20 +2589,25 @@ def _derive_job(args):
     CI.reset()
     SESSION_CHUNKS.clear()
     try:
-        derived, plan, _P, unhandled = derive_keys(model, hw, mode, rung, req)
+        def derive():
+            derived, plan, _P, unhandled = derive_keys(model, hw, mode, rung, req)
+            return derived, unhandled, plan
+        made = _each_precision(derive)
     except PlanRefused as e:
         return ("plan_refused", str(e), {"plan": _plan_digest(refused=str(e)), **CI.take()})
     except SystemExit as e:
         return ("system_exit", str(e), {"plan": _plan_digest(refused=str(e)), **CI.take()})
-    return ("ok", (list(derived), collections.Counter(unhandled), SESSION_CHUNKS.get(mode)),
-            {"plan": _plan_digest(plan), **CI.take()})
+    derived = set().union(*(keys for keys, _u, _p in made))
+    unhandled = functools.reduce(operator.or_, (collections.Counter(u) for _k, u, _p in made))
+    return ("ok", (list(derived), unhandled, SESSION_CHUNKS.get(mode)),
+            {"plan": _plans_digest([plan for _k, _u, plan in made]), **CI.take()})
 
 
 def _plan_job(args) -> str:
     """One derivation's plan digest, explained again in the current tree (the scope's plan check)."""
     model, hw, mode, rung, req = args
     try:
-        return _plan_digest(plan_record(model, req, mode, hw, rung))
+        return _plans_digest([plan for (plan,) in _each_precision(lambda: (plan_record(model, req, mode, hw, rung),))])
     except PlanRefused as e:
         return _plan_digest(refused=str(e))
     except SystemExit as e:
@@ -2827,7 +2902,7 @@ def table(a) -> int:
     """THE census table of the profile's memory class, DERIVED (the owner's red line: the census is a
     derivation from graph.json + the profile through the launcher's key functions, never an execution).
     Per model: the census's own requests (its derived request and the family's tiling probe,
-    `certified_census.census_requests` / `_tiling_probe`), every served Triton mode, every rung of the
+    `certified_census.census_requests` / `_tiling_probe`), the commands of `--requests`, every served Triton mode, every rung of the
     class's ladder (`rungs_for`); its rows replace the model's rows (`census_table.replace_model`), each
     row the census's own form, its `tool` column naming the derivation. A model the derivation cannot
     place completely (any `unhandled` item) writes NOTHING and is said by name with its items: a partial
@@ -2855,6 +2930,9 @@ def table(a) -> int:
     absent = [m for m in models if not (CACHE / m / "manifest.json").exists()]
     if absent:
         raise SystemExit(f"--models: not in the cache {CACHE}: {', '.join(absent)}")
+    asked = json.loads(Path(a.requests).read_text(encoding="utf-8")) if a.requests else {}
+    if unknown := sorted(set(asked) - set(models)):
+        raise SystemExit(f"--requests {a.requests}: {', '.join(unknown)} not among --models")
     vendor, profile = a.table.split("/", 1)
     path = T.table_path(vendor, profile, cls)
     # A census without its hardware profile is a setup error, never Prism's verdict on a model: every model would
@@ -2880,6 +2958,7 @@ def table(a) -> int:
         probe = CC._tiling_probe(model, reqs[0], Path(a.logs))
         if probe is not None:
             reqs.append(probe)
+        reqs += asked.get(model, [])
         container = CC._graph_sha(model)
         rows, refused, notes, keyless = [], [], collections.Counter(), 0
         chunk_recs = {}                    # mode -> the session-chunk record (`_session_chunks`)
@@ -2979,6 +3058,8 @@ def main(argv=None) -> int:
     t.add_argument("--table", required=True, help="<vendor>/<profile> of THE census table written")
     t.add_argument("--modes", default="triton,triton-sequential")
     t.add_argument("--rungs", default="ladder", help="'ladder' (the class's rungs) or a comma-separated list of MB")
+    t.add_argument("--requests", default=None, metavar="JSON",
+                   help="{model: [[option, value, ...], ...]}: the commands a campaign will play, derived beside the model's own request")
     t.add_argument("--logs", required=True, help="where a tiling probe's resized input lands")
     t.add_argument("--record", default=None,
                    help="the campaign journal (RUN.md) the census writes its progress to (every 10 min at most, each "

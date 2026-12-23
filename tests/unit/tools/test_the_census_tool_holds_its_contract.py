@@ -218,7 +218,7 @@ def test_an_interrupted_census_leaves_a_report_that_says_so(tmp_path, monkeypatc
 
 def _table_args(tmp_path, **kw):
     a = dict(hardware=PROFILE, rungs="4096", modes="triton", models="A", table="nvidia/volta",
-             logs=str(tmp_path / "logs"), only_moved=False, holds=None, record=None)   # every table option, as argparse gives it
+             logs=str(tmp_path / "logs"), only_moved=False, requests=None, holds=None, record=None)   # every table option, as argparse gives it
     a.update(kw)
     return SimpleNamespace(**a)
 
@@ -249,6 +249,6 @@ def test_a_derivation_that_formed_no_key_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(CC, "_tiling_probe", lambda *a, **k: None)
     monkeypatch.setattr(CC, "_graph_sha", lambda m: "c0ffee")
     import collections
-    monkeypatch.setattr(D, "derive_keys", lambda *a, **k: (set(), {}, None, collections.Counter()))
+    monkeypatch.setattr(D, "derive_keys", lambda *a, **k: (set(), {"components": []}, None, collections.Counter()))
     assert D.table(_table_args(tmp_path)) == 1
     assert table.read_bytes() == before
