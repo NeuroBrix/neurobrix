@@ -5,25 +5,24 @@ which supply `_to_device_tensor`, `_to_host_numpy`, `_make_noise_drawer`, and `_
 """
 from __future__ import annotations
 
-import logging
-import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from neurobrix.core.config.container_contract import read_fact
 from neurobrix.core.module.vision.face_restoration import (
     parse_face_restoration_spec,
     run_face_restoration_pipeline,
 )
 from neurobrix.core.module.vision.picture_preparation import cv2_interp
-
-_log = logging.getLogger(__name__)
+from neurobrix.core.runtime.request_options import MissingInput
 
 
 def _resolve_standalone_inputs(
     resolved: Dict[str, Any],
     defaults: Optional[Dict[str, Any]],
     spec: Dict[str, Any],
+    model: str,
 ) -> Tuple[np.ndarray, np.ndarray, float]:
     orig_im = resolved.get("global.orig_image")
     bg_im = resolved.get("global.background_image")
@@ -31,18 +30,23 @@ def _resolve_standalone_inputs(
     if orig_im is None:
         image_path = resolved.get("global.image_path") or resolved.get("global.input_path")
         if not image_path:
-            raise RuntimeError(
-                "ZERO FALLBACK: face_restoration requires global.orig_image or --input-image."
+            raise MissingInput(
+                "--input-image",
+                f"{model}: face_restoration requires global.orig_image or --input-image.",
             )
         import cv2
         orig_im = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
         if orig_im is None:
             raise RuntimeError(f"ZERO FALLBACK: face_restoration could not read image {str(image_path)!r}.")
     if outscale is None:
-        raw_d = (defaults or {}).get("outscale")
-        outscale = float(raw_d) if raw_d is not None else 1.0
-    else:
-        outscale = float(outscale)
+        if defaults is not None and "outscale" in defaults and defaults["outscale"] is not None:
+            outscale = read_fact(defaults, "outscale", where=f"{model} runtime/defaults.json", kind=(int, float))
+        else:
+            raise MissingInput(
+                "--outscale",
+                f"{model}: face_restoration requires --outscale (or runtime/defaults.json outscale); no default is invented.",
+            )
+    outscale = float(outscale)
     if bg_im is None:
         th, tw = int(orig_im.shape[0] * outscale), int(orig_im.shape[1] * outscale)
         if (th, tw) == orig_im.shape[:2]:
@@ -142,16 +146,12 @@ class FaceRestorationSteps:
         model = (self.ctx.pkg.manifest or {}).get("model_name", "the container")
         spec = parse_face_restoration_spec(topology, model=model)
         resolved = self.ctx.variable_resolver.resolved
-        orig_im, bg_im, outscale = _resolve_standalone_inputs(resolved, getattr(self.ctx.pkg, "defaults", None), spec)
+        orig_im, bg_im, outscale = _resolve_standalone_inputs(resolved, getattr(self.ctx.pkg, "defaults", None), spec, model)
         det_comp, rest_comp, parse_comp = spec["detection"]["component"], spec["restoration"]["component"], spec["parsing"]["component"]
         for c in (det_comp, rest_comp, parse_comp):
             if c not in self.ctx.executors:
                 raise RuntimeError(f"ZERO FALLBACK: face_restoration component {c!r} has no executor.")
         seed = resolved.get("global.seed")
-        if seed is None and spec["restoration"]["noise"] == "standard_normal":
-            seed = secrets.randbelow(2 ** 32)
-            resolved["global.seed"] = seed
-            _log.info("[Seed] neither the request nor the model names a seed: this request runs under %d (ask for seed %d to make the same output again)", seed, seed)
         drawer = resolved.get("global.face_noise_drawer") or self._make_noise_drawer(int(seed) if seed is not None else None)
         try:
             result = run_face_restoration_pipeline(

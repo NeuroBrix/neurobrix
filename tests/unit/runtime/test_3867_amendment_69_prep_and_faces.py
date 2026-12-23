@@ -685,10 +685,13 @@ def test_creator_executed_reference_vectors_no_external_files():
         assert hashlib.sha256(gr.tobytes()).hexdigest() == "92c289f6b87421caaec5893658d2e360e582be87026f15f194905acd7eca877b"
 
 
-def test_triton_handlers_execute_in_torch_free_env_without_seed(tmp_path, monkeypatch):
-    """Carbon Point 1 & 2: BOTH Triton handlers execute in nbx_notorch (zero torch!) and auto-seed when seed is None."""
+def test_triton_handlers_execute_in_torch_free_env_no_invented_seed_or_outscale(tmp_path, monkeypatch):
+    """BOTH Triton handlers run in nbx_notorch (zero torch!) and refuse missing seed / missing outscale."""
     from nbxtensor import DType
     import neurobrix.triton.flow.picture_preparation as tr_prep_mod
+    from neurobrix.core.runtime.request_options import MissingInput
+    from neurobrix.core.runtime.run_seed import run_seed
+    from neurobrix.triton import run_stream as tr_rs
     from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
     from neurobrix.triton.flow.picture_preparation import TritonPicturePreparationHandler
     from tests.unit.host_tensor import _rounded
@@ -715,7 +718,7 @@ def test_triton_handlers_execute_in_torch_free_env_without_seed(tmp_path, monkey
     out_p = h_p.execute()
     assert out_p["global.prepared_frames"][0].shape == (16, 16, 3) and int(out_p["global.prepared_frames"][0][0, 0, 0]) == 127
 
-    # 2. TritonFaceRestorationHandler WITHOUT global.seed (auto-seeds cleanly, zero torch!)
+    # 2. TritonFaceRestorationHandler: governed by core.runtime.run_seed (no invented seed) & requires outscale
     spec = _face_spec()
     topo_f = {
         "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": spec},
@@ -727,13 +730,33 @@ def test_triton_handlers_execute_in_torch_free_env_without_seed(tmp_path, monkey
     }
     orig = np.full((32, 32, 3), 100, dtype=np.uint8)
     bg = np.full((32, 32, 3), 100, dtype=np.uint8)
-    # 32x32 priors = 42; 0 faces (score=0) -> runs detector + paste without cv2.resize
+    # Missing outscale without runtime/defaults.json outscale -> MissingInput("--outscale")
+    ctx_no_out = _fake_flow_ctx(
+        topo_f,
+        {"face_detector": object(), "face_restorer": object(), "face_parser": object()},
+        {"global.orig_image": orig, "global.background_image": bg},
+        dtype=DType.float32,
+    )
+    h_no_out = _make_handler(TritonFaceRestorationHandler, ctx_no_out, {})
+    with pytest.raises(MissingInput) as exc_out:
+        h_no_out.execute()
+    assert exc_out.value.flag == "--outscale"
+
+    # Unarmed run_stream + no seed -> drawer refuses (ZERO FALLBACK, no invented seed)
+    tr_rs.set_run_seed(None)
+    with pytest.raises(RuntimeError):
+        h_no_out._make_noise_drawer(None)()
+
+    # With runtime/defaults.json {"seed": null, "outscale": 1.0}, run_seed draws a seed & handler reads outscale
+    drawn_seed = run_seed({}, {"seed": None})
+    assert isinstance(drawn_seed, int)
     ctx_f = _fake_flow_ctx(
         topo_f,
         {"face_detector": object(), "face_restorer": object(), "face_parser": object()},
-        {"global.orig_image": orig, "global.background_image": bg, "global.outscale": 1.0},
+        {"global.orig_image": orig, "global.background_image": bg, "global.seed": drawn_seed},
         dtype=DType.float32,
     )
+    ctx_f.pkg.defaults = {"seed": None, "outscale": 1.0}
     h_f = _make_handler(TritonFaceRestorationHandler, ctx_f, {
         "face_detector": lambda r: {
             "boxes": _HostNBX(np.zeros((1, 42, 4), dtype=np.float32), DType.float32),
@@ -744,7 +767,7 @@ def test_triton_handlers_execute_in_torch_free_env_without_seed(tmp_path, monkey
         "face_parser": lambda r: {"logits": _HostNBX(np.zeros((1, 19, 512, 512), dtype=np.float32), DType.float32)},
     })
     out_f = h_f.execute()
-    assert isinstance(out_f["global.seed"], int)
+    assert out_f["global.seed"] == drawn_seed
     assert out_f["global.restored_image"].shape == (32, 32, 3)
 
 
