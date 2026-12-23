@@ -6,4 +6,6 @@ Supported and funded by Neural Network Holding Ltd (https://neuralnetworkholding
 Commercial distribution by WizWorks OÜ (https://wizworks.io).
 
 This product is released under the Apache License 2.0 (LICENSE).
-The third-party code it carries ships inside nbxtensor, with its licenses in nbxtensor/THIRD_PARTY_NOTICES.md.
+The third-party code it carries ships inside nbxtensor, with its licenses in nbxtensor/THIRD_PARTY_NOTICES.md, except the
+rules that write numbers in Chinese words (neurobrix/core/components/zh_verbalizer.py), taken from PaddleSpeech and
+changed: Copyright (c) 2021 PaddlePaddle Authors, Apache License 2.0.

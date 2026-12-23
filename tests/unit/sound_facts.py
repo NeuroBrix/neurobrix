@@ -43,6 +43,16 @@ OMNI_VOICE = {
     "components": {"speaker_encoder": "spk", "speech_tokenizer": "tok"},
 }
 
+#: `flow.speech` of a talker conditioned on the whole question, its reference voice's part: the sound engine hears its
+#: fingerprint alone
+WHOLE_PROMPT_VOICE = {
+    "condition_type": "prompt_embeds_plus_hidden", "sound_loading": loading(sinc()), "reference_min_sample_rate": 16000,
+    "flow_prompt": "declared_voices_only", "speaker_encoder_dsp": _FBANK, "speech_tokenizer_dsp": {**_TOKENS, "max_seconds": 30},
+    "vocoder": {"mel_bins": 80, "inference_cfg_rate": 0.7, "n_timesteps": 2, "t_scheduler": "cosine", "finalize": True,
+                "pre_lookahead_len": 3, "up_rate": 1, "sample_rate": 24000},
+    "components": {"speaker_encoder": "spk", "speech_tokenizer": "tok"},
+}
+
 
 def voice_sound(rate, seconds):
     """A deterministic voice-like sound: half a second of silence, a rising tone whose loudness beats, silence."""
