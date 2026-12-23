@@ -4,11 +4,35 @@ A graph states each axis of an input as a symbol (any extent) or as a number (th
 extent on a numbered axis is refused by name: cutting it into blocks of the number, or padding it up to it, runs
 another request than the one asked. So is an input of another number of axes: where the missing one goes is the flow's
 to know, not this boundary's to guess. Shapes only; no tensor library."""
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Tuple
+
+from neurobrix.core.runtime import symexpr
 
 
 class InputExtentRefused(RuntimeError):
     """An input carries other axes than its graph declares, or another extent than the number on one of them."""
+
+
+def _input_dim(dim) -> Optional[int]:
+    """One dim of a graph input in the symbolic vocabulary (`symexpr`): None for a symbol (a dict leaf, an
+    expression node or a bare string id), the int for a literal (a bare int, or one wrapped in a dict)."""
+    if isinstance(dim, str) or symexpr.is_symbolic(dim):
+        return None
+    return symexpr.evaluate(dim, _no_symbol, symexpr.SHAPE)
+
+
+def _no_symbol(sid, node):
+    raise symexpr.ExpressionError(f"a literal dim cannot name a symbol ({sid!r}): {node!r}")
+
+
+def declared_dims(spec: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """The dims a graph declares for one tensor: an int where it freezes the axis, None where it leaves it open."""
+    return tuple(_input_dim(dim) for dim in (spec.get("symbolic_shape") or {}).get("dims") or spec["shape"])
+
+
+def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
+    """`declared_dims` of the graph's first input, the one a front end feeds."""
+    return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
 def _handed(inputs: Mapping[str, Any], tid: str, name: str) -> Optional[Any]:

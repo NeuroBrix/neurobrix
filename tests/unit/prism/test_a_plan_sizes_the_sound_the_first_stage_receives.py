@@ -23,7 +23,7 @@ def _bindings(branch, tmp_path, monkeypatch, **over):
         topology={"connections": [{"from": "global.sound", "to": "ear.features"},
                                   {"from": "global.sound", "to": "mouth.voice"},
                                   {"from": "global.tokens", "to": "ear.tokens"}]}), **over})
-    monkeypatch.setattr("neurobrix.core.flow.audio_utils.first_input_dims", lambda graph: (1, 80, 3000))
+    monkeypatch.setattr("neurobrix.core.runtime.input_extents.first_input_dims", lambda graph: (1, 80, 3000))
     return lambda comp: rule(me, comp)
 
 
