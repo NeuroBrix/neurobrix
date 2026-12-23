@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- Chatterbox reads a text as either of its creator's programs does: `--text-reading capitals_kept` with `--tts-model v3` (`text_reading` over HTTP) keeps its capitals, as his demonstration of v3 does; without it, the text is read as before.
+- The program that stresses Russian is installed with the data and the packages the engine names itself, each package and all it asks for held to its version and its digest; a container that asks for others is refused, and an archive never writes over a file already there. It leaves no file of its own in the folder the engine is called from. `neurobrix run` through a running server reads `--reference-audio`, `--audio`, `--reference-image`, `--mask-image`, `--ngram-lm-model` and each repeated `--speaker` file from the folder of the command. An empty `reference_text` or `reference_audio` list over HTTP is a 400 that names its key.
 - A voice that holds two readers of its text (Kokoro-82M) is planned for the one the request uses, on both engines; every
   request to it was refused.
 - NVIDIA V100: 6 051 kernel settings of the Triton branch are chosen again on the time of the card alone, 2 523 of them for sizes that had none.
@@ -70,9 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
 - **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
   A certificate without it is still served.
-- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length.
+- Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length;
+  the certificate says how many were timed at length (`proof.benched_at_length`).
 - A shape certified again is proven again under every Triton version the engine pins, also where the shipped tables already hold
-  an older proof of it (`neurobrix autotune certify --generator-python`): the second version skipped it.
+  an older proof of it (`neurobrix autotune certify --generator-python`): the second version skipped it. A shape ends with one
+  setting under all of them, the last one proven; proven again with the setting it had, its other proofs stand.
 - A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
   repeated, so a part asked at its end was not its end.

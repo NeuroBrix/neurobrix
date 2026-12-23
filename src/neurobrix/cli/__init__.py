@@ -169,6 +169,9 @@ def _add_audio_speech_flags(p):
                    help='Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts)')
     p.add_argument('--tts-model', default=None, dest='tts_model', metavar='NAME',
                    help='The speech model that speaks, by its name, for a voice that holds several of many languages (tts)')
+    p.add_argument('--text-reading', default=None, dest='text_reading', metavar='NAME',
+                   help='How the text is read, by the name its container gives it, for a voice whose creator wrote several '
+                        'programs: capitals_kept, with --tts-model v3, for Chatterbox (tts)')
     p.add_argument('--exaggeration', type=float, default=None, dest='exaggeration', metavar='STRENGTH',
                    help='How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it)')
     p.add_argument('--speed', default=None, dest='speed', metavar='SPEED',

@@ -18,21 +18,30 @@ def _sweep(brief, long, bench=None):
 
 
 def test_the_long_times_choose_among_the_close_ones():
-    timed, asked = _sweep({"a": 1.00, "b": 1.04, "c": 1.06, "d": 2.0}, {"a": 1.02, "b": 1.01, "c": 0.5, "d": 0.5})
+    (timed, at_length), asked = _sweep({"a": 1.00, "b": 1.04, "c": 1.06, "d": 2.0}, {"a": 1.02, "b": 1.01, "c": 0.5, "d": 0.5})
     assert timed == [("b", 1e-4, 1.01), ("a", 1e-4, 1.02), ("c", 1e-4, 1.06), ("d", 1e-4, 2.0)]
     assert [c for c, by in asked if by is AC._bench_long] == ["a", "b"] and len(asked) == 6
+    assert at_length == 2, "c and d hold brief times, whatever their long ones would have been"
+
+
+def test_every_setting_within_the_margin_is_timed_at_length_not_the_two_first_alone():
+    (timed, at_length), asked = _sweep({"a": 1.00, "b": 1.02, "c": 1.05, "d": 1.051},
+                                       {"a": 1.02, "b": 1.03, "c": 1.01, "d": 0.5})
+    assert timed == [("c", 1e-4, 1.01), ("a", 1e-4, 1.02), ("b", 1e-4, 1.03), ("d", 1e-4, 1.051)]
+    assert at_length == 3 and [c for c, by in asked if by is AC._bench_long] == ["a", "b", "c"]
 
 
 def test_two_are_timed_at_length_when_one_leads_alone():
-    timed, asked = _sweep({"a": 1.0, "b": 1.5, "c": 1.4}, {"a": 1.0, "b": 9.0, "c": 1.41})
-    assert [c for c, _d, _ms in timed] == ["a", "c", "b"] and timed[1][2] == 1.41
+    (timed, at_length), asked = _sweep({"a": 1.0, "b": 1.5, "c": 1.4}, {"a": 1.0, "b": 9.0, "c": 1.41})
+    assert [c for c, _d, _ms in timed] == ["a", "c", "b"] and timed[1][2] == 1.41 and at_length == 2
     assert [c for c, by in asked if by is AC._bench_long] == ["a", "c"]
 
 
 @pytest.mark.parametrize("settings, bench", [("ab", None), ("a", None), ("abc", lambda fn: 0.0)])
 def test_two_settings_or_a_bench_of_the_caller_are_timed_once(settings, bench):
     times = {c: float(ord(c)) for c in settings}
-    timed, asked = _sweep({}, times, bench)
+    (timed, at_length), asked = _sweep({}, times, bench)
+    assert at_length == len(settings)
     assert [c for c, _d, _ms in timed] == sorted(settings) and len(asked) == len(settings)
 
 

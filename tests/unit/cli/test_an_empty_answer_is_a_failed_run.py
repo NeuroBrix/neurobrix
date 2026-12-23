@@ -28,7 +28,7 @@ def test_visible_text_is_an_answer(text):
     assert R._empty_answer(text, 7) is None
 
 
-def _warm(monkeypatch, answer):
+def _warm(monkeypatch, answer, audio=None, seen=None):
     from neurobrix.cli.commands import run as R
     from neurobrix.serving import client as C
 
@@ -51,10 +51,11 @@ def _warm(monkeypatch, answer):
             pass
 
         def generate(self, **kw):
+            (seen if seen is not None else {}).update(kw)
             return answer
     monkeypatch.setattr(C, "DaemonClient", _Client)
     args = types.SimpleNamespace(model="org/m", prompt="p", output=None, mode=None, speaker=None, seed=None,
-                                 audio=None, steps=None, cfg=None, temperature=None, repetition_penalty=None, presence_penalty=None,
+                                 audio=audio, steps=None, cfg=None, temperature=None, repetition_penalty=None, presence_penalty=None,
                                  top_k=None, top_p=None, max_tokens=None, chat_mode=None, height=None, width=None)
     return R._try_warm_path(args)
 
@@ -162,3 +163,10 @@ def test_the_applied_precision_record_is_said_at_info(tmp_path, monkeypatch, cap
     assert safe is True
     said = [r for r in caplog.records if "precision contract from calibration" in r.getMessage()]
     assert said and all(r.levelno == logging.INFO for r in said)
+
+
+def test_the_sound_to_read_reaches_the_daemon_by_its_whole_path(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+    assert _warm(monkeypatch, {"text": "hello", "tokens": 2, "timing": {"total_s": 0.1}}, audio="said.wav", seen=seen) is True
+    assert seen["audio_path"] == str(tmp_path.resolve() / "said.wav")

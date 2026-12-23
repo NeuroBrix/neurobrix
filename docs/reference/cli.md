@@ -118,6 +118,7 @@ neurobrix run [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--text-reading` `NAME` | - | How the text is read, by the name its container gives it, for a voice whose creator wrote several programs: capitals_kept, with --tts-model v3, for Chatterbox (tts) |
 | `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
@@ -700,6 +701,7 @@ neurobrix calibrate [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--text-reading` `NAME` | - | How the text is read, by the name its container gives it, for a voice whose creator wrote several programs: capitals_kept, with --tts-model v3, for Chatterbox (tts) |
 | `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |
@@ -922,6 +924,7 @@ neurobrix drift [options]
 | `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--tts-model` `NAME` | - | The speech model that speaks, by its name, for a voice that holds several of many languages (tts) |
+| `--text-reading` `NAME` | - | How the text is read, by the name its container gives it, for a voice whose creator wrote several programs: capitals_kept, with --tts-model v3, for Chatterbox (tts) |
 | `--exaggeration` `STRENGTH` | - | How strongly the voice acts its text, 0.5 as it is recorded, above more (a voice that takes it) |
 | `--speed` `SPEED` | - | How fast the voice speaks, 1 as its creator recorded it, above faster; or a table by the number of phonemes said at once, "0:1.0,80:1.2" (a voice that reads phonemes) |
 | `--split-pattern` `REGEX` | - | Where the text is cut, in the place of the model's own expression; "" cuts it nowhere (a voice that reads phonemes) |

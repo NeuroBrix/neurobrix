@@ -981,8 +981,11 @@ dictionaries:
     - features.msgpack
     - weights.npz
 # The programs of other authors a container may ask for (core/components/outside_programs.py). files_sha256: the sha256 of
-# the lines "<sha256 of a file>  <its path>" of the commit, in the order of the paths. The bytes count the data and the
-# packages the container names beside it.
+# the lines "<sha256 of a file>  <its path>" of the commit, in the order of the paths. data {address: sha256} and packages
+# {name: version}: what a container may ask for with it, and nothing else. Every package these ask for has its version and the
+# sha256 of its files in config/programs/<name>.txt, for each Python and system the engine runs on; made again, when a
+# version here changes, by: uv pip compile --universal --python-version 3.10 --generate-hashes --only-binary :all:
+# The bytes count the data and the packages.
 programs:
   add-stress-to-epub-9e064c815373:
     repository: https://github.com/Vuizur/add-stress-to-epub
@@ -992,6 +995,11 @@ programs:
     archive_bytes: 372205486
     installed_bytes: 1750000000
     data_folder: russian_text_stresser
+    data:
+      https://github.com/Vuizur/add-stress-to-epub/releases/download/v1.0.1/russian_dict.zip: 833a256704b3fe849234799f2d15780bc5b56551e6c92e2e4e46e10630f5df3d
+    packages:
+      spacy: 3.8.21
+      stressed-cyrillic-tools: 0.1.15
 windows_vc_runtime:
   verified_date: '2026-12-03'
   signer_organization: Microsoft Corporation

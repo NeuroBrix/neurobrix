@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow import spoken_request
-from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again
+from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again, text_readings
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
 from neurobrix.core.runtime_values import set_value
 
@@ -66,7 +66,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
          "video_frames": "--video-frames", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
-         "speaker": "--speaker", "no_voice": "--no-voice", "exaggeration": "--exaggeration", "tts_model": "--tts-model", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "speaker": "--speaker", "no_voice": "--no-voice", "exaggeration": "--exaggeration", "tts_model": "--tts-model", "text_reading": "--text-reading", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
@@ -310,6 +310,10 @@ def _reads_many_languages(m: Model, given: Mapping[str, Any]) -> bool:
     return of_many_languages(m.topology) is not None
 
 
+def _reads_a_text_in_several_ways(m: Model, given: Mapping[str, Any]) -> bool:
+    return bool(text_readings(m.topology, m.cache_path))
+
+
 def _speaks_by_codes(m: Model, given: Mapping[str, Any]) -> bool:
     return m.flow.get("type") == "tts_llm"
 
@@ -430,7 +434,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty")},
-    "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages,
+    "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages, "text_reading": _reads_a_text_in_several_ways,
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
     "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,

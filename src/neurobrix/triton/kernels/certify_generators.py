@@ -8,9 +8,10 @@ filed that way, the census cell `test_every_entry_on_disk_is_served_under_each_p
 So a certification pass names, at entry, an interpreter for every OTHER pinned generator (`--generator-python`, the
 interpreter of a virtual environment that holds it; each is asked which generator it runs, nothing is assumed from
 its path) or says deliberately that it proves one generator (`--one-generator`), and is refused otherwise before any
-key is measured. Every key it files, or finds proven already, that is still not served under one of those generators is
-noted (`GeneratorCover.note`): a pass cut before its re-proof leaves keys of one generator, which the resumed pass owes
-as it owes its own. After the pass, the same command re-proves exactly those keys under each such interpreter
+key is measured. Every key it files, or finds proven already, that is still not served under one of those generators, or
+is served there with another configuration proven before this one (`newer_setting`), is noted (`GeneratorCover.note`): one
+key has one configuration under them all, the last one proven. A pass cut before its re-proof leaves keys of one
+generator, which the resumed pass owes as it owes its own. After the pass, the same command re-proves exactly those keys under each such interpreter
 (`--keys`, `--only-missing --recertify-shipped --reprove-generator`: the stored configuration proven again by the oracle
 and one timing, whatever the shipped tables hold for the key: an older proof there is another setting's),
 on the same card and into the same directory, its proof added beside the first one.
@@ -24,7 +25,11 @@ import gc
 import subprocess
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from nbxtensor import tuning
+
+C = tuning.certified()
 
 #: The generators the engine pins, as a proof names them (`proof_backend`): one per `triton` requirement of
 #: pyproject.toml, recorded here verbatim (the engine reads no pyproject at run time; a test reads both).
@@ -41,6 +46,24 @@ def other_generators(running: Optional[str]) -> List[str]:
     if running not in PINNED_GENERATORS:
         return []
     return [g for g in PINNED_GENERATORS if g != running]
+
+
+def newer_setting(cls: Optional[int], gen: Optional[str], others: Sequence[str], *held: Optional[dict]) -> Optional[Dict[str, Any]]:
+    """The certification a card of memory class `cls` is served under one of the `others`, when it was proven after the one
+    it is served under `gen` and its configuration is another; None when `gen` serves none, or the same, or the last one
+    proven. `held`: the entries of the key, of one tree or of several. The matrix unit's tile is not compared: each
+    generator measures its own."""
+    def last(g):
+        return max((c for entry in held if (c := C.served_for_memory_gb(entry, cls, g)) is not None), key=_proven, default=None)
+    own = last(gen)
+    if own is None:
+        return None
+    return max((c for g in others if (c := last(g)) is not None and _proven(c) > _proven(own) and c["config"] != own["config"]),
+               key=_proven, default=None)
+
+
+def _proven(cert: Dict[str, Any]) -> str:
+    return str(cert["proof"].get("date", ""))
 
 
 def interpreter_generator(python: str, run: Callable = subprocess.run) -> str:
@@ -72,6 +95,7 @@ class GeneratorCover:
 
     def __init__(self, pythons: Sequence[str] = (), one_generator: bool = False, run: Callable = subprocess.run):
         self.pythons, self.one_generator, self.run = list(pythons or ()), bool(one_generator), run
+        self.running: Optional[str] = None
         self.interpreters: Dict[str, str] = {}
         self.owed: Dict[str, List[str]] = {}
 
@@ -79,6 +103,7 @@ class GeneratorCover:
         """At entry, before any key is measured: an interpreter for each pinned generator other than `running`, or the
         deliberate `--one-generator`; refused by name otherwise."""
         named = {interpreter_generator(p, self.run): p for p in self.pythons}
+        self.running = running
         if self.one_generator:
             return
         owed = other_generators(running)
@@ -93,11 +118,12 @@ class GeneratorCover:
         self.interpreters = {g: named[g] for g in owed}
         self.owed = {g: [] for g in owed}
 
-    def note(self, entry_for_generator: Callable, qual: str, ktext: str, *held: Optional[dict]) -> None:
-        """A key the running generator is done with: owed to every bound generator under which no entry `held` for it is
-        served."""
+    def note(self, cls: Optional[int], qual: str, ktext: str, *held: Optional[dict]) -> None:
+        """A key the running generator is done with on a card of class `cls`: owed to every bound generator under which no
+        entry `held` for it is served, or one is with another configuration, proven before the running generator's."""
         for gen, keys in self.owed.items():
-            if all(entry_for_generator(entry, gen) is None for entry in held):
+            if (all(C.entry_for_generator(entry, gen) is None for entry in held)
+                    or newer_setting(cls, gen, [self.running], *held) is not None):
                 line = f"{qual}::{ktext}"
                 if line not in keys:
                     keys.append(line)
@@ -166,5 +192,5 @@ def child_argv(args) -> List[str]:
     return out
 
 
-__all__ = ["PINNED_GENERATORS", "GeneratorCover", "child_argv", "cover_for", "interpreter_generator", "other_generators",
+__all__ = ["PINNED_GENERATORS", "GeneratorCover", "child_argv", "cover_for", "interpreter_generator", "newer_setting", "other_generators",
            "reprove_after"]
