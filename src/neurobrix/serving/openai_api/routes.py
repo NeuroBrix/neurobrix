@@ -1179,6 +1179,25 @@ def _check_the_first_picture(door, params: Dict[str, Any]) -> None:
         raise errors.ApiError(400, str(refused), param="picture_first" if "picture_first" in params else "aspect_ratio") from refused
 
 
+def _check_the_part_of_the_video(door, params: Dict[str, Any]) -> None:
+    """A part of the video its model is not told is the client's error, before anything runs."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.runtime.resolution.i2v_spec import VIDEO_PLACES, told_clip
+    from neurobrix.serving.openai_api.media_params import served_package
+    if "video_path" not in params:
+        return
+    at, frames = params.get("video_at"), params.get("video_frames")
+    if at is not None and at not in tuple(VIDEO_PLACES):
+        raise errors.ApiError(400, f"`input_video_at` is {' or '.join(VIDEO_PLACES)}", param="input_video_at")
+    package = served_package(door)
+    try:
+        told_clip(package.cache_path, package.topology, door.daemon.served_name(), at, frames, params.get("num_frames"))
+    except ContractRefusal:
+        raise
+    except RuntimeError as refused:
+        raise errors.ApiError(400, str(refused), param="input_video_frames" if frames is not None else "input_video_at" if at else "num_frames") from refused
+
+
 #: the images and the video a video request gives (`video` is `input_video`, by its other name): the key of its body, the
 #: engine's name for it, its kind and the extension of a file that states none
 _VIDEO_FILES = (("input_image", "image_path", "image", ".png"), ("last_image", "last_image_path", "image", ".png"),
@@ -1228,6 +1247,7 @@ def videos_generations(door, handler, body) -> Any:
     _picture_first(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     _check_the_first_picture(door, params)
+    _check_the_part_of_the_video(door, params)
     check_strength(door, params)
     files = [file for file in files if file[1] in params]
     spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None

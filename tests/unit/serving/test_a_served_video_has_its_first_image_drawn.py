@@ -173,6 +173,20 @@ def test_a_count_starts_at_one(door, key):
         door(**{key: 0})
 
 
+def test_a_part_of_a_video_that_cannot_be_told_is_refused_before_the_engine(door, monkeypatch):
+    seen = []
+
+    def refuse(door, params):
+        seen.append(dict(params))
+        raise errors.ApiError(400, "no such part", param="input_video_at")
+    monkeypatch.setattr(routes, "_check_the_part_of_the_video", refuse)
+    monkeypatch.setattr("neurobrix.serving.openai_api.media_params.served_capabilities", lambda door: {"modes": {"supported": ["v2v"]}})
+    with pytest.raises(errors.ApiError, match="no such part"):
+        door(input_video="data:video/mp4;base64,AAAA", input_video_at="end", input_video_frames=9, num_frames=5)
+    assert door.sent == {} and "video_path" in seen[0]
+    assert (seen[0]["video_at"], seen[0]["video_frames"], seen[0]["num_frames"]) == ("end", 9, 5)
+
+
 @pytest.mark.parametrize("at_the_request", [True, False])
 def test_an_engine_told_to_wait_plans_at_its_request_with_the_package_retold(monkeypatch, tmp_path, caplog, at_the_request):
     import neurobrix.cli.utils as utils

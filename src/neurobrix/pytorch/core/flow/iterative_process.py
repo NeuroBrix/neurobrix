@@ -352,15 +352,12 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
     def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
         req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
-        if req_mode not in ("img2img", "v2v") and getattr(self, "_pixart_mode", None) not in ("inpaint", "reference"):
-            current_state = current_state * driver.init_noise_sigma
-            self.ctx.variable_resolver.set(state_key, current_state)
-            return current_state, num_steps
-        from neurobrix.core.flow.latent_conditioning import has_vace_control, latent_start
+        from neurobrix.core.flow.latent_conditioning import latent_start, starts_from_noised_latents
         from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
         from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
-        if has_vace_control(self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name):
+        if getattr(self, "_pixart_mode", None) not in ("inpaint", "reference") and not starts_from_noised_latents(
+                self.ctx.pkg.cache_path, self.ctx.pkg.topology, model_name, req_mode):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps

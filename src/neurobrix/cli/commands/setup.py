@@ -163,15 +163,25 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     return None
 
 
+def _dictionaries_missing() -> List[str]:
+    """The dictionaries the installed models are read with and that are not there."""
+    from neurobrix.cli.commands.registry import installed_model_dirs
+    from neurobrix.core.components import dictionaries
+    return dictionaries.missing(name for d in installed_model_dirs() for name in dictionaries.of_model(d))
+
+
 def _set_up_dictionaries(args) -> int:
-    """The dictionaries the installed models are read with, or the one asked for."""
-    from neurobrix.cli.commands.registry import install_dictionaries, installed_model_dirs
-    from neurobrix.core.components.dictionaries import asked_by
+    """The dictionaries the installed models are read with, or the one asked for; `--plan-only` says those it would install."""
+    from neurobrix.cli.commands.registry import format_size, install_dictionaries
+    from neurobrix.core.components import dictionaries
     one = getattr(args, "dictionary", None)
-    if one:
-        asked = [one]
-    else:
-        asked = [name for d in installed_model_dirs() for name in asked_by(json.loads((d / "topology.json").read_text(encoding="utf-8")))]
+    asked = [one] if one else _dictionaries_missing()
+    if getattr(args, "plan_only", False):
+        for name in dictionaries.missing(asked):
+            entry = dictionaries.entry_of(name)
+            print(f"Dictionary to install: {name}, {format_size(entry['archive_bytes'])} to download, "
+                  f"{format_size(entry['installed_bytes'])} on the disk")
+        return 0
     refused = install_dictionaries(args, asked)
     for refusal in refused:
         print(refusal, file=sys.stderr)
@@ -183,7 +193,7 @@ def cmd_setup(args) -> int:
     if getattr(args, "dictionary", None):
         return _set_up_dictionaries(args)
     failed = _set_up_the_runtime(args)
-    return failed if failed or getattr(args, "json", False) or getattr(args, "plan_only", False) else _set_up_dictionaries(args)
+    return failed if failed or getattr(args, "json", False) else _set_up_dictionaries(args)
 
 
 def _set_up_the_runtime(args) -> int:
@@ -193,7 +203,7 @@ def _set_up_the_runtime(args) -> int:
     plan = resolve_runtime_plan(probe, matrix=matrix, requested_branch=requested)
 
     if getattr(args, "json", False):
-        print(json.dumps(plan.to_dict(), indent=2))
+        print(json.dumps({**plan.to_dict(), "dictionaries": _dictionaries_missing()}, indent=2))
         return 1 if plan.action == "refused" else 0
 
     print(f"Default branch on {probe.os_name}: {plan.default_branch}")

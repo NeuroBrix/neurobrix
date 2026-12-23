@@ -131,7 +131,9 @@ def decode_frames(video_path: str, wanted=None, turned: bool = True):
     in `wanted`, all of them when None; `turned`: as the file asks to be shown, else as its frames are stored. A generator,
     so a long video is never held whole."""
     as_stored = {} if turned else {"input_params": ["-noautorotate"]}
-    stream = ffmpeg_library().read_frames(str(video_path), **as_stored)
+    # each frame of the file once, as `frame_count` counts them and as the models' creators read them: ffmpeg repeats and
+    # drops frames to give a video of variable rate a constant one, unless told to pass them through
+    stream = ffmpeg_library().read_frames(str(video_path), output_params=["-fps_mode", "passthrough"], **as_stored)
     try:
         meta = next(stream)
         yield meta

@@ -138,9 +138,21 @@ def _draws_a_picture_first(m: Model, given: Mapping[str, Any]) -> bool:
     return "picture_first" in m.flow
 
 
+def _asks_one_picture(m: Model, given: Mapping[str, Any]) -> bool:
+    """A video of one latent frame is a picture: a model told its images apart from the noise is then told none
+    (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/inference.py:316`)."""
+    from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+    frames = given.get("num_frames")
+    return frames is not None and _is_told_a_video(m) and int(frames) <= vae_temporal_ratio(m.cache_path)
+
+
+def _of_several_frames(reads: Callable[[Model, Mapping[str, Any]], bool]) -> Callable[[Model, Mapping[str, Any]], bool]:
+    return lambda m, given: reads(m, given) and not _asks_one_picture(m, given)
+
+
 def _starts_from_an_image(m: Model, given: Mapping[str, Any]) -> bool:
-    return any(name in given for name in ("input_image", "last_image")) or (
-        "picture_first" in given and _draws_a_picture_first(m, given))
+    return not _asks_one_picture(m, given) and any(name in given for name in ("input_image", "last_image")) or (
+        "picture_first" in given and _of_several_frames(_draws_a_picture_first)(m, given))
 
 
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
@@ -355,7 +367,9 @@ def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
     if m.flow.get("type") != DIFFUSION_FLOW:
         return False
     images = _starts_from_an_image(m, given) or "video" in given
-    return diffusion_passes(m.cache_path, m.topology, m.defaults, asked_guidance(given), images) > 1
+    asked = asked_guidance(given)
+    asked.pop("global.pag_scale", None)      # the pass whose self-attention is skipped reads the prompt itself
+    return diffusion_passes(m.cache_path, m.topology, m.defaults, asked, images) > 1
 
 
 #: What the container decides beyond its family's list.
@@ -365,10 +379,10 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "clear_thinking": lambda m, g: _template_declares(m, "clear_thinking"),
-    "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
-    "mask_image": _takes_a_mask, "video": _starts_from_a_video,
-    "picture_first": _draws_a_picture_first, "aspect_ratio": _draws_a_picture_first,
-    "video_at": _chooses_its_part, "video_frames": _chooses_its_part,
+    "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
+    "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
+    "picture_first": _of_several_frames(_draws_a_picture_first), "aspect_ratio": _draws_a_picture_first,
+    "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
     "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
@@ -423,11 +437,8 @@ def _has_masked_start(m: Model) -> bool:
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
-    """A strength is how far the latents of an image or a video are noised: a model told by a control, or told the video
-    apart from the noise, reads none."""
-    from neurobrix.core.flow.latent_conditioning import has_vace_control
-    return (mode in ("img2img", "v2v") and not has_vace_control(m.cache_path, m.topology, m.name)
-            and not (mode == "v2v" and _is_told_a_video(m)))
+    from neurobrix.core.flow.latent_conditioning import starts_from_noised_latents
+    return starts_from_noised_latents(m.cache_path, m.topology, m.name, mode)
 
 
 def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = True) -> Settled:

@@ -232,6 +232,7 @@ def _bar(args, event):
 def install_dictionaries(args, names) -> list:
     """Install each dictionary of `names` that is absent, its size said before its first byte; the refusals of those that
     could not be."""
+    from http.client import HTTPException
     from neurobrix.core.components import dictionaries
     refused = []
     for name in dictionaries.missing(names):
@@ -244,7 +245,7 @@ def install_dictionaries(args, names) -> list:
                 dictionaries.install(name, bar.update)
             finally:
                 bar.close()
-        except (RuntimeError, OSError) as refusal:
+        except (RuntimeError, OSError, HTTPException) as refusal:
             refused.append(f"the dictionary {name} is not installed: {refusal}")
     return refused
 
@@ -252,9 +253,8 @@ def install_dictionaries(args, names) -> list:
 def _install_what_it_reads_with(args, cache_path) -> None:
     """The dictionaries the languages of the container just installed are read with. One that cannot be fetched leaves the
     model installed: its other languages are spoken, and a request in this one names the command that installs it."""
-    from neurobrix.core.components.dictionaries import asked_by
-    asked = asked_by(json.loads((Path(cache_path) / "topology.json").read_text(encoding="utf-8")))
-    for refusal in install_dictionaries(args, asked):
+    from neurobrix.core.components.dictionaries import of_model
+    for refusal in install_dictionaries(args, of_model(Path(cache_path))):
         print(f"WARNING: {refusal}\n         Install it with: neurobrix setup", file=sys.stderr)
         _ev(args, "warning", message=refusal)
 

@@ -67,7 +67,8 @@ def diffusion_passes(cache_path: Any, topology: Mapping[str, Any], defaults: Map
     scale = resolved.get("global.guidance_scale")
     passes = guidance_passes_of(cache_path, topology, defaults.get("guidance_scale") if scale is None else scale, image,
                                 low_noise_scale_of(cache_path, topology, defaults, resolved))
-    return max(passes, 3) if passes > 1 and _skips_attention(defaults, resolved) else passes
+    # the pass whose self-attention is skipped guides whatever the text's scale, its neutral one included (NVlabs/Sana)
+    return max(passes, 3) if _skips_attention(defaults, resolved) else passes
 
 
 def low_noise_scale_of(cache_path: Any, topology: Mapping[str, Any], defaults: Mapping[str, Any],

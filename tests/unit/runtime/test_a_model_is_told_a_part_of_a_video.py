@@ -53,7 +53,7 @@ def video(tmp_path, monkeypatch):
     """A file no picture reader opens, and the 12 frames of 20 x 30 it decodes to."""
     frames = np.random.default_rng(3).integers(0, 256, (12, 20, 30, 3), dtype=np.uint8)
 
-    def read(path, input_params=None):
+    def read(path, input_params=None, output_params=None):
         yield {"size": (30, 20), "fps": 8.0}
         yield from (frame.tobytes() for frame in frames)
     monkeypatch.setattr(video_frames, "ffmpeg_library", lambda: SimpleNamespace(
@@ -352,3 +352,108 @@ def test_each_fit_a_creator_makes_is_accepted_and_another_is_refused(tmp_path, f
         np.testing.assert_allclose(image_dsp.picture_np(path, 8, 8, fit, keep_size=keep), 1.0, atol=1e-6)
         with pytest.raises(RuntimeError, match="declares no .'crop'"):
             image_dsp.picture_np(path, 8, 8, {k: v for k, v in fit.items() if k != "crop"}, keep_size=keep)
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_model_told_a_part_of_a_video_starts_from_the_noise_alone(tmp_path, branch):
+    """The part is told beside the noise: no strength is asked for, and one said is not read."""
+    pytest.importorskip("torch")                 # the host tensors of `denoising_loop` are made with it on both branches
+    if branch == "pytorch":
+        from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler as Handler
+    else:
+        from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as Handler
+    from tests.unit.flow.denoising_loop import FLOW, numbers, stepper, tensor
+    for clip, noise_alone in ((CLIP, True), (None, False)):
+        root, topology = _container(tmp_path / str(noise_alone), clip=clip, defaults={**FIXED, "strength": 0.5})
+        held = {"global.mode": "v2v", "global.strength": 0.5, "vae_encoder.output_0": tensor(branch, np.full((1, 2, 2, 2, 2), 2., np.float32))}
+        handler = object.__new__(Handler)
+        handler.ctx = SimpleNamespace(
+            variable_resolver=SimpleNamespace(resolved=held, set=held.__setitem__, get=lambda k, default=None: held.get(k, default)),
+            pkg=SimpleNamespace(topology=topology, manifest={"model_name": "some-video"}, cache_path=root, defaults={**FIXED, "strength": 0.5}))
+        driver = stepper(branch, {**FLOW, "shift": 1.0})
+        driver.set_timesteps(8)
+        if not noise_alone:         # this file's encoder states no scale of its latents: the noised start asks for it
+            with pytest.raises(ContractRefusal):
+                handler._maybe_condition_vae_latents(tensor(branch, np.full((1, 2, 2, 2, 2), -1., np.float32)), "global.img", driver, 8)
+            continue
+        state, steps = handler._maybe_condition_vae_latents(tensor(branch, np.full((1, 2, 5, 2, 2), -1., np.float32)), "global.img", driver, 8)
+        assert (numbers(state) == -1).all() and steps == 8 and held["global.img"] is state
+
+
+def test_a_video_of_variable_rate_gives_each_of_its_frames_once(tmp_path):
+    """A phone's video: its last frames stay longer. Its creator reads the frames of the file; none is repeated to keep a rate."""
+    import subprocess
+    try:
+        ffmpeg = video_frames.ffmpeg_library().get_ffmpeg_exe()
+    except (ImportError, RuntimeError) as absent:
+        pytest.skip(str(absent))
+    raw = b"".join(np.full((32, 48, 3), 6 * n, np.uint8).tobytes() for n in range(40))
+    path = str(tmp_path / "phone.mp4")
+    subprocess.run([ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "48x32", "-r", "30", "-i", "-", "-vf",
+                    "setpts='if(lt(N,20),N,20+(N-20)*3)/30/TB'", "-fps_mode", "vfr", "-c:v", "libx264", "-qp", "0", "-pix_fmt",
+                    "yuv444p", path], input=raw, capture_output=True, check=True)
+    assert video_frames.frame_count(path) == 40
+    stream = video_frames.decode_frames(path)
+    next(stream)
+    assert [round(float(frame.mean()) / 6) for _, frame in stream] == list(range(40))
+    last = image_dsp.told_frames_np(path, -1, 9, 32, 48, FIT)
+    assert [round(float(last[0, :, n].mean() + 1) * 127.5 / 6) for n in range(9)] == list(range(31, 40))
+
+
+def test_a_video_of_one_latent_frame_is_told_no_image(tmp_path):
+    """Four frames or fewer are one latent frame, a picture: its creator tells it none, and the request says what is ignored."""
+    root, _topology = _container(tmp_path)
+    model = installed_model(root, {"family": "video", "model_name": "some-video"})
+    given = {"prompt": "a wave", "input_image": "a.png", "last_image": "b.png", "image_cfg": 2.0}
+    told = {"prompt": "a wave", "video": "a.mp4", "video_at": "end", "video_frames": 9}
+    for asked in (given, told):
+        for frames in (1, 4):
+            assert set(settle(model, {**asked, "num_frames": frames}).unread) == set(asked) - {"prompt"}, (asked, frames)
+        for frames in ({}, {"num_frames": 5}):
+            assert settle(model, {**asked, **frames}).unread == (), (asked, frames)
+    unlike = _container(tmp_path / "unlike", clip=None)[0]          # a creator with no such rule: its image is read
+    model = installed_model(unlike, {"family": "video", "model_name": "some-video"})
+    assert settle(model, {"prompt": "a wave", "input_image": "a.png", "num_frames": 1}).unread == ()
+
+
+def test_a_picture_is_not_drawn_first_for_a_video_told_none(tmp_path):
+    from tests.unit.runtime.test_a_video_has_its_first_image_drawn_by_another_model import _topology as drawing
+    root, topology = _container(tmp_path)
+    topology["flow"]["picture_first"] = drawing()["flow"]["picture_first"]
+    (root / "topology.json").write_text(json.dumps(topology), encoding="utf-8")
+    model = installed_model(root, {"family": "video", "model_name": "some-video"})
+    asked = {"prompt": "a wave", "picture_first": True}
+    assert settle(model, {**asked, "num_frames": 4}).unread == ("picture_first",)
+    assert settle(model, {**asked, "num_frames": 5}).unread == () == settle(model, asked).unread
+
+
+@pytest.mark.parametrize("mode, control, clip, noised", [
+    ("img2img", False, None, True), ("v2v", False, None, True), ("v2v", True, None, False), ("v2v", False, CLIP, False),
+    ("t2v", False, None, False), ("i2v", False, None, False)])
+def test_a_control_and_a_part_told_start_from_the_noise_alone(tmp_path, mode, control, clip, noised):
+    from neurobrix.core.flow.latent_conditioning import starts_from_noised_latents
+    root, topology = _container(tmp_path, clip=clip)
+    if control:
+        path = root / "components/transformer/profile.json"
+        config = json.loads(path.read_text(encoding="utf-8"))["config"]
+        path.write_text(json.dumps({"config": {**config, "vace_layers": [0], "vace_control_conditioning": {
+            "condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1}}}), encoding="utf-8")
+    assert starts_from_noised_latents(root, topology, "some-video", mode) is noised
+
+
+@pytest.mark.parametrize("asked, param", [
+    ({"video_at": "middle"}, "input_video_at"), ({"video_at": ["end"]}, "input_video_at"), ({"video_at": 7}, "input_video_at"),
+    ({"video_frames": 40}, "input_video_frames"), ({"video_at": "end", "video_frames": 9, "num_frames": 5}, "input_video_frames"),
+    ({"num_frames": 4}, "num_frames"), ({"num_frames": 4, "video_path": None}, None),
+    ({}, None), ({"video_at": "end"}, None), ({"video_frames": 9, "num_frames": 9}, None)])
+def test_a_part_the_model_is_not_told_is_the_client_s_error(tmp_path, monkeypatch, asked, param):
+    from neurobrix.serving.openai_api import errors, media_params, routes
+    root, topology = _container(tmp_path)
+    monkeypatch.setattr(media_params, "served_package", lambda door: SimpleNamespace(cache_path=root, topology=topology))
+    door = SimpleNamespace(daemon=SimpleNamespace(served_name=lambda: "some-video"))
+    given = {name: said for name, said in {"video_path": True, **asked}.items() if said is not None}
+    if param is None:
+        return routes._check_the_part_of_the_video(door, given)
+    with pytest.raises(errors.ApiError) as refused:
+        routes._check_the_part_of_the_video(door, given)
+    assert (refused.value.status, refused.value.param) == (400, param)

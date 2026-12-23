@@ -28,6 +28,7 @@ def _topology(languages=("a", "j")):
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     """The authors' address: what it serves, and the addresses asked."""
+    monkeypatch.setattr(dictionaries, "find_spec", lambda name: object())       # its reader, wherever this runs
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w") as archive:
         for name, content in {**FILES, "lex.csv": b"not kept"}.items():
@@ -167,6 +168,45 @@ def test_setup_installs_what_the_models_already_there_read_with(tmp_path, site, 
 def test_the_one_a_refusal_names_is_installed_alone(site, monkeypatch):
     monkeypatch.setattr(setup, "_set_up_the_runtime", lambda args: pytest.fail("the runtime was set up"))
     assert setup.cmd_setup(SimpleNamespace(dictionary=NAME)) == 0 and dictionaries.installed(NAME)
+
+
+def test_what_setup_would_install_is_said_and_not_installed(tmp_path, site, monkeypatch, capsys):
+    _installed_model(tmp_path / "speaks", _topology())
+    monkeypatch.setattr(registry, "installed_model_dirs", lambda: [tmp_path / "speaks"])
+    setup.cmd_setup(SimpleNamespace(json=True, branch=None))                      # the program's own plan, with its key added
+    assert json.loads(capsys.readouterr().out)["dictionaries"] == [NAME] and site.asked == []
+    monkeypatch.setattr(setup, "_set_up_the_runtime", lambda args: 0)
+    for asked in (SimpleNamespace(dictionary=NAME, plan_only=True), SimpleNamespace(plan_only=True)):
+        assert setup.cmd_setup(asked) == 0 and site.asked == []
+        said = capsys.readouterr().out
+        assert f"Dictionary to install: {NAME}" in said and "to download" in said
+    dictionaries.install(NAME)
+    assert setup.cmd_setup(SimpleNamespace(dictionary=NAME, plan_only=True)) == 0 and capsys.readouterr().out == ""      # it is there
+
+
+def test_a_model_that_cannot_be_read_stops_neither_setup_nor_the_others(tmp_path, site, monkeypatch, caplog):
+    folders = [_installed_model(tmp_path / "no_flow", {}), _installed_model(tmp_path / "no_versions", {"flow": {"text_front_end": {}}}),
+               _installed_model(tmp_path / "speaks", _topology())]
+    (_installed_model(tmp_path / "cut", {}) / "topology.json").write_text("{")
+    monkeypatch.setattr(registry, "installed_model_dirs", lambda: [*folders, tmp_path / "cut", tmp_path / "gone"])
+    monkeypatch.setattr(setup, "_set_up_the_runtime", lambda args: 0)
+    assert setup.cmd_setup(ARGS) == 0 and dictionaries.installed(NAME)
+    assert all(name in caplog.text for name in ("no_flow", "no_versions", "cut", "gone")) and "speaks" not in caplog.text
+
+
+def test_a_connection_cut_while_it_downloads_is_a_refusal(site, monkeypatch):
+    from http.client import IncompleteRead
+    monkeypatch.setattr(dictionaries, "_download", lambda *a: (_ for _ in ()).throw(IncompleteRead(b"")))
+    refused, = registry.install_dictionaries(ARGS, [NAME])
+    assert NAME in refused and "is not installed" in refused
+
+
+def test_where_its_reader_is_not_published_none_is_downloaded_and_the_language_is_refused(tmp_path, site, monkeypatch):
+    monkeypatch.setattr(dictionaries, "find_spec", lambda name: None if name == "fugashi" else object())
+    registry._install_what_it_reads_with(ARGS, _installed_model(tmp_path / "speaks", _topology()))
+    assert site.asked == []
+    with pytest.raises(RuntimeError, match="read with fugashi, which is not installed here"):
+        dictionaries.installed(NAME)
 
 
 def test_what_is_published_is_pinned():

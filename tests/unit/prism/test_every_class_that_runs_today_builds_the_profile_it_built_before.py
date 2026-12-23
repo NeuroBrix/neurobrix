@@ -47,11 +47,7 @@ vendor, 4 active) are re-derived: the profiles of the former pin aa797ad, with t
 exactly these figures, and unrewritten the figures stored before.
 2026-12-23: `memory.unified_expert_store_room_fraction` (0.5) is a policy of every backend (config/vendors/policies.yml)
 where it was the Metal policy alone. Dropped on the classes that are not Apple's, each figure is the one stored: no
-other value moved.
-2026-12-23 (pin nbxtensor 5ed6970): 48 entries (44 vendor, 4 active) are re-derived. Their objects were compared key by
-key with the former pin's (6fe1f56), whose every figure was the one stored; they differ by these keys only:
-`autotune.timed_interval` added to every library device file; the ladders `autotune.buckets` `gemm_rows`,
-`softmax_rows`, `layer_norm_rows`, `rms_norm_rows`, `reduce_rows` and `splits` added on nvidia/volta and apple/apple_m4_pro."""
+other value moved."""
 import hashlib
 import json
 import subprocess

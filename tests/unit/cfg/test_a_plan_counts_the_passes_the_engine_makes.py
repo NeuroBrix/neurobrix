@@ -68,6 +68,26 @@ def test_an_image_that_pulls_keeps_its_passes_where_the_prompt_guides_nothing(br
         assert _plan(branch, root, 1.0, **{option: "a.png"}) == (3, 3)
         assert _engine_guides(branch, root, 1.0, **{variable: object()})
     assert _plan(branch, root, 1.0) == (1, None) and not _engine_guides(branch, root, 1.0)
+    from neurobrix.core.runtime import request_options
+    model = SimpleNamespace(flow=TOPOLOGY["flow"], cache_path=root, topology=TOPOLOGY, defaults=_defaults(1.0, None))
+    for given in ({"input_image": "a.png"}, {"last_image": "a.png"}, {"video": "a.mp4"}, {}):
+        assert request_options._guides_away(model, given) is bool(given), given
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_pass_whose_attention_is_skipped_guides_at_the_neutral_scale_too(branch, tmp_path, monkeypatch):
+    """Sana's creator guides by it when the text guides nothing (NVlabs/Sana, dpm_solver.py, `classifier-free_PAG`)."""
+    from neurobrix.core.runtime import request_options
+    root = _container(tmp_path, cfg_formula=SUM)
+    skips = {"guidances": {"default": "classifier_free", "skipped_attention": {"scale": 1.0, "off_at_most": 0.0, "layers": [0]}}}
+    plain = _defaults
+    monkeypatch.setitem(globals(), "_defaults", lambda scale, low: {**plain(scale, low), **skips})
+    model = SimpleNamespace(flow=TOPOLOGY["flow"], cache_path=root, topology=TOPOLOGY, defaults=_defaults(5.0, None))
+    for scale, pag, passes in ((1.0, 2.0, 3), (5.0, 2.0, 3), (1.0, 0.0, 1), (5.0, 0.0, 2), (1.0, None, 1)):
+        assert _plan(branch, root, 5.0, cfg=scale, pag_scale=pag) == (passes, passes if passes > 1 else None), (scale, pag)
+        assert _engine_guides(branch, root, 5.0, guidance_scale=scale, pag_scale=pag) is (passes > 1), (scale, pag)
+        # the text to keep away from is read by the text's guidance alone
+        assert request_options._guides_away(model, {"cfg": scale, "pag_scale": pag}) is (scale > 1), (scale, pag)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)
