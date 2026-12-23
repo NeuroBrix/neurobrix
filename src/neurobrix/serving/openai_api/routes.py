@@ -29,8 +29,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from neurobrix.core.module.vision.visual_detail import DETAIL
 from neurobrix.core.runtime.capabilities import declared_flags
 from neurobrix.core.runtime.reply_marks import reply_marks
+from neurobrix.core.runtime.request_options import RefusedInput
 from neurobrix.serving.openai_api import constraint_policy as policy, errors
 from neurobrix.serving.worker import Work, request_prefix_key
 
@@ -42,7 +44,7 @@ from neurobrix.serving.openai_api.turn import TurnReader, marks_of_a_request, op
 #: only at the value that asks for nothing (what the engine does anyway), refused by name at any other.
 _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options", "max_tokens", "max_completion_tokens",
               "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty", "seed", "tools", "tool_choice",
-              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", "fps", "user"}
+              "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "reasoning_effort", "documents", "rope_factor", *DETAIL, "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
 _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
@@ -168,6 +170,23 @@ def _number(body, key, kind=float, low=None, high=None):
                              f"{f' >= {low}' if low is not None else ''}"
                              f"{f' <= {high}' if high is not None else ''}, got {v!r}", param=key)
     return v
+
+
+def _visual_detail(body) -> Dict[str, Any]:
+    """How finely the request asks its images and videos to be read (`core/module/vision/visual_detail`)."""
+    out = {}
+    for name, option in DETAIL.items():
+        if option.kind is str:
+            value = body.get(name)
+            if value is not None and not isinstance(value, str):
+                raise errors.ApiError(400, f"`{name}` is the name of a way of reading, got {value!r}", param=name)
+        else:
+            value = _number(body, name, option.kind, 1 if option.kind is int else 0)
+            if value == 0:
+                raise errors.ApiError(400, f"`{name}` is more than 0", param=name)
+        if value is not None:
+            out[name] = value
+    return out
 
 
 def _sampling(body) -> Dict[str, Any]:
@@ -349,8 +368,8 @@ def _run(door, handler, method: str, work, deliver=None, on_op=None, *, prefix_k
             asked = SlowPlanConsentRequired.from_record(snap["slow_consent"])
             raise errors.SlowConsentApiError(asked.model, asked.assessment)
         if snap.get("api_code"):        # refused during the work for the request's own fault: the same 400 as before it
-            raise errors.ApiError(400, snap.get("detail") or "the request was refused", param="messages",
-                                  code=snap["api_code"])
+            raise errors.ApiError(400, snap.get("detail") or "the request was refused",
+                                  param=None if snap["api_code"] == RefusedInput.api_code else "messages", code=snap["api_code"])
         raise errors.ApiError(500, snap.get("detail") or "the request failed", "server_error", code="engine_error")
     if snap["state"] in ("stopped",):
         raise errors.ApiError(503, "the daemon is shutting down; the request was stopped", "server_error",
@@ -749,9 +768,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     decode = _sampling(body)
     if max_tokens is not None:
         decode["max_tokens"] = max_tokens
-    fps = _number(body, "fps", float, 0)
-    if fps == 0:
-        raise errors.ApiError(400, "`fps` is the rate a video's frames are read at: more than 0", param="fps")
+    detail = _visual_detail(body)
     tools, choice, named = _tools_and_choice(body)
     forced = choice == "required" or named is not None
     stops = _parse_stop(body)
@@ -759,8 +776,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
     template = engine.chat_template_text()
     ctk, notes = _template_kwargs_and_notes(body, template, defaults=getattr(engine, "defaults", None))
     if "agent" in served.supported:
-        if fps is not None:
-            notes.append("`fps` is not read by this model, which sees no video: ignored")
+        notes += [f"`{name}` is not read by this model, which sees nothing: ignored" for name in detail]
         messages = _template_messages(body.get("messages"), template, served.family)
         parser = None
         if tools:
@@ -792,7 +808,7 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         spool = None
     else:
         handler.note, (spool, reader, work, tools, again) = "; ".join(notes) or None, _prepare_non_agent_chat(
-            door, served, model, body, decode if fps is None else {**decode, "fps": fps}, tools, tokenizer, template, ctk)
+            door, served, model, body, {**decode, **detail}, tools, tokenizer, template, ctk)
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
@@ -1114,7 +1130,7 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     (`core/runtime/request_options`, the command line's own reader: the rest is ignored, said in one line of the
     daemon's log). An input the model cannot do without, when absent, is the client's error."""
     from neurobrix.core.flow.conversation import ConversationRefused
-    from neurobrix.core.runtime.request_options import MissingInput, RefusedInput, model_of, refuse_a_missing_input, settle
+    from neurobrix.core.runtime.request_options import MissingInput, model_of, refuse_a_missing_input, settle
     from neurobrix.serving.openai_api.media_params import served_package
     pkg = served_package(door)
     model = model_of(pkg.cache_path, pkg.manifest, pkg.topology, pkg.defaults)

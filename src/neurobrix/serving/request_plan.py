@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any, Mapping, Optional
 
 from neurobrix import branch_door as _branch_door
+from neurobrix.core.module.vision.visual_detail import asked_detail
 from neurobrix.core.runtime.speech_model import ASKED
 from neurobrix.core.runtime_values import resolve
 
@@ -57,7 +58,7 @@ def flow_of(params: Mapping[str, Any], topology: Mapping[str, Any], cache_path: 
     voice = {f"global.{key}": params[key] for key in VOICE if params.get(key) is not None}
     return _branch_door.names("prism", "flow_bindings", "FlowBindings")[0](
         topology, cache_path, name, image_path=params.get("image_path"),
-        video_path=params.get("video_path") or params.get("input_video"), fps=params.get("fps"),
+        video_path=params.get("video_path") or params.get("input_video"), detail=asked_detail(params),
         sound_path=params.get("audio_path"), messages=params.get("messages"), voice=voice)
 
 

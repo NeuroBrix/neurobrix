@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.flow import spoken_request
+from neurobrix.core.module.vision.visual_detail import DETAIL, IMAGE, VIDEO, flag_of, takes
 from neurobrix.core.runtime.speech_model import of_many_languages, refused_value as _speech_refused, says_a_sound_again, text_readings
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
 from neurobrix.core.runtime_values import set_value
@@ -45,6 +46,7 @@ class Settled(NamedTuple):
 
 class RefusedInput(RuntimeError):
     """A value of the request the model cannot follow; `flag` is the command line's name for it."""
+    api_code = "refused_input"
 
     def __init__(self, flag: str, message: str) -> None:
         super().__init__(message)
@@ -92,14 +94,15 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "decoding_strategy": "--decoding-strategy", "score_norm": "--score-norm",
          "softmax_temperature": "--softmax-temperature", "maes_num_steps": "--maes-num-steps",
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
-         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
+         "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha",
+         **{name: flag_of(name) for name in DETAIL}}
 #: The names the served requests carry for the same options.
 SERVED = {"image_path": "input_image", "last_image_path": "last_image", "video_path": "video", "mask_path": "mask_image", "audio_path": "audio", "enable_thinking": "thinking", "interval_guidance": "guidance_interval", "chat_template_kwargs": "template_args"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
                 "system": ("text", "chat", "audio"),
-                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages")}}
+                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio", "messages", *(name for name in DETAIL if name != "fps"))}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
 #: What a sound said again in another voice reads: its words are its own, and no speech model draws them.
@@ -123,13 +126,17 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
                     read_member(defaults) if defaults.is_file() else None)
 
 
+def _sees(m: Model) -> bool:
+    return read_fact(m.vlm, "vision_component", where="topology.json flow.vlm", kind=str, nullable=True) is not None
+
+
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
     if _folds_a_clip(m) and bool(given.get("video")):
         return False
     if m.family == "upscaler":
         return True
     if m.vlm:
-        return read_fact(m.vlm, "vision_component", where="topology.json flow.vlm", kind=str, nullable=True) is not None
+        return _sees(m)
     if m.family == "video":
         from neurobrix.core.runtime.resolution.i2v_spec import takes_an_image
         return takes_an_image(m.cache_path, m.topology, m.name)
@@ -216,13 +223,14 @@ def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
 def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "upscaler":
         return True
-    return _video_block(m) is not None
+    return _visual_block(m, VIDEO) is not None
 
 
-def _video_block(m: Model) -> Optional[Mapping[str, Any]]:
-    """What the container states of how a model that answers about a video reads one, None for a model that reads none."""
-    from neurobrix.core.module.vision.visual_facts import MEMBER
-    return read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict, nullable=True) if m.vlm else None
+def _visual_block(m: Model, sense: str) -> Optional[Mapping[str, Any]]:
+    """What the container states of how a model that answers about an image or a video reads one, None for a model that
+    reads none."""
+    from neurobrix.core.module.vision.visual_facts import visual_block
+    return visual_block(m.cache_path, sense) if m.vlm and _sees(m) else None
 
 
 def _hears(m: Model, given: Mapping[str, Any]) -> bool:
@@ -415,9 +423,17 @@ def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
 def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "video" or not m.vlm:
         return m.family == "video" or "input_video" in given
-    from neurobrix.core.module.vision.visual_facts import MEMBER
-    block = _video_block(m) if {"input_video", "messages"} & set(given) else None
-    return block is not None and read_fact(block, "frame_sampling", where=f"{MEMBER} video", kind=str).startswith("fps_")
+    return _reads_in_detail("fps")(m, given)
+
+
+def _reads_in_detail(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
+    """Whether the request shows the model an image or a video whose creator takes this setting of how it is read."""
+    media = {IMAGE: "input_image", VIDEO: "input_video"}
+
+    def reads(m: Model, given: Mapping[str, Any]) -> bool:
+        blocks = [_visual_block(m, sense) for sense in DETAIL[option].senses if {media[sense], "messages"} & set(given)]
+        return any(block is not None and takes(block, option) for block in blocks)
+    return reads
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
@@ -450,7 +466,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "min_p", "repetition_penalty", "presence_penalty")},
     "exaggeration": _speaks_by_codes, "tts_model": _reads_many_languages, "text_reading": _reads_a_text_in_several_ways,
-    "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
+    "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, **{option: _reads_in_detail(option) for option in DETAIL}, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": lambda m, g: _is_stt_timed(m, g) or _is_said_aloud(m, g),
     "speed": _is_said_aloud, "split_pattern": _is_read_as_a_text, "tagger": _is_read_as_a_text,
     "as_made": _is_heard_as_it_is_made,

@@ -18,6 +18,7 @@ from neurobrix import branch_door as _branch_door
 from neurobrix.cli.engine_choice import choose_engine
 from neurobrix.cli.json_out import emit, human_lines_to_stderr, wants_json
 from neurobrix.cli.utils import find_model, format_size, resolve_model_arg
+from neurobrix.core.module.vision.visual_detail import DETAIL
 from neurobrix.nbx.plan_inputs import (
     extract_plan_inputs,
     fetch_hub_plan_inputs,
@@ -96,6 +97,7 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         guidance_scale=overrides.get("guidance_scale"),
         num_frames=overrides.get("num_frames"),
         fps=overrides.get("fps"),
+        **{name: overrides.get(name) for name in DETAIL if name != "fps"},
         input_image=overrides.get("input_image"),
         last_image=overrides.get("last_image"),
         seed=None,                                          # sizes nothing
@@ -372,7 +374,7 @@ def _overrides_from_args(args: Any) -> Dict[str, Any]:
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
         "batch_size", "mode", "prompt", "input_image", "last_image", "video", "video_at",
         "video_frames", "audio", "input_video", "messages", "no_resolution_binning",
-        "ssd_stream_budget_mb",
+        "ssd_stream_budget_mb", *(name for name in DETAIL if name != "fps"),
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
 

@@ -248,9 +248,9 @@ def test_a_model_that_only_transcribes_hears_a_conversation_of_one_sound(tmp_pat
         refuse_a_missing_input(model, {"messages": [{"role": "user", "content": "x"}]}, "text")
 
 
-def test_the_rate_of_the_frames_is_asked_of_the_videos_alone(monkeypatch, tmp_path):
+def test_what_a_request_asks_is_said_of_everything_its_turns_show(monkeypatch, tmp_path):
     from neurobrix.core.module.vision import input_processor, visual
-    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, fps=None, beside_a_video=False: (path, fps, beside_a_video))
+    monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, detail=None, beside_a_video=False: (path, detail, beside_a_video))
     shown = input_processor.conversation_visuals({"flow": {"type": "vlm", "vlm": {"image_variable": "global.seen"}}}, tmp_path, [
-        {"role": "user", "content": [_part("video", "a.mp4"), _part("image", "b.png")]}], 4.0)
-    assert shown == {"global.seen": (("a.mp4", 4.0, True), ("b.png", None, True))}
+        {"role": "user", "content": [_part("video", "a.mp4"), _part("image", "b.png")]}], {"fps": 4.0})
+    assert shown == {"global.seen": (("a.mp4", {"fps": 4.0}, True), ("b.png", {"fps": 4.0}, True))}

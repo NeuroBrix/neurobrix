@@ -94,13 +94,14 @@ class FlowBindings:
 
     def __init__(self, topology: Dict[str, Any], cache_path, container_name: Optional[str] = None,
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
-                 fps: Optional[float] = None, sound_path: Optional[str] = None,
+                 detail: Optional[Dict[str, Any]] = None, sound_path: Optional[str] = None,
                  voice: Optional[Dict[str, Any]] = None, messages: Optional[Sequence[Dict[str, Any]]] = None):
         # as this request runs it: of a voice that holds several speech models, the one asked (`core/runtime/speech_model`)
         self.asked = {**(voice or {}), "global.audio_path": sound_path}
         self.topology = as_asked(topology or {}, self.asked)
-        # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
-        self.fps, self.messages = fps, messages
+        # the request's image (`--input-image`) or video (`--input-video`), and how finely it asks them read (`visual_detail`):
+        # what a vision tower is fed
+        self.detail, self.messages = detail, messages
         # and the sounds it gives to listen to (`--audio`), a conversation's in its turns; and what it says of the voice
         # to speak in, by the run's variables (`global.mode`, `global.reference_audio`, `global.speaker`)
         self.seen, self.heard = media_asked(messages, image_path, video_path, sound_path)
@@ -281,7 +282,7 @@ class FlowBindings:
             from neurobrix.core.module.vision.visual import read_visuals
             read = ()
             if self.flow.get("vlm") and self.cache_path is not None:
-                read = read_visuals(self.cache_path, self.seen, self.fps)
+                read = read_visuals(self.cache_path, self.seen, self.detail)
             self._visuals = tuple(one._replace(passes=tuple(
                 run._replace(pixels=np.broadcast_to(np.float32(0), run.pixels.shape)) for run in one.passes)) for one in read)
         return self._visuals

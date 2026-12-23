@@ -297,6 +297,20 @@ def _add_diffusion_and_thinking_args(p):
                              help='Disable reasoning/thinking mode when the container chat template declares enable_thinking')
 
 
+def _a_rate(text):
+    """A number of frames per second: whole where it is written so."""
+    return int(text) if text.strip().lstrip("+-").isdigit() else float(text)
+
+
+def _add_detail_flags(p):
+    """How finely the images and videos a question is about are read (vlm, multimodal)."""
+    from neurobrix.core.module.vision.visual_detail import DETAIL, flag_of
+    for name, option in DETAIL.items():
+        if name != "fps":
+            p.add_argument(flag_of(name), type=option.kind, default=None, dest=name,
+                           help=f"{option.help} (vlm, multimodal; default: what the model states)")
+
+
 def _add_picture_flags(p):
     p.add_argument('--input-image', default=None, dest='input_image', action=_OneOrSeveral,
                    help='Input image path (vlm, img2img, inpainting, upscaler, multimodal); given again for each image a '
@@ -434,8 +448,9 @@ def _add_run_arguments(p):
                             help='How many frames of the video given the model is told (default: what the model states)')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames',
                             help='Number of frames to generate (video)')
-    p.add_argument('--fps', type=int, default=None,
-                            help='Output frame rate (video)')
+    p.add_argument('--fps', type=_a_rate, default=None,
+                            help='Output frame rate (video); the frames read of each second of a video asked about (vlm, multimodal)')
+    _add_detail_flags(p)
     p.add_argument('--system', default=None,
                             help='System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm)')
     _add_text_turn_arguments(p)
@@ -541,7 +556,8 @@ def _add_plan_subparser(subparsers):
     p.add_argument('--width', type=int, default=None, help='Planned output width in pixels')
     p.add_argument('--steps', type=int, default=None, help='Planned denoising/inference steps')
     p.add_argument('--num-frames', type=int, default=None, dest='num_frames', help='Planned video frame count')
-    p.add_argument('--fps', type=int, default=None, help='Planned video fps')
+    p.add_argument('--fps', type=_a_rate, default=None, help='Planned video fps')
+    _add_detail_flags(p)
     p.add_argument('--max-tokens', type=int, default=None, dest='max_tokens', help='Planned max decode tokens')
     p.add_argument('--rope-factor', type=float, default=None, dest='rope_factor',
                    help='YaRN RoPE scaling factor >= 1.0 for long-context models (overrides automatic step)')

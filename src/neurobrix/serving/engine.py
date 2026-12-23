@@ -17,6 +17,7 @@ ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
+from neurobrix.core.module.vision.visual_detail import asked_detail
 from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
 from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
 from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
@@ -487,6 +488,8 @@ class InferenceEngine:
         settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
         for name in settled.unread:
             kwargs.pop(name, None)
+            if asked is not None:
+                asked.pop(name, None)
         kwargs.update(settled.runs_as)
         if asked is not None:
             asked.update(settled.runs_as)
@@ -508,6 +511,7 @@ class InferenceEngine:
             inputs["global.audio_path"] = kwargs.pop("audio_path")
         cache_path = self._container._cache_path
         video_path, mask_path = kwargs.pop("video_path", None), kwargs.pop("mask_path", None)
+        detail = asked_detail(kwargs)
         _upscale_orig_hw = None
         if video_path or any(kwargs.get(name) for name in ("image_path", "last_image_path")):
             # Image input through the shared CLI/daemon brick - single source of truth (output_dispatch pattern,
@@ -521,7 +525,7 @@ class InferenceEngine:
                 num_frames=resolve("num_frames", None, self._pkg.defaults,
                                    extra=[("the request", kwargs.get("num_frames"))], default=None),
                 last_image_path=kwargs.pop("last_image_path", None), video_path=video_path,
-                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None)))
+                video_at=kwargs.pop("video_at", None), video_frames=kwargs.pop("video_frames", None), detail=detail))
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
@@ -535,7 +539,7 @@ class InferenceEngine:
                 inputs[name] = kwargs[key]
         if inputs.get("global.messages"):
             from neurobrix.core.module.vision.input_processor import conversation_visuals
-            inputs.update(conversation_visuals(self._pkg.topology, cache_path, inputs["global.messages"], fps=kwargs.get("fps")))
+            inputs.update(conversation_visuals(self._pkg.topology, cache_path, inputs["global.messages"], detail))
         if "chat_mode" in kwargs:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:

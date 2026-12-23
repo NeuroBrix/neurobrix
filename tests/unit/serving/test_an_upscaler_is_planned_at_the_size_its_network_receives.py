@@ -205,14 +205,14 @@ def test_the_first_photo_s_plan_is_said_with_its_size(daemon, tmp_path, caplog):
     assert "planned for this request: height 48, width 56, batch 1" in caplog.text
 
 
-def test_a_request_is_planned_with_the_text_it_gives(daemon, tmp_path, monkeypatch):
+def test_a_request_is_planned_with_what_its_model_reads_of_it(daemon, tmp_path, monkeypatch):
     _container(daemon.root, WINDOWS)
     daemon.load()
     asked = []
     monkeypatch.setattr(daemon, "_plan_for", lambda params: asked.append(params) or type(daemon)._plan_for(daemon, params))
     photo = _photo(tmp_path, 41, 50)
     daemon.generate("sharper", image_path=photo)
-    assert asked == [{"prompt": "sharper", "image_path": photo}]
+    assert asked == [{"image_path": photo}], "an upscaler reads no text"
 
 
 def test_a_later_photo_no_plan_holds_is_refused_beside_the_size_in_force(daemon, tmp_path):

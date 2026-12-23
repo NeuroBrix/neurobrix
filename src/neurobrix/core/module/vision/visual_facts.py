@@ -41,10 +41,14 @@ FRAME_SAMPLINGS = {
     "fps_arange": ("min_frames", "max_frames"),
     "fps_floor_linspace": ("min_frames", "max_frames"),
     "fps_interval_middle": ("min_frames", "max_frames"),
+    "fps_interval_edges": ("min_frames", "max_frames"),
+    "fps_interval_random": ("min_frames", "max_frames"),
     "fps_ceil_unique": ("max_duration",),
     "uniform_count": ("num_frames",),
     "per_second": ("max_frames",),
 }
+#: the ways of taking one frame of each equal part of a video, whose creator lets a request choose among them
+INTERVALS = ("fps_interval_middle", "fps_interval_edges", "fps_interval_random")
 #: the names `video.frame_layout` writes a group's instant with
 INSTANTS = ("{seconds", "{whole_seconds", "{mm", "{ss")
 
@@ -86,6 +90,8 @@ def visual_facts(cache_path, sense: str, beside_a_video: bool = False) -> Dict[s
     facts.update({key: read_count(block, key, where) for key in counts})
     facts.update({key: read_fact(block, key, where=where, kind=bool) for key in flags})
     facts.update(_pixel_facts(block, where))
+    if kind == "patch_pos_grid":
+        facts["max_soft_tokens_choices"] = _budgets(block, where)
     if kind.startswith("native_patch_grid"):
         facts["pre_resize"] = _pre_resize(block, sense, where)
     if kind == "longest_edge_patch_grid":
@@ -144,6 +150,24 @@ def _pixel_facts(block: Mapping[str, Any], where: str) -> Dict[str, Any]:
     return facts
 
 
+def _budgets(block: Mapping[str, Any], where: str) -> list:
+    """The budgets of tokens the creator lets a request choose among."""
+    choices = read_fact(block, "max_soft_tokens_choices", where=where, kind=list)
+    if not choices or not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in choices):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'max_soft_tokens_choices' = {choices}; it is the list of "
+                              f"the budgets a request may ask.")
+    return choices
+
+
+def _samplings(block: Mapping[str, Any], word: str, where: str) -> Dict[str, str]:
+    """{the creator's name of a way of taking frames: its word} a request may choose among, `word` one of them."""
+    choices = read_fact(block, "frame_sampling_choices", where=where, kind=dict)
+    if word not in choices.values() or len(set(choices.values())) < 2 or not set(choices.values()) <= set(INTERVALS):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'frame_sampling_choices' = {choices}; it names "
+                              f"'{word}' and another of {', '.join(INTERVALS)}.")
+    return choices
+
+
 def _pre_resize(block: Mapping[str, Any], sense: str, where: str) -> Optional[Dict[str, int]]:
     """The first of the two resizes of a creator that makes two, None for one that makes one."""
     first = read_fact(block, "pre_resize", where=where, kind=dict, nullable=True)
@@ -167,6 +191,8 @@ def _frame_facts(block: Mapping[str, Any], where: str) -> Dict[str, Any]:
         facts["fps"] = float(read_fact(block, "fps", where=where, kind=float))
         if facts["fps"] <= 0:
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'fps' = {facts['fps']}; it is a rate.")
+    if word in INTERVALS:                      # a creator of one way of taking frames has no such key
+        facts["frame_sampling_choices"] = _samplings(block, word, where)
     layout = facts["frame_layout"]
     if layout is not None:
         if layout.count("{frame}") != 1:
@@ -178,16 +204,3 @@ def _frame_facts(block: Mapping[str, Any], where: str) -> Dict[str, Any]:
     if "second_per_grid" in block:             # the step between two groups in the positions: one model counts seconds
         facts["second_per_grid"] = float(read_fact(block, "second_per_grid", where=where, kind=float))
     return facts
-
-
-def with_request_fps(facts: Dict[str, Any], fps: Optional[float]) -> Dict[str, Any]:
-    """The facts of a video whose request names a frame rate, which replaces the creator's; refused for a creator who
-    does not take frames by rate."""
-    if fps is None:
-        return facts
-    if "fps" not in facts:
-        raise RuntimeError(f"ZERO FALLBACK: this model takes its frames by '{facts['frame_sampling']}', not by rate; "
-                           f"the request's --fps {fps} has no use.")
-    if fps <= 0:
-        raise RuntimeError(f"ZERO FALLBACK: --fps {fps} is no frame rate.")
-    return {**facts, "fps": float(fps)}

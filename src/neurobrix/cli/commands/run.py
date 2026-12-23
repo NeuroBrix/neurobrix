@@ -23,6 +23,7 @@ from neurobrix.cli.utils import find_model, plan_why_unsaid
 
 from neurobrix.core.flow.conversation import MESSAGES
 from neurobrix.core.module.tokenizer.chat_template import template_args_of
+from neurobrix.core.module.vision.visual_detail import asked_detail
 from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import (MissingRuntimeValue,
                                           resolve as _resolve_runtime)
@@ -1004,7 +1005,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
     FlowBindings = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     _flow = (FlowBindings(json.load(open(_topo_path, encoding="utf-8")), cache_path, manifest.get("model_name"),
                           image_path=getattr(args, "input_image", None),
-                          video_path=getattr(args, "input_video", None), fps=getattr(args, "fps", None),
+                          video_path=getattr(args, "input_video", None), detail=asked_detail(args),
                           sound_path=getattr(args, "audio", None), messages=getattr(args, "messages", None),
                           voice={"global.mode": resolve_mode(family, args), **_voice})
              if _topo_path.exists() else None)
@@ -1514,14 +1515,14 @@ def _run_the_request(executor, inputs, args):
 
 
 def _attach_input_video(args, pkg, inputs: dict, cache_path) -> None:
-    """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), frames taken
-    at the rate it names (--fps)."""
+    """The video a request asks about (--input-video), or what the turns of its conversation show (--messages), read as
+    finely as it asks (`visual_detail`)."""
     from neurobrix.core.module.vision.input_processor import conversation_visuals, prepare_video_inputs
-    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), fps=getattr(args, "fps", None)))
+    inputs.update(conversation_visuals(pkg.topology, cache_path, getattr(args, "messages", None), asked_detail(args)))
     if not getattr(args, "input_video", None):
         return
     inputs.update(prepare_video_inputs(pkg.topology, pkg.manifest.get("model_name"), args.input_video, cache_path,
-                                       fps=getattr(args, "fps", None)))
+                                       asked_detail(args)))
 
 
 def _attach_run_conditioning_inputs(args, inputs: dict) -> None:
@@ -1710,7 +1711,7 @@ def cmd_run(args):
             # on one frame.
             num_frames=int(num_frames or 0), last_image_path=getattr(args, "last_image", None),
             video_path=getattr(args, "video", None), video_at=getattr(args, "video_at", None),
-            video_frames=getattr(args, "video_frames", None)))
+            video_frames=getattr(args, "video_frames", None), detail=asked_detail(args)))
         if _os_dbg.environ.get("NBX_DEBUG") == "1":
             _img = inputs.get("global.image")
             log.debug(f"   [Inputs] image clip {tuple(getattr(_img, 'shape', ()))} from num_frames={num_frames!r} "
