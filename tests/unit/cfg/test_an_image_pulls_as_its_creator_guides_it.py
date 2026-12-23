@@ -79,8 +79,10 @@ def test_the_schedule_is_the_containers_and_adds_a_pass_with_an_image(tmp_path):
     plain, pulled = _container(tmp_path / "a"), _container(tmp_path / "b", image_guidance_schedule=RAMP)
     assert cfg_steps.image_guidance_schedule_of(plain, "transformer") is None
     assert cfg_steps.image_guidance_schedule_of(pulled, "transformer") == RAMP
-    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, image) for root in (plain, pulled) for image in (False, True)] == \
+    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, 7.5, image) for root in (plain, pulled) for image in (False, True)] == \
         [2, 2, 2, 3]
+    assert [cfg_steps.guidance_passes_of(root, TOPOLOGY, 1.0, image) for root in (plain, pulled) for image in (False, True)] == \
+        [1, 1, 1, 3]                                              # the image pulls whatever the prompt's scale
     with pytest.raises(ContractRefusal, match="image_guidance_schedule"):
         cfg_steps.image_guidance_schedule_of(_container(tmp_path / "c", image_guidance_schedule="other"), "transformer")
 

@@ -23,6 +23,7 @@ from neurobrix.core.runtime.replan import Restaged
 from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
+from neurobrix.core.runtime.resolution.i2v_spec import PLACES
 from neurobrix.triton import flux_video_conditioning as _fluxv
 from neurobrix.triton import i2v_conditioning as _i2v
 from neurobrix.triton import vace_control_conditioning as _vace
@@ -79,15 +80,13 @@ class TritonCFGEngine(CFGSteps):
 
         The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, then
         the container's runtime/defaults.json; a diffusion loop runs its two passes when its denoisers'
-        contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
-        triton/guidance_conditioning; `none`: one unguided pass).
+        contract 2.2 `config.guidance_mode` is `cfg` and the scale guides (`cfg_steps.guidance_passes_of`;
+        `embedded`: the scale is an input of one pass, prepared in triton/guidance_conditioning; `none`: one
+        unguided pass).
         """
-        try:
-            cli = ctx.variable_resolver.get("global.guidance_scale")
-        except KeyError:
-            cli = None
-        guidance_scale, do_cfg = guidance_cascade(
-            ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli}, ctx.pkg.cache_path)
+        resolver = ctx.variable_resolver
+        asked = {name: resolver.get(name, default=None) for name in ("global.guidance_scale", *PLACES.values())}
+        guidance_scale, do_cfg = guidance_cascade(ctx.pkg.topology, ctx.pkg.defaults, asked, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(

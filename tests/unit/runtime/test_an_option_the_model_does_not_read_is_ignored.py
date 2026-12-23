@@ -40,7 +40,7 @@ def _container(root, family, flow, *, defaults=None, components=(), denoiser=Non
 
 
 def _diffusion(root, family="image", guidance="cfg", **kw):
-    denoiser = {"guidance_mode": guidance, **kw.pop("denoiser", {})}
+    denoiser = {"guidance_mode": guidance, "cfg_formula": "uncond_plus_scale_diff", **kw.pop("denoiser", {})}
     return _container(root, family, {"type": "iterative_process"}, denoiser=denoiser, **kw)
 
 
@@ -81,6 +81,8 @@ def test_a_negative_prompt_is_read_by_two_guided_passes_alone(tmp_path):
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0"]}).unread == ("negative_prompt",)
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0", "global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "one", defaults={"guidance_scale": 1.0}), asked).unread == ("negative_prompt",)
+    assert settle(model, {**asked, "cfg": 0.5}).unread == ()
+    assert settle(model, {**asked, "cfg": 1.0, "set": ["global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "in", guidance="embedded", defaults={"guidance_scale": 5.0}),
                   asked).unread == ("negative_prompt",)
 

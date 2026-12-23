@@ -73,6 +73,12 @@ def resolve(name: str,
           "with the request - the engine will not invent a value for it.")
 
 
+def set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
+    """What the command line's `--set name=value` gives `name`, the last one said; None when none does."""
+    said = [item.split("=", 1)[1].strip() for item in given.get("set") or () if item.split("=", 1)[0].strip() == name]
+    return said[-1] if said else None
+
+
 def max_tokens_of(request, defaults, open_bound=None):
     """A generation's bound: the request's `global.max_tokens` FIRST, the container's `max_tokens` only when the
     request carries none, else refused by name (`require_max_tokens`). The one order of every flow of both branches.

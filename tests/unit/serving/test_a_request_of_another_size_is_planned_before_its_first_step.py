@@ -36,7 +36,7 @@ def _plan(config, strategy="single_gpu", door=None):
 def daemon(request, tmp_path, monkeypatch):
     mode = request.param
     branch_door.choose(mode)
-    for component, config in (("transformer", {"guidance_mode": "cfg"}),
+    for component, config in (("transformer", {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"}),
                               ("vae", {"vae_scale_factor": 8, "temporal_compression_ratio": 4})):
         (tmp_path / "components" / component).mkdir(parents=True)
         (tmp_path / "components" / component / "profile.json").write_text(json.dumps({"config": config}))

@@ -23,6 +23,7 @@ from neurobrix.core.runtime.resolution.negative_text_mask import (
     guidance_masks as _guidance_masks, takes_encoder_mask as _takes_encoder_mask)
 from neurobrix.core.runtime.resolution.negative_pooled_condition import negative_swaps as _negative_swaps
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR as _I2V_CONDITION_VAR, condition_channel_dim as _i2v_channel_dim
+from neurobrix.core.runtime.resolution.i2v_spec import PLACES
 from neurobrix.pytorch.core.runtime.resolution import flux_video_conditioning as _fluxv
 from neurobrix.pytorch.core.runtime.resolution.i2v_conditioning import apply as _i2v_apply
 from neurobrix.pytorch.core.runtime.resolution.vace_control_conditioning import (
@@ -82,15 +83,13 @@ class CFGEngine(CFGSteps):
 
         The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, then
         the container's runtime/defaults.json; a diffusion loop runs its two passes when its denoisers'
-        contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
+        contract 2.2 `config.guidance_mode` is `cfg` and the scale guides (`cfg_steps.guidance_passes_of`;
+        `embedded`: the scale is an input of one pass, prepared in
         resolution/guidance_conditioning; `none`: one unguided pass).
         """
-        try:
-            cli = ctx.variable_resolver.get("global.guidance_scale")
-        except KeyError:
-            cli = None
-        guidance_scale, do_cfg = guidance_cascade(
-            ctx.pkg.topology, ctx.pkg.defaults, {"global.guidance_scale": cli}, ctx.pkg.cache_path)
+        resolver = ctx.variable_resolver
+        asked = {name: resolver.get(name, default=None) for name in ("global.guidance_scale", *PLACES.values())}
+        guidance_scale, do_cfg = guidance_cascade(ctx.pkg.topology, ctx.pkg.defaults, asked, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(

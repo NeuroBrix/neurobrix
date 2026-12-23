@@ -69,11 +69,18 @@ def image_guidance_schedule_of(cache_path: Any, component: str) -> Optional[str]
     return read_fact(config, "image_guidance_schedule", where=where, kind=str, allowed=IMAGE_GUIDANCE_SCHEDULES)
 
 
-def guidance_passes_of(cache_path: Any, topology: dict, image: bool) -> int:
-    """The passes a guided diffusion step makes: [negative, prompt], and before them the negative one without the image
-    when an image is given to a denoiser its creator guides by the image too."""
-    denoisers = ((topology.get("flow") or {}).get("loop") or {}).get("components") or ()
-    return 3 if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]) else 2
+def guidance_passes_of(cache_path: Any, topology: dict, scale: Optional[float], image: bool) -> int:
+    """The passes one diffusion step makes, the ONE count of the engines and of their plans: one where no denoiser guides
+    by two passes, or where `scale` leaves the prompt's prediction as it is (`guides_at`); [negative, prompt] elsewhere;
+    and before them the negative one without the image when an image is given to a denoiser its creator guides by the
+    image too, which pulls whatever the prompt's scale. With no scale at all the step is counted guided: the engine
+    refuses it by name before it runs."""
+    if guidance_mode_of(cache_path, topology) != "cfg":
+        return 1
+    denoisers = topology["flow"]["loop"]["components"]
+    if image and any([image_guidance_schedule_of(cache_path, c) for c in denoisers]):
+        return 3
+    return 2 if scale is None or any([guides_at(cache_path, c, scale) for c in denoisers]) else 1
 
 
 def _linspace(start: float, end: float, count: int) -> np.ndarray:
@@ -113,6 +120,16 @@ def neutral_scale_of(cache_path: Any, component: str) -> float:
     return NEUTRAL_SCALE[cfg_formula_of(cache_path, component)]
 
 
+def guides_at(cache_path: Any, component: str, scale: float) -> bool:
+    """Whether `component` makes its second pass at `scale`: above contract 2.2 `config.cfg_active_above` where its
+    creator writes such a bound, off its formula's neutral scale (`neutral_scale_of`) everywhere else."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    config, where = component_config(cache_path, component)
+    if "cfg_active_above" in config:
+        return float(scale) > read_fact(config, "cfg_active_above", where=where, kind=float)
+    return float(scale) != neutral_scale_of(cache_path, component)
+
+
 def guided_decode_component(topology: dict) -> Any:
     """The component whose contract 2.2 `config.guidance_mode` decides a token decode's guidance (amendment 14): an
     image-AR generation's `flow.generation.head_component` (Janus `gen_head`), a speech LM's autoregressive stage
@@ -137,7 +154,7 @@ def guided_decode_component(topology: dict) -> Any:
 
 def component_guides(cache_path: Any, component: str, scale: Any) -> bool:
     """Whether a guided decode component runs its two passes (amendment 14): its contract 2.2 `config.guidance_mode`
-    is `cfg` and the scale is not its formula's neutral one (`neutral_scale_of`). `embedded` and `none` run one pass
+    is `cfg` and the scale guides (`guides_at`). `embedded` and `none` run one pass
     whatever the scale; `cfg` with no scale is refused by name."""
     from neurobrix.core.config.container_contract import ContractRefusal
     if _component_fact(cache_path, component, "guidance_mode", GUIDANCE_MODES) != "cfg":
@@ -145,7 +162,7 @@ def component_guides(cache_path: Any, component: str, scale: Any) -> bool:
     if scale is None:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): '{component}' declares config.guidance_mode cfg and "
                               f"neither the request nor runtime/defaults.json gives a guidance_scale.")
-    return float(scale) != neutral_scale_of(cache_path, component)
+    return guides_at(cache_path, component, scale)
 
 
 def guidance_mode_of(cache_path: Any, topology: dict) -> str:
@@ -166,7 +183,7 @@ def guidance_mode_of(cache_path: Any, topology: dict) -> str:
 
 class CFGMode(Enum):
     """CFG execution mode."""
-    DISABLED = auto()     # No CFG pass (guidance_mode embedded or none)
+    DISABLED = auto()     # One pass (guidance_mode embedded or none, or a scale that guides nothing)
     BATCHED = auto()      # Batch [cond, uncond] together (default)
     SEQUENTIAL = auto()   # Run cond/uncond separately (TP strategy)
 

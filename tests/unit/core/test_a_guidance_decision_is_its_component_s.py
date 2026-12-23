@@ -136,8 +136,8 @@ def test_denoisers_that_disagree_on_their_guidance_mode_are_refused_by_name(tmp_
 
 
 def test_denoisers_that_agree_take_one_decision(tmp_path):
-    _profile(tmp_path, "transformer", guidance_mode="cfg")
-    _profile(tmp_path, "transformer_2", guidance_mode="cfg")
+    for name in ("transformer", "transformer_2"):
+        _profile(tmp_path, name, guidance_mode="cfg", cfg_formula="uncond_plus_scale_diff")
     assert guidance_mode_of(tmp_path, DIFFUSION) == "cfg"
     assert guidance_cascade(DIFFUSION, {"guidance_scale": 5.0}, None, tmp_path) == (5.0, True)
 

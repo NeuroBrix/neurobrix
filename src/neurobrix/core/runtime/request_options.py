@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
+from neurobrix.core.runtime_values import set_value
 
 
 class Model(NamedTuple):
@@ -106,7 +107,7 @@ def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
     """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
     from neurobrix.core.cfg_steps import guidance_passes_of
     images = any(name in given for name in ("input_image", "last_image")) or ("video" in given and _is_told_a_video(m))
-    return images and guidance_passes_of(m.cache_path, m.topology, True) == 3
+    return images and guidance_passes_of(m.cache_path, m.topology, None, True) == 3
 
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
@@ -214,7 +215,7 @@ def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _through_its_chat_template(m: Model, given: Mapping[str, Any]) -> bool:
     if m.vlm:
-        return not (_set_value(given, "global.prompt_template")
+        return not (set_value(given, "global.prompt_template")
                     or read_fact(m.defaults, "prompt_template", where="runtime/defaults.json", kind=str, nullable=True))
     from neurobrix.core.runtime.prompt_length import declared_chat_mode
     return declared_chat_mode(m.defaults, given.get("chat_mode"))
@@ -247,19 +248,14 @@ def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
-    """A negative prompt has a pass of its own only where the denoisers guide by two passes at a scale above one."""
-    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
-    if m.flow.get("type") != DIFFUSION_FLOW or guidance_mode_of(m.cache_path, m.topology) != "cfg":
+    """A negative prompt has a pass of its own only where the denoisers make more than one at the request's scale."""
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_passes_of
+    from neurobrix.core.guidance_cascade import asked_scale
+    if m.flow.get("type") != DIFFUSION_FLOW:
         return False
-    scale = given.get("cfg", _set_value(given, "global.guidance_scale"))
-    scale = m.defaults.get("guidance_scale") if scale is None else scale
-    return scale is None or float(scale) > 1.0
-
-
-def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
-    """What `--set name=value` gives `name`, the last one said; None when none does."""
-    said = [item.split("=", 1)[1].strip() for item in given.get("set") or () if item.split("=", 1)[0].strip() == name]
-    return said[-1] if said else None
+    scale = asked_scale(given)
+    images = any(name in given for name in ("input_image", "last_image", "video"))
+    return guidance_passes_of(m.cache_path, m.topology, m.defaults.get("guidance_scale") if scale is None else scale, images) > 1
 
 
 #: What the container decides beyond its family's list.

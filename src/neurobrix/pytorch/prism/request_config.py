@@ -10,9 +10,8 @@ Why it is a module: `batch_size=2` stood in `run` for every model ("CFG effectiv
 upscalers and speech models, which run no guidance, and over the batch_size: 1 diffusion containers declare), and the
 same literal stood in the daemon until 2026-11-10 for every served family: a served LLM's
 151 936-wide head was priced twice over for a batch nobody sends. CFG doubles the batch only where guidance is in
-force and batched: a diffusion loop's denoisers declare it (contract 2.2 `config.guidance_mode`,
-`cfg_steps.guidance_mode_of`); an image-AR generation runs its LM on [cond, uncond] when its head guides (its
-`guidance_mode` and its formula's neutral scale, amendment 14, `cfg_steps.component_guides`). A speech LM guides by two
+force and batched: a diffusion loop counts its passes as the engine does (`cfg_steps.guidance_passes_of`); an
+image-AR generation runs its LM on [cond, uncond] when its head guides (its `guidance_mode` and its formula's neutral scale, amendment 14, `cfg_steps.component_guides`). A speech LM guides by two
 sequential batch-1 passes, counted as decode contexts (`lm_facts.decode_sequences`), never as a batch. The dtype is no part of a request: each
 component computes in its creator's, as the hardware carries it out (`core/dtype/creator`).
 """
@@ -20,8 +19,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Tuple
 
-from neurobrix.core.cfg_steps import (
-    DIFFUSION_FLOW, component_guides, guidance_mode_of, guidance_passes_of, guided_decode_component)
+from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_passes_of, guided_decode_component
+from neurobrix.core.guidance_cascade import asked_scale
 from neurobrix.core.runtime.lm_facts import answers_in_words
 from neurobrix.core.runtime_values import resolve
 
@@ -32,33 +31,26 @@ ENGINE_BATCH_SIZE = 1
 def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Optional[int],
                   topology: Mapping[str, Any], cache_path: Any) -> Tuple[int, Optional[int]]:
     """(batch_size, guidance_passes): the batch from the request (its explicit batch, then its single item,
-    then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), or from
-    an image-AR head's guidance decision on the request's then the container's `guidance_scale`. An image
-    or a video given to a denoiser guided by it adds a pass (`cfg_steps.guidance_passes_of`)."""
+    then the engine's setting); the guidance passes a step makes at the request's then the container's `guidance_scale`:
+    a diffusion denoiser's, an image or a video given counted (`cfg_steps.guidance_passes_of`), or an image-AR head's.
+    None where one pass answers."""
     # contract 2.8 (amendment 6): the batch is an engine setting, not a model fact - the request's, else the request's
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
                          default=ENGINE_BATCH_SIZE)
     flow = topology.get("flow") or {}
+    scale = asked_scale(request)
+    scale = cached_defaults.get("guidance_scale") if scale is None else scale
+    passes = 1                                  # [uncond, cond]: the branches the CFG engines join on the batch axis
     if flow.get("type") == DIFFUSION_FLOW:
-        guided = guidance_mode_of(cache_path, topology) == "cfg"
+        image = any(getattr(request, name, None) for name in ("input_image", "last_image", "video"))
+        passes = guidance_passes_of(cache_path, topology, scale, image)
     elif flow.get("type") == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image" and \
             not answers_in_words(topology, getattr(request, "mode", None)):
         # None is a legitimate answer here: a head whose guidance_mode is not cfg reads no scale
-        guidance = resolve("guidance_scale", request, cached_defaults, default=None)
-        guided = component_guides(cache_path, guided_decode_component(topology), guidance)
-    else:
-        guided = False
-    guidance_passes = None
-    if guided:
-        # [uncond, cond]: the branches the CFG engines concatenate on the batch axis.
-        guidance_passes = 2
-        if flow.get("type") == DIFFUSION_FLOW:
-            image = any(getattr(request, name, None) for name in ("input_image", "last_image", "video"))
-            guidance_passes = guidance_passes_of(cache_path, topology, image)
-        batch_size *= guidance_passes
-    return batch_size, guidance_passes
+        passes = 2 if component_guides(cache_path, guided_decode_component(topology), scale) else 1
+    return batch_size * passes, passes if passes > 1 else None
 
 
 def served_plan_fields(cached_defaults: Mapping[str, Any], topology: Mapping[str, Any], cache_path: Any) -> dict:

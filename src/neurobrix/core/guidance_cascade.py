@@ -9,7 +9,16 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Tuple
 
-from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_mode_of, guided_decode_component
+from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_passes_of, guided_decode_component
+from neurobrix.core.runtime_values import set_value
+
+
+def asked_scale(request: Any) -> Optional[float]:
+    """The guidance scale a request states, under the names the doors give it (`guidance_scale`, the command line's
+    `cfg`, its `--set global.guidance_scale=`); None when it states none."""
+    given = request if isinstance(request, Mapping) else vars(request) if request is not None else {}
+    scales = (set_value(given, "global.guidance_scale"), given.get("cfg"), given.get("guidance_scale"))
+    return next((float(scale) for scale in scales if scale is not None), None)
 
 
 def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
@@ -20,9 +29,8 @@ def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
 
     The scale: the request's `global.guidance_scale`, else the container's `runtime/defaults.json` `guidance_scale`;
     None when neither declares one.
-    Guided (two passes, [uncond, cond]): a diffusion flow's denoisers decide by their contract 2.2
-    `config.guidance_mode` (`cfg_steps.guidance_mode_of`, read from `cache_path`): `cfg` guides, `embedded` and `none`
-    do not, whatever the scale. A guided decode (Janus' image head, chatterbox's speech LM:
+    Guided (more than one pass): a diffusion flow counts its passes (`cfg_steps.guidance_passes_of`, read from
+    `cache_path`) at this scale and with the images `resolved` holds. A guided decode (Janus' image head, chatterbox's speech LM:
     `cfg_steps.guided_decode_component`) guides when its component's `guidance_mode` is `cfg` and the scale is not its
     formula's neutral one (amendment 14, `cfg_steps.component_guides`). Any other flow guides nothing."""
     scale = (resolved or {}).get("global.guidance_scale")
@@ -30,6 +38,8 @@ def guidance_cascade(topology: Mapping[str, Any], defaults: Mapping[str, Any],
         scale = defaults.get("guidance_scale")
     scale = None if scale is None else float(scale)
     if (topology.get("flow") or {}).get("type") == DIFFUSION_FLOW:
-        return scale, guidance_mode_of(cache_path, topology) == "cfg"
+        from neurobrix.core.runtime.resolution.i2v_spec import PLACES
+        image = any((resolved or {}).get(variable) is not None for variable in PLACES.values())
+        return scale, guidance_passes_of(cache_path, topology, scale, image) > 1
     component = guided_decode_component(topology)
     return scale, component is not None and component_guides(cache_path, component, scale)

@@ -31,7 +31,7 @@ FIXED = {"size_policy": "fixed", "height": 16, "width": 24, "num_frames": 17}
 
 
 def _container(root, *, clip=CLIP, spec=SPEC, defaults=FIXED, fit=PICTURE, pad=False):
-    config = {"guidance_mode": "cfg", "i2v_latent_conditioning": spec, "image_guidance_schedule": "opensora_oscillation_10_ramp",
+    config = {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff", "i2v_latent_conditioning": spec, "image_guidance_schedule": "opensora_oscillation_10_ramp",
               **({} if clip is None else {"clip_latent_conditioning": clip})}
     topology = {"flow": {"type": "iterative_process", "pad_image_to_num_frames": pad, "loop": {"components": ["transformer"]}},
                 "components": {"vae_encoder": {"condition_image_fit": fit}, "vae": {}, "transformer": {}}}

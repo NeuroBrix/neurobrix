@@ -25,7 +25,7 @@ def _profiles(root, topology):
     for comp in ((topology.get("flow") or {}).get("loop") or {}).get("components") or []:
         d = root / "components" / comp
         d.mkdir(parents=True, exist_ok=True)
-        (d / "profile.json").write_text(json.dumps({"config": {"guidance_mode": mode}}), encoding="utf-8")
+        (d / "profile.json").write_text(json.dumps({"config": {"guidance_mode": mode, "cfg_formula": "uncond_plus_scale_diff"}}), encoding="utf-8")
     return topology
 
 
