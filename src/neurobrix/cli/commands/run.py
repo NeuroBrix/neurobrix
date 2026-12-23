@@ -1000,9 +1000,10 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
+    from neurobrix.core.runtime.speech_model import ASKED
     seq_len = longest_segment(_topology, cache_path)
     _voice = {f"global.{name}": getattr(args, name, None)
-              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", "language", "tts_model")}
+              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", *ASKED)}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 

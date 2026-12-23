@@ -3,6 +3,7 @@ its files' own digest, its data by theirs, its packages by those of the engine's
 place whole or not at all; no other program, data or package than the engine's table names, whatever a container says. No network: what is downloaded is a file of this test."""
 import hashlib
 import io
+import ntpath
 import re
 import shutil
 import tarfile
@@ -148,6 +149,18 @@ def test_a_source_that_is_not_the_one_expected_leaves_nothing(world, held, why):
     source, packages = PROGRAM.folders()
     assert PROGRAM.missing() and not source.exists() and {path.name for path in source.parent.iterdir()} == {packages.name}
     assert not list(world.home.parent.rglob("out.py"))
+
+
+@pytest.mark.parametrize("name", ["C:\\out.py", "..\\out.py", "\\\\host\\share\\out.py"])
+def test_a_path_written_the_way_of_windows_never_leaves_the_folder_there(tmp_path, name):
+    """Such a name is one plain file elsewhere; on Windows it is a path, read here as Windows joins it."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    class Folder(PureWindowsPath):
+        resolve = lambda self: Folder(ntpath.normpath(str(self)))  # noqa: E731
+        exists = lambda self: pytest.fail("the path is refused before the disk is asked")                               # noqa: E731
+    with pytest.raises(RuntimeError, match="writes outside its folder"):
+        P._write([(PurePosixPath(name), lambda: io.BytesIO(b"x"))], Folder("C:\\store\\program"), "program")
 
 
 def test_packages_that_do_not_install_say_why_before_anything_is_downloaded(world):

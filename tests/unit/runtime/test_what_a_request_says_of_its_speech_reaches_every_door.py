@@ -213,7 +213,7 @@ def test_the_capabilities_say_what_the_voice_reads(voice, tmp_path):
     clock = {"method": "predicted_durations", "samples_per_frame": 600, "lead_frames": 3, "languages": ["a"]}
     assert _speech_capabilities(voice.topology, tmp_path, {**DEFAULTS, "word_timestamps": clock}) == {
         "options": ["speed", "split_pattern", "tagger", "phonemes", "phonemes_only"], "languages": ["a", "f"],
-        "speech_models": [], "taggers": ["default", "transformer"], "word_timestamps": ["a"], "max_phonemes": BLOCK["max_phonemes"], "stream": True}
+        "speech_models": [], "text_readings": [], "taggers": ["default", "transformer"], "word_timestamps": ["a"], "max_phonemes": BLOCK["max_phonemes"], "stream": True}
     assert _speech_capabilities({"flow": {"type": "dual_ar"}}, tmp_path, {})["options"] == []
     assert _speech_capabilities({"flow": {"type": "tts_llm"}}, tmp_path, {})["options"] == ["exaggeration"]
 

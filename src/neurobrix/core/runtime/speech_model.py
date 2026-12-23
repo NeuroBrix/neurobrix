@@ -23,20 +23,24 @@ SPEAKS_CODES = ("tts_llm", VOICE_CONVERSION)
 NOT_RUN = "not_run"
 WHERE = "topology.json flow.multilingual"
 #: what a request may say of the speech beside its text, its voice and its draws, by the names every door carries it under
-OPTIONS = ("exaggeration", "tts_model")
+OPTIONS = ("exaggeration", "tts_model", "text_reading")
+#: what `speech_model` reads of a request: the text is counted, planned and spoken with the same
+ASKED = ("language", "tts_model", "text_reading")
 
 
 class SpeechModel(NamedTuple):
     """The components a request's words go through: `component` draws the codes, after the rows `cond_encoder` makes of
     the voice, from the tokens of the module `tokenizer`. `name` is the model's among those of many languages, None for
     the stage's own; `language` the code of the one asked, None where none is said; `dropped_last_tokens` the codes at
-    the end whose sound is not given."""
+    the end whose sound is not given; `reading` the one of its creator's programs the text is read as, None for the
+    container's own way."""
     component: str
     cond_encoder: str
     tokenizer: str = "tokenizer"
     name: Optional[str] = None
     language: Optional[str] = None
     dropped_last_tokens: int = 0
+    reading: Optional[str] = None
 
 
 def _stage(topology: Mapping[str, Any], role: str) -> Dict[str, Any]:
@@ -80,7 +84,7 @@ def language_of_the_text(asked: Any, topology: Mapping[str, Any]) -> Optional[st
 
 
 def speech_model(topology: Mapping[str, Any], asked: Mapping[str, Any]) -> SpeechModel:
-    """The speech model of a request, `asked` its variables (`global.language`, `global.tts_model`)."""
+    """The speech model of a request, `asked` its variables (`global.language`, `global.tts_model`, `global.text_reading`)."""
     own = SpeechModel(_stage(topology, "speech_lm")["component"], COND_ENCODER)
     language, name = asked.get("global.language"), asked.get("global.tts_model")
     block = of_many_languages(topology)
@@ -92,7 +96,8 @@ def speech_model(topology: Mapping[str, Any], asked: Mapping[str, Any]) -> Speec
         raise RuntimeError(f"ZERO FALLBACK: --tts-model {name}: this model holds {', '.join(models)}.")
     return SpeechModel(*models[name], tokenizer=read_fact(block, "tokenizer", where=WHERE, kind=str), name=name,
                        language=language_of_the_text(language, topology),
-                       dropped_last_tokens=read_fact(block, "dropped_last_tokens", where=WHERE, kind=int))
+                       dropped_last_tokens=read_fact(block, "dropped_last_tokens", where=WHERE, kind=int),
+                       reading=asked.get("global.text_reading") or None)
 
 
 def as_asked(topology: Mapping[str, Any], asked: Optional[Mapping[str, Any]]) -> Mapping[str, Any]:
@@ -154,15 +159,26 @@ def says_a_sound_again(topology: Mapping[str, Any]) -> bool:
     return flow.get("type") == "tts_llm" and bool(((flow.get("speech") or {}).get("components") or {}).get("speech_tokenizer"))
 
 
+def language_rules(topology: Mapping[str, Any], cache_path: Any):
+    """The `LanguageRules` of the models of many languages of this container."""
+    from neurobrix.core.components.language_steps import LanguageRules
+    return LanguageRules(cache_path, read_fact(of_many_languages(topology), "tokenizer", where=WHERE, kind=str))
+
+
+def text_readings(topology: Mapping[str, Any], cache_path: Any) -> Tuple[str, ...]:
+    """The names of the other ways this container reads a text (`--text-reading`); none where it reads one language."""
+    return tuple(language_rules(topology, cache_path).readings()) if of_many_languages(topology) is not None else ()
+
+
 def refused_value(topology: Mapping[str, Any], cache_path: Any, given: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     """(the option, why) of the first value of `given` the speech models of this container cannot follow; None when they
     follow them all. A language read with a program that is not installed is refused here, before a weight loads."""
-    from neurobrix.core.components.language_steps import LanguageRules
-
-    def language() -> None:
-        code = language_of_the_text(given["language"], topology)
-        LanguageRules(cache_path, read_fact(of_many_languages(topology), "tokenizer", where=WHERE, kind=str)).is_read(code)
-    checks = {"language": language, "tts_model": lambda: speech_model(topology, {"global.tts_model": given["tts_model"]}),
+    def rules():
+        spoken = speech_model(topology, {"global.tts_model": given.get("tts_model") or (
+            given.get("language") and of_many_languages(topology)["default_model"])})
+        return language_rules(topology, cache_path).read_as(given.get("text_reading") or None, spoken.name)
+    checks = {"tts_model": lambda: speech_model(topology, {"global.tts_model": given["tts_model"]}), "text_reading": rules,
+              "language": lambda: rules().is_read(language_of_the_text(given["language"], topology)),
               "exaggeration": lambda: voice_strength(given["exaggeration"]), "min_p": lambda: _least_probability(given["min_p"])}
     for option, check in checks.items():
         if given.get(option) in (None, ""):
