@@ -16,11 +16,11 @@ from pathlib import Path
 
 from neurobrix.cli import create_parser
 from neurobrix.core.flow.latent_conditioning import (
-    DEFAULT_STRENGTH,
     has_inpaint_mask_input,
     has_vae_encoder,
     refuse_an_unserved_mode,
     strength_start_step,
+    strength_of,
     validate_strength,
 )
 from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
@@ -67,8 +67,8 @@ def test_serving_engine_generate_inputs_maps_new_flags():
 # ---------------------------------------------------------------------------
 
 def test_strength_and_schedule_truncation():
-    assert validate_strength(None) == DEFAULT_STRENGTH
-    assert validate_strength(None, defaults={"strength": 0.5}) == 0.5
+    assert strength_of(None, {"strength": 0.5}) == 0.5 and strength_of(0.3, {}) == 0.3
+    assert strength_of(None, {"strength": None}) is None
     assert validate_strength(1.0) == 1.0
     assert strength_start_step(20, 0.75) == (5, 15)
     assert strength_start_step(20, 1.0) == (0, 20)
@@ -77,6 +77,8 @@ def test_strength_and_schedule_truncation():
     for bad in (0.0, -0.2, 1.01, True, "0.5"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
             validate_strength(bad)
+        with pytest.raises(ValueError, match="ZERO FALLBACK"):
+            strength_of(bad, {"strength": 0.5})
 
 
 def test_diffusion_conditioning_honesty_gates():

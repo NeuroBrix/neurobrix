@@ -116,7 +116,7 @@ neurobrix run [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--profile-kernels` `JSON` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
@@ -604,7 +604,7 @@ neurobrix calibrate [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -761,7 +761,7 @@ neurobrix drift [options]
 | `--cfg` `CFG` | - | Guidance scale |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |

@@ -101,17 +101,17 @@ def _video(root, required=True, **block):
 def test_a_model_that_needs_an_image_names_the_option_that_gives_it(tmp_path):
     model = _video(tmp_path)
     with pytest.raises(MissingInput, match="pass --input-image <file>") as missing:
-        refuse_a_missing_input(model, {"prompt": "waves"})
+        refuse_a_missing_input(model, {"prompt": "waves"}, None)
     assert missing.value.flag == "--input-image" and "some-video" in str(missing.value)
     for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}):
-        refuse_a_missing_input(model, given)
+        refuse_a_missing_input(model, given, None)
 
 
 def test_the_need_for_an_image_is_the_containers_word(tmp_path):
-    refuse_a_missing_input(_video(tmp_path / "a", required=False), {"prompt": "waves"})
-    refuse_a_missing_input(_diffusion(tmp_path / "b", "video"), {"prompt": "waves"})
+    refuse_a_missing_input(_video(tmp_path / "a", required=False), {"prompt": "waves"}, None)
+    refuse_a_missing_input(_diffusion(tmp_path / "b", "video"), {"prompt": "waves"}, None)
     with pytest.raises(ContractRefusal, match="image_required"):
-        refuse_a_missing_input(_video(tmp_path / "c", required=None), {"prompt": "waves"})
+        refuse_a_missing_input(_video(tmp_path / "c", required=None), {"prompt": "waves"}, None)
 
 
 TOLD = {"style": "opensora_mask_video", "cond_frame_indices": [0, -1], "mask_channels": 1, "restore_latents": True}
@@ -143,9 +143,23 @@ def test_a_control_model_takes_an_image_and_does_without(tmp_path):
     vace = {"condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1}
     model = _diffusion(tmp_path, "video", components=("vae_encoder",),
                        denoiser={"vace_control_conditioning": vace, "vace_layers": [0, 2]})
-    refuse_a_missing_input(model, {"prompt": "waves"})
+    refuse_a_missing_input(model, {"prompt": "waves"}, None)
     assert settle(model, {"prompt": "waves", "input_image": "a.png"})[:2] == ("i2v", ())
     assert settle(model, {"prompt": "waves", "video": "a.mp4", "strength": 0.6})[:2] == ("v2v", ("strength",))
+
+
+@pytest.mark.parametrize("family,mode", [("image", "img2img"), ("video", "v2v")])
+def test_a_strength_no_one_states_is_asked_for(tmp_path, family, mode):
+    stated = _diffusion(tmp_path / "a", family, components=("vae_encoder",), defaults={"strength": 0.6})
+    silent = _diffusion(tmp_path / "b", family, components=("vae_encoder",), defaults={"strength": None})
+    refuse_a_missing_input(stated, {}, mode)
+    refuse_a_missing_input(silent, {"strength": 0.5}, mode)
+    refuse_a_missing_input(silent, {}, "t2v")
+    with pytest.raises(MissingInput, match="pass --strength") as missing:
+        refuse_a_missing_input(silent, {}, mode)
+    assert missing.value.flag == "--strength"
+    with pytest.raises(ContractRefusal, match="strength"):
+        refuse_a_missing_input(_diffusion(tmp_path / "c", family, components=("vae_encoder",)), {}, mode)
 
 
 def test_a_text_to_video_model_ignores_an_image(tmp_path):

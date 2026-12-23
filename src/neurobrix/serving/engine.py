@@ -438,7 +438,7 @@ class InferenceEngine:
             kwargs.pop(name, None)
         if settled.said:
             _log.info(settled.said)
-        refuse_a_missing_input(model, kwargs)
+        refuse_a_missing_input(model, kwargs, settled.mode)
         return settled.mode
 
     def _request_inputs(self, prompt: str, kwargs):

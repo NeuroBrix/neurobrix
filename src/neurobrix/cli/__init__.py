@@ -157,7 +157,7 @@ def _add_diffusion_and_thinking_args(p):
     p.add_argument('--negative-prompt', default=None, dest='negative_prompt',
                    help='Negative prompt for CFG diffusion generation (image/video/multimodal)')
     p.add_argument('--strength', type=float, default=None, dest='strength',
-                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: container or 0.75)')
+                   help='Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none)')
     think_group = p.add_mutually_exclusive_group()
     think_group.add_argument('--thinking', action='store_true', default=None, dest='thinking',
                              help='Enable reasoning/thinking mode when the container chat template declares enable_thinking')

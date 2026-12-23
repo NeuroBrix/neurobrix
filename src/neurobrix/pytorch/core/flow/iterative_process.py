@@ -350,7 +350,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         from neurobrix.core.flow.latent_conditioning import (
             has_vace_control,
             resolve_vae_encoder_latent,
-            validate_strength,
+            strength_of,
         )
         from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
         from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder
@@ -369,10 +369,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
             vae_latent = self._pack_latents(vae_latent)
         elif current_state.dim() == 3 and vae_latent.dim() == 5:
             vae_latent = self._pack_latents_5d(vae_latent)
-        strength = validate_strength(
-            self.ctx.variable_resolver.get("global.strength", default=None),
-            defaults=getattr(self.ctx.pkg, "defaults", None),
-        )
+        strength = strength_of(self.ctx.variable_resolver.get("global.strength", default=None), self.ctx.pkg.defaults)
+        if strength is None:
+            raise RuntimeError(f"ZERO FALLBACK: --mode {req_mode} is given no strength, by the request nor by the container.")
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
         current_state = condition_latents_from_vae_encoder(
             vae_latent, current_state, driver, strength, scale,

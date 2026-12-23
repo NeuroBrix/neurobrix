@@ -10,9 +10,6 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
 
-DEFAULT_STRENGTH = 0.75
-
-
 def has_vae_encoder(topology: Optional[Mapping[str, Any]]) -> Optional[str]:
     """Return the declared `vae_encoder` component name in `topology`, or None if absent."""
     if not isinstance(topology, Mapping):
@@ -57,13 +54,17 @@ def has_vace_control(
     return declaration(cache_path, topology, model_name or "the container") is not None
 
 
-def validate_strength(strength: Optional[float], defaults: Optional[Mapping[str, Any]] = None) -> float:
-    """Resolve and validate denoising strength in `(0.0, 1.0]` (container `defaults.strength`, else `0.75`)."""
-    val = strength
-    if val is None and isinstance(defaults, Mapping):
-        val = defaults.get("strength")
-    if val is None:
-        val = DEFAULT_STRENGTH
+def strength_of(asked: Optional[float], defaults: Mapping[str, Any]) -> Optional[float]:
+    """How far a request noises the latents it starts from: its own `--strength`, else the container's (contract 2.8
+    `strength`, null for a creator that states none), None when neither says."""
+    from neurobrix.core.config.container_contract import read_fact
+    if asked is None:
+        asked = read_fact(defaults, "strength", where="runtime/defaults.json", kind=float, nullable=True)
+    return None if asked is None else validate_strength(asked)
+
+
+def validate_strength(val: Any) -> float:
+    """A denoising strength, in `(0.0, 1.0]`."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"ZERO FALLBACK: --strength must be a float in (0.0, 1.0], got {val!r}")
     fval = float(val)

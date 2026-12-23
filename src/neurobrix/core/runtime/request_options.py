@@ -263,9 +263,15 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
     return Settled(mode, tuple(names[o] for o in unread), said)
 
 
-def refuse_a_missing_input(model: Model, given: Mapping[str, Any]) -> None:
-    """What the model cannot run without is refused when absent, naming the option that gives it: the image a video is
-    made from; the words of the voice to imitate, or its sound, where the model reads the two together."""
+def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
+    """What the model cannot run without in `mode` is refused when absent, naming the option that gives it: the image a
+    video is made from; how far the image or the video a request starts from is noised, where its container says no
+    figure; the words of the voice to imitate, or its sound, where the model reads the two together."""
+    if _starts_from_noised_latents(model, mode):
+        from neurobrix.core.flow.latent_conditioning import strength_of
+        if given.get("strength") is None and strength_of(None, model.defaults) is None:
+            raise MissingInput("--strength", f"{model.name} states no strength of its own: pass --strength, over 0 up to 1, "
+                                             f"how far the image or the video given is made anew.")
     if model.flow.get("type") == "dual_ar":
         from neurobrix.core.flow.dual_ar import refuse_half_a_reference
         refuse_half_a_reference(given.get("reference_audio"), given.get("reference_text"))

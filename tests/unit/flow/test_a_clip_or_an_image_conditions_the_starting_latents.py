@@ -124,3 +124,7 @@ def test_a_run_reads_its_encoder_s_facts_and_the_latent_it_gave(branch, tmp_path
                                                        "global.latents", _scheduler(branch, {**FLOW, "shift": 1.0}, 8), 8)
     np.testing.assert_allclose(numbers(state), 0.25 * 2.0 + 0.75 * -1.0, rtol=1e-6)
     assert left == 6 and held["global.latents"] is state
+    del asked["global.strength"]
+    handler.ctx.pkg.defaults = {"strength": None}
+    with pytest.raises(RuntimeError, match="given no strength"):
+        handler._maybe_condition_vae_latents(state, "global.latents", _scheduler(branch, {**FLOW, "shift": 1.0}, 8), 8)

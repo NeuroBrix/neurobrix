@@ -990,7 +990,7 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
     if settled.said:
         _log.info(settled.said)
     try:
-        refuse_a_missing_input(model, params)
+        refuse_a_missing_input(model, params, settled.mode)
     except MissingInput as exc:
         key = exc.flag.lstrip("-").replace("-", "_")
         raise errors.ApiError(400, f"`{key}` is required: {exc}", param=key) from exc

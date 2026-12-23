@@ -941,7 +941,7 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
         log.info(settled.said)
     if required:
         validate_required_inputs(model.family, args, waived=waived)
-        refuse_a_missing_input(model, vars(args))
+        refuse_a_missing_input(model, vars(args), settled.mode)
     return settled.mode
 
 
