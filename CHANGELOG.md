@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- A voice that holds two readers of its text (Kokoro-82M) is planned for the one the request uses, on both engines; every
+  request to it was refused.
 - VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
 - YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
 - Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.

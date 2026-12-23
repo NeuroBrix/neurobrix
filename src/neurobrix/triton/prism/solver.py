@@ -4308,7 +4308,7 @@ class PrismSolver:
                         f"as if it had been measured."
                     ) from exc
             else:
-                if category == "diffusion":
+                if category == "diffusion" and comp.name not in unloaded:
                     raise PlanNotComputable(
                         f"component {comp.name!r} is a diffusion component with "
                         f"no graph to profile, so its activation footprint is "
