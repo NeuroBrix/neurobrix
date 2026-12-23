@@ -19,14 +19,16 @@ READERS = {
 
 
 def _heard(root, creator, samples, **settings):
-    """The passes of a clip of `samples` samples, for a container of `creator` whose lm_config holds `settings` too."""
+    """The passes that hear a clip of `samples` samples, for a container of `creator` whose lm_config holds `settings` too."""
     front_end(root, creator)
     read, config = READERS[creator]
     config = {k: v for k, v in {**config, **settings}.items() if v is not ...}
     ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=str(root), defaults={"lm_config": config}))
     path = root / "clip.wav"
     pytest.importorskip("soundfile").write(path, np.sin(np.arange(samples) / 9).astype(np.float32), 16000)
-    return read(ctx, str(path))
+    heard = read(ctx, [str(path)])
+    assert heard.counts == [sum(one.count for one in heard.passes)]
+    return heard.passes
 
 
 @pytest.mark.parametrize("samples,frames,count", [(3340, 20, 3), (48000, 300, 39), (700000, 4375, 569), (16160, 101, 14)])
@@ -48,12 +50,14 @@ def test_a_tower_before_a_strided_projection_reads_frames_then_mels(samples, fra
 def test_a_tower_that_sees_chunks_runs_once_a_window(samples, windows, tmp_path):
     """A last window too short for a vector is not run; each position sees the 50 of its second and those before."""
     passes = _heard(tmp_path, "minicpm", samples)
-    assert [(one.inputs["input_features"].shape, one.count) for one in passes] == [((1, 80, f), n) for f, n in windows]
+    longest = windows[0][0]
+    assert [(one.inputs["input_features"].shape, one.count) for one in passes] == [((1, 80, longest), n) for _, n in windows]
     for one, (frames, _) in zip(passes, windows):
-        mask, stem = one.inputs["attention_mask"], (frames - 1) // 2 + 1
+        assert not one.inputs["input_features"][0, :, frames:].any() and one.made == ((longest - 1) // 2 + 1 - 5) // 5 + 1
+        mask, stem = one.inputs["attention_mask"], (longest - 1) // 2 + 1
         assert mask.shape == (1, 1, stem, stem) and mask.dtype == np.float32
         for row in (0, stem // 2, stem - 1):
-            seen = min((row // 50 + 1) * 50, stem)
+            seen = min((row // 50 + 1) * 50, stem, frames)
             assert (mask[0, 0, row, :seen] == 0).all() and np.isneginf(mask[0, 0, row, seen:]).all()
 
 

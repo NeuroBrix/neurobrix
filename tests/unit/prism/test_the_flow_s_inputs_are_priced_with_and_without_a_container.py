@@ -53,7 +53,7 @@ def test_the_largest_picture_is_a_vision_tower_s_that_has_no_picture_yet(branch,
 def test_a_flow_with_no_container_has_no_view_and_no_picture(branch):
     fed = {**decoding("encoder_decoder", "lm"), "connections": [{"from": "global.pixel_values", "to": "encoder.pixels"}]}
     assert _bindings(branch, fed).pixel_view("encoder") is None
-    assert _bindings(branch, VLM, image_path="a.png").request_visual() is None
+    assert _bindings(branch, VLM, image_path="a.png").request_visuals() == ()
 
 
 def test_the_margin_of_no_container_is_the_defaults_own():

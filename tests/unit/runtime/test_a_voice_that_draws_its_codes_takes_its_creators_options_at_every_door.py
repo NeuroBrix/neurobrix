@@ -108,7 +108,7 @@ def test_the_recordings_of_a_voice_go_in_pairs_in_the_order_given(turns, codes):
     assert warm["reference_audio"] == [str(Path(name).resolve()) for name in ("1.wav", "2.wav")], "a daemon runs in another folder"
     assert _asked(turns, *said[:4])[0] == {"global.reference_audio": "1.wav", "global.reference_text": "words 1"}
     settled = request_options.settle(codes, {"prompt": "ab", "reference_audio": ["1.wav", "2.wav"]})
-    assert settled.first == {"reference_audio": "1.wav"} and "speaks in one voice" in settled.said
+    assert settled.runs_as == {"reference_audio": "1.wav"} and "speaks in one voice" in settled.said
     with pytest.raises(request_options.MissingInput, match="2 --reference-audio and 1 --reference-text"):
         _asked(turns, *said[:6])
 

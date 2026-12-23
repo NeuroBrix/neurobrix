@@ -85,7 +85,8 @@ def test_the_mode_picks_the_flow(branch, resolved, flow):
 
 @BRANCHES
 @pytest.mark.parametrize("asked,flow", [({"global.pixels": 1}, "vlm"), ({"global.image_embeds": 1}, "autoregressive_generation"),
-                                        ({"global.audio_path": "a.wav"}, "vlm"), ({}, "autoregressive_generation")])
+                                        ({"global.audio_path": "a.wav"}, "vlm"), ({}, "autoregressive_generation"),
+                                        ({"global.messages": [{"role": "user", "content": "x"}]}, "vlm")])
 def test_an_image_is_told_by_the_variable_the_container_names(branch, asked, flow):
     """A model that answers about images reads a text alone on its language model's flow."""
     executor = object.__new__(_of(branch, "core.runtime.executor").RuntimeExecutor)

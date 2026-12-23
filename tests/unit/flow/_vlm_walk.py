@@ -283,7 +283,10 @@ class Walk:
             written = "postprocess_text_output_np"
         ids, self.held_back = iter(sampled), []
 
-        def draw(_sampler, _logits, _written, refused=()):
+        self.flow.ctx.constraint = grammar = object()
+
+        def draw(_sampler, _logits, _written, refused=(), constraint=None):
+            assert constraint is grammar, "every step is drawn under the request's grammar"
             self.held_back.append(sorted(set(refused)))
             return next(ids)
         monkeypatch.setattr(samplers, "sample_next_id", draw)

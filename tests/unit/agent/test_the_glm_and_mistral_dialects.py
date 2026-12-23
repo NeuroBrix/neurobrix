@@ -10,6 +10,7 @@ special token, which the decode keeps only because the parser declares it.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ import pytest
 pytest.importorskip("jinja2")
 
 from neurobrix.serving.tool_calls.parsers import (  # noqa: E402
-    GlmToolCallParser, JsonToolCallParser, MistralArgsToolCallParser, XmlToolCallParser, select_parser)
+    GlmToolCallParser, JsonToolCallParser, MistralArgsToolCallParser, MistralListToolCallParser, XmlToolCallParser, select_parser)
 from neurobrix.core.module.tokenizer.chat_template import environment  # noqa: E402
 from neurobrix.serving.openai_api.turn import TurnReader, typed_arguments  # noqa: E402
 from neurobrix.serving.text_stream import MarkerDecoder  # noqa: E402
@@ -75,7 +76,7 @@ def test_each_vendor_template_selects_its_own_dialect():
     assert isinstance(select_parser(DEVSTRAL), MistralArgsToolCallParser)
     assert isinstance(select_parser("... <tool_call>\n<function=NAME> ..."), XmlToolCallParser)
     assert isinstance(select_parser('... <tool_call>\n{"name": ...} ...'), JsonToolCallParser)
-    assert select_parser("[TOOL_CALLS][{...}]") is None, "the older list form without [ARGS] is not this dialect"
+    assert isinstance(select_parser("[TOOL_CALLS][{...}]"), MistralListToolCallParser), "the older form, a list, without [ARGS]"
 
 
 # -- the round trip through the vendor's template ---------------------------------------------------------------------
@@ -212,3 +213,29 @@ def test_the_streaming_reader_yields_glms_calls():
     ids = [7, 1, 8, 3, 9, 4, 5, 10, 6, 2, 1, 11, 3, 12, 4, 5, 13, 6, 2, 0]
     assert _stream(GlmToolCallParser(), tok, ids) == ("Checking.", [("shell", {"cmd": "ls -la"}),
                                                                     ("edit", {"path": "a.py"})])
+
+
+# ---- the older form: one marker, a JSON list -------------------------------------------------------------------------
+
+LISTED = '[TOOL_CALLS][{"name": "shell", "arguments": {"cmd": "ls"}}, {"name": "edit", "arguments": {}}]'
+
+
+@pytest.mark.parametrize("template,listed", [("[TOOL_CALLS]{{ name }}[ARGS]{{ arguments }}", False), ("[TOOL_CALLS][{{ calls }}]", True)])
+def test_a_template_without_the_args_marker_writes_a_list(template, listed):
+    assert select_parser(template).format_name == ("mistral_list" if listed else "mistral_args")
+
+
+def test_a_list_of_calls_is_read_back_whole_and_by_the_stream():
+    read = MistralListToolCallParser().parse("Checking." + LISTED)
+    assert (read.prose, [(c.name, c.arguments) for c in read.calls]) == ("Checking.", [("shell", {"cmd": "ls"}), ("edit", {})])
+    pieces = ["</s>", "[TOOL_CALLS]", "Checking.", LISTED[len("[TOOL_CALLS]"):-9], LISTED[-9:]]
+    assert _stream(MistralListToolCallParser(), PieceTokenizer(pieces, special=[0, 1]), [2, 1, 3, 4, 0]) == \
+        ("Checking.", [("shell", {"cmd": "ls"}), ("edit", {})])
+
+
+@pytest.mark.parametrize("parser,text", [(MistralListToolCallParser(), LISTED), (MistralArgsToolCallParser(), "[TOOL_CALLS]a[ARGS]{}[TOOL_CALLS]b[ARGS]{}")])
+def test_an_id_has_the_only_form_the_vendor_takes_back(parser, text):
+    """Nine letters and digits (mistral-common 1.12.0, `protocol/instruct/validator.py`), another for each call."""
+    one, two = parser.parse(text).calls
+    ids = [one.call_id("chatcmpl-1", 0), two.call_id("chatcmpl-1", 1), one.call_id("chatcmpl-2", 0)]
+    assert len(set(ids)) == 3 and all(re.fullmatch("[a-zA-Z0-9]{9}", i) for i in ids) and ids[0] == one.call_id("chatcmpl-1", 0)

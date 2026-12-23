@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Sequence
 
 import numpy as np
 
@@ -12,8 +12,8 @@ from neurobrix.core.config.container_contract import read_member
 
 
 def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
-                 heard: Optional[str], voice: Mapping[str, Any]) -> Dict[str, Any]:
-    """{input name of `comp`: its shape, or the array itself where its values are lengths a graph reads} for the sound to
+                 heard: Sequence[str], voice: Mapping[str, Any]) -> Dict[str, Any]:
+    """{input name of `comp`: its shape, or the array itself where its values are lengths a graph reads} for the sounds to
     listen to `heard` (`--audio`) and the voice the request asks for (`voice`, its variables: the mode, the sound to
     imitate, the speaker), at the longest pass; empty for a component that reads neither, or a request without its sound."""
     flow = topology.get("flow") or {}
@@ -22,13 +22,14 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
     if heard and listened.get("modality") == "audio" and comp == audio["stages"][0]["component"]:
         from neurobrix.core.runtime.input_extents import first_input_dims
         from neurobrix.core.module.audio.mel_dsp import audio_front_end, features_extent
-        shape = features_extent(audio_front_end(Path(cache_path) / "modules" / "processor"), str(heard),
-                                first_input_dims(graph(comp)))
+        front, declared = audio_front_end(Path(cache_path) / "modules" / "processor"), first_input_dims(graph(comp))
+        shape = max((features_extent(front, str(sound), declared) for sound in heard), key=np.prod)
         return {edge["to"].partition(".")[2]: shape for edge in topology["connections"]
                 if edge["from"] == listened["variable"] and edge["to"].partition(".")[0] == comp}
     if heard and flow.get("type") == "audio_llm":
         from neurobrix.core.runtime.prompt_rows import listened_stages
-        return listened_stages(topology, cache_path, graph, heard)[0].get(comp, {})      # the language model: none
+        # the language model: none
+        return _largest([listened_stages(topology, cache_path, graph, sound)[0].get(comp, {}) for sound in heard])
     if comp in (vlm.get("audio_component"), vlm.get("audio_projection_component")):
         passes = _tower_passes(topology, cache_path, graph, heard, voice)
         return _longest(passes if comp == vlm["audio_component"] else
@@ -40,7 +41,7 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
     from neurobrix.core.flow.audio_utils import reference_audio_path
     imitated = reference_audio_path(dict(voice))
     passes = [] if imitated is None else _encoder_passes(topology, cache_path, comp, graph, imitated)
-    return _longest([*passes, *([] if not heard else _said_again(topology, comp, graph, heard))])
+    return _longest([*passes, *(one for sound in heard for one in _said_again(topology, comp, graph, sound))])
 
 
 def _recordings(topology, cache_path, comp, graph, voice) -> List[Mapping[str, np.ndarray]]:
@@ -69,6 +70,11 @@ def codes_said_again(topology, graph, heard: str) -> int:
     return int(np.prod(_first_output(graph(comp), _said_again(topology, comp, graph, heard)[0])))
 
 
+def _largest(shapes: Sequence[Mapping[str, Sequence[int]]]) -> Dict[str, Any]:
+    """The one of `shapes` ({input name: shape}) that holds the most values."""
+    return dict(max(shapes, key=lambda one: sum(int(np.prod(shape)) for shape in one.values())))
+
+
 def _longest(passes: Iterable[Mapping[str, np.ndarray]]) -> Dict[str, Any]:
     """The largest of `passes` ({input name: array}): a count in place of its array's shape would lose its value."""
     largest = max(passes, key=lambda one: sum(array.size for array in one.values()), default={})
@@ -77,12 +83,12 @@ def _longest(passes: Iterable[Mapping[str, np.ndarray]]) -> Dict[str, Any]:
 
 def _tower_context(topology, cache_path, graph, heard, voice):
     """(the form in which the language model of a model that also sees receives a sound, the context its readers read,
-    the sounds it hears in order: the voice it speaks in, then the one it is asked about)."""
+    the sounds it hears in order: the voice it speaks in, then those of its conversation)."""
     from neurobrix.core.flow.reference_turn import reference_turn
     from neurobrix.core.flow.sound_passes import form_of
     from neurobrix.core.runtime.lm_facts import lm_component
     turn = reference_turn(topology, cache_path, voice)
-    sounds = [*([] if turn is None else [turn.sound]), *([heard] if heard else [])]
+    sounds = [*([] if turn is None else [turn.sound]), *heard]
     if not sounds:
         return None, None, []
     ctx = SimpleNamespace(pkg=SimpleNamespace(cache_path=cache_path, defaults=container_defaults(cache_path)))
@@ -91,13 +97,13 @@ def _tower_context(topology, cache_path, graph, heard, voice):
 
 
 def _tower_passes(topology, cache_path, graph, heard, voice) -> List[Mapping[str, np.ndarray]]:
-    """The passes of the tower of a model that also sees: on the voice it speaks in, then on the sound it is asked about."""
+    """The passes of the tower of a model that also sees: on the voice it speaks in, then on the sounds of its conversation."""
     from neurobrix.core.flow.placed_prompt import sound_inputs
     from neurobrix.core.flow.sound_passes import POSED, READERS
     form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
     if form == POSED:
         return [sound_inputs(ctx, topology["flow"]["vlm"], sound) for sound in sounds]
-    return [one.inputs for sound in sounds for one in READERS[form](ctx, sound)]
+    return [one.inputs for one in READERS[form](ctx, sounds).passes] if sounds else []
 
 
 def tower_vectors(topology, cache_path, graph, heard, voice) -> List[int]:
@@ -106,7 +112,7 @@ def tower_vectors(topology, cache_path, graph, heard, voice) -> List[int]:
     from neurobrix.core.flow.sound_passes import POSED, READERS
     form, ctx, sounds = _tower_context(topology, cache_path, graph, heard, voice)
     if form != POSED:
-        return [sum(one.count for one in READERS[form](ctx, sound)) for sound in sounds]
+        return READERS[form](ctx, sounds).counts if sounds else []
     vlm = topology["flow"]["vlm"]
     tower, projection = graph(vlm["audio_component"]), vlm.get("audio_projection_component")
     made = _tower_passes(topology, cache_path, graph, heard, voice)

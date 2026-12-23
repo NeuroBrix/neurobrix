@@ -54,7 +54,7 @@ from neurobrix.core.module.sampling_contract import enforce_sampling_support, SA
 from neurobrix.core.flow.base import requests_speech, tts_template
 from neurobrix.core.flow.shared_steps import VLMSteps, keep_hidden_tap   # the steps both branches share
 from neurobrix.core.config.container_contract import read_fact, read_member
-from neurobrix.core.flow.placed_prompt import LM_CONFIG, placed_prompt, read_request, time_scale
+from neurobrix.core.flow.placed_prompt import LM_CONFIG, placed_prompt, read_request
 from neurobrix.core.flow.reference_turn import reference_turn
 from neurobrix.core.flow.sound_passes import MASKED, POSED, READERS, STAGED, WHOLE, form_of
 from neurobrix.core.runtime.decode_bound import decode_bound
@@ -205,9 +205,9 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         dtype = self.ctx.compute_dtype(lm_name)      # the decoder's context; a tower is fed at its own
 
-        # ── Step 1: the request (one image or video, or a sound, plus text; or the text alone) ──
+        # ── Step 1: the request (its images or videos, or its sounds, in its turns; or the text alone) ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.audio_path is not None:
+        if request.visuals and request.sounds:
             raise RuntimeError("ZERO FALLBACK: one modality per request - this flow reads the image or video and would "
                                "leave the sound unread; provide --audio or --input-image / --input-video, not both.")
 
@@ -230,17 +230,17 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 "ZERO FALLBACK: LM graph declares visual_pos_masks but no "
                 "deepstack_visual_embeds.N inputs - inconsistent container graph.")
 
-        # ── Step 2: the vectors of the image, the video or the sound, and the prompt that holds their places ──
+        # ── Step 2: the vectors of the images, the videos or the sounds, and the prompt that holds their places ──
         vectors: Dict[str, Tensor] = {}
         deepstack_embeds: List[Tensor] = []
         if request.visuals:
             seen = visual_vectors(self, vlm, request.visuals, len(ds_input_names))
             vectors[request.visuals[0].sense] = seen.main
             deepstack_embeds = [level.to(dtype) for level in seen.levels]
-        elif request.audio_path is not None:
-            vectors["audio"] = sound_vectors(self, vlm, [request.audio_path], READERS[WHOLE])[0]
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             [int(vectors["audio"].shape[1])] if "audio" in vectors else ())
+        heard, counts = sound_vectors(self, vlm, request.sounds, READERS[WHOLE]) if request.sounds else (None, [])
+        if heard is not None:
+            vectors["audio"] = heard
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts)
 
         # ── Step 4: LM decode with merged embeds + mrope positions ──
         # The decode's sampler: the branch's one CombinedSampler, its parameters resolved the one way (request >
@@ -279,7 +279,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         _pos_rank = self._lm_position_rank(_lm_dag_tensors)
         if _pos_rank == 3:
             base_positions_np, next_pos = self._build_mrope_positions_np(
-                turn.segments(time_scale(self.ctx, request.visuals)))
+                turn.segments())
         else:
             next_pos = int(context_embeds.shape[1])
             base_positions_np = np.arange(next_pos, dtype=np.int64).reshape(1, -1)
@@ -367,7 +367,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -518,7 +518,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
 
         # ── Stage 1: the vectors of the image, the video or the sound; stage 2: the prompt that holds their places ──
         request = read_request(self.ctx, vlm)
-        if request.visuals and request.audio_path is not None:
+        if request.visuals and request.sounds:
             raise RuntimeError("ZERO FALLBACK: one modality per request - provide --audio or --input-image / "
                                "--input-video, not both.")
         # a request for speech opens with the voice it speaks in: its sound is the first the model hears
@@ -527,11 +527,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals:
             vis_src = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             vis_src = vis_src.reshape(-1, vis_src.shape[-1])
-        sounds = [*([] if voice is None else [voice.sound]), *([] if request.audio_path is None else [request.audio_path])]
-        heard = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else []
-        if heard:
-            aud_src = nbxtensor.cat([one.reshape(-1, one.shape[-1]) for one in heard], dim=0).to(dtype)
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals, [int(one.shape[1]) for one in heard], voice)
+        sounds = [*([] if voice is None else [voice.sound]), *request.sounds]
+        heard, counts = sound_vectors(self, vlm, sounds, READERS[STAGED]) if sounds else (None, [])
+        if heard is not None:
+            aud_src = heard.reshape(-1, heard.shape[-1]).to(dtype)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts, voice)
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -626,7 +626,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _keep_forward_rows(_kept_rows, resolved, output, _was_whole)
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -709,11 +709,11 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         if request.visuals:
             img_embeds = visual_vectors(self, vlm, request.visuals).main.to(dtype)
             img_embeds = img_embeds.reshape(-1, img_embeds.shape[-1])
-        if request.audio_path is not None:
-            aud_embeds = sound_vectors(self, vlm, [request.audio_path], READERS[MASKED])[0].to(dtype)
+        heard, counts = sound_vectors(self, vlm, request.sounds, READERS[MASKED]) if request.sounds else (None, [])
+        if heard is not None:
+            aud_embeds = heard.to(dtype)
             aud_embeds = aud_embeds.reshape(-1, aud_embeds.shape[-1])
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             () if aud_embeds is None else [int(aud_embeds.shape[0])])
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, counts)
         ids = turn.ids
 
         # ── Stage 3: LM decode (full re-forward, in-graph splice) ──
@@ -833,7 +833,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             return self._resolved_with_the_prefilled_ids(_gen_ids)
 
         base_positions_np, next_pos = self._build_mrope_positions_np(
-            turn.segments(time_scale(self.ctx, request.visuals)))
+            turn.segments())
 
         _log.debug(f"   [{lm_name}] Generating (max={max_tokens}, context={context_embeds.shape[1]})...")
         start = time.perf_counter()
@@ -882,7 +882,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
             _first = _first if generated_ids else output
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids))
+            next_token = sample_next_id(sampler, logits, generated_ids, _runs.refused(generated_ids), constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             # In-process per-token event (same site as the autoregressive
             # generators): feeds the daemon's streaming RPC for real TTFT.
@@ -1001,9 +1001,8 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
         dtype = self.ctx.compute_dtype(lm_name)
 
         request = read_request(self.ctx, vlm)
-        placed = placed_vectors(self, vlm, request.visuals, request.audio_path)
-        turn = placed_prompt(self.ctx, vlm, request.prompt, request.visuals,
-                             [int(placed["audio"].shape[1])] if "audio" in placed else ())
+        placed, heard = placed_vectors(self, vlm, request.visuals, request.sounds)
+        turn = placed_prompt(self.ctx, vlm, request.messages, request.visuals, heard)
         ids = turn.ids
 
         # The bound: the request's global.max_tokens, else the container's max_tokens; a null (the creator fixes no
@@ -1039,7 +1038,7 @@ class TritonVLMEngine(StatesThePrefilledIds, VLMSteps, ComponentFlowHandler):
                 break
             logits = logits_of(output[:, -1:, :])
             _maybe_log_topk(logits, len(generated_ids))
-            next_token = sample_next_id(sampler, logits, generated_ids)
+            next_token = sample_next_id(sampler, logits, generated_ids, constraint=self.ctx.constraint)
             generated_ids.append(next_token)
             _stop = next_token not in eos_ids and decode_stop.requested(len(generated_ids))
             decode_progress.emit(len(generated_ids) - 1, len(generated_ids),

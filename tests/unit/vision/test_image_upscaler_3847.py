@@ -538,7 +538,7 @@ def test_request_inputs_preserves_mask_path_for_non_vace_and_routes_vace(tmp_pat
     from neurobrix.serving.engine import InferenceEngine, _ReadKeys
 
     eng = object.__new__(InferenceEngine)
-    eng._settle = lambda prompt, kwargs: "inpaint"
+    eng._settle = lambda prompt, kwargs, asked=None: "inpaint"
     eng._container = types.SimpleNamespace(_cache_path=tmp_path)
     eng._pkg = types.SimpleNamespace(
         topology={"flow": {"type": "iterative_process"}, "components": {}},
@@ -580,7 +580,7 @@ def test_http_route_forwards_mask_path_and_window_model_ignores_pre_pad(tmp_path
     out_png.write_bytes(buf.getvalue())
     eng = object.__new__(InferenceEngine)
     eng._family = "image"
-    eng._settle = lambda prompt, kwargs: "img2img"
+    eng._settle = lambda prompt, kwargs, asked=None: "img2img"
     eng._container = types.SimpleNamespace(_cache_path=tmp_path)
     (tmp_path / "components" / "dit").mkdir(parents=True, exist_ok=True)
     (tmp_path / "components" / "dit" / "profile.json").write_text(json.dumps({"config": {"masked_start": {"method": "keep"}}}))

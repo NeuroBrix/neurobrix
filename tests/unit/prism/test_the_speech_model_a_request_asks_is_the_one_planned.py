@@ -111,7 +111,7 @@ def test_a_text_is_counted_and_planned_as_it_is_read(daemon, container, monkeypa
     args = create_parser().parse_args(["run", "--model", "m", "--prompt", "ab", "--language", "fr", "--tts-model", "v3", "--text-reading", "capitals_kept"])
     run.request_input_config(args, {"family": "tts", "model_name": "m", "modules": {"tokenizer": {}}}, "tts", container)
     served = SimpleNamespace(_pkg=SimpleNamespace(defaults={"lm_config": {"max_position_embeddings": 9}, "max_tokens": 5}, topology=TOPOLOGY),
-                             _container=SimpleNamespace(_cache_path=container), max_context=None, _window=lambda *_a: 9, holds_decode_session=lambda: False,
+                             _container=SimpleNamespace(_cache_path=container), max_context=None, _converses=lambda: False, _window=lambda *_a: 9, holds_decode_session=lambda: False,
                              _ensure_yarn_for=lambda *_a: (None, 9))
     InferenceEngine._check_generate_context(served, "ab", READ, {})
     assert len(counted) == 2 and all(voice.items() >= said.items() for voice in counted)

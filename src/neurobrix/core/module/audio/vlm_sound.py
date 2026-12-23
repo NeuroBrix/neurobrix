@@ -13,11 +13,12 @@ Three front ends, by the block's `type`:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.flow.conversation import SaidIn
 from neurobrix.core.module.audio import mel_dsp
 from neurobrix.core.module.audio.sound_loading import SoundLoading, read_sound as sound_file, sound_loading
 
@@ -91,28 +92,61 @@ def read_sound(audio_path: str, facts: dict) -> Sound:
     return _semicausal_log_mel(audio, facts)
 
 
-def whisper_windows(cache_path, audio) -> List[np.ndarray]:
-    """The log-mel [n_mels, frames] of each window of the sound `audio` (a path, or samples at the model's rate): one over its own length, or one per
-    `n_samples` samples, as the container's `audio` block says."""
+class Mel(NamedTuple):
+    """The log-mel `frames` [n_mels, T] a tower is handed for one run; the first `real` ones are the sound's own."""
+    frames: np.ndarray
+    real: int
+
+
+def whisper_mels(cache_path, sounds: Sequence[Any]) -> List[List[Mel]]:
+    """The runs of the tower for the `sounds` of a request (each a path, or samples at the model's rate), one list a sound:
+    over its own length, or one per `n_samples` samples, as the container's `audio` block says. Runs of one request are
+    put together as its creator puts them (`mel_dsp.several_sounds`): sounds he joins make one list."""
     facts = sound_facts(cache_path, ("whisper_mel",))
-    said, audio = named(audio), _samples(audio, facts)
+    waves, hop = [_samples(sound, facts) for sound in sounds], facts["hop_length"]
+    size = facts["n_samples"] if facts["windowing"] == "split" else None
+    if size is None:
+        for sound, wave in zip(sounds, waves):
+            if len(wave) < hop:
+                raise RuntimeError(f"ZERO FALLBACK: {named(sound)} holds {len(wave)} samples, too short for a frame of {hop}.")
+    runs = sum(1 if size is None else -(-len(wave) // size) for wave in waves)
+    how = mel_dsp.APART if runs < 2 else mel_dsp.several_sounds(_block(cache_path), WHERE)
+    if how == mel_dsp.JOINED:
+        waves = _joined_in_a_message(sounds, waves)
+    longest = max(map(len, waves)) if how == mel_dsp.PADDED_SOUNDS else 0
     mel = lambda samples: mel_dsp.whisper_log_mel(samples, *(facts[k] for k in _COUNTS["whisper_mel"]))
-    hop = facts["hop_length"]
-    if facts["windowing"] == "whole":
-        if len(audio) < hop:
-            raise RuntimeError(f"ZERO FALLBACK: {said} holds {len(audio)} samples, too short for a frame of {hop}.")
-        return [mel(audio)]
-    size = facts["n_samples"]
-    windows = [audio[at:at + size] for at in range(0, len(audio), size)]
-    return [mel(np.pad(w, (0, size - len(w))))[:, :-(-len(w) // hop)] for w in windows]
+    made = []
+    for wave in waves:
+        if size is None:
+            held = np.pad(wave, (0, max(0, longest - len(wave))))
+            made.append([_own(mel(held), -(-len(wave) // hop))])
+        else:
+            windows = [wave[at:at + size] for at in range(0, len(wave), size)]
+            made.append([_own(mel(np.pad(w, (0, size - len(w)))), -(-len(w) // hop)) for w in windows])
+    if how in (mel_dsp.PADDED_FEATURES, mel_dsp.JOINED):
+        most = max(one.real for of_one in made for one in of_one)
+        made = [[Mel(np.pad(one.frames, ((0, 0), (0, most - one.real))), one.real) for one in of_one] for of_one in made]
+    return made
 
 
-def one_window(cache_path, audio) -> np.ndarray:
-    """The log-mel [n_mels, frames] of a sound its model reads in one pass."""
-    windows = whisper_windows(cache_path, audio)
-    if len(windows) != 1:
-        raise RuntimeError(f"ZERO FALLBACK: {named(audio)} makes {len(windows)} windows, and this model's flow reads one.")
-    return windows[0]
+def _own(mel: np.ndarray, frames: int) -> Mel:
+    """The first `frames` of `mel`, a sound's own; a sound of a length its hop does not divide has none for its rest when
+    nothing follows it."""
+    mel = mel[:, :frames]
+    return Mel(mel, int(mel.shape[1]))
+
+
+def _joined_in_a_message(sounds: Sequence[Any], waves: Sequence[np.ndarray]) -> List[np.ndarray]:
+    """`waves`, those of the sounds that stand in one message (`SaidIn`) end to end."""
+    joined, before = [], None
+    for sound, wave in zip(sounds, waves):
+        turn = sound.turn if isinstance(sound, SaidIn) else None
+        if turn is not None and turn == before:
+            joined[-1] = np.concatenate([joined[-1], wave])
+        else:
+            joined.append(wave)
+        before = turn
+    return joined
 
 
 def _semicausal_log_mel(audio: np.ndarray, facts: dict) -> Sound:
