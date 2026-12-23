@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- The program that stresses Russian is installed with the data and the packages the engine names itself, each package and all it asks for held to its version and its digest; a container that asks for others is refused, and an archive never writes over a file already there. It leaves no file of its own in the folder the engine is called from. `neurobrix run` through a running server reads `--reference-audio`, `--audio`, `--reference-image`, `--mask-image`, `--ngram-lm-model` and each repeated `--speaker` file from the folder of the command. An empty `reference_text` or `reference_audio` list over HTTP is a 400 that names its key.
 - VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
 - YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
 - Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
