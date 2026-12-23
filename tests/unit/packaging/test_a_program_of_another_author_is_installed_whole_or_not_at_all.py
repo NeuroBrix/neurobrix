@@ -58,7 +58,8 @@ def world(tmp_path, monkeypatch):
     """The table, the network and pip of a test: what each was asked, what it answers."""
     seen = SimpleNamespace(asked=[], pip=[], held={URL: _source(), DATA: ARCHIVE}, code=0, home=tmp_path / "programs")
     monkeypatch.setattr(P, "store_dir", lambda create=True: tmp_path)
-    monkeypatch.setattr(setup_resolver, "load_runtime_matrix", lambda: {"programs": {PROGRAM.name: dict(ENTRY)}})
+    whole = setup_resolver.load_runtime_matrix()
+    monkeypatch.setattr(setup_resolver, "load_runtime_matrix", lambda: {**whole, "programs": {PROGRAM.name: dict(ENTRY)}})
 
     def download(url, path, sha256, progress=None):
         seen.asked.append(url)
@@ -151,3 +152,18 @@ def test_the_engine_s_own_table_is_complete():
     for name, entry in setup_resolver.load_runtime_matrix()["programs"].items():
         assert P.Program(entry["repository"], entry["revision"], {}, {}).name == name
         assert set(entry) >= set(ENTRY) and len(entry["files_sha256"]) == 64 and entry["revision"][:12] in name
+
+
+def test_setup_says_the_programs_it_would_install_then_installs_them(world, tmp_path, monkeypatch, capsys):
+    import json
+    from neurobrix.cli.commands import registry, setup
+    monkeypatch.setattr(registry, "installed_model_dirs", lambda: [tmp_path / "speaks", tmp_path / "speaks_too"])
+    monkeypatch.setattr(registry, "read_with", lambda folder: ([], [PROGRAM]))
+    setup.cmd_setup(SimpleNamespace(json=True, branch=None))
+    said = json.loads(capsys.readouterr().out)
+    assert (said["dictionaries"], said["programs"], world.asked) == ([], [PROGRAM.name], [])
+    monkeypatch.setattr(setup, "_set_up_the_runtime", lambda args: 0)
+    assert setup.cmd_setup(SimpleNamespace(plan_only=True)) == 0 and world.asked == []
+    assert capsys.readouterr().out.count(f"Program to install: {PROGRAM.name}") == 1
+    assert setup.cmd_setup(SimpleNamespace()) == 0 and PROGRAM.installed()
+    assert setup.cmd_setup(SimpleNamespace(plan_only=True)) == 0 and capsys.readouterr().out == "", "it is there"

@@ -171,7 +171,7 @@
     5
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_main_loop": [
-    189,
+    185,
     7
    ],
    "src/neurobrix/pytorch/core/flow/iterative_process.py::IterativeProcessHandler._execute_pre_loop": [
@@ -471,7 +471,7 @@
     3
    ],
    "src/neurobrix/triton/cfg/engine.py::TritonCFGEngine._execute_batched_cfg": [
-    127,
+    126,
     2
    ],
    "src/neurobrix/triton/cli_commands/autotune.py::cmd_autotune": [
@@ -523,7 +523,7 @@
     4
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_main_loop": [
-    154,
+    150,
     7
    ],
    "src/neurobrix/triton/flow/iterative_process.py::TritonIterativeProcessHandler._execute_post_loop": [

@@ -92,7 +92,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
 
         res["global.generated_token_ids"] = beam_decode_ar(
             max_tokens=max_tokens, eos_token_id=eos_token_id, beam_size=beam_size, length_penalty=float(lp),
-            prefill_logits=lambda: _run_one(0, beam_contexts[0]), step_logits=_step_fn, rearrange_kv=_rearrange,
+            prefill_logits=lambda: _run_one(0, beam_contexts[0]), step_logits=_step_fn, rearrange_kv=_rearrange, never=sampler.suppress_tokens,
             repetition_penalty=float(getattr(sampler, "repetition_penalty", 1.0) or 1.0),
         )
         if not self.ctx.persistent_mode:

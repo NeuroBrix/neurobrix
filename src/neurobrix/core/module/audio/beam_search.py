@@ -27,12 +27,14 @@ def _topk_continuations(
     active_beams: int,
     k: int,
     repetition_penalty: float,
+    never: Sequence[int],
 ) -> List[Tuple[float, int, int, List[int]]]:
     """Return top-k `(score, src_beam, token, seq)` across `(beam, vocab)` pairs, matching HF `torch.topk`."""
     vocab = len(rows[0])
     flat = np.full(active_beams * vocab, -1e9, dtype=np.float32)
     for b in range(active_beams):
         lp = _apply_repetition_penalty(log_softmax(rows[b]), running_seqs[b], repetition_penalty)
+        lp[list(never)] = -np.inf
         flat[b * vocab : (b + 1) * vocab] = np.float32(running_scores[b]) + lp
     k_eff = min(k, flat.size)
     top_idx = np.argpartition(flat, -k_eff)[-k_eff:]
@@ -55,8 +57,10 @@ def beam_decode_ar(
     step_logits: Callable[[int, int, int], np.ndarray],
     rearrange_kv: Callable[[Sequence[int]], None],
     repetition_penalty: float = 1.0,
+    never: Sequence[int] = (),
 ) -> List[int]:
-    """Run beam search of width `beam_size` for up to `max_tokens` steps (HF `transformers` 4.56.2 `_beam_search`)."""
+    """Run beam search of width `beam_size` for up to `max_tokens` steps (HF `transformers` 4.56.2 `_beam_search`); no beam
+    goes on with an id of `never` (its `SuppressTokensLogitsProcessor`)."""
     if beam_size < 1:
         raise ValueError(f"beam_size must be >= 1, got {beam_size}")
     first_logits = np.asarray(prefill_logits(), dtype=np.float32)
@@ -76,7 +80,7 @@ def beam_decode_ar(
         cands = _topk_continuations(
             rows, running_seqs, running_scores,
             active_beams=(1 if step == 0 else beam_size),
-            k=beams_to_keep, repetition_penalty=repetition_penalty,
+            k=beams_to_keep, repetition_penalty=repetition_penalty, never=never,
         )
         cur_len = step + 1
         hits_stop = [((eos_token_id is not None and tok == eos_token_id) or cur_len >= max_tokens) for _, _, tok, _ in cands]

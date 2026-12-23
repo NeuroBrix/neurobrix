@@ -6,7 +6,7 @@ and for serving. Every value is host-side numpy; the executor puts it in the eng
 
 import json
 from pathlib import Path
-from typing import NamedTuple, Optional, Tuple
+from typing import Any, Dict, NamedTuple, Optional, Tuple
 
 import numpy as np
 
@@ -110,12 +110,12 @@ def _pads(h: int, w: int, facts: dict) -> Tuple[int, int, int]:
 
 def upscale_input_size(cache_path: Path, photo_hw: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
     """The (height, width) an upscaler's network receives for a photo of `photo_hw`, by the pads `upscale_array` adds:
-    the creator's patch, margin included, where the network runs over patches whatever the photo, else the padded photo
-    (None without a photo: the size comes with the request)."""
-    from neurobrix.core.module.vision.upscale_patches import patch_side
+    the creator's patch or requested tile, margin included, where tiled, else the padded photo."""
+    from neurobrix.core.module.vision.upscale_patches import planned_tile_hw, resolve_tile_spec
     facts = upscale_facts(cache_path)
-    if facts["patches"] is not None:
-        return (patch_side(facts["patches"]),) * 2
+    tile_spec = resolve_tile_spec(cache_path)
+    if tile_spec is not None:
+        return planned_tile_hw(tile_spec, photo_hw)
     if photo_hw is None:
         return None
     b, rows, columns = _pads(*photo_hw, facts)

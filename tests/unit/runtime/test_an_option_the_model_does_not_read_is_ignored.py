@@ -105,7 +105,7 @@ def test_a_model_that_needs_an_image_names_the_option_that_gives_it(tmp_path):
     with pytest.raises(MissingInput, match="pass --input-image <file>") as missing:
         refuse_a_missing_input(model, {"prompt": "waves"}, None)
     assert missing.value.flag == "--input-image" and "some-video" in str(missing.value)
-    for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}):
+    for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}, {"video_path": "a.mp4"}):
         refuse_a_missing_input(model, given, None)
 
 
@@ -273,7 +273,7 @@ def _engine(root, model):
     engine._family, engine._device = model.family, "cpu"
     engine._pkg = SimpleNamespace(cache_path=root, manifest={"model_name": model.name, "family": model.family},
                                   topology=model.topology, defaults=model.defaults)
-    engine._container = SimpleNamespace(_cache_path=root)
+    engine._container = SimpleNamespace(_cache_path=root, cache_path=root)
     return engine
 
 
@@ -411,6 +411,40 @@ def test_the_video_route_reads_a_video_where_the_model_makes_one_from_it(monkeyp
     with pytest.raises(errors.ApiError, match="`strength`") as refused:
         routes.videos_generations(door, None, {**body, "strength": 9})
     assert refused.value.status == 400 and len(seen) == 2
+
+
+def test_the_video_route_reads_a_video_under_either_name_and_one_of_them(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, media_params, routes
+    door, seen = _http(monkeypatch, tmp_path, _diffusion(tmp_path, "video", components=("vae_encoder",)))
+    clip = PNG.replace("image/png", "video/mp4")
+    body = {"model": "m", "prompt": "waves", "video": clip, "strength": 0.5}
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "i2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "v2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen[1][0] == "v2v" and seen[1][1]["video_path"].endswith(".mp4")
+    with pytest.raises(errors.ApiError, match="not both") as refused:
+        routes.videos_generations(door, None, {**body, "input_video": clip})
+    assert (refused.value.status, refused.value.param) == (400, "video") and len(seen) == 2
+
+
+def test_the_served_engine_prepares_a_video_alone_and_hands_its_mask_on(monkeypatch, tmp_path):
+    from neurobrix.core.module.vision import input_processor, vace_inputs
+    from neurobrix.core.runtime import request_options
+    from neurobrix.serving.engine import _ReadKeys
+    engine, asked = _engine(tmp_path, _video(tmp_path)), []
+    monkeypatch.setitem(request_options.CONTAINER, "mask_image", lambda model, given: True)
+    monkeypatch.setattr(input_processor, "prepare_image_inputs",
+                        lambda topology, name, image, cache, **kw: asked.append((image, kw["video_path"])) or {})
+    monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, video_path, mask_path, **kw: asked.append((video_path, mask_path)))
+    request = {"video_path": "a.mp4", "mask_path": "m.png", "strength": 0.5}
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
+    assert asked == [(None, "a.mp4"), ("a.mp4", "m.png")]
+    assert inputs["global.mask_path"] == "m.png"            # nothing edited under it: the denoiser's own mask
+    monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, **kw: "video+mask")
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
+    assert "global.mask_path" not in inputs                 # the edited clip has read it
 
 
 def test_a_family_s_required_inputs_decide_what_a_prompt_alone_reaches():
@@ -602,7 +636,7 @@ def test_a_model_that_hears_is_given_a_sound_or_a_text(tmp_path):
     model = _hearing(tmp_path / "a")
     for given in ({"audio": "a.wav"}, {"audio_path": "a.wav"}, {"prompt": "why?"}, {"audio": "a.wav", "prompt": "why?"}):
         refuse_a_missing_input(model, given, None)
-    with pytest.raises(MissingInput, match="pass --audio, a sound, or --prompt, a text") as missing:
+    with pytest.raises(MissingInput, match="was given no sound and no text: pass --audio, a sound, or --prompt, a text") as missing:
         refuse_a_missing_input(model, {"language": "fr"}, None)
     assert missing.value.flag == "--audio"
     without_a_template = _hearing(tmp_path / "b", template=None)

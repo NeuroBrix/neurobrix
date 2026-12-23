@@ -54,6 +54,14 @@ def has_vace_control(
     return declaration(cache_path, topology, model_name or "the container") is not None
 
 
+def starts_from_noised_latents(cache_path: Any, topology: Mapping[str, Any], model_name: str, mode: Optional[str]) -> bool:
+    """Whether a run in `mode` starts from the latents of the image or the video given, noised as far as its strength says:
+    a model told by a control, or told the video apart from the noise, starts from the noise alone and reads no strength."""
+    from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
+    return (mode in ("img2img", "v2v") and not has_vace_control(cache_path, topology, model_name)
+            and clip_conditioning(cache_path, topology, model_name) is None)
+
+
 def strength_of(asked: Optional[float], defaults: Mapping[str, Any], *, zero: bool) -> Optional[float]:
     """How far a request noises the latents it starts from: its own `--strength`, else the container's (contract 2.8
     `strength`, null for a creator that states none), None when neither says. `zero`: whether the model takes 0."""
@@ -103,10 +111,12 @@ def strength_start_step(total_steps: int, strength: float) -> Tuple[int, int]:
 
 
 class LatentStart(NamedTuple):
-    """The latents a run starts from: the component that made them, and the step it starts at."""
+    """The latents a run starts from: the component that made them, the step it starts at and the strength
+    that chose it."""
     component: str
     latent: Any
     first_step: int
+    strength: float
 
 
 def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
@@ -122,7 +132,7 @@ def latent_start(pkg: Any, resolver: Any, mode: str, steps: int) -> LatentStart:
     if strength is None:
         raise RuntimeError(f"ZERO FALLBACK: --mode {mode} is given no strength, by the request nor by the container.")
     first = strength_start_step(steps, strength)[0] if start is None else start.first_step(steps, strength)
-    return LatentStart(component, latent, first)
+    return LatentStart(component, latent, first, strength)
 
 
 def resolve_vae_encoder_latent(topology: Optional[Mapping[str, Any]], resolved: Mapping[str, Any],

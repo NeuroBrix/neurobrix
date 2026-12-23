@@ -137,13 +137,32 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     return None
 
 
-def _set_up_what_is_read_with(args) -> int:
-    """The dictionaries and the programs the installed models are read with, or the one dictionary asked for."""
-    from neurobrix.cli.commands.registry import install_dictionaries, install_programs, installed_model_dirs, read_with
+def _read_with(args) -> tuple:
+    """(the dictionaries, the programs) the installed models are read with, or the one dictionary asked for."""
+    from neurobrix.cli.commands.registry import installed_model_dirs, read_with
     one = getattr(args, "dictionary", None)
     asked = [([one], [])] if one else [read_with(folder) for folder in installed_model_dirs()]
-    refused = install_dictionaries(args, [name for names, _ in asked for name in names])
-    refused += install_programs(args, [program for _, programs in asked for program in programs])
+    return [name for names, _ in asked for name in names], [program for _, programs in asked for program in programs]
+
+
+def _missing_of(names, programs) -> dict:
+    """{kind: {name: its entry of the table}} of those that are not there."""
+    from neurobrix.core.components import dictionaries
+    return {"dictionaries": {name: dictionaries.entry_of(name) for name in dictionaries.missing(names)},
+            "programs": {program.name: program.entry() for program in programs if program.missing()}}
+
+
+def _set_up_what_is_read_with(args) -> int:
+    """Install what `_read_with` names; `--plan-only` says what it would install."""
+    from neurobrix.cli.commands.registry import format_size, install_dictionaries, install_programs
+    names, programs = _read_with(args)
+    if getattr(args, "plan_only", False):
+        for kind, absent in zip(("Dictionary", "Program"), _missing_of(names, programs).values()):
+            for name, entry in absent.items():
+                print(f"{kind} to install: {name}, {format_size(entry['archive_bytes'])} to download, "
+                      f"{format_size(entry['installed_bytes'])} on the disk")
+        return 0
+    refused = install_dictionaries(args, names) + install_programs(args, programs)
     for refusal in refused:
         print(refusal, file=sys.stderr)
     return 1 if refused else 0
@@ -154,7 +173,7 @@ def cmd_setup(args) -> int:
     if getattr(args, "dictionary", None):
         return _set_up_what_is_read_with(args)
     failed = _set_up_the_runtime(args)
-    return failed if failed or getattr(args, "json", False) or getattr(args, "plan_only", False) else _set_up_what_is_read_with(args)
+    return failed if failed or getattr(args, "json", False) else _set_up_what_is_read_with(args)
 
 
 def _set_up_the_runtime(args) -> int:
@@ -164,7 +183,7 @@ def _set_up_the_runtime(args) -> int:
     plan = resolve_runtime_plan(probe, matrix=matrix, requested_branch=requested)
 
     if getattr(args, "json", False):
-        print(json.dumps(plan.to_dict(), indent=2))
+        print(json.dumps({**plan.to_dict(), **{kind: list(absent) for kind, absent in _missing_of(*_read_with(args)).items()}}, indent=2))
         return 1 if plan.action == "refused" else 0
 
     print(f"Default branch on {probe.os_name}: {plan.default_branch}")

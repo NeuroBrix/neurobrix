@@ -103,7 +103,17 @@ neurobrix run [options]
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
@@ -605,6 +615,17 @@ neurobrix upscale [options]
 | `--triton-sequential` | off | Triton-pure eager mode: Triton kernels op-by-op (no fusion, TritonSequentialDispatcher). Equivalent of --sequential but for the Triton backend. Useful for debugging individual Triton kernels. |
 | `--mode` `{compiled,sequential,triton,triton-sequential}` | - | The same choice as the engine flags (--mode triton = --triton) |
 | `--hardware` `HARDWARE` | - | Hardware profile ID (auto-detected if omitted) |
+| `--outscale` `OUTSCALE` | - | Final output scale factor via OpenCV LANCZOS4 |
+| `--alpha-upsampler` `{realesrgan,bicubic}` | - | Upsampler for alpha channel on transparent inputs |
+| `--ext` `{auto,png,jpg}` | - | Output image format (auto preserves source; jpg+alpha switches to png) |
+| `--tile` `TILE` | - | Tile size in pixels (0 disables tiling) |
+| `--tile-pad` `TILE_PAD` | - | Tile border padding in pixels |
+| `--tile-overlap` `TILE_OVERLAP` | - | Tile overlap in pixels for overlap-averaging upscalers |
+| `--pre-pad` `PRE_PAD` | - | Pre-padding border size in pixels |
+| `--patches-size` `PATCHES_SIZE` | - | Patch size override for patch-based upscalers |
+| `--padding` `PADDING` | - | Patch padding override for patch-based upscalers |
+| `--pad-size` `PAD_SIZE` | - | Edge pad size override for patch-based upscalers |
+| `--fps` `FPS` | - | Output frame rate override when upscaling a video |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## calibrate
@@ -665,7 +686,17 @@ neurobrix calibrate [options]
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |
@@ -878,7 +909,17 @@ neurobrix drift [options]
 | `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
+| `--pag-scale` `PAG_SCALE` | - | Perturbed-Attention Guidance scale (container-declared) |
+| `--guidance-mode` `GUIDANCE_MODE` | - | Guidance mode when container declares choices (e.g. embedded, classifier_free) |
+| `--decoder` `DECODER` | - | Decoder name when container declares multiple decoders |
+| `--scheduler` `SCHEDULER` | - | Scheduler name when container declares multiple schedulers |
+| `--flow-shift` `FLOW_SHIFT` | - | Flow shift override for flow-sigma schedulers |
+| `--style` `STYLE` | - | Prompt style preset name declared by the container |
+| `--cfg-normalization` `CFG_NORMALIZATION` | - | CFG L2 norm clamp multiplier relative to conditional prediction |
+| `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
+| `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several, or for each recording of a voice that is told their words |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together; given again for each recording, in the same order |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech), or, for a voice that reads phonemes, several between commas, their mean, each a name or the .safetensors or .pt file of a voice; given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line; none, for a model whose text names its voice, to write it without one |

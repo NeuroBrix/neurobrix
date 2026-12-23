@@ -52,6 +52,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
+  repeated, so a part asked at its end was not its end.
+- A video model told a part of a clip (`--video-at`, `--video-frames`) starts from noise alone and asks for no `--strength`;
+  over HTTP, a part it cannot be told is answered 400 with the name of the field.
+- Perturbed-attention guidance (`--pag-scale`) also guides when `--cfg` is 1.0.
+- A transcription asked with several beams (`--beam-size`) never writes the ids its model forbids.
+- A voice asked by a name the model does not have is matched as the model's creator matches it, and the voice that speaks is
+  said; so is the voice of a speaker that was given none.
+- `neurobrix setup --plan-only` names the dictionaries it would install and installs none, and `--json` lists them; one
+  model that cannot be read no longer stops the setup of the others.
+- Japanese asks for Python 3.14 or older, on x86-64 where the system is Windows: elsewhere the request is refused by name.
+- **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
+  to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
+  before the run, not only when their option is written.
+- A model one of whose networks stores no weight of its own and reads those of another (Ming-Lite-Omni-1.5) is planned
+  by the PyTorch engine, and both are computed in the same precision.
 - A video file's rotation is applied only where the model's creator applies it, and a clip padded to the model's length
   keeps each image at its own place.
 - A plan counts the guidance passes the engine makes: a scale that guides nothing makes one. It no longer prints lines
@@ -175,6 +191,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alike. An option with an impossible value stays an error, and so does a component the container holds that the engine
   cannot run. A model that makes its video from an image and is given none answers `pass --input-image <file>` before
   anything loads (400 naming `input_image` over HTTP), and `/v1/capabilities` no longer announces text-to-video for it.
+  A served request that gives a video in place of the image runs, as it does on the command line.
   `--steps` now reaches the image a multimodal model draws, which always ran its own count.
 - **A voice to imitate is heard as its creator hears it, on both engines.** The windows, the filterbank, the speaker vector and the codes made from the recording follow the model file and equal the creator's. Text is prepared by the rules the model states, a text longer than the model's table of positions is refused instead of repeating its last position, and the creator's watermark is put on the whole sound. A value the model file does not state is refused by name.
 - **A sound is opened, brought to the model's rate and turned into its filterbank as its creator does it, on both engines.** Which library opens the file, which channel is kept, and which resampler runs with which settings are read from the model file; each result equals the creator's own function. The engine used one resampler of its own for every model. A sound of any length is read whole. A web address, a video given as a sound, and a rate change whose library publishes no build for the platform are refused by name. `soxr` and `resampy` install with the engine, and `neurobrix setup --branch pytorch` installs `torchaudio` beside torch.
@@ -211,7 +228,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   position. What a run goes back to at each step or each segment stays loaded, whatever its name.
 - **A model that answers about an image or a video sees it as its creator prepares it, on both engines.** The size, the resize function, the frames taken from a video, the patches, the sound's passes, the tokens written around each picture and the order of the picture, the sound and the text are read from the model file, one reader for every model. The engine used to carry a preparation of its own for each family and to fill in what a file left out, so some models saw a picture at another size, with other filters, or after the text instead of before it. A setting that is missing is now refused by name. `--fps` chooses the rate a video is read at, for a model whose creator reads by rate; a video handed to a model that takes none is refused.
 - **Every decoding model reads its words and gives its answer through the parts its model file names.** The decoder, the part that turns its last row into word scores, the table its words are looked up in and the factor its creator multiplies that table by are read from the model file, by one reader the memory plan, the streaming and every decoding path of both execution branches share. They used to be found by their names or their shapes, and some answers were computed from the word table rather than from the creator's own output layer. A model file that leaves one of them out is refused by name. The factor is applied as written, in whichever precision the table is held. The plan now counts the reading of a recording, then its answer, as two phases.
-- An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `5ed69707`; its native module is unchanged.
+- An operation of a model's graph is computed with its whole argument list, whichever overload the graph names: weights, a requested number type, an unbiased deviation or an ignored index used to be read as something else or lost on the Triton engine. The engine reads nbxtensor `6fe1f56c`; its native module is unchanged.
 - A plan on a card that computes in float16 counts the memory of a product the engine widens to float32 to keep it from overflowing: the square of a tensor (Triton engine) and a tensor times a number above 1 (both engines). It counted float16, half of what the step holds.
 - On a Mac, a new hardware profile measures the memory the PyTorch engine takes before any model with the GPU's own work in it, as on an NVIDIA card. It measured the imports alone, 162 MB instead of 289 MB on an M4 Pro. A profile already written keeps its figure.
 - **Gemma 4 and MedGemma 2 models listen to a sound, on both engines, alone or beside a picture.** The frames, the mask of the real ones and the raw samples are made as each creator makes them; only the vectors the creator keeps are read, between the sound's opening and closing tokens, before or after the text as the model asks. A sound given to these models used to be left out without a word; a model that does not describe its sound, or a video given to them, is now refused by name.
@@ -304,6 +321,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+- Image & upscaler completeness: Sana PAG (`--pag-scale`) and `guidance_interval`, Flex.1-alpha `guidance_embedding_switch` + CFG, PixArt-XL `masked_start` inpainting/reference and `consistency_decoder`, Z-Image CFG norm/truncation, `SASolverScheduler` and `IDDPMScheduler` (`--scheduler`, `--flow-shift`), multi-image single-seed batch `-n` and `--style`, upscaler tiling (`patches`, `crop_margin`, `average_overlap`), `--outscale` (OpenCV LANCZOS4), alpha/grayscale/16-bit/`--ext`, folder & FFmpeg video upscaling, and `--face-enhance` across both PyTorch and Triton branches.
 - `neurobrix list --json`, `neurobrix info --json` (each model) and the daemon's `GET /v1/capabilities` carry `specialties`: the list of strings the container's manifest declares (`[]` when it declares none), read by one core reader for both branches. A value that is not a list of strings is reported as `[]` with one stderr line naming the model; the engine exposes the declaration and does not judge it against a vocabulary (#3677).
 - Patch-position vision preprocessing (`patch_pos_grid_np` / `Gemma4ImageProcessor`) and Per-Layer Embeddings (PLE) VLM flow twins across `core`, `pytorch/`, and `triton/` (zero Torch in `triton/`).
 

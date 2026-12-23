@@ -42,7 +42,10 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
                            input_image=params.get("image_path"), last_image=params.get("last_image_path"),
                            video=params.get("video_path"), video_at=params.get("video_at"),
                            video_frames=params.get("video_frames"), mask_image=params.get("mask_path"),
-                           mode=params.get("mode"))
+                           mode=params.get("mode"), input_video=params.get("input_video"),
+                           **{name: params.get(name) for name in ("num_images", "pag_scale", "guidance_mode",
+                                                                  "negative_prompt", "tile", "tile_pad", "tile_overlap",
+                                                                  "patches_size", "padding", "pre_pad")})
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],

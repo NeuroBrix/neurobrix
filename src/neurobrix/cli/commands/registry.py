@@ -245,6 +245,7 @@ def install_programs(args, programs) -> list:
 
 def _install_each(args, kind, asked) -> list:
     """Each of `asked`, (its name, what gives its entry of the table, what installs it): the refusals."""
+    from http.client import HTTPException
     refused = []
     for name, entry_of, install in asked:
         try:
@@ -256,17 +257,24 @@ def _install_each(args, kind, asked) -> list:
                 install(bar.update)
             finally:
                 bar.close()
-        except (RuntimeError, OSError) as refusal:
+        except (RuntimeError, OSError, HTTPException) as refusal:
             refused.append(f"the {kind} {name} is not installed: {refusal}")
     return refused
 
 
 def read_with(cache_path) -> tuple:
-    """(the dictionaries, the programs) the languages of the container installed at `cache_path` are read with."""
+    """(the dictionaries, the programs) the languages of the container installed at `cache_path` are read with. One that
+    cannot be read is said and asks for none: it stops neither the engine nor the other models. No dictionary either where
+    its reader is not."""
     from neurobrix.core.components import dictionaries, language_steps
-    topology = json.loads((Path(cache_path) / "topology.json").read_text(encoding="utf-8"))
-    names, programs = language_steps.read_with(topology, cache_path)
-    return [*dictionaries.asked_by(topology), *names], programs
+    folder = Path(cache_path)
+    try:
+        topology = json.loads((folder / "topology.json").read_text(encoding="utf-8"))
+        names, programs = language_steps.read_with(topology, folder)
+        return [name for name in (*dictionaries.asked_by(topology), *names) if not dictionaries.reader_missing(name)], programs
+    except (RuntimeError, OSError, ValueError) as unread:
+        log.warning(f"{folder.name}: what its languages are read with cannot be told ({unread})")
+        return [], []
 
 
 def _install_what_it_reads_with(args, cache_path) -> None:

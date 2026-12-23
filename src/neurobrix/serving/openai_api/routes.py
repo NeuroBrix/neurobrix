@@ -45,8 +45,11 @@ _CHAT_KEYS = {"model", "messages", "response_format", "stream", "stream_options"
               "parallel_tool_calls", "stop", "chat_template_kwargs", "enable_thinking", "documents", "rope_factor", "user"}
 _COMPLETION_KEYS = {"model", "prompt", "stream", "stream_options", "max_tokens", "temperature", "top_p", "top_k",
                     "repetition_penalty", "presence_penalty", "rope_factor", "seed", "stop", "user"}
-_IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", "n", "size", "response_format",
-               "user", "seed", "steps", "guidance_scale", "output_format", "quality"}
+_IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "mask_image", "reference_image", "input_video", "strength",
+               "n", "size", "response_format", "user", "seed", "steps", "guidance_scale", "output_format", "quality",
+               "pag_scale", "guidance_mode", "decoder", "scheduler", "flow_shift", "style", "cfg_normalization",
+               "cfg_truncation", "interval_guidance", "outscale", "alpha_upsampler", "ext", "tile", "tile_pad",
+               "tile_overlap", "pre_pad", "patches_size", "padding", "pad_size", "fps"}
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image", "input_video", "video", "mask_image",
                "input_video_at", "input_video_frames", "picture_first", "aspect_ratio", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
@@ -1067,18 +1070,44 @@ def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
 
 def _image_mode(served: Served, model: str, params: Dict[str, Any], settled: Optional[str]) -> str:
     """The mode an image request runs as, once what the model does not read is off it."""
-    if served.family == "upscaler" and "image_path" not in params:
-        raise errors.ApiError(400, "`input_image` is required for an upscaler model", param="input_image")
-    mode = settled if "image_path" in params else served.mode_with(".png", prompt_only=True)
+    if served.family == "upscaler" and "image_path" not in params and "input_video" not in params:
+        raise errors.ApiError(400, "`input_image` or `input_video` is required for an upscaler model", param="input_image")
+    mode = settled if ("image_path" in params or "input_video" in params) else served.mode_with(".png", prompt_only=True)
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/images/generations", model, served.family,
                                 served.refusal(mode) or "its family has no prompt-only mode that writes an image")
     return mode
 
 
+def _spool_image_media(door, body: Dict[str, Any], params: Dict[str, Any], spool_data_url):
+    if not any(k in params for k in ("image_path", "mask_path", "reference_image", "input_video")):
+        return None
+    spool = _spool(door, f"{int(time.time() * 1e6)}")
+    for b_key, p_key, kind, ext in (
+        ("input_image", "image_path", "image", ".png"),
+        ("mask_image", "mask_path", "image", ".png"),
+        ("reference_image", "reference_image", "image", ".png"),
+        ("input_video", "input_video", "video", ".mp4"),
+    ):
+        if p_key in params and b_key in body:
+            params[p_key] = str(spool_data_url(body[b_key], spool, kind=kind, param=b_key, default_ext=ext))
+    return spool
+
+
+def _parse_upscale_numbers(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+    for k, kind, lo in (
+        ("outscale", float, 1e-9), ("fps", float, 1e-9),
+        ("tile", int, 1), ("tile_pad", int, 0), ("tile_overlap", int, 0),
+        ("pre_pad", int, 0), ("patches_size", int, 1), ("padding", int, 0), ("pad_size", int, 0),
+    ):
+        v = _number(body, k, kind, lo)
+        if v is not None:
+            params[k] = v
+
+
 def images_generations(door, handler, body) -> Dict[str, Any]:
     from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
-    _check_keys(body, _IMAGE_KEYS, "/v1/images/generations")
+    _check_keys({k: v for k, v in body.items() if k != "n"}, _IMAGE_KEYS, "/v1/images/generations")
     model = _model(door, body)
     served = Served(door.daemon._engine)
     if served.family != "upscaler" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
@@ -1092,10 +1121,21 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
                                             "`steps` and `guidance_scale` set the render")
     n = _number(body, "n", int, 1) or 1
     params: Dict[str, Any] = {**served.mode_arg(served.mode_with(".png", prompt_only=False))}
-    for key, name in (("prompt", "prompt"), ("strength", "strength"), ("input_image", "image_path")):
+    for key, name in (
+        ("prompt", "prompt"), ("strength", "strength"), ("input_image", "image_path"),
+        ("mask_image", "mask_path"), ("reference_image", "reference_image"), ("input_video", "input_video"), ("pag_scale", "pag_scale"),
+        ("guidance_mode", "guidance_mode"), ("decoder", "decoder"), ("scheduler", "scheduler"),
+        ("flow_shift", "flow_shift"), ("style", "style"), ("cfg_normalization", "cfg_normalization"),
+        ("cfg_truncation", "cfg_truncation"), ("interval_guidance", "interval_guidance"),
+        ("outscale", "outscale"), ("alpha_upsampler", "alpha_upsampler"), ("ext", "ext"),
+        ("tile", "tile"), ("tile_pad", "tile_pad"), ("tile_overlap", "tile_overlap"),
+        ("pre_pad", "pre_pad"), ("patches_size", "patches_size"), ("padding", "padding"),
+        ("pad_size", "pad_size"), ("fps", "fps"),
+    ):
         if body.get(key) not in (None, ""):
             params[name] = body[key]
     _parse_size(body, params)
+    _parse_upscale_numbers(body, params)
     steps = _number(body, "steps", int, 1)
     if steps is not None:
         params["steps"] = steps
@@ -1106,15 +1146,19 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
     check_strength(door, params)
     seed = _number(body, "seed", int)
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if "image_path" in params else None
+    spool = _spool_image_media(door, body, params, spool_data_url)
     try:
-        if spool is not None:
-            params["image_path"] = str(spool_data_url(body["input_image"], spool, kind="image", param="input_image", default_ext=".png"))
         data = []
+        if n > 1:
+            params["num_images"] = n
+            if seed is None:
+                seed = int(time.time() * 1e6) & 0x7FFFFFFF
+        if seed is not None:
+            params["seed"] = seed
         for i in range(n):
             one = dict(params)
-            if seed is not None:
-                one["seed"] = seed + i
+            if n > 1:
+                one["batch_image_index"] = i
             png = _binary(door, handler, "/v1/images/generations", mode, one, ".png")
             data.append({"b64_json": base64.b64encode(png).decode("ascii")})
     finally:
@@ -1147,6 +1191,25 @@ def _check_the_first_picture(door, params: Dict[str, Any]) -> None:
             find_the_model(first.facts)
     except (picture_first.SizeRefused, FileNotFoundError) as refused:
         raise errors.ApiError(400, str(refused), param="picture_first" if "picture_first" in params else "aspect_ratio") from refused
+
+
+def _check_the_part_of_the_video(door, params: Dict[str, Any]) -> None:
+    """A part of the video its model is not told is the client's error, before anything runs."""
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.runtime.resolution.i2v_spec import VIDEO_PLACES, told_clip
+    from neurobrix.serving.openai_api.media_params import served_package
+    if "video_path" not in params:
+        return
+    at, frames = params.get("video_at"), params.get("video_frames")
+    if at is not None and at not in tuple(VIDEO_PLACES):
+        raise errors.ApiError(400, f"`input_video_at` is {' or '.join(VIDEO_PLACES)}", param="input_video_at")
+    package = served_package(door)
+    try:
+        told_clip(package.cache_path, package.topology, door.daemon.served_name(), at, frames, params.get("num_frames"))
+    except ContractRefusal:
+        raise
+    except RuntimeError as refused:
+        raise errors.ApiError(400, str(refused), param="input_video_frames" if frames is not None else "input_video_at" if at else "num_frames") from refused
 
 
 #: the images and the video a video request gives (`video` is `input_video`, by its other name): the key of its body, the
@@ -1198,6 +1261,7 @@ def videos_generations(door, handler, body) -> Any:
     _picture_first(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     _check_the_first_picture(door, params)
+    _check_the_part_of_the_video(door, params)
     check_strength(door, params)
     files = [file for file in files if file[1] in params]
     spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None

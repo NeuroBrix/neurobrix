@@ -8393,12 +8393,13 @@ class PrismSolver:
         from neurobrix.core.dtype.calibration import store_dir, write_whole
         from neurobrix.core.dtype.creator import NOT_CHECKED
         from neurobrix.core.runtime.precision_contract import registry_model_name
+        from neurobrix.core.runtime.tied_weights import weight_files_of
         from neurobrix.nbx.safetensors_scan import fp16_range_scan
         root = container.cache_path
         if not root:
             raise RuntimeError(f"ZERO FALLBACK: the container of {name!r} is not open on disk: its weights cannot be "
                                f"checked against the float16 range, and float16 is not taken unchecked")
-        shards = sorted((Path(root) / "components" / name / "weights").glob("*.safetensors"))
+        shards = weight_files_of(Path(root), name)
         if not shards:
             # weights the container names and this machine does not hold: a plan drawn from the container's facts alone
             # (`plan` from the hub). A run reads them, and asks this again before it computes
@@ -8412,9 +8413,8 @@ class PrismSolver:
         entry = kept["components"].get(name)
         if entry is None or entry["weights_mtime_ns"] != newest:
             scan = fp16_range_scan(shards)
-            entry = {"weights_mtime_ns": newest,
-                     "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
-            kept["components"][name] = entry
+            entry = kept["components"][name] = {"weights_mtime_ns": newest,
+                "beyond": None if scan.fits else f"the weight {scan.key} reaches {scan.abs_max:g}, past float16's range"}
             try:
                 write_whole(kept_file, json.dumps(kept))
             except OSError as exc:              # a store that cannot be written: the next solve scans again

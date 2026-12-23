@@ -9,19 +9,27 @@ with the command that installs it. Where each is published, its archive's sha256
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
+import platform
 import shutil
 import urllib.request
 import zipfile
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Callable, Iterable, List, Mapping, Optional
 
 from neurobrix.core.paths import store_dir
+
+log = logging.getLogger(__name__)
 
 #: a letter of `languages` -> the dictionary its words are read with, a key of `versions`
 OF_LANGUAGE = {"j": "unidic"}
 #: the file MeCab is started with beside its dictionary, so that no setting of the machine is read in its place; the last
 #: one written, it tells a folder that is whole
 SETTINGS = "mecabrc"
+#: a dictionary -> the package that opens it, a dependency of the engine where its wheels are published
+READERS = {"unidic": "fugashi"}
 
 
 def published() -> Mapping[str, Mapping[str, Any]]:
@@ -34,8 +42,18 @@ def folder_of(dictionary: str) -> Path:
     return store_dir(create=False) / "dictionaries" / dictionary
 
 
+def reader_missing(dictionary: str) -> Optional[str]:
+    """The package `dictionary` is opened with, when it is not installed here."""
+    reader = READERS.get(dictionary.rsplit("-", 1)[0])
+    return reader if reader is not None and find_spec(reader) is None else None
+
+
 def installed(dictionary: str) -> Path:
     """The folder of `dictionary` (`unidic-3.1.0`), or its refusal with the command that installs it."""
+    if (reader := reader_missing(dictionary)) is not None:
+        raise RuntimeError(f"the words of this language are read with {reader}, which is not installed here (Python "
+                           f"{platform.python_version()}, {platform.machine()}). It comes with neurobrix up to Python 3.14, on "
+                           f"x86-64 alone where the system is Windows: reinstall neurobrix there.")
     folder = folder_of(dictionary)
     if not (folder / SETTINGS).is_file():
         raise RuntimeError(f"ZERO FALLBACK: the dictionary {dictionary} is not installed; the words of this language are "
@@ -46,7 +64,7 @@ def installed(dictionary: str) -> Path:
 def asked_by(topology: Mapping[str, Any]) -> List[str]:
     """The dictionaries a container's languages are read with."""
     from neurobrix.core.config.container_contract import read_fact
-    block = topology["flow"].get("text_front_end")
+    block = read_fact(topology, "flow", where="topology.json", kind=dict).get("text_front_end")
     if block is None:
         return []
     where = "topology.json flow.text_front_end"

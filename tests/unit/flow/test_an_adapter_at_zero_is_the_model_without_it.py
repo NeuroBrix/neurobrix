@@ -43,7 +43,9 @@ ON_A_CARD = pytest.mark.skipif(not os.environ.get("CUDA_VISIBLE_DEVICES"), reaso
 def test_a_scale_of_zero_leaves_the_model_bit_for_bit(mode, request):
     from neurobrix.core.runtime.graph_executor import GraphExecutor
     device = "cpu" if mode == "compiled" else "cuda"
-    if mode != "compiled":
+    if mode == "compiled":
+        torch = pytest.importorskip("torch")
+    else:
         request.getfixturevalue("declared_profile")
     draw = np.random.default_rng(3)
     given = {"x": draw.normal(size=(1, 5, 8)), "W": draw.normal(size=(8, 6)), "A": draw.normal(size=(8, 2)),
@@ -57,7 +59,6 @@ def test_a_scale_of_zero_leaves_the_model_bit_for_bit(mode, request):
         values = {**given, "scale": np.array([scale])} if adapted else given
         values = {name: values[name].astype(np.float32) for name in graph["input_names"]}
         if mode == "compiled":
-            torch = pytest.importorskip("torch")
             return executor.run({name: torch.from_numpy(v) for name, v in values.items()})["out"].detach().numpy()
         from nbxtensor import Tensor
         return executor.run({name: Tensor.from_numpy(v).to("cuda") for name, v in values.items()})["out"].numpy()

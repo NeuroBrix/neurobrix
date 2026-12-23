@@ -151,10 +151,10 @@ class _Asked:
             import neurobrix.triton.flow.audio_llm as module
             import neurobrix.triton.samplers as samplers
             self.engine, names = module.TritonAudioLLMEngine, ("preprocess_audio_input_np", "postprocess_text_output_np")
-        self.read = []
+        self.read, self.sampler = [], samplers.CombinedSampler
         monkeypatch.setattr(front, names[0], lambda *a: self.read.append("the sound"))
         monkeypatch.setattr(front, names[1], lambda *a: None)
-        monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: self.read.append(cfg) or cfg)
+        monkeypatch.setattr(samplers, "CombinedSampler", lambda cfg: self.read.append(cfg) or self.sampler(cfg))
         monkeypatch.setattr(samplers, "sample_next_id", lambda s, logits, ids: (11, 12, EOS)[len(ids)])
         rows = np.repeat(np.arange(1200, dtype=np.float32)[:, None], 4, axis=1)
         self.table, self.tmp_path = self.side.tensor(rows, "float32"), tmp_path
@@ -233,3 +233,32 @@ def test_a_model_without_an_adapter_is_given_no_scale(side, tmp_path, monkeypatc
     model = _Asked(side, tmp_path, monkeypatch, adapter=None)
     for asked in (SOUND, {"global.prompt": "why?"}):
         assert all(p[1] == [None, None] for p in model.ask(asked)[0])
+
+
+@SIDES
+@pytest.mark.parametrize("beams", [1, 2])
+def test_an_id_its_creator_never_draws_is_drawn_by_no_beam(side, beams, tmp_path, monkeypatch):
+    model = _Asked(side, tmp_path, monkeypatch, plan={LM: "float32", "ear": "float32"}, suppress_tokens=[2], length_penalty=1.0)
+    resolved = {**SOUND, "global.beam_size": beams}
+    ctx = model.side.context(tmp_path, model.plan, model.topology, {}, resolved,
+                             defaults_of_the_request(model.facts, model.topology, resolved), {LM: {TABLE: model.table}})
+    _front_end(tmp_path, part_separator="")
+    ctx.modules["tokenizer"], ctx.executors["ear"] = _tokenizer(), Executor(_dag=None)
+    flow = object.__new__(model.engine)
+    flow.ctx = ctx
+
+    def execute(component, *_):
+        if component == "ear":
+            resolved["ear.output_0"] = model.side.tensor(np.full((1, 6, 4), -1.0, np.float32), "float32")
+            return
+        rows = np.tile(np.array([0, 0, 9, 5], np.float32), (1, int(resolved["inputs_embeds"].shape[1]), 1))
+        resolved[f"{LM}.output_0"] = model.side.tensor(rows, "float32")         # the banned id leads at every step
+    flow._execute_component = execute
+    flow._ensure_weights_loaded = flow._unload_component_weights = lambda component: None
+    if beams == 1:          # one beam is the sampler: it is told the same ids
+        flow.execute()
+        assert model.read[-1]["suppress_tokens"] == (2,)
+        return
+    flow.execute()
+    drawn = resolved["global.generated_token_ids"]
+    assert drawn and set(drawn) == {3}

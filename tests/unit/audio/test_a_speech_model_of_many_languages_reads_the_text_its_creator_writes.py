@@ -157,3 +157,8 @@ def test_the_process_of_the_stresses_reads_its_own_packages_and_none_of_the_engi
     shutil.rmtree(source)
     with pytest.raises(RuntimeError, match="refused: ModuleNotFoundError"):
         steps.LanguageRules(tmp_path, TOKENIZER).stresser()
+
+
+def test_the_dictionary_of_chinese_does_not_wait_for_the_reader_of_japanese(tmp_path, monkeypatch):
+    monkeypatch.setattr(dictionaries, "find_spec", lambda name: None)
+    assert dictionaries.reader_missing("spacy_pkuseg-1.0.2") is None and dictionaries.reader_missing("unidic-3.1.0") == "fugashi"
