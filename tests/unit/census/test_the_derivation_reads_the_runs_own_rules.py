@@ -292,6 +292,41 @@ def test_the_speech_prompt_is_the_flows_own_context():
     assert "speaker_prompt_ids" in calls
 
 
+@pytest.mark.parametrize("scale,guided", [(1.3, True), (1.0, False)])
+def test_a_guided_speech_decode_is_measured_with_its_negative_context(tmp_path, monkeypatch, scale, guided):
+    """The negative context of a guided next-token diffusion is prefilled with one token and decoded from two; without
+    guidance the decode starts after the prompt."""
+    import json
+    import sys
+    from pathlib import Path
+    from tests.unit.decoder_facts import decoding
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+    import derived_census as D
+    topology = decoding("next_token_diffusion", "lm", head="lm_head")
+    folders = {"lm": {}, "model.prediction_head": {"cfg_formula": "uncond_plus_scale_diff"}}
+    for name, config in folders.items():
+        folder = tmp_path / "M" / "components" / name
+        folder.mkdir(parents=True)
+        (folder / "profile.json").write_text(json.dumps({"config": config}))
+    (tmp_path / "M" / "components" / "lm" / "graph.json").write_text(json.dumps(
+        {"tensors": {"input::inputs_embeds": {"shape": [1, 4, 32]}}}))
+    monkeypatch.setattr(D, "CACHE", tmp_path)
+    monkeypatch.setattr(D, "container_tokenizer", lambda model: _WordTokenizer())
+    monkeypatch.setattr(D, "_text_head_sites", lambda model, topo: [])
+    defaults = {"speech_start_id": 999, "speech_end_id": 998, "speech_diffusion_id": 997, "tts_system_prompt": " s\n",
+                "tts_text_header": " T:\n", "tts_speaker_line": " Speaker {speaker}: {text}\n",
+                "tts_speech_header": " Speech:\n", "guidance_scale": scale, "max_tokens": 6,
+                "lm_config": {"num_layers": 2, "num_heads": 4, "hidden_size": 32, "max_position_embeddings": 64}}
+    plan = {"components": [{"name": "lm", "dtype": "float16"}],
+            "kv_cache": {"num_layers": 2, "num_kv_heads": 4, "k_head_dim": 8, "v_head_dim": 8, "max_cache_len": 64,
+                         "dtype": "float16"}}
+    from neurobrix.triton.flow.next_token_diffusion import speaker_prompt_ids
+    asked = len(speaker_prompt_ids(_WordTokenizer(), "a b", defaults))
+    sites = {name: (low, high) for name, low, high, _ in D.extent_sites("M", topology, defaults, plan, "a b")}
+    assert sites == {"lm prompt prefill": (asked, asked), "lm decode KV length": (2 if guided else asked + 1, asked + 6),
+                     **({"lm negative prefill": (1, 1)} if guided else {})}
+
+
 def test_the_decode_cache_is_the_sessions_own_choice():
     """`session_kv_params`: the plan's cache, and nothing else - a decoding flow's plan always
     carries one (`core.runtime.lm_facts`); the LM facts from `session_lm_config` (runtime/defaults.json

@@ -12,11 +12,9 @@ Key Innovation: Liveness Analysis + Symbolic Shape Resolution
 Formula: Required_VRAM = Weights + Peak_Activations + Overhead
 """
 
-import json
 import os
-from pathlib import Path
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple
 from dataclasses import dataclass
 
 import nbxtensor.dtype.itemsize as _itemsize
@@ -698,18 +696,6 @@ class ActivationProfiler:
         _plan = plan_for_dag(dag) if dag.get(DAG_KEY) else None
         self.invariant_held = ((tuple(_plan["frontier_slots"]), tuple(_plan["input_slots"]))
                                if _plan else None)
-
-    @classmethod
-    def from_path(cls, graph_path: Union[str, Path]) -> "ActivationProfiler":
-        """Load profiler from graph.json path."""
-        graph_path = Path(graph_path)
-        if not graph_path.exists():
-            raise FileNotFoundError(f"Graph not found: {graph_path}")
-
-        with open(graph_path, 'r', encoding="utf-8") as f:
-            dag = json.load(f)
-
-        return cls(dag)
 
     def _compute_last_uses(self) -> Dict[str, str]:
         """tensor_id -> the op after which it is dead (`dag_last_uses`, the one liveness rule)."""

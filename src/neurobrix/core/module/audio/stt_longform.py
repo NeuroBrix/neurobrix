@@ -327,7 +327,7 @@ def transcribe(decoder: Decoder, sound: Mapping[str, Any], rules: Rules, tokeniz
         mel, size = whisper_window(sound, seek)
         if heard is None or not np.array_equal(mel, heard):
             heard, frames = mel, decoder.encode(mel)
-        stride = _stride(sound["frames"], frames)
+        stride = _frames_a_stamp(sound["frames"], frames)
         for temperature in rules.temperatures:
             attempt = decode_once(decoder, rules, start, tokens[kept_from:], temperature, tokenizer)
             if decode_stop.honoured_at() is not None or not missed(attempt, rules):
@@ -351,7 +351,7 @@ def transcribe(decoder: Decoder, sound: Mapping[str, Any], rules: Rules, tokeniz
     return tokens[given:], written(tokens[given:], rules, tokenizer)
 
 
-def _stride(mel_frames: int, encoder_frames: int) -> int:
+def _frames_a_stamp(mel_frames: int, encoder_frames: int) -> int:
     """The mel frames one stamp stands for."""
     if encoder_frames <= 0 or mel_frames % encoder_frames:
         raise RuntimeError(f"ZERO FALLBACK: a window of {mel_frames} mel frames is no whole multiple of the "

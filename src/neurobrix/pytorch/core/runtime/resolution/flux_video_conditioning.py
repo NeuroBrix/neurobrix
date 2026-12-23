@@ -87,11 +87,6 @@ def prepare(ctx: Any, packed_state: torch.Tensor, packing_info: dict, images: di
         vr.resolved[name] = val
 
 
-def blank(cond: torch.Tensor) -> torch.Tensor:
-    """The cond of a pass told of no image."""
-    return torch.zeros_like(cond)
-
-
 def restored(latents: torch.Tensor, images: dict) -> torch.Tensor:
     """The denoised latents [B, C, T, H, W] with the images' own back at their places."""
     out = latents.clone()

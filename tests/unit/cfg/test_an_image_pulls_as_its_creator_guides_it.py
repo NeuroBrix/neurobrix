@@ -23,6 +23,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 
 RAMP = "opensora_oscillation_10_ramp"
 COND, TEXT = "global.cond", "text_encoder.last_hidden_state"
+MASK = "global.encoder_attention_mask"
 BRANCHES = ("pytorch", pytest.param("triton", marks=pytest.mark.skipif(
     not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="needs a card")))
 
@@ -134,9 +135,9 @@ def _host(t):
     return t.numpy() if isinstance(t, torch.Tensor) else np.asarray(t.numpy())
 
 
-def _guided(branch, root, split, pull):
+def _guided(branch, root, split, pull, masks=()):
     """One guided step of the branch's engine over a denoiser that adds what it is fed; ({key: what each pass was fed},
-    the labels, the step's result, the resolver, the values)."""
+    the labels, the step's result, the resolver, the values). `masks`: the text masks of the prompt and of the negative, for a denoiser that reads one."""
     if branch == "pytorch":
         from neurobrix.pytorch.core.cfg.engine import CFGEngine as Engine
         dtype, place = torch.float32, torch.from_numpy
@@ -148,12 +149,15 @@ def _guided(branch, root, split, pull):
     host = {name: draw.standard_normal((1, 6, 4), dtype=np.float32) for name in ("global.img", COND)}
     host.update({TEXT: np.full((1, 3, 4), 2, np.float32),
                  "text_encoder.negative_hidden_state": np.full((1, 3, 4), 5, np.float32)})
+    host.update(zip(("global.attention_mask", "text_encoder.negative_attention_mask"), masks))
+    topology = {**TOPOLOGY, "connections": TOPOLOGY["connections"] + (
+        [{"from": MASK, "to": "transformer.encoder_attention_mask"}] if masks else [])}
     values = {name: place(value) for name, value in host.items()}
     resolver = _Resolver(values)
-    ctx = SimpleNamespace(variable_resolver=resolver, pkg=SimpleNamespace(topology=TOPOLOGY, cache_path=root), loop_id="loop",
+    ctx = SimpleNamespace(variable_resolver=resolver, pkg=SimpleNamespace(topology=topology, cache_path=root), loop_id="loop",
                           compute_dtype=lambda name: dtype,
                           plan=SimpleNamespace(cfg_split_components=["transformer"] if split else []))
-    fed, labels = {name: [] for name in ("global.img", TEXT, COND)}, []
+    fed, labels = {name: [] for name in ("global.img", TEXT, COND, *([MASK] if masks else []))}, []
 
     def execute(comp, label, still=None):
         labels.append(label)
@@ -183,6 +187,15 @@ def test_the_three_passes_are_fed_and_combined_as_the_creator_does(tmp_path, bra
     np.testing.assert_allclose(out, blank + pull.reshape(1, -1, 1) * (uncond - blank) + 7.5 * (cond - uncond),
                                rtol=1e-5, atol=1e-5)
     assert resolver.get(COND) is values[COND] and resolver.get(TEXT) is values[TEXT]
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_two_passes_without_the_prompt_read_the_mask_of_the_negative(tmp_path, branch, split):
+    prompt, negative = np.asarray([[1, 1, 0]], np.int64), np.asarray([[1, 0, 0]], np.int64)
+    fed, *_ = _guided(branch, _container(tmp_path, image_guidance_schedule=RAMP), split, np.ones(6, np.float32),
+                      (prompt, negative))
+    assert fed[MASK].tolist() == [[1, 0, 0], [1, 0, 0], [1, 1, 0]]
 
 
 @pytest.mark.parametrize("branch", BRANCHES)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.config.container_contract import ContractRefusal, read_count, read_fact, read_member
 
 MEMBER = "modules/processor/preprocessor_config.json"
 PIL_FILTERS = (0, 1, 2, 3, 4, 5)
@@ -49,13 +49,6 @@ FRAME_SAMPLINGS = {
 INSTANTS = ("{seconds", "{whole_seconds", "{mm", "{ss")
 
 
-def _count(block: Mapping[str, Any], key: str, where: str) -> int:
-    value = read_fact(block, key, where=where, kind=int)
-    if value <= 0:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value}; it is a count.")
-    return value
-
-
 def _three(block: Mapping[str, Any], key: str, where: str) -> list:
     value = read_fact(block, key, where=where, kind=list)
     if len(value) != 3 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value):
@@ -85,14 +78,14 @@ def visual_facts(cache_path, sense: str) -> Dict[str, Any]:
     kind = read_fact(block, "type", where=where, kind=str, allowed=IMAGE_TYPES if sense == "image" else VIDEO_TYPES)
     counts, flags = _READS[kind]
     facts: Dict[str, Any] = {"type": kind, "where": where}
-    facts.update({key: _count(block, key, where) for key in counts})
+    facts.update({key: read_count(block, key, where) for key in counts})
     facts.update({key: read_fact(block, key, where=where, kind=bool) for key in flags})
     facts.update(_pixel_facts(block, where))
     if kind.startswith("native_patch_grid"):
         facts["pre_resize"] = _pre_resize(block, sense, where)
     if kind == "longest_edge_patch_grid":
         size = read_fact(block, "size", where=where, kind=dict)
-        facts["longest_edge"] = _count(size, "longest_edge", f"{where} size")
+        facts["longest_edge"] = read_count(size, "longest_edge", f"{where} size")
         facts["longest_edge_rounding"] = read_fact(block, "longest_edge_rounding", where=where, kind=str,
                                                    allowed=("nearest_even", "floor"))
     # the colour under a transparent image, or around a squared one: a creator who lays none has no such key
@@ -114,7 +107,7 @@ def clip_view_facts(cache_path) -> Dict[str, Any]:
     read_fact(block, "type", where=MEMBER, kind=str, allowed=("clip_centercrop",))
     facts = {key: read_fact(block, key, where=MEMBER, kind=bool) for key in ("exif_transpose", "do_resize")}
     size = read_fact(block, "size", where=MEMBER, kind=dict)
-    return {**facts, **{key: _count(size, key, f"{MEMBER} size") for key in ("height", "width")},
+    return {**facts, **{key: read_count(size, key, f"{MEMBER} size") for key in ("height", "width")},
             **_pixel_facts(block, MEMBER)}
 
 
@@ -150,7 +143,7 @@ def _pre_resize(block: Mapping[str, Any], sense: str, where: str) -> Optional[Di
         return None
     where = f"{where} pre_resize"
     keys = ("factor", "min_pixels", "max_pixels") + (("total_pixels",) if sense == "video" else ())
-    return {**{key: _count(first, key, where) for key in keys},
+    return {**{key: read_count(first, key, where) for key in keys},
             "resample": read_fact(first, "resample", where=where, kind=(int, str), allowed=RESIZE_TOOLS)}
 
 
@@ -161,7 +154,7 @@ def _frame_facts(block: Mapping[str, Any], where: str) -> Dict[str, Any]:
                              "placeholder": read_fact(block, "placeholder", where=where, kind=str,
                                                       allowed=("image", "video")),
                              "frame_layout": read_fact(block, "frame_layout", where=where, kind=str, nullable=True)}
-    facts.update({key: _count(block, key, where) for key in FRAME_SAMPLINGS[word]})
+    facts.update({key: read_count(block, key, where) for key in FRAME_SAMPLINGS[word]})
     if word.startswith("fps_"):
         facts["fps"] = float(read_fact(block, "fps", where=where, kind=float))
         if facts["fps"] <= 0:

@@ -39,8 +39,7 @@ class TritonEncoderDecoderEngine(WindowedTranscription, ComponentFlowHandler):
             logits = logits.to(DType.float32)       # a bfloat16 row has no numpy type: widened on its card
         return np.asarray(logits.numpy(), dtype=np.float32).reshape(-1)
 
-    def draw(self, row: np.ndarray, temperature: float) -> int:
-        return draw_from_probabilities(row, temperature)
+    draw = staticmethod(draw_from_probabilities)
 
     def _release(self) -> None:
         release_flow_memory(self.ctx.primary_device)

@@ -3,6 +3,7 @@ become one, who changes its rate and how long that comes out. The lengths and va
 import math
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -92,7 +93,7 @@ def test_ffmpeg_reads_with_the_creator_s_options_alone(tmp_path, monkeypatch):
     def run(command, **kw):
         seen.append(command)
         return subprocess.CompletedProcess(command, 0, np.array([16384, -32768], "<i2").tobytes(), b"")
-    monkeypatch.setattr(S, "ffmpeg_exe", lambda: "the-ffmpeg")
+    monkeypatch.setattr(S, "ffmpeg_library", lambda: SimpleNamespace(get_ffmpeg_exe=lambda: "the-ffmpeg"))
     monkeypatch.setattr(S.subprocess, "run", run)
     path = _file(tmp_path)
     assert S.read_sound(path, _facts(**BY_FFMPEG), 16000).tolist() == [0.5, -1.0]
@@ -130,7 +131,7 @@ def test_a_block_of_an_odd_size_before_the_samples_is_passed_over():
 def test_a_file_the_reader_does_not_open_goes_to_ffmpeg_only_when_the_container_says_so(tmp_path):
     pytest.importorskip("imageio_ffmpeg")
     path = tmp_path / "s.m4a"
-    done = subprocess.run([S.ffmpeg_exe(), "-y", "-i", str(_file(tmp_path)), "-c:a", "aac", str(path)], capture_output=True)
+    done = subprocess.run([S.ffmpeg_library().get_ffmpeg_exe(), "-y", "-i", str(_file(tmp_path)), "-c:a", "aac", str(path)], capture_output=True)
     assert done.returncode == 0, done.stderr[-300:]
     got = S.read_sound(path, _facts(channels="first", other_formats="ffmpeg"), 22050)
     assert abs(len(got) - 28700) < 3000 and 0.4 < np.abs(got).max() < 0.8
@@ -142,7 +143,7 @@ def test_a_file_the_reader_does_not_open_goes_to_ffmpeg_only_when_the_container_
 def test_the_sound_of_a_video_is_refused_by_name(facts, tmp_path):
     pytest.importorskip("imageio_ffmpeg")
     path = tmp_path / "v.mp4"
-    done = subprocess.run([S.ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "testsrc=d=0.4:s=64x64", "-i", str(_file(tmp_path)), "-shortest",
+    done = subprocess.run([S.ffmpeg_library().get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "testsrc=d=0.4:s=64x64", "-i", str(_file(tmp_path)), "-shortest",
                            str(path)], capture_output=True)
     assert done.returncode == 0, done.stderr[-300:]
     with pytest.raises(RuntimeError, match="is a video"):

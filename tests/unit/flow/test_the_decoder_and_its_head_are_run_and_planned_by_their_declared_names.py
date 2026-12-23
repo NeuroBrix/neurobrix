@@ -252,6 +252,21 @@ def test_a_request_without_a_session_restores_its_prefix_when_nothing_forbids_it
     assert handler._restore_prefix(None, session, [1, 2, 3, 4, 5], asked["batch"], asked["gen_type"]) == start
 
 
+@pytest.mark.parametrize("cache,tier,prepared", [("paged", True, True), ("paged", False, False), ("static", True, False)])
+@pytest.mark.parametrize("held,start", [(4, 4), (3, 0)])
+def test_a_session_reuses_what_its_cache_holds_once_its_parked_continuation_is_back(cache, tier, prepared, held, start):
+    """The PyTorch session: the tier brings a parked continuation back into a cache that can take pages, then the
+    prefix is what the session matches, none when the recurrent state stands elsewhere."""
+    _, handler = _handler("pytorch", decoding("autoregressive_generation", "lm"))
+    asked, state = [], SimpleNamespace(seq_len=held)
+    handler.ctx.kv_tier = SimpleNamespace(prepare=lambda *given: asked.append(given)) if tier else None
+    kv = SimpleNamespace(cache=SimpleNamespace(**({"tier_resume": None} if cache == "paged" else {})),
+                         match=lambda ids: len(ids) - 1)
+    session = SimpleNamespace(kv_wrapper=None, recurrent_state=state)
+    assert handler._restore_prefix(kv, session, [1, 2, 3, 4, 5], 1, "autoregressive_text") == start
+    assert asked == ([(kv, kv.cache, [1, 2, 3, 4, 5], state)] if prepared else [])
+
+
 @BRANCHES
 @pytest.mark.parametrize("persistent", [False, True])
 def test_the_end_of_a_request_unloads_the_decoder_unless_the_next_one_needs_it(branch, persistent):

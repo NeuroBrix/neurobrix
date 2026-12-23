@@ -59,7 +59,7 @@ def prompt_margin_of(container: Any, defaults: Mapping[str, Any]) -> int:
     recording to the next (`stt_longform.prompt_margin`)."""
     from neurobrix.core.module.audio.stt_longform import prompt_margin as before_a_window
     margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
-    if container is not None and ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
+    if ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
         from neurobrix.core.module.vision.visual_facts import image_places
         margin += image_places(container.cache_path)
     return max(margin, before_a_window(defaults))

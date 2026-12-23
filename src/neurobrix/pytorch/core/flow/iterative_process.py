@@ -433,25 +433,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         current_state = self._pack_loop_state(current_state, state_key, components, flux_video_conditioning.prepare)
 
-        # I2V latent channel-concat conditioning (data-driven, R23-gated). When
-        # the denoiser's in_channels exceed the latent channels (Wan-I2V: 36 vs
-        # 16) the runtime builds a per-step-invariant condition (VAE-encoded
-        # first frame + frame mask) and channel-concats it onto the state before
-        # the transformer. Built ONCE here; applied each step (non-CFG below,
-        # CFG-batched/sequential inside the CFG engine via global.i2v_condition).
-        self._i2v_condition = None
-        self._i2v_channel_dim = 1
+        self._join_image_condition(components, i2v_conditioning.build_condition)
         loop_comp0 = components[0] if components else None
-        _cond_spec = (i2v_conditioning.conditioning_spec(self.ctx, loop_comp0)
-                      if loop_comp0 else None)
-        if _cond_spec is not None and self._told_by_images() is None:
-            self._i2v_channel_dim = int(_cond_spec.get("channel_dim", 1))
-            _nf = self.ctx.variable_resolver.get("global.num_frames")
-            self._i2v_condition = i2v_conditioning.build_condition(
-                self.ctx, _cond_spec, int(_nf))
-            if self._i2v_condition is not None:
-                self.ctx.variable_resolver.set(
-                    i2v_conditioning.CONDITION_VAR, self._i2v_condition)
 
         # VACE control conditioning (data-driven, R23-gated). The denoiser takes
         # control_hidden_states (96ch latent control) + control_hidden_states_scale

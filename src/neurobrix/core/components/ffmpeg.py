@@ -25,8 +25,3 @@ def ffmpeg_library() -> ModuleType:
         raise RuntimeError(f"ZERO FALLBACK: 'imageio-ffmpeg' carries no ffmpeg program for this platform (it names "
                            f"{found!r}); the engine runs the program of that package and no other.")
     return imageio_ffmpeg
-
-
-def ffmpeg_exe() -> str:
-    """The path of the ffmpeg program."""
-    return ffmpeg_library().get_ffmpeg_exe()

@@ -362,6 +362,17 @@ def test_the_video_route_takes_the_last_image_and_the_pull_of_the_images(monkeyp
                     ("t2v", {"prompt": "waves", "mode": "t2v"})]
 
 
+def test_two_videos_asked_in_one_second_keep_their_own_images(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import routes
+    door, _ = _http(monkeypatch, tmp_path, _video(tmp_path))
+    now, folders = iter((100.25, 101.0, 100.5, 101.0)), []          # the folder, then the answer
+    monkeypatch.setattr(routes, "time", SimpleNamespace(time=lambda: next(now)))
+    monkeypatch.setattr(routes, "_spool", lambda door, name: folders.append(name) or tmp_path)
+    for _ in range(2):
+        routes.videos_generations(door, None, {"model": "m", "prompt": "waves", "input_image": PNG})
+    assert folders == ["100250000", "100500000"]
+
+
 def test_the_served_engine_prepares_the_last_image_alone(monkeypatch, tmp_path):
     from neurobrix.core.module.vision import input_processor
     from neurobrix.serving.engine import _ReadKeys

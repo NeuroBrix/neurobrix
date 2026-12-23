@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import neurobrix
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.config.container_contract import ContractRefusal, read_count, read_fact, read_member
 
 #: contract 2.6 `languages`, the letter the creator gives a language -> the name the programs know it by
 LANGUAGES = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "p": "pt-br", "z": "cmn"}
@@ -52,13 +52,6 @@ def _strings(member: Mapping[str, Any], key: str, where: str) -> Tuple[str, ...]
     return tuple(value)
 
 
-def _count(member: Mapping[str, Any], key: str, where: str) -> int:
-    value = read_fact(member, key, where=where, kind=int)
-    if value <= 0:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} '{key}' = {value}; it is a count.")
-    return value
-
-
 def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache_path: Any) -> FrontEnd:
     """The settings `flow.text_front_end` states, and the language of `runtime/defaults.json` `phoneme_lang`."""
     where = "topology.json flow.text_front_end"
@@ -76,8 +69,8 @@ def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache
         languages=languages,
         language=read_fact(defaults, "phoneme_lang", where="runtime/defaults.json", kind=str, allowed=languages),
         split_pattern=read_fact(block, "split_pattern", where=where, kind=str),
-        max_phonemes=_count(block, "max_phonemes", where), cut_marks=_strings(block, "cut_marks", where),
-        cut_closers=_strings(block, "cut_closers", where), chunk_chars=_count(block, "chunk_chars", where),
+        max_phonemes=read_count(block, "max_phonemes", where), cut_marks=_strings(block, "cut_marks", where),
+        cut_closers=_strings(block, "cut_closers", where), chunk_chars=read_count(block, "chunk_chars", where),
         tagger=tagger, words=Path(cache_path) / "components" / tagger / "words.json")
 
 

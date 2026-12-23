@@ -93,6 +93,21 @@ class IterativeSteps:
             self._images_spec = spec if spec is not None and spec["style"] == "opensora_mask_video" else None
         return self._images_spec
 
+    def _join_image_condition(self, components, build_fn) -> None:
+        """Build once, with the branch's `build_fn`, what the loop's first denoiser reads of an image joined onto the
+        channels of its noise (`i2v_latent_conditioning`), and keep it for every step: the step without guidance joins
+        it itself, the guidance engine reads it under `CONDITION_VAR`. A denoiser that declares none, or that is told
+        its images apart from the noise (`_told_by_images`), has none."""
+        from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR, conditioning_spec
+        self._i2v_condition, self._i2v_channel_dim = None, 1
+        spec = conditioning_spec(self.ctx, components[0]) if components else None
+        if spec is None or self._told_by_images() is not None:
+            return
+        self._i2v_channel_dim = int(spec["channel_dim"])
+        self._i2v_condition = build_fn(self.ctx, spec, int(self.ctx.variable_resolver.get("global.num_frames")))
+        if self._i2v_condition is not None:
+            self.ctx.variable_resolver.set(CONDITION_VAR, self._i2v_condition)
+
     def _encode_told_images(self, comp_name: str) -> bool:
         """Run `comp_name`, the encoder of a denoiser told its images by place, once per image the request gives, and
         keep each latent under its place; with no image it does not run. False for any other component, left to run."""

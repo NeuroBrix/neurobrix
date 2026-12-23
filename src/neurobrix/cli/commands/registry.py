@@ -328,7 +328,7 @@ def _transient(exc) -> bool:
 
 
 def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None, chunk_size=1 << 20,
-                       on_retry=None, attempts=DOWNLOAD_ATTEMPTS):
+                       on_retry=None):
     """Download `url` to `dest`, resuming a partial left by an earlier attempt.
 
     D-IMPORT-RESUMABLE-DOWNLOAD (2026-09-13). A 127 GB container took 86 minutes to
@@ -349,10 +349,10 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
         and the download restarts (a stale partial from another version of the
         file cannot be told from a good one by its length);
       * a transient failure (see `_transient`) is retried by itself, up to
-        `attempts` times in all, resuming from the partial after each pause of
+        DOWNLOAD_ATTEMPTS times in all, resuming from the partial after each pause of
         DOWNLOAD_RETRY_DELAYS_S; each retry is one warning line ("Connection
         lost at <size>; retrying (2/5) in 4 s...") and one `on_retry(attempt,
-        attempts, have, delay, exc)` call. Only the last failure is raised.
+        DOWNLOAD_ATTEMPTS, have, delay, exc)` call. Only the last failure is raised.
 
     `get` and `progress` are injected so the brick is testable against a local
     server and quiet in tests (the pause is `time.sleep`, which a test replaces);
@@ -362,18 +362,18 @@ def download_resumable(url, dest, total_hint=0, desc="", get=None, progress=None
         import requests
         get = requests.get
     part = partial_path(dest)
-    for attempt in range(1, attempts + 1):
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         try:
             return _download_attempt(url, dest, total_hint, desc, get, progress, chunk_size)
         except Exception as exc:
-            if attempt == attempts or not _transient(exc):
+            if attempt == DOWNLOAD_ATTEMPTS or not _transient(exc):
                 raise
             delay = DOWNLOAD_RETRY_DELAYS_S[min(attempt, len(DOWNLOAD_RETRY_DELAYS_S)) - 1]
             have = part.stat().st_size if part.exists() else 0
-            log.warning(f"Connection lost at {format_size(have)} ({exc}); retrying ({attempt + 1}/{attempts}) "
+            log.warning(f"Connection lost at {format_size(have)} ({exc}); retrying ({attempt + 1}/{DOWNLOAD_ATTEMPTS}) "
                         f"in {delay} s...")
             if on_retry:
-                on_retry(attempt + 1, attempts, have, delay, exc)
+                on_retry(attempt + 1, DOWNLOAD_ATTEMPTS, have, delay, exc)
             time.sleep(delay)
 
 

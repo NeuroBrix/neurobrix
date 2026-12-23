@@ -124,6 +124,14 @@ def test_a_tensor_fed_to_a_component_binds_its_symbols_or_is_refused():
     assert cut.fed_symbols(two, "tail", [2, 4, 5, 6, 7])["width"] == 7
 
 
+def test_the_ends_of_a_component_are_its_output_and_what_it_is_fed():
+    clip = _graph(scale=8)
+    clip["input_tensor_ids"].append("param::w")
+    clip["tensors"]["param::w"] = {"is_parameter": True, "symbolic_shape": {"dims": [1000]}}               # a weight is not fed
+    out, given = 4 * 2 * 40 * 48, 4 * 2 * 5 * 6
+    assert cut.ends_of(clip, {"s0": 1, "s1": 2, "s2": 5, "s3": 6}, 2) == ([1, 4, 2, 40, 48], out * 2, given * 2)
+
+
 def test_the_tiles_are_summed_into_the_extent_the_vendor_states():
     decl = dict(SUM, out_axes=[1, 3, 4], out_scale=[[1, 4], [1, 8], [2, 8]])
     assert cut.summed_shape(decl, [1, 9, 4, 9, 9], [88, 720, 1280]) == [1, 22, 4, 90, 320]
@@ -178,9 +186,33 @@ def test_a_request_the_vendor_does_not_tile_runs_in_its_chunks_of_time(branch, l
     spec = s._spatial_component_tiling(container, "vae", memory["vae"], 16384)
     if tiled:                            # each tile in its chunks, and the component is no stream of its own
         assert "vae" not in s._component_stream and spec["vendor"] == "ramp_crop" and spec["tile_stream"] == [3, 2]
+        joined, fed = 4 * 4 * 240 * 368 * 2, 4 * 4 * 30 * 46 * 2             # float16
+        overlapping = int(joined * (30 / 25) * (45 / 36))                    # every decoded tile, kept until the blend
+        assert spec["tiled_activation_bytes"] == 70 * MB + joined + fed + overlapping
     else:
         assert "vae" not in s._component_tiling and s._component_stream["vae"]["schedule"] == [3, 2]
         assert spec == {"stream": True, "tiled_activation_bytes": 70 * MB, "schedule": [3, 2]}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_stream_no_vendor_asks_for_is_left_to_the_rung_that_needs_it(branch, tmp_path, monkeypatch):
+    _write(tmp_path, "vae", _graph(coupled=True, scale=8), dict(RAMP, **ABOVE))
+    s, container, memory = _solver(branch, tmp_path, monkeypatch, (30, 45))
+    monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"min_length": 2})
+    monkeypatch.setattr(s, "_temporal_stream", lambda *a, **k: pytest.fail("streamed before any rung needs it"))
+    s._declared_streams(container, memory, None)
+    assert s._component_stream == {} and memory["vae"].activation_bytes == 9000 * MB
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_a_vendor_s_chunks_with_no_schedule_refuse_the_plan(branch, tmp_path, monkeypatch):
+    _write(tmp_path, "vae", _graph(coupled=True, scale=8), dict(RAMP, **ABOVE))
+    s, container, memory = _solver(branch, tmp_path, monkeypatch, (30, 45))
+    monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"vendor_chunks": {"length": 2}})
+    monkeypatch.setattr(s, "_temporal_stream", lambda *a, **k: None)
+    s._stream_declined = {"vae": "an odd clip"}
+    with pytest.raises(RuntimeError, match="'?vae'?s vendor runs it in temporal chunks.*an odd clip"):
+        s._declared_streams(container, memory, None)
 
 
 @pytest.mark.parametrize("branch", BRANCHES)

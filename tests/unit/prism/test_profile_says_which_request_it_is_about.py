@@ -13,7 +13,6 @@ Run: PYTHONPATH=src python -m pytest tests/unit/prism/test_profile_says_which_re
 """
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -68,36 +67,34 @@ def _graph(build_time: int, coefficient: int):
     }
 
 
-def _profiler(tmp_path, graph):
-    p = tmp_path / "graph.json"
-    p.write_text(json.dumps(graph))
-    return ActivationProfiler.from_path(p)
+def _profiler(graph):
+    return ActivationProfiler(graph)
 
 
-def test_no_config_binds_to_the_build_and_says_so(tmp_path):
-    prof = _profiler(tmp_path, _graph(build_time=9, coefficient=1))
+def test_no_config_binds_to_the_build_and_says_so():
+    prof = _profiler(_graph(build_time=9, coefficient=1))
     result = prof.estimate_peak_memory(dtype_bytes=2)
     assert result.binding == "build"
     assert result.symbol_map == {"s0": 1, "s1": 9}
 
 
-def test_a_supplied_config_is_marked_as_a_request(tmp_path):
-    prof = _profiler(tmp_path, _graph(build_time=9, coefficient=1))
+def test_a_supplied_config_is_marked_as_a_request():
+    prof = _profiler(_graph(build_time=9, coefficient=1))
     result = prof.estimate_peak_memory(InputConfig(num_frames=33, temporal_compression=4), dtype_bytes=2)
     assert result.binding == "request"
 
 
-def test_the_repr_carries_the_binding(tmp_path):
+def test_the_repr_carries_the_binding():
     """A number travels; it must not travel without its request."""
-    prof = _profiler(tmp_path, _graph(build_time=9, coefficient=1))
+    prof = _profiler(_graph(build_time=9, coefficient=1))
     assert "build-bound" in repr(prof.estimate_peak_memory(dtype_bytes=2))
 
 
-def test_a_graph_with_no_build_value_is_refused_not_guessed(tmp_path):
+def test_a_graph_with_no_build_value_is_refused_not_guessed():
     """A symbol without its build extent is refused by its name."""
     graph = _graph(build_time=9, coefficient=1)
     graph["symbolic_context"]["symbols"]["s1"].pop("trace_value")
-    prof = _profiler(tmp_path, graph)
+    prof = _profiler(graph)
     with pytest.raises(ValueError, match="states no build extent"):
         prof.estimate_peak_memory(dtype_bytes=2)
 

@@ -16,7 +16,7 @@ from tests.unit.child_env import child_env
 
 def test_the_program_is_the_package_s_own():
     import imageio_ffmpeg
-    exe = Path(ffmpeg.ffmpeg_exe())
+    exe = Path(ffmpeg.ffmpeg_library().get_ffmpeg_exe())
     assert exe.is_file() and exe.resolve().parent == Path(imageio_ffmpeg.__file__).resolve().parent / "binaries"
 
 
@@ -24,7 +24,7 @@ def test_an_absent_package_is_refused_by_name_and_nothing_is_installed(monkeypat
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("the engine asked a question"))
     monkeypatch.setattr(subprocess, "check_call", lambda *_a, **_k: pytest.fail("the engine installed a package"))
-    for call in (ffmpeg.ffmpeg_exe, lambda: video_frames.frame_count("clip.mp4"),
+    for call in (ffmpeg.ffmpeg_library, lambda: video_frames.frame_count("clip.mp4"),
                  lambda: output_dispatch.write_video_h264("clip.mp4", np.zeros((2, 16, 16, 3), np.uint8), 16)):
         with pytest.raises(RuntimeError, match="ZERO FALLBACK: the package 'imageio-ffmpeg' is absent"):
             call()
@@ -39,7 +39,7 @@ def test_a_program_of_the_system_never_takes_its_place(monkeypatch, tmp_path, fo
     monkeypatch.setitem(sys.modules, "imageio_ffmpeg", types.SimpleNamespace(
         __file__=str(tmp_path / "imageio_ffmpeg" / "__init__.py"), get_ffmpeg_exe=named))
     with pytest.raises(RuntimeError, match="carries no ffmpeg program for this platform"):
-        ffmpeg.ffmpeg_exe()
+        ffmpeg.ffmpeg_library()
 
 
 def test_the_brick_imports_without_torch():

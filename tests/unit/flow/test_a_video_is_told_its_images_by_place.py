@@ -106,6 +106,30 @@ def test_another_style_runs_its_encoder_as_any_component(tmp_path, branch):
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_an_image_is_joined_onto_the_noise_of_a_denoiser_that_reads_it_there_alone(tmp_path, branch):
+    def joined(root, loop=("transformer",), gives="the condition", **changed):
+        flow, built = _flow(branch, root, {"global.num_frames": 9}, **changed), []
+        flow._join_image_condition(list(loop), lambda ctx, spec, frames: built.append((ctx, spec["style"], frames)) or gives)
+        held = flow.ctx.variable_resolver.resolved.get("global.i2v_condition")
+        return flow, built, (flow._i2v_condition, flow._i2v_channel_dim, held)
+    flow, built, kept = joined(tmp_path / "a", style="cogvideox", channel_dim=2)
+    assert built == [(flow.ctx, "cogvideox", 9)] and kept == ("the condition", 2, "the condition")
+    assert joined(tmp_path / "b")[1:] == ([], (None, 1, None))                          # told apart from the noise
+    assert joined(tmp_path / "c", loop=(), style="wan")[1:] == ([], (None, 1, None))
+    flow, _, kept = joined(tmp_path / "d", gives=None, style="wan")
+    assert kept == (None, 1, None) and "global.i2v_condition" not in flow.ctx.variable_resolver.resolved
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+def test_a_denoiser_that_declares_no_image_conditioning_is_told_none(tmp_path, branch):
+    flow = _flow(branch, tmp_path, {FIRST: 1.0})
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")
+    assert flow._told_by_images() is None
+    flow._join_image_condition(["transformer"], None)
+    assert flow._i2v_condition is None
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_the_pull_covers_each_position_of_the_packed_latents(tmp_path, branch):
     flow = _flow(branch, tmp_path / "a", {}, defaults={"image_guidance_scale": 3.0})
     flow._packing_info = {"frames": 3, "height": H, "width": W, "channels": C}
@@ -176,7 +200,6 @@ def test_the_condition_is_the_mask_then_the_latents_at_their_places(tmp_path, br
     module.prepare(flow.ctx, state, info, {k: _place(branch, v) for k, v in images.items()}, flow._pack_latents_5d)
     cond = flow.ctx.variable_resolver.get("global.cond")
     np.testing.assert_array_equal(_host(cond), _packed(whole))
-    assert not _host(module.blank(cond)).any() and tuple(module.blank(cond).shape) == tuple(cond.shape)
 
 
 @pytest.mark.parametrize("restore", [True, False])
@@ -213,3 +236,5 @@ def test_the_places_an_image_takes_are_the_containers(tmp_path):
     assert asks(tmp_path / "a") == [True, True]
     assert asks(tmp_path / "b", cond_frame_indices=[0]) == [False, True]
     assert asks(tmp_path / "c", cond_frame_indices=[0], style="wan") == [False, False]
+    with pytest.raises(ContractRefusal, match="'style'.*unheard"):
+        asks(tmp_path / "d", style="unheard")

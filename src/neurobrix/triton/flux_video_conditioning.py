@@ -99,11 +99,6 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict, images: dict, pa
         vr.resolved[name] = val
 
 
-def blank(cond: Tensor) -> Tensor:
-    """The cond of a pass told of no image."""
-    return nbxtensor.zeros(tuple(cond.shape), dtype=cond.dtype, device=cond.device.index)
-
-
 def restored(latents: Tensor, images: dict) -> Tensor:
     """The denoised latents [B, C, T, H, W] with the images' own back at their places."""
     b, c, t, h, w = latents.shape

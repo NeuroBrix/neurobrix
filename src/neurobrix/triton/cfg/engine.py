@@ -297,7 +297,7 @@ class TritonCFGEngine(CFGSteps):
             if isinstance(_v, Tensor) and _v.dim() >= 1 and _v.shape[0] == 1:
                 extra_restore[from_port] = _v
                 _neg = _torch_interop.torch_to_nbx(_negatives[from_port]) if from_port in _negatives else _v
-                _blank = [_fluxv.blank(_v) if from_port == _fluxv.COND_VAR else _neg] * (n - 2)
+                _blank = [nt.zeros_like(_v) if from_port == _fluxv.COND_VAR else _neg] * (n - 2)
                 self._ctx.variable_resolver.set(from_port, nt.cat([*_blank, _neg, _v], dim=0))
 
         # Batch timestep

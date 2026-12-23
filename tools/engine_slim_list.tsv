@@ -3,8 +3,8 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: ee268b462b5cd9c783dbbf52129b55b867b60c14
-# engine_lines: 124560
-# findings: 133
+# engine_lines: 121267
+# findings: 123
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else
 dead	src/neurobrix/core/optim/passes/normalize.py	boundaries_present	a test seam: read by tests/unit/prism/test_a_segment_boundary_names_an_op_the_executor_still_has.py (the invariant a gate asserts), nothing else
@@ -13,14 +13,12 @@ dead	src/neurobrix/pytorch/core/module/autoregressive/generator.py	Autoregressiv
 dead	src/neurobrix/pytorch/core/state/mps_fence.py	MpsStateFence	a test seam: read by tests/unit/core/test_a_metal_page_comes_back_only_after_the_kernels_that_read_it.py, nothing else
 dead	src/neurobrix/pytorch/neurotax/__init__.py	NeuroTaxParser.normalize_parent_module	used by the build toolchain, which reads the engine's package from its own repository (outside this scan's roots)
 duplicate	src/neurobrix/core/optim/passes/algebraic.py	scalar	nbxtensor's twin is a function local to its residual-chain reader: the library exposes nothing to import, and the library never imports the engine
-duplicate	src/neurobrix/pytorch/core/flow/next_token_diffusion.py	_require_tensor	each branch tests its own tensor type for the primary output (torch.Tensor in the compiled engine, NBXTensor in the Triton one): the same text, two types
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__call__	each sampler class's own call (the dispatch picks a class by strategy); two classes' calls coincide today
 duplicate	src/neurobrix/pytorch/core/module/autoregressive/samplers.py	__init__	the compiled twin of triton/samplers.py's, which imports no torch (R33) and so cannot inherit from this module
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
 duplicate	src/neurobrix/pytorch/core/runtime/resolution/i2v_conditioning.py	to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/pytorch/kernels/ops/fusion_store_torch.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/core/module/tiling_engine.py	_compute_axis_positions	the library's tile_starts is not yet public (nbxtensor _impl/ops/tiles.py): the next library lot exposes it and this calls it
-duplicate	src/neurobrix/triton/flow/next_token_diffusion.py	_require	each branch tests its own tensor type for the primary output (torch.Tensor in the compiled engine, NBXTensor in the Triton one): the same text, two types
 duplicate	src/neurobrix/triton/fusion_store.py	_is_pure_fp32_cast	each branch's fused-weight store reads its own graph records with its own rules beside it (the PyTorch one stays inside its package, the Triton one imports no torch): two independent branches, the same text
 duplicate	src/neurobrix/triton/i2v_conditioning.py	_to_channels_first	the same text over each branch's tensor (torch.Tensor / NBXTensor: `dim`, `permute`, `contiguous` of its own class); one copy per branch, each branch's vace module reads it
 duplicate	src/neurobrix/triton/i2v_conditioning.py	build_condition	the same dispatch, to each branch's own builders (`_build_condition_wan` / `_cogvideox` / `_state_video_mask` of that module): the text is shared, the functions it calls are not
@@ -45,7 +43,6 @@ wrapper	src/neurobrix/core/module/tokenizer/sp_tokenizer.py	token_bytes	polymorp
 wrapper	src/neurobrix/core/module/tokenizer/sp_tokenizer.py	vocab_size	the tokenizer protocol's vocabulary size, called by name on whichever tokenizer the container names
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_bytes	polymorphic: the tiktoken class's answer to token_bytes, its rank table read (2026-11-09)
 wrapper	src/neurobrix/core/module/tokenizer/tiktoken_bpe.py	token_to_id	the tokenizer protocol's token lookup, called by name on whichever tokenizer the container names
-wrapper	src/neurobrix/core/module/vision/video_frames.py	_ffmpeg	the one place this module names the tool it reads a video with and says so when it is absent
 wrapper	src/neurobrix/core/paths.py	InvalidPath	a named refusal: the CLI tells it from a missing configured location by its type (cli/__init__.py) and prints its own remedy
 wrapper	src/neurobrix/core/paths.py	installation_refusals(search_root)	the tests point it at a fake installation tree (tests/unit/triton/test_a_backend_built_on_ephemeral_storage_is_refused); the engine looks the package up on sys.path
 wrapper	src/neurobrix/core/runtime/graph/execution_context.py	get_tensor	the execution context's protocol, called by name on either branch's context
@@ -54,7 +51,6 @@ wrapper	src/neurobrix/core/runtime/graph_executor.py	GraphStructureError	a typed
 wrapper	src/neurobrix/core/runtime/graph_executor.py	execute	the executor interface's name (serving, strategies); run() takes a pre-op callback second, so it is not an alias of run
 wrapper	src/neurobrix/core/runtime/graph_executor.py	held_weight	the executor's public reader of a weight a flow reads outside the graph: its table stays private
 wrapper	src/neurobrix/core/runtime/input_extents.py	InputExtentRefused	a named refusal: its type says what was refused, to the reader and to a caller that catches it
-wrapper	src/neurobrix/core/runtime/lm_facts.py	decode_sequences(resolved)	the run's resolved values (a CLI cfg_scale) - the tests pass it (tests/unit/prism/test_the_plan_prices_every_cache_its_decoder_opens)
 wrapper	src/neurobrix/core/runtime/lm_facts.py	per_layer_token_table	names one fact of the contract: the caller says the table it wants, the key is written once
 wrapper	src/neurobrix/core/runtime/lm_facts.py	token_table	names one fact of the contract: the caller says the table it wants, the key is written once
 wrapper	src/neurobrix/core/runtime/nvidia_nvml.py	NvidiaProbeFailed	a typed refusal of the engine's error contract: a failed NVML probe is named in the traceback, never read as "no GPU" (a bare RuntimeError would name nothing)

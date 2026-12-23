@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -70,7 +72,8 @@ def test_write_video_h264_raises_on_ffmpeg_nonzero_rc(tmp_path, monkeypatch):
             out.write_bytes(b"")  # ffmpeg leaves 0-byte file on error
             return b"", b"[libx264] height not divisible by 2 (832x1)\n"
 
-    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_exe", lambda: "fake-ffmpeg")
+    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_library",
+                        lambda: SimpleNamespace(get_ffmpeg_exe=lambda: "fake-ffmpeg"))
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: _FakeProc())
 
     frames = np.zeros((2, 1, 832, 3), dtype=np.uint8)
@@ -88,7 +91,8 @@ def test_write_video_h264_raises_on_empty_output_even_if_rc_zero(tmp_path, monke
             out.write_bytes(b"")
             return b"", b""
 
-    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_exe", lambda: "fake-ffmpeg")
+    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_library",
+                        lambda: SimpleNamespace(get_ffmpeg_exe=lambda: "fake-ffmpeg"))
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: _FakeProc())
 
     frames = np.zeros((2, 16, 16, 3), dtype=np.uint8)
@@ -107,7 +111,8 @@ def test_write_video_h264_succeeds_when_nonempty(tmp_path, monkeypatch):
             out.write_bytes(b"\x00\x00\x00\x18ftypmp42")
             return b"", b""
 
-    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_exe", lambda: "fake-ffmpeg")
+    monkeypatch.setattr("neurobrix.core.components.ffmpeg.ffmpeg_library",
+                        lambda: SimpleNamespace(get_ffmpeg_exe=lambda: "fake-ffmpeg"))
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: _FakeProc())
 
     frames = np.zeros((2, 16, 16, 3), dtype=np.uint8)

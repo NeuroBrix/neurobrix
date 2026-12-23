@@ -22,7 +22,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Tuple
 import numpy as np
 
 from neurobrix import branch_door
-from neurobrix.core.components.ffmpeg import ffmpeg_exe
+from neurobrix.core.components.ffmpeg import ffmpeg_library
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
 
 _TOOLS = {
@@ -168,7 +168,7 @@ def _one_channel(samples: np.ndarray, how: str, file: str) -> np.ndarray:
 def _ffmpeg(file: str, options) -> bytes:
     """What ffmpeg writes on its output for `file` with the creator's `options`; a video is refused."""
     # the absolute path: a file name is never read as one of ffmpeg's protocols, nor does a play list fetch anything
-    command = [ffmpeg_exe(), "-nostdin", "-threads", "0", "-protocol_whitelist", "file", "-i", os.path.abspath(file)]
+    command = [ffmpeg_library().get_ffmpeg_exe(), "-nostdin", "-threads", "0", "-protocol_whitelist", "file", "-i", os.path.abspath(file)]
     done = subprocess.run([*command, *options], stdin=subprocess.DEVNULL, capture_output=True)
     said = done.stderr.decode("utf-8", errors="replace")
     if _VIDEO_STREAM.search(said):

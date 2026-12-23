@@ -494,25 +494,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
         current_state, num_steps = self._maybe_condition_vae_latents(current_state, state_key, driver, num_steps)
 
-        # I2V latent channel-concat conditioning (triton brick, Tensor): build
-        # the per-step-invariant 20ch condition once (VAE-encoded first frame +
-        # frame mask) and store it; applied each step below on the non-CFG path
-        # and inside the triton CFG engine (batched/sequential) via
-        # global.i2v_condition. R30 mirror of the compiled core flow; inert
-        # without the i2v_latent_conditioning registry flag (R23).
-        self._i2v_condition = None
-        self._i2v_channel_dim = 1
+        self._join_image_condition(components, i2v_conditioning.build_condition)
         _loop_comp0 = components[0] if components else None
-        _cond_spec = (i2v_conditioning.conditioning_spec(self.ctx, _loop_comp0)
-                      if _loop_comp0 else None)
-        if _cond_spec is not None and self._told_by_images() is None:
-            self._i2v_channel_dim = int(_cond_spec.get("channel_dim", 1))
-            _nf = self.ctx.variable_resolver.get("global.num_frames")
-            self._i2v_condition = i2v_conditioning.build_condition(
-                self.ctx, _cond_spec, int(_nf))
-            if self._i2v_condition is not None:
-                self.ctx.variable_resolver.set(
-                    i2v_conditioning.CONDITION_VAR, self._i2v_condition)
 
         # VACE control conditioning (triton brick, Tensor): build the denoiser's
         # two extra step-invariant inputs once - control_hidden_states (96ch latent
