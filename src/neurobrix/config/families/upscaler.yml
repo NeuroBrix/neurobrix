@@ -6,13 +6,26 @@ output_processing:
   layout: "CHW"
   channel_axis: 1
   batch_axis: 0
-  valid_channels: [3]
+  valid_channels: [1, 3, 4]
   bit_depth: 8
   output_format: "png"
 
 inputs:
   required: ["--input-image"]
-  optional: []
+  optional:
+    - flag: "--outscale"
+    - flag: "--alpha-upsampler"
+    - flag: "--ext"
+    - flag: "--tile"
+    - flag: "--tile-pad"
+    - flag: "--tile-overlap"
+    - flag: "--pre-pad"
+    - flag: "--patches-size"
+    - flag: "--padding"
+    - flag: "--pad-size"
+    - flag: "--face-enhance"
+    - flag: "--fps"
+    - flag: "--input-video"
 
 modes:
   supported: ["image"]

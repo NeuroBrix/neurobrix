@@ -255,8 +255,32 @@ def _add_picture_flags(p):
                    help='Input video path for understanding (vlm/multimodal)')
     p.add_argument('--mask-image', default=None, dest='mask_image',
                    help='Inpainting mask image path (image inpainting mode)')
+    _add_image_gen_args(p)
     p.add_argument('--reference-image', default=None, dest='reference_image',
-                   help='Style reference image (no model of this version reads one: ignored)')
+                   help='Style reference image (Reference image for container-declared masked_start reference mode: ignored)')
+
+
+def _add_image_gen_args(p):
+    p.add_argument('-n', '--num-images', type=int, default=None, dest='num_images',
+                   help='Number of images to generate from one seed batch noise')
+    p.add_argument('--pag-scale', type=float, default=None, dest='pag_scale',
+                   help='Perturbed-Attention Guidance scale (container-declared)')
+    p.add_argument('--guidance-mode', default=None, dest='guidance_mode',
+                   help='Guidance mode when container declares choices (e.g. embedded, classifier_free)')
+    p.add_argument('--decoder', default=None, dest='decoder',
+                   help='Decoder name when container declares multiple decoders')
+    p.add_argument('--scheduler', default=None, dest='scheduler',
+                   help='Scheduler name when container declares multiple schedulers')
+    p.add_argument('--flow-shift', type=float, default=None, dest='flow_shift',
+                   help='Flow shift override for flow-sigma schedulers')
+    p.add_argument('--style', default=None, dest='style',
+                   help='Prompt style preset name declared by the container')
+    p.add_argument('--cfg-normalization', type=float, default=None, dest='cfg_normalization',
+                   help='CFG L2 norm clamp multiplier relative to conditional prediction')
+    p.add_argument('--cfg-truncation', type=float, default=None, dest='cfg_truncation',
+                   help='Normalized timestep above which CFG is skipped')
+    p.add_argument('--guidance-interval', default=None, dest='guidance_interval',
+                   help='Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9)')
 
 
 def _add_text_turn_arguments(p):
@@ -554,6 +578,31 @@ def _add_upscale_subparser(subparsers):
     upscale_parser.add_argument('--hardware', default=None,
                                 help='Hardware profile ID '
                                      '(auto-detected if omitted)')
+    upscale_parser.add_argument('--outscale', type=float, default=None,
+                                help='Final output scale factor via OpenCV LANCZOS4')
+    upscale_parser.add_argument('--alpha-upsampler', default=None, dest='alpha_upsampler',
+                                choices=['realesrgan', 'bicubic'],
+                                help='Upsampler for alpha channel on transparent inputs')
+    upscale_parser.add_argument('--ext', default=None, choices=['auto', 'png', 'jpg'],
+                                help='Output image format (auto preserves source; jpg+alpha switches to png)')
+    upscale_parser.add_argument('--tile', type=int, default=None,
+                                help='Tile size in pixels (0 disables tiling)')
+    upscale_parser.add_argument('--tile-pad', type=int, default=None, dest='tile_pad',
+                                help='Tile border padding in pixels')
+    upscale_parser.add_argument('--tile-overlap', type=int, default=None, dest='tile_overlap',
+                                help='Tile overlap in pixels for overlap-averaging upscalers')
+    upscale_parser.add_argument('--pre-pad', type=int, default=None, dest='pre_pad',
+                                help='Pre-padding border size in pixels')
+    upscale_parser.add_argument('--patches-size', type=int, default=None, dest='patches_size',
+                                help='Patch size override for patch-based upscalers')
+    upscale_parser.add_argument('--padding', type=int, default=None,
+                                help='Patch padding override for patch-based upscalers')
+    upscale_parser.add_argument('--pad-size', type=int, default=None, dest='pad_size',
+                                help='Edge pad size override for patch-based upscalers')
+    upscale_parser.add_argument('--face-enhance', action='store_true', default=False, dest='face_enhance',
+                                help='Run container-declared face restoration on upscaled output')
+    upscale_parser.add_argument('--fps', type=float, default=None,
+                                help='Output frame rate override when upscaling a video')
 
 
 def _add_autotune_subparser(subparsers):

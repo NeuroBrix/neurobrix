@@ -200,6 +200,65 @@ def _cli_documents_and_controls(args) -> tuple:
     return docs, ctrls
 
 
+def _numbered_output_paths(output_path: str, n: int) -> list:
+    """Return `[output_path]` for n <= 1, else `[<stem>_0<ext>, ..., <stem>_{n-1}<ext>]` (C27)."""
+    if n <= 1:
+        return [output_path]
+    p = Path(output_path)
+    return [str(p.with_name(f"{p.stem}_{i}{p.suffix}")) for i in range(n)]
+
+
+def _run_warm_images(client, args, kwargs: dict, output_path: Optional[str], family: str) -> dict:
+    """Execute warm generate once, or n times with one shared seed and batch_image_index=0..n-1 when -n > 1 (C27)."""
+    n = int(getattr(args, "num_images", None) or 1)
+    if family != "image" or n <= 1 or not output_path:
+        return client.generate(prompt=args.prompt or "", **kwargs)
+    eff_seed = kwargs.get("seed") if kwargs.get("seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
+    last = {}
+    for i, out_i in enumerate(_numbered_output_paths(output_path, n)):
+        res = client.generate(
+            prompt=args.prompt or "",
+            **{**kwargs, "seed": eff_seed, "num_images": n, "batch_image_index": i, "output_path": str(Path(out_i).resolve())},
+        )
+        if res.get("output_path"):
+            print(f"SAVED: {res['output_path']}")
+        last = res
+    return {**last, "output_path": None}
+
+
+def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path: str, inputs: dict) -> None:
+    """Save 1 image, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
+    n = int(getattr(args, "num_images", None) or 1)
+    if family != "image" or n <= 1:
+        saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+        print(f"SAVED: {saved}")
+        return
+    eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
+    paths = _numbered_output_paths(output_path, n)
+    for i, out_i in enumerate(paths):
+        if i == 0 and inputs.get("global.batch_image_index", 0) == 0 and inputs.get("global.seed") == eff_seed:
+            cur_out = outputs
+        else:
+            cur_out = _execute(executor, {**inputs, "global.seed": eff_seed, "global.num_images": n, "global.batch_image_index": i}, args)
+        saved = save_output(cur_out, out_i, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+        print(f"SAVED: {saved}")
+
+
+def _attach_vision_cold_inputs(args, inputs: dict) -> None:
+    """Attach Lot C image generation CLI options onto cold executor inputs."""
+    for attr, key in (
+        ("mask_image", "global.mask_image"), ("reference_image", "global.reference_image"),
+        ("num_images", "global.num_images"), ("pag_scale", "global.pag_scale"),
+        ("guidance_mode", "global.guidance_mode"), ("decoder", "global.decoder"),
+        ("scheduler", "global.scheduler"), ("flow_shift", "global.flow_shift"),
+        ("style", "global.style"), ("cfg_normalization", "global.cfg_normalization"),
+        ("cfg_truncation", "global.cfg_truncation"), ("guidance_interval", "global.guidance_interval"),
+    ):
+        val = getattr(args, attr, None)
+        if val is not None:
+            inputs[key] = val
+
+
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'),
@@ -216,7 +275,13 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('decoding_strategy', 'decoding_strategy'), ('score_norm', 'score_norm'),
                       ('softmax_temperature', 'softmax_temperature'), ('maes_num_steps', 'maes_num_steps'),
                       ('maes_prefix_alpha', 'maes_prefix_alpha'), ('maes_expansion_gamma', 'maes_expansion_gamma'),
-                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_model', 'ngram_lm_model'), ('ngram_lm_alpha', 'ngram_lm_alpha')):
+                      ('maes_expansion_beta', 'maes_expansion_beta'), ('segment_gap_threshold', 'segment_gap_threshold'), ('ngram_lm_model', 'ngram_lm_model'), ('ngram_lm_alpha', 'ngram_lm_alpha'),
+                      ('mask_image', 'mask_path'), ('reference_image', 'reference_image'),
+                      ('num_images', 'num_images'), ('pag_scale', 'pag_scale'),
+                      ('guidance_mode', 'guidance_mode'), ('decoder', 'decoder'),
+                      ('scheduler', 'scheduler'), ('flow_shift', 'flow_shift'),
+                      ('style', 'style'), ('cfg_normalization', 'cfg_normalization'),
+                      ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
@@ -398,7 +463,7 @@ def _try_warm_path(args) -> bool:
         kwargs["output_path"] = str(Path(output_path).resolve())
 
     try:
-        result = client.generate(prompt=args.prompt or "", **kwargs)
+        result = _run_warm_images(client, args, kwargs, locals().get("output_path"), family)
         client.close()
     except RuntimeError as e:
         # the daemon serving this very model answered: that is the run's answer, never followed by a cold attempt
@@ -1271,6 +1336,7 @@ def _attach_run_conditioning_inputs(args, pkg, inputs: dict, height, width, num_
         inputs["global.negative_prompt"] = args.negative_prompt
     if getattr(args, "strength", None) is not None:
         inputs["global.strength"] = float(args.strength)
+    _attach_vision_cold_inputs(args, inputs)
     if getattr(args, "thinking", None) is not None:
         inputs["global.enable_thinking"] = bool(args.thinking)
     if getattr(args, "video", None) and getattr(args, "input_image", None):
@@ -1641,7 +1707,5 @@ def cmd_run(args):
 
     # Binary-output families (image, video, audio-wav, multimodal-image)
     output_path = resolve_output_path(args.output, args.model, family, mode)
-    saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
-
-    print(f"SAVED: {saved}")
+    _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path, inputs)
     return 0

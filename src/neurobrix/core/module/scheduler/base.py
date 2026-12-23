@@ -18,6 +18,7 @@ class StepperBase:
     def _forget(self) -> None:
         self._history: List[Any] = []             # the converted predictions of the steps before, newest first
         self._last_sample: Any = None
+        self._last_noise: Any = None
 
     @property
     def num_train_timesteps(self) -> int:
@@ -61,11 +62,13 @@ class StepperBase:
             self._history = [terms["m0"], *self._history][:self.solver.history]
         if self.solver.keeps_last_sample:
             self._last_sample = terms["sample"]
+        if self.solver.keeps_last_noise and "noise" in terms:
+            self._last_noise = terms["noise"]
         self.solver.advance()
 
     def _terms(self, sample: Any, output: Any) -> Mapping[str, Any]:
         """The tensors the plan of the current step names."""
-        terms = {"sample": sample, "output": output, "last_sample": self._last_sample}
+        terms = {"sample": sample, "output": output, "last_sample": self._last_sample, "last_noise": self._last_noise}
         terms.update({f"m{k}": m for k, m in enumerate(self._history, start=1)})
         return terms
 

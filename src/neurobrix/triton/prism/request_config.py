@@ -39,9 +39,13 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
                          default=ENGINE_BATCH_SIZE)
+    req_num_images = getattr(request, "num_images", None)
+    if req_num_images is not None and int(req_num_images) > 1:
+        batch_size = max(batch_size, int(req_num_images))
     flow = topology.get("flow") or {}
     if flow.get("type") == DIFFUSION_FLOW:
-        guided = guidance_mode_of(cache_path, topology) == "cfg"
+        req_gmode = getattr(request, "guidance_mode", None)
+        guided = (guidance_mode_of(cache_path, topology) == "cfg") or (req_gmode == "classifier_free")
     elif flow.get("type") == "autoregressive_generation" and \
             (flow.get("generation") or {}).get("type") == "autoregressive_image" and \
             not answers_in_words(topology, getattr(request, "mode", None)):
@@ -57,6 +61,9 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
         if flow.get("type") == DIFFUSION_FLOW:
             image = any(getattr(request, name, None) for name in ("input_image", "last_image"))
             guidance_passes = guidance_passes_of(cache_path, topology, image)
+            req_pag = getattr(request, "pag_scale", None)
+            if req_pag is not None and float(req_pag) > 0.0:
+                guidance_passes = max(guidance_passes, 3)
         batch_size *= guidance_passes
     return batch_size, guidance_passes
 

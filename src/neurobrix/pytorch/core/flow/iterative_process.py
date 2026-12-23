@@ -162,6 +162,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])
+        self._prepare_run_overrides()
         self._execute_pre_loop(pre_loop, do_cfg)
 
         # 2. Main loop
@@ -343,7 +344,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
 
     def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
         req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
-        if req_mode not in ("img2img", "v2v"):
+        if req_mode not in ("img2img", "v2v") and getattr(self, "_pixart_mode", None) not in ("inpaint", "reference"):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
@@ -373,6 +374,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         if strength is None:
             raise RuntimeError(f"ZERO FALLBACK: --mode {req_mode} is given no strength, by the request nor by the container.")
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
+        if getattr(self, "_pixart_mode", None) in ("inpaint", "reference"):
+            return self._condition_pixart_masked_latents(vae_latent, current_state, driver, strength, scale, state_key)
         current_state = condition_latents_from_vae_encoder(
             vae_latent, current_state, driver, strength, scale,
         )
@@ -542,7 +545,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
                     model_output = _sc.prev_pred
-                    current_state = driver.step(model_output, current_state)
+                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
                     self.ctx.variable_resolver.set(state_key, current_state)
@@ -658,7 +661,7 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
                                    f"absmax {_mo.abs().max().item():.3f} shape {tuple(_mo.shape)} "
                                    f"ch-mean[:4] {[round(v, 3) for v in _mo.mean(dim=_axm).tolist()[:4]]} "
                                    f"ch-std[:4] {[round(v, 3) for v in _mo.std(dim=_axm).tolist()[:4]]}")
-                    current_state = driver.step(model_output, current_state)
+                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
 
                     # Lightweight trajectory probe (NBX_TRAJ): per-step latent std,
                     # to compare collapse-vs-recover against the vendor U-curve
@@ -841,6 +844,24 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         mean_t = torch.tensor(mean, dtype=state.dtype, device=state.device).view(*view)
         self.ctx.variable_resolver.set(state_key, state * std_t + mean_t)
 
+    def _replace_scheduler(self, cfg_ov: dict, where: str) -> None:
+        from neurobrix.core.module.scheduler.solver import solver_of
+        from neurobrix.pytorch.core.module.scheduler.stepper import SchedulerStepper
+        self.ctx.modules["scheduler"] = SchedulerStepper(solver_of(cfg_ov, where))
+
+    @staticmethod
+    def _draw_seeded_batch_noise(seed: int, shape, like):
+        g = torch.Generator().manual_seed(int(seed))
+        return torch.randn(tuple(shape), generator=g, dtype=torch.float32).numpy()
+
+    @staticmethod
+    def _from_numpy_on_device(arr, like):
+        return torch.from_numpy(arr).to(device=like.device)
+
+    @staticmethod
+    def _to_numpy_f32(t):
+        return t.detach().float().cpu().numpy()
+
     def _execute_post_loop(self, post_loop: List[str], loop_components: List[str]) -> None:
         """
         Execute post-loop components (e.g., VAE decoder).
@@ -926,6 +947,8 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # The decoder's input space: a VAE trained on a normalised latent declares its
         # statistics, and the vendor maps the latent back per channel before decoding -
         # a step no decode graph can carry (`resolution.latent_statistics`).
+        if self._run_consistency_if_selected(post_loop, state_key):
+            return
         if state_key and post_loop:
             self._apply_latent_affine(state_key, post_loop[0])
 
@@ -954,6 +977,9 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         (`resolution.resolution_binning.restore_fold` / `restore_plan`); the compute is this branch's own.
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
         under several names is restored once); none at that extent is refused."""
+        if getattr(self, "_pixart_mode", None) == "reference":
+            self._crop_pixart_reference_if_needed(post_loop)
+            return
         br = self.ctx.binned_request
         if br is None or not br.contract.restores or not post_loop:
             return

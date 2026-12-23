@@ -16,6 +16,8 @@ DPM_MULTISTEP = "DPMSolverMultistepScheduler"
 UNIPC = "UniPCMultistepScheduler"
 EULER_ANCESTRAL = "EulerAncestralDiscreteScheduler"
 FLOW_EULER = "FlowMatchEulerDiscreteScheduler"
+SA_SOLVER = "SASolverScheduler"
+IDDPM = "IDDPMScheduler"
 
 Spec = Dict[str, Any]          # read_fact's `kind`, `allowed`, `nullable`, plus `positive`
 
@@ -108,11 +110,38 @@ FACTS: Dict[str, Dict[str, Spec]] = {
         "sigma_schedule": _of(dict),
         "custom_sigmas": _of(list, nullable=True),
     },
+    SA_SOLVER: {
+        **COMMON, **BETAS, **_THRESHOLD,
+        "sample_max_value": _of(float, positive=True),
+        "prediction_type": _of(str, _THREE + ("flow_prediction",)),
+        "predictor_order": _of(int, (1, 2, 3)),
+        "corrector_order": _of(int, (1, 2, 3, 4)),
+        "predictor_corrector_mode": _of(str, ("PEC",)),
+        "tau": _of(dict),
+        "algorithm_type": _of(str, ("data_prediction", "noise_prediction")),
+        "lower_order_final": _of(bool),
+        "use_karras_sigmas": _of(bool),
+        "use_exponential_sigmas": _of(bool),
+        "use_beta_sigmas": _of(bool),
+        "use_flow_sigmas": _of(bool),
+        "lambda_min_clipped": _of(float),
+        "variance_type": _of(str, ("fixed_small", "fixed_large", "learned", "learned_range"), nullable=True),
+    },
+    IDDPM: {
+        **COMMON, **BETAS,
+        "prediction_type": _of(str, _THREE),
+        "clip_sample": _of(bool),
+        "variance_type": _of(str, ("fixed_small", "fixed_large", "learned_range")),
+        "guided_channels": _of(int, nullable=True),
+        "noise_batch": _of(str, ("single", "pair"), nullable=True),
+        "text_mask": _of(bool, nullable=True),
+    },
 }
 #: the keys a class takes only when another one is true: (class, key that asks) -> keys asked
 ASKED = {
     (DPM_MULTISTEP, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True)},
     (UNIPC, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True)},
+    (SA_SOLVER, "use_flow_sigmas"): {"flow_shift": _of(float, positive=True)},
     (DPM_MULTISTEP, "use_dynamic_shifting"): _SHIFT_FORMULA,
     (UNIPC, "use_dynamic_shifting"): _SHIFT_FORMULA,
     (FLOW_EULER, "use_dynamic_shifting"): {
@@ -136,8 +165,8 @@ NOT_COMPUTED: Dict[str, Tuple[Any, ...]] = {
     "sigma_min": (None,),
     "sigma_max": (None,),
     "custom_sigmas": (None,),
-    "algorithm_type": ("dpmsolver++", "dpmsolver"),
-    "variance_type": (None, "fixed_small", "fixed_large"),
+    "algorithm_type": ("dpmsolver++", "dpmsolver", "data_prediction", "noise_prediction"),
+    "variance_type": (None, "fixed_small", "fixed_large", "learned_range"),
 }
 #: the same, for one class: the dynamic shift of a multistep solver
 NOT_COMPUTED_BY = {

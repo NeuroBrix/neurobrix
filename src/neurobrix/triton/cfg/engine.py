@@ -113,13 +113,18 @@ class TritonCFGEngine(CFGSteps):
     # EXECUTION
     # =========================================================================
 
+    @staticmethod
+    def _cat_channel_dim(a, b):
+        import nbxtensor
+        return nbxtensor.cat([a, b], dim=1)
+
     def execute_component_with_cfg(
         self,
         comp_name: str,
         current_state,
         timestep,
         guidance_scale: float,
-        image_pull=None,
+        image_pull=None, pag_scale: Optional[float] = None, pag_skip_spec=None, unguided_state=None,
     ) -> Dict[str, Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
@@ -129,7 +134,8 @@ class TritonCFGEngine(CFGSteps):
         timestep = _torch_interop.torch_to_nbx(timestep)
 
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale, image_pull
+            comp_name, current_state, timestep, guidance_scale, image_pull,
+            pag_scale=pag_scale, pag_skip_spec=pag_skip_spec, unguided_state=unguided_state,
         )
 
     # =========================================================================
@@ -177,11 +183,11 @@ class TritonCFGEngine(CFGSteps):
         current_state: Tensor,
         timestep: Tensor,
         guidance_scale: float,
-        image_pull=None,
+        image_pull=None, pag_scale: Optional[float] = None, pag_skip_spec=None, unguided_state=None,
     ) -> Dict[str, Tensor]:
         """Batched CFG: [uncond, cond] in a single forward pass; with `image_pull` (a denoiser its creator guides by the
         image too, `IterativeSteps._image_pull`) [blank, uncond, cond], blank being uncond told of no image."""
-        n = 2 if image_pull is None else 3
+        n = 3 if (image_pull is not None or pag_scale is not None) else 2
         encoder_key = self._get_encoder_hidden_states_key()
         if encoder_key is None:
             raise RuntimeError(
@@ -316,6 +322,7 @@ class TritonCFGEngine(CFGSteps):
         self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep
 
         batched = {encoder_key: batched_hidden, state_key: batched_state}
+        self._stage_pag_skip(batched, pag_skip_spec, lambda a: Tensor.from_numpy(a, device=batched_state.device.index))
         if batched_mask is not None:
             batched["global.encoder_attention_mask"] = batched_mask
         noise_pred_batched = self._guidance_pass(comp_name, batched, batched_timestep,
@@ -343,11 +350,9 @@ class TritonCFGEngine(CFGSteps):
         pull = None if image_pull is None else Tensor.from_numpy(
             image_pull.reshape(1, -1, 1), device=noise_pred_batched.device.index)
         _, _, noise_pred = self.combined_passes(
-            comp_name, [_branch_part(noise_pred_batched, k, n) for k in range(n)], guidance_scale, pull)
+            comp_name, [_branch_part(noise_pred_batched, k, n) for k in range(n)], guidance_scale, pull, pag_scale=pag_scale)
 
-        if DEBUG:
-            _log.debug(f"[CFG] guidance={guidance_scale}: uncond mean (triton), "
-                       f"cond mean (triton), final mean (triton)")
+        if DEBUG: _log.debug(f"[CFG] guidance={guidance_scale} (triton)")
 
         # Restore originals
         self._ctx.variable_resolver.set(encoder_key, orig_hidden)

@@ -61,6 +61,14 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
          "word_timestamps": "--word-timestamps", "output_format": "--output-format", "temperature_increment_on_fallback": "--temperature-increment-on-fallback", "max_line_width": "--max-line-width", "max_line_count": "--max-line-count", "max_words_per_line": "--max-words-per-line", "highlight_words": "--highlight-words",
+         "num_images": "--num-images", "pag_scale": "--pag-scale", "guidance_mode": "--guidance-mode",
+         "decoder": "--decoder", "scheduler": "--scheduler", "flow_shift": "--flow-shift", "style": "--style",
+         "cfg_normalization": "--cfg-normalization", "cfg_truncation": "--cfg-truncation",
+         "guidance_interval": "--guidance-interval", "outscale": "--outscale",
+         "alpha_upsampler": "--alpha-upsampler", "ext": "--ext", "tile": "--tile",
+         "tile_pad": "--tile-pad", "tile_overlap": "--tile-overlap", "pre_pad": "--pre-pad",
+         "patches_size": "--patches-size", "padding": "--padding", "pad_size": "--pad-size",
+         "face_enhance": "--face-enhance",
          "beam_size": "--beam-size", "best_of": "--best-of", "patience": "--patience",
          "length_penalty": "--length-penalty",
          "condition_on_previous_text": "--condition-on-previous-text",
@@ -75,7 +83,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "maes_prefix_alpha": "--maes-prefix-alpha", "maes_expansion_gamma": "--maes-expansion-gamma",
          "maes_expansion_beta": "--maes-expansion-beta", "segment_gap_threshold": "--segment-gap-threshold", "ngram_lm_model": "--ngram-lm-model", "ngram_lm_alpha": "--ngram-lm-alpha"}
 #: The names the served requests carry for the same options.
-SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking"}
+SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_path": "audio", "enable_thinking": "thinking", "mask_path": "mask_image", "interval_guidance": "guidance_interval"}
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
@@ -135,10 +143,22 @@ def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
-    return has_inpaint_mask_input(m.topology)
+    if has_inpaint_mask_input(m.topology):
+        return True
+    from neurobrix.core.config.container_contract import component_config
+    for comp in (m.flow.get("loop") or {}).get("components") or ():
+        try:
+            cfg, _ = component_config(m.cache_path, comp)
+        except Exception:
+            continue
+        if isinstance(cfg, Mapping) and isinstance(cfg.get("masked_start"), Mapping):
+            return True
+    return False
 
 
 def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family == "upscaler":
+        return True
     from neurobrix.core.module.vision.visual_facts import MEMBER
     return bool(m.vlm) and read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict,
                                      nullable=True) is not None
@@ -272,6 +292,8 @@ def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
+    if isinstance((m.defaults.get("guidances") or {}).get("classifier_free"), Mapping):
+        return True
     """A negative prompt has a pass of its own only where the denoisers guide by two passes at a scale above one."""
     from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
     if m.flow.get("type") != DIFFUSION_FLOW or guidance_mode_of(m.cache_path, m.topology) != "cfg":
@@ -312,7 +334,30 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
         "decoding_strategy", "score_norm", "softmax_temperature",
         "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma",
         "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha",
-    )}}
+    )},
+    "reference_image": lambda m, g: m.family == "image" and _takes_a_mask(m, g),
+    "num_images": lambda m, g: m.family == "image",
+    "batch_image_index": lambda m, g: m.family == "image",
+    "pag_scale": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("skipped_attention"), Mapping),
+    "guidance_mode": lambda m, g: isinstance((m.defaults.get("guidances") or {}).get("classifier_free"), Mapping),
+    "decoder": lambda m, g: isinstance(m.defaults.get("decoders"), Mapping),
+    "scheduler": lambda m, g: isinstance(m.defaults.get("schedulers"), Mapping),
+    "flow_shift": lambda m, g: m.family == "image",
+    "style": lambda m, g: isinstance(m.defaults.get("styles"), (list, tuple)) and bool(m.defaults.get("styles")),
+    "cfg_normalization": lambda m, g: "cfg_normalization" in m.defaults,
+    "cfg_truncation": lambda m, g: "cfg_truncation" in m.defaults,
+    "guidance_interval": lambda m, g: isinstance(m.defaults.get("guidance_interval"), Mapping),
+    "outscale": lambda m, g: m.family == "upscaler",
+    "alpha_upsampler": lambda m, g: m.family == "upscaler",
+    "ext": lambda m, g: m.family == "upscaler",
+    "tile": lambda m, g: m.family == "upscaler",
+    "tile_pad": lambda m, g: m.family == "upscaler",
+    "tile_overlap": lambda m, g: m.family == "upscaler",
+    "pre_pad": lambda m, g: m.family == "upscaler",
+    "patches_size": lambda m, g: m.family == "upscaler",
+    "padding": lambda m, g: m.family == "upscaler",
+    "pad_size": lambda m, g: m.family == "upscaler",
+    "face_enhance": lambda m, g: isinstance((m.flow or {}).get("face_enhance"), Mapping)}
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:

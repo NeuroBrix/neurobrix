@@ -203,13 +203,61 @@ class CFGSteps:
         (`ExecutionPlan.cfg_split_components`), never this engine's."""
         return frozenset(getattr(self._ctx.plan, "cfg_split_components", None) or ())
 
-    def combined_passes(self, comp_name: str, passes, guidance_scale: float, pull):
-        """(uncond, cond, the step's prediction) from the predictions of its passes, [uncond, cond] by the denoiser's
-        declared formula (contract 2.2), [blank, uncond, cond] with the image's `pull` by `apply_image_guidance`."""
+    def combined_passes(self, comp_name: str, passes, guidance_scale: float, pull, pag_scale: Optional[float] = None):
+        """(uncond, cond, the step's prediction) from the predictions of its passes:
+        - [uncond, cond, pag] when `pag_scale` is set (C9 Sana PAG),
+        - [blank, uncond, cond] when `pull` is set (image guidance),
+        - [uncond, cond] by the denoiser's declared formula + optional Z-Image cfg_normalization (C28)."""
+        if pag_scale is not None and len(passes) == 3:
+            from neurobrix.core.module.vision.image_guidance import combine_pag_guidance
+            uncond, cond, pag = passes
+            return uncond, cond, combine_pag_guidance(uncond, cond, pag, guidance_scale=guidance_scale, pag_scale=float(pag_scale))
         *blank, uncond, cond = passes
         if blank:
             return uncond, cond, self.apply_image_guidance(cond, uncond, blank[0], guidance_scale, pull)
-        return uncond, cond, self.apply_guidance(cond, uncond, guidance_scale, self._cfg_formula(comp_name))
+        sched = self._ctx.modules.get("scheduler") if hasattr(self._ctx, "modules") else None
+        gc = getattr(getattr(sched, "solver", None), "guided_channels", None)
+        if gc is not None and int(gc) > 0 and len(cond.shape) >= 2 and int(cond.shape[1]) > int(gc):
+            pred = self._apply_partial_channel_guidance(cond, uncond, guidance_scale, self._cfg_formula(comp_name), int(gc))
+        else:
+            pred = self.apply_guidance(cond, uncond, guidance_scale, self._cfg_formula(comp_name))
+        defaults = getattr(self._ctx.pkg, "defaults", None) or {}
+        cfg_norm = self._ctx.variable_resolver.resolved.get("global.cfg_normalization", defaults.get("cfg_normalization"))
+        if cfg_norm is not None and float(cfg_norm) > 0.0:
+            pred = self.apply_zimage_norm(pred, cond, float(cfg_norm))
+        return uncond, cond, pred
+
+    def _apply_partial_channel_guidance(self, cond, uncond, guidance_scale: float, formula: str, gc: int):
+        """Guide only the first `gc` channels (`IDDPM` guided_channels=3); keep remaining channels from `cond`."""
+        c_rest = int(cond.shape[1]) - gc
+        guided_head = self.apply_guidance(cond.narrow(1, 0, gc), uncond.narrow(1, 0, gc), guidance_scale, formula)
+        return self._cat_channel_dim(guided_head, cond.narrow(1, gc, c_rest))
+
+    def _stage_pag_skip(self, batched: dict, pag_skip_spec, make_tensor_fn) -> None:
+        if pag_skip_spec is not None:
+            batched[pag_skip_spec[0]] = make_tensor_fn(pag_skip_spec[1])
+            self._ctx.variable_resolver.set(pag_skip_spec[0], batched[pag_skip_spec[0]])
+
+    @staticmethod
+    def _batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n: int, pag_scale, cat_fn):
+        if pag_scale is not None:
+            return cat_fn([neg_hidden, pos_hidden, pos_hidden], dim=0), cat_fn([current_state] * 3, dim=0)
+        bh = cat_fn([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
+        bs = cat_fn([unguided_state, current_state], dim=0) if (unguided_state is not None and n == 2) else cat_fn([current_state] * n, dim=0)
+        return bh, bs
+
+    @staticmethod
+    def apply_zimage_norm(pred, cond, max_norm_ratio: float):
+        """Clamp L2 norm of guided prediction via `image_guidance.apply_zimage_cfg` (C28 Z-Image-Turbo)."""
+        import numpy as np
+        from neurobrix.core.module.vision.image_guidance import apply_zimage_cfg
+        is_torch = hasattr(pred, "detach")
+        p_np = pred.detach().float().cpu().numpy() if is_torch else pred.float().numpy()
+        c_np = cond.detach().float().cpu().numpy() if is_torch else cond.float().numpy()
+        normed = apply_zimage_cfg(c_np, p_np, guidance_scale=0.0, cfg_normalization=max_norm_ratio, cfg_truncation=1.0, t_norm=0.0)
+        ori_n, new_n = float(np.linalg.norm(c_np)), float(np.linalg.norm(p_np))
+        limit = ori_n * max_norm_ratio
+        return (pred * (limit / new_n)) if (new_n > limit and new_n > 1e-8 and normed is not None) else pred
 
     @staticmethod
     def apply_image_guidance(cond_output, uncond_output, blank_output, guidance_scale: float, image_scale):

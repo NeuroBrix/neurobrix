@@ -43,7 +43,15 @@ class TritonSchedulerStepper(StepperBase):
     def step(self, model_output: Tensor, sample: Tensor) -> Tensor:
         """The latents of the next step, in the dtype of `sample`; the arithmetic runs in the solver's own dtype."""
         plan = self.solver.plan()
-        terms: Dict[str, Any] = dict(self._terms(sample.to(self._dtype), model_output.to(self._dtype)))
+        var_raw = None
+        out_t = model_output.to(self._dtype)
+        if getattr(self.solver, "keeps_variance", False):
+            axis = 2 if sample.dim() == 3 else 1
+            c = int(sample.shape[axis])
+            if int(out_t.shape[axis]) == 2 * c:
+                var_raw = out_t.narrow(axis, c, c)
+                out_t = out_t.narrow(axis, 0, c)
+        terms: Dict[str, Any] = dict(self._terms(sample.to(self._dtype), out_t))
         if plan.converted is not None:
             converted = _combined(plan.converted, terms)
             if plan.clip is not None:
@@ -54,6 +62,11 @@ class TritonSchedulerStepper(StepperBase):
             terms["sample"] = _combined(plan.corrected, terms)
         for _ in range(plan.draws):
             terms["noise"] = _normal(sample.shape, sample.dtype, terms["sample"])
+        if plan.learned_var is not None and var_raw is not None and "noise" in terms:
+            min_log, max_log = plan.learned_var
+            frac = (var_raw + 1.0) * 0.5
+            std = nbxtensor.exp((frac * max_log + (1.0 - frac) * min_log) * 0.5)
+            terms["noise"] = terms["noise"] * std
         following = _combined(plan.prev, terms).to(sample.dtype)
         self._keep(plan, terms)
         return following

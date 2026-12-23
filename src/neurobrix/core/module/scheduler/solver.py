@@ -33,6 +33,7 @@ class StepPlan(NamedTuple):
     corrected: Optional[Weights] = None
     clip: Optional[float] = None
     draws: int = 0
+    learned_var: Optional[Tuple[float, float]] = None
 
 
 def beta_table(facts: Mapping[str, Any]) -> np.ndarray:
@@ -104,6 +105,8 @@ class Solver:
     history = 0
     #: a step reads the latents the previous one started from
     keeps_last_sample = False
+    keeps_last_noise = False
+    keeps_variance = False
     #: a cut run can be continued from the numbers `checkpoint` holds (a solver that draws noise cannot: the state of
     #: the run's random stream is not in them)
     resumable = True
@@ -557,4 +560,16 @@ SOLVERS = {
 def solver_of(config: Mapping[str, Any], where: str) -> Solver:
     """The solver a container declares, from its `modules/scheduler/scheduler_config.json`."""
     facts = decl.scheduler_facts(config, where)
-    return SOLVERS[facts["_class_name"]](facts, where)
+    name = facts["_class_name"]
+    if name in (decl.SA_SOLVER, decl.IDDPM):
+        from neurobrix.core.module.scheduler.sasolver_iddpm import IDDPM, SASolver
+        return (SASolver if name == decl.SA_SOLVER else IDDPM)(facts, where)
+    return SOLVERS[name](facts, where)
+
+# Public aliases for sibling scheduler modules (brick_ratchet: no cross-module private imports)
+AlphaWalk = _AlphaWalk
+TrainSigmas = _TrainSigmas
+eps_weights = _eps_weights
+number = _number
+weights = _weights
+x0_weights = _x0_weights

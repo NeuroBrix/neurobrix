@@ -208,6 +208,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])
+        self._prepare_run_overrides()
         self._execute_pre_loop(pre_loop, do_cfg)
 
         if _UNLOAD_DIAG:
@@ -391,7 +392,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
 
     def _maybe_condition_vae_latents(self, current_state, state_key, driver, num_steps):
         req_mode = self.ctx.variable_resolver.get("global.mode", default=None)
-        if req_mode not in ("img2img", "v2v"):
+        if req_mode not in ("img2img", "v2v") and getattr(self, "_pixart_mode", None) not in ("inpaint", "reference"):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
@@ -421,6 +422,8 @@ class TritonIterativeProcessHandler(IterativeSteps):
         if strength is None:
             raise RuntimeError(f"ZERO FALLBACK: --mode {req_mode} is given no strength, by the request nor by the container.")
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
+        if getattr(self, "_pixart_mode", None) in ("inpaint", "reference"):
+            return self._condition_pixart_masked_latents(vae_latent, current_state, driver, strength, scale, state_key)
         current_state = condition_latents_from_vae_encoder(
             vae_latent, current_state, driver, strength, scale,
         )
@@ -580,7 +583,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                 if (_sc is not None and self._is_loop_component(comp_name)
                         and _sc.should_skip(step_idx)):
                     model_output = _sc.prev_pred
-                    current_state = driver.step(model_output, current_state)
+                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
                     _gate_loop_state_finite(current_state, step_idx,
                                             timestep, comp_name)
                     self.ctx.variable_resolver.set(state_key, current_state)
@@ -670,7 +673,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
                         _sc.observe(model_output)
 
                     # Driver step - triton scheduler is Tensor-native (zero torch).
-                    current_state = driver.step(model_output, current_state)
+                    current_state = self._step_with_pixart_keep(driver, model_output, current_state, step_idx, num_steps)
 
                     # Always-on state-finiteness gate (one isfinite per
                     # step boundary; raises with step context). R30
@@ -840,6 +843,24 @@ class TritonIterativeProcessHandler(IterativeSteps):
         mean_t = Tensor.from_numpy(np.asarray(mean, dtype=np_dtype).reshape(view))
         self.ctx.variable_resolver.set(state_key, nbxtensor.add(nbxtensor.mul(state, std_t), mean_t))
 
+    def _replace_scheduler(self, cfg_ov: dict, where: str) -> None:
+        from neurobrix.core.module.scheduler.solver import solver_of
+        from neurobrix.triton.scheduler.stepper import TritonSchedulerStepper
+        self.ctx.modules["scheduler"] = TritonSchedulerStepper(solver_of(cfg_ov, where))
+
+    @staticmethod
+    def _draw_seeded_batch_noise(seed: int, shape, like):
+        import numpy as np
+        return np.random.default_rng(int(seed)).standard_normal(tuple(shape)).astype(np.float32)
+
+    @staticmethod
+    def _from_numpy_on_device(arr, like):
+        return Tensor.from_numpy(arr, device=like.device.index)
+
+    @staticmethod
+    def _to_numpy_f32(t):
+        return t.float().numpy()
+
     def _execute_post_loop(self, post_loop: List[str], loop_components: List[str]) -> None:
         """
         Execute post-loop components (e.g., VAE decoder).
@@ -850,7 +871,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             post_loop: List of post-loop component names
             loop_components: List of loop components (to unload first)
         """
-        if not post_loop:
+        if not post_loop or self._run_consistency_if_selected(post_loop, (self.ctx.pkg.topology.get('flow') or {}).get('loop', {}).get('state_variable')):
             return
 
         # Release loop + pre_loop component weights to free VRAM for VAE
@@ -952,6 +973,9 @@ class TritonIterativeProcessHandler(IterativeSteps):
         (R30 mirror of core/flow).
         Every output of the last post-loop component at the bin's extent is restored (one tensor bound
         under several names is restored once); none at that extent is refused."""
+        if getattr(self, "_pixart_mode", None) == "reference":
+            self._crop_pixart_reference_if_needed(post_loop)
+            return
         br = self.ctx.binned_request
         if br is None or not br.contract.restores or not post_loop:
             return

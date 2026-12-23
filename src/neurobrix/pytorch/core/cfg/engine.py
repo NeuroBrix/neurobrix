@@ -121,19 +121,24 @@ class CFGEngine(CFGSteps):
     # EXECUTION
     # =========================================================================
 
+    @staticmethod
+    def _cat_channel_dim(a, b):
+        return torch.cat([a, b], dim=1)
+
     def execute_component_with_cfg(
         self,
         comp_name: str,
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
-        image_pull=None,
+        image_pull=None, pag_scale: Optional[float] = None, pag_skip_spec=None, unguided_state=None,
     ) -> Dict[str, torch.Tensor]:
         """Execute component with CFG: the [uncond, cond] batch, in one pass or - when the plan
         splits this component's guidance (`ExecutionPlan.cfg_split_components`) - one pass per
         branch."""
         return self._execute_batched_cfg(
-            comp_name, current_state, timestep, guidance_scale, image_pull
+            comp_name, current_state, timestep, guidance_scale, image_pull,
+            pag_scale=pag_scale, pag_skip_spec=pag_skip_spec, unguided_state=unguided_state,
         )
 
     # =========================================================================
@@ -180,11 +185,11 @@ class CFGEngine(CFGSteps):
         current_state: torch.Tensor,
         timestep: torch.Tensor,
         guidance_scale: float,
-        image_pull=None,
+        image_pull=None, pag_scale: Optional[float] = None, pag_skip_spec=None, unguided_state=None,
     ) -> Dict[str, torch.Tensor]:
         """Batched CFG: [uncond, cond] in a single forward pass; with `image_pull` (a denoiser its creator guides by the
         image too, `IterativeSteps._image_pull`) [blank, uncond, cond], blank being uncond told of no image."""
-        n = 2 if image_pull is None else 3
+        n = 3 if (image_pull is not None or pag_scale is not None) else 2
         encoder_key = self._get_encoder_hidden_states_key()
         if encoder_key is None:
             raise RuntimeError(
@@ -222,8 +227,7 @@ class CFGEngine(CFGSteps):
         orig_timestep = self._ctx.variable_resolver.loop_state.get(self._ctx.loop_id)
 
         # Batch inputs: [uncond, cond]
-        batched_hidden = torch.cat([neg_hidden] * (n - 1) + [pos_hidden], dim=0)
-        batched_state = torch.cat([current_state] * n, dim=0)
+        batched_hidden, batched_state = self._batch_guidance_tensors(neg_hidden, pos_hidden, current_state, unguided_state, n, pag_scale, torch.cat)
 
         # Batch mask: [uncond, cond], each row its own embedding's, where the denoiser reads one (refused by name
         # otherwise; `negative_text_mask.guidance_masks`)
@@ -235,7 +239,7 @@ class CFGEngine(CFGSteps):
                 encoder_comp, mask_var)
             if neg_mask.dtype != pos_mask.dtype:
                 neg_mask = neg_mask.to(dtype=pos_mask.dtype)
-            batched_mask = torch.cat([neg_mask] * (n - 1) + [pos_mask], dim=0)
+            batched_mask = torch.cat(([neg_mask, pos_mask, pos_mask] if pag_scale is not None else [neg_mask] * (n - 1) + [pos_mask]), dim=0)
 
         # The state enters the denoiser at the dtype the denoiser computes in, whatever its text encoder's
         # (`FlowContext.compute_dtype`).
@@ -313,6 +317,7 @@ class CFGEngine(CFGSteps):
         self._ctx.variable_resolver.loop_state[self._ctx.loop_id] = batched_timestep
 
         batched = {encoder_key: batched_hidden, state_key: batched_state}
+        self._stage_pag_skip(batched, pag_skip_spec, lambda a: torch.from_numpy(a).to(device=batched_state.device))
         if batched_mask is not None:
             batched["global.encoder_attention_mask"] = batched_mask
         noise_pred_batched = self._guidance_pass(comp_name, batched, batched_timestep,
@@ -336,7 +341,7 @@ class CFGEngine(CFGSteps):
 
         pull = None if image_pull is None else torch.from_numpy(image_pull).to(noise_pred_batched.device).view(1, -1, 1)
         noise_pred_uncond, noise_pred_cond, noise_pred = self.combined_passes(
-            comp_name, noise_pred_batched.chunk(n), guidance_scale, pull)
+            comp_name, noise_pred_batched.chunk(n), guidance_scale, pull, pag_scale=pag_scale)
 
         if DEBUG:
             _log.debug(f"[CFG] guidance={guidance_scale}: uncond={noise_pred_uncond.mean():.4f}, "

@@ -61,11 +61,14 @@ def _solve_upscale_plan(args, execution_mode: str, cli_ops):
     log.debug(f"   Profile: {hw_profile.id} ({hw_profile.total_vram_gb:.1f} GB)")
 
     log.debug("[3/4] Preprocessing input image...")
-    pixel_values, origin = load_and_preprocess_image(args.input, cache_path)
+    from neurobrix.core.module.vision.upscale_pipeline import probe_upscale_input
+    pixel_values, origin = probe_upscale_input(args.input, cache_path)
     _, _, in_h, in_w = pixel_values.shape
     log.debug(f"   Input tensor: {tuple(pixel_values.shape)} (original {origin.h}×{origin.w}, border {origin.border}, padded {in_h}×{in_w})")
 
-    execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=in_h, width=in_w), mode=execution_mode)
+    from neurobrix.core.module.vision.upscale_pipeline import compute_upscale_plan_hw, extract_upscale_options
+    plan_h, plan_w = compute_upscale_plan_hw(in_h, in_w, cache_path, extract_upscale_options(args))
+    execution_plan = PrismSolver().solve_smart(container, hw_profile, InputConfig(batch_size=1, height=plan_h, width=plan_w), mode=execution_mode)
     log.debug(f"   Strategy: {execution_plan.strategy}")
     # The choice, said out loud. Prism scores every viable strategy and takes
     # the fastest - invisible unless printed, and an engine that decides
@@ -94,11 +97,21 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     declare_hardware_profile(hw_profile)        # the Triton branch's declaration only where a Triton kernel runs
     executor = RuntimeExecutor(pkg, execution_plan, mode=execution_mode)
 
+    from pathlib import Path as _Path
+    from neurobrix.core.module.vision.upscale_pipeline import VIDEO_EXTENSIONS, extract_tile_overrides, extract_upscale_options, run_upscale_path
+    _up_opts = extract_upscale_options(args)
+    _in_p = _Path(args.input)
+    _use_adv = (
+        _in_p.is_dir() or _in_p.suffix.lower() in VIDEO_EXTENSIONS
+        or any(_up_opts.get(k) is not None for k in ("outscale", "alpha_upsampler", "ext", "face_enhance", "fps", "input_video"))
+    )
     log.debug(f"[4/4] Running upscale ({execution_mode})...")
+    outputs = None
     try:
         _drain_device()
         t0 = time.time()
-        outputs = executor.execute({input_var: pixel_values})
+        if not _use_adv:
+            outputs = executor.execute({input_var: pixel_values, **extract_tile_overrides(_up_opts)})
         _drain_device()
         wall = time.time() - t0
     except Exception as e:
@@ -109,6 +122,18 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     # crop live in save_image - ONE point of truth for both entry
     # points (D-UPSCALE-SERVING-CROP); this caller only passes the
     # original size it owns.
-    saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=origin)
-    print(f"SAVED: {saved}")
+    if _use_adv:
+        from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale, make_face_callbacks
+        def _run_arr(arr_nchw, tile_ov):
+            res = executor.execute({input_var: arr_nchw, **tile_ov})
+            val = next(iter(res.values()))
+            return val.detach().cpu().numpy() if hasattr(val, "detach") else val.numpy()
+        _scale = container_upscale_scale(pkg.cache_path, pkg.topology)
+        _faces = make_face_callbacks(executor, pkg.topology) if _up_opts.get("face_enhance") else None
+        saved_list = run_upscale_path(_in_p, _Path(args.output), pkg.cache_path, _scale, _run_arr, _up_opts, topology=pkg.topology, face_callbacks=_faces)
+        for _sp in saved_list:
+            print(f"SAVED: {_sp}")
+    else:
+        saved = save_image(outputs, args.output, family, executor, pkg, orig_hw=origin)
+        print(f"SAVED: {saved}")
     return 0
