@@ -55,7 +55,7 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
          "repetition_penalty": "--repetition-penalty", "presence_penalty": "--presence-penalty",
          "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
-         "clear_thinking": "--clear-thinking/--no-clear-thinking", "max_tokens": "--max-tokens", "audio": "--audio",
+         "clear_thinking": "--clear-thinking/--no-clear-thinking", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
          "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
          "video_frames": "--video-frames", "picture_first": "--picture-first",
@@ -268,6 +268,12 @@ def _template_declares(m: Model, key: str) -> bool:
     return template_declares_kwarg(m.cache_path, key)
 
 
+def _uses_yarn_long_context(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.runtime.long_context import parse_long_context
+    lc = parse_long_context(m.defaults)
+    return lc is not None and lc["method"] == "yarn"
+
+
 def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.module.tokenizer.chat_template import declares_thinking
     return given.get("chat_mode") is not False and declares_thinking(m.cache_path, m.defaults)
@@ -355,7 +361,7 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
     "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
-    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
+    "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
     **{opt: _is_encoder_decoder for opt in (
         "best_of", "patience", "condition_on_previous_text",

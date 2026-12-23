@@ -47,14 +47,25 @@ def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, re
 
 
 def refuse_past_window(seq_len: int, defaults: Optional[Mapping[str, Any]], asked_max_tokens: Optional[int] = None, *,
-                       max_context: Optional[int] = None) -> None:
+                       max_context: Optional[int] = None, rope_factor: Optional[float] = None) -> None:
     """Refuse by name (`ContextLengthExceeded`) when `seq_len` (plus the decode bound when fixed, or leaving no room
-    when the container declares `max_tokens: null`) exceeds the model's context window (`model_context_window`)."""
+    when the container declares `max_tokens: null`) exceeds the model's context window (`model_context_window`, or its
+    YaRN long-context window under Amendment 61)."""
     window = model_context_window(defaults, max_context=max_context)
     if window is None:
         return
+    from neurobrix.core.runtime.long_context import choose_yarn, parse_long_context
     from neurobrix.core.runtime_values import max_tokens_of
     source = "its context window; shorten the prompt or lower --max-tokens"
+    lc = parse_long_context(defaults)
+    if lc is not None and lc["method"] == "yarn":
+        plan = choose_yarn(defaults, seq_len, asked_max_tokens, rope_factor=rope_factor, max_context=max_context)
+        eff_window = plan.window if plan is not None else window
+        if asked_max_tokens is not None:
+            refuse_past_reach("this prompt needs", seq_len, int(asked_max_tokens), "the model", eff_window, source)
+        else:
+            decode_bound(seq_len, eff_window, source, None)
+        return
     mt = max_tokens_of({"global.max_tokens": asked_max_tokens}, defaults or {}, open_bound=lambda: None)
     if mt is not None:
         refuse_past_reach("this prompt needs", seq_len, int(mt), "the model", window, source)
@@ -253,7 +264,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
                       system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None,
                       chat_mode: Optional[bool] = None, max_context: Optional[int] = None,
                       tokenizer=None, check_window: bool = True,
-                      documents=None, controls=None) -> Optional[int]:
+                      documents=None, controls=None, rope_factor: Optional[float] = None) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
     variables), or for a next-token diffusion (its speakers' lines and voices); None for another flow. Prism's `seq_len`; any
@@ -278,5 +289,5 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
         seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice), defaults, enable_thinking, system,
                                 chat_mode=chat_mode, tokenizer=tokenizer, documents=documents, controls=controls)
     if check_window:
-        refuse_past_window(seq_len, defaults, asked, max_context=max_context)
+        refuse_past_window(seq_len, defaults, asked, max_context=max_context, rope_factor=rope_factor)
     return seq_len

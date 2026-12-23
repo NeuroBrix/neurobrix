@@ -89,6 +89,7 @@ class InputConfig:
     # Explicit KV cache context cap (`--max-context`): bounds serving/run KV cache planning and session reach to
     # min(max_context, model max_position_embeddings). None: uncapped (model's full declared window).
     max_context: Optional[int] = None
+    rope_factor: Optional[float] = None
     # The tokens the request decodes at most (`--max-tokens` as given), whatever the flow and its inputs: what Prism's
     # time estimate counts generated tokens by (`max_tokens` above prices a cache floor and is None for a request with
     # an image, video or audio input - granite-speech's 32 tokens were estimated as the package's 448, 2026-11-03).
