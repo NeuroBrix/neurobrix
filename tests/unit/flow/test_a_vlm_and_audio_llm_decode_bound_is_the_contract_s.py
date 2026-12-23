@@ -54,6 +54,9 @@ def test_no_flow_reads_an_alias_or_an_engine_number(name):
         literals = [n.value for n in ast.walk(site.value) if isinstance(n, ast.Constant)
                     and isinstance(n.value, int) and id(n) not in indices]
         assert literals == [], (name, site.lineno, literals)
+        axes = [s.slice.value for s in ast.walk(site.value) if isinstance(s, ast.Subscript)
+                and isinstance(s.value, ast.Attribute) and s.value.attr == "shape"]
+        assert set(axes) <= {1}, (name, site.lineno, axes)          # [1, rows, width]: the prompt's rows
 
 
 DEFAULTS = {"max_tokens": None, "lm_config": {"max_position_embeddings": 4096}}
@@ -83,7 +86,9 @@ def _plan(held):
 
 def test_a_null_bound_stops_where_the_plan_s_cache_ends():
     assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
-    assert window_bound(DEFAULTS, 1000, plan=_plan(9000)) == 3096
+    assert window_bound(DEFAULTS, 1000, plan=_plan(4000)) == 3000
+    assert window_bound(DEFAULTS, 1000, plan=_plan(4500)) == window_bound(DEFAULTS, 1000, plan=_plan(9000)) == 3096
+    assert window_bound(DEFAULTS, 1000, plan=_plan(1001)) == 1
     assert window_bound(DEFAULTS, 1000, plan=SimpleNamespace(kv_cache_plan=None)) == 3096
     assert window_bound(DEFAULTS, 1000, times=2, plan=_plan(3500)) == 2000
     with pytest.raises(RuntimeError, match="fills the 1000 positions the plan's cache holds"):

@@ -134,15 +134,15 @@ def window_bound(defaults, prompt_length, times=None, plan=None):
     bound = window - n
     if times is not None:
         bound = min(bound, int(times) * n)
-    held = getattr(getattr(plan, "kv_cache_plan", None), "max_cache_len", None)
-    if bound > 0 and held is not None and held - n < bound:
-        if held <= n:
-            raise RuntimeError(f"ZERO FALLBACK: a prompt of {n} tokens fills the {held} positions the plan's cache holds; "
-                               f"nothing can be generated.")
-        return held - n
     if bound <= 0:
         raise MissingRuntimeValue(
             f"ZERO FALLBACK (red line 23): a prompt of {n} tokens leaves no room in the declared window "
             f"lm_config.max_position_embeddings = {window}" + (f" (max_length_times {times})" if times is not None
                                                               else "") + "; nothing can be generated.")
-    return bound
+    held = getattr(getattr(plan, "kv_cache_plan", None), "max_cache_len", None)
+    if held is None:
+        return bound
+    if held <= n:
+        raise RuntimeError(f"ZERO FALLBACK: a prompt of {n} tokens fills the {held} positions the plan's cache holds; "
+                           f"nothing can be generated.")
+    return min(bound, held - n)
