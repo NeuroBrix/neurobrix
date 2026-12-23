@@ -89,12 +89,13 @@ def test_a_whole_component_cuts_the_convolutions_over_its_budget():
         return uid, {"op_type": "aten::convolution", "input_tensor_ids": [uid + "x", uid + "w"], "attributes": at}, x, w
     graph = {"ops": {}, "tensors": {}, "execution_order": []}
     for uid, op, x, w in (conv("big", BIG, WEIGHT, padding=[0, 1, 1]), conv("small", (1, 16, 5, 30, 52), (16, 16, 3, 3, 3)),
-                          conv("flat", (1, 128, 480, 832), (128, 128, 3, 3)), conv("turned", BIG, WEIGHT, transposed=True)):
+                          conv("flat", (1, 128, 480, 832), (128, 128, 3, 3)), conv("turned", BIG, WEIGHT, padding=[0, 1, 1], transposed=True)):
         graph["ops"][uid] = op
         graph["tensors"].update({uid + "x": {"shape": x}, uid + "w": {"shape": w}})
         graph["execution_order"].append(uid)
     graph["ops"]["add"] = {"op_type": "aten::add", "input_tensor_ids": ["bigx", "bigx"]}
-    graph["ops"]["mix"] = {"op_type": "aten::matmul", "input_tensor_ids": ["bigx", "bigw"]}      # five axes, and no convolution
+    graph["ops"]["mix"] = {"op_type": "aten::matmul", "input_tensor_ids": ["bigx", "bigw"],         # five axes, and no convolution
+                           "attributes": {"padding": [0, 1, 1]}}
     graph["ops"]["fed"] = {"op_type": "aten::convolution", "input_tensor_ids": ["bigx"]}         # its weight is no tensor
     graph["execution_order"] += ["add", "mix", "fed"]
     sized = SimpleNamespace(_resolve_shape=lambda meta, symbols: meta["shape"])
@@ -239,8 +240,8 @@ def test_a_tile_s_stream_takes_the_longest_chunks_that_fit(tmp_path, monkeypatch
     s, container, memory = _solver("triton", tmp_path, monkeypatch, (60, 90))
     s._planned_profile = profile = load_profile("v100-32g")
     monkeypatch.setattr(s, "_stream_declaration", lambda c, name: {"states": []})
-    monkeypatch.setattr(s, "_tile_budget", lambda name, beside: 77 * MB)
-    rooms = []
+    rooms, held = [], []
+    monkeypatch.setattr(s, "_tile_budget", lambda name, beside: held.append(beside) or 77 * MB)
 
     def stream(container, name, room):
         rooms.append(room)
@@ -250,6 +251,23 @@ def test_a_tile_s_stream_takes_the_longest_chunks_that_fit(tmp_path, monkeypatch
     monkeypatch.setattr(s, "_temporal_stream", stream)
     s._declared_streams(container, memory, profile)
     assert s._component_tiling["vae"]["tile_stream"] == schedule and rooms == [77 * MB, None][:asked]
+    assert held == [s._component_tiling["vae"]["tiled_activation_bytes"] - (70 if fits else 99) * MB]     # its ends and its seam
+
+
+def test_the_solver_prices_a_component_s_two_bytes_as_its_own_half(tmp_path, monkeypatch):
+    s, _container, _memory = _solver("triton", tmp_path, monkeypatch, (60, 90))
+    priced = s._conv3d_workspace(_v100(), "bfloat16", ["cut"])
+    assert priced._names[2] == "bfloat16" and priced._chunked == {"cut"}
+
+
+@pytest.mark.parametrize("unmeasured", [set(), {"vae"}])
+def test_the_solver_s_refusal_names_the_components_it_never_measured(tmp_path, monkeypatch, unmeasured):
+    s, _container, memory = _solver("triton", tmp_path, monkeypatch, (60, 90))
+    s._unmeasured = unmeasured
+    card = SimpleNamespace(device_string="cuda:0", capacity_mb=300.0, spec=SimpleNamespace(has_unified_memory=False))
+    with pytest.raises(RuntimeError, match="No plan fits") as refused:
+        s._fail_error(list(memory.items()), [card], host_mb=1000.0)
+    assert ("`neurobrix calibrate`" in str(refused.value)) is bool(unmeasured)
 
 
 def test_a_refusal_says_what_was_never_measured(monkeypatch):
