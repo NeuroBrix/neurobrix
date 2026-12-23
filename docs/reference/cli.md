@@ -608,6 +608,7 @@ neurobrix upscale [options]
 | `--pad-size` `PAD_SIZE` | - | Edge pad size override for patch-based upscalers |
 | `--fps` `FPS` | - | Output frame rate override when upscaling a video |
 | `--face-enhance` | off | Enhance faces via flow.face_enhancement companion container (default: off) |
+| `--seed` `SEED` | - | Random seed for stochastic companion stages such as --face-enhance |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## calibrate

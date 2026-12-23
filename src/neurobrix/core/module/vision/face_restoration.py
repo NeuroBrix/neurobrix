@@ -219,16 +219,16 @@ def paste_restored_faces(
     """Steps E & G + V3 fixes #1 (16-bit * 257) and #2 (greyscale 3ch background)."""
     orig_h, orig_w = orig_im.shape[:2]
     target_h, target_w = int(orig_h * outscale), int(orig_w * outscale)
-    bg_interp = cv2_interp(paste_cfg["background_resample"], where="face_restoration.paste")
     back = np.asarray(bg_im)
     if back.shape[:2] != (target_h, target_w):
+        bg_interp = cv2_interp(paste_cfg["background_resample"], where="face_restoration.paste")
         back = _cv2().resize(back, (target_w, target_h), interpolation=bg_interp)
     # V3 fix #2: greyscale background -> 3 equal channels
     if back.ndim == 2:
         back = np.repeat(back[:, :, None], 3, axis=2)
     is_16bit = (orig_im.dtype == np.uint16) or (back.size > 0 and float(back.max()) > 256.0)
     back_f = back.astype(np.float64)
-    warp_interp = cv2_interp(paste_cfg["resample"], where="face_restoration.paste")
+    warp_interp = cv2_interp(paste_cfg["resample"], where="face_restoration.paste") if restored_items else 0
     offset = float(paste_cfg["center_offset"])
 
     for M, face_bgr_u8, mask_f in restored_items:

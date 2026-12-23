@@ -231,6 +231,7 @@ def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_h
     n = int(getattr(args, "num_images", None) or 1)
     if family != "image" or n <= 1:
         saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
+        _maybe_run_cold_face_enhance(args, pkg, family, saved, mode)
         print(f"SAVED: {saved}")
         return
     eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
@@ -779,12 +780,37 @@ def _request_decode_tokens(args, flow, mode):
     return getattr(args, "max_tokens", None)
 
 
+def _maybe_run_cold_face_enhance(args, pkg, family, saved_path, execution_mode) -> None:
+    if family != "upscaler" or not getattr(args, "face_enhance", False) or not getattr(args, "input_image", None):
+        return
+    import cv2
+    from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec, run_face_enhancement_companion
+    from neurobrix.core.module.vision.upscale_pipeline import container_upscale_scale
+    if parse_face_enhancement_spec(pkg.topology) is None:
+        return
+    orig_bgr = cv2.imread(str(args.input_image), cv2.IMREAD_UNCHANGED)
+    bg_bgr = cv2.imread(str(saved_path), cv2.IMREAD_UNCHANGED)
+    if orig_bgr is None or bg_bgr is None:
+        return
+    outscale = float(args.outscale) if getattr(args, "outscale", None) is not None else float(container_upscale_scale(pkg.cache_path, pkg.topology))
+    res = run_face_enhancement_companion(
+        orig_bgr, bg_bgr, outscale, pkg.cache_path, pkg.topology,
+        requested=True, mode=execution_mode or "compiled", device=getattr(args, "device", "cpu") or "cpu",
+        seed=getattr(args, "seed", None),
+    )
+    cv2.imwrite(str(saved_path), res)
+
+
 def _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num_frames, execution_mode):
-    if (pkg.manifest or {}).get("family") == "preparer" or (pkg.topology.get("flow") or {}).get("type") == "picture_preparation":
+    _fam = (pkg.manifest or {}).get("family")
+    _ft = (pkg.topology.get("flow") or {}).get("type")
+    if _fam in ("preparer", "restorer") or _ft in ("picture_preparation", "face_restoration"):
         if getattr(args, "video", None):
             inputs["global.video_path"] = args.video
         if getattr(args, "input_image", None):
             inputs["global.image_path"] = args.input_image
+        if getattr(args, "outscale", None) is not None:
+            inputs["global.outscale"] = float(args.outscale)
     model = pkg.manifest.get("model_name") or "the container"
     vace_vid = getattr(args, "video", None)
     if getattr(args, "control_task", None):

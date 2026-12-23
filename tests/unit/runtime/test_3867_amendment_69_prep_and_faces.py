@@ -651,3 +651,181 @@ def test_carbon_preaudit_run_stream_creator_exact_and_standalone_preparer_doors(
     m_rest = Model(name="rest", family="restorer", topology={"flow": {"type": "face_restoration"}}, defaults={}, cache_path=None)
     _, drop_r, _ = settle(m_rest, {"input_image": "a.png"})
     assert "input_image" not in drop_r
+
+
+def test_creator_executed_reference_vectors_no_external_files():
+    """QA Precision #5: embedded numerical vectors produced by executing real creator code (RAFT, GrayAnnotator, YOLOX)."""
+    import hashlib
+
+    rng = np.random.default_rng(123)
+    fl = (rng.standard_normal((8, 12, 2)) * 3.0).astype(np.float32)
+    fw = decode_preparation_result(fl.transpose(2, 0, 1)[None], _raft_prep(), {})
+    assert hashlib.sha256(fw.tobytes()).hexdigest() == "a8fc9c2329c0e99239254283f8bfc2a8f1e7b82e75e69aee00e642e5ed561a86"
+    assert fw[0, 0].tolist() == [157, 210, 255] and fw[4, 6].tolist() == [255, 190, 76]
+
+    # YOLOX boxes vs onnxdet.py creator vector
+    yolox_prep = {
+        "pictures": 1, "channel_order": "bgr",
+        "fit": [{"method": "letterbox", "height": 64, "width": 64, "value": 114, "resample": "opencv_linear"}],
+        "divide": None, "mean": None, "std": None,
+        "gives": {"method": "boxes", "strides": [8, 16, 32], "score_threshold": 0.1,
+                  "nms_threshold": 0.45, "areas_hold_their_edge": True, "kept_score": 0.3, "kept_class": 0},
+    }
+    fake_p = np.zeros((1, 8 * 8 + 4 * 4 + 2 * 2, 85), dtype=np.float32)
+    fake_p[0, 10, :4] = [0.25, 0.5, 1.0, 1.5]
+    fake_p[0, 10, 4] = 0.9
+    fake_p[0, 10, 5] = 0.8
+    boxes = decode_preparation_result(fake_p, yolox_prep, {"letterbox_hw": (64, 64), "letterbox_ratio": 1.0})
+    assert np.allclose(boxes[0], [7.126872, -5.926756, 28.873127, 29.926756], atol=1e-5)
+
+    # GrayAnnotator creator vector (when cv2 available)
+    if cv2 is not None:
+        pic = rng.integers(0, 256, (4, 4, 3), dtype=np.uint8)
+        gr = compute_opencv_bgr_to_grey([pic])[0]
+        assert hashlib.sha256(gr.tobytes()).hexdigest() == "92c289f6b87421caaec5893658d2e360e582be87026f15f194905acd7eca877b"
+
+
+def test_triton_handlers_execute_in_torch_free_env_without_seed(tmp_path, monkeypatch):
+    """Carbon Point 1 & 2: BOTH Triton handlers execute in nbx_notorch (zero torch!) and auto-seed when seed is None."""
+    from nbxtensor import DType
+    import neurobrix.triton.flow.picture_preparation as tr_prep_mod
+    from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
+    from neurobrix.triton.flow.picture_preparation import TritonPicturePreparationHandler
+    from tests.unit.host_tensor import _rounded
+
+    # Verify HostTensor bfloat16 rounding pure-NumPy handles ties-to-even, -0.0, inf, NaN
+    bf = _rounded(np.array([0.0, -0.0, 1.0, 3.14159265, float("inf"), float("nan")], dtype=np.float32), "bfloat16")
+    assert np.isfinite(bf[:4]).all() and np.isinf(bf[4]) and np.isnan(bf[5])
+
+    monkeypatch.setattr(tr_prep_mod, "from_numpy", lambda a, device=None: _HostNBX(a, DType.float32))
+    monkeypatch.setattr(tr_prep_mod, "release_flow_memory", lambda dev: None)
+
+    # 1. TritonPicturePreparationHandler (line_map needs zero cv2, runs in nbx_notorch!)
+    line_prep = {
+        "pictures": 1, "channel_order": "rgb", "fit": [], "divide": 255.0, "mean": None, "std": None,
+        "gives": {"method": "line_map", "rounding": "floor"},
+    }
+    topo_p = {"flow": {"type": "picture_preparation", "order": ["model"], "preparation": line_prep},
+              "components": {"model": {"inputs": ["pixel_values"], "outputs": ["lines"]}}}
+    fr_in = np.full((16, 16, 3), 128, dtype=np.uint8)
+    ctx_p = _fake_flow_ctx(topo_p, {"model": object()}, {"global.preparation_frames": [fr_in]}, dtype=DType.float32)
+    h_p = _make_handler(TritonPicturePreparationHandler, ctx_p, {
+        "model": lambda r: {"lines": _HostNBX(np.full((1, 1, 16, 16), 0.5, dtype=np.float32), DType.float32)},
+    })
+    out_p = h_p.execute()
+    assert out_p["global.prepared_frames"][0].shape == (16, 16, 3) and int(out_p["global.prepared_frames"][0][0, 0, 0]) == 127
+
+    # 2. TritonFaceRestorationHandler WITHOUT global.seed (auto-seeds cleanly, zero torch!)
+    spec = _face_spec()
+    topo_f = {
+        "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": spec},
+        "components": {
+            "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
+        },
+    }
+    orig = np.full((32, 32, 3), 100, dtype=np.uint8)
+    bg = np.full((32, 32, 3), 100, dtype=np.uint8)
+    # 32x32 priors = 42; 0 faces (score=0) -> runs detector + paste without cv2.resize
+    ctx_f = _fake_flow_ctx(
+        topo_f,
+        {"face_detector": object(), "face_restorer": object(), "face_parser": object()},
+        {"global.orig_image": orig, "global.background_image": bg, "global.outscale": 1.0},
+        dtype=DType.float32,
+    )
+    h_f = _make_handler(TritonFaceRestorationHandler, ctx_f, {
+        "face_detector": lambda r: {
+            "boxes": _HostNBX(np.zeros((1, 42, 4), dtype=np.float32), DType.float32),
+            "scores": _HostNBX(np.zeros((1, 42, 2), dtype=np.float32), DType.float32),
+            "landmarks": _HostNBX(np.zeros((1, 42, 10), dtype=np.float32), DType.float32),
+        },
+        "face_restorer": lambda r: {"restored": _HostNBX(np.zeros((1, 3, 512, 512), dtype=np.float32), DType.float32)},
+        "face_parser": lambda r: {"logits": _HostNBX(np.zeros((1, 19, 512, 512), dtype=np.float32), DType.float32)},
+    })
+    out_f = h_f.execute()
+    assert isinstance(out_f["global.seed"], int)
+    assert out_f["global.restored_image"].shape == (32, 32, 3)
+
+
+def test_carbon_points_3_4_5_standalone_preparer_http_restorer_and_cold_run_face_enhance(tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    torch = pytest.importorskip("torch")
+    from nbxtensor import DType
+    import neurobrix.triton.flow.picture_preparation as tr_prep_mod
+    from neurobrix.cli.commands.run import _maybe_run_cold_face_enhance
+    from neurobrix.pytorch.core.runtime.output_dispatch import save_output as pt_save
+    from neurobrix.serving.openai_api import routes
+    from neurobrix.triton.core.runtime.output_dispatch import save_output as tr_save
+    from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
+
+    # Point 3: HTTP POST /v1/videos/generations on standalone preparer (no prompt, 12 FPS preserved!)
+    vid_in = tmp_path / "in12.mp4"
+    write_preparation_media([np.full((32, 32, 3), 90, dtype=np.uint8)] * 4, vid_in, fps=12.0, is_video=True)
+    b64_vid = base64.b64encode(vid_in.read_bytes()).decode("ascii")
+    captured_vid = {}
+
+    def _fake_binary(door, handler, ep, mode, params, ext):
+        captured_vid.update(params)
+        out_mp4 = tmp_path / "out12.mp4"
+        frames, fps, is_v = read_preparation_media(params["video_path"])
+        write_preparation_media(compute_opencv_bgr_to_grey(frames), out_mp4, fps=fps, is_video=is_v)
+        return out_mp4.read_bytes()
+
+    monkeypatch.setattr(routes, "_binary", _fake_binary)
+    fake_eng = SimpleNamespace(
+        model_name="prep_vid", family="preparer",
+        package=SimpleNamespace(manifest={"family": "preparer", "model_name": "prep_vid"}, topology={"flow": {"type": "picture_preparation"}}, defaults={}, cache_path=tmp_path),
+        capabilities=lambda: {"family": "preparer", "modes": ["image", "video"]},
+    )
+    door = SimpleNamespace(daemon=SimpleNamespace(_engine=fake_eng, served_name=lambda: "prep_vid"), spool_root=tmp_path)
+    resp = routes.videos_generations(door, None, {"model": "prep_vid", "video": f"data:video/mp4;base64,{b64_vid}", "response_format": "b64_json"})
+    out_bytes = base64.b64decode(resp["data"][0]["b64_json"])
+    chk_mp4 = tmp_path / "chk.mp4"
+    chk_mp4.write_bytes(out_bytes)
+    rd_f, rd_fps, rd_v = read_preparation_media(chk_mp4)
+    assert rd_v and len(rd_f) == 4 and abs((rd_fps or 0) - 12.0) < 0.1
+
+    # Point 4: Standalone restorer via global.image_path + save_output in both branches
+    in_face = tmp_path / "f.png"
+    cv2.imwrite(str(in_face), np.full((32, 32, 3), 110, dtype=np.uint8))
+    monkeypatch.setattr(tr_prep_mod, "from_numpy", lambda a, device=None: _HostNBX(a, DType.float32))
+    monkeypatch.setattr(tr_prep_mod, "release_flow_memory", lambda dev: None)
+    topo_r = {
+        "flow": {"type": "face_restoration", "order": ["face_detector", "face_restorer", "face_parser"], "face_restoration": _face_spec()},
+        "components": {
+            "face_detector": {"inputs": ["image"], "outputs": ["boxes", "scores", "landmarks"]},
+            "face_restorer": {"inputs": ["image"], "outputs": ["restored"]},
+            "face_parser": {"inputs": ["image"], "outputs": ["logits"]},
+        },
+    }
+    ctx_r = _fake_flow_ctx(
+        topo_r, {"face_detector": object(), "face_restorer": object(), "face_parser": object()},
+        {"global.image_path": str(in_face), "global.outscale": 2.0}, dtype=DType.float32,
+    )
+    h_r = _make_handler(TritonFaceRestorationHandler, ctx_r, {
+        "face_detector": lambda r: {
+            "boxes": _HostNBX(np.zeros((1, 42, 4), dtype=np.float32), DType.float32),
+            "scores": _HostNBX(np.zeros((1, 42, 2), dtype=np.float32), DType.float32),
+            "landmarks": _HostNBX(np.zeros((1, 42, 10), dtype=np.float32), DType.float32),
+        },
+        "face_restorer": lambda r: {"restored": _HostNBX(np.zeros((1, 3, 512, 512), dtype=np.float32), DType.float32)},
+        "face_parser": lambda r: {"logits": _HostNBX(np.zeros((1, 19, 512, 512), dtype=np.float32), DType.float32)},
+    })
+    out_r = h_r.execute()
+    assert out_r["global.restored_image"].shape == (64, 64, 3)
+    s_pt = pt_save(out_r, str(tmp_path / "r_pt.png"), "restorer", None, None)
+    s_tr = tr_save(out_r, str(tmp_path / "r_tr.png"), "restorer", None, None)
+    assert np.array_equal(cv2.imread(s_pt), cv2.imread(s_tr))
+
+    # Point 5: cold nbx run <upscaler> --face-enhance calls run_face_enhancement_companion
+    import neurobrix.core.module.vision.face_restoration as fr_mod
+    called = []
+    monkeypatch.setattr(fr_mod, "run_face_enhancement_companion", lambda *a, **k: (called.append(k) or a[1]))
+    pkg_u = SimpleNamespace(
+        cache_path=tmp_path,
+        topology={"flow": {"type": "forward_pass", "face_enhancement": {"container": "GFPGANv1.3", "default": False}}},
+    )
+    args_u = SimpleNamespace(face_enhance=True, input_image=str(in_face), outscale=2.0, device="cpu", seed=7)
+    _maybe_run_cold_face_enhance(args_u, pkg_u, "upscaler", s_pt, "compiled")
+    assert len(called) == 1 and called[0]["requested"] is True and called[0]["seed"] == 7

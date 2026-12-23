@@ -516,18 +516,25 @@ class InferenceEngine:
             inputs["global.chat_mode"] = kwargs["chat_mode"]
         if "seed" in kwargs and kwargs["seed"] is not None:
             inputs["global.seed"] = kwargs["seed"]
+        self._attach_visual_request_inputs(inputs, kwargs, cache_path, _vid_path, _mask_path)
+        kwargs.refuse_unread(also_read=("prompt",))
+        return inputs, _upscale_orig_hw
+
+    def _attach_visual_request_inputs(self, inputs, kwargs, cache_path, _vid_path, _mask_path) -> None:
         from neurobrix.core.module.vision.vace_inputs import prepare_vace_inputs
         _defaults = self._pkg.defaults or {}
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
-        if getattr(self, "_family", None) == "preparer" or (self._pkg.topology.get("flow") or {}).get("type") == "picture_preparation":
+        _flow_t = (self._pkg.topology.get("flow") or {}).get("type")
+        if getattr(self, "_family", None) in ("preparer", "restorer") or _flow_t in ("picture_preparation", "face_restoration"):
             if _vid_path:
                 inputs["global.video_path"] = _vid_path
             if kwargs.get("image_path"):
                 inputs["global.image_path"] = kwargs["image_path"]
-            kwargs.refuse_unread(also_read=("prompt",))
-            return inputs, _upscale_orig_hw
+            if kwargs.get("outscale") is not None:
+                inputs["global.outscale"] = float(kwargs["outscale"])
+            return
         if kwargs.get("control_task"):
             from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task
             _vid_path = apply_vace_control_task(
@@ -547,8 +554,6 @@ class InferenceEngine:
                 from neurobrix.core.runtime.size_policy import condition_image_fit_of
                 fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
                 inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
-        kwargs.refuse_unread(also_read=("prompt",))
-        return inputs, _upscale_orig_hw
 
     def _plan_for(self, params: Dict[str, Any]) -> None:
         """The plan of a request, before its first step: the one in force when the request's axes are its own, else the

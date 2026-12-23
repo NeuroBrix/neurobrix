@@ -619,6 +619,8 @@ def _add_upscale_subparser(subparsers):
                                 help='Output frame rate override when upscaling a video')
     upscale_parser.add_argument('--face-enhance', action='store_true', default=False, dest='face_enhance',
                                 help='Enhance faces via flow.face_enhancement companion container (default: off)')
+    upscale_parser.add_argument('--seed', type=int, default=None,
+                                help='Random seed for stochastic companion stages such as --face-enhance')
 
 
 def _add_autotune_subparser(subparsers):

@@ -1173,7 +1173,7 @@ def videos_generations(door, handler, body) -> Any:
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
-    if served.family != "video":
+    if served.family not in ("video", "preparer"):
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
     if body.get("input_video") is not None and body.get("video") is not None:
         raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
@@ -1184,7 +1184,7 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.unsupported("response_format", "only b64_json or mp4")
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
-    params: Dict[str, Any] = {"prompt": body["prompt"]}
+    params: Dict[str, Any] = {"prompt": body.get("prompt") or ""}
     if body.get("strength") is not None:
         params["strength"] = body["strength"]
     media_in = [(k, dst, kind, ext) for k, dst, kind, ext in _VIDEO_MEDIA if body.get(k) is not None]

@@ -210,7 +210,10 @@ def _maybe_enhance_faces(
 ) -> np.ndarray:
     if not topology or not options.get("face_enhance"):
         return bg_rgb
-    from neurobrix.core.module.vision.face_restoration import run_face_enhancement_companion
+    from neurobrix.core.module.vision.face_restoration import parse_face_enhancement_spec, run_face_enhancement_companion
+    if parse_face_enhancement_spec(topology) is None:
+        log.info("Note: --face-enhance ignored (container declares no flow.face_enhancement).")
+        return bg_rgb
     bg_bgr = _rgb_to_bgr_preserve_alpha(bg_rgb)
     out_bgr = run_face_enhancement_companion(
         orig_bgr, bg_bgr, eff_outscale, cache_path, topology,

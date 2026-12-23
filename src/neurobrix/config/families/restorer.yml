@@ -9,7 +9,8 @@ execution:
 
 inputs:
   required: ["--input-image"]
-  optional: []
+  optional:
+    - flag: "--outscale"
 
 modes:
   supported: ["image"]

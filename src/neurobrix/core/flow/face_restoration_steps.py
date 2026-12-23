@@ -1,10 +1,12 @@
 """Shared torch-free execution steps for `flow.type: face_restoration` (Amendment 69).
 
 Subclassed by `pytorch/core/flow/face_restoration.py` and `triton/flow/face_restoration.py`,
-which supply `_to_device_tensor`, `_to_host_numpy`, `_arm_face_stream`, `_draw_face_noises`, and `_release_memory`.
+which supply `_to_device_tensor`, `_to_host_numpy`, `_make_noise_drawer`, and `_release_memory`.
 """
 from __future__ import annotations
 
+import logging
+import secrets
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -13,6 +15,42 @@ from neurobrix.core.module.vision.face_restoration import (
     parse_face_restoration_spec,
     run_face_restoration_pipeline,
 )
+from neurobrix.core.module.vision.picture_preparation import cv2_interp
+
+_log = logging.getLogger(__name__)
+
+
+def _resolve_standalone_inputs(
+    resolved: Dict[str, Any],
+    defaults: Optional[Dict[str, Any]],
+    spec: Dict[str, Any],
+) -> Tuple[np.ndarray, np.ndarray, float]:
+    orig_im = resolved.get("global.orig_image")
+    bg_im = resolved.get("global.background_image")
+    outscale = resolved.get("global.outscale")
+    if orig_im is None:
+        image_path = resolved.get("global.image_path") or resolved.get("global.input_path")
+        if not image_path:
+            raise RuntimeError(
+                "ZERO FALLBACK: face_restoration requires global.orig_image or --input-image."
+            )
+        import cv2
+        orig_im = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+        if orig_im is None:
+            raise RuntimeError(f"ZERO FALLBACK: face_restoration could not read image {str(image_path)!r}.")
+    if outscale is None:
+        raw_d = (defaults or {}).get("outscale")
+        outscale = float(raw_d) if raw_d is not None else 1.0
+    else:
+        outscale = float(outscale)
+    if bg_im is None:
+        th, tw = int(orig_im.shape[0] * outscale), int(orig_im.shape[1] * outscale)
+        if (th, tw) == orig_im.shape[:2]:
+            bg_im = orig_im.copy()
+        else:
+            import cv2
+            bg_im = cv2.resize(orig_im, (tw, th), interpolation=cv2_interp(spec["paste"]["background_resample"]))
+    return orig_im, bg_im, outscale
 
 
 class FaceRestorationSteps:
@@ -104,14 +142,16 @@ class FaceRestorationSteps:
         model = (self.ctx.pkg.manifest or {}).get("model_name", "the container")
         spec = parse_face_restoration_spec(topology, model=model)
         resolved = self.ctx.variable_resolver.resolved
-        orig_im, bg_im, outscale = resolved.get("global.orig_image"), resolved.get("global.background_image"), resolved.get("global.outscale")
-        if orig_im is None or bg_im is None or outscale is None:
-            raise RuntimeError("ZERO FALLBACK: face_restoration requires global.orig_image, global.background_image, and global.outscale.")
+        orig_im, bg_im, outscale = _resolve_standalone_inputs(resolved, getattr(self.ctx.pkg, "defaults", None), spec)
         det_comp, rest_comp, parse_comp = spec["detection"]["component"], spec["restoration"]["component"], spec["parsing"]["component"]
         for c in (det_comp, rest_comp, parse_comp):
             if c not in self.ctx.executors:
                 raise RuntimeError(f"ZERO FALLBACK: face_restoration component {c!r} has no executor.")
         seed = resolved.get("global.seed")
+        if seed is None and spec["restoration"]["noise"] == "standard_normal":
+            seed = secrets.randbelow(2 ** 32)
+            resolved["global.seed"] = seed
+            _log.info("[Seed] neither the request nor the model names a seed: this request runs under %d (ask for seed %d to make the same output again)", seed, seed)
         drawer = resolved.get("global.face_noise_drawer") or self._make_noise_drawer(int(seed) if seed is not None else None)
         try:
             result = run_face_restoration_pipeline(
