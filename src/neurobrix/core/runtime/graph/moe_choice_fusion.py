@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Dict, List, NamedTuple, Optional, Set
 
-from ..op_arguments import adds_unscaled, graph_argument
+from ..op_arguments import adds_unscaled, op_argument, optional_argument
 
 _log = logging.getLogger(__name__)
 
@@ -107,13 +107,13 @@ def _sargs(op: Dict[str, Any]) -> List[Any]:
 
 def topk_k(op: Dict[str, Any]) -> Optional[int]:
     """Extract integer k from an ``aten::topk`` op."""
-    k = graph_argument(op.get("attributes") or {}, "k", 1, None)
+    k = op_argument(op.get("attributes") or {}, "k", 1, op="aten::topk", when_none=None)
     return k if isinstance(k, int) else None
 
 
 def _topk_largest(op: Dict[str, Any]) -> bool:
     """Return True unless ``aten::topk`` explicitly specifies ``largest=False``."""
-    return bool(graph_argument(op.get("attributes") or {}, "largest", 3, True))
+    return bool(op_argument(op.get("attributes") or {}, "largest", 3, op="aten::topk", when_none=True))
 
 
 def _is_param_tid(tensors: Dict[str, Any], tid: Optional[str]) -> bool:
@@ -298,8 +298,8 @@ def _parse_renorm_pair(ops, consumer_map, w_tid: str, wcs: List[str], routing_op
     sum_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::sum")
     div_uid = next(u for u in wcs if ops[u]["op_type"] == "aten::div")
     sattrs = ops[sum_uid].get("attributes", {})
-    dims = graph_argument(sattrs, "dim", 1, None)
-    keep = graph_argument(sattrs, "keepdim", 2, False)
+    dims = optional_argument(sattrs, "dim", 1)
+    keep = bool(optional_argument(sattrs, "keepdim", 2))
     if dims not in ([-1], [1], -1, 1) or keep is not True:
         return declined_cls(f"gathered weights summed over {dims} keepdim={keep}, not renormalised")
     sum_out = ops[sum_uid]["output_tensor_ids"][0]
@@ -537,7 +537,7 @@ def _walk_gmm_combine_exit(ops, tensors, consumer_map, producer_map, weights_tid
     sum_uid = _only_consumer(consumer_map, ops[unflat_uid]["output_tensor_ids"][0])
     if sum_uid is None or ops.get(sum_uid, {}).get("op_type") != "aten::sum":
         return declined_cls("reshaped expert output is not summed over top_k")
-    if graph_argument(ops[sum_uid].get("attributes", {}), "dim", 1, None) not in ([1], 1):
+    if optional_argument(ops[sum_uid].get("attributes", {}), "dim", 1) not in ([1], 1):
         return declined_cls("expert combine sum is not over dim=1")
     interior.add(sum_uid)
     exit_tid = ops[sum_uid]["output_tensor_ids"][0]

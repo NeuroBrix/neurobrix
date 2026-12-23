@@ -405,11 +405,12 @@ class VQImageGenerator(AutoregressiveGenerator):
                 - codebook_dim: Dimension of VQ embeddings
                 - Plus all AutoregressiveGenerator params
         """
-        # VQ-specific params - DATA-DRIVEN from config
-        self.image_size = config.get("image_size", 384)
-        self.patch_size = config.get("patch_size", 16)
-        self.codebook_size = config.get("codebook_size", 16384)
-        self.codebook_dim = config.get("codebook_dim", 8)
+        # VQ-specific params - required by contract (no model defaults)
+        from neurobrix.core.config.container_contract import read_count
+        self.image_size = read_count(config, "image_size", where="VQImageGenerator config")
+        self.patch_size = read_count(config, "patch_size", where="VQImageGenerator config")
+        self.codebook_size = read_count(config, "codebook_size", where="VQImageGenerator config")
+        self.codebook_dim = read_count(config, "codebook_dim", where="VQImageGenerator config")
 
         # Calculate token count from image size
         num_patches = self.image_size // self.patch_size

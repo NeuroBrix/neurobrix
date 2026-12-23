@@ -24,7 +24,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 from neurobrix.core.aten_names import (
     READ_STRETCHED_IN_PLACE, STORAGE_SHARERS, TORCH_COPIES_APART, TORCH_COPIES_STRETCHED, ZERO_ALLOC_OP_TYPES)
-from neurobrix.core.runtime.op_arguments import graph_argument
+from neurobrix.core.runtime.op_arguments import op_argument
 
 
 def _collect(arg: Any, out: List[str]) -> None:
@@ -143,8 +143,8 @@ class ViewStorage:
 
     @staticmethod
     def _across_the_rows(kind: str, attrs: Dict[str, Any], shape: Sequence[int]) -> bool:
-        dim = int(graph_argument(attrs, "dim", _CUTS[kind], 0))
-        stepped = kind == "aten::slice" and graph_argument(attrs, "step", 4, 1) != 1
+        dim = int(op_argument(attrs, "dim", _CUTS[kind], op=kind, when_none=0))
+        stepped = kind == "aten::slice" and op_argument(attrs, "step", 4, op="aten::slice", when_none=1) != 1
         return stepped or any(int(n) != 1 for n in shape[:dim])
 
     def copied(self, op: Mapping[str, Any]) -> int:

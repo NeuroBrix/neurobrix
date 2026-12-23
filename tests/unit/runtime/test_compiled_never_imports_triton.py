@@ -137,6 +137,7 @@ dit_dag = {
                     {"type": "tensor", "tensor_id": "v_out"},
                     {"type": "scalar", "value": 1.0},
                 ],
+                "kwargs": {"alpha": 1},
             },
         },
     },

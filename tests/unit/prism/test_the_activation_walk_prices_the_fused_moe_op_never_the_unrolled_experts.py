@@ -76,7 +76,7 @@ def _unrolled_moe_layer():
          ("aten.mm::0", _op("aten::mm", ["x2", "rt"], ["logits"], parent="block.0.ffn.router")),
          ("aten._softmax::0", _op("aten::_softmax", ["logits"], ["scores"], parent="block.0.ffn.router")),
          ("aten.topk::0", dict(_op("aten::topk", ["scores"], ["w", "idx"], parent="block.0.ffn.router",
-                                   scalars=[K]), input_shapes=[[T, E]])),
+                                   scalars=[K, -1, True, True]), input_shapes=[[T, E]])),
          ("aten.view::1", _op("aten::view", ["idx"], ["flat"])),
          ("aten.sort::0", _op("aten::sort", ["flat"], ["sorted", "perm"])),
          ("aten.floor_divide::0", _op("aten::floor_divide", ["perm"], ["tok"], scalars=[K])),
@@ -112,7 +112,7 @@ def _unrolled_moe_layer():
           ("aten.sum::0", _op("aten::sum", ["prod"], ["summed"], scalars=[1])),
           ("aten._to_copy::0", _op("aten::_to_copy", ["summed"], ["moe"])),
           ("aten.view::3", _op("aten::view", ["moe"], ["moe2"])),
-          ("aten.add::0", _op("aten::add", ["x2", "moe2"], ["y"], parent="block.0"))]
+          ("aten.add::0", _op("aten::add", ["x2", "moe2"], ["y"], parent="block.0", scalars=[1]))]
     for tid, meta in t.items():
         meta["tensor_id"] = tid
     return {"tensors": t, "ops": dict(o), "execution_order": [u for u, _ in o],

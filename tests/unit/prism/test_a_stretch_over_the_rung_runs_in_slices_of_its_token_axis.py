@@ -68,8 +68,9 @@ def _s(v):
 
 def _op(uid, typ, args):
     ins = [a["tensor_id"] for a in args if isinstance(a, dict) and a.get("type") == "tensor"]
+    kw = {"alpha": 1} if typ == "aten::add" else {}
     return {"op_uid": uid, "op_type": typ, "input_tensor_ids": ins,
-            "output_tensor_ids": [uid + "::out_0"], "attributes": {"args": args, "kwargs": {}}}
+            "output_tensor_ids": [uid + "::out_0"], "attributes": {"args": args, "kwargs": kw}}
 
 
 def _graph():

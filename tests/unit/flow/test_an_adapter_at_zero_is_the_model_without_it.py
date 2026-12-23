@@ -29,8 +29,9 @@ def _graph(adapted: bool) -> dict:
         tensor(out[i], shape, producer_op_uid=uid, output_index=0, output_name="out" if i == len(steps) - 1 else None)
         for tid in ids:
             tensors[tid]["consumer_op_uids"].append(uid)
+        kw = {"alpha": 1} if kind == "add" else {}
         ops[uid] = {"op_uid": uid, "op_type": f"aten::{kind}", "input_tensor_ids": ids, "output_tensor_ids": [out[i]],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": tid} for tid in ids], "kwargs": {}}}
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": tid} for tid in ids], "kwargs": kw}}
     return {"component_name": "lm", "format": "tensor_dag", "version": "0.1", "torch_dtype": "float32",
             "input_names": list(shapes), "tensors": tensors, "ops": ops, "execution_order": list(ops),
             "input_tensor_ids": [f"input::{name}" for name in shapes], "output_tensor_ids": [out[-1]]}

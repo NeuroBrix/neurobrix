@@ -64,7 +64,7 @@ def _minimal_softmax_moe_dag() -> dict:
 
     add_op("softmax", "aten::_softmax", [t("router_logits"), s(-1), s(False)],
            [add_tensor("probs", [T, E])])
-    add_op("topk", "aten::topk", [t("probs"), s(K)],
+    add_op("topk", "aten::topk", [t("probs"), s(K), s(-1), s(True), s(True)],
            [add_tensor("scores", [T, K]), add_tensor("idx", [T, K], "int64")])
     add_op("sum.0", "aten::sum", [t("scores"), l([-1]), s(True)],
            [add_tensor("ssum", [T, 1])])

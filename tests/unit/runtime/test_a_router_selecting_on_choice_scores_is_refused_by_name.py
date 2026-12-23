@@ -82,10 +82,10 @@ def grouped_router(n_group, topk_group, bias=True, sigmoid=True):
         op("softmax", "aten::_softmax", [_t("logits"), _s(-1), _s(False)], [tensor("S", [T, E])])
     choice = "S"
     if bias:
-        op("add.bias", "aten::add", [_t("S"), _t(b_r)], [tensor("C", [T, E])])
+        op("add.bias", "aten::add", [_t("S"), _t(b_r), _s(1)], [tensor("C", [T, E])])
         choice = "C"
     op("view.g", "aten::view", [_t(choice), _l([-1, n_group, Eg])], [tensor("Cg", [T, n_group, Eg])])
-    op("topk.in", "aten::topk", [_t("Cg"), _s(2), _s(-1)],
+    op("topk.in", "aten::topk", [_t("Cg"), _s(2), _s(-1), _s(True), _s(True)],
        [tensor("tv", [T, n_group, 2]), tensor("ti", [T, n_group, 2], "int64")])
     op("sum.g", "aten::sum", [_t("tv"), _l([-1])], [tensor("gs", [T, n_group])])
     op("topk.g", "aten::topk", [_t("gs"), _s(topk_group), _s(-1), _s(True), _s(False)],
@@ -103,7 +103,7 @@ def grouped_router(n_group, topk_group, bias=True, sigmoid=True):
        [tensor("fv", [T, K]), tensor("fi", [T, K], "int64")])
     op("gather", "aten::gather", [_t("S"), _s(1), _t("fi")], [tensor("w", [T, K])])
     op("sum.w", "aten::sum", [_t("w"), _l([-1]), _s(True)], [tensor("ws", [T, 1])])
-    op("add.eps", "aten::add", [_t("ws"), _s(1e-20)], [tensor("wse", [T, 1])])
+    op("add.eps", "aten::add", [_t("ws"), _s(1e-20), _s(1)], [tensor("wse", [T, 1])])
     op("div", "aten::div", [_t("w"), _t("wse")], [tensor("wn", [T, K])])
     op("mul", "aten::mul", [_t("wn"), _s(2.5)], [tensor("rw", [T, K])])
     op("index", "aten::index", [_t(w_in), {"type": "tensor_tuple", "tensor_ids": ["fi"]}],

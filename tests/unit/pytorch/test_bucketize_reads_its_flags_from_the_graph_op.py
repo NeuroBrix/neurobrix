@@ -18,7 +18,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from neurobrix.core.runtime.op_arguments import bucketize_flags, graph_argument  # noqa: E402
+from neurobrix.core.config.container_contract import ContractRefusal
+from neurobrix.core.runtime.op_arguments import bucketize_flags, op_argument  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.compiled_sequence import CompiledSequence  # noqa: E402
 from neurobrix.pytorch.core.runtime.graph.sequential_dispatcher import NativeATenDispatcher  # noqa: E402
 
@@ -69,16 +70,17 @@ def _compiled(attrs, out_int32, compute_dtype=torch.float32):
 def test_the_reader_takes_position_then_kwargs_then_the_named_attribute():
     attrs = {"args": [1, 2, _scalar(True)], "kwargs": {"out_int32": False, "right": _scalar(False)},
              "out_int32": False, "right": True}
-    assert graph_argument(attrs, "out_int32", 2, None) is True              # position wins
-    assert graph_argument(attrs, "right", 3, None) is False                 # then kwargs
-    assert graph_argument({"right": True}, "right", 3, False) is True       # then the named attribute
-    assert graph_argument({"kwargs": {"right": _scalar(None)}}, "right", 3, False) is False   # None is absent
-    assert bucketize_flags({"args": [1, 2]}) == (False, False)              # schema defaults
+    assert op_argument(attrs, "out_int32", 2, op="aten::bucketize") is True              # position wins
+    assert op_argument(attrs, "right", 3, op="aten::bucketize") is False                 # then kwargs
+    assert op_argument({"right": True}, "right", 3, op="aten::bucketize", when_none=False) is True
+    assert op_argument({"kwargs": {"right": _scalar(None)}}, "right", 3, op="aten::bucketize", when_none=False) is False
+    with pytest.raises(match="out_int32"):
+        bucketize_flags({"args": [1, 2]})
 
 
 def test_a_flag_that_is_not_a_bool_is_refused_by_name():
     with pytest.raises(ValueError, match="bucketize's right is 1, not a bool"):
-        bucketize_flags({"kwargs": {"right": 1}})
+        bucketize_flags({"kwargs": {"out_int32": False, "right": 1}})
 
 
 @pytest.mark.parametrize("form", ["kwargs", "positional", "named"])

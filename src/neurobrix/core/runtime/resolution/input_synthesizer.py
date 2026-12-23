@@ -376,27 +376,13 @@ class InputSynthesizer:
             if graph_name != topology_name:
                 return {graph_name: inputs[topology_name]}
 
-        # Multi-input case: use explicit matching and input_aliases
-        comp_info = self._topology.get("components", {}).get(comp_name, {})
-        aliases = comp_info.get("interface", {}).get("input_aliases", {})
-
+        # Multi-input case: direct matching only (legacy input_aliases removed)
         remapped = {}
         unmatched_topology = []
 
         for topo_name, value in inputs.items():
             if topo_name in graph_names:
-                # Direct match
                 remapped[topo_name] = value
-            elif topo_name in aliases:
-                # Use declared alias
-                graph_name = aliases[topo_name]
-                if graph_name in graph_names:
-                    remapped[graph_name] = value
-                else:
-                    raise RuntimeError(
-                        f"ZERO FALLBACK: Alias '{topo_name}' -> '{graph_name}' invalid.\n"
-                        f"'{graph_name}' not in graph inputs: {graph_input_names}"
-                    )
             else:
                 unmatched_topology.append(topo_name)
 
@@ -408,8 +394,7 @@ class InputSynthesizer:
                 f"ZERO FALLBACK: Input name mismatch for '{comp_name}'.\n"
                 f"Topology provides: {unmatched_topology}\n"
                 f"Graph expects: {unmatched_graph}\n"
-                f"Available aliases: {aliases}\n"
-                "Fix: Add 'input_aliases' to topology.interface or fix input names."
+                "Fix: Align topology and graph input names."
             )
 
         return remapped

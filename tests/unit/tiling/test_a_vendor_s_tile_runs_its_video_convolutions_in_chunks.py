@@ -21,7 +21,7 @@ from tests.unit.tiling.test_a_vendor_tiles_the_requests_it_says_and_runs_its_tai
     ABOVE, MB, RAMP, _solver, _sym, _write)
 
 BIG, WEIGHT = (1, 256, 131, 258, 258), (256, 256, 3, 3, 3)
-CONV = {"stride": [1, 1, 1], "padding": [0, 1, 1], "dilation": [1, 1, 1], "groups": 1, "has_bias": True}
+CONV = {"stride": [1, 1, 1], "padding": [0, 1, 1], "dilation": [1, 1, 1], "groups": 1, "has_bias": True, "transposed": False}
 
 
 def _held(cost, x, w, padding=(0, 1, 1), dtype="float16"):
@@ -86,6 +86,12 @@ def test_a_tile_cuts_what_its_peak_sits_at_until_it_fits_or_nothing_is_gained():
 
 def test_a_whole_component_cuts_the_convolutions_over_its_budget():
     def conv(uid, x, w, **at):
+        nd = len(x) - 2
+        at.setdefault("stride", [1] * nd)
+        at.setdefault("padding", [0] * nd)
+        at.setdefault("dilation", [1] * nd)
+        at.setdefault("transposed", False)
+        at.setdefault("groups", 1)
         return uid, {"op_type": "aten::convolution", "input_tensor_ids": [uid + "x", uid + "w"], "attributes": at}, x, w
     graph = {"ops": {}, "tensors": {}, "execution_order": []}
     for uid, op, x, w in (conv("big", BIG, WEIGHT, padding=[0, 1, 1]), conv("small", (1, 16, 5, 30, 52), (16, 16, 3, 3, 3)),
@@ -126,7 +132,7 @@ def _convolution(channels):
                         "conv::out_0": {"dtype": "float16", "shape": held, "symbolic_shape": {"dims": dims}}},
             "ops": {"conv": {"op_type": "aten::convolution", "input_tensor_ids": ["input::z", "param::w"],
                              "output_tensor_ids": ["conv::out_0"],
-                             "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "groups": 1}}},
+                             "attributes": {"stride": [1, 1, 1], "padding": [1, 1, 1], "dilation": [1, 1, 1], "transposed": False, "groups": 1}}},
             "execution_order": ["conv"],
             "symbolic_context": {"symbols": {
                 sid: {"name": name, "trace_value": 1, "source": f"input::z::dim_{dim}", "constraints": {"min": 1}}

@@ -20,7 +20,7 @@ def _make_sdpa_graph(sym: str = "S"):
         },
         "ops": {
             "op_pre": {"op_type": "aten::silu", "input_tensor_ids": ["t_in"], "output_tensor_ids": ["t_h1"], "attributes": {}},
-            "op_sdpa": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["t_h1", "t_h1", "t_h1"], "output_tensor_ids": ["t_h2"], "attributes": {}},
+            "op_sdpa": {"op_type": "aten::scaled_dot_product_attention", "input_tensor_ids": ["t_h1", "t_h1", "t_h1"], "output_tensor_ids": ["t_h2"], "attributes": {"args": [], "kwargs": {"is_causal": False, "dropout_p": 0.0}}},
             "op_post": {"op_type": "aten::silu", "input_tensor_ids": ["t_h2"], "output_tensor_ids": ["t_out"], "attributes": {}},
         },
     }
@@ -47,8 +47,9 @@ def _make_batch_chain_graph(n: int = 7, attention_at: int = 2, wide: int = 4096,
         order.append(uid)
         kind = "aten::scaled_dot_product_attention" if i == attention_at else "aten::silu"
         ins = [ids[i]] * 3 if i == attention_at else [ids[i]]
+        kw = {"is_causal": False, "dropout_p": 0.0} if kind == "aten::scaled_dot_product_attention" else {}
         ops[uid] = {"op_type": kind, "input_tensor_ids": ins, "output_tensor_ids": [ids[i + 1]],
-                    "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins], "kwargs": {}}}
+                    "attributes": {"args": [{"type": "tensor", "tensor_id": t} for t in ins], "kwargs": kw}}
         tensors[ids[i + 1]]["producer_op_uid"] = uid
     return {"input_tensor_ids": [ids[0]], "output_tensor_ids": [ids[-1]], "execution_order": order,
             "tensors": tensors, "ops": ops,
