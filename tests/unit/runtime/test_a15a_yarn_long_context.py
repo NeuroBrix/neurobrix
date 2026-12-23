@@ -85,7 +85,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     ]
     for name, d, theta, o, factor, want_sha in cases:
         base = (1.0 / (theta ** (torch.arange(0, d, 2, dtype=torch.int64).to(dtype=torch.float32) / d))).numpy()
-        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta)
+        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
         got_sha = hashlib.sha256(table.tobytes()).hexdigest()
         assert got_sha == want_sha, f"{name}: got {got_sha}, want {want_sha}"
 
@@ -202,7 +202,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
 
     patched = patch_yarn_dag(dag, plan)
     # 1. PyTorch compiled branch: real GraphExecutor load + optimization passes + actual constant placement
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     ge_pt = GraphExecutor(mode="compiled", device="cpu", family="llm", vendor="nvidia", arch="volta")
     ge_pt.load_graph_from_dict(patched)
     assert np.array_equal(ge_pt._weights["model.rotary_emb.inv_freq"].numpy(), want_inv)
@@ -235,7 +235,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     # Verify scaled inv_freq AND scale scalar survived optimization passes
     inv_rec = opt_dag["tensors"]["buffer::model.rotary_emb.inv_freq"]
     got_inv = np.frombuffer(base64.b64decode(inv_rec["constant_inline"]), dtype="<f4")
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     assert np.array_equal(got_inv, want_inv)
     for uid in ("aten.mul::0", "aten.mul::1"):
         op = opt_dag["ops"][uid]
@@ -590,7 +590,7 @@ def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     model_patched = Qwen2ForCausalLM(cfg_native).eval()
     model_patched.load_state_dict(model_yarn.state_dict(), strict=False)
     native_inv = model_patched.model.rotary_emb.inv_freq.detach().cpu().numpy()
-    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0)
+    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0, beta_fast=32.0, beta_slow=1.0)
     our_scale = yarn_scale(4.0)
     model_patched.model.rotary_emb.inv_freq.copy_(torch.from_numpy(our_inv))
     model_patched.model.rotary_emb.attention_scaling = our_scale
