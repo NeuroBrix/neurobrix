@@ -32,7 +32,7 @@ class _Letters:
 @pytest.fixture
 def count(tmp_path, monkeypatch):
     monkeypatch.setattr(prompt_length, "container_tokenizer", lambda root: _Letters())
-    monkeypatch.setattr(prompt_length, "prompt_tokens", lambda root, prompt, *_a: len(prompt))
+    monkeypatch.setattr(prompt_length, "prompt_tokens", lambda root, prompt, *_a, **_kw: len(prompt))
 
     def rows(flow, defaults, voice=None, **generation):
         (tmp_path / "topology.json").write_text(json.dumps(decoding(flow, "lm", generation=generation)))

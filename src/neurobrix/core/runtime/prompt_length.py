@@ -10,12 +10,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 
 class ContextLengthExceeded(ValueError):
     """A prompt and its decode bound past what the model or a served session holds (OpenAI: context_length_exceeded)."""
     api_code = "context_length_exceeded"
+
+
+def model_context_window(defaults: Optional[Mapping[str, Any]], max_context: Optional[int] = None) -> Optional[int]:
+    """The model's context window from the container contract (`lm_config.max_position_embeddings`), capped by
+    `max_context` when given; None only when `lm_config` is absent (non-LM containers). When `lm_config` is present,
+    missing or non-positive `max_position_embeddings` is refused by name (contract 2.6, red line 23)."""
+    lm_config = (defaults or {}).get("lm_config")
+    if lm_config is None:
+        return None
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    raw = read_fact(lm_config, "max_position_embeddings", where="runtime/defaults.json lm_config", kind=int)
+    if raw < 1:
+        raise ContractRefusal(
+            f"ZERO FALLBACK (red line 23): runtime/defaults.json lm_config 'max_position_embeddings' = {raw} "
+            f"must be >= 1."
+        )
+    from neurobrix.core.state.price import effective_kv_window
+    return effective_kv_window(raw, max_context)
 
 
 def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, reach: int, source: str) -> int:
@@ -26,6 +44,22 @@ def refuse_past_reach(what: str, rendered: int, max_tokens: int, holder: str, re
         raise ContextLengthExceeded(f"{what} {need} positions ({rendered} rendered + {max_tokens} to generate) and "
                                     f"{holder} holds at most {reach} - {source}.")
     return need
+
+
+def refuse_past_window(seq_len: int, defaults: Optional[Mapping[str, Any]], asked_max_tokens: Optional[int] = None, *,
+                       max_context: Optional[int] = None) -> None:
+    """Refuse by name (`ContextLengthExceeded`) when `seq_len` (plus the decode bound when fixed, or leaving no room
+    when the container declares `max_tokens: null`) exceeds the model's context window (`model_context_window`)."""
+    window = model_context_window(defaults, max_context=max_context)
+    if window is None:
+        return
+    from neurobrix.core.runtime_values import max_tokens_of
+    source = "its context window; shorten the prompt or lower --max-tokens"
+    mt = max_tokens_of({"global.max_tokens": asked_max_tokens}, defaults or {}, open_bound=lambda: None)
+    if mt is not None:
+        refuse_past_reach("this prompt needs", seq_len, int(mt), "the model", window, source)
+        return
+    decode_bound(seq_len, window, source, None)
 
 
 # The remedy of a refusal for a value a container predating it lacks, in the engine's own wording for incomplete model
@@ -197,39 +231,44 @@ def container_tokenizer(root: Path):
 
 
 def prompt_tokens(root: Path, prompt: str, defaults: Optional[Dict[str, Any]] = None, enable_thinking: Optional[bool] = None,
-                  system: Optional[str] = None) -> int:
+                  system: Optional[str] = None, chat_mode: Optional[bool] = None, tokenizer=None) -> int:
     """The prefill length of `prompt`, and of the request's `system` text, for the container at `root`, by the autoregressive flow's own rule."""
     root = Path(root)
     if defaults is None:
         p = root / "runtime" / "defaults.json"
         defaults = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    return len(prompt_token_ids(container_tokenizer(root), prompt, defaults,
+    tok = container_tokenizer(root) if tokenizer is None else tokenizer
+    return len(prompt_token_ids(tok, prompt, defaults,
                                 generation_type(root) == "autoregressive_image",
-                                declared_chat_mode(defaults), enable_thinking=enable_thinking, system=system))
+                                declared_chat_mode(defaults, chat_mode), enable_thinking=enable_thinking, system=system))
 
 
 def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: Optional[int], enable_thinking: Optional[bool] = None,
-                      system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None) -> Optional[int]:
+                      system: Optional[str] = None, voice: Optional[Dict[str, Any]] = None,
+                      chat_mode: Optional[bool] = None, max_context: Optional[int] = None,
+                      tokenizer=None, check_window: bool = True) -> Optional[int]:
     """A run's prefill length for an autoregressive container (the text a speaking one is given for the prompt, in the
     `voice` asked), for a dual-AR one with the turn of the `voice` (its
-    variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; a text prompt
-    and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
+    variables), or for a next-token diffusion (its speaker's prompt); None for another flow. Prism's `seq_len`; any
+    prompt and its decode bound past the model's context window (`lm_config.max_position_embeddings`) are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
     flow = (topology.get("flow") or {}).get("type")
+    seq_len: Optional[int] = None
     if flow == "next_token_diffusion":
         from neurobrix.core.flow.audio_utils import speaker_prompt_ids
-        return len(speaker_prompt_ids(container_tokenizer(root), prompt, defaults))
-    if flow == "dual_ar":
+        seq_len = len(speaker_prompt_ids(container_tokenizer(root) if tokenizer is None else tokenizer, prompt, defaults))
+    elif flow == "dual_ar":
         from neurobrix.core.flow.dual_ar import prompt_length
-        return prompt_length(topology, defaults, container_tokenizer(root), {"global.prompt": prompt, **(voice or {})})
-    gen = str(generation_type(root) or "")
-    if not gen.startswith("autoregressive"):
-        return None
-    from neurobrix.core.flow.audio_utils import words_to_say
-    seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system)
-    if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):
-        from neurobrix.core.runtime_values import max_tokens_of, window_bound
-        refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults, open_bound=lambda: window_bound(defaults, seq_len))),
-                          "the model", int(window), "its context window; shorten the prompt or lower --max-tokens")
+        seq_len = prompt_length(topology, defaults, container_tokenizer(root) if tokenizer is None else tokenizer,
+                                {"global.prompt": prompt, **(voice or {})})
+    else:
+        gen = str(generation_type(root) or "")
+        if not gen.startswith("autoregressive"):
+            return None
+        from neurobrix.core.flow.audio_utils import words_to_say
+        seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system,
+                                chat_mode=chat_mode, tokenizer=tokenizer)
+    if check_window:
+        refuse_past_window(seq_len, defaults, asked, max_context=max_context)
     return seq_len

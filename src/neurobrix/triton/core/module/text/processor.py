@@ -116,8 +116,8 @@ class TextProcessor:
             input_ids = self._place(token_ids, device)
             return input_ids
 
-        # Priority 2: Basic tokenization, bounded by the tokenizer's own model_max_length (a diffusion prompt's
-        # length is a diffusion fact, read by tokenize_for_diffusion only)
+        # Priority 2: Basic tokenization, unbounded (never truncated to tokenizer model_max_length; the model's
+        # lm_config.max_position_embeddings window check refuses prompts that do not fit; diffusion uses tokenize_for_diffusion)
         if hasattr(self._tokenizer, 'encode_with_mask'):
             token_result = self._tokenizer.encode_with_mask(
                 prompt,
