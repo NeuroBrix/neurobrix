@@ -38,9 +38,7 @@ def is_a_file(name: str) -> bool:
 
 
 def voices_named(asked: str) -> List[str]:
-    """The voices `asked` names, between commas; the path of one file that holds a comma stays whole."""
-    if is_a_file(asked) and Path(asked).is_file():
-        return [asked]
+    """The voices `asked` names, between commas, always, as the creator's `load_voice` reads them."""
     names = [name.strip() for name in asked.split(",")]
     if not all(names):
         raise RuntimeError(f"ZERO FALLBACK: --speaker {asked!r}: a voice of the mix has no name.")
@@ -49,7 +47,10 @@ def voices_named(asked: str) -> List[str]:
 
 def from_anywhere(asked: str) -> str:
     """`asked` with its files by their whole paths, for a process that runs in another folder."""
-    return ",".join(str(Path(name).expanduser().resolve()) if is_a_file(name) else name for name in voices_named(asked))
+    whole = [str(Path(name).expanduser().resolve()) if is_a_file(name) else name for name in voices_named(asked)]
+    if held := [path for path in whole if "," in path]:
+        raise RuntimeError(f"ZERO FALLBACK: --speaker {held[0]!r}: a comma separates two voices, and this path holds one.")
+    return ",".join(whole)
 
 
 def voice_asked(asked: str, index: VoiceIndex, read: Read, read_pickled: Read) -> SpokenVoice:

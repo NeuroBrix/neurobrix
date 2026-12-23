@@ -6,7 +6,7 @@ import logging
 from typing import Any, Callable, Dict, Mapping, Optional
 
 from neurobrix.core.components.speaking_rate import rate_asked
-from neurobrix.core.components.text_to_phonemes import (LANGUAGES, FrontEnd, front_end_of, given_phonemes, language_asked,
+from neurobrix.core.components.text_to_phonemes import (ASKED, FrontEnd, front_end_of, given_phonemes, language_asked,
                                                         split_pattern_asked, tagger_asked)
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio.spoken_voice import is_a_file, voices_named
@@ -37,16 +37,16 @@ def language_spoken(asked: Any, voices: VoiceIndex, voice: str, facts: FrontEnd)
     if is_a_file(voice):
         if not asked:
             raise RuntimeError(f"ZERO FALLBACK: the voice {voice!r} is a file, which names no language: pass --language "
-                               f"({', '.join(LANGUAGES[known] for known in facts.languages)}).")
+                               f"({', '.join(ASKED[known] for known in facts.languages)}).")
         return language_asked(asked, facts)
     own = voices.entry(voice)
     if own.lang_code not in facts.languages:
         raise RuntimeError(f"ZERO FALLBACK: voice {voice!r} speaks {own.language}, a language this model reads no text "
-                           f"in; it reads {', '.join(LANGUAGES[known] for known in facts.languages)}.")
+                           f"in; it reads {', '.join(ASKED[known] for known in facts.languages)}.")
     language = language_asked(asked or own.lang_code, facts)
     if own.lang_code != language:
-        log.warning(f"the text is read in {LANGUAGES[language]} and voice {voice} speaks {LANGUAGES[own.lang_code]}: "
-                    f"--language {LANGUAGES[own.lang_code]} reads it in the voice's language")
+        log.warning(f"the text is read in {ASKED[language]} and voice {voice} speaks {ASKED[own.lang_code]}: "
+                    f"--language {ASKED[own.lang_code]} reads it in the voice's language")
     return language
 
 

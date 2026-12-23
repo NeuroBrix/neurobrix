@@ -64,7 +64,7 @@ def test_a_mix_is_the_mean_its_creator_takes_bit_for_bit(index, readers, asked):
 @pytest.mark.parametrize("shape", [(5, 8), (5, 1, 8)])
 def test_a_voice_in_a_file_is_read_as_one_of_the_container_s(index, readers, tmp_path, suffix, shape):
     table = RNG.standard_normal(shape).astype(np.float32)
-    path = tmp_path / f"my, voice{suffix}"                                # a comma in the path of one file
+    path = tmp_path / f"my voice{suffix}"                                 # a space in the path of a file
     if suffix == ".safetensors":
         _safetensors(path, anything=table)
     else:
@@ -112,3 +112,15 @@ def test_what_names_no_voice_is_refused(index, readers, tmp_path):
     longer = _safetensors(tmp_path / "longer.safetensors", v=np.zeros((9, 8), np.float32))
     with pytest.raises(RuntimeError, match=r"one size: 'a' is \[5, 8\], .*longer.safetensors' is \[9, 8\]"):
         brick.voice_asked(f"a,{longer}", index, *readers)
+
+
+def test_a_comma_always_separates_two_voices(tmp_path, monkeypatch):
+    """The creator's `load_voice` splits its text at every comma, whatever files are there: no file is looked for."""
+    from neurobrix.core.module.audio.spoken_voice import from_anywhere, voices_named
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a,b.pt").write_bytes(b"")
+    assert voices_named("a,b.pt") == ["a", "b.pt"] and from_anywhere("a, b.pt") == f"a,{(tmp_path / 'b.pt').resolve()}"
+    (tmp_path / "in,side").mkdir()
+    monkeypatch.chdir(tmp_path / "in,side")
+    with pytest.raises(RuntimeError, match="a comma separates two voices"):
+        from_anywhere("b.pt")
