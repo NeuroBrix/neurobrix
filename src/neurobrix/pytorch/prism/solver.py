@@ -3298,8 +3298,8 @@ class PrismSolver:
                       and in_tids[1] not in output_ids)
             if a_last:
                 candidates.append((uid, 0))
-            elif b_last:
-                candidates.append((uid, 1))
+            elif b_last and graph_argument(op.get("attributes") or {}, "alpha", 2, 1) == 1:
+                candidates.append((uid, 1))     # b += alpha * a is a + alpha * b at alpha 1 only
         return candidates
 
     def _identify_residual_chain_proxy_uids(self, graph: Dict, input_config=None):
