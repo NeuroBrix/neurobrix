@@ -375,7 +375,7 @@
     2
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._estimate_times": [
-    69,
+    68,
     6
    ],
    "src/neurobrix/pytorch/prism/solver.py::PrismSolver._fail_error": [
@@ -443,7 +443,7 @@
     5
    ],
    "src/neurobrix/pytorch/prism/solver.py::explain_plan": [
-    108,
+    107,
     4
    ],
    "src/neurobrix/pytorch/prism/solver.py::plan_record": [
@@ -683,7 +683,7 @@
     2
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._estimate_times": [
-    71,
+    70,
     6
    ],
    "src/neurobrix/triton/prism/solver.py::PrismSolver._fail_error": [
@@ -751,7 +751,7 @@
     5
    ],
    "src/neurobrix/triton/prism/solver.py::explain_plan": [
-    111,
+    110,
     4
    ],
    "src/neurobrix/triton/prism/solver.py::plan_record": [
@@ -819,9 +819,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1513,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5143,
+   "src/neurobrix/pytorch/prism/solver.py": 5141,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5688,
+   "src/neurobrix/triton/prism/solver.py": 5686,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [

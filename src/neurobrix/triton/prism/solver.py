@@ -43,7 +43,7 @@ from neurobrix.triton.prism.per_card_kv import (
 )
 from neurobrix.triton.prism import owed_facts as OF
 from neurobrix.triton.prism.loader import CONTEXT_REMEDY   # a plan's refusal of a card's missing context
-from neurobrix.triton.prism import load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP
+from neurobrix.triton.prism import load_ceiling, prefill_chunk as PC, quant_price as QP, slow_plan as SP, time_estimate as TE
 from neurobrix.triton.disk_stream_specs import attach_disk_stream_to_plan
 from neurobrix.triton.prism.disk_stream_plan import has_promotable_beside, is_fully_disk_streamed, resolve_flow_read_budget, validate_ssd_stream_budget_mb
 from neurobrix.triton.prism.structure import AllocationStrategy, DeviceSpec, PrismProfile, names_accelerator
@@ -787,12 +787,10 @@ def order_candidates(candidates, estimates):
     of its rank. A time compares with nothing when there is none: where a candidate that computes every component on the
     accelerator has no time, the place decides before the time, and the candidates that compute a component on the host
     follow every one that does not."""
-    from neurobrix.triton.prism.time_estimate import in_time_order
+    rank = lambda c: STRATEGY_RANK.get(c[1], 9)
     by_score = sorted(candidates, key=lambda c: -float(c[0]))
-    out = []
-    for rank in sorted({STRATEGY_RANK.get(c[1], 9) for c in by_score}):
-        out.extend(in_time_order([c for c in by_score if STRATEGY_RANK.get(c[1], 9) == rank], estimates or {}))
-    return out
+    return [c for r in sorted({rank(c) for c in by_score})
+            for c in TE.in_time_order([c for c in by_score if rank(c) == r], estimates or {})]
 
 
 def untiled_reason(blocking, components) -> str:
@@ -4889,8 +4887,7 @@ class PrismSolver:
             return 0
         defaults = self._read_defaults(container) or {}
         prompt_margin = prompt_margin_of(container, defaults)
-        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context(),
-                                    prompt_rows=self._request_prompt_rows())
+        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, self._max_context(), self._request_prompt_rows())
         return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
     def _kv_min_tokens(self, container) -> int:
@@ -4921,9 +4918,8 @@ class PrismSolver:
 
     def _request_prompt_rows(self) -> int:
         """The rows of the prompt a run reads, as its plan counted them; 0 for a served plan, made before its requests."""
-        if getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False):
-            return 0
-        return int(getattr(getattr(self, "_input_config", None), "seq_len", None) or 0)
+        serving = getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False)
+        return 0 if serving else int(getattr(getattr(self, "_input_config", None), "seq_len", None) or 0)
 
     def _kv_min_bytes(self, container) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
@@ -4996,8 +4992,7 @@ class PrismSolver:
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
-        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap,
-                             prompt_rows=self._request_prompt_rows(), **room)
+        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
         # what a serving session would hold in the same room - the same reserve kept: a reach past what a served cache
         # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
         # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:
@@ -7649,7 +7644,6 @@ class PrismSolver:
         (`triton/prism/time_estimate.py`); {} when no device of the profile carries measured facts. `held_blocks`:
         {routed component: the blocks whose experts a card holds whole} (`_spread_experts`) - those blocks' experts
         cross no host link (the hidden state's seam to that card is a few KB per token, under the link terms' noise)."""
-        from neurobrix.triton.prism import time_estimate as TE
         from neurobrix.triton.prism.work import build_estimate_works
         if not any(getattr(d, "measured", None) for d in profile.devices):
             return {}
@@ -7754,7 +7748,6 @@ class PrismSolver:
         host's measured slab rate (`host_slab_gbps`) - refused by name without it. Measured on mochi-1-preview's VAE at an
         8 GB rung on the M4 Pro (Apple silicon, 2026-10-28, results/s6_price_2026_10_28/MEASURE.md): the halo +2.7 s, the two
         host-read stretches +3.3 / +3.6 s of cuts and assembly; MPS convolutions on slabs run as fast as whole."""
-        from neurobrix.triton.prism import time_estimate as TE
         from neurobrix.triton.prism.chunked_region import slice_reads
         from neurobrix.triton.prism.profiler import ActivationProfiler
         from neurobrix.triton.prism.work import component_work
@@ -9657,8 +9650,7 @@ def explain_plan(plan: "ExecutionPlan") -> str:
     lines = [f"strategy        {plan.strategy}   (loading: {plan.loading_mode}, dtype: {plan.target_dtype})"]
     lines.append(f"why             {plan.selection_reason or 'no reason recorded - the solver did not score this plan'}")
     if plan.time_estimates:
-        from neurobrix.triton.prism.time_estimate import said_of_the_times
-        lines += said_of_the_times(plan.estimated_s, plan.time_estimates)
+        lines += TE.said_of_the_times(plan.estimated_s, plan.time_estimates)
     if plan.candidates:
         lines.append("candidates      " + "  ".join(f"{n}={sc:.0f}" for n, sc in plan.candidates)
                      + "   (every strategy that fitted, best first, by estimated throughput)")
