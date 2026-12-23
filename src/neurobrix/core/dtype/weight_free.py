@@ -14,6 +14,8 @@ from typing import Any, Dict, FrozenSet, Mapping, Optional
 _FLOATING = ("float16", "bfloat16", "float32", "float64")
 _WIDE = ("float32", "float64")
 _COMPLEX = ("complex64", "complex128")
+#: A creation that reads its template's shape and none of its values (PixArt's grid counts the ones of its image).
+_SHAPED_LIKE = frozenset({"ones_like", "zeros_like", "full_like", "empty_like", "new_ones", "new_zeros", "new_full", "new_empty"})
 
 
 def _dtype(meta: Optional[Mapping[str, Any]]) -> str:
@@ -35,7 +37,8 @@ def _retyped_classes() -> FrozenSet[str]:
 
 def weight_free_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     """The ops of an autocast class built in float32 or wider whose every ancestor is a creation, an integer input, a
-    constant the container embeds or one number per row. A tensor nothing in the graph explains (a piece's seam) counts as data."""
+    constant the container embeds or one number per row. A random draw is data, and so is a tensor nothing in the graph
+    explains (a piece's seam)."""
     from neurobrix.core.runtime.stored_constants import embedded_constant
     ops = (dag or {}).get("ops") or {}
     tensors = (dag or {}).get("tensors") or {}
@@ -57,11 +60,14 @@ def weight_free_op_uids(dag: Optional[Dict[str, Any]]) -> FrozenSet[str]:
     found = set()
     for uid in dag.get("execution_order") or list(ops):
         op = ops.get(uid)
-        if op is None or not all(t in free for t in op.get("input_tensor_ids") or ()):
+        if op is None:
+            continue
+        name = op.get("op_type", "").split("::")[-1].split(".")[0]
+        if name.startswith("rand") or not (name in _SHAPED_LIKE
+                                           or all(t in free for t in op.get("input_tensor_ids") or ())):
             continue
         outs = op.get("output_tensor_ids") or ()
         free.update(outs)
-        name = op.get("op_type", "").split("::")[-1].split(".")[0]
         if name in _retyped_classes() and outs and _dtype(tensors.get(outs[0])) in _WIDE:
             found.add(uid)
     return frozenset(found)

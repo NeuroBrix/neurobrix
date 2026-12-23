@@ -79,6 +79,16 @@ def test_what_a_table_may_read(source, free, built):
     assert bool(weight_free_op_uids(dag)) is (free and built in ("float32", "float64"))
 
 
+@pytest.mark.parametrize("made,free", [("ones_like", True), ("zeros_like", True), ("new_ones", True), ("full_like", True),
+                                       ("randn_like", False), ("rand", False), ("neg", False)])
+def test_a_creation_reads_a_shape_and_a_draw_is_data(made, free):
+    """PixArt's grid is the running count of `ones_like(image)`: it reads no pixel."""
+    f = "float32"
+    dag = _dag({"input::x": (f, (2, 8), {"is_input": True}), "m": (f, (2, 8), {}), "o": (f, (2, 8), {})},
+               [("make", f"aten::{made}", [] if made == "rand" else ["input::x"], "m"), ("div", "aten::div", ["m"], "o")])
+    assert weight_free_op_uids(dag) == ({"div"} if free else frozenset())
+
+
 def test_one_number_a_row():
     assert one_number_a_row({"shape": []}) and one_number_a_row({"shape": [4]})
     assert not one_number_a_row({"shape": [4, 1]}) and not one_number_a_row({})
