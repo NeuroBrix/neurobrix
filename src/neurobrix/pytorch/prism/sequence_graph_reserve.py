@@ -73,10 +73,8 @@ from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIX
 
 _MIB = 1024 * 1024
 #: the ops whose outputs are views of their first input (https://docs.pytorch.org/docs/2.14/tensor_view.html): the
-#: profiler's views (`VIEW_OP_TYPES`, `ZERO_ALLOC_OP_TYPES`) and the views that split a tensor into several
-VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({
-    "aten::split", "aten::split_with_sizes", "aten::chunk", "aten::unbind", "aten::detach", "aten::view_as",
-    "aten::expand_as"})
+#: profiler's views (`VIEW_OP_TYPES`, `ZERO_ALLOC_OP_TYPES`) and those it does not name
+VIEWS = VIEW_OP_TYPES | frozenset(ZERO_ALLOC_OP_TYPES) | frozenset({"aten::detach", "aten::view_as", "aten::expand_as"})
 #: the views that drop the dimension they index, and those that give a dimension they add or widen stride 0
 DROP_VIEWS = frozenset({"aten::select", "aten::unbind"})
 BROADCAST_VIEWS = frozenset({"aten::expand", "aten::expand_as", "aten::broadcast_to"})

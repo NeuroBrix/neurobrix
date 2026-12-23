@@ -564,7 +564,8 @@ ZERO_ALLOC_OP_TYPES = ("aten::expand", "aten::broadcast_to")
 VIEW_OP_TYPES = frozenset({
     "aten::view", "aten::_unsafe_view", "aten::t", "aten::transpose", "aten::permute",
     "aten::unsqueeze", "aten::squeeze", "aten::slice", "aten::select", "aten::narrow",
-    "aten::as_strided", "aten::alias",
+    "aten::as_strided", "aten::alias", "aten::split", "aten::split_with_sizes", "aten::chunk",
+    "aten::unbind",
 })
 
 #: The prefixes of a tensor id that names a stored weight (a parameter or a buffer of the container).
