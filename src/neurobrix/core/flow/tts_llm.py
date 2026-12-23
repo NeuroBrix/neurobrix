@@ -1,32 +1,18 @@
-"""What a speech-token TTS flow (`tts_llm`) reads before its speech LM decodes, in Python, for both branches: the
-stages of its topology, the text its creator's tokenizer receives, the rows its position tables hold."""
+"""What a speech-token TTS flow (`tts_llm`) reads before its speech LM decodes, in Python, for both branches: the text its
+creator's tokenizer receives, the rows its position tables hold. Which speech LM that is: `speech_model`."""
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, List, Mapping, MutableMapping, Optional, Sequence
 
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
+from neurobrix.core.config.container_contract import read_fact, read_member
+from neurobrix.core.components.program_apart import ProgramApart
+from neurobrix.core.runtime.speech_model import SpeechModel, speech_model
 
 log = logging.getLogger(__name__)
 
 DEFAULTS = "tts_llm runtime/defaults.json"
-
-#: The component that turns a voice into the speech LM's first rows (its speaker projection and resampler).
-COND_ENCODER = "cond_enc"
-
-
-def tts_llm_stages(topology: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """(the voice encoder's stage, the speech LM's stage) of `flow.stages`, each by its declared `role`. The sound
-    is the speech leg's (`flow.speech`), no stage of this list."""
-    where = "topology.json flow"
-    stages = read_fact(topology["flow"], "stages", where=where, kind=list)
-    found = {read_fact(stage, "role", where=f"{where}.stages[{i}]", kind=str): stage for i, stage in enumerate(stages)}
-    missing = [role for role in ("speaker_embedding", "speech_lm") if role not in found]
-    if missing:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): no stage of {where}.stages has the role {missing[0]!r}; a "
-                              f"speech-token TTS runs one stage of each role, speaker_embedding and speech_lm.")
-    return found["speaker_embedding"], found["speech_lm"]
 
 
 def ruled_text(text: str, rules: Mapping[str, Any], where: str) -> str:
@@ -49,20 +35,63 @@ def ruled_text(text: str, rules: Mapping[str, Any], where: str) -> str:
     return text if text.endswith(tuple(enders)) else text + mark
 
 
-def tts_llm_text_ids(tokenizer, prompt: str, defaults: Mapping[str, Any], cache_path) -> List[int]:
-    """The text ids the speech LM is fed: the prompt by its creator's `text_rules`, its spaces written as
-    `text_space_marker` so the vocabulary keeps them, between `start_text_token` and `stop_text_token`."""
+def spoken_text(prompt: str, spoken: SpeechModel, cache_path, kept: MutableMapping[str, Any]) -> str:
+    """`prompt` as the creator of the speech model `spoken` writes it before its tokenizer: its `text_rules`, then, for a
+    model of many languages, the rules of the language. `kept`: what a session keeps open (`LanguageRules`)."""
+    where = f"modules/{spoken.tokenizer}/tokenizer_config.json"
+    member = read_member(Path(cache_path) / "modules" / spoken.tokenizer / "tokenizer_config.json")
+    text = ruled_text(prompt, read_fact(member, "text_rules", where=where, kind=dict), f"{where} text_rules")
+    if spoken.name is None:
+        return text
+    from neurobrix.core.components.language_steps import LanguageRules
+    return LanguageRules(cache_path, spoken.tokenizer, kept).written(text, spoken.name, spoken.language)
+
+
+def tts_llm_text_ids(modules: MutableMapping[str, Any], prompt: Optional[str], defaults: Mapping[str, Any], cache_path,
+                     spoken: SpeechModel) -> List[int]:
+    """The text ids the speech LM is fed: `spoken_text`, its spaces written as `text_space_marker` so the vocabulary keeps
+    them, by the tokenizer of the speech model among the container's `modules`, between `start_text_token` and
+    `stop_text_token`."""
+    if prompt is None:
+        raise RuntimeError("ZERO FALLBACK: TTS model requires global.prompt.")
+    tokenizer = modules.get(spoken.tokenizer)
+    if tokenizer is None:
+        raise RuntimeError(f"ZERO FALLBACK: TTS model requires its tokenizer module '{spoken.tokenizer}'.")
     start, stop = (read_fact(defaults, key, where=DEFAULTS, kind=int) for key in ("start_text_token", "stop_text_token"))
     space = read_fact(defaults, "text_space_marker", where=DEFAULTS, kind=str)
-    member = Path(cache_path) / "modules" / "tokenizer" / "tokenizer_config.json"
-    where = "modules/tokenizer/tokenizer_config.json"
-    rules = read_fact(read_member(member), "text_rules", where=where, kind=dict)
-    text = ruled_text(prompt, rules, f"{where} text_rules")
-    ids = tokenizer.encode(text.replace(" ", space), padding=False, add_special_tokens=False)
+    ids = tokenizer.encode(spoken_text(prompt, spoken, cache_path, modules).replace(" ", space), padding=False, add_special_tokens=False)
     ids = ids.tolist() if hasattr(ids, "tolist") else list(ids)
     if ids and isinstance(ids[0], (list, tuple)):
         ids = list(ids[0])
     return [start, *(int(i) for i in ids), stop]
+
+
+def prompt_length(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache_path, asked: Mapping[str, Any]) -> int:
+    """The rows the speech LM of a request (`asked`, its variables) reads before its first code: those its voice's encoder
+    makes, a length its graph states, the text's, and its start tokens."""
+    from neurobrix.core.flow.audio_utils import speech_start_positions
+    from neurobrix.core.module.tokenizer.sp_tokenizer import load_tokenizer_from_path
+    spoken = speech_model(topology, asked)
+    folder, kept = Path(cache_path) / "modules" / spoken.tokenizer, {}
+    kept[spoken.tokenizer] = load_tokenizer_from_path(folder, f"modules/{spoken.tokenizer}")
+    try:
+        text = len(tts_llm_text_ids(kept, asked.get("global.prompt"), defaults, cache_path, spoken))
+    finally:
+        for program in kept.values():
+            if isinstance(program, ProgramApart):
+                program.close()
+    return voice_rows(read_member(Path(cache_path) / "components" / spoken.cond_encoder / "graph.json"), spoken.cond_encoder) \
+        + text + len(speech_start_positions(defaults, DEFAULTS))
+
+
+def voice_rows(graph: Mapping[str, Any], component: str) -> int:
+    """The rows the encoder of a voice makes, whatever the voice."""
+    out = graph["tensors"][graph["output_tensor_ids"][0]]
+    dims = (out.get("symbolic_shape") or {}).get("dims") or out["shape"]
+    if not isinstance(dims[1], int):
+        raise RuntimeError(f"ZERO FALLBACK: the output length of {component} is symbolic ({dims[1]!r}): the rows the speech "
+                           f"model reads before its text cannot be counted.")
+    return dims[1]
 
 
 def holds_positions(table: Sequence, positions: int, what: str) -> None:

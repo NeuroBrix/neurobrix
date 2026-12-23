@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.flow.tts_llm import holds_positions, ruled_text, tts_llm_stages, tts_llm_text_ids
+from neurobrix.core.runtime.speech_model import SpeechModel, tts_llm_stages
+from neurobrix.core.flow.tts_llm import holds_positions, ruled_text, tts_llm_text_ids
 
 RULES = {"empty_text": "You need to add some text for me to talk.", "capitalize_first": True, "collapse_whitespace": True,
          "replacements": [["...", ", "], ["\u2026", ", "], [":", ","], [" - ", ", "], [";", ", "], ["\u2014", "-"], ["\u2013", "-"],
@@ -25,6 +26,7 @@ ANSWERS = {
     "Done!  ": "Done!",
     "\u00e9cole": "\u00c9cole.",
 }
+OWN = SpeechModel("lm", "cond_enc")
 DEFAULTS = {"start_text_token": 255, "stop_text_token": 0, "text_space_marker": "[SPACE]"}
 
 
@@ -59,17 +61,17 @@ class _Tokenizer:
 @pytest.mark.parametrize("wrap", [list, lambda ids: [ids], np.array, lambda ids: np.array([ids])])
 def test_the_ruled_text_is_tokenized_between_its_marks_with_its_spaces_written(wrap, tmp_path):
     tokenizer = _Tokenizer(wrap)
-    assert tts_llm_text_ids(tokenizer, "hello  world", DEFAULTS, _container(tmp_path, {"text_rules": RULES})) == [255, 7, 8, 0]
+    assert tts_llm_text_ids({"tokenizer": tokenizer}, "hello  world", DEFAULTS, _container(tmp_path, {"text_rules": RULES}), OWN) == [255, 7, 8, 0]
     assert tokenizer.seen == ["Hello[SPACE]world."]
 
 
 def test_a_container_without_a_text_fact_is_refused_by_name(tmp_path):
     root = _container(tmp_path, {})
     with pytest.raises(ContractRefusal, match="has no 'text_rules'"):
-        tts_llm_text_ids(_Tokenizer(list), "hi", DEFAULTS, root)
+        tts_llm_text_ids({"tokenizer": _Tokenizer(list)}, "hi", DEFAULTS, root, OWN)
     for key in DEFAULTS:
         with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
-            tts_llm_text_ids(_Tokenizer(list), "hi", {k: v for k, v in DEFAULTS.items() if k != key}, root)
+            tts_llm_text_ids({"tokenizer": _Tokenizer(list)}, "hi", {k: v for k, v in DEFAULTS.items() if k != key}, root, OWN)
 
 
 def test_the_stages_are_found_by_their_role_wherever_they_stand():

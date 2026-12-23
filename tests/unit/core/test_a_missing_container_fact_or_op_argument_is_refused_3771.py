@@ -209,9 +209,9 @@ def test_ties_of_and_flow_reads_index_of_refuse_missing_files_when_required(tmp_
 
 def test_spoken_text_and_front_end_of_refuse_missing_topology_flow(tmp_path):
     with pytest.raises(ContractRefusal, match="has no 'flow'"):
-        front_end_of({}, {}, tmp_path)
+        front_end_of({}, tmp_path)
     with pytest.raises(ContractRefusal, match="flow"):
-        front_end_of({"flow": []}, {}, tmp_path)
+        front_end_of({"flow": []}, tmp_path)
 
     class _DummySpoken(SpokenText):
         pass

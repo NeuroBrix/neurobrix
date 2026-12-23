@@ -103,6 +103,9 @@ STORES: Tuple[Store, ...] = (
     Store("dictionaries", NEUTRAL,
           "the dictionaries of the text brick, as their authors publish them, one copy for both branches",
           ("neurobrix.core.components.dictionaries",), paths=("store/dictionaries/{dictionary}",)),
+    Store("programs of other authors", NEUTRAL,
+          "the programs a language is read with, as their authors publish them, one copy for both branches",
+          ("neurobrix.core.components.outside_programs",), paths=("store/programs/{self.name}",)),
     Store("quantized weight cache", BRANCH_DIR,
           "NBXQ1 weights each branch's quantizer wrote: cache/quant/<branch>/ with the extracted models (unchanged), "
           "never in .cache/: a model imported with --drop-original-weights has no other weights",

@@ -73,8 +73,8 @@ def test_the_activation_walk_skips_an_unloaded_component():
 
 def test_the_run_states_the_request_inputs():
     from types import SimpleNamespace
-    from neurobrix.cli.commands.run import _modalities
-    said = lambda **given: _modalities(SimpleNamespace(**given))   # noqa: E731
+    from neurobrix.cli.commands.run import _inputs_carried
+    said = lambda **given: _inputs_carried(SimpleNamespace(**given))   # noqa: E731
     assert said() == frozenset()
     assert said(input_image="a.png") == said(last_image="a.png") == {"image"}
     assert said(input_video="a.mp4", audio="a.wav", reference_audio="v.wav") == {"video", "audio", "voice"}

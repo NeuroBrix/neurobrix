@@ -35,7 +35,7 @@
     4
    ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
-    224,
+    219,
     4
    ],
    "src/neurobrix/cli/commands/validate.py::cmd_validate": [
@@ -535,7 +535,7 @@
     4
    ],
    "src/neurobrix/triton/flow/tts_llm.py::TritonTTSLLMEngine.execute": [
-    161,
+    160,
     3
    ],
    "src/neurobrix/triton/flow/vlm.py::TritonVLMEngine._execute_mrope_masked_splice": [
@@ -799,9 +799,9 @@
    "src/neurobrix/core/runtime/graph_executor.py": 1511,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
-   "src/neurobrix/pytorch/prism/solver.py": 5136,
+   "src/neurobrix/pytorch/prism/solver.py": 5133,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5660,
+   "src/neurobrix/triton/prism/solver.py": 5656,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [

@@ -50,10 +50,12 @@ def test_route_generic_input_is_disambiguated_by_mode():
         route_generic_input("video", _ns(input="clip.mp4"))
 
     # A family with no file to generate from: the file stands for no option, never bound to another in silence
-    for family in ("tts", "llm"):
-        ns_none = _ns(input="ref.wav")
-        assert route_generic_input(family, ns_none) is None
-        assert ns_none == _ns()
+    ns_none = _ns(input="ref.wav")
+    assert route_generic_input("llm", ns_none) is None and ns_none == _ns()
+
+    # A voice reads one file in place of its text: the sound it says again
+    ns_said_again = _ns(input="words.wav")
+    assert route_generic_input("tts", ns_said_again) == "audio" and ns_said_again == _ns(audio="words.wav")
 
     # Conflict with explicit flag -> refuse
     with pytest.raises(RuntimeError, match="conflicts"):

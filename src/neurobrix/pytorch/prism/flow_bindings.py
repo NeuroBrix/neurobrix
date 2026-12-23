@@ -34,7 +34,8 @@
   (`core/flow/transducer.py`), whatever the extents their graphs were built at.
 * **A length another component makes** - a stage fed by a component that learns a length while it runs (a speech decoder,
   its frames summed from predicted durations) is sized at the greatest length the producer declares for this request
-  (`connections.lengths_fed`), as the producer itself is; a length no container bounds stays at the build's, and the plan
+  (`connections.lengths_fed`), as the producer itself is; a length no container bounds is the request's to bound
+  (`born_lengths`), else stays at the build's, and the plan
   says so (`symbols.unbounded_lengths`).
 * **A VACE control encoder's pair** - under the loop component's `vace_control_conditioning`
   flag the run feeds the component `global.image` reaches the (inactive, reactive) clips stacked on
@@ -50,6 +51,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from neurobrix.core.runtime.prompt_rows import media_asked, prompt_rows
+from neurobrix.core.runtime.speech_model import as_asked, speech_models
 from neurobrix.core.runtime.lm_facts import DECODING_FLOWS, decode_lm_component, decoder_names
 
 
@@ -94,7 +96,9 @@ class FlowBindings:
                  cfg_split_components=(), image_path: Optional[str] = None, video_path: Optional[str] = None,
                  fps: Optional[float] = None, sound_path: Optional[str] = None,
                  voice: Optional[Dict[str, Any]] = None, messages: Optional[Sequence[Dict[str, Any]]] = None):
-        self.topology = topology or {}
+        # as this request runs it: of a voice that holds several speech models, the one asked (`core/runtime/speech_model`)
+        self.asked = {**(voice or {}), "global.audio_path": sound_path}
+        self.topology = as_asked(topology or {}, self.asked)
         # the request's image (`--input-image`) or video (`--input-video`, its `--fps`): what a vision tower is fed
         self.fps, self.messages = fps, messages
         # and the sounds it gives to listen to (`--audio`), a conversation's in its turns; and what it says of the voice
@@ -130,7 +134,7 @@ class FlowBindings:
         language model's sequence axis took its BUILD extent under the placement floor, the whole cache at once:
         Janus-Pro-7B, built at 704 positions (576 image tokens + 128), priced its text logits over 5 x 704 rows,
         687.5 MB of a 1 375 MB activation figure, where the run held ~300 MB (the reference GPU host's split on a V100, 2026-10-28)."""
-        if self.cache_path is None or decode_lm_component(self.topology) != comp:
+        if self.cache_path is None or comp not in {decode_lm_component(self.topology), *speech_models(self.topology)}:
             return None
         asked = getattr(input_config, "seq_len", None) if input_config is not None else None
         if asked:
@@ -440,6 +444,12 @@ class FlowBindings:
             out[sid] = symexpr.evaluate(extent, lambda s, _node=None: made[s], symexpr.SHAPE)
         return out
 
+    def born_lengths(self, dag: Dict[str, Any]) -> Dict[str, int]:
+        """{symbol id: extent} of the lengths `dag` makes as it runs and declares no greatest for, where the request
+        bounds them: the frames of a voice, by the speed asked (`core/runtime/spoken_lengths`)."""
+        from neurobrix.core.runtime.spoken_lengths import spoken_frames
+        return spoken_frames(self.topology, self.cache_path, dag, self.voice)
+
     def _received(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} of what `comp` is handed at this request: the lengths another component made, the sound of
         a first listening stage, and the inputs of a vision tower - every symbol of the tower's inputs, the patch-row
@@ -452,7 +462,7 @@ class FlowBindings:
         from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
         out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
                                                          self.request_visuals(), self.heard, self.voice)))
-        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
+        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.asked,
                                                        getattr(input_config, "decode_tokens", None),
                                                        self.prompt_prefill_length(decode_lm_component(self.topology), input_config))))
         out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))
@@ -524,7 +534,7 @@ class FlowBindings:
             for sid, info in table.items():
                 if info.get("name") == "batch":
                     out[sid] = pair
-        out.update(self._own_rows(comp, table, input_config))
+        out.update({**self._own_rows(comp, table, input_config), **self.born_lengths(dag)})
         loop = set((self.flow.get("loop") or {}).get("components") or [])
         if comp not in loop:
             return out

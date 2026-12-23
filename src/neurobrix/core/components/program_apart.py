@@ -1,0 +1,87 @@
+"""A program of another author, run in a process of its own and asked in JSON, one object a line: what it is asked
+(`ask`) and what it answers. It is opened once and ends with its caller's object. The engine's own process never loads
+it; its script (`misaki_process`, `language_process`, `stress_process`) imports nothing of neurobrix. Pure Python."""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import weakref
+from pathlib import Path
+from typing import Any, Dict, Mapping, Sequence
+
+#: how long the process is left to end by itself, once nothing more is asked of it
+FAREWELL = 5.0
+
+
+def _listen(lines, answers: queue.Queue) -> None:
+    for line in lines:
+        answers.put(line)
+    answers.put(None)
+
+
+def _ended(process: subprocess.Popen, folder: tempfile.TemporaryDirectory) -> None:
+    """The process ends when it is asked nothing more, killed if it does not; what its programs wrote goes with it."""
+    try:
+        process.stdin.close()
+    except OSError:
+        pass                                         # it has ended before its last question was read
+    try:
+        process.wait(FAREWELL)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    folder.cleanup()
+
+
+class ProgramApart:
+    """The process of `command`. Its programs write in a folder of its own, never in a shared one. `name` is what a refusal
+    calls it, `remedy` what makes it run again, `patience` how long an answer is waited for."""
+
+    def __init__(self, command: Sequence[str], name: str, remedy: str, patience: float):
+        self._name, self._remedy, self._patience, self._answers = name, remedy, patience, queue.Queue()
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        folder = tempfile.TemporaryDirectory(prefix="neurobrix-program-")
+        self._process = subprocess.Popen([str(part) for part in command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **flags,
+                                         env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), folder.name)})
+        self.close = weakref.finalize(self, _ended, self._process, folder)
+        threading.Thread(target=_listen, args=(self._process.stdout, self._answers), daemon=True).start()
+
+    def ask(self, question: Mapping[str, Any]) -> Dict[str, Any]:
+        try:
+            if self.is_open:
+                self._process.stdin.write(json.dumps(question) + "\n")
+                self._process.stdin.flush()
+        except OSError:
+            pass                                     # it has ended: what it said last is read below
+        return self.answer()
+
+    def answer(self) -> Dict[str, Any]:
+        """What it says next, for a program that speaks before it is asked."""
+        try:
+            line = self._answers.get(timeout=self._patience)
+        except queue.Empty:
+            self.close()
+            raise RuntimeError(f"ZERO FALLBACK: {self._name} did not answer in {self._patience:.0f} seconds.") from None
+        if line is None:
+            self._answers.put(None)                  # the next question is told the same
+            self.close()
+            raise RuntimeError(f"ZERO FALLBACK: {self._name} ended (exit code {self._process.wait()}); it needs {self._remedy}.")
+        answer = json.loads(line)
+        if "refused" in answer:
+            raise RuntimeError(f"ZERO FALLBACK: {self._name} refused: {answer['refused']}")
+        return answer
+
+    @property
+    def is_open(self) -> bool:
+        return self._process.poll() is None
+
+
+def script_beside(module_file: str, script: str) -> list:
+    """The command that runs `script`, beside the module that asks it, with the engine's own Python."""
+    return [sys.executable, str(Path(module_file).with_name(script))]

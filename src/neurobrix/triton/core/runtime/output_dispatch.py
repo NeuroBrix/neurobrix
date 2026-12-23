@@ -286,10 +286,12 @@ def extract_result(
         transcription = outputs.get("global.transcription")
         if transcription:
             return {"transcription": transcription}
+        spoken = outputs.get("global.spoken")              # what the request is told of its speech (core/components/spoken_report)
+        told = {} if spoken is None else {"spoken": spoken}
         waveform = outputs.get("global.output_audio")
         if waveform is not None:
-            return {"outputs": outputs, "waveform_present": True}
-        return {"outputs": outputs}
+            return {"outputs": outputs, "waveform_present": True, **told}
+        return told or {"outputs": outputs}
     # image, video, etc. - raw passthrough, caller saves
     return {"outputs": outputs}
 

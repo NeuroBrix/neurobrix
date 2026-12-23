@@ -37,9 +37,10 @@ from neurobrix.core.flow.shared_steps import _is_tensor   # dual_ar and tts_llm,
 from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 from neurobrix.core.flow.speech_cfm import graph_input_names, speech_codes, speech_contract
 from neurobrix.core.flow.speech_ref_dsp import (   # the voice of the request's reference sound, both branches
-    bound_inputs, held_component, mean_voice, reference_encoder, reference_voice, token_mel_inputs,
+    bound_inputs, held_component, mean_voice, reference_encoder, reference_voice, source_token_mel, token_mel_inputs,
 )
-from neurobrix.core.flow.tts_llm import COND_ENCODER, holds_positions, tts_llm_stages, tts_llm_text_ids
+from neurobrix.core.runtime.speech_model import as_requested, tts_llm_stages, voice_strength
+from neurobrix.core.flow.tts_llm import holds_positions, tts_llm_text_ids
 import logging
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
@@ -116,18 +117,15 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         speech_contract(self.ctx)   # the token2wav leg the speech LM's ids are spoken by, refused before any decode
         # The request's one seed (its --seed, else the container's): the speech LM's sampler and the leg's noise.
         seed = seed_of(self.ctx.variable_resolver.resolved)
-        ve_stage, lm_stage = tts_llm_stages(self.ctx.pkg.topology)
+        source = self.ctx.variable_resolver.resolved.get("global.audio_path")
+        if source:
+            return self._say_again(source, seed)
+        topology, spoken = as_requested(self.ctx)
+        ve_stage, lm_stage = tts_llm_stages(topology)
 
         # -- Step 1: Tokenize text input --
         prompt = self.ctx.variable_resolver.resolved.get("global.prompt")
-        if prompt is None:
-            raise RuntimeError("ZERO FALLBACK: TTS model requires global.prompt.")
-
-        tokenizer = self.ctx.modules.get("tokenizer")
-        if tokenizer is None:
-            raise RuntimeError("ZERO FALLBACK: TTS model requires tokenizer module.")
-
-        ids = tts_llm_text_ids(tokenizer, prompt, defaults, self.ctx.pkg.cache_path)
+        ids = tts_llm_text_ids(self.ctx.modules, prompt, defaults, self.ctx.pkg.cache_path, spoken)
         input_ids_np = np.array([ids], dtype=np.int64)
         input_ids = Tensor.from_numpy(input_ids_np)
 
@@ -191,7 +189,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         from neurobrix.triton.cfg.engine import TritonCFGEngine
         from neurobrix.core.cfg_steps import cfg_formula_of
         from neurobrix.core.guidance_cascade import guidance_cascade
-        guidance_scale, do_cfg = guidance_cascade(self.ctx.pkg.topology, self.ctx.pkg.defaults,
+        guidance_scale, do_cfg = guidance_cascade(topology, self.ctx.pkg.defaults,
                                                   self.ctx.variable_resolver.resolved, self.ctx.pkg.cache_path)
         guidance_formula = None
         if do_cfg:
@@ -205,7 +203,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         #    emotion_adv_fc -> cat -> [1, 34, 1024]. Inputs from the embedded
         #    default-voice conditioning. --
         cond_embeds_np = self._build_conditioning_via_graph(
-            speech_emb_np, speech_pos_emb_np, speaker_emb)
+            spoken.cond_encoder, speech_emb_np, speech_pos_emb_np, speaker_emb)
         _log.debug(f"   [{lm_name}] Conditioning: {cond_embeds_np.shape}")
 
         # -- Build text embeddings (+ CFG uncond = zero TOKEN embedding + learned
@@ -345,14 +343,21 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
             release_flow_memory(self.ctx.primary_device)
 
         # -- Step 4: the speech leg's token2wav (speech tokens -> audio) --
-        self._speak(generated_ids, ids, seed, max_tokens)
+        self._speak(generated_ids, ids, seed, max_tokens, spoken.dropped_last_tokens)
 
         return self.ctx.variable_resolver.resolve_all()
 
-    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, max_tokens: int) -> None:
+    def _say_again(self, source: str, seed: int) -> Dict[str, Any]:
+        """The sound of the file `source` in the request's voice: its own codes spoken, no text and no speech LM."""
+        codes = self._codes_of_a_sound(source_token_mel(source, self.ctx.pkg.topology))
+        self._speak(codes, [], seed, len(codes), 0)
+        return self.ctx.variable_resolver.resolve_all()
+
+    def _speak(self, generated_ids: List[int], text_ids: List[int], seed: int, max_tokens: int, dropped: int) -> None:
         """The speech LM's ids the speech leg's encoder embeds (its start/stop ids dropped), bound as
         `global.generated_token_ids`, spoken by the leg's token2wav section (topology.flow.speech) under the request's
-        `seed`, which binds `global.output_audio` for the output dispatch. A census shadow meets every key class of the
+        `seed`, which binds `global.output_audio` for the output dispatch; the sound of the `dropped` last ones is not given.
+        A census shadow meets every key class of the
         codes' extent (a value it does not have) up to the request's token bound."""
         from neurobrix.kernels import census as _census
         from neurobrix.triton.flow.speech_cfm import SpeechCFMLeg
@@ -365,7 +370,7 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         dev = parse_device_idx(self.ctx.primary_device)
 
         def _token2wav(codes):
-            return leg.token2wav(codes, seed, dev, text_ids)
+            return leg.token2wav(codes, seed, dev, text_ids, dropped)
         if _census.walks_extents():
             _triton_census.walk_extent(1, max_tokens, lambda n: _token2wav(_census.extent_ids(speech_ids, n)),
                                        name="speech leg codes")
@@ -381,13 +386,17 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         voice = reference_voice(self.ctx)
         if voice is None:
             return conds["t3.cond_prompt_speech_tokens"].astype(np.int64)
-        comp_name = reference_encoder(voice.speech, "speech_tokenizer", self.ctx.executors)
         mel, kept = voice.prompt_mel()
+        return np.asarray([self._codes_of_a_sound(mel)[:kept]], dtype=np.int64)
+
+    def _codes_of_a_sound(self, mel: np.ndarray) -> List[int]:
+        """The speech codes the leg's tokenizer makes of the mel of a sound."""
+        comp_name = reference_encoder(speech_contract(self.ctx), "speech_tokenizer", self.ctx.executors)
         codes = self._run_voice_component(comp_name, token_mel_inputs(comp_name, self.ctx.executors[comp_name], mel))
-        return np.ascontiguousarray(codes.reshape(1, -1)[:, :kept].astype(np.int64))
+        return codes.reshape(-1).astype(np.int64).tolist()
 
     def _build_conditioning_via_graph(
-        self, speech_emb_np: np.ndarray,
+        self, cond_name: str, speech_emb_np: np.ndarray,
         speech_pos_emb_np: Optional[np.ndarray], speaker_emb,
     ) -> np.ndarray:
         """Build conditioning by running the built cond_enc GRAPH (zero torch).
@@ -400,12 +409,10 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         is_gpt=False - omitting it flattens the t3 distribution). ZERO FALLBACK:
         no hand-rolled perceiver, no zero-conditioning path.
         """
-        cond_name = COND_ENCODER
         cond_executor = self.ctx.executors.get(cond_name)
         if cond_executor is None:
             raise RuntimeError(
-                "ZERO FALLBACK: tts_llm conditioning requires a "
-                "'cond_enc' component in the container. Re-import a container built with cond_enc.")
+                f"ZERO FALLBACK: tts_llm conditioning requires a '{cond_name}' component in the container.")
         conds = _load_default_conditioning_np(self.ctx)
         if conds is None:
             raise RuntimeError(
@@ -425,12 +432,14 @@ class TritonTTSLLMEngine(ComponentFlowHandler):
         else:
             spk_np = conds["t3.speaker_emb"].astype(np.float32)
 
+        strength = voice_strength(self.ctx.variable_resolver.resolved.get("global.exaggeration"))
+        emotion = conds["t3.emotion_adv"].astype(np.float32)
         comp_input_values = {
             "speaker_emb": Tensor.from_numpy(np.ascontiguousarray(spk_np)),
             "cond_prompt_speech_emb": Tensor.from_numpy(
                 np.ascontiguousarray(cond_emb_np.astype(np.float32))),
             "emotion_adv": Tensor.from_numpy(
-                np.ascontiguousarray(conds["t3.emotion_adv"].astype(np.float32))),
+                np.ascontiguousarray(emotion if strength is None else np.full_like(emotion, strength))),
             "cond_prompt_speech_tokens": Tensor.from_numpy(
                 np.ascontiguousarray(cond_tokens_np)),
         }

@@ -101,12 +101,28 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
     return chosen
 
 
+#: the voice of a request that names none on purpose, unless one of the container's bears this name
+NO_VOICE = "none"
+
+
+def _without_its_voice(tts_template: str) -> str:
+    """The template as its creator writes it with no voice: the text alone between the marks, what introduces the voice
+    left out with it."""
+    before, _, after = tts_template.partition("{voice}")
+    if "{text}" not in after:
+        raise RuntimeError(f"ZERO FALLBACK: --speaker {NO_VOICE}: the container writes its voice after the text "
+                           f"({tts_template!r}): name one.")
+    return before + after[after.index("{text}"):]
+
+
 def apply_tts_template(prompt: str, tts_template: Optional[str], *,
                        voice: Optional[str] = None,
                        defaults: Optional[Dict[str, Any]] = None) -> str:
     """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
-    validating `voice` against `defaults.voices` when declared."""
+    validating `voice` against `defaults.voices` when declared; `NO_VOICE` writes the text without one."""
     needs_voice = bool(tts_template and "{voice}" in tts_template)
+    if needs_voice and str(voice or "").strip().lower() == NO_VOICE and NO_VOICE not in (v.lower() for v in _declared_names(defaults)):
+        tts_template, needs_voice, voice = _without_its_voice(tts_template), False, None
     resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
     if not tts_template:
         return prompt
@@ -326,23 +342,30 @@ def audio_code_windows(token_ids, codec: AudioTokenCodec) -> List[Dict[str, List
     codebook_size`, and p counts the KEPT tokens alone; a code that is not above zero is dropped (every text id is).
     Each complete frame closes a window of the last `window_frames` frames; the tokens of an unfinished frame are not
     spoken. A window holding a code past the table is not decoded, as the creator's is not."""
-    frame, size = codec.frame_tokens, codec.codebook_size
-    kept: List[int] = []
-    for token in token_ids:
-        code = int(token) - codec.token_start - (len(kept) % frame) * size
-        if code > 0:
-            kept.append(code)
-    windows = []
-    for end in range(codec.window_frames * frame, len(kept) + 1, frame):
-        codes = kept[end - codec.window_frames * frame:end]
-        if max(codes) > size:
-            continue
+    reader = CodeReader(codec)
+    return [window for window in map(reader.push, token_ids) if window is not None]
+
+
+class CodeReader:
+    """`audio_code_windows`, one token at a time: `push` gives the window the token closes, None where it closes none."""
+
+    def __init__(self, codec: AudioTokenCodec) -> None:
+        self._codec, self._last, self._kept = codec, [], 0      # the codes of the window under way, the count of all
+
+    def push(self, token: int) -> Optional[Dict[str, List[int]]]:
+        codec, frame, size = self._codec, self._codec.frame_tokens, self._codec.codebook_size
+        code = int(token) - codec.token_start - (self._kept % frame) * size
+        if code <= 0:
+            return None
+        self._kept += 1
+        self._last = codes = [*self._last, code][-codec.window_frames * frame:]
+        if self._kept % frame or len(codes) < codec.window_frames * frame or max(codes) > size:
+            return None
         if max(codes) == size:
             raise RuntimeError(f"ZERO FALLBACK: the generated tokens hold the audio code {size}, one past the codec's "
                                f"{size} rows; its creator reads no value there.")
-        windows.append({name: [codes[f * frame + p] for f in range(codec.window_frames) for p in places]
-                        for name, places in codec.layout.items()})
-    return windows
+        return {name: [codes[f * frame + p] for f in range(codec.window_frames) for p in places]
+                for name, places in codec.layout.items()}
 
 
 # ─── Shared helpers ──────────────────────────────────────────────────────────

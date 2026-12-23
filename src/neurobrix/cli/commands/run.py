@@ -177,7 +177,7 @@ def _bind_draws(args, inputs: dict) -> None:
     """What the request says of the draws and of the guidance, under the engine's names."""
     for name, variable in (("cfg", "guidance_scale"), ("cfg_2", "guidance_scale_2"), ("image_cfg", "image_guidance_scale"), ("control_scale", "control_scale"), ("temperature", "temperature"),
                            ("repetition_penalty", "repetition_penalty"), ("presence_penalty", "presence_penalty"),
-                           ("top_k", "top_k"), ("top_p", "top_p"),
+                           ("top_k", "top_k"), ("top_p", "top_p"), ("min_p", "min_p"),
                            ("max_tokens", "max_tokens"), ("chat_mode", "chat_mode")):
         value = getattr(args, name, None)
         if value is not None:
@@ -195,10 +195,44 @@ def _bind_draws(args, inputs: dict) -> None:
 
 
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
-    for name in ("speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
+    from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
+    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+    for name in (*SPOKEN, *SPEECH, "speaker", "no_voice", "language", "task", "reference_audio", "reference_text", "word_timestamps", "output_format", "beam_size", "best_of", "patience", "length_penalty", "condition_on_previous_text", "compression_ratio_threshold", "logprob_threshold", "no_speech_threshold", "temperature_increment_on_fallback", "clip_timestamps", "hallucination_silence_threshold", "suppress_tokens", "carry_initial_prompt", "prepend_punctuations", "append_punctuations", "decoding_strategy", "score_norm", "softmax_temperature", "maes_num_steps", "maes_prefix_alpha", "maes_expansion_gamma", "maes_expansion_beta", "segment_gap_threshold", "ngram_lm_model", "ngram_lm_alpha"):
         value = getattr(args, name, None)
         if value is not None:
-            inputs[f"global.{name}"] = value
+            inputs[f"global.{name}"] = _said_of(name, value)
+
+
+def _said_of(name: str, value):
+    """`value` as the model is told it: that the words are timed, not the file the times go to, which is this command's."""
+    return bool(value) if name == "word_timestamps" else value
+
+
+def _finish_file(args, outputs: dict, family: str, executor, pkg, mode, orig_hw, save_output, inputs: dict) -> int:
+    """The end of a run whose answer is a file: saved and named, with what is told of a speech beside it; the phonemes
+    alone save no sound."""
+    from neurobrix.core.runtime.output_dispatch import resolve_output_path
+    spoken, saved = outputs.get("global.spoken"), None
+    if spoken is None or not getattr(args, "phonemes_only", None):
+        saved = _save_cold_images(args, outputs, executor, pkg, family, mode, orig_hw, save_output,
+                                  resolve_output_path(args.output, args.model, family, mode), inputs)
+    _finish_speech(args, spoken, saved)
+    return 0
+
+
+def _finish_speech(args, spoken: Optional[dict], saved: Optional[str]) -> None:
+    """What a request is told of its speech (`core/components/spoken_report`): written beside the sound `saved`, or at the
+    file `--word-timestamps` names; printed, or written to `--output`, where it asked for no sound."""
+    from neurobrix.core.components.spoken_report import phoneme_lines, write_report
+    if spoken is None:
+        return
+    asked = getattr(args, "word_timestamps", None)
+    if saved is not None:
+        print(f"SAVED: {write_report(spoken, asked if isinstance(asked, str) else Path(saved).with_suffix('.json'))}")
+    elif args.output:
+        print(f"SAVED: {write_report(spoken, args.output)}")
+    else:
+        print(phoneme_lines(spoken))
 
 
 def _cli_documents_and_controls(args) -> tuple:
@@ -249,13 +283,13 @@ def _run_warm_images(client, args, kwargs: dict, output_path: Optional[str], fam
     return {**last, "output_path": None}
 
 
-def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path: str, inputs: dict) -> None:
-    """Save 1 image, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
+def _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path: str, inputs: dict) -> Optional[str]:
+    """Save 1 output, whose path is returned, or run & save slices 0..n-1 from one shared seed when family == 'image' and -n > 1 (C27)."""
     n = int(getattr(args, "num_images", None) or 1)
     if family != "image" or n <= 1:
         saved = save_output(outputs, output_path, family, executor, pkg, mode=mode, orig_hw=upscale_orig_hw)
         print(f"SAVED: {saved}")
-        return
+        return saved
     eff_seed = inputs.get("global.seed") if inputs.get("global.seed") is not None else (int(time.time() * 1e6) & 0x7FFFFFFF)
     paths = _numbered_output_paths(output_path, n)
     for i, out_i in enumerate(paths):
@@ -283,13 +317,16 @@ def _attach_vision_cold_inputs(args, inputs: dict) -> None:
 
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
+    from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
+    from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+    from neurobrix.core.module.audio.spoken_voice import from_anywhere, is_a_file
     for attr, key in (('input_image', 'image_path'), ('last_image', 'last_image_path'), ('video', 'video_path'), ('mask_image', 'mask_path')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = str(Path(val).resolve())
-    for attr, key in (('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
+    for attr, key in (*((name, name) for name in (*SPOKEN, *SPEECH)), ('speaker', 'speaker'), ('no_voice', 'no_voice'), ('language', 'language'), ('task', 'task'),
                       ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking'), ('rope_factor', 'rope_factor'),
-                      ('word_timestamps', 'word_timestamps'), ('output_format', 'output_format'),
+                      ('word_timestamps', 'word_timestamps'), ('as_made', 'as_made'), ('output_format', 'output_format'),
                       ('beam_size', 'beam_size'), ('best_of', 'best_of'), ('patience', 'patience'),
                       ('length_penalty', 'length_penalty'),
                       ('condition_on_previous_text', 'condition_on_previous_text'),
@@ -311,7 +348,9 @@ def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
                       ('cfg_truncation', 'cfg_truncation'), ('guidance_interval', 'guidance_interval')):
         val = getattr(args, attr, None)
         if val is not None:
-            kwargs[key] = val
+            kwargs[key] = _said_of(key, val)
+    if isinstance(kwargs.get("speaker"), str) and any(map(is_a_file, kwargs["speaker"].split(","))):
+        kwargs["speaker"] = from_anywhere(kwargs["speaker"])
     docs, ctrls = _cli_documents_and_controls(args)
     if docs is not None:
         kwargs["documents"] = docs
@@ -457,7 +496,7 @@ def _try_warm_path(args) -> bool:
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
                                                   "image_cfg", "control_scale", "temperature", "repetition_penalty",
-                                                  "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
+                                                  "presence_penalty", "top_k", "top_p", "min_p", "max_tokens", "chat_mode")
               if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
     # resolved mode and speaker travel to the daemon exactly like the
@@ -488,7 +527,7 @@ def _try_warm_path(args) -> bool:
     # so daemon saves the file. Text families (llm/vlm/multimodal-text/stt/
     # audio_llm) return text in the JSON response and don't need a server-side
     # save path.
-    if fmt != "txt":
+    if fmt != "txt" and not kwargs.get("phonemes_only"):
         from neurobrix.core.runtime.output_dispatch import resolve_output_path
         output_path = resolve_output_path(args.output, args.model, family, mode)
         kwargs["output_path"] = str(Path(output_path).resolve())
@@ -508,10 +547,13 @@ def _try_warm_path(args) -> bool:
 
     if fmt == "txt":
         _print_warm_text_output(args, result, family, total_s)
+    elif kwargs.get("phonemes_only"):
+        _finish_speech(args, result["spoken"], None)
     else:
         saved_path = result.get("output_path")
         if saved_path:
             print(f"SAVED: {saved_path}")
+            _finish_speech(args, result.get("spoken"), saved_path)
         else:
             log.info(f"Generation complete in {total_s}s")
 
@@ -911,13 +953,17 @@ def _rows_seen_or_heard(args, flow, defaults: Optional[dict] = None) -> Optional
     return rows
 
 
-def _modalities(args) -> frozenset:
-    """The senses a request speaks to: its images, videos, sounds and voice, beside its prompt or in its turns."""
+def _inputs_carried(args) -> frozenset:
+    """The senses a request speaks to: its images, videos, sounds and voice, beside its prompt or in its turns; and what a
+    voice that reads phonemes is asked for, which decides the parts it loads."""
     from neurobrix.core.runtime.prompt_rows import media_asked
-    given = {name: getattr(args, name, None) for name in ("input_image", "last_image", "input_video", "audio", "reference_audio")}
+    given = {name: getattr(args, name, None) for name in ("input_image", "last_image", "input_video", "audio", "reference_audio",
+                                                          "phonemes", "phonemes_only")}
     seen, heard = media_asked(getattr(args, "messages", None), given["input_image"] or given["last_image"],
                               given["input_video"], given["audio"])
-    return frozenset([*(sense for sense, _path in seen), *["audio"] * bool(heard), *["voice"] * bool(given["reference_audio"])])
+    asked = {"audio": heard, "voice": given["reference_audio"], "phonemes": given["phonemes"], "phonemes_only": given["phonemes_only"],
+             "transformer_tagger": getattr(args, "tagger", None) == "transformer"}
+    return frozenset([*(sense for sense, _path in seen), *(name for name, there in asked.items() if there)])
 
 
 def request_input_config(args, manifest: dict, family, cache_path):
@@ -957,9 +1003,9 @@ def request_input_config(args, manifest: dict, family, cache_path):
 
     from neurobrix.core.components.text_to_phonemes import longest_segment
     from neurobrix.core.runtime.output_dispatch import resolve_mode
-    seq_len = longest_segment(_topology, cached_defaults, cache_path)
+    seq_len = longest_segment(_topology, cache_path)
     _voice = {f"global.{name}": getattr(args, name, None)
-              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")}
+              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice", "speed", "language", "tts_model")}
     if seq_len is None:
         seq_len = _text_prompt_tokens(args, manifest, family, cache_path, _topo_path, _topology, cached_defaults, _voice)
 
@@ -998,8 +1044,7 @@ def request_input_config(args, manifest: dict, family, cache_path):
         scoring=scoring_request(args),
         guidance_passes=guidance_passes,
         mode=resolve_mode(family, args),
-        # the input modalities the request carries (the CLI's --input-image, --input-video, --audio, --reference-audio)
-        inputs=_modalities(args),
+        inputs=_inputs_carried(args),
         vae_scale=vae_scale,
         num_frames=num_frames,
         told_frames=told_frames,
@@ -1299,6 +1344,9 @@ def settle_request(args, model, *, required: bool = True, waived: tuple = ()) ->
         setattr(args, name, value)
     if settled.said:
         log.info(settled.said)
+    if model.family == "stt" and isinstance(getattr(args, "word_timestamps", None), str):
+        log.info(f"--word-timestamps {args.word_timestamps}: {model.name} gives its times in the transcription "
+                 f"(--output-format json): the file is ignored")
     if required:
         validate_required_inputs(model.family, args, waived=waived)
         refuse_a_missing_input(model, vars(args), settled.mode)
@@ -1455,6 +1503,17 @@ def refuse_profile_kernels_for_pytorch(mode: str, args) -> None:
 
 
 def _execute(executor, inputs, args):
+    """`_run_the_request`, its sound written to its file as it is made for `--stream`."""
+    if not getattr(args, "as_made", None):
+        return _run_the_request(executor, inputs, args)
+    from neurobrix.core.module.audio.sound_as_made import written_as_made
+    from neurobrix.core.runtime.output_dispatch import resolve_mode, resolve_output_path
+    family = executor.pkg.manifest["family"]
+    with written_as_made(resolve_output_path(args.output, args.model, family, resolve_mode(family, args)), executor.pkg.defaults):
+        return _run_the_request(executor, inputs, args)
+
+
+def _run_the_request(executor, inputs, args):
     """The request's execution; asked with --profile-kernels [JSON] (Triton modes only; refused by name on PyTorch
     modes), inside the library's kernel-time session (nbxtensor.profile.kernel_times), its table printed (and
     written as JSON to the path given)."""
@@ -1820,10 +1879,7 @@ def cmd_run(args):
             f"neurobrix import <org>/<model>"
         )
 
-    from neurobrix.core.runtime.output_dispatch import (
-        get_output_format,
-        resolve_output_path,
-    )
+    from neurobrix.core.runtime.output_dispatch import get_output_format
     save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
 
     from neurobrix.kernels import census as _census_out
@@ -1838,6 +1894,4 @@ def cmd_run(args):
         sys.exit(finish_text(args, outputs, executor, pkg, family, mode, save_output))
 
     # Binary-output families (image, video, audio-wav, multimodal-image)
-    output_path = resolve_output_path(args.output, args.model, family, mode)
-    _save_cold_images(args, outputs, executor, pkg, family, mode, upscale_orig_hw, save_output, output_path, inputs)
-    return 0
+    return _finish_file(args, outputs, family, executor, pkg, mode, upscale_orig_hw, save_output, inputs)
