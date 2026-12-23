@@ -79,6 +79,7 @@ def test_a_negative_prompt_is_read_by_two_guided_passes_alone(tmp_path):
     assert settle(model, asked).unread == ()
     assert settle(model, {**asked, "cfg": 1.0}).unread == ("negative_prompt",)
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0"]}).unread == ("negative_prompt",)
+    assert settle(model, {**asked, "set": ["global.guidance_scale=1.0", "global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "one", defaults={"guidance_scale": 1.0}), asked).unread == ("negative_prompt",)
     assert settle(_diffusion(tmp_path / "in", guidance="embedded", defaults={"guidance_scale": 5.0}),
                   asked).unread == ("negative_prompt",)
@@ -184,6 +185,18 @@ def test_a_model_of_several_media_reads_an_option_in_its_own_mode(tmp_path):
     with pytest.raises(RuntimeError, match="--mode is required"):
         settle(model, {"prompt": "a cat"})
     assert settle(model, {"prompt": "a cat"}, mode_required=False).mode is None
+    assert settle(model, {"prompt": "hi", "mode": "text", "steps": 4, "strength": 0.5}).unread == ("steps", "strength")
+
+
+def test_what_goes_with_another_input_is_read_with_it_alone(tmp_path):
+    talks = _container(tmp_path / "a", "llm", LLM)
+    assert settle(talks, {"prompt": "hi", "system": "be brief"}).unread == ("system",)
+    assert settle(talks, {"turns": "t.json", "system": "be brief"}).unread == ()
+    sees = _container(tmp_path / "b", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {}})
+    assert settle(sees, {"prompt": "hi", "fps": 2.0}).unread == ("fps",)
+    assert settle(sees, {"prompt": "hi", "input_video": "a.mp4", "fps": 2.0}).unread == ()
+    grows = _container(tmp_path / "c", "upscaler", {"type": "forward_pass"})
+    assert settle(grows, {"input_image": "a.png"}).unread == ()
 
 
 # -- the doors -------------------------------------------------------------------------------------------------------

@@ -12,7 +12,7 @@ from typing import Any, Callable, List, Mapping, NamedTuple, Tuple
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact
-from neurobrix.core.flow.audio_utils import _encode_no_special, reference_audio_path, request_voice_from_resolved, speaker_tag_ids
+from neurobrix.core.flow.audio_utils import encode_no_special, reference_audio_path, request_voice_from_resolved, speaker_tag_ids
 from neurobrix.core.flow.speech_ref_dsp import bound_inputs, held_component
 from neurobrix.core.module.audio.sound_loading import read_sound, sound_loading
 
@@ -89,7 +89,7 @@ def prompt_columns(ctx, prompt_ids: List[int], turns: List[ReferenceTurn], codeb
             raise ContractRefusal(f"ZERO FALLBACK: the reference encoder gave {turn.codes.shape[0]} codebooks and the "
                                   f"slow model's grid carries {codebooks}.")
         tag = speaker_tag_ids(tokenizer, request_voice_from_resolved(ctx.variable_resolver.resolved), defaults)
-        columns += said(tag + _encode_no_special(tokenizer, turn.words))
+        columns += said(tag + encode_no_special(tokenizer, turn.words))
         columns += [[semantic_begin_id + frame[0]] + frame for frame in turn.codes.T.tolist()]
         columns += said([read_fact(block["reference"], "end_id", where=f"{WHERE}.reference", kind=int)])
     columns += said(prompt_ids[1:])

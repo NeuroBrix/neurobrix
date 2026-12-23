@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - s1-mini speaks in the voice of a recording: `--reference-audio FILE` with `--reference-text "..."`, the words it says
   (`reference_audio` and `reference_text` on `/v1/audio/speech`), on both branches. One of the two alone is refused, naming
-  the other. The model's text is also cut into tokens where its creator cuts it: a run of blanks, two punctuation marks in
+  the other; a recording longer than the model's encoder reads, or a prompt past the model's bound, is refused with both
+  lengths. The model's text is also cut into tokens where its creator cuts it: a run of blanks, two punctuation marks in
   a row and an apostrophe between two words gave other tokens before.
 - A model that also reads images, given a sound, is planned at the length of that sound, not at the length its container
   was built at.

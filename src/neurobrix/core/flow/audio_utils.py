@@ -166,7 +166,7 @@ def speaker_tag_ids(tokenizer, voice: Optional[str], defaults: Optional[Dict[str
                 f"ZERO FALLBACK (red line 23): the speaker tag {tag!r} names a voice and neither the request "
                 f"nor the container names one; the engine does not choose a speaker.")
         tag = tag.replace("{voice}", str(named))
-    return [] if tokenizer is None else _encode_no_special(tokenizer, tag)
+    return [] if tokenizer is None else encode_no_special(tokenizer, tag)
 
 
 def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str, Any]],
@@ -520,7 +520,7 @@ def requested_voice(engine, available) -> str:
         f"with --speaker: {', '.join(available)}.")
 
 
-def _encode_no_special(tokenizer, text: str) -> List[int]:
+def encode_no_special(tokenizer, text: str) -> List[int]:
     ids = None
     for kwargs in (
         {"add_special_tokens": False, "padding": False},
@@ -544,7 +544,7 @@ def _render_audio_prompt_template(
 ) -> Tuple[List[int], List[int]]:
     rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
     pre_txt, post_txt = rendered.split("{audio}", 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def _render_audio_chat_template(
@@ -561,7 +561,7 @@ def _render_audio_chat_template(
     if placeholder not in rendered:
         return None
     pre_txt, post_txt = rendered.split(placeholder, 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def resolve_audio_llm_prompt_ids(
@@ -600,8 +600,8 @@ def resolve_audio_llm_prompt_ids(
             "ZERO FALLBACK: this audio_llm container declares no audio_prompt_template, "
             "no audio_placeholder chat template, and no stt_suffix_ids turn marker to frame a custom prompt."
         )
-    prefix_ids = default_prefix + (_encode_no_special(tokenizer, system_prompt) if system_prompt else [])
-    prompt_ids = _encode_no_special(tokenizer, user_prompt) if user_prompt else []
+    prefix_ids = default_prefix + (encode_no_special(tokenizer, system_prompt) if system_prompt else [])
+    prompt_ids = encode_no_special(tokenizer, user_prompt) if user_prompt else []
     tail = defaults.get("stt_suffix_tail_ids")
     turn_suffix = [int(x) for x in tail] if isinstance(tail, list) and tail else _custom_prompt_turn_suffix(tokenizer, default_suffix)
     return prefix_ids, prompt_ids + turn_suffix

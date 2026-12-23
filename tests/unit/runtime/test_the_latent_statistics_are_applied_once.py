@@ -68,6 +68,12 @@ def test_only_a_vae_after_the_loop_is_handed_another_latent(branch, tmp_path):
     assert ComponentHandler(other, "upsampler").transform_inputs(fed, "post_loop") is fed
 
 
+def test_a_sequence_beside_the_latent_is_not_one(branch, tmp_path):
+    states = tensor(branch, np.ones((1, 7, 8), np.float32))
+    got = ComponentHandler(_root(tmp_path), "vae").transform_inputs({"states": states, "z": tensor(branch, _latent())}, "post_loop")
+    assert got["states"] is states
+
+
 @pytest.mark.parametrize("names", [(), ("a", "b")])
 def test_a_decoder_handed_no_latent_or_two_is_refused(branch, tmp_path, names):
     fed = {"step": tensor(branch, np.ones(1, np.float32)), **{n: tensor(branch, _latent()) for n in names}}

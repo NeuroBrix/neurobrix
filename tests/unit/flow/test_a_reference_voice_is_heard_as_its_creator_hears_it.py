@@ -83,6 +83,12 @@ def test_the_codes_and_the_mel_of_a_voice_are_of_one_length(branch, tmp_path, mo
     assert omni.fitted_mel(codes[:, :50])[0].shape == (100, 80)
 
 
+def test_a_mel_too_short_ends_on_its_own_last_frame(tmp_path, monkeypatch):
+    voice = _voice(tmp_path, monkeypatch, "triton", "omni", "16s")
+    monkeypatch.setattr("neurobrix.core.module.audio.mel_dsp.sound_engine_mel", lambda wave, facts: np.arange(6.0).reshape(2, 3))
+    assert voice.fitted_mel(np.zeros((1, 2), np.int64))[0].tolist() == [[0, 3], [1, 4], [2, 5], [2, 5]]
+
+
 def test_the_speech_lm_reads_the_first_codes_of_the_first_seconds(tmp_path, monkeypatch):
     mel, kept = _voice(tmp_path, monkeypatch, "triton", "tts", "24", t3_reference_max_seconds=2).prompt_mel()
     assert mel.shape == (1, 128, 200) and kept == 150
