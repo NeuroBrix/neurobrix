@@ -146,6 +146,7 @@ def test_the_plan_names_the_decoder_of_the_flow_and_refuses_it_without_its_facts
 def test_a_run_plans_with_the_vae_s_declared_compressions_not_the_defaults_old_copies(tmp_path):
     from neurobrix.cli.commands.run import request_input_config
     _vae(tmp_path, vae_scale_factor=32, temporal_compression_ratio=8)
+    _write(tmp_path, "topology.json", {"flow": {"type": "a flow of one pass"}})
     _write(tmp_path, "runtime/defaults.json",
            {"height": 480, "width": 832, "dtype": "float16", "batch_size": 1, "num_frames": 81, "fps": 16,
             "num_inference_steps": 50, "guidance_scale": 5.0, "vae_scale_factor": 8, "temporal_compression_ratio": 4})

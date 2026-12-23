@@ -39,7 +39,7 @@ def asked(request, tmp_path, monkeypatch):
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(DEFAULTS))
     bindings = branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
     monkeypatch.setattr(bindings, "sound_inputs", lambda self, comp: {
-        "wave": [1, len(self.voice["global.reference_audio"]), 4]} if comp == "ear" and self.voice else {})
+        "wave": [1, len(self.voice["global.reference_audio"]), 4]} if comp == "ear" and "global.reference_audio" in self.voice else {})
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda _root, prompt, *_a, **_k: len(prompt))
     monkeypatch.setattr(branch_door.module("prism", "request_config"), "request_batch", lambda *_a: (1, None))
 
@@ -74,8 +74,19 @@ def test_a_longer_recording_to_copy_is_planned_and_a_shorter_one_is_not(asked):
     assert asked({"prompt": "a", "reference_audio": "a" * CLIP, "reference_text": "w"}) is None
     longer = asked({"prompt": "a", "reference_audio": "a" * (CLIP + 1), "reference_text": "w", "speaker": "ana"})
     assert longer.seq_len == PLANNED and longer.flow.container_name == "org/m" and longer.decode_tokens == 7
-    assert longer.flow.voice == {"global.reference_audio": "a" * (CLIP + 1), "global.reference_text": "w", "global.speaker": "ana"}
+    assert longer.flow.voice == {"global.prompt": "a", "global.reference_audio": "a" * (CLIP + 1), "global.reference_text": "w", "global.speaker": "ana"}
     long = {"reference_audio": "a" * (CLIP + 1)}
     assert asked({"prompt": "a" * (PLANNED + 1), "max_tokens": 5, **long}, flow="vlm").seq_len == PLANNED, "its prompt is cut in chunks"
     assert asked({"prompt": "a", "max_tokens": 5, **long}).decode_tokens == 5
     assert asked(long).seq_len == PLANNED, "a voice alone, with no text to count"
+
+
+@pytest.mark.parametrize("flow,mode,planned_again", [("tts_llm", None, True), ("vlm", "audio", True), ("vlm", "text", False), ("vlm", None, False)])
+def test_an_answer_said_aloud_is_planned_again_for_a_longer_one(asked, monkeypatch, flow, mode, planned_again):
+    """Its codes are counted from its tokens (`core/runtime/spoken_lengths`): here one row of `ear` a token."""
+    from neurobrix.core.runtime import spoken_lengths
+    monkeypatch.setattr(spoken_lengths, "spoken_shapes", lambda _topology, _root, comp, _graph, _voice, tokens, _rows: {
+        "wave": [1, tokens, 4]} if comp == "ear" else {})
+    assert asked({"prompt": "a", "mode": mode, "max_tokens": 7}, flow=flow) is None
+    longer = asked({"prompt": "a", "mode": mode, "max_tokens": 8}, flow=flow)
+    assert (longer.decode_tokens, longer.seq_len) == (8, PLANNED) if planned_again else longer is None

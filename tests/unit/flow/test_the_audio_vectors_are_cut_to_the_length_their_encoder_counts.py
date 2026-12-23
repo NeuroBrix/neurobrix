@@ -71,14 +71,14 @@ def test_a_flow_without_vectors_is_refused():
 def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
     from tests.unit.decoder_facts import decoding
     from tests.unit.tokenizer_facts import runner
-    resolved, runs, heard = {}, [], []
+    resolved, runs, heard = {"global.audio_path": "a.wav"}, [], []
     if branch == "pytorch":
         torch = pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.audio_llm as flow
         import neurobrix.pytorch.core.flow.audio_utils as front
         cls, wrap, unwrap, names = flow.AudioLLMEngine, torch.from_numpy, lambda t: t.numpy(), (
             "preprocess_audio_input", "postprocess_text_output")
-        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, vectors, d: (heard.append(vectors), ("lm", []))[1])
+        monkeypatch.setattr(cls, "_run_audio_ar_loop", lambda self, vectors, *_: (heard.append(vectors), ("lm", []))[1])
     else:
         import neurobrix.triton.audio_frontend as front
         import neurobrix.triton.flow.audio_llm as flow
@@ -89,9 +89,9 @@ def test_each_window_is_cut_at_its_own_count(branch, windows, monkeypatch):
         class Heard(Exception):
             pass
 
-        def prompt(resolved, defaults, tok):
+        def prompt(ctx, vectors):
             raise Heard
-        monkeypatch.setattr(flow, "resolve_audio_llm_prompt_ids", prompt)
+        monkeypatch.setattr(flow, "heard_prompt", prompt)
     ctx = SimpleNamespace(
         pkg=SimpleNamespace(topology=decoding("audio_llm", "lm", audio={"stages": [
             _stage(length_output=1), {"component": "lm", "execution": "autoregressive"}]}),

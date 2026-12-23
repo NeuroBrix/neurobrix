@@ -24,7 +24,7 @@ The built 20ch condition is stored in `variable_resolver` under
 from typing import Any, Optional
 import torch
 from neurobrix.core.runtime.resolution.i2v_spec import (  # noqa: F401 - the facts both branches read
-    vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
+    GIVEN_PLACES, vae_latent_stats, vae_temporal_ratio, condition_channel_dim, conditioning_spec)
 from neurobrix.core.runtime.resolution.i2v_conditioning import CONDITION_VAR, log  # noqa: F401  # this file's pure names: one object, shared state
 
 
@@ -172,7 +172,7 @@ def _build_condition_state_video_mask(ctx: Any, spec: dict,
             f"vae_temporal_ratio * latent_T ({num_frames} != "
             f"{ratio} * {latent_size_t})")
 
-    cond_indices = list(spec["cond_frame_indices"])
+    cond_indices = list(ctx.variable_resolver.get(GIVEN_PLACES))          # the images of this request, not all it could give
 
     # Pixel-space inverted frame mask, built directly at the LATENT spatial
     # grid: the vendor F.interpolate(bilinear) (line 915) resizes per-frame

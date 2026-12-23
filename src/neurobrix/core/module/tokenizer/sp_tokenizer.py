@@ -535,52 +535,14 @@ class BPETokenizer:
         return text.strip()
 
 
-class HFTokenizer:
-    """
-    HuggingFace Fast Tokenizer wrapper - uses tokenizers library.
+class _ChatTemplated:
+    """The chat template of a tokenizer's container (`_chat_template`, null when it has none), rendered as its creator
+    renders it."""
 
-    Loads tokenizer.json directly without HuggingFace transformers dependency.
-    Provides same interface as SPTokenizer/BPETokenizer for NeuroBrix compatibility.
-
-    Supports:
-    - apply_chat_template(): Universal HuggingFace chat template (Jinja2)
-    """
-
-    def __init__(self, tokenizer_path: str, facts: TokenizerFacts):
-        """
-        Initialize from tokenizer.json path and the container's tokenizer facts (contract 2.3).
-
-        Args:
-            tokenizer_path: Path to tokenizer.json file
-            facts: the tokenizer_config.json facts, read by the container contract (its `added_tokens_decoder`
-                included)
-        """
-        # R34 (Zero Outsider): pure-Python tokenizer.json interpreter - no Rust
-        # `tokenizers` lib. PyTokenizer is byte-exact vs tokenizers.Tokenizer
-        # (BPE byte-level + byte_fallback, normalizers, pre-tokenizers, decoders,
-        # TemplateProcessing, added_tokens) across all embedded models.
-        from .json_bpe import PyTokenizer
-
-        self._tokenizer = PyTokenizer.from_file(tokenizer_path)
-        self._facts = facts
-        # `legacy: false` (a SentencePiece-style tokenizer): the word-start prefix goes only at the start of the
-        # input, as the creator's tokenizer does, not after every added token; true or null (not SentencePiece):
-        # the prefix rule of tokenizer.json alone
-        self._tokenizer.prefix_only_at_start = facts.legacy is False
-
-        # Merge config-only added tokens (contract 2.3 `added_tokens_decoder`) into the matcher, as
-        # PreTrainedTokenizerFast does at load: some vendors (GLM-4V class) declare <|image|>/<|video|> ONLY in
-        # tokenizer_config.json, not in tokenizer.json's added_tokens. Null: the creator declares no such entry.
-        if facts.added_tokens_decoder is not None:
-            for tid, entry in facts.added_tokens_decoder.items():
-                self._tokenizer.register_added_token({**entry, "id": int(tid)})
-
-        _check_ids_against_vocab(facts, self._tokenizer.token_to_id)
-        self._max_length = facts.model_max_length
-        self._pad_id = facts.pad_token_id
-        self._eos_id = facts.eos_token_id
-        self._bos_id = facts.bos_token_id
-        self._chat_template = facts.chat_template
+    def _as_plain_text(self, messages):
+        """The messages as the template receives them; a tokenizer whose creator never reads a special token in a user's
+        text marks them here."""
+        return messages
 
     def chat_template_text(self) -> str:
         """The chat template's raw text ('' when absent)."""
@@ -629,7 +591,7 @@ class HFTokenizer:
         specials = {k: v for k, v in (("bos_token", self._facts.bos_token), ("eos_token", self._facts.eos_token))
                     if v is not None}
         formatted = template.render(
-            messages=messages,
+            messages=self._as_plain_text(messages),
             add_generation_prompt=add_generation_prompt,
             **specials,
             **kwargs,
@@ -640,8 +602,55 @@ class HFTokenizer:
 
         # The template has written every special token it wants (its own BOS, or none): encoded as the vendor's
         # apply_chat_template does, with no special token added (transformers: add_special_tokens=False)
-        encoding = self._tokenizer.encode(formatted, add_special_tokens=False)
-        return encoding.ids
+        return self.encode(formatted, add_special_tokens=False)
+
+
+class HFTokenizer(_ChatTemplated):
+    """
+    HuggingFace Fast Tokenizer wrapper - uses tokenizers library.
+
+    Loads tokenizer.json directly without HuggingFace transformers dependency.
+    Provides same interface as SPTokenizer/BPETokenizer for NeuroBrix compatibility.
+
+    Supports:
+    - apply_chat_template(): Universal HuggingFace chat template (Jinja2)
+    """
+
+    def __init__(self, tokenizer_path: str, facts: TokenizerFacts):
+        """
+        Initialize from tokenizer.json path and the container's tokenizer facts (contract 2.3).
+
+        Args:
+            tokenizer_path: Path to tokenizer.json file
+            facts: the tokenizer_config.json facts, read by the container contract (its `added_tokens_decoder`
+                included)
+        """
+        # R34 (Zero Outsider): pure-Python tokenizer.json interpreter - no Rust
+        # `tokenizers` lib. PyTokenizer is byte-exact vs tokenizers.Tokenizer
+        # (BPE byte-level + byte_fallback, normalizers, pre-tokenizers, decoders,
+        # TemplateProcessing, added_tokens) across all embedded models.
+        from .json_bpe import PyTokenizer
+
+        self._tokenizer = PyTokenizer.from_file(tokenizer_path)
+        self._facts = facts
+        # `legacy: false` (a SentencePiece-style tokenizer): the word-start prefix goes only at the start of the
+        # input, as the creator's tokenizer does, not after every added token; true or null (not SentencePiece):
+        # the prefix rule of tokenizer.json alone
+        self._tokenizer.prefix_only_at_start = facts.legacy is False
+
+        # Merge config-only added tokens (contract 2.3 `added_tokens_decoder`) into the matcher, as
+        # PreTrainedTokenizerFast does at load: some vendors (GLM-4V class) declare <|image|>/<|video|> ONLY in
+        # tokenizer_config.json, not in tokenizer.json's added_tokens. Null: the creator declares no such entry.
+        if facts.added_tokens_decoder is not None:
+            for tid, entry in facts.added_tokens_decoder.items():
+                self._tokenizer.register_added_token({**entry, "id": int(tid)})
+
+        _check_ids_against_vocab(facts, self._tokenizer.token_to_id)
+        self._max_length = facts.model_max_length
+        self._pad_id = facts.pad_token_id
+        self._eos_id = facts.eos_token_id
+        self._bos_id = facts.bos_token_id
+        self._chat_template = facts.chat_template
 
     def encode(
         self,
@@ -813,7 +822,11 @@ class TiktokenTokenizer:
         return self._pad_id
 
 
-class TekkenTokenizer:
+#: Stands inside a special token's text that a user wrote, so that it is read as text (a code point no text interchanges).
+_PLAIN = "\ufdd0"
+
+
+class TekkenTokenizer(_ChatTemplated):
     """
     Mistral Tekken tokenizer (tekken.json format).
 
@@ -837,12 +850,33 @@ class TekkenTokenizer:
         self._special_tokens = {st.get("token_str", ""): st.get("rank")
                                 for st in tekken_data.get("special_tokens", [])}
         _check_ids_against_vocab(facts, self._special_tokens.get)
+        self._specials = re.compile("|".join(re.escape(t) for t in sorted(filter(None, self._special_tokens), key=len, reverse=True))
+                                    or r"(?!)")
+        self._chat_template = facts.chat_template
         self._bos_id = facts.bos_token_id
         self._eos_id = facts.eos_token_id
         self._pad_id = facts.pad_token_id
 
+    def _as_plain_text(self, messages):
+        """The creator encodes a user's text alone, so a special token written in it is text: marked, `encode` reads it so."""
+        def plain(value):
+            if isinstance(value, str):
+                return self._specials.sub(lambda m: m[0][0] + _PLAIN + m[0][1:], value.replace(_PLAIN, _PLAIN * 2))
+            if isinstance(value, dict):
+                return {key: plain(item) for key, item in value.items()}
+            return [plain(item) for item in value] if isinstance(value, list) else value
+        return plain(messages)
+
     def encode(self, text: str, add_special_tokens: bool = True, **kwargs) -> Any:
-        ids = self._inner.encode(text)
+        """The ids of `text`: each special token written in it is its id, what stands between two is encoded alone, as the
+        creator encodes the parts of a conversation."""
+        ids, at = [], 0
+        for found in (*self._specials.finditer(text), None):
+            words = text[at:found.start() if found else len(text)]
+            ids += self._inner.encode(re.sub(f"{_PLAIN}({_PLAIN}?)", r"\1", words))
+            if found:
+                ids.append(self._special_tokens[found[0]])
+                at = found.end()
         if add_special_tokens and self._facts.add_bos_token:
             ids = [self._facts.require_one("bos_token_id")] + ids
         if add_special_tokens and self._facts.add_eos_token:
@@ -857,7 +891,7 @@ class TekkenTokenizer:
         if skip_special_tokens:
             special_ids = set(self._special_tokens.values())
             ids = [i for i in ids if i not in special_ids]
-        return self._inner.decode(ids)
+        return self._inner.decode(ids, keep_special=not skip_special_tokens)
 
     @property
     def facts(self) -> TokenizerFacts:

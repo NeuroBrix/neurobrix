@@ -40,7 +40,7 @@ def _container(root, family, flow, *, defaults=None, components=(), denoiser=Non
 
 
 def _diffusion(root, family="image", guidance="cfg", **kw):
-    denoiser = {"guidance_mode": guidance, **kw.pop("denoiser", {})}
+    denoiser = {"guidance_mode": guidance, "cfg_formula": "uncond_plus_scale_diff", **kw.pop("denoiser", {})}
     return _container(root, family, {"type": "iterative_process"}, denoiser=denoiser, **kw)
 
 
@@ -81,6 +81,8 @@ def test_a_negative_prompt_is_read_by_two_guided_passes_alone(tmp_path):
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0"]}).unread == ("negative_prompt",)
     assert settle(model, {**asked, "set": ["global.guidance_scale=1.0", "global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "one", defaults={"guidance_scale": 1.0}), asked).unread == ("negative_prompt",)
+    assert settle(model, {**asked, "cfg": 0.5}).unread == ()
+    assert settle(model, {**asked, "cfg": 1.0, "set": ["global.guidance_scale=4"]}).unread == ()
     assert settle(_diffusion(tmp_path / "in", guidance="embedded", defaults={"guidance_scale": 5.0}),
                   asked).unread == ("negative_prompt",)
 
@@ -103,7 +105,7 @@ def test_a_model_that_needs_an_image_names_the_option_that_gives_it(tmp_path):
     with pytest.raises(MissingInput, match="pass --input-image <file>") as missing:
         refuse_a_missing_input(model, {"prompt": "waves"}, None)
     assert missing.value.flag == "--input-image" and "some-video" in str(missing.value)
-    for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}):
+    for given in ({"input_image": "a.png"}, {"image_path": "a.png"}, {"video": "a.mp4"}, {"video_path": "a.mp4"}):
         refuse_a_missing_input(model, given, None)
 
 
@@ -186,7 +188,7 @@ def test_a_voice_is_read_by_a_model_that_has_some(tmp_path):
     asked = {"prompt": "hi", "speaker": "tara", "reference_audio": "a.wav"}
     named = _container(tmp_path / "a", "tts", {"type": "tts_llm"}, defaults={"voices": ["tara"]})
     assert settle(named, asked).unread == ("reference_audio",)
-    cloned = _container(tmp_path / "b", "tts", {"type": "dual_ar"}, components=("codec.encoder",))
+    cloned = _container(tmp_path / "b", "tts", {"type": "dual_ar", "dual_ar": {"reference": {"component": "codec.encoder"}}}, components=("codec.encoder",))
     assert settle(cloned, asked).unread == ("speaker",)
 
 
@@ -271,7 +273,7 @@ def _engine(root, model):
     engine._family, engine._device = model.family, "cpu"
     engine._pkg = SimpleNamespace(cache_path=root, manifest={"model_name": model.name, "family": model.family},
                                   topology=model.topology, defaults=model.defaults)
-    engine._container = SimpleNamespace(_cache_path=root)
+    engine._container = SimpleNamespace(_cache_path=root, cache_path=root)
     return engine
 
 
@@ -395,6 +397,90 @@ def test_the_video_route_ignores_media_a_text_model_does_not_read(monkeypatch, t
     assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
 
 
+def test_the_video_route_reads_a_video_where_the_model_makes_one_from_it(monkeypatch, tmp_path):
+    """An encoder that serves its images is no way in for a video (`capabilities`): the video is left, never tried."""
+    from neurobrix.serving.openai_api import errors, media_params, routes
+    door, seen = _http(monkeypatch, tmp_path, _diffusion(tmp_path, "video", components=("vae_encoder",)))
+    body = {"model": "m", "prompt": "waves", "input_video": PNG.replace("image/png", "video/mp4")}
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "i2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "v2v"]}})
+    routes.videos_generations(door, None, {**body, "strength": 0.5})
+    assert seen[1][0] == "v2v" and seen[1][1]["video_path"].endswith(".mp4") and seen[1][1]["strength"] == 0.5
+    with pytest.raises(errors.ApiError, match="`strength`") as refused:
+        routes.videos_generations(door, None, {**body, "strength": 9})
+    assert refused.value.status == 400 and len(seen) == 2
+
+
+def test_the_video_route_reads_a_video_under_either_name_and_one_of_them(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, media_params, routes
+    door, seen = _http(monkeypatch, tmp_path, _diffusion(tmp_path, "video", components=("vae_encoder",)))
+    clip = PNG.replace("image/png", "video/mp4")
+    body = {"model": "m", "prompt": "waves", "video": clip, "strength": 0.5}
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "i2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen == [("t2v", {"prompt": "waves", "mode": "t2v"})]
+    monkeypatch.setattr(media_params, "served_capabilities", lambda door: {"modes": {"supported": ["t2v", "v2v"]}})
+    routes.videos_generations(door, None, body)
+    assert seen[1][0] == "v2v" and seen[1][1]["video_path"].endswith(".mp4")
+    with pytest.raises(errors.ApiError, match="not both") as refused:
+        routes.videos_generations(door, None, {**body, "input_video": clip})
+    assert (refused.value.status, refused.value.param) == (400, "video") and len(seen) == 2
+
+
+def test_the_served_engine_prepares_a_video_alone_and_hands_its_mask_on(monkeypatch, tmp_path):
+    from neurobrix.core.module.vision import input_processor, vace_inputs
+    from neurobrix.core.runtime import request_options
+    from neurobrix.serving.engine import _ReadKeys
+    engine, asked = _engine(tmp_path, _video(tmp_path)), []
+    monkeypatch.setitem(request_options.CONTAINER, "mask_image", lambda model, given: True)
+    monkeypatch.setattr(input_processor, "prepare_image_inputs",
+                        lambda topology, name, image, cache, **kw: asked.append((image, kw["video_path"])) or {})
+    monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, video_path, mask_path, **kw: asked.append((video_path, mask_path)))
+    request = {"video_path": "a.mp4", "mask_path": "m.png", "strength": 0.5}
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
+    assert asked == [(None, "a.mp4"), ("a.mp4", "m.png")]
+    assert inputs["global.mask_path"] == "m.png"            # nothing edited under it: the denoiser's own mask
+    monkeypatch.setattr(vace_inputs, "prepare_vace_inputs", lambda *a, **kw: "video+mask")
+    inputs, _ = engine._request_inputs("waves", _ReadKeys(request))
+    assert "global.mask_path" not in inputs                 # the edited clip has read it
+
+
+def test_a_family_s_required_inputs_decide_what_a_prompt_alone_reaches():
+    from neurobrix.serving.openai_api.routes import Served
+    assert Served(SimpleNamespace(family="audio")).required == []
+    listens = Served(SimpleNamespace(family="stt"))
+    assert listens.mode_with(".txt", prompt_only=True) is None and listens.mode_with(".txt", prompt_only=False) == listens.default_mode
+
+
+def test_a_value_given_several_times_to_a_model_of_one_voice_is_its_first(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import routes
+    speech = {"components": {"speaker_encoder": "ve", "speech_tokenizer": "tok"}, "speakers": ["Ana"]}
+    model = _container(tmp_path, "tts", {"type": "tts_llm", "speech": speech}, components=("ve", "tok"))
+    door, _ = _http(monkeypatch, tmp_path, model)
+    params = {"prompt": "a", "speaker": ["Ana", "Bob"], "language": "fr"}
+    routes._what_the_model_reads(door, params)
+    assert params == {"prompt": "a", "speaker": "Ana"}
+
+
+def test_a_transcription_is_refused_by_a_model_that_hears_nothing_and_takes_a_file_without_a_name(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, routes
+    form = {"model": "m", "file": ("", b"RIFF")}
+    for family in ("tts", "llm"):
+        door, _ = _http(monkeypatch, tmp_path / family, _container(tmp_path / family, family, LLM))
+        with pytest.raises(errors.ApiError) as refused:
+            routes.audio_transcriptions(door, None, form)
+        assert refused.value.status == 409
+    door, _ = _http(monkeypatch, tmp_path / "hears", _hearing(tmp_path / "hears"))
+    monkeypatch.setattr(routes, "_run", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):                                       # read, and handed to the engine
+        routes.audio_transcriptions(door, None, form)
+    with pytest.raises(errors.ApiError) as refused:
+        routes.audio_transcriptions(door, None, {"model": "m"})
+    assert refused.value.status == 400
+
+
 def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypatch, tmp_path):
     from neurobrix.serving.openai_api import errors, routes
     body = {"model": "m", "input": "hi", "reference_audio": "data:audio/wav;base64,AAAA"}
@@ -402,9 +488,9 @@ def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypa
     routes.audio_speech(door, None, body)
     assert seen == [("audio", {"prompt": "hi"})]
     held = _container(tmp_path / "b", "tts", {"type": "tts_llm"}, components=("voice_encoder",))
-    door, seen = _http(monkeypatch, tmp_path / "b", held)
-    with pytest.raises(errors.ApiError, match="reference_audio"):
-        routes.audio_speech(door, None, body)
+    door, seen = _http(monkeypatch, tmp_path / "b", held)              # a component no flow names as its encoder of voices
+    routes.audio_speech(door, None, body)
+    assert seen == [("audio", {"prompt": "hi"})]
 
 
 def test_the_speech_route_takes_a_voice_with_its_words(monkeypatch, tmp_path):
@@ -454,7 +540,7 @@ def test_an_option_two_rules_leave_unread_is_named_once(tmp_path):
 def test_an_answer_in_a_voice_of_the_container_reads_what_a_question_holds(tmp_path):
     model = _aloud(tmp_path)
     asked = {"prompt": "hi", "mode": "audio", "system": "be brief", "audio": "b.wav", "speaker": "ami", "temperature": 0.5}
-    assert settle(model, asked)[1:] == ((), None)
+    assert settle(model, asked)[1:] == ((), None, {})
     assert settle(model, {**asked, "reference_text": "my words"}).unread == ("reference_text",)
     refuse_a_missing_input(model, asked, "audio")
     text = settle(model, {**GIVEN, "mode": "text"})
@@ -507,7 +593,7 @@ def test_a_translation_is_refused_by_a_model_that_only_transcribes(monkeypatch, 
     from neurobrix.serving.openai_api import errors, routes
     door, _ = _http(monkeypatch, tmp_path, _container(tmp_path, "stt", {"type": "rnnt"}))
     with pytest.raises(errors.ApiError, match="translate"):
-        routes.audio_transcriptions(door, None, {"model": "m"}, default_task="translate", endpoint="/v1/audio/translations")
+        routes.audio_transcriptions(door, None, {"model": "m", "file": ("a.wav", b"")}, default_task="translate", endpoint="/v1/audio/translations")
     with pytest.raises(errors.ApiError, match="`file`"):            # the language and the task are ignored
         routes.audio_transcriptions(door, None, {"model": "m", "language": "fr", "task": "translate"})
 
@@ -517,5 +603,66 @@ def test_the_language_a_transcriber_does_not_declare_is_refused(monkeypatch, tmp
     model = _container(tmp_path, "stt", {"type": "encoder_decoder"}, defaults={"language_tokens": {"fr": 5}})
     door, _ = _http(monkeypatch, tmp_path, model)
     with pytest.raises(errors.ApiError) as refused:
-        routes.audio_transcriptions(door, None, {"model": "m", "language": "xx"})
+        routes.audio_transcriptions(door, None, {"model": "m", "language": "xx", "file": ("a.wav", b"")})
     assert (refused.value.status, refused.value.param) == (400, "language")
+
+
+HEARS = {"type": "audio_llm"}
+WRITES_A_SYSTEM = "{% for m in messages %}[{{ m.role }}]{{ m.content }}{% endfor %}"
+
+
+def _hearing(root, language="<{language}>", template=WRITES_A_SYSTEM):
+    return _container(root, "audio_llm", HEARS, defaults={"stt_language_text": language}, template=template)
+
+
+def test_a_language_is_told_to_a_transcription_alone(tmp_path):
+    model = _hearing(tmp_path / "a")
+    sound = {"audio": "a.wav", "language": "fr"}
+    assert settle(model, sound).unread == settle(model, {"audio_path": "a.wav", "language": "fr"}).unread == ()
+    for said in ({"prompt": "why?"}, {"system": "so"}):
+        assert settle(model, {**sound, **said}).unread == ("language",)
+    assert settle(model, {"prompt": "why?", "language": "fr"}).unread == ("language",)
+    assert settle(_hearing(tmp_path / "b", language=None), sound).unread == ("language",)
+
+
+def test_a_model_that_hears_reads_a_system_text_its_template_writes(tmp_path):
+    asked = {"prompt": "why?", "system": "so"}
+    assert settle(_hearing(tmp_path / "a"), asked).unread == ()
+    users_alone = "{% for m in messages if m.role == 'user' %}{{ m.content }}{% endfor %}"
+    assert settle(_hearing(tmp_path / "b", template=users_alone), asked).unread == ("system",)
+
+
+def test_a_model_that_hears_is_given_a_sound_or_a_text(tmp_path):
+    model = _hearing(tmp_path / "a")
+    for given in ({"audio": "a.wav"}, {"audio_path": "a.wav"}, {"prompt": "why?"}, {"audio": "a.wav", "prompt": "why?"}):
+        refuse_a_missing_input(model, given, None)
+    with pytest.raises(MissingInput, match="was given no sound and no text: pass --audio, a sound, or --prompt, a text") as missing:
+        refuse_a_missing_input(model, {"language": "fr"}, None)
+    assert missing.value.flag == "--audio"
+    without_a_template = _hearing(tmp_path / "b", template=None)
+    refuse_a_missing_input(without_a_template, {"audio": "a.wav"}, None)
+    with pytest.raises(MissingInput, match="has no chat template"):
+        refuse_a_missing_input(without_a_template, {"prompt": "why?"}, None)
+
+
+def test_the_speech_route_takes_a_voice_for_each_speaker(monkeypatch, tmp_path):
+    from pathlib import Path
+    from neurobrix.core.runtime.request_options import Model
+    from neurobrix.serving.openai_api import errors, routes
+    from tests.unit.decoder_facts import decoding
+    from tests.unit.voice_facts import DEFAULTS
+    held = Model("speaker", "tts", tmp_path, decoding("next_token_diffusion", "lm"), DEFAULTS)
+    door, seen = _http(monkeypatch, tmp_path, held)
+    sounds = [f"data:audio/wav;base64,{data}" for data in ("AAAA", "BBBB")]
+    body = {"model": "m", "input": "hi", "voice": ["Ana", "Bob"], "reference_audio": sounds}
+    routes.audio_speech(door, None, body)
+    (_, got), = seen
+    assert got["speaker"] == ["Ana", "Bob"] and len({Path(p) for p in got["reference_audio"]}) == 2
+    routes.audio_speech(door, None, {"model": "m", "input": "hi", "voice": "Ana", "no_voice": True})
+    assert seen[1] == ("audio", {"prompt": "hi", "no_voice": True})
+    routes.audio_speech(door, None, {"model": "m", "input": "hi", "no_voice": False})
+    assert seen[2] == ("audio", {"prompt": "hi"})
+    for wrong in ({"voice": ["Ana", 3]}, {"no_voice": "yes"}):
+        with pytest.raises(errors.ApiError, match=next(iter(wrong))) as refused:
+            routes.audio_speech(door, None, {"model": "m", "input": "hi", **wrong})
+        assert refused.value.status == 400

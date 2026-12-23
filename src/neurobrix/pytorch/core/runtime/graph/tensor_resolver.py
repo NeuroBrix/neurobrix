@@ -223,10 +223,9 @@ class TensorResolver:
                     tensor = tensor.to(prism_dtype)
                 # If tensor is fp32 and graph wants half-precision, convert to Prism dtype
                 elif tensor.dtype == torch.float32:
-                    tensor_info = self._ctx.tensors_metadata.get(tensor_id, {})
-                    graph_dtype_str = tensor_info.get("dtype")
+                    graph_dtype_str = _meta_align.get("dtype")
                     if graph_dtype_str:
-                        target_dtype = _parse_dtype(graph_dtype_str)
+                        target_dtype = self._ctx.held(_parse_dtype(graph_dtype_str))
                         if target_dtype and target_dtype in (torch.float16, torch.bfloat16):
                             tensor = tensor.to(prism_dtype)
                         elif target_dtype and target_dtype != tensor.dtype:

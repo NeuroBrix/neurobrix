@@ -62,13 +62,13 @@ def test_the_flow_still_turns_the_text_head_s_amp_off_where_the_price_says_so():
 @pytest.mark.parametrize("defaults", [{}, {"guidance_scale": 4.5}])   # a served LLM; a flow that guides no decode
 def test_the_batch_of_a_plan_follows_the_request_not_a_literal(defaults):
     from neurobrix.pytorch.prism.request_config import request_batch
-    assert request_batch(None, defaults, 1, {}, None) == (1, None)
+    assert request_batch(None, defaults, 1, {"flow": {"type": "autoregressive_text"}}, None) == (1, None)
 
 
 def test_a_serving_session_gets_the_same_two_as_plan_fields():
     """The batch and the guidance passes, and no dtype: each component computes in its creator's."""
     from neurobrix.pytorch.prism.request_config import served_plan_fields
-    assert served_plan_fields({}, {}, None) == {"batch_size": 1, "guidance_passes": None}
+    assert served_plan_fields({}, {"flow": {"type": "autoregressive_text"}}, None) == {"batch_size": 1, "guidance_passes": None}
 
 
 def test_the_compiled_engine_reads_the_text_head_s_transpose_in_place_and_no_other(tmp_path):

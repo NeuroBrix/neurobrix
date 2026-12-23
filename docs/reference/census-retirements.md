@@ -3673,3 +3673,46 @@ Not named by the census table `src/neurobrix/config/census/apple/apple_m4_pro/18
 - `matmul_kernel.fp32.json` `(544, 2304, 2048, False, True, 'fp32', 'bf16', 'fp32')`
 
 </details>
+
+## 2026-12-23 11:19 UTC - 26414 certified entries retired: each kernel family keyed on its own ladder
+
+The library classes the rows of the matrix products, the softmax, the layer and RMS norms and the row reductions, and the splits of a paged decode, each on a ladder of its own (`autotune.buckets` of the device profile, where each loss is written); a product the matrix unit takes at its only tile forms no key; a `sum` over whole numbers says int64. No launch asks for these entries any more, and a certifier could not draw them again. Every class top was one before: each entry kept is unchanged, in its order. The census tables and the chunk records are written at the same classes; every other row is unchanged. Reversible record: this file's git history.
+
+| profile | file | retired | kept |
+|---|---|---:|---:|
+| `nvidia/volta` | `amax.forward.fp32.json` | 1 | 29 |
+| `nvidia/volta` | `layernorm.forward.fp32.json` | 283 | 89 |
+| `nvidia/volta` | `matmul.addmm.fp16.json` | 158 | 227 |
+| `nvidia/volta` | `matmul.addmm.fp32.json` | 976 | 156 |
+| `nvidia/volta` | `matmul.fp16.json` | 1429 | 1586 |
+| `nvidia/volta` | `matmul.fp32.json` | 7475 | 2775 |
+| `nvidia/volta` | `mean.forward.fp32.json` | 286 | 189 |
+| `nvidia/volta` | `paged_decode_attn.split.fp32.json` | 296 | 341 |
+| `nvidia/volta` | `rmsnorm.forward.fp32.json` | 614 | 368 |
+| `nvidia/volta` | `rmsnorm.residual_fused.fp16.json` | 500 | 257 |
+| `nvidia/volta` | `rmsnorm.residual_fused.fp32.json` | 336 | 193 |
+| `nvidia/volta` | `softmax.forward.fp16.json` | 202 | 97 |
+| `nvidia/volta` | `softmax.forward.fp32.json` | 806 | 469 |
+| `nvidia/volta` | `softmax.forward_looped.fp32.json` | 88 | 51 |
+| `nvidia/volta` | `sum.forward.fp32.json` | 1495 | 506 |
+| `apple/apple_m4_pro` | `baddbmm.bf16.json` | 875 | 713 |
+| `apple/apple_m4_pro` | `baddbmm.fp32.json` | 423 | 1335 |
+| `apple/apple_m4_pro` | `layernorm.forward.fp32.json` | 282 | 71 |
+| `apple/apple_m4_pro` | `matmul.addmm.bf16.json` | 290 | 245 |
+| `apple/apple_m4_pro` | `matmul.addmm.fp32.json` | 289 | 325 |
+| `apple/apple_m4_pro` | `matmul.bf16.json` | 5359 | 2087 |
+| `apple/apple_m4_pro` | `matmul.fp32.json` | 545 | 269 |
+| `apple/apple_m4_pro` | `mean.forward.fp32.json` | 312 | 68 |
+| `apple/apple_m4_pro` | `paged_decode_attn.split.fp32.json` | 175 | 265 |
+| `apple/apple_m4_pro` | `rmsnorm.forward.fp32.json` | 882 | 172 |
+| `apple/apple_m4_pro` | `rmsnorm.residual_fused.bf16.json` | 544 | 82 |
+| `apple/apple_m4_pro` | `rmsnorm.residual_fused.fp32.json` | 16 | 0 |
+| `apple/apple_m4_pro` | `softmax.forward.bf16.json` | 153 | 28 |
+| `apple/apple_m4_pro` | `softmax.forward.fp32.json` | 746 | 160 |
+| `apple/apple_m4_pro` | `sum.forward.fp32.json` | 578 | 158 |
+
+| census | keys of these kernels before | after | without a stored proof |
+|---|---:|---:|---:|
+| `nvidia/volta` 16g | 19052 | 7549 | 278 |
+| `nvidia/volta` 32g | 20245 | 7820 | 290 |
+| `apple/apple_m4_pro` 18g | 17392 | 5928 | 1525 |

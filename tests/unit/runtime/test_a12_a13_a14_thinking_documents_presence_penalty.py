@@ -604,6 +604,7 @@ def test_a14_triton_generator_sample_next_id_grammar_speculative_and_batched(mon
         seen.append((input_ids, generated_ids))
         return _FakeT(np.array([1], dtype=np.int64))
 
+    _rec_sampler.suppress_tokens = ()
     assert tr_samp_mod.sample_next_id(_rec_sampler, _FakeT([[2.0, 1.5, 0.5]]), [0]) == 1
     assert seen == [([0], [0])]
 

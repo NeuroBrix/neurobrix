@@ -8,7 +8,6 @@ from typing import Any
 
 import torch
 
-from neurobrix.core.flow.latent_conditioning import strength_start_step
 from neurobrix.core.runtime.resolution.latent_statistics import LatentScale, encoded_latents
 
 
@@ -52,12 +51,12 @@ def condition_latents_from_vae_encoder(
     clean_latents: torch.Tensor,
     noise: torch.Tensor,
     driver: Any,
-    strength: float,
+    first_step: int,
     scale: LatentScale,
 ) -> torch.Tensor:
-    """Normalize `clean_latents` by the VAE's `scale`, advance `driver` via `set_begin_index`, and return `add_noise`."""
-    start_idx, _ = strength_start_step(len(driver.timesteps), strength)
+    """Normalize `clean_latents` by the VAE's `scale`, advance `driver` to `first_step`, and return the latents noised
+    to it (at the end of the schedule no noise is left: the latents themselves)."""
     aligned = _align_latent_layout(clean_latents, noise, scale.channels)
     latents = _apply_vae_norm(aligned.to(device=noise.device, dtype=noise.dtype), scale)
-    driver.set_begin_index(start_idx)
+    driver.set_begin_index(first_step)
     return driver.add_noise(latents, noise)

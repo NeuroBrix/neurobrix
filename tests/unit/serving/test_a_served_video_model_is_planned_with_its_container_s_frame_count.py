@@ -29,6 +29,7 @@ def _load(tmp_path, monkeypatch, defaults, vae=None):
     (tmp_path / "components" / "vae" / "profile.json").write_text(json.dumps({"config": vae or {}}))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(defaults))
+    (tmp_path / "topology.json").write_text('{"flow": {"type": "a flow of one pass"}}')
     import neurobrix.cli.utils as U
     import neurobrix.nbx as N
     import neurobrix.core.runtime.loader as R

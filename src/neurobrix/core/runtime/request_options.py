@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
 from neurobrix.core.config import get_family_config
 from neurobrix.core.config.container_contract import read_fact, read_member
 from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
+from neurobrix.core.runtime_values import set_value
 
 
 class Model(NamedTuple):
@@ -32,10 +33,12 @@ class Model(NamedTuple):
 class Settled(NamedTuple):
     """`mode`, what the request runs as; `unread`, the names (as the request carries them) of what the model does not
     read; `said`, the line that tells it and how a recorded voice is used where that is not the mode's own way, None when
-    there is nothing to tell."""
+    there is nothing to tell; `first`, the value kept (by the request's names) of what was given several times to a model
+    that reads it once."""
     mode: Optional[str]
     unread: Tuple[str, ...]
     said: Optional[str]
+    first: Mapping[str, Any]
 
 
 class MissingInput(RuntimeError):
@@ -54,9 +57,11 @@ FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_m
          "documents": "--documents", "citations": "--citations", "hallucinations": "--hallucinations",
          "clear_thinking": "--clear-thinking/--no-clear-thinking", "rope_factor": "--rope-factor", "max_tokens": "--max-tokens", "audio": "--audio",
          "input_image": "--input-image", "last_image": "--last-image", "input_video": "--input-video", "mask_image": "--mask-image",
-         "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
+         "reference_image": "--reference-image", "video": "--video", "video_at": "--video-at",
+         "video_frames": "--video-frames", "picture_first": "--picture-first",
+         "aspect_ratio": "--aspect-ratio", "reference_audio": "--reference-audio",
          "reference_text": "--reference-text",
-         "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "speaker": "--speaker", "no_voice": "--no-voice", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
          "cfg_2": "--cfg-2", "image_cfg": "--image-cfg", "control_scale": "--control-scale",
          "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
          "negative_prompt": "--negative-prompt", "strength": "--strength",
@@ -90,8 +95,8 @@ MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "n
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
 #: What a request for speech reads where the voice of a recording says the prompt as it is: nothing is answered.
 GIVEN_TEXT_OPTIONS = ("prompt", "reference_audio", "reference_text", "steps")
-#: The components a sound to imitate is read by, beside those of `flow.speech.components`.
-REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
+#: What may be given several times, a voice for each speaker of the text.
+SEVERAL = ("speaker", "reference_audio")
 
 
 def model_of(cache_path: Any, manifest: Mapping[str, Any], topology: Mapping[str, Any],
@@ -109,7 +114,7 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
 
 
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
-    if _is_vace(m) and bool(given.get("video")):
+    if _folds_a_clip(m) and bool(given.get("video")):
         return False
     if m.family == "upscaler":
         return True
@@ -122,21 +127,56 @@ def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _takes_a_last_image(m: Model, given: Mapping[str, Any]) -> bool:
-    if _is_vace(m) and bool(given.get("video")):
+    if _folds_a_clip(m) and bool(given.get("video")):
         return False
     from neurobrix.core.runtime.resolution.i2v_spec import takes_a_last_image
     return takes_a_last_image(m.cache_path, m.topology, m.name)
 
 
+def _draws_a_picture_first(m: Model, given: Mapping[str, Any]) -> bool:
+    """Its creator has another model draw the first image, and gives a size to each aspect ratio."""
+    return "picture_first" in m.flow
+
+
+def _asks_one_picture(m: Model, given: Mapping[str, Any]) -> bool:
+    """A video of one latent frame is a picture: a model told its images apart from the noise is then told none
+    (hpcaitech/Open-Sora@7ad6a96a `opensora/utils/inference.py:316`)."""
+    from neurobrix.core.runtime.resolution.container_size import vae_temporal_ratio
+    frames = given.get("num_frames")
+    return frames is not None and _is_told_a_video(m) and int(frames) <= vae_temporal_ratio(m.cache_path)
+
+
+def _of_several_frames(reads: Callable[[Model, Mapping[str, Any]], bool]) -> Callable[[Model, Mapping[str, Any]], bool]:
+    return lambda m, given: reads(m, given) and not _asks_one_picture(m, given)
+
+
+def _starts_from_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    return not _asks_one_picture(m, given) and any(name in given for name in ("input_image", "last_image")) or (
+        "picture_first" in given and _of_several_frames(_draws_a_picture_first)(m, given))
+
+
 def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
-    """A scale of its own for the images: a denoiser guided by them, and a request that gives one."""
+    """A scale of its own for the images or the video: a denoiser guided by them, and a request that gives one."""
     from neurobrix.core.cfg_steps import guidance_passes_of
-    return any(name in given for name in ("input_image", "last_image")) and guidance_passes_of(m.cache_path, m.topology, True) == 3
+    images = _starts_from_an_image(m, given) or ("video" in given and _is_told_a_video(m))
+    return images and guidance_passes_of(m.cache_path, m.topology, None, True) == 3
 
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
+    if _is_told_a_video(m):
+        return True
     return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
+
+
+def _is_told_a_video(m: Model) -> bool:
+    from neurobrix.core.runtime.resolution.i2v_spec import clip_conditioning
+    return clip_conditioning(m.cache_path, m.topology, m.name) is not None
+
+
+def _chooses_its_part(m: Model, given: Mapping[str, Any]) -> bool:
+    """Which frames of the video given are read, and where they stand: a choice of a model told a part of it."""
+    return "video" in given and _is_told_a_video(m)
 
 
 def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
@@ -144,20 +184,20 @@ def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
     return has_vae_encoder(m.topology) is not None
 
 
-def _is_vace(m: Model) -> bool:
+def _folds_a_clip(m: Model) -> bool:
     from neurobrix.core.runtime.resolution.vace_spec import declaration
     return declaration(m.cache_path, m.topology, m.name) is not None
 
 
 def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
-    if has_inpaint_mask_input(m.topology) or (_is_vace(m) and bool(given.get("video"))):
+    if has_inpaint_mask_input(m.topology) or (_folds_a_clip(m) and bool(given.get("video"))):
         return True
     return _has_masked_start(m)
 
 
 def _reads_video_shape(m: Model, given: Mapping[str, Any]) -> bool:
-    return not (_is_vace(m) and bool(given.get("video")))
+    return not (_folds_a_clip(m) and bool(given.get("video")))
 
 
 def _has_dual_denoiser_cfg(m: Model, given: Mapping[str, Any]) -> bool:
@@ -186,6 +226,8 @@ def _hears(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.audio_utils import has_shipped_voicepack
+    if _finds_its_voices_alone(m, given):
+        return False
     speech = m.flow.get("speech") or {}
     return bool(m.defaults.get("voices") or "{voice}" in (m.defaults.get("tts_prompt_template") or "")
                 or "{voice}" in (m.defaults.get("speaker_tag_template") or "")
@@ -194,8 +236,16 @@ def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
     from neurobrix.core.flow.audio_utils import has_reference_audio_cloning
-    components = m.topology.get("components") or {}
-    return has_reference_audio_cloning(m.topology, components) or any(c in components for c in REFERENCE_ENCODERS)
+    return has_reference_audio_cloning(m.topology, m.topology.get("components")) and not _finds_its_voices_alone(m, given)
+
+
+def _speaks_for_several(m: Model, given: Mapping[str, Any]) -> bool:
+    """A text of several speakers, each in a voice of its own, or in the ones the model finds alone."""
+    return m.flow.get("type") == "next_token_diffusion"
+
+
+def _finds_its_voices_alone(m: Model, given: Mapping[str, Any]) -> bool:
+    return "no_voice" in given and _speaks_for_several(m, given)
 
 
 def _reads_the_words_of_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
@@ -218,7 +268,8 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
-        return "{language}" in (m.defaults.get("audio_prompt_template") or "")
+        return (not {"prompt", "system"} & set(given)       # the words of a turn say it themselves
+                and read_fact(m.defaults, "stt_language_text", where="runtime/defaults.json", kind=str, nullable=True) is not None)
     if m.flow.get("text_front_end") is not None:
         return True
     stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
@@ -253,20 +304,18 @@ def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
 
 def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
     """A system text is a turn of its creator's chat template: read where the prompt goes through the template, and the
-    template writes it. A model given a sound places it in a prompt of its own."""
+    template writes it."""
     from neurobrix.core.module.tokenizer.chat_template import writes_a_system_text
-    if m.family == "audio_llm":
-        return True
     if "system_prompt" in m.defaults:                # the container places it before its own template
         return True
-    if "turns" not in given and not _through_its_chat_template(m, given):
+    if "turns" not in given and m.family != "audio_llm" and not _through_its_chat_template(m, given):
         return False
     return writes_a_system_text(m.cache_path)
 
 
 def _through_its_chat_template(m: Model, given: Mapping[str, Any]) -> bool:
     if m.vlm:
-        return not (_set_value(given, "global.prompt_template")
+        return not (set_value(given, "global.prompt_template")
                     or read_fact(m.defaults, "prompt_template", where="runtime/defaults.json", kind=str, nullable=True))
     from neurobrix.core.runtime.prompt_length import declared_chat_mode
     return declared_chat_mode(m.defaults, given.get("chat_mode"))
@@ -311,29 +360,16 @@ def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
-    """A negative prompt has a pass of its own when at least one diffusion denoiser expert guides."""
-    if isinstance((m.defaults.get("guidances") or {}).get("classifier_free"), Mapping):
-        return True
-    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of, guidance_passes_of
-    from neurobrix.core.guidance_cascade import low_noise_guidance_scale
-    if m.flow.get("type") != DIFFUSION_FLOW or guidance_mode_of(m.cache_path, m.topology) != "cfg":
+    """A negative prompt has a pass of its own only where a denoiser makes more than one at the request's scales, or
+    where a model that takes its scale as an input can be guided by two passes instead (the prompt asks for them)."""
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW
+    from neurobrix.core.guidance_cascade import asked_guidance, diffusion_passes
+    if m.flow.get("type") != DIFFUSION_FLOW:
         return False
-    req_g1 = given.get("cfg", _set_value(given, "global.guidance_scale"))
-    req_g2 = given.get("cfg_2", _set_value(given, "global.guidance_scale_2"))
-    scale = m.defaults.get("guidance_scale") if req_g1 is None else req_g1
-    g2 = low_noise_guidance_scale(
-        m.topology, m.defaults,
-        {"global.guidance_scale": req_g1, "global.guidance_scale_2": req_g2},
-    )
-    if g2 is not None:
-        return guidance_passes_of(m.cache_path, m.topology, False, scales=(scale, g2)) > 1
-    return scale is None or float(scale) > 1.0
-
-
-def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
-    """What `--set name=value` gives `name`, the last one said; None when none does."""
-    said = [item.split("=", 1)[1].strip() for item in given.get("set") or () if item.split("=", 1)[0].strip() == name]
-    return said[-1] if said else None
+    images = _starts_from_an_image(m, given) or "video" in given
+    asked = asked_guidance(given)
+    asked.pop("global.pag_scale", None)      # the pass whose self-attention is skipped reads the prompt itself
+    return diffusion_passes(m.cache_path, m.topology, m.defaults, asked, images) > 1
 
 
 #: What the container decides beyond its family's list.
@@ -343,11 +379,13 @@ CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
     "citations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "hallucinations": lambda m, g: bool(g.get("documents")) and _template_declares(m, "controls"),
     "clear_thinking": lambda m, g: _template_declares(m, "clear_thinking"),
-    "input_image": _takes_an_image, "last_image": _takes_a_last_image, "image_cfg": _is_pulled_by_its_images,
-    "mask_image": _takes_a_mask, "video": _starts_from_a_video,
-    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
+    "input_image": _of_several_frames(_takes_an_image), "last_image": _of_several_frames(_takes_a_last_image), "image_cfg": _is_pulled_by_its_images,
+    "mask_image": _takes_a_mask, "video": _of_several_frames(_starts_from_a_video),
+    "picture_first": _of_several_frames(_draws_a_picture_first), "aspect_ratio": _draws_a_picture_first,
+    "video_at": _of_several_frames(_chooses_its_part), "video_frames": _of_several_frames(_chooses_its_part),
+    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices, "no_voice": _speaks_for_several,
     "reference_audio": _imitates_a_voice, "reference_text": _reads_the_words_of_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
-    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _is_vace(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
+    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided, "cfg_2": _has_dual_denoiser_cfg, "control_scale": lambda m, g: _folds_a_clip(m), "height": _reads_video_shape, "width": _reads_video_shape, "num_frames": _reads_video_shape,
     **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty", "presence_penalty")},
     "thinking": _thinks_on_demand, "rope_factor": _uses_yarn_long_context, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away,
     "length_penalty": lambda m, g: m.flow.get("type") in ("encoder_decoder", "audio_llm"), "word_timestamps": _is_stt_timed, "output_format": _is_stt_timed, "max_line_width": _is_stt_timed, "max_line_count": _is_stt_timed, "max_words_per_line": _is_stt_timed, "highlight_words": _is_stt_timed, "beam_size": lambda m, g: m.flow.get("type") in ("encoder_decoder", "rnnt", "audio_llm"),
@@ -399,9 +437,8 @@ def _has_masked_start(m: Model) -> bool:
 
 
 def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
-    """A strength is how far the latents of an image or a video are noised: a model told by a control reads none."""
-    from neurobrix.core.flow.latent_conditioning import has_vace_control
-    return mode in ("img2img", "v2v") and not has_vace_control(m.cache_path, m.topology, m.name)
+    from neurobrix.core.flow.latent_conditioning import starts_from_noised_latents
+    return starts_from_noised_latents(m.cache_path, m.topology, m.name, mode)
 
 
 def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = True) -> Settled:
@@ -429,13 +466,17 @@ def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = Tr
         unread.append("strength")
     unread.sort(key=asked.index)
     said = []
+    first = {} if _speaks_for_several(model, given) else {
+        o: kept[o][0] for o in SEVERAL if o in kept and o not in unread and isinstance(kept[o], (list, tuple))}
+    if more := [FLAGS[o] for o in first if len(kept[o]) > 1]:
+        said.append(f"{model.name} speaks in one voice: the first {' and the first '.join(more)} is read, the others are ignored")
     if given_text:
         said.append(f"the voice of a recording says the prompt as it is written: {model.name} does not answer it")
     if unread:
         one = len(unread) == 1
         said.append(f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
                     f"{f' in mode {mode}' if mode else ''}: ignored")
-    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None)
+    return Settled(mode, tuple(names[o] for o in unread), "; ".join(said) or None, {names[o]: v for o, v in first.items()})
 
 
 def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optional[str]) -> None:
@@ -444,16 +485,24 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     figure; the words of the voice to imitate, or its sound, where the model reads the two together."""
     if _starts_from_noised_latents(model, mode):
         from neurobrix.core.flow.latent_conditioning import strength_of
-        if given.get("strength") is None and strength_of(None, model.defaults) is None:
+        from neurobrix.core.flow.picture_start import zero_is_a_strength
+        zero = zero_is_a_strength(model.cache_path, model.topology, model.name)
+        if given.get("strength") is None and strength_of(None, model.defaults, zero=zero) is None:
             raise MissingInput("--strength", f"{model.name} states no strength of its own: pass --strength, over 0 up to 1, "
                                              f"how far the image or the video given is made anew.")
+    if model.family == "audio_llm" and not given.get("audio", given.get("audio_path")):
+        from neurobrix.core.module.tokenizer.chat_template import has_a_chat_template
+        if not given.get("prompt") or not has_a_chat_template(model.cache_path):
+            raise MissingInput("--audio", f"{model.name} was given no sound and " + (
+                "no text: pass --audio, a sound, or --prompt, a text." if not given.get("prompt") else
+                "answers about a sound only (its container has no chat template): pass --audio."))
     if model.flow.get("type") == "dual_ar":
         from neurobrix.core.flow.dual_ar import refuse_half_a_reference
         refuse_half_a_reference(given.get("reference_audio"), given.get("reference_text"))
     if given.get("reference_audio") and not given.get("reference_text") and mode == "audio" and _says_a_text_in_a_recorded_voice(model):
         raise MissingInput("--reference-text", f"{model.name} copies a voice from a recording and the words it says: pass "
                                                f"--reference-text, the words the recording says.")
-    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video")):
+    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video", "video_path", "picture_first")):
         return
     from neurobrix.core.runtime.resolution.i2v_spec import image_required
     if image_required(model.cache_path, model.topology, model.name):

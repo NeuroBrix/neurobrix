@@ -174,7 +174,7 @@ def test_a_next_token_diffusion_takes_its_rows_from_the_decoder_s_table(branch, 
     def rows(ctx, load, declared):
         raise Asked(tuple(declared))
     monkeypatch.setattr(module, "TokenRows", rows)
-    arguments = [None] * (len(inspect.signature(flow._generate_kv).parameters))
+    arguments = [SimpleNamespace(ids=[]), *[None] * (len(inspect.signature(flow._generate_kv).parameters) - 1)]
     with pytest.raises(Asked) as asked:
         flow._generate_kv(*arguments)
     assert asked.value.args == (("vision", "tokens", 2.0),)

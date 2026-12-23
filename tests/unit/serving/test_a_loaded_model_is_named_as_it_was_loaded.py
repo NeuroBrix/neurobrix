@@ -25,6 +25,7 @@ def test_the_name_is_read_at_the_load_and_kept_after_it(tmp_path, monkeypatch, m
     from neurobrix.serving.server import ServingDaemon
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({"height": 64, "width": 64}))
+    (tmp_path / "topology.json").write_text('{"flow": {"type": "a flow of one pass"}}')
     (tmp_path / "components" / "vae").mkdir(parents=True)
     (tmp_path / "components" / "vae" / "profile.json").write_text(json.dumps({"config": {"vae_scale_factor": 8}}))
     branch_door.choose(mode)

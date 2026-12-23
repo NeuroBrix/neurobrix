@@ -59,17 +59,17 @@ def test_the_estimate_decides_inside_a_rank_never_across():
     """D4: the profiles carry measured facts; inside the resident-spread rank the faster plan wins, and a slower
     resident plan still beats a faster streaming one."""
     est = {"block_scatter": 15.3, "pipeline_parallel": 9.0, "lazy_sequential": 15.3, "zero3": 754.1}
-    order = S.order_candidates([(796.0, "block_scatter"), (700.0, "pipeline_parallel"), (301.0, "lazy_sequential"), (401.0, "zero3")], est)
-    assert [n for _, n in order] == ["pipeline_parallel", "block_scatter", "lazy_sequential", "zero3"]   # Qwen3-30B on one card: lazy, not zero3
+    order = S.order_candidates([(796.0, "block_scatter", {}), (700.0, "pipeline_parallel", {}), (301.0, "lazy_sequential", {}), (401.0, "zero3", {})], est)
+    assert [n for _, n, _ in order] == ["pipeline_parallel", "block_scatter", "lazy_sequential", "zero3"]   # Qwen3-30B on one card: lazy, not zero3
     # an equal estimate keeps today's order (the score): DeepSeek on four cards, pipeline_parallel 5.1 s = block_scatter 5.1 s
-    tie = S.order_candidates([(817.0, "pipeline_parallel"), (802.0, "block_scatter")], {"pipeline_parallel": 5.1, "block_scatter": 5.1})
-    assert [n for _, n in tie] == ["pipeline_parallel", "block_scatter"]
+    tie = S.order_candidates([(817.0, "pipeline_parallel", {}), (802.0, "block_scatter", {})], {"pipeline_parallel": 5.1, "block_scatter": 5.1})
+    assert [n for _, n, _ in tie] == ["pipeline_parallel", "block_scatter"]
     # not estimated: after the estimated ones of its rank, never out of its rank
-    order2 = S.order_candidates([(796.0, "block_scatter"), (700.0, "pipeline_parallel")], {"block_scatter": "not estimated: x", "pipeline_parallel": 9.0})
-    assert [n for _, n in order2] == ["pipeline_parallel", "block_scatter"]
+    order2 = S.order_candidates([(796.0, "block_scatter", {}), (700.0, "pipeline_parallel", {})], {"block_scatter": "not estimated: x", "pipeline_parallel": 9.0})
+    assert [n for _, n, _ in order2] == ["pipeline_parallel", "block_scatter"]
     # without any estimate the ranks still hold and the score orders inside them
-    none = S.order_candidates([(301.0, "lazy_sequential"), (401.0, "zero3"), (1000.0, "single_gpu")], {})
-    assert [n for _, n in none] == ["single_gpu", "zero3", "lazy_sequential"]
+    none = S.order_candidates([(301.0, "lazy_sequential", {}), (401.0, "zero3", {}), (1000.0, "single_gpu", {})], {})
+    assert [n for _, n, _ in none] == ["single_gpu", "zero3", "lazy_sequential"]
 
 
 def test_a_declining_strategy_records_why_once():

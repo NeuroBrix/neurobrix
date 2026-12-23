@@ -203,12 +203,12 @@ class GraphLMSession:
             return next(iter(self.executor._weights.values())).device
         return device
 
-    def _prefill_chunks(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int]) -> torch.Tensor:
+    def _prefill_chunks(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int], embeds=None) -> torch.Tensor:
         """`prefill_chunk_steps` run to its end: the whole prefill of positions [start, len(ids)), one chunk after the other."""
         from neurobrix.core.runtime.steps import drain
-        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk))
+        return drain(self.prefill_chunk_steps(ids, batch_size, start, chunk, embeds))
 
-    def prefill_chunk_steps(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int]):
+    def prefill_chunk_steps(self, ids: List[int], batch_size: int, start: int, chunk: Optional[int], embeds=None):
         """The prefill of positions [start, len(ids)) in chunks, as a generator that yields after each chunk (the rows
         run so far) and returns the last chunk's real rows (core/runtime/steps.drain runs it whole).
         See docs/design/prism_kv.md §5bis (R30 mirror of
@@ -251,7 +251,7 @@ class GraphLMSession:
             chunk_ids = torch.tensor([ids_], dtype=torch.long, device=device)
             position_ids = torch.tensor([pos], dtype=torch.long, device=device)
             if self.uses_embeds:
-                run_inputs = {"inputs_embeds": self._embed_from_ids(chunk_ids)}
+                run_inputs = {"inputs_embeds": self._prompt_rows(chunk_ids, embeds, s)}
                 if 'position_ids' in self.graph_inputs:
                     run_inputs["position_ids"] = self._shape_positions(position_ids)
             elif 'position_ids' in self.graph_inputs:
@@ -314,16 +314,17 @@ class GraphLMSession:
         return chunk, bool(start or chunk or past_the_card)
 
     def prefill(self, input_ids: torch.Tensor, batch_size: int, start: int = 0,
-                chunk: Optional[int] = None) -> torch.Tensor:
+                chunk: Optional[int] = None, embeds: Optional[torch.Tensor] = None) -> torch.Tensor:
         """Reset cache → run prefill → switch to decode mode → return hidden_states.
 
         `start` > 0: the cache already holds the request's first `start` positions (a serving session's, matched by
         ids - core/state/kv_session.py) and only the rest is prefilled. `chunk`: the plan's prefill chunk
-        (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill."""
+        (KVCachePlan.prefill_chunk). Either one takes the chunked path; neither keeps the one-pass prefill.
+        `embeds`: the prompt's own rows (`_prompt_rows`)."""
         chunk, chunked = self._prefill_plan(input_ids, start, chunk)
         if chunked:
-            return self._prefill_chunks([int(t) for t in input_ids[0].tolist()], batch_size, int(start), chunk)
-        return self._prefill_one_pass(input_ids, batch_size)
+            return self._prefill_chunks([int(t) for t in input_ids[0].tolist()], batch_size, int(start), chunk, embeds)
+        return self._prefill_one_pass(input_ids, batch_size, embeds)
 
     def prefill_steps(self, input_ids: torch.Tensor, batch_size: int, start: int = 0, chunk: Optional[int] = None):
         """`prefill` as a generator that yields after each chunk (`prefill_chunk_steps`) and returns the hidden states;
@@ -333,7 +334,7 @@ class GraphLMSession:
             return (yield from self.prefill_chunk_steps([int(t) for t in input_ids[0].tolist()], batch_size, int(start), chunk))
         return self._prefill_one_pass(input_ids, batch_size)
 
-    def _prefill_one_pass(self, input_ids: torch.Tensor, batch_size: int) -> torch.Tensor:
+    def _prefill_one_pass(self, input_ids: torch.Tensor, batch_size: int, embeds: Optional[torch.Tensor] = None) -> torch.Tensor:
         """The whole prompt in one run: reset the sequence, run it, switch to decode mode, return its hidden states."""
         self._reset_sequence_state()
 
@@ -360,7 +361,7 @@ class GraphLMSession:
 
         # Build run inputs
         if self.uses_embeds:
-            inputs_embeds = self._embed_from_ids(input_ids)
+            inputs_embeds = self._prompt_rows(input_ids, embeds)
             run_inputs = {"inputs_embeds": inputs_embeds}
             if 'position_ids' in self.graph_inputs:
                 run_inputs["position_ids"] = self._shape_positions(position_ids)
@@ -398,7 +399,7 @@ class GraphLMSession:
         if self.kv_wrapper is None and self.recurrent_state is None:
             # Init O(n) fallback accumulation
             if self.uses_embeds:
-                self._accumulated_embeds = self._embed_from_ids(input_ids)
+                self._accumulated_embeds = self._prompt_rows(input_ids, embeds)
             else:
                 self._accumulated_ids = input_ids.clone()
 
@@ -587,6 +588,17 @@ class GraphLMSession:
     def _embed_from_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         """The declared table's rows for `input_ids`, where the ids live."""
         return self.token_rows(input_ids, device=input_ids.device)
+
+    def _prompt_rows(self, input_ids: torch.Tensor, embeds: Optional[torch.Tensor], start: int = 0) -> torch.Tensor:
+        """The rows of the prompt's `input_ids`, its positions from `start`: the declared table's, or those of `embeds`, the
+        whole prompt's rows where some of its places hold more than a token (a voice); past its end, its last row again."""
+        if embeds is None:
+            return self._embed_from_ids(input_ids)
+        if not self.uses_embeds:
+            raise RuntimeError("ZERO FALLBACK: this language model reads token ids alone; a prompt's own rows have no input.")
+        rows = embeds[:, start:start + input_ids.shape[1]].to(input_ids.device)
+        past = input_ids.shape[1] - rows.shape[1]
+        return torch.cat([rows, rows[:, -1:].expand(-1, past, -1)], 1) if past else rows
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

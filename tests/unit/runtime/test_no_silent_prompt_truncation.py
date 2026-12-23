@@ -396,6 +396,14 @@ def test_door_sound_audio_llm_canary_limit_and_plus_one(tmp_path):
 # 5g. Door 7: Voice / TTS (`next_token_diffusion` VibeVoice style: mml=128 > window=40)
 # ---------------------------------------------------------------------------
 
+VOICE_LINES = {"tts_voice_header": "v", "tts_voice_line": "{speaker}{voice}", "text_replacements": []}
+
+
+def _voice_front_end(root):
+    (root / "modules" / "processor").mkdir(parents=True)
+    (root / "modules" / "processor" / "preprocessor_config.json").write_text('{"speech_tok_compress_ratio": 4}')
+
+
 def test_door_voice_next_token_diffusion_limit_and_plus_one(tmp_path):
     """VibeVoice (`model_max_length=128 > window=40`): `run_prompt_tokens` checks speaker prompt against window=40."""
     root = tmp_path / "vibevoice"
@@ -416,15 +424,18 @@ def test_door_voice_next_token_diffusion_limit_and_plus_one(tmp_path):
         "speech_start_id": 100,
         "speech_diffusion_id": 101,
         "speech_end_id": 102,
+        **VOICE_LINES,
     }
     (root / "topology.json").write_text(json.dumps(topology), encoding="utf-8")
     (root / "runtime").mkdir(exist_ok=True)
     (root / "runtime" / "defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
 
     # Overhead: "s"(1) + "t"(1) + "h"(1) + start_id(1) = 4 tokens
-    assert run_prompt_tokens(root, _text_of_len(32), defaults, 4) == 36
+    _voice_front_end(root)
+    silent = {"global.no_voice": True}
+    assert run_prompt_tokens(root, _text_of_len(32), defaults, 4, voice=silent) == 36
     with pytest.raises(ContextLengthExceeded) as exc:
-        run_prompt_tokens(root, _text_of_len(33), defaults, 4)
+        run_prompt_tokens(root, _text_of_len(33), defaults, 4, voice=silent)
     assert "41" in str(exc.value) and "40" in str(exc.value)
 
 
@@ -721,20 +732,21 @@ def test_real_door_generate_steps_checks_trims_system_no_session_vlm_and_voice(t
     vv_defaults = {
         "max_tokens": 4, "lm_config": {"max_position_embeddings": 40},
         "tts_system_prompt": "s", "tts_text_header": "t", "tts_speaker_line": "{text}", "tts_speech_header": "h",
-        "speech_start_id": 100, "speech_diffusion_id": 101, "speech_end_id": 102,
+        "speech_start_id": 100, "speech_diffusion_id": 101, "speech_end_id": 102, **VOICE_LINES,
     }
     (vv_root / "topology.json").write_text(json.dumps(vv_topo), encoding="utf-8")
     (vv_root / "runtime").mkdir()
     (vv_root / "runtime" / "defaults.json").write_text(json.dumps(vv_defaults), encoding="utf-8")
+    _voice_front_end(vv_root)
     # _spoken_config with raw max_tokens=500 (larger than window=40) must NOT raise ContextLengthExceeded
     from dataclasses import dataclass
     @dataclass
     class _FakeCfg:
-        flow: object = None
+        flow: object = SimpleNamespace(graph=None)
         decode_tokens: int = 4
         seq_len: int = 8
     monkeypatch.setattr(request_plan, "_outgrows", lambda asked, planned, topo: False)
-    assert request_plan._spoken_config({"prompt": _text_of_len(10), "max_tokens": 500}, _FakeCfg(), vv_defaults, vv_topo, vv_root) is None
+    assert request_plan._spoken_config({"prompt": _text_of_len(10), "max_tokens": 500, "no_voice": True}, _FakeCfg(), vv_defaults, vv_topo, vv_root) is None
 
 
 def test_kill_remaining_7_qa_mutants(tmp_path, monkeypatch):

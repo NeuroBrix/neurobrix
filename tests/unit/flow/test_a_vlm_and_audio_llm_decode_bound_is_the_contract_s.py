@@ -84,8 +84,10 @@ def _plan(held):
     return SimpleNamespace(kv_cache_plan=SimpleNamespace(max_cache_len=held))
 
 
-def test_a_null_bound_stops_where_the_plan_s_cache_ends():
-    assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
+def test_a_null_bound_stops_where_the_plan_s_cache_ends(caplog):
+    with caplog.at_level("INFO"):
+        assert window_bound(DEFAULTS, 1000, plan=_plan(1500)) == 500
+    assert "the answer stops after 500 tokens at most" in caplog.text
     assert window_bound(DEFAULTS, 1000, plan=_plan(4000)) == 3000
     assert window_bound(DEFAULTS, 1000, plan=_plan(4500)) == window_bound(DEFAULTS, 1000, plan=_plan(9000)) == 3096
     assert window_bound(DEFAULTS, 1000, plan=_plan(1001)) == 1
@@ -143,3 +145,16 @@ def test_a_run_nobody_bounds_is_planned_and_a_prompt_past_the_window_refused(mon
         P.run_prompt_tokens(tmp_path, "x" * 1000, DEFAULTS, 4000)
     with pytest.raises(P.ContextLengthExceeded, match="leaves none to generate"):
         P.run_prompt_tokens(tmp_path, "x" * 4096, DEFAULTS, None)
+
+
+def test_an_answer_the_plan_s_cache_ends_is_told_its_length(caplog):
+    """Nobody named a length: the user reads where the answer stops, and the option that moves it; a window that ends it
+    first, or a length the request names, says nothing."""
+    caplog.set_level("INFO")
+    assert max_tokens_of({}, DEFAULTS, open_bound=lambda: window_bound(DEFAULTS, 1000, plan=_plan(1500))) == 500
+    assert [r.getMessage() for r in caplog.records if "500 tokens at most" in r.getMessage() and "--max-tokens" in r.getMessage()]
+    caplog.clear()
+    window_bound(DEFAULTS, 1000, plan=_plan(4096))
+    window_bound(DEFAULTS, 1000)
+    max_tokens_of({"global.max_tokens": 7}, DEFAULTS, open_bound=lambda: window_bound(DEFAULTS, 1000, plan=_plan(1500)))
+    assert not caplog.records

@@ -98,6 +98,12 @@ def _build_plan_args(overrides: Dict[str, Any], hardware: Optional[str] = None) 
         fps=overrides.get("fps"),
         input_image=overrides.get("input_image"),
         last_image=overrides.get("last_image"),
+        picture_first=overrides.get("picture_first"),
+        aspect_ratio=overrides.get("aspect_ratio"),
+        seed=None,                                          # sizes nothing
+        video=overrides.get("video"),
+        video_at=overrides.get("video_at"),
+        video_frames=overrides.get("video_frames"),
         audio=overrides.get("audio"),
         prompt=overrides.get("prompt"),
         max_tokens=overrides.get("max_tokens"),
@@ -224,6 +230,11 @@ def _finalize_plan_record(
     if not model_name:
         raise ValueError("Container manifest declares no 'model_name'.")
     prec = plan_record(plan)
+    drawing = planned.get("first_picture")
+    if drawing is not None:
+        with drawing:                                       # the blank picture the video was planned with leaves
+            drawn = _finalize_plan_record(drawing.planned, drawing.request, source="local_cache", dl_size=None,
+                                          execution_mode=execution_mode, total_weights_hint=None)
     assessment = stamp_plan(plan, prof, tokens=getattr(req_args, "max_tokens", None), steps=getattr(req_args, "steps", None),
                             request_priced=True)       # planned for this very request: its figure is its cost
     total_weights = (
@@ -231,11 +242,21 @@ def _finalize_plan_record(
         if total_weights_hint is not None
         else sum(int(sz) for comp in planned["container"].get_shard_sizes().values() for sz in comp.values())
     )
-    return _format_plan_record(
+    record = _format_plan_record(
         model_name=str(model_name), family=planned["family"], source=source, hw_profile=prof,
         resolved_mode=execution_mode, dl_size=dl_size, total_weights_bytes=total_weights,
         plan=plan, prec=prec, assessment=assessment, gpu_info=_gpu_records(prof),
     )
+    return record if drawing is None else _with_the_first_picture(record, drawn)
+
+
+def _with_the_first_picture(record: Dict[str, Any], drawn: Dict[str, Any]) -> Dict[str, Any]:
+    """The plan of a video whose first image another model draws: that model's own plan beside it (`first_picture`). One
+    leaves the card before the other loads, so the memory the request needs is the larger of the two, never their sum;
+    either one's slow plan asks for the consent."""
+    larger = max(record, drawn, key=lambda one: one["memory_need_bytes"])
+    return {**record, "first_picture": drawn, "memory_need_bytes": larger["memory_need_bytes"],
+            "memory_need_mb": larger["memory_need_mb"], "needs_consent": record["needs_consent"] or drawn["needs_consent"]}
 
 
 def _run_shared_plan(
@@ -364,7 +385,8 @@ def plan_model(
 def _overrides_from_args(args: Any) -> Dict[str, Any]:
     keys = (
         "height", "width", "steps", "num_frames", "fps", "max_tokens", "max_context",
-        "batch_size", "mode", "prompt", "input_image", "last_image", "audio", "no_resolution_binning",
+        "batch_size", "mode", "prompt", "input_image", "last_image", "picture_first", "aspect_ratio", "video", "video_at",
+        "video_frames", "audio", "no_resolution_binning",
         "ssd_stream_budget_mb",
     )
     return {k: getattr(args, k, None) for k in keys if getattr(args, k, None) is not None}
@@ -426,6 +448,10 @@ def cmd_plan(args: Any) -> int:
         free_txt = f" ({rec['card_free_mb']:.0f} MB free)" if rec["card_free_mb"] is not None else ""
         print(f"  Card:     {rec['card_memory_mb']:.0f} MB{free_txt}")
     print(f"  Strategy: {rec['strategy']} ({rec['strategy_tier']}: {rec['strategy_label']})")
+    if rec.get("first_picture"):
+        drawn = rec["first_picture"]
+        print(f"  Picture:  drawn first by {drawn['model']}, then unloaded: {drawn['memory_need_mb']:.0f} MB, "
+              f"{drawn['strategy']} (the planned memory above is the larger of the two)")
     for comp in rec["components"]:
         if comp["dtype_reason"]:
             print(f"  Dtype:    {comp['name']} in {comp['dtype']}: {comp['dtype_reason']}")

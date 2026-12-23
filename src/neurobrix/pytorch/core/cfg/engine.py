@@ -55,7 +55,7 @@ def _resolve_optional_port(variable_resolver: Any, port: str) -> Any:
 
 # The cascade is torch-free and lives beside the plan's readers (`core/guidance_cascade.py`): Prism reads it on the
 # Triton branch, where importing this module would load torch (R33).
-from neurobrix.core.guidance_cascade import guidance_cascade  # noqa: E402,F401
+from neurobrix.core.guidance_cascade import engine_guidance, guidance_cascade, low_noise_scale_of  # noqa: E402,F401
 
 
 class CFGEngine(CFGSteps):
@@ -82,37 +82,12 @@ class CFGEngine(CFGSteps):
 
         The scale and the decision are the cascade's (`core.guidance_cascade`): the scale from the request, then
         the container's runtime/defaults.json; a diffusion loop runs its two passes when its denoisers'
-        contract 2.2 `config.guidance_mode` is `cfg` (`embedded`: the scale is an input of one pass, prepared in
+        contract 2.2 `config.guidance_mode` is `cfg` and the scale guides (`cfg_steps.guidance_passes_of`;
+        `embedded`: the scale is an input of one pass, prepared in
         resolution/guidance_conditioning; `none`: one unguided pass).
         """
-        vr = ctx.variable_resolver
-        try:
-            cli = vr.get("global.guidance_scale")
-        except KeyError:
-            cli = None
-        vr = ctx.variable_resolver
-        try:
-            cli = vr.get("global.guidance_scale")
-        except KeyError:
-            cli = None
-        try:
-            cli2 = vr.get("global.guidance_scale_2")
-        except KeyError:
-            cli2 = None
-        vr_res = getattr(vr, "resolved", None) or {}
-        vr_defs = getattr(vr, "defaults", None) or {}
-        exp_keys = getattr(vr, "explicit_keys", None)
-        base_gs = vr_defs.get("guidance_scale", (ctx.pkg.defaults or {}).get("guidance_scale"))
-        exp_cfg = ("global.guidance_scale" in exp_keys) if exp_keys is not None else (cli is not None and cli != base_gs)
-        resolved_cfg = {
-            "global.guidance_scale": cli,
-            "global.guidance_scale_2": cli2,
-            "global.guidance_mode": vr_res.get("global.guidance_mode"),
-            "global.negative_prompt": vr_res.get("global.negative_prompt"),
-            "_explicit_cfg": exp_cfg,
-        }
-        guidance_scale, do_cfg = guidance_cascade(
-            ctx.pkg.topology, ctx.pkg.defaults, resolved_cfg, ctx.pkg.cache_path)
+        asked = engine_guidance(ctx.variable_resolver, ctx.pkg.defaults)
+        guidance_scale, do_cfg = guidance_cascade(ctx.pkg.topology, ctx.pkg.defaults, asked, ctx.pkg.cache_path)
         if guidance_scale is None:
             from neurobrix.core.runtime_values import MissingRuntimeValue
             raise MissingRuntimeValue(
@@ -120,15 +95,7 @@ class CFGEngine(CFGSteps):
                 f"{ctx.pkg.manifest.get('model_name') or '?'!r} has none in runtime/defaults.json and the "
                 f"request states none. Declare it in the container, or pass it with the request.")
 
-        guidance_scale_2 = None
-        from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of, guidance_passes_of
-        if (ctx.pkg.topology.get("flow") or {}).get("type") == DIFFUSION_FLOW and guidance_mode_of(ctx.pkg.cache_path, ctx.pkg.topology) == "cfg":
-            from neurobrix.core.guidance_cascade import low_noise_guidance_scale
-            guidance_scale_2 = low_noise_guidance_scale(ctx.pkg.topology, ctx.pkg.defaults, resolved_cfg)
-            if guidance_scale_2 is not None:
-                do_cfg = guidance_passes_of(
-                    ctx.pkg.cache_path, ctx.pkg.topology, False, scales=(guidance_scale, guidance_scale_2)
-                ) > 1
+        guidance_scale_2 = low_noise_scale_of(ctx.pkg.cache_path, ctx.pkg.topology, ctx.pkg.defaults, asked)
 
         mode = CFGMode.DISABLED if not do_cfg else CFGMode.BATCHED
         if do_cfg and os.environ.get("NBX_CFG_SEQUENTIAL") == "1":

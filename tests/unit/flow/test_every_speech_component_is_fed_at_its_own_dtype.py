@@ -131,7 +131,7 @@ class _Session:
 
     branch_state = new_branch = use_branch = lambda self, *_a: None
 
-    def prefill(self, ids, _slots):
+    def prefill(self, ids, _slots, embeds=None):
         return self.model.hidden()
 
     def decode_step(self, _ids, inputs_embeds):
@@ -188,6 +188,7 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
     side = Side("pytorch", monkeypatch)
     import neurobrix.pytorch.core.flow.autoregressive as autoregressive
     import neurobrix.pytorch.core.flow.next_token_diffusion as module
+    from neurobrix.core.flow.speaker_voices import SpokenScript
 
     for path, content in (
             ("components/model.acoustic_tokenizer/profile.json", {"config": {
@@ -201,7 +202,7 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
         (tmp_path / path).write_text(json.dumps(content))
     Stream("pytorch").arm(0)
     monkeypatch.setattr(module, "speech_diffusion_ids", lambda *a: (START, END, DIFFUSED))
-    monkeypatch.setattr(module, "speaker_prompt_ids", lambda *a: [5, 6, START])
+    monkeypatch.setattr(module, "spoken_script", lambda *a: SpokenScript([5, 6, START], None, (), []))
 
     flow = object.__new__(module.NextTokenDiffusionEngine)
     flow.ctx = side.context(tmp_path, plan, decoding("next_token_diffusion", DIFFUSION_PARTS[0], components=("model.prediction_head",)), {}, {"global.prompt": "hi", "global.max_tokens": 4},

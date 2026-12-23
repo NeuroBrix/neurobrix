@@ -80,6 +80,7 @@ def test_the_solver_floors_an_open_answer_at_the_rows_its_plan_counted(branch, s
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver").PrismSolver
     s = solver.__new__(solver)
     s._input_config = SimpleNamespace(seq_len=CONTEXT, max_tokens=None, max_context=None)
+    s._serve_mode = False
     if served:
         setattr(s, served, True)
     monkeypatch.setattr(s, "_read_defaults", lambda c: {}, raising=False)

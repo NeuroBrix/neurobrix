@@ -178,6 +178,11 @@ def _template_of(cache_path) -> tuple:
     return config, read_fact(config, "chat_template", kind=str, nullable=True, where=where), where
 
 
+def has_a_chat_template(cache_path) -> bool:
+    """Whether the container's creator gives a way to write a conversation."""
+    return _template_of(cache_path)[1] is not None
+
+
 def writes_a_system_text(cache_path) -> bool:
     """Whether the creator's chat template writes the text of a system turn in the prompt: played on one. A template that
     refuses the turn, or that leaves its text out (Phi-4-reasoning writes a text of its own), does not."""

@@ -207,9 +207,14 @@ def sampling_value(resolved, container_defaults, key: str, site: str):
 
 def sampler_config(resolver, container_defaults, site: str) -> dict:
     """What a decode's CombinedSampler is built from, either branch (`CombinedSampler(sampler_config(...))`): the four
-    resolved parameters (resolve_sampling) and the top token always kept (min_tokens_to_keep 1, the HF convention: a
-    top-p cut never empties the candidate set)."""
-    return dict(resolve_sampling(resolver, container_defaults, site), min_tokens_to_keep=1)
+    resolved parameters (resolve_sampling), the top token always kept (min_tokens_to_keep 1, the HF convention: a
+    top-p cut never empties the candidate set), and the ids its creator never lets it draw (`suppress_tokens`, contract
+    2.7.3, stated by the models that have some)."""
+    from neurobrix.core.config.container_contract import read_fact
+    never = (read_fact(container_defaults, "suppress_tokens", where=f"sampling: {site} runtime/defaults.json", kind=list)
+             if "suppress_tokens" in container_defaults else ())
+    return dict(resolve_sampling(resolver, container_defaults, site), min_tokens_to_keep=1,
+                suppress_tokens=tuple(int(i) for i in never))
 
 
 class NoRepeatedRun:

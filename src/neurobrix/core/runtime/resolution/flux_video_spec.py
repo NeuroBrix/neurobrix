@@ -54,14 +54,18 @@ def conditioning_shapes(b: int, num_tokens: int, packed_dim: int, channels: int,
 
 
 def image_places(images: dict, channels: int, frames: int, height: int, width: int) -> dict:
-    """{latent frame: the latents of the image told for it} of `images` ({place: latents [1, C, 1, H, W]}, -1 the last
-    frame). Refused by name: a video of one latent frame, which is a picture and takes no image, and latents of another
-    shape than a frame of the video."""
+    """{latent frame: the latents [1, C, 1, H, W] told for it} of `images` ({place: latents [1, C, n, H, W]}: one latent
+    frame for an image, several for a clip, which start at place 0 or end at place -1). Refused by name: a video of one
+    latent frame, which is a picture and takes no image, and latents of another shape than frames of the video."""
     if images and frames == 1:
         raise RuntimeError("ZERO FALLBACK: an image is given for a video of one latent frame, which is a picture: ask for "
-                           "more frames (--num-frames), or leave --input-image and --last-image out.")
+                           "more frames (--num-frames), or leave --input-image, --last-image and --video out.")
+    told = {}
     for place, latents in images.items():
-        if tuple(latents.shape) != (1, channels, 1, height, width):
+        count = int(latents.shape[2]) if len(latents.shape) == 5 else 0
+        if tuple(latents.shape) != (1, channels, count, height, width) or not 1 <= count <= frames:
             raise RuntimeError(f"ZERO FALLBACK: the encoder gives latents {tuple(latents.shape)} for the image at place "
-                               f"{place} and a frame of this video is {(1, channels, 1, height, width)}.")
-    return {place % frames: latents for place, latents in images.items()}
+                               f"{place} and this video is {(1, channels, frames, height, width)}.")
+        first = place if place >= 0 else frames + place + 1 - count
+        told.update({first + n: latents.narrow(2, n, 1).contiguous() for n in range(count)})
+    return told

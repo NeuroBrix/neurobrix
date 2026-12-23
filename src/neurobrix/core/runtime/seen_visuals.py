@@ -12,12 +12,9 @@ from neurobrix.core.module.vision.visual import Visual, VisualPass, graph_inputs
 def visual_shapes(topology: Mapping[str, Any], comp: str, graph: Callable[[str], Mapping[str, Any]],
                   visual: Visual) -> Dict[str, Any]:
     """{input name of `comp`: its shape, or the array itself where its values bind symbols (a grid, the sizes, the mask)}
-    for the largest pass of `visual`: the tower on the pixels, its projection on the vectors the tower makes of them;
-    empty for a component that reads neither."""
-    vlm = (topology.get("flow") or {}).get("vlm") or {}
+    for the largest pass of `visual`: the tower on the pixels, its projection on the vectors the tower makes of them."""
+    vlm = topology["flow"]["vlm"]
     tower, projection = vlm.get("vision_component"), vlm.get("vision_projection_component")
-    if comp not in (tower, projection) or comp is None:
-        return {}
     largest = max(visual.passes, key=lambda one: one.pixels.size)
     seen = _handed(graph(tower), tower, largest, largest.pixels)
     if comp == tower:
@@ -38,7 +35,7 @@ def _vectors(tower: Mapping[str, Any], seen: Mapping[str, Any], visual: Visual, 
     from neurobrix.core.runtime.connections import output_extents, output_tensor
     from neurobrix.core.runtime.symbols import mentioned_symbols, output_symbols
     first = output_tensor(tower, "output_0", "the vision tower's output_0")
-    if mentioned_symbols((first.get("symbolic_shape") or {}).get("dims") or [], output_symbols(tower)):
+    if mentioned_symbols(first["symbolic_shape"]["dims"], output_symbols(tower)):
         rows, width = visual.count // len(visual.passes), first["shape"][-1]
     else:
         made = output_extents(tower, "output_0", seen, "the vision tower's output_0")

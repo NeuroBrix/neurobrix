@@ -98,7 +98,7 @@ def test_triton_session_chunked_prefill_routes_start_zero_and_refuses_missing_ca
     sess.chunked_prefill_tokens = 40
     sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
     called = []
-    sess._prefill_chunks = lambda ids, bs, start, chunk: called.append((ids, bs, start, chunk)) or "CHUNKED"
+    sess._prefill_chunks = lambda ids, bs, start, chunk, embeds: called.append((ids, bs, start, chunk)) or "CHUNKED"
     input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         sess.prefill(input_ids, batch_size=1, start=0, chunk=None, ids=None)
@@ -117,7 +117,7 @@ def test_flow_context_kv_quant_and_chunked_prefill_log_gating(caplog):
         sess = object.__new__(TritonLMSession)
         sess.chunked_prefill_tokens = 32
         sess.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
-        sess._prefill_chunks = lambda ids, bs, start, chunk: "CHUNKED"
+        sess._prefill_chunks = lambda ids, bs, start, chunk, embeds: "CHUNKED"
         input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
         assert sess.prefill(input_ids, batch_size=1, ids=list(range(40))) == "CHUNKED"
     assert "[ChunkedPrefill] active: chunk_tokens=32 prompt_len=40 start=0" in caplog.text
@@ -127,7 +127,7 @@ def test_flow_context_kv_quant_and_chunked_prefill_log_gating(caplog):
         sess2 = object.__new__(TritonLMSession)
         sess2.chunked_prefill_tokens = 0
         sess2.kv_wrapper = SimpleNamespace(cache=SimpleNamespace(page_tokens=16, host_spill=None, card_pages=0))
-        sess2._prefill_chunks = lambda ids, bs, start, chunk: "CHUNKED"
+        sess2._prefill_chunks = lambda ids, bs, start, chunk, embeds: "CHUNKED"
         input_ids = nbxtensor.from_numpy(np.arange(40, dtype=np.int64).reshape(1, 40), device="cpu")
         assert sess2.prefill(input_ids, batch_size=1, chunk=16, ids=list(range(40))) == "CHUNKED"
     assert "[ChunkedPrefill] active" not in caplog.text

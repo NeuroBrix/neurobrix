@@ -98,6 +98,8 @@ neurobrix run [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
@@ -111,9 +113,10 @@ neurobrix run [options]
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` | - | Extract word-level timestamps (stt) |
@@ -150,6 +153,8 @@ neurobrix run [options]
 | `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
 | `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
@@ -168,7 +173,7 @@ neurobrix run [options]
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--profile-kernels` `JSON` | - | Time every GPU kernel of the request on its own (Triton modes only; Metal) and print them ranked by GPU time (with JSON: the whole table written there); each kernel runs alone, so the table ranks kernels and is not the run's speed |
@@ -530,6 +535,7 @@ neurobrix setup [options]
 | `--plan-only` | off | Print plan and exit without installing |
 | `--json` | off | Emit the resolved plan as JSON on stdout |
 | `--force-detect` | off | Re-probe hardware and refresh cache |
+| `--dictionary` `NAME` | - | Install only this dictionary, the one a refused request names (e.g. unidic-3.1.0, Japanese) |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
 
 ## plan
@@ -568,6 +574,12 @@ neurobrix plan [options] [target]
 | `--prompt` `PROMPT` | - | Optional prompt for prompt-token sizing |
 | `--input` `INPUT` | - | Optional input file path routed by container capability |
 | `--input-image` `INPUT_IMAGE` | - | Optional input image path |
+| `--last-image` `LAST_IMAGE` | - | Optional path of the image a video ends on |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
+| `--video` `VIDEO` | - | Optional path of the video a video starts from |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one planned |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told |
 | `--audio` `AUDIO` | - | Optional input audio path |
 | `--no-resolution-binning` | off | Disable vendor resolution binning when sizing |
 | `--json` | off | Emit one neurobrix.plan/1 JSON record on stdout; diagnostics on stderr |
@@ -660,6 +672,8 @@ neurobrix calibrate [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
@@ -673,9 +687,10 @@ neurobrix calibrate [options]
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` | - | Extract word-level timestamps (stt) |
@@ -712,6 +727,8 @@ neurobrix calibrate [options]
 | `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
 | `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
@@ -730,7 +747,7 @@ neurobrix calibrate [options]
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
@@ -869,6 +886,8 @@ neurobrix drift [options]
 | `--turns` `FILE` | - | A JSON list of user messages played as ONE chat session, turn after turn, through the session code the daemon runs: the KV cache is kept between turns and each turn prefills only its new tokens; each answer is printed (LLM only) |
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--last-image` `LAST_IMAGE` | - | Image the video ends on, alone or with --input-image (a video model told its last image) |
+| `--picture-first` | - | Have the image the video starts on drawn first, by the image model its container names (a second installed model; the two are never on the card together) |
+| `--aspect-ratio` `W:H` | - | Aspect ratio of the video, one of the sizes such a model states (16:9, 9:16, 1:1, ...) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Mask image or video path (image inpainting, or VACE video editing with --video; a single image is extended across all frames of the clip) |
 | `-n`, `--num-images` `NUM_IMAGES` | - | Number of images to generate from one seed batch noise |
@@ -882,9 +901,10 @@ neurobrix drift [options]
 | `--cfg-truncation` `CFG_TRUNCATION` | - | Normalized timestep above which CFG is skipped |
 | `--guidance-interval` `GUIDANCE_INTERVAL` | - | Strict sigma bounds lo,hi where CFG is active (e.g. 0.1,0.9) |
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (Reference image for container-declared masked_start reference mode: ignored) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it); given again for each speaker of a text that has several |
 | `--reference-text` `REFERENCE_TEXT` | - | The words the --reference-audio recording says, for a model that reads the two together |
-| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
+| `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech); given again for each speaker of a text that has several, written "Speaker 1: ...", one turn a line |
+| `--no-voice` | - | Give no voice to a model that takes one for each speaker: it finds them alone |
 | `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--word-timestamps` | - | Extract word-level timestamps (stt) |
@@ -921,6 +941,8 @@ neurobrix drift [options]
 | `--ngram-lm-model` `NGRAM_LM_MODEL` | - | Path to KenLM n-gram language model for MAES shallow fusion (stt: Parakeet TDT) |
 | `--ngram-lm-alpha` `NGRAM_LM_ALPHA` | - | Weight alpha for KenLM n-gram shallow fusion (stt: Parakeet TDT, default 0.3) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
+| `--video-at` `{start,end}` | - | Where the video given stands in the one made: it starts on its first frames or ends on its last ones (a video model told a video; default: what the model states) |
+| `--video-frames` `VIDEO_FRAMES` | - | How many frames of the video given the model is told (default: what the model states) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
 | `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
@@ -939,7 +961,7 @@ neurobrix drift [options]
 | `--control-scale` `CONTROL_SCALE` | - | VACE control injection scale (default from container runtime/defaults.json; 0.0 disables control) |
 | `--image-cfg` `IMAGE_CFG` | - | How strongly the images given pull the video (a video model guided by its images) |
 | `--negative-prompt` `NEGATIVE_PROMPT` | - | Negative prompt for CFG diffusion generation (image/video/multimodal) |
-| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0] for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
+| `--strength` `STRENGTH` | - | Denoising strength in (0.0, 1.0], and 0 for a model that starts from a picture, for img2img/v2v latent conditioning (default: what the model states; required when it states none) |
 | `--thinking` | - | Enable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `--no-thinking` | off | Disable reasoning/thinking mode when the container chat template declares enable_thinking |
 | `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |

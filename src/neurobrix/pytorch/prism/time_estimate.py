@@ -186,7 +186,7 @@ def in_time_order(group: list, estimates: Mapping[str, Any]) -> list:
     """The candidates of one rank, (score, name, allocations, ...) tuples, the shortest estimated time first and those
     with no time after. Where one that computes every component on the accelerator has no time, there is nothing to
     compare it with: those that compute a component on the host then follow every one that does not."""
-    hosted = {c[1]: any(on_host(a) for a in ((c[2] if len(c) > 2 else None) or {}).values()) for c in group}
+    hosted = {c[1]: any(on_host(a) for a in c[2].values()) for c in group}
     timed = {name: isinstance(estimates.get(name), float) for name in hosted}
     place_first = any(not timed[name] and not hosted[name] for name in hosted)
     return sorted(group, key=lambda c: (place_first and hosted[c[1]], not timed[c[1]],

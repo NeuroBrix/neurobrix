@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 from nbxtensor import Tensor
 
-from neurobrix.core.flow.latent_conditioning import strength_start_step
 from neurobrix.core.runtime.resolution.latent_statistics import LatentScale, encoded_latents
 
 
@@ -56,11 +55,11 @@ def condition_latents_from_vae_encoder(
     clean_latents: Tensor,
     noise: Tensor,
     driver: Any,
-    strength: float,
+    first_step: int,
     scale: LatentScale,
 ) -> Tensor:
-    """Normalize `clean_latents` by the VAE's `scale`, advance `driver` via `set_begin_index`, and return `add_noise`."""
-    start_idx, _ = strength_start_step(len(driver.timesteps), strength)
+    """Normalize `clean_latents` by the VAE's `scale`, advance `driver` to `first_step`, and return the latents noised
+    to it (at the end of the schedule no noise is left: the latents themselves)."""
     aligned = _align_latent_layout(clean_latents, noise, scale.channels)
     latents = aligned
     if getattr(latents, "device", None) != getattr(noise, "device", None) and hasattr(latents, "to"):
@@ -68,5 +67,5 @@ def condition_latents_from_vae_encoder(
     if latents.dtype != noise.dtype:
         latents = latents.to(noise.dtype)
     latents = _apply_vae_norm(latents, scale)
-    driver.set_begin_index(start_idx)
+    driver.set_begin_index(first_step)
     return driver.add_noise(latents, noise)

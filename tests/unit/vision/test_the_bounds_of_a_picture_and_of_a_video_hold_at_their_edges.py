@@ -70,7 +70,7 @@ def test_a_short_video_is_read_at_the_least_frames_and_one_with_too_few_is_refus
 def test_the_frames_wanted_are_read_and_the_file_is_closed(wanted, read, monkeypatch):
     state = {"given": 0, "closed": 0}
 
-    def frames(_path):
+    def frames(_path, output_params=None):
         try:
             yield {"size": (2, 1), "fps": 4.0}
             for i in range(4):

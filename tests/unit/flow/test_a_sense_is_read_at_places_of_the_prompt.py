@@ -124,6 +124,14 @@ def test_the_text_a_creator_writes_after_a_sound_is_the_container_s(after, writt
     assert brick._sound_written(brick._Tokens(held.ctx, held.tokenizer), 2, block).text == written
 
 
+def test_the_text_after_a_sound_is_read_from_the_front_end(tmp_path):
+    held = Container(tmp_path, "gemma")
+    member = tmp_path / "modules" / "processor" / "preprocessor_config.json"
+    settings = json.loads(member.read_text())
+    member.write_text(json.dumps({**settings, "audio": {**settings["audio"], "text_after": "!"}}))
+    assert "[A][A]</a>!" in held.text(held.turn(sounds=[2]))
+
+
 @pytest.mark.parametrize("creator,text", [("glm", "<user>say<bot>"), ("minicpm", "<user>say<bot>"), ("janus", "U: say\nA:"),
                                           ("ming", "UsayA")])
 def test_a_text_alone_asks_for_no_fact_of_a_sense(creator, text, tmp_path):
@@ -366,3 +374,14 @@ def test_the_flow_is_chosen_by_the_declared_front_end(tmp_path):
     for creator, placed in (("gemma", True), ("glm", False)):
         front_end(tmp_path, creator)
         assert brick.places_patches_and_sounds(tmp_path) is placed
+
+
+def test_a_prompt_without_its_tokenizer_and_an_order_that_forgets_a_sense_are_refused():
+    ctx = SimpleNamespace(modules={}, variable_resolver=SimpleNamespace(resolved={"global.prompt_template": ""}))
+    with pytest.raises(RuntimeError, match="requires the embedded tokenizer"):
+        brick.placed_prompt(ctx, {}, "a")
+    with pytest.raises(ContractRefusal, match=r"topology.json flow.vlm 'prompt_order' = \['text'\]"):
+        brick.prompt_parts({"prompt_order": ["text"]}, "a", ["image"])
+    with pytest.raises(ContractRefusal, match=r"topology.json flow 'prompt_order' = \['text'\]"):
+        brick.prompt_parts({"type": "audio_llm", "prompt_order": ["text"]}, "a", ["audio"])
+    assert brick._template_of(ctx, {"type": "audio_llm"}) is None

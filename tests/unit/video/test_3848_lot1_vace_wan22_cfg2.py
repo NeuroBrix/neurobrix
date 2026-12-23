@@ -349,9 +349,9 @@ def test_dual_expert_guidance_scale_resolution_and_passes(tmp_path):
         low_noise_guidance_scale(topo_no_g2, defs_no_g2, {})
 
     # guidance_passes_of: 1 pass iff BOTH scales are neutral (1.0)
-    assert guidance_passes_of(tmp_path, topology, False, scales=(1.0, 1.0)) == 1
-    assert guidance_passes_of(tmp_path, topology, False, scales=(4.0, 1.0)) == 2
-    assert guidance_passes_of(tmp_path, topology, False, scales=(1.0, 3.0)) == 2
+    assert guidance_passes_of(tmp_path, topology, 1.0, False, 1.0) == 1
+    assert guidance_passes_of(tmp_path, topology, 4.0, False, 1.0) == 2
+    assert guidance_passes_of(tmp_path, topology, 1.0, False, 3.0) == 2
 
     # Both Prism twins agree on batch_size & guidance_passes
     for rb in (pt_batch, tr_batch):
@@ -361,8 +361,11 @@ def test_dual_expert_guidance_scale_resolution_and_passes(tmp_path):
 
 
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
-def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, tmp_path):
-    from tests.unit.flow.denoising_loop import Loop, flow_sigmas, tensor
+def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from tests.unit.flow.denoising_loop import Loop, put_under_the_triton_flows, tensor
+    if branch == "triton":
+        put_under_the_triton_flows(monkeypatch)
 
     recorded = []
 
@@ -395,13 +398,26 @@ def test_dual_expert_iterative_loop_switches_guidance_scale_at_boundary(branch, 
     assert [comp for comp, _, _ in recorded] == ["a_high", "a_high", "a_high", "b_low"]
     assert [scale for _, _, scale in recorded] == [5.0, 5.0, 5.0, 2.0]
 
+    # Neutral low-noise expert (5.0, 1.0): a_high uses CFG (3 steps), b_low uses single pass (1 direct step)
+    recorded.clear()
+    direct_calls = []
+    loop2 = Loop(branch, tmp_path / "neutral", lambda name, x, t: (direct_calls.append(name) or {"output_0": x * 0.0}),
+                 start=tensor(branch, start), profile=profile, experts=experts,
+                 defaults={"boundary_ratio": 0.75, "guidance_scale": 5.0, "guidance_scale_2": 1.0})
+    cfg2 = RecordingCFG()
+    cfg2.guidance_scale_2 = 1.0
+    loop2.handler._cfg_engine = cfg2
+    loop2.handler._execute_main_loop("scheduler", list(experts), do_cfg=True, guidance_scale=5.0)
+    assert [comp for comp, _, _ in recorded] == ["a_high", "a_high", "a_high"]
+    assert direct_calls == ["b_low"]
+
 
 # ---------------------------------------------------------------------------
 # 3. C26: VACE control_scale (both branches + RL2 zero Torch on Triton)
 # ---------------------------------------------------------------------------
 
 def test_vace_control_scale_both_branches_and_zero_torch(tmp_path):
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.core.config.container_contract import ContractRefusal
     from neurobrix.core.runtime.resolution.vace_spec import resolve_control_scale
     from neurobrix.pytorch.core.runtime.resolution import vace_control_conditioning as pt_vace
@@ -545,6 +561,7 @@ def test_c25_serving_engine_and_http_video_route(tmp_path):
             "response_format": "mp4",
         })
         assert out == b"FAKE_MP4"
+        assert captured["mode"] == "v2v"                       # what the container says it reads (`capabilities`)
         assert captured["control_scale"] == -0.25
         assert "video_path" in captured and "mask_path" in captured
     finally:
@@ -552,6 +569,7 @@ def test_c25_serving_engine_and_http_video_route(tmp_path):
 
 
 def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
+    pytest.importorskip("torch")
     from neurobrix.pytorch.core.cfg.engine import CFGEngine
     from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
     from neurobrix.triton.cfg.engine import TritonCFGEngine
@@ -563,10 +581,8 @@ def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
     class FakeVR:
         def __init__(self, d):
             self._d = d
-        def get(self, k):
-            if k not in self._d:
-                raise KeyError(k)
-            return self._d[k]
+        def get(self, k, default=None):
+            return self._d.get(k, default)
 
     for EngineCls, HandlerCls in ((CFGEngine, IterativeProcessHandler), (TritonCFGEngine, TritonIterativeProcessHandler)):
         # 1. Container defaults -> (4.0, 3.0), enabled
@@ -597,6 +613,7 @@ def test_dual_expert_cfg_engine_and_step_scale_both_branches_cpu(tmp_path):
 
 
 def test_carbon_audit_dual_expert_mixed_neutral_cfg_warm_media_and_torchvision_fit(tmp_path):
+    pytest.importorskip("torch")
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import _attach_optional_warm_kwargs
     from neurobrix.core.module.vision.vace_inputs import _fit_source_clip_frame
@@ -614,10 +631,8 @@ def test_carbon_audit_dual_expert_mixed_neutral_cfg_warm_media_and_torchvision_f
     class FakeVR:
         def __init__(self, d):
             self._d = d
-        def get(self, k):
-            if k not in self._d:
-                raise KeyError(k)
-            return self._d[k]
+        def get(self, k, default=None):
+            return self._d.get(k, default)
 
     dual = {"high": "transformer", "low": "transformer_2", "boundary": 750.0}
     for EngineCls, HandlerCls in ((CFGEngine, IterativeProcessHandler), (TritonCFGEngine, TritonIterativeProcessHandler)):
@@ -731,3 +746,113 @@ def test_qa_3863_dual_expert_negative_prompt_kept_when_either_expert_guides(tmp_
         finally:
             routes._binary = orig_binary
         assert ("negative_prompt" in captured) is expect_kept
+
+
+
+def test_3863_mutant_killers_short_mask_round_oh_exif_mask_and_planned_size(tmp_path):
+    import json
+    from PIL import Image
+    from neurobrix.core.module.vision.vace_inputs import (
+        _fit_source_clip_frame,
+        prepare_vace_inputs,
+        vace_source_clip_geometry,
+        vace_video_geometry,
+    )
+
+    # 1. round(s * w) vs int(s * w) pixel-level mutant killer: 7x11 -> 10x10 has s=10/7 -> round=16 != int=15
+    fr = np.arange(7 * 11 * 3, dtype=np.uint8).reshape(7, 11, 3)
+    fitted = _fit_source_clip_frame(fr, 10, 10, {"resample": "bicubic", "antialias": True, "align_corners": False})
+    pil_ok = Image.fromarray(fr).resize((round(10 / 7 * 11), 10), Image.BICUBIC)
+    left_ok = (pil_ok.width - 10) // 2
+    expected = np.asarray(pil_ok.crop((left_ok, 0, left_ok + 10, 10)), dtype=np.float32) / 127.5 - 1.0
+    pil_bad = Image.fromarray(fr).resize((int(10 / 7 * 11), 10), Image.BICUBIC)
+    left_bad = (pil_bad.width - 10) // 2
+    wrong_int = np.asarray(pil_bad.crop((left_bad, 0, left_bad + 10, 10)), dtype=np.float32) / 127.5 - 1.0
+    assert np.array_equal(fitted, expected)
+    assert not np.array_equal(fitted, wrong_int)
+
+    # 2. vace_source_clip_geometry round(math.sqrt(z * h / w)) vs int():
+    #    h=480, w=833, default_area=480*832 -> sqrt(1560 * 480 / 833) = 29.982 -> round=30 (oh=480) != int=29 (oh=464)
+    oh, ow, nf = vace_source_clip_geometry(480, 833, 33, 480 * 832, 32760, 4, 16)
+    assert oh == 480 and ow == 832 and nf == 33
+
+    # 3. Unified _resolve_vace_video_layout: short mask clip truncates n_eff=min(9, 5)=5;
+    #    still-image mask with EXIF orientation 6 keeps n_eff=9 and rotates to match video
+    cv2 = pytest.importorskip("cv2")
+    cdir = tmp_path / "vace_c"
+    (cdir / "components" / "transformer").mkdir(parents=True)
+    (cdir / "components" / "vae").mkdir(parents=True)
+    (cdir / "components" / "transformer" / "profile.json").write_text(json.dumps({
+        "config": {
+            "vace_layers": [0], "patch_size": [1, 2, 2],
+            "vace_control_conditioning": {
+                "condition_component": "vae_encoder", "z_dim": 16, "mask_channels": 64, "items_per_pass": 1,
+                "source_clip": {
+                    "size": "from_clip_area", "max_tokens": 32760, "frames": "spread_to_last",
+                    "fit": {"exif_transpose": True, "crop": "fill_center", "crop_start": "floor", "resample": "bicubic", "antialias": True, "align_corners": False},
+                    "mask": {"fit": "as_the_clip", "channel": 0, "threshold": 0.5, "absent": "all_active"},
+                },
+            },
+        },
+    }), encoding="utf-8")
+    (cdir / "components" / "vae" / "profile.json").write_text(json.dumps({
+        "config": {"vae_scale_factor": 8, "temporal_compression_ratio": 4},
+    }), encoding="utf-8")
+    topo = {"flow": {"type": "iterative_process", "loop": {"components": ["transformer"]}}}
+    defaults = {"height": 48, "width": 32, "num_frames": 9, "control_scale": 1.0}
+
+    def _write_mp4(path: Path, n_frames: int, h: int, w: int, val: int) -> None:
+        wr = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 16.0, (w, h))
+        for _ in range(n_frames):
+            wr.write(np.full((h, w, 3), val, dtype=np.uint8))
+        wr.release()
+
+    vid9 = tmp_path / "vid9.mp4"
+    msk5 = tmp_path / "msk5.mp4"
+    _write_mp4(vid9, 9, 48, 32, 120)
+    _write_mp4(msk5, 5, 48, 32, 255)
+    g_short = vace_video_geometry(cdir, topo, defaults, str(vid9), str(msk5), "vace")
+    assert g_short is not None and g_short[2] == 5
+
+    # Still-image mask 48x32 with EXIF orientation 6 (90 CW -> 32x48, h=48 w=32) does NOT truncate n_eff=9
+    still_msk = tmp_path / "msk_exif.jpg"
+    raw_arr = np.zeros((32, 48, 3), dtype=np.uint8)
+    raw_arr[:, :24, :] = 255  # left half white -> after EXIF 6 (90 CW), top half (y < 24) of 48x32 is white
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.fromarray(raw_arr).save(still_msk, exif=exif)
+    g_still = vace_video_geometry(cdir, topo, defaults, str(vid9), str(still_msk), "vace")
+    assert g_still is not None and g_still[2] == 9
+    inp_still = {}
+    res_still = prepare_vace_inputs(cdir, topo, defaults, "vace", inp_still, height=48, width=32, num_frames=9, video_path=str(vid9), mask_path=str(still_msk))
+    assert res_still == "video+mask"
+    pm = inp_still["global.vace_pixel_mask"]
+    assert pm.shape == (1, 1, 9, 48, 32)
+    assert float(pm[0, 0, 0, :20, :].mean()) > 0.9 and float(pm[0, 0, 0, 28:, :].mean()) < 0.1
+
+
+def test_3863_dues_float64_mkv_mask_and_strict_fit_filter(tmp_path):
+    import base64
+    from neurobrix.core.config.container_contract import ContractRefusal
+    from neurobrix.core.module.vision.vace_inputs import _fit_source_clip_frame, spread_to_last_indices
+    from neurobrix.serving.openai_api.media_params import spool_data_url
+
+    # 1. float64->float32 timestamps + float64 linspace (creator decord + preprocessor.py:240)
+    idx = spread_to_last_indices(100, 24.0, 17)
+    assert len(idx) == 17 and idx[0] == 0 and idx[-1] == 99
+    idx_ntsc = spread_to_last_indices(14, 24000 / 1001, 13)
+    assert len(idx_ntsc) == 13 and idx_ntsc[8] == 8
+
+    # 2. HTTP video/x-matroska keeps .mkv suffix (NOT .png!)
+    b64 = base64.b64encode(b"fake_mkv_bytes").decode("ascii")
+    p = spool_data_url(f"data:video/x-matroska;base64,{b64}", tmp_path, kind="image", param="mask_image", default_ext=".png")
+    assert p.suffix == ".mkv"
+
+    # 3. _fit_source_clip_frame refuses antialias=False, align_corners=True, and unknown resample
+    fr = np.zeros((16, 16, 3), dtype=np.uint8)
+    with pytest.raises(ContractRefusal, match="antialias"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "bicubic", "antialias": False})
+    with pytest.raises(ContractRefusal, match="align_corners"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "bicubic", "align_corners": True})
+    with pytest.raises(ContractRefusal, match="nearest"):
+        _fit_source_clip_frame(fr, 16, 16, {"resample": "nearest"})

@@ -23,6 +23,7 @@ def _tree(side):
 def _write_bf16_container(root: pathlib.Path, u16_value: int) -> SimpleNamespace:
     weights_dir = root / "components" / "model" / "weights"
     weights_dir.mkdir(parents=True)
+    (root / "topology.json").write_text(json.dumps({"components": {"model": {}}}))
     raw = np.array([u16_value], dtype=np.uint16).tobytes()
     header = json.dumps({"w": {"dtype": "BF16", "shape": [1], "data_offsets": [0, len(raw)]}}).encode("utf-8")
     with open(weights_dir / "model.safetensors", "wb") as fh:

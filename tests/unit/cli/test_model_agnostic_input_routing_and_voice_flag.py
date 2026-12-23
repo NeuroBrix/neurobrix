@@ -60,6 +60,10 @@ def test_route_generic_input_is_disambiguated_by_mode():
         route_generic_input("stt", _ns(input="a.wav", audio="b.wav"))
 
 
+def test_a_family_that_declares_no_input_has_no_file_to_route():
+    assert route_generic_input("audio", _ns(input="a.wav")) is None and route_generic_input("embedding", _ns(input="a.txt")) is None
+
+
 def test_resolve_mode_accepts_redundant_family_mode():
     assert resolve_mode("image", _ns(mode="image")) == "t2i"
     assert resolve_mode("image", _ns(mode="image", input_image="cat.png")) == "img2img"

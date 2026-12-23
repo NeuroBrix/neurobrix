@@ -33,11 +33,15 @@ def test_a_t3_sampling_value_absent_from_both_is_refused_by_name(key):
 
 
 def test_an_audio_llm_prompt_is_framed_by_its_container_s_ids():
-    from neurobrix.core.flow.audio_utils import resolve_audio_llm_prompt_ids
-    with pytest.raises(ContractRefusal, match="no 'stt_prefix_ids'"):
-        resolve_audio_llm_prompt_ids({}, {"stt_suffix_ids": []})
-    with pytest.raises(ContractRefusal, match="no 'stt_suffix_ids'"):
-        resolve_audio_llm_prompt_ids({}, {"stt_prefix_ids": [1]})
+    from types import SimpleNamespace
+    from neurobrix.core.flow.audio_llm import heard_prompt
+    whole = {"stt_prefix_ids": [1], "stt_suffix_ids": [], "lm_config": {"audio_token_id": 7}}
+    asked = SimpleNamespace(resolved={"global.audio_path": "a.wav"})
+    prompt = lambda facts: heard_prompt(SimpleNamespace(pkg=SimpleNamespace(defaults=facts), variable_resolver=asked), 2)   # noqa: E731
+    assert prompt(whole).ids == [1, 7, 7]
+    for gone in whole:
+        with pytest.raises(ContractRefusal, match=f"no '{gone}'"):
+            prompt({name: value for name, value in whole.items() if name != gone})
 
 
 #: the literal defaults the speech flows carried, one pattern each; none may come back

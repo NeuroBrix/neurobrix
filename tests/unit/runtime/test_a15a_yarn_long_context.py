@@ -67,7 +67,6 @@ def _qwen25_coder_defaults() -> dict:
 
 def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     """Amendment 61 §4: bit-exact reproduction of all 6 table_sha256 hashes and float64 scales."""
-    import torch
     from neurobrix.core.runtime.long_context import yarn_inv_freq, yarn_scale
 
     assert math.isclose(yarn_scale(2.0), 1.0693147180559945, rel_tol=0.0, abs_tol=1e-15)
@@ -75,6 +74,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     assert math.isclose(yarn_scale(4.0), 1.138629436111989, rel_tol=0.0, abs_tol=1e-15)
     assert yarn_scale(4.0, attention_factor=1.25) == 1.25
 
+    torch = pytest.importorskip("torch")
     cases = [
         ("Qwen2.5-Coder", 128, 1_000_000.0, 32768, 4.0, "427ed49dc1d6e18683800eca336467c70fc6817bfdae8a61166cbc7e01b05cb1"),
         ("Qwen3-Coder", 128, 10_000_000.0, 262144, 4.0, "3d93ec356591e5333dcc6d9f07a981cc5fd6e7326083d6118c43b8e726252b95"),
@@ -85,7 +85,7 @@ def test_a15a_yarn_6_exact_sha256_tables_and_scales():
     ]
     for name, d, theta, o, factor, want_sha in cases:
         base = (1.0 / (theta ** (torch.arange(0, d, 2, dtype=torch.int64).to(dtype=torch.float32) / d))).numpy()
-        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta)
+        table = yarn_inv_freq(base, factor=factor, original_max_position_embeddings=o, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
         got_sha = hashlib.sha256(table.tobytes()).hexdigest()
         assert got_sha == want_sha, f"{name}: got {got_sha}, want {want_sha}"
 
@@ -189,7 +189,7 @@ def _make_rope_dag(base_inv_freq: np.ndarray) -> dict:
 
 def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     """QA sentences 1 & 4: DAG patch survives optimization passes on BOTH branches and matches transformers YaRN logits."""
-    import torch
+    torch = pytest.importorskip("torch")
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.runtime.graph_executor import GraphExecutor
 
@@ -202,7 +202,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
 
     patched = patch_yarn_dag(dag, plan)
     # 1. PyTorch compiled branch: real GraphExecutor load + optimization passes + actual constant placement
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     ge_pt = GraphExecutor(mode="compiled", device="cpu", family="llm", vendor="nvidia", arch="volta")
     ge_pt.load_graph_from_dict(patched)
     assert np.array_equal(ge_pt._weights["model.rotary_emb.inv_freq"].numpy(), want_inv)
@@ -235,7 +235,7 @@ def test_a15a_dag_patch_survives_optim_passes_and_matches_transformers_logits():
     # Verify scaled inv_freq AND scale scalar survived optimization passes
     inv_rec = opt_dag["tensors"]["buffer::model.rotary_emb.inv_freq"]
     got_inv = np.frombuffer(base64.b64decode(inv_rec["constant_inline"]), dtype="<f4")
-    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta)
+    want_inv = yarn_inv_freq(base, factor=4.0, original_max_position_embeddings=262144, rope_theta=theta, beta_fast=32.0, beta_slow=1.0)
     assert np.array_equal(got_inv, want_inv)
     for uid in ("aten.mul::0", "aten.mul::1"):
         op = opt_dag["ops"][uid]
@@ -402,7 +402,6 @@ def test_a15a_prism_both_branches_count_yarn_window():
 def test_a15a_play_turn_conversation_crosses_native_without_compaction_and_reprefills():
     """QA sentence 3: conversation crossing native window does NOT compact, rebuilds YaRN, clears KV (matched=0), emits note."""
     from neurobrix.serving.engine import InferenceEngine
-    from neurobrix.serving.session import play_turn
 
     q25 = _qwen25_coder_defaults()
     q25["context"] = {"keeps": True}
@@ -492,7 +491,7 @@ def test_a15a_play_turn_conversation_crosses_native_without_compaction_and_repre
 def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     """QA sentences 1 & 4: (a) 4D rotate_half DAG triggers real custom::rope_fused carrying YaRN scale, fused == unfused,
     native untouched; (b) real transformers 5.2.0 Qwen2ForCausalLM final logits match PyTorch & Triton/NumPy patched YaRN."""
-    import torch
+    torch = pytest.importorskip("torch")
     from transformers import Qwen2Config, Qwen2ForCausalLM
     from neurobrix.core.runtime.long_context import choose_yarn, patch_yarn_dag, yarn_inv_freq, yarn_scale
     from neurobrix.core.optim.passes.rope_fusion import fuse_rope_ops
@@ -590,7 +589,7 @@ def test_a15a_4d_rope_fusion_and_transformers_5_2_0_logits_oracle():
     model_patched = Qwen2ForCausalLM(cfg_native).eval()
     model_patched.load_state_dict(model_yarn.state_dict(), strict=False)
     native_inv = model_patched.model.rotary_emb.inv_freq.detach().cpu().numpy()
-    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0)
+    our_inv = yarn_inv_freq(native_inv, factor=4.0, original_max_position_embeddings=32768, rope_theta=1_000_000.0, beta_fast=32.0, beta_slow=1.0)
     our_scale = yarn_scale(4.0)
     model_patched.model.rotary_emb.inv_freq.copy_(torch.from_numpy(our_inv))
     model_patched.model.rotary_emb.attention_scaling = our_scale
@@ -639,14 +638,16 @@ def test_a15a_all_7_qa_doors_table_and_bound(tmp_path):
                                 quantize_weights=None, drop_original_weights=False)
     pkg = SimpleNamespace(defaults=q25)
     inputs_long = {}
-    ex_long = _create_executor(_SpyExec, pkg, None, "compiled", args_cold); _apply_cold_yarn(ex_long, pkg, 40000, args_cold, inputs_long)
+    ex_long = _create_executor(_SpyExec, pkg, None, "compiled", args_cold)
+    _apply_cold_yarn(ex_long, pkg, 40000, args_cold, inputs_long)
     assert ex_long.yarn_plan is not None and ex_long.yarn_plan.factor == 4.0
     assert inputs_long["global.max_tokens"] == 4096
 
     # Point 4 regression: 32000 tokens, no --max-tokens, container max_tokens=4096, native=32768 ->
     # native table (None) AND max_tokens clamped to 768 (NOT 4096 -> 36096)!
     inputs_near = {}
-    ex_near = _create_executor(_SpyExec, pkg, None, "compiled", args_cold); _apply_cold_yarn(ex_near, pkg, 32000, args_cold, inputs_near)
+    ex_near = _create_executor(_SpyExec, pkg, None, "compiled", args_cold)
+    _apply_cold_yarn(ex_near, pkg, 32000, args_cold, inputs_near)
     assert ex_near.yarn_plan is None
     assert inputs_near["global.max_tokens"] == 768
 
@@ -750,7 +751,8 @@ def test_pass3_cold_run_without_long_context_leaves_inputs_and_window_bound_unto
         def set_yarn_plan(self, plan):
             self.called_set_yarn = True
 
-    ex = _create_executor(FakeExec, pkg, None, "compiled", args); _apply_cold_yarn(ex, pkg, 300, args, inputs)
+    ex = _create_executor(FakeExec, pkg, None, "compiled", args)
+    _apply_cold_yarn(ex, pkg, 300, args, inputs)
     assert "global.max_tokens" not in inputs
     assert "global.active_window" not in inputs
     assert ex.called_set_yarn is False
@@ -917,7 +919,6 @@ def test_pass3_turns_at_32000_tokens_bounds_reply_to_768():
 
 def test_pass4_lecture3_engine_receives_768_and_check_context_is_readonly():
     import dataclasses
-    from pathlib import Path
     from types import SimpleNamespace
     from neurobrix.core.runtime import long_context as lc
     from neurobrix.serving import engine as E

@@ -1,9 +1,9 @@
 """A key the rule gives to the matrix unit is certified on the unit's route, and its entry names the unit BY THE RULE.
 
 Library 863bf47 (`autotune_certified.ruled_unit_tile`): which unit runs a launch is never a timing; the certificate
-only chooses WHICH of the profile's declared unit tiles. Until this test the certifier kept the unit tile only when
-it timed faster than the best FMA configuration (`if ums < ms`), so a ruled key whose unit was slower got an entry
-naming the FMA kernel, which the runtime then refused by name. Card-less: the tiles are every device file's own
+only chooses WHICH of the profile's declared unit tiles. The certifier once kept the unit tile only when it timed faster
+than the best FMA configuration, so a ruled key whose unit was slower got an entry naming the FMA kernel, which the
+runtime then refused by name; it no longer times that kernel there. Card-less: the tiles are every device file's own
 declared `matrix_unit.mm` rows (native and split), the sweep's results and timings are given, and the entry the
 certifier keeps is read back through the library's own `ruled_unit_tile`.
 """
@@ -49,46 +49,24 @@ def _served_tile(monkeypatch, entry, rows):
         C._UNIT_CHOICES.clear()
 
 
-def _kept(runs, units, fma_ms):
+def _kept(timed):
     state = {}
-    AC.keep_ruled_unit(state, runs, units, fma_ms, "a ruled key")
+    AC.keep_ruled_unit(state, timed)
     return state
 
 
 @pytest.mark.skipif(not TILE_SETS, reason="no device file declares GEMM unit tiles")
 @pytest.mark.parametrize("rows", TILE_SETS)
-def test_a_unit_slower_than_the_fma_kernel_is_still_the_one_the_entry_names(monkeypatch, rows):
-    runs = [(t, None) for t in rows]
-    # every unit tile proven, and every one SLOWER than the FMA configuration's best: the rule still gives it the launch
-    units = [(t, 1e-6, 10.0 + i) for i, t in enumerate(rows)]
-    state = _kept(runs, units, fma_ms=1.0)
-    assert state["unit"]["tile"] == rows[0], "the fastest of the declared tiles, never the FMA kernel"
-    assert state["unit_measured"]["chosen"] == "unit"
-    entry = {"config": {"kwargs": {}}, "unit": state["unit"]}
-    tile, refused = _served_tile(monkeypatch, entry, rows)
-    assert tile == rows[0] and not refused, "the runtime serves the certified tile and refuses nothing"
-
-
-@pytest.mark.skipif(not TILE_SETS, reason="no device file declares GEMM unit tiles")
-@pytest.mark.parametrize("rows", TILE_SETS)
-def test_the_timing_chooses_only_among_the_declared_tiles(monkeypatch, rows):
-    runs = [(t, None) for t in rows]
-    units = [(t, 1e-6, 5.0 - i) for i, t in enumerate(rows)]       # the last declared tile is the fastest
-    state = _kept(runs, units, fma_ms=0.1)
-    assert state["unit"]["tile"] == rows[-1]
-    tile, refused = _served_tile(monkeypatch, {"config": {"kwargs": {}}, "unit": state["unit"]}, rows)
-    assert tile == rows[-1] and not refused
-
-
-@pytest.mark.skipif(not TILE_SETS, reason="no device file declares GEMM unit tiles")
-@pytest.mark.parametrize("rows", TILE_SETS)
-def test_a_ruled_key_none_of_whose_tiles_proves_is_refused_not_filed_as_fma(rows):
-    with pytest.raises(RuntimeError, match="rule gives this launch to the matrix unit"):
-        _kept([(t, None) for t in rows], [], fma_ms=1.0)
+def test_the_entry_names_the_fastest_declared_tile_and_the_runtime_serves_it(monkeypatch, rows):
+    for order in (rows, rows[::-1]):
+        state = _kept([(t, 1e-6, 10.0 + i) for i, t in enumerate(order)])     # the fastest first, as they are timed
+        assert state["unit"]["tile"] == order[0] and state["unit_measured"]["chosen"] == "unit"
+        tile, refused = _served_tile(monkeypatch, {"config": {"kwargs": {}}, "unit": state["unit"]}, rows)
+        assert tile == order[0] and not refused, "the runtime serves the certified tile and refuses nothing"
 
 
 def test_a_launch_the_rule_leaves_to_the_fma_kernel_names_no_unit():
-    assert _kept([], [], fma_ms=1.0) == {}
+    assert _kept([]) == {}
 
 
 def _unit_profiles():
@@ -111,8 +89,8 @@ def test_a_ruled_key_is_drawn_at_its_bucket_top_on_the_unit_route(monkeypatch, p
     from nbxtensor.ops import launch_keys as LK
     with K.bind_hardware_file(dict(prof)):
         tile_m = max(int(r["block_m"]) for r in prof["matrix_unit"]["mm"])
-        top = B.bucket_of("M", tile_m + 1)
-        assert B.bucket_of("M", top) == top
+        top = B.bucket_of("gemm_rows", tile_m + 1)
+        assert B.bucket_of("gemm_rows", top) == top
         key = (top, 256, 256, False, False, "fp16", "fp16", "fp16")
         m = H.gemm_rows(key, ["fp16", "fp16", "fp16"], unit_keyed=True)
         assert m == top and LK.matrix_unit_operands(DType.float16, DType.float16, m) is not None

@@ -5,6 +5,8 @@ penalty and returns the argmax of the logits; no top-k mask, no sort, no softmax
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 import torch
 
@@ -52,6 +54,22 @@ def test_a_token_a_step_refuses_is_never_drawn_and_the_logits_stay_the_model_s()
     assert s_mod.sample_next_id(_sampler(), logits, [], [1]) == 3
     assert s_mod.sample_next_id(_sampler(temperature=1.0), logits, [], [1, 3, 0]) == 2
     assert torch.equal(logits, kept)
+
+
+@pytest.mark.parametrize("branch", ["pytorch", pytest.param("triton", marks=pytest.mark.skipif(
+    not os.environ.get("CUDA_VISIBLE_DEVICES"), reason="needs a card"))])
+def test_a_token_its_creator_suppresses_is_never_drawn_beside_the_ones_a_step_refuses(branch) -> None:
+    row = [[[0.1, 3.0, -2.0, 2.9]]]
+    cfg = {"temperature": 0.0, "top_k": 0, "top_p": 1.0, "repetition_penalty": 1.0}
+    if branch == "pytorch":
+        module, logits = s_mod, torch.tensor(row)
+    else:
+        np, nbxtensor = pytest.importorskip("numpy"), pytest.importorskip("nbxtensor")
+        from neurobrix.triton import samplers as module
+        logits = nbxtensor.Tensor.from_numpy(np.asarray(row, np.float32)).to("cuda")
+    assert module.sample_next_id(module.CombinedSampler(cfg), logits, []) == 1
+    never = module.CombinedSampler({**cfg, "suppress_tokens": (1,)})
+    assert [module.sample_next_id(never, logits, [], refused) for refused in ((), (3,), (3, 0))] == [3, 0, 2]
 
 
 def test_a_flow_step_uploads_no_ids_when_no_penalty_reads_them(monkeypatch) -> None:
