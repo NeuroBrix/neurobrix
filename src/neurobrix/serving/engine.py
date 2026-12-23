@@ -453,7 +453,19 @@ class InferenceEngine:
                         "softmax_temperature": "global.softmax_temperature", "maes_num_steps": "global.maes_num_steps",
                         "maes_prefix_alpha": "global.maes_prefix_alpha", "maes_expansion_gamma": "global.maes_expansion_gamma",
                         "maes_expansion_beta": "global.maes_expansion_beta", "segment_gap_threshold": "global.segment_gap_threshold", "ngram_lm_model": "global.ngram_lm_model", "ngram_lm_alpha": "global.ngram_lm_alpha", "from_cli": "global.from_cli",
-                        "documents": "global.documents", "controls": "global.controls"}
+                        "documents": "global.documents", "controls": "global.controls",
+                        "num_images": "global.num_images", "pag_scale": "global.pag_scale",
+                        "guidance_mode": "global.guidance_mode", "decoder": "global.decoder",
+                        "scheduler": "global.scheduler", "flow_shift": "global.flow_shift",
+                        "style": "global.style", "cfg_normalization": "global.cfg_normalization",
+                        "cfg_truncation": "global.cfg_truncation", "guidance_interval": "global.guidance_interval",
+                        "interval_guidance": "global.guidance_interval", "reference_image": "global.reference_image",
+                        "outscale": "global.outscale", "alpha_upsampler": "global.alpha_upsampler",
+                        "ext": "global.ext", "tile": "global.tile", "tile_pad": "global.tile_pad",
+                        "tile_overlap": "global.tile_overlap", "pre_pad": "global.pre_pad",
+                        "patches_size": "global.patches_size", "padding": "global.padding",
+                        "pad_size": "global.pad_size", "batch_image_index": "global.batch_image_index",
+                        "mask_path": "global.mask_path", "input_video": "global.input_video"}
 
     def _settle(self, prompt: str, kwargs) -> Optional[str]:
         """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
@@ -509,14 +521,18 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
-        if prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
-                               self._pkg.manifest.get("model_name") or "the container", inputs,
-                               height=_h, width=_w, num_frames=_nf,
-                               video_path=_vid_path, mask_path=_mask_path) is None and _vid_path:
-            from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
-            from neurobrix.core.runtime.size_policy import condition_image_fit_of
-            fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
-            inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
+        _vace = prepare_vace_inputs(cache_path, self._pkg.topology, _defaults,
+                                    self._pkg.manifest.get("model_name") or "the container", inputs,
+                                    height=_h, width=_w, num_frames=_nf,
+                                    video_path=_vid_path, mask_path=_mask_path)
+        if _vace is None:
+            if _mask_path is not None:
+                inputs["global.mask_path"] = _mask_path
+            if _vid_path:
+                from neurobrix.core.module.vision.image_dsp import v2v_vae_condition_np
+                from neurobrix.core.runtime.size_policy import condition_image_fit_of
+                fit = condition_image_fit_of(self._pkg.topology, self._pkg.manifest.get("model_name"))
+                inputs["global.image"] = v2v_vae_condition_np(_vid_path, height=_h, width=_w, num_frames=_nf, fit=fit)
         kwargs.refuse_unread(also_read=("prompt",))
         return inputs, _upscale_orig_hw
 
@@ -574,6 +590,38 @@ class InferenceEngine:
             self._plan_loaded(assessment)
         return plan, config
 
+    def _maybe_run_http_upscaler_advanced(self, inputs: Dict[str, Any], asked: Dict[str, Any]):
+        """Run shared `upscale_pipeline` for HTTP upscaler requests (preserves alpha/gray/16-bit/outscale/video/faces, B1/B2/B10)."""
+        if self._family != "upscaler":
+            return None
+        from pathlib import Path
+        import tempfile
+        from neurobrix.core.module.vision.upscale_patches import tiling_of
+        from neurobrix.core.module.vision.upscale_pipeline import (
+            container_upscale_scale, extract_upscale_options, extract_upscaler_output_np, run_upscale_path,
+        )
+        src = asked.get("input_video") or asked.get("image_path")
+        if not src:
+            return None
+        opts = extract_upscale_options(asked)
+        adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
+        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
+        if not needs_adv and Path(str(src)).is_file():
+            from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io
+            needs_adv = image_needs_advanced_io(Path(str(src)))
+        if not needs_adv:
+            return None
+        from neurobrix.cli.commands.upscale import find_input_variable
+        input_var = find_input_variable(self._pkg.topology)
+        def _run_arr(arr_nchw, tile_ov):
+            res = self._executor.execute({input_var: arr_nchw, **tile_ov})
+            return extract_upscaler_output_np(res, self._executor, self._pkg)
+        scale = container_upscale_scale(self._pkg.cache_path, self._pkg.topology)
+        with tempfile.TemporaryDirectory() as td:
+            out_p = Path(td) / ("out.mp4" if asked.get("input_video") else "out.png")
+            saved = run_upscale_path(Path(str(src)), out_p, self._pkg.cache_path, scale, _run_arr, opts, topology=self._pkg.topology)
+            return {"_prebuilt_bytes": saved[0].read_bytes(), "_prebuilt_ext": saved[0].suffix}
+
     def generate_steps(self, prompt: str = "", **kwargs):
         """`generate` as the units of its request (a generator that returns the result dict): what a worker that
         interleaves requests drives (serving/worker.py)."""
@@ -596,7 +644,8 @@ class InferenceEngine:
 
         self.__dict__["_live_step_requests"] = self.__dict__.get("_live_step_requests", 0) + 1
         try:
-            outputs = yield from self._execute_steps(inputs)
+            adv_up = self._maybe_run_http_upscaler_advanced(inputs, asked)
+            outputs = adv_up if adv_up is not None else (yield from self._execute_steps(inputs))
         finally:
             self.__dict__["_live_step_requests"] = max(0, self.__dict__.get("_live_step_requests", 1) - 1)
             self._release_cold_request()
@@ -608,9 +657,12 @@ class InferenceEngine:
         # Build result - DATA-DRIVEN by family output_format
         extract_result = _branch_door.module("core.runtime", "output_dispatch").extract_result
         result = {"timing": {"total_s": round(t_total, 3)}, "family": self._family}
-        result.update(extract_result(outputs, self._family or "",
-                                     self._executor,
-                                     mode=kwargs.get("mode")))
+        if isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
+            result["outputs"] = outputs
+        else:
+            result.update(extract_result(outputs, self._family or "",
+                                         self._executor,
+                                         mode=kwargs.get("mode")))
         if _upscale_orig_hw is not None:
             # Metadata for save_output's exact-size crop
             # (D-UPSCALE-SERVING-CROP) - the server passes it back.
@@ -1373,6 +1425,15 @@ class InferenceEngine:
         their output extension from it (the CLI cold path passes it;
         the warm path must too, same single source of truth).
         """
+        if isinstance(outputs, dict) and "_prebuilt_bytes" in outputs:
+            from pathlib import Path
+            target = Path(output_path)
+            ext = str(outputs.get("_prebuilt_ext") or "")
+            if ext and target.suffix.lower() != ext.lower():
+                target = target.with_suffix(ext)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(outputs["_prebuilt_bytes"])
+            return str(target)
         save_output = _branch_door.module("core.runtime", "output_dispatch").save_output
         # Strip any "waveform" alias so save_output finds global.output_audio.
         wf = outputs.get("waveform")

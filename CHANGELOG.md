@@ -275,6 +275,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 ### Added
+- Image & upscaler completeness: Sana PAG (`--pag-scale`) and `guidance_interval`, Flex.1-alpha `guidance_embedding_switch` + CFG, PixArt-XL `masked_start` inpainting/reference and `consistency_decoder`, Z-Image CFG norm/truncation, `SASolverScheduler` and `IDDPMScheduler` (`--scheduler`, `--flow-shift`), multi-image single-seed batch `-n` and `--style`, upscaler tiling (`patches`, `crop_margin`, `average_overlap`), `--outscale` (OpenCV LANCZOS4), alpha/grayscale/16-bit/`--ext`, folder & FFmpeg video upscaling, and `--face-enhance` across both PyTorch and Triton branches.
 - `neurobrix list --json`, `neurobrix info --json` (each model) and the daemon's `GET /v1/capabilities` carry `specialties`: the list of strings the container's manifest declares (`[]` when it declares none), read by one core reader for both branches. A value that is not a list of strings is reported as `[]` with one stderr line naming the model; the engine exposes the declaration and does not judge it against a vocabulary (#3677).
 - Patch-position vision preprocessing (`patch_pos_grid_np` / `Gemma4ImageProcessor`) and Per-Layer Embeddings (PLE) VLM flow twins across `core`, `pytorch/`, and `triton/` (zero Torch in `triton/`).
 

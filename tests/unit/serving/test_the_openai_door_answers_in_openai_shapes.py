@@ -575,7 +575,7 @@ def test_an_image_generation_answers_base64_png_and_refuses_urls(make):
     assert status == 200, body
     assert [base64.b64decode(d["b64_json"]) for d in body["data"]] == [b"\x89PNG fake"] * 2
     gens = [c for c in engine.calls if c[0] == "generate"]
-    assert [(g[2]["width"], g[2]["height"], g[2]["seed"]) for g in gens] == [(512, 256, 5), (512, 256, 6)]
+    assert [(g[2]["width"], g[2]["height"], g[2]["seed"], g[2]["num_images"], g[2]["batch_image_index"]) for g in gens] == [(512, 256, 5, 2, 0), (512, 256, 5, 2, 1)]
     _assert_error(*_post(base + "/v1/images/generations",
                          {"model": "fake-model", "prompt": "x", "response_format": "url"})[:2], 400,
                   param="response_format")

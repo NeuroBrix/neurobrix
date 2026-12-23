@@ -42,7 +42,15 @@ class SchedulerStepper(StepperBase):
     def step(self, model_output: torch.Tensor, sample: torch.Tensor) -> torch.Tensor:
         """The latents of the next step, in the dtype of `sample`; the arithmetic runs in the solver's own dtype."""
         plan = self.solver.plan()
-        terms: Dict[str, Any] = dict(self._terms(sample.to(self._dtype), model_output.to(self._dtype)))
+        var_raw = None
+        out_t = model_output.to(self._dtype)
+        if getattr(self.solver, "keeps_variance", False):
+            axis = 2 if sample.dim() == 3 else 1
+            c = int(sample.shape[axis])
+            if int(out_t.shape[axis]) == 2 * c:
+                var_raw = out_t.narrow(axis, c, c)
+                out_t = out_t.narrow(axis, 0, c)
+        terms: Dict[str, Any] = dict(self._terms(sample.to(self._dtype), out_t))
         if plan.converted is not None:
             converted = _combined(plan.converted, terms)
             if plan.clip is not None:
@@ -52,7 +60,17 @@ class SchedulerStepper(StepperBase):
         if plan.corrected is not None:
             terms["sample"] = _combined(plan.corrected, terms)
         for _ in range(plan.draws):
-            terms["noise"] = _normal(sample.shape, sample.dtype, terms["sample"])
+            _bs = getattr(self, "batch_slice", None)
+            _n_tot, _idx = _bs if (_bs is not None and _bs[0] > 1 and int(sample.shape[0]) == 1) else (int(sample.shape[0]), None)
+            _draw_b = (2 * _n_tot) if getattr(self.solver, "noise_batch", None) == "pair" else _n_tot
+            _drawn = _normal((_draw_b, *sample.shape[1:]), sample.dtype, terms["sample"])
+            terms["noise"] = (_drawn.narrow(0, _idx, 1) if _idx is not None else
+                              (_drawn.narrow(0, 0, int(sample.shape[0])) if _draw_b != int(sample.shape[0]) else _drawn))
+        if plan.learned_var is not None and var_raw is not None and "noise" in terms:
+            min_log, max_log = plan.learned_var
+            frac = (var_raw + 1.0) * 0.5
+            std = torch.exp(0.5 * (frac * max_log + (1.0 - frac) * min_log))
+            terms["noise"] = terms["noise"] * std
         following = _combined(plan.prev, terms).to(sample.dtype)
         self._keep(plan, terms)
         return following

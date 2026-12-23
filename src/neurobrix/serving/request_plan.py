@@ -40,7 +40,11 @@ def request_of(params: Mapping[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(height=params.get("height"), width=params.get("width"), num_frames=params.get("num_frames"),
                            guidance_scale=params.get("cfg"), cfg_2=params.get("cfg_2"),
                            input_image=params.get("image_path"), last_image=params.get("last_image_path"),
-                           video=params.get("video_path"), mask_image=params.get("mask_path"), mode=params.get("mode"))
+                           video=params.get("video_path"), mask_image=params.get("mask_path"), mode=params.get("mode"),
+                           tile=params.get("tile"), tile_pad=params.get("tile_pad"),
+                           tile_overlap=params.get("tile_overlap"),
+                           patches_size=params.get("patches_size"), padding=params.get("padding"),
+                           input_video=params.get("input_video"), pre_pad=params.get("pre_pad"))
 
 
 def input_config_of(params: Mapping[str, Any], planned: Any, defaults: Mapping[str, Any], topology: Mapping[str, Any],
