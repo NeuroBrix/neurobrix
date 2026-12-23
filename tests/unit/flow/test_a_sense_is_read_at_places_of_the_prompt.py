@@ -356,6 +356,13 @@ def test_the_template_is_told_what_the_container_and_the_request_say(tmp_path):
     assert given == [(SAID, {"tokenize": False, "add_generation_prompt": False, "tone": "dry", "tools": ["f"]})]
 
 
+def test_a_container_that_does_not_say_its_template_s_arguments_is_refused(tmp_path, monkeypatch):
+    from tests.unit import tokenizer_facts
+    monkeypatch.delitem(tokenizer_facts.BASE, "chat_template_kwargs")
+    with pytest.raises(ContractRefusal, match="'chat_template_kwargs'"):
+        _through(tmp_path, SAID, lambda turns: "x")
+
+
 def test_a_template_that_takes_no_parts_is_given_the_text_of_a_turn(tmp_path):
     parts = [{"role": "user", "content": [{"type": "text", "text": "say"}]}]
     given, text = _through(tmp_path, parts, lambda turns: "<user>" + turns[0]["content"])
