@@ -519,3 +519,41 @@ def test_the_language_a_transcriber_does_not_declare_is_refused(monkeypatch, tmp
     with pytest.raises(errors.ApiError) as refused:
         routes.audio_transcriptions(door, None, {"model": "m", "language": "xx", "file": ("a.wav", b"")})
     assert (refused.value.status, refused.value.param) == (400, "language")
+
+
+HEARS = {"type": "audio_llm"}
+WRITES_A_SYSTEM = "{% for m in messages %}[{{ m.role }}]{{ m.content }}{% endfor %}"
+
+
+def _hearing(root, language="<{language}>", template=WRITES_A_SYSTEM):
+    return _container(root, "audio_llm", HEARS, defaults={"stt_language_text": language}, template=template)
+
+
+def test_a_language_is_told_to_a_transcription_alone(tmp_path):
+    model = _hearing(tmp_path / "a")
+    sound = {"audio": "a.wav", "language": "fr"}
+    assert settle(model, sound).unread == settle(model, {"audio_path": "a.wav", "language": "fr"}).unread == ()
+    for said in ({"prompt": "why?"}, {"system": "so"}):
+        assert settle(model, {**sound, **said}).unread == ("language",)
+    assert settle(model, {"prompt": "why?", "language": "fr"}).unread == ("language",)
+    assert settle(_hearing(tmp_path / "b", language=None), sound).unread == ("language",)
+
+
+def test_a_model_that_hears_reads_a_system_text_its_template_writes(tmp_path):
+    asked = {"prompt": "why?", "system": "so"}
+    assert settle(_hearing(tmp_path / "a"), asked).unread == ()
+    users_alone = "{% for m in messages if m.role == 'user' %}{{ m.content }}{% endfor %}"
+    assert settle(_hearing(tmp_path / "b", template=users_alone), asked).unread == ("system",)
+
+
+def test_a_model_that_hears_is_given_a_sound_or_a_text(tmp_path):
+    model = _hearing(tmp_path / "a")
+    for given in ({"audio": "a.wav"}, {"audio_path": "a.wav"}, {"prompt": "why?"}, {"audio": "a.wav", "prompt": "why?"}):
+        refuse_a_missing_input(model, given, None)
+    with pytest.raises(MissingInput, match="pass --audio, a sound, or --prompt, a text") as missing:
+        refuse_a_missing_input(model, {"language": "fr"}, None)
+    assert missing.value.flag == "--audio"
+    without_a_template = _hearing(tmp_path / "b", template=None)
+    refuse_a_missing_input(without_a_template, {"audio": "a.wav"}, None)
+    with pytest.raises(MissingInput, match="has no chat template"):
+        refuse_a_missing_input(without_a_template, {"prompt": "why?"}, None)

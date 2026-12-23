@@ -33,6 +33,9 @@ def test_a_greedy_stateless_text_request_on_a_warm_model_is_batchable():
     ("complete", {"grammar": object()}, {}),                               # constrained
     ("complete", {}, {"_warm_serving": False}),                            # a cold plan
     ("complete", {}, {"_family": "image"}),                                # another family
+    # the adapter of a model that hears is scaled by the request (a sound, or none): two scales never share a pass
+    ("generate", {"prompt": "x", "temperature": 0}, {"_family": "audio_llm"}),
+    ("generate", {"audio_path": "a.wav", "temperature": 0}, {"_family": "audio_llm"}),
     ("complete", {}, {"_speculative": "ngram"}),                           # speculation
     ("complete", {}, {"_quantize_weights": "int8"}),
     ("complete", {}, {"_is_loaded": False}),
