@@ -54,7 +54,7 @@ _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "last_image"
                "input_video_at", "input_video_frames", "strength", "size", "num_frames",
                "fps", "steps", "guidance_scale", "guidance_scale_2", "image_guidance_scale", "control_scale", "seed",
                "response_format", "output_format", "user"}
-_SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "top_p", "top_k", "min_p",
+_SPEECH_KEYS = {"model", "input", "input_audio", "input_type", "exaggeration", "tts_model", "text_reading", "top_p", "top_k", "min_p",
                 "repetition_penalty", "max_tokens", "speed", "split_pattern", "tagger", "phonemes_only", "word_timestamps", "stream", "voice", "no_voice", "reference_audio", "reference_text", "steps", "guidance_scale",
                 "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
@@ -1330,7 +1330,7 @@ def _spoken_params(body: Dict[str, Any], params: Dict[str, Any], spool: Path) ->
         params["phonemes"] = True
     if body.get("speed") is not None:
         params["speed"] = body["speed"]
-    for key in ("language", "tts_model", "split_pattern", "tagger"):
+    for key in ("language", "tts_model", "text_reading", "split_pattern", "tagger"):
         if body.get(key) is not None:
             params[key] = str(body[key])
     if body.get("reference_text") is not None:

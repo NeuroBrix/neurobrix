@@ -164,6 +164,7 @@ A voice drawn code by code takes these:
 |------|--------------|
 | `--language fr` | the language of the text, for a voice that holds several (Chatterbox); without it, its English model speaks |
 | `--tts-model v3` | which of its speech models speaks |
+| `--text-reading capitals_kept` | how the text is read, where its creator wrote several programs: with `--tts-model v3`, its capitals are kept (Chatterbox) |
 | `--exaggeration 0.7` | how strongly it acts the text, 0.5 as recorded (Chatterbox) |
 | `--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`, `--max-tokens` | its draws, those its creator's program reads |
 | `--audio FILE` | a sound said again in the voice of `--reference-audio`, in the place of `--prompt` (Chatterbox) |

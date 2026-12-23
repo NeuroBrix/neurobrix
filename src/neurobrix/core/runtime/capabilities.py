@@ -303,11 +303,12 @@ def _speech_capabilities(topology: Dict[str, Any], root: Path, defaults: Dict[st
     if not reads_by_phonemes(topology):
         from neurobrix.core.runtime import speech_model
         by_codes, many = topology["flow"].get("type") == "tts_llm", speech_model.of_many_languages(topology) or {}
-        return {"options": [o for o in speech_model.OPTIONS if by_codes and (many or o != "tts_model")],
-                "languages": list(many.get("languages") or ()), "speech_models": list(many.get("models") or ()), "taggers": [],
+        readings = list(speech_model.text_readings(topology, root))
+        return {"options": [o for o in speech_model.OPTIONS if by_codes and (many or o != "tts_model") and (readings or o != "text_reading")],
+                "languages": list(many.get("languages") or ()), "speech_models": list(many.get("models") or ()), "text_readings": readings, "taggers": [],
                 "word_timestamps": [], "max_phonemes": None, "stream": stream}
     facts = front_end_of(topology, root)
-    return {"options": list(OPTIONS), "languages": list(facts.languages), "speech_models": [],
+    return {"options": list(OPTIONS), "languages": list(facts.languages), "speech_models": [], "text_readings": [],
             "taggers": ["default", *(["transformer"] if facts.transformer_tagger else [])],
             "word_timestamps": list(clock_of(defaults).languages), "max_phonemes": facts.max_phonemes, "stream": stream}
 

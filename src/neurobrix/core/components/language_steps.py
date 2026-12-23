@@ -4,12 +4,14 @@
 The container names each step; what it does is here: `cangjie` writes a Chinese sign as the codes of its shape, `hiragana`
 gives the kana of Japanese, `jamo` takes a Korean syllable apart, `russian_stress` writes the stresses. The words of
 Chinese, the kana and the stresses come from programs of other authors, each in a process of its own. A step that cannot
-be done refuses the request: the text is never spoken without it."""
+be done refuses the request: the text is never spoken without it. A creator who wrote several programs reads one text in
+several ways: the others are the container's `alternatives` (amendment 76), and a request names the one it wants."""
 from __future__ import annotations
 
 import json
 import sys
 import unicodedata
+from copy import copy
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Tuple
 
@@ -25,6 +27,8 @@ CUTTER, READER = "spacy_pkuseg", "pykakasi"
 #: the signs whose reading replaces them, and the two letters a blank is written before
 KANJI, PARTICLES = ("\u4e00", "\u9fff"), ("\u306f", "\u3078")
 SYLLABLES = ("\uac00", "\ud7af")
+#: what another reading states (`language_rules.alternatives`), every key required, each in the place of the same key
+READING = {"models": list, "capitalize_first": bool, "lowercase": bool, "steps": dict, "before_unicode_form": list}
 
 
 class _Ready(ProgramApart):
@@ -46,10 +50,32 @@ class LanguageRules:
     def __init__(self, cache_path, module: str, kept: Optional[MutableMapping[str, Any]] = None):
         self.folder, member = Path(cache_path) / "modules" / module, f"modules/{module}/tokenizer_config.json"
         self.where, self._kept = f"{member} language_rules", {} if kept is None else kept
-        self._rules = read_fact(read_member(self.folder / "tokenizer_config.json"), "language_rules", where=member, kind=dict)
+        self.rules = read_fact(read_member(self.folder / "tokenizer_config.json"), "language_rules", where=member, kind=dict)
 
     def fact(self, key: str, kind, **how) -> Any:
-        return read_fact(self._rules, key, where=self.where, kind=kind, **how)
+        return read_fact(self.rules, key, where=self.where, kind=kind, **how)
+
+    def readings(self) -> Mapping[str, Mapping[str, Any]]:
+        """{name: what it states} of the other ways the creator reads a text; a key one does not state is refused by its name."""
+        return {name: {key: read_fact(other, key, where=f"{self.where} alternatives.{name}", kind=kind) for key, kind in READING.items()}
+                for name, other in self.fact("alternatives", dict).items()}
+
+    def read_as(self, reading: Optional[str], model: Optional[str]) -> "LanguageRules":
+        """These rules as the program `reading` of the creator has them, for the speech model `model`; its own with None."""
+        if reading is None:
+            return self
+        others = self.readings()
+        if reading not in others:
+            raise RuntimeError(f"ZERO FALLBACK: --text-reading {reading}: this model reads its text as "
+                               f"{', '.join(others)}, or, without the option, in its own way.")
+        other = others[reading]
+        if model not in (models := other["models"]):
+            raise RuntimeError(f"ZERO FALLBACK: --text-reading {reading} is of the speech model {' and '.join(models)}: name it "
+                               f"with --tts-model.")
+        read = copy(self)
+        read.where = f"{self.where} alternatives.{reading}"
+        read.rules = {**self.rules, **other, "before_unicode_form": {model: other["before_unicode_form"]}}
+        return read
 
     def steps(self) -> Mapping[str, str]:
         """{language: its step}; a language its creator reads as it is written has none."""
@@ -172,11 +198,10 @@ STEPS = {"cangjie": _shapes, "hiragana": _kana, "jamo": _jamo, "russian_stress":
 
 def read_with(topology: Mapping[str, Any], cache_path) -> Tuple[List[str], List[outside_programs.Program]]:
     """(the dictionaries, the programs) the languages of a container's speech models are read with, installed with it."""
-    from neurobrix.core.runtime.speech_model import WHERE, of_many_languages
-    block = of_many_languages(topology)
-    if block is None:
+    from neurobrix.core.runtime.speech_model import language_rules, of_many_languages
+    if of_many_languages(topology) is None:
         return [], []
-    rules = LanguageRules(cache_path, read_fact(block, "tokenizer", where=WHERE, kind=str))
-    steps = set(rules.steps().values())
+    rules = language_rules(topology, cache_path)
+    steps = {step for ways in (rules.steps(), *(other["steps"] for other in rules.readings().values())) for step in ways.values()}
     return ([rules.cutting_model()] if "cangjie" in steps else [],
             [rules.tool("russian_stress")] if "russian_stress" in steps else [])

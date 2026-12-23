@@ -20,6 +20,7 @@ inputs:
     - flag: "--exaggeration"    # how strongly the voice acts its text
     - flag: "--language"
     - flag: "--tts-model"    # of a voice that holds several speech models, the one that speaks
+    - flag: "--text-reading"    # of a voice whose creator reads a text in several ways, the one wanted
     - flag: "--speed"    # a number, or a table of them by the length of what is said at once
     - flag: "--split-pattern"
     - flag: "--tagger"
