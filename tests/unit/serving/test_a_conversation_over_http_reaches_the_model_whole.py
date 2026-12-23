@@ -114,7 +114,9 @@ def test_the_images_of_the_turns_are_read_in_order(make, tmp_path):   # noqa: F8
     engine._execute = lambda inputs, **kw: seen.append(inputs["global.image"]) or keep(inputs, **kw)
     _srv, url = make(engine)
     assert _asked(url, [{"role": "user", "content": [_image(b"one"), _image(b"two"), _text("which?")]}])[0] == 200
-    assert seen == [(("image", b"one"), ("image", b"two"))]
+    assert _asked(url, [{"role": "user", "content": [_image(b"one"), _text("a")]}, {"role": "assistant", "content": "b"},
+                        {"role": "user", "content": [_image(b"two"), _text("which?")]}])[0] == 200
+    assert seen == [(("image", b"one"), ("image", b"two"))] * 2, "two images that stand at one place of two messages are two files"
 
 
 def test_one_question_with_one_of_each_is_the_request_it_always_was(make, tmp_path):   # noqa: F811
@@ -275,7 +277,7 @@ def test_a_forced_call_follows_a_grammar(make, tmp_path):   # noqa: F811
     assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == ["auto", "none", "required"]
 
 
-def test_tools_need_a_template_that_writes_calls_and_a_family_that_takes_them(make, tmp_path):   # noqa: F811
+def test_tools_need_a_template_that_writes_calls_whatever_the_model_reads(make, tmp_path):   # noqa: F811
     engine = Reads(tmp_path / "a", _hears(tmp_path / "a"))
     _srv, url = make(engine)
     asked = [{"role": "user", "content": "x"}]
@@ -284,8 +286,8 @@ def test_tools_need_a_template_that_writes_calls_and_a_family_that_takes_them(ma
     assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == []
     sees = Reads(tmp_path / "b", _sees(tmp_path / "b"), template=WRITES_CALLS)
     _srv, url = make(sees)
-    assert _asked(url, asked, tools=WEATHER)[0] == 409 and not sees.runs
-    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == [], "a family that takes no tools offers no choice"
+    assert _asked(url, asked, tools=WEATHER)[0] == 200 and sees.runs[0][0]["global.tools"] == WEATHER
+    assert _get(f"{url}/v1/models")[1]["data"][0]["tool_choice"] == ["auto", "none", "required"]
 
 
 def test_an_image_in_a_system_message_is_not_dropped(make, tmp_path):   # noqa: F811

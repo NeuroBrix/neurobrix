@@ -78,6 +78,9 @@ class _FakeDaemonState:
                     raise RuntimeError("not running")
                 state.events.append(("connect", state.model))
 
+            def new_chat(self):
+                state.events.append(("new_chat", state.model))
+
             def status(self):
                 return {
                     "model": state.model,
