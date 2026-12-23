@@ -41,7 +41,7 @@ def main(argv=None) -> int:
                     b["renamed_because"] = a.evidence
                     n += 1
         if n and not a.dry_run:
-            f.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+            C.write_document(f, doc)
         print(f"{f.name}: {n} proof(s) renamed{' (dry run)' if a.dry_run else ''}")
         total += n
     print(f"total {total}")
