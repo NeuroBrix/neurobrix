@@ -116,3 +116,38 @@ def test_the_text_shown_keeps_the_marks_and_leaves_out_an_empty_reasoning():
     assert shown("<|channel>thought\nso<channel|>yes<turn|>") == "<|channel>thought\nso<channel|>yes"
     assert shown("<|channel>thought\n<channel|>yes<turn|>") == "yes"
     assert ReplyText(Letters("no mark")).of(tokenizer.ids("yes<turn|>")) == "yes"
+
+
+def test_an_ordinary_token_whose_letters_stand_in_a_mark_is_read_with_its_neighbours():
+    """A tokenizer that writes two ordinary tokens as one word only when it reads them together; the runs before and after
+    a mark leave the other special tokens out."""
+    from neurobrix.core.runtime.reply_marks import MarkerDecoder
+
+    class Joined(Letters):
+        def decode(self, ids, skip_special_tokens=True):
+            return super().decode(ids, skip_special_tokens).replace("th", "TH")
+    tokenizer = Joined()
+    ids = tokenizer.ids("<turn|>th<turn|><|channel>th<turn|><channel|>")
+    assert MarkerDecoder(tokenizer, CHANNEL).decode(ids) == "TH<|channel>TH<channel|>"
+    assert MarkerDecoder(tokenizer, CHANNEL).decode(ids[:-1]) == "TH<|channel>TH"
+
+
+@pytest.mark.parametrize("written,said", [("<answer>\n yes</answer>", "yes"), ("<answer>yes</answer>\n more", "yesmore"),
+                                          ("<answer>yes</answer> </answer>", "yes</answer>")])
+def test_the_blank_beside_a_mark_of_the_answer_is_no_part_of_it(written, said):
+    tokenizer = _boxed()
+    marks = reply_marks(tokenizer)
+    assert read_reply(tokenizer, tokenizer.ids(written), marks, False).content == said
+
+
+def test_a_reader_that_was_not_told_to_hold_gives_an_unparsed_block_at_once():
+    tokenizer = Letters("<|channel>thought\n<channel|>")
+    reader = TurnReader(tokenizer, parser=BracesToolCallParser())
+    sent = [d for token in tokenizer.ids("<|tool_call>no call<tool_call|>") for d in reader.push(token)] + reader.finish()
+    assert "".join(d.text for d in sent if d.channel == "content") == "<|tool_call>no call<tool_call|>" and reader.release_held() == []
+
+
+@pytest.mark.parametrize("prompt,opens", [("why?<|channel>thought", True), ("why?<|channel>thought\n", True), ("why?", False)])
+def test_a_prompt_that_ends_on_the_opening_mark_opens_the_reasoning_whatever_blank_follows(prompt, opens):
+    assert opens_in_reasoning(prompt, ReplyMarks(CHANNEL)) is opens
+    assert not opens_in_reasoning(prompt, None)

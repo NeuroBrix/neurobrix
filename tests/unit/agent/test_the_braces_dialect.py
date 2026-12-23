@@ -145,3 +145,19 @@ def _walk(desc, text, marks):
                 return False
             matcher.advance(vocab, t)
     return allowed(EOS)
+
+
+def test_a_template_that_holds_one_mark_of_two_declares_no_dialect():
+    assert not isinstance(select_parser("{{- '<|tool_call>' }}"), BracesToolCallParser)
+    assert not isinstance(select_parser("{{- '<tool_call|>' }}"), BracesToolCallParser)
+
+
+def test_a_blank_after_the_arguments_is_no_fault():
+    read = BracesToolCallParser().parse("<|tool_call>call:f{a:1} \n<tool_call|>")
+    assert [(c.name, c.arguments) for c in read.calls] == [("f", {"a": 1})] and not read.malformed
+
+
+@pytest.mark.parametrize("schema", [{"type": "object", "items": TEXT}, {"type": "array", "items": [TEXT, COUNT]}, {"type": "array", "items": True}])
+def test_a_schema_whose_items_say_no_one_kind_is_written_as_its_json(schema):
+    from neurobrix.serving.tool_calls.envelope import _braces_value
+    assert _braces_value(schema, Q, _Letters().encode) == [{"schema": schema}]
