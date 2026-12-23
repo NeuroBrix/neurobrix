@@ -14,7 +14,7 @@ import torch
 
 from neurobrix.core.flow.speech_cfm import log, require, speech_contract
 from neurobrix.core.flow.speech_ref_dsp import COPIED
-from neurobrix.core.flow.spoken_prompt import WHERE, Rows, TalkerText, talker_choices
+from neurobrix.core.flow.spoken_prompt import WHERE, Rows, TalkerText, print_dtype, talker_choices
 from neurobrix.core.config.container_contract import read_count, read_fact
 from neurobrix.core.runtime.run_seed import seed_of
 from neurobrix.pytorch.core.flow.speech_cfm import SpeechCFMLeg
@@ -41,8 +41,11 @@ class TalkerLeg(SpeechCFMLeg):
             "backbone", "codec_head", "codec_embedding", "hidden_projection", "speaker_projection")}
         xvec, codes, pmel, name = self._voice(sp, device, state["text"])
         said = TalkerText(self.ctx, sp, state["text"], None if name == COPIED else name, codes.reshape(-1).tolist())
-        voice = (xvec, codes[:, :0] if name == COPIED else codes, pmel, name)     # the prompts of a declared voice only
-        printed = self._run(slots["speaker_projection"], input=xvec.reshape(1, -1, 1)).float().reshape(1, 1, -1).to(device)
+        # Its creator rounds the voice's print before projecting it. The sound engine hears a copied voice by that rounded
+        # print and by no prompt, a declared voice by its own print and prompts.
+        rounded = xvec.to(getattr(torch, print_dtype(sp))).float()
+        voice = (rounded, codes[:, :0], pmel, name) if name == COPIED else (xvec, codes, pmel, name)
+        printed = self._run(slots["speaker_projection"], input=rounded.reshape(1, -1, 1)).float().reshape(1, 1, -1).to(device)
         condition = state["condition"]
         if condition is not None:
             condition = self._run(slots["hidden_projection"], input=condition).float().to(device)

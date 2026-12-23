@@ -35,6 +35,7 @@ SPEECH = {
     "code_grouping": {"tokenizer": "speech_codes", "offset": OFFSET}, "tokenizer": "speech_text",
     "speaker_constants": "voices", "default_speaker": None, "speaker_by_language": {"zh": "ami", "en": "ben"},
     "speaker_texts": {name: words for name, (_, words) in VOICES.items()}, "start_noise": "drawn_once",
+    "speaker_print_dtype": "bfloat16",
 }
 
 

@@ -161,6 +161,11 @@ def talker_rows(speech: Mapping[str, Any], heard: int, voice: Sequence[int], voi
                 len(marks["before_condition"]), len(before))
 
 
+def print_dtype(speech: Mapping[str, Any]) -> str:
+    """The dtype the voice's print is rounded to before its projection (`speaker_print_dtype`, contract amendment 40)."""
+    return read_fact(speech, "speaker_print_dtype", where=WHERE, kind=str, allowed=("bfloat16",))
+
+
 # -- the draw and its codes -------------------------------------------------------------------------------------------
 
 def talker_choices(speech: Mapping[str, Any], logits: np.ndarray, step: int) -> np.ndarray:

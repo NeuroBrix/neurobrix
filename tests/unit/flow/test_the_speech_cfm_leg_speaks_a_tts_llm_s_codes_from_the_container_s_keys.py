@@ -208,8 +208,9 @@ class _T:   # the slice of nbxtensor.Tensor the Triton leg touches, over numpy
     shape = property(lambda self: tuple(self.data.shape))
     dtype = property(lambda self: self.data.dtype)
 
-    def to(self, *_a, **_k):
-        return self
+    def to(self, dtype=None, **_k):
+        import torch
+        return _T(torch.from_numpy(self.data).bfloat16().float().numpy()) if str(dtype).endswith("bfloat16") else self
 
     def contiguous(self):
         return self

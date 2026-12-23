@@ -52,6 +52,7 @@ class Leg:
             out = read["input"] * 2
         elif component == "from_print":
             assert read["input"].shape == (1, 192, 1)
+            self.printed = read["input"]
             out = np.full((1, 1, WIDTH), -read["input"].mean(), np.float32)
         elif component == "talker":
             self.read.append(read["inputs_embeds"][0])
@@ -150,6 +151,23 @@ def test_a_copied_voice_gives_the_sound_engine_its_print_alone(branch, monkeypat
 
 
 @BRANCHES
+@pytest.mark.parametrize("copied", [True, False])
+def test_the_print_is_rounded_as_the_creator_does_it(branch, copied, monkeypatch, tmp_path):
+    """`modeling_bailing_talker.py:860,678,680-684`: every voice's print is rounded to bfloat16 before its projection; the
+    sound engine hears a copied voice by the rounded print, a declared one by its own."""
+    from neurobrix.core.flow.speech_ref_dsp import COPIED
+    leg = Leg(branch, monkeypatch, tmp_path, [[A, B, END]])
+    leg.resolved["global.reference_text"] = "abcde"
+    held = leg.tensor if branch == "pytorch" else np.asarray
+    exact, rounded = np.float32(1.003), np.float32(1.0)
+    leg.leg._voice = lambda *_a: (leg.tensor(np.full((1, 192), exact, np.float32)), held(np.array([[4, 4, 4, 1, 2, 3, 0, 1]])),
+                                  held(np.zeros((0 if copied else 16, 80), np.float32)), COPIED if copied else "ben")
+    leg.say("one")
+    assert (leg.printed == rounded).all()
+    assert (leg.calls["enc"][0]["embedding"] == (rounded if copied else exact)).all()
+
+
+@BRANCHES
 def test_the_voice_asked_comes_before_the_language_s(branch, monkeypatch, tmp_path):
     leg = Leg(branch, monkeypatch, tmp_path, [[A, B, END]])
     leg.resolved["global.speaker"] = "Ami"
@@ -157,12 +175,18 @@ def test_the_voice_asked_comes_before_the_language_s(branch, monkeypatch, tmp_pa
 
 
 @BRANCHES
-@pytest.mark.parametrize("key", ["max_new_token", "speaker_by_language", "start_noise", "codec_eos_token_id"])
+@pytest.mark.parametrize("key", ["max_new_token", "speaker_by_language", "start_noise", "codec_eos_token_id", "speaker_print_dtype"])
 def test_a_fact_the_leg_needs_is_refused_by_its_name(branch, key, monkeypatch, tmp_path):
     leg = Leg(branch, monkeypatch, tmp_path, [[A, B, END]])
     del leg.engine.ctx.pkg.topology["flow"]["speech"][key]
     with pytest.raises(ContractRefusal, match=f"has no '{key}'"):
         leg.say("one")
+
+
+def test_a_print_dtype_no_creator_rounds_to_is_refused():
+    from neurobrix.core.flow.spoken_prompt import print_dtype
+    with pytest.raises(ContractRefusal, match="outside its closed set"):
+        print_dtype({**SPEECH, "speaker_print_dtype": "float32"})
 
 
 def test_a_constant_is_read_alone_and_refused_when_it_is_not_the_contract_s(tmp_path):
