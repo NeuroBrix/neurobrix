@@ -157,7 +157,7 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
     from neurobrix.serving.client import DaemonClient
-    if (DaemonClient.is_running()
+    if (DaemonClient.another_is_running()
             and not getattr(args, "explain_plan", False)
             and _os_dbg.environ.get("NBX_CENSUS") != "1"):
         daemon_pid = DaemonClient.get_pid()
@@ -1421,7 +1421,17 @@ def _plan_settled(container, manifest: dict, family: str, mode, args, execution_
     note_the_size(cached_defaults, args)
     input_config = request_input_config(args, manifest, family, cache_path)
 
-    execution_plan, input_config = _solve(container, hw_profile, input_config, execution_mode, replan, context, ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+    from neurobrix.core.runtime import first_measure
+
+    def solve():
+        return _solve(container, hw_profile, input_config, execution_mode, replan, context,
+                      ssd_stream_budget_mb=int(getattr(args, "ssd_stream_budget_mb", 0) or 0))
+
+    def measure(names):      # only for a request about to run: a plan that is read plays nothing
+        return check_execution_door and first_measure.measured_for(
+            container, execution_mode, names, input_config, args, hardware=getattr(args, "hardware", None),
+            accept_slow=bool(getattr(args, "accept_slow", False)))
+    execution_plan, input_config = first_measure.planned(solve, measure)
     if check_execution_door and getattr(execution_plan, "execution_door", None):
         raise RuntimeError(execution_plan.execution_door)
     return {

@@ -77,6 +77,7 @@ from neurobrix.core.config import engine_facts, get_prism_defaults
 import nbxtensor.dtype.itemsize as _itemsize
 from neurobrix.core.config.system import PRISM_DEFAULTS
 from neurobrix.core.module import vendor_tiling as vendor_cut
+from neurobrix.core.runtime.first_measure import naming, unmeasured_said
 from neurobrix.core.runtime.op_arguments import adds_unscaled
 from neurobrix.core.runtime.request_runs import repeated_components, uses_per_request
 from neurobrix.core.runtime.symbols import output_symbols, unbounded_lengths
@@ -4424,10 +4425,8 @@ class PrismSolver:
         from neurobrix.triton.prism.runtime_widths import (
             conservative_contract, plan_time_contract, runtime_widths)
         cache_path = getattr(container, "cache_path", None)
-        if cache_path:
-            contract = plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow)
-        else:
-            contract = conservative_contract("the container has no cache path to read a record from")
+        contract = (plan_time_contract(cache_path, comp.name, comp.graph, compute_dtype, input_config.flow) if cache_path
+                    else conservative_contract("the container has no cache path to read a record from"))
         if contract.unmeasured:
             self.__dict__.setdefault("_unmeasured", set()).add(comp.name)
         native_bf16 = bool(profile.has_native_bf16) if profile is not None else False
@@ -9487,7 +9486,7 @@ class PrismSolver:
             _bound = (f"The last rung needs only the largest single component to fit in "
                       f"memory, and it does not:\n"
                       f"  largest component: {biggest} at {peak_mb:.0f}MB\n\n")
-        raise SP.capacity_refusal(
+        raise naming(SP.capacity_refusal(
             f"\n\nEvery strategy was tried, down to streaming one component at a "
             f"time from disk:\n  {tried_str}\n\n"
             f"{_bound}"
@@ -9496,7 +9495,7 @@ class PrismSolver:
             f"GPUs:\n{dev_info}\n\n"
             f"Total GPU available: {total_avail:.0f}MB\n"
             + (f"Host RAM available to the last rung: {host_mb:.0f}MB\n\n" if host_mb is not None else "\n") +
-            "What would make it run:\n" + SP.unmeasured_said(self.__dict__.get("_unmeasured") or ())
+            "What would make it run:\n" + unmeasured_said(self.__dict__.get("_unmeasured") or ())
             + ("  1. More memory - the streaming path above says what it lacked\n" if (_unified or _triton) else
                f"  1. More host RAM - the streaming path needs {peak_mb:.0f}MB for that one component\n") +
             f"  2. A GPU with more memory\n"
@@ -9504,7 +9503,7 @@ class PrismSolver:
             f"  4. A smaller model"
             f"{_reshape_block}",
             on_card=_triton, unified=_unified, devices=devices, sorted_comps=sorted_comps, host_mb=host_mb,
-            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb))
+            overflow=getattr(self, "_host_device_overflow", {}) or {}, biggest=(biggest, _biggest_mb)), self.__dict__.get("_unmeasured") or ())
 
     def _print_summary(self, devices: List[DeviceState], plan: ExecutionPlan, profile: PrismProfile):
         """Print allocation summary."""

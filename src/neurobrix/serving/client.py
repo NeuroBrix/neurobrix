@@ -21,6 +21,10 @@ from neurobrix.serving.protocol import (
 )
 
 
+#: the environment variable that names, to the measurement a daemon starts, the pid of the daemon that waits for it
+MEASURES_FOR = "NBX_MEASURES_FOR"
+
+
 def _a_thread_runs(pid: int) -> bool:
     """Whether a thread of process `pid` is not yet a zombie (Linux: `/proc/<pid>/task/<tid>/stat`). A thread that
     left the list between the two reads has ended."""
@@ -69,6 +73,12 @@ class DaemonClient:
         except (ValueError, OSError):
             return False
         return DaemonClient.process_alive(pid)
+
+    @staticmethod
+    def another_is_running() -> bool:
+        """A daemon runs, and this process is not the measurement it started and waits for (`MEASURES_FOR`,
+        `core/runtime/first_measure`): that one runs on the card the daemon has given back."""
+        return DaemonClient.is_running() and os.environ.get(MEASURES_FOR) != str(DaemonClient.get_pid())
 
     @staticmethod
     def process_started(pid) -> Optional[str]:

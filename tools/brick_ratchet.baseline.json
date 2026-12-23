@@ -11,7 +11,7 @@
   ],
   "functions": {
    "src/neurobrix/cli/__init__.py::create_parser": [
-    255,
+    250,
     2
    ],
    "src/neurobrix/cli/__init__.py::main": [
@@ -805,7 +805,7 @@
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5133,
    "src/neurobrix/triton/prism/autodetect.py": 1780,
-   "src/neurobrix/triton/prism/solver.py": 5656,
+   "src/neurobrix/triton/prism/solver.py": 5655,
    "src/neurobrix/triton/sequence.py": 1848
   },
   "mute": [
