@@ -1335,16 +1335,15 @@ def cut_bindings(model: str, comp: str, g: dict, syms: dict, plan: dict) -> list
     """[(component name to derive, symbol binding)] the plan runs `comp` at: its temporal stream's chunk graphs at
     each chunk length (`plan.component_stream`), its vendor's tiles at each tile extent the request makes
     (`plan.component_tiling[comp]["vendor"]`, `core/module/vendor_tiling.py`), each tile in its stream when the plan
-    streams it; the component a vendor runs on its joined tiles at their shape; an engine tile (`tile_bindings`); else the
+    streams it; the component a vendor runs on the whole output of another at its shape; an engine tile (`tile_bindings`); else the
     component whole at the request."""
     from neurobrix.triton.prism import temporal_stream as _ts
     table = (g.get("symbolic_context") or {}).get("symbols") or {}
     by_name = {v.get("name"): k for k, v in table.items()}
     tilings = plan.get("component_tiling") or {}
     stream = (plan.get("component_stream") or {}).get(comp)
-    for tiled in tilings.values():                  # what a vendor runs once on its joined tiles, at their shape
-        tail = tiled.get("tail")
-        if tail and tail["component"] == comp:
+    for tail in (plan.get("component_tails") or {}).values():    # what a vendor runs once on a component's whole output
+        if tail["component"] == comp:
             return [(comp, dict(syms, **{by_name[name]: n for name, n in tail["extents"].items()}))]
     spec = tilings.get(comp)
 

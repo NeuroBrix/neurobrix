@@ -621,6 +621,9 @@ class ExecutionPlan:
     #: chunked function, declared with its source), "activation_bytes", "states"}}. The runtime runs the first chunk
     #: graph, then the next one carrying the states (`core/module/temporal_stream_runner.py`), both engines.
     component_stream: Dict = field(default_factory=dict)
+    #: What a vendor runs once on the whole output of a component, its tiles joined when it is tiled
+    #: (`vendor_tiling.json` `tail_component`): {component: {"component", "extents", "bytes"}}.
+    component_tails: Dict = field(default_factory=dict)
     #: Why a component with a stream was not streamed ({component: reason}).
     stream_declined: Dict = field(default_factory=dict)
     #: The loop components whose classifier-free guidance runs its branches ONE PASS EACH instead of
@@ -2444,6 +2447,7 @@ class PrismSolver:
         self._tiling_exactness = {}
         # The components run in temporal chunks ({component: spec}) and why one was not (`_temporal_stream`).
         self._component_stream = {}
+        self._component_tails = {}
         self._stream_declined = {}
         # The expert stores the lazy_sequential pass places on a unified device (`_place_component`).
         self._unified_expert_stores = {}
@@ -3118,6 +3122,8 @@ class PrismSolver:
         _sliced = set(getattr(plan, "layer_stream_chunks", None) or {})
         plan.component_stream = {cn: dict(v) for cn, v in (getattr(self, "_component_stream", {}) or {}).items()
                                  if cn in plan.components and cn not in _sliced}
+        plan.component_tails = {cn: dict(v) for cn, v in (getattr(self, "_component_tails", {}) or {}).items()
+                                if cn in plan.components}
         plan.stream_declined = {cn: str(v) for cn, v in (getattr(self, "_stream_declined", {}) or {}).items()
                                 if cn in plan.components and cn not in plan.component_stream}
         self._assign_drain_cliffs(container, plan, devices)
@@ -6385,49 +6391,57 @@ class PrismSolver:
             attention_scratch=self._attention_scratch(profile, dtype), conv3d_workspace=self._conv3d_workspace(profile),
             op_workspace=self._op_workspace(profile)).peak_bytes)
 
-    def _tail_of_tiles(self, container, tail: str, joined: List[int]) -> Dict[str, Any]:
-        """The component the vendor runs once on its joined tiles, at their shape: {component, extents, bytes}, its bytes
-        being its weights and its run's activations."""
+    def _tail_bytes(self, container, comp_name: str, whole: List[int], ends: int) -> int:
+        """The bytes held while the component the vendor runs once on the output of `comp_name` runs: its weights and
+        its run at the `whole` shape, beside the `ends` bytes of that output and of its input. 0 when the vendor runs
+        none. The plan carries it (`ExecutionPlan.component_tails`)."""
+        decl = self._vendor_tiling_declaration(comp_name)
+        tail = decl["tail_component"] if decl is not None else None
+        if tail is None:
+            return 0
         held = self.__dict__.get("_cut_basis", {})
         if tail not in held:
-            raise PlanNotComputable(f"a vendor's tiling runs {tail!r} on its joined tiles and the container holds no such "
-                                    f"component (it holds {sorted(held)})")
-        extents = vendor_cut.fed_symbols(self._clip_graph(tail), tail, joined)
+            raise PlanNotComputable(f"a vendor runs {tail!r} on the whole output of a component and the container holds no "
+                                    f"such component (it holds {sorted(held)})")
+        extents = vendor_cut.fed_symbols(self._clip_graph(tail), tail, whole)
         ic = dataclasses.replace(self._input_config, cut_extents=extents)
-        return {"component": tail, "extents": extents, "bytes": int(held[tail].weight_bytes) + self._clip_peak(container, tail, ic)}
+        cost = int(held[tail].weight_bytes) + self._clip_peak(container, tail, ic)
+        self.__dict__.setdefault("_component_tails", {})[comp_name] = {"component": tail, "extents": extents, "bytes": cost}
+        return cost + ends
 
-    def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
-        """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
-        None (the reason recorded): one tile's run - whole, or in the component's temporal stream when it carries
-        one - at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
-        it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_of_tiles`) beside them.
-        `room_bytes` None: no fit asked (the vendor has no other path)."""
-        from neurobrix.triton.prism import temporal_stream as _ts
+    def _ends_of_clip(self, comp_name: str) -> Tuple[List[int], int, int]:
+        """(the shape of `comp_name`'s output, its bytes, the bytes of its inputs) for this request, run whole."""
         from neurobrix.triton.prism.profiler import ActivationProfiler
         from neurobrix.core.runtime import symexpr as _symexpr
-        decl = self._vendor_tiling_declaration(comp_name)
-        ic = self._input_config
-        clip = self._clip_graph(comp_name)
-        prof = ActivationProfiler(clip)
-        smap = prof.build_symbol_map(ic)
-        table = clip["symbolic_context"]["symbols"]
-        tile, extents = _ts.vendor_tile_extent(decl), self._tiled_extents(comp_name, decl)
-        # a tile never exceeds the request's own extent
-        cut = {table[sid]["name"]: min(n, have) for n, (sid, have) in zip(tile.values(), extents.items())}
-        tic = dataclasses.replace(ic, cut_extents=cut)
-        comp_dtype = self._run_dtype(comp_name)
-        dtype_bytes = _itemsize.itemsize(comp_dtype)
+        clip, width = self._clip_graph(comp_name), _itemsize.itemsize(self._run_dtype(comp_name))
+        smap = ActivationProfiler(clip).build_symbol_map(self._input_config)
 
         def shape_of(tid):
             return [int(_symexpr.evaluate(d, lambda sid, _n: smap[sid], _symexpr.SHAPE))
                     for d in clip["tensors"][tid]["symbolic_shape"]["dims"]]
 
-        joined = shape_of(clip["output_tensor_ids"][0])
+        out = shape_of(clip["output_tensor_ids"][0])
+        fed = [t for t in clip.get("input_tensor_ids", []) if not clip["tensors"][t].get("is_parameter")]
+        return out, math.prod(out) * width, sum(math.prod(shape_of(t)) * width for t in fed)
+
+    def _vendor_tiling(self, container, comp_name: str, room_bytes: Optional[int]):
+        """The vendor's own tiled run of `comp_name` (`core/module/vendor_tiling.py`) priced for this request, or
+        None (the reason recorded): one tile's run - whole, or in the component's temporal stream when it carries
+        one - at the tile's extent, plus the clip's input and output and the decoded tiles the vendor keeps until
+        it blends them; or, when it is more, what the vendor runs on the joined tiles (`_tail_bytes`) beside them.
+        `room_bytes` None: no fit asked (the vendor has no other path)."""
+        from neurobrix.triton.prism import temporal_stream as _ts
+        decl = self._vendor_tiling_declaration(comp_name)
+        ic = self._input_config
+        table = self._clip_graph(comp_name)["symbolic_context"]["symbols"]
+        tile, extents = _ts.vendor_tile_extent(decl), self._tiled_extents(comp_name, decl)
+        # a tile never exceeds the request's own extent
+        cut = {table[sid]["name"]: min(n, have) for n, (sid, have) in zip(tile.values(), extents.items())}
+        tic = dataclasses.replace(ic, cut_extents=cut)
+        joined, out_bytes, in_bytes = self._ends_of_clip(comp_name)
         if decl["method"] == "mask_sum":              # its tiles are summed into the extent the vendor states
             joined = vendor_cut.summed_shape(decl, joined, list(extents.values()))
-        out_bytes = math.prod(joined) * dtype_bytes
-        in_bytes = sum(math.prod(shape_of(t)) * dtype_bytes for t in clip.get("input_tensor_ids", [])
-                       if not clip["tensors"][t].get("is_parameter"))
+            out_bytes = math.prod(joined) * _itemsize.itemsize(self._run_dtype(comp_name))
         # ramp_crop keeps every decoded tile until it blends: the output once more, times the overlap's share
         if decl["method"] == "ramp_crop":
             ov = 1.0
@@ -6450,13 +6464,13 @@ class PrismSolver:
                 tile_cost = self._clip_peak(container, comp_name, tic)
         finally:
             self._input_config = saved_ic
-        tail = self._tail_of_tiles(container, decl["tail_component"], joined) if decl["tail_component"] else None
-        cost = max(tile_cost + out_bytes + in_bytes + kept, tail["bytes"] + out_bytes + in_bytes if tail else 0)
+        ends = out_bytes + in_bytes
+        cost = max(tile_cost + ends + kept, self._tail_bytes(container, comp_name, joined, ends))
         if room_bytes is not None and cost > room_bytes:
             return self._tiling_decline(comp_name, f"its vendor's tiles ({decl['method']}) need {cost / 2**20:,.0f} "
                                                    f"MB of the {room_bytes / 2**20:,.0f} MB the rung leaves")
         spec = {"vendor": decl["method"], "source": decl["source"],
-                "tiled_activation_bytes": cost, "tile_extent": tile, "tail": tail}
+                "tiled_activation_bytes": cost, "tile_extent": tile}
         if stream_spec is not None:
             spec["tile_stream"] = stream_spec["schedule"]
             spec["tile_stream_park"] = bool(stream_spec.get("park_states"))
@@ -6499,16 +6513,23 @@ class PrismSolver:
                 declared_activation(mem, int(spec["tiled_activation_bytes"]))
                 mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
                 continue
+            after = 0
+            if (self._vendor_tiling_declaration(name) or {}).get("tail_component") is not None:
+                whole, out_bytes, in_bytes = self._ends_of_clip(name)
+                after = self._tail_bytes(container, name, whole, out_bytes + in_bytes)
             decl = self._stream_declaration(container, name)
-            if decl is None or not decl.get("vendor_chunks"):
+            if decl is not None and decl.get("vendor_chunks"):
+                spec = self._temporal_stream(container, name, None)
+                if spec is None:
+                    raise RuntimeError(
+                        f"ZERO FALLBACK: {name}'s vendor runs it in temporal chunks (its declared reference), and no "
+                        f"schedule of them is read for this request: {self._stream_declined.get(name)}")
+                self._component_stream[name] = spec
+                declared_activation(mem, max(int(spec["activation_bytes"]), after))
+            elif after > mem.activation_bytes:
+                declared_activation(mem, after)
+            else:
                 continue
-            spec = self._temporal_stream(container, name, None)
-            if spec is None:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: {name}'s vendor runs it in temporal chunks (its declared reference), and no "
-                    f"schedule of them is read for this request: {self._stream_declined.get(name)}")
-            self._component_stream[name] = spec
-            declared_activation(mem, int(spec["activation_bytes"]))
             mem.overhead_bytes = self._overhead_bytes(mem.weight_bytes, mem.activation_bytes, mem.activation_profiled)
 
     def _tile_only_if_exact(self, comp_name: str, graph: Dict[str, Any], profile_j: Dict[str, Any],
@@ -7414,7 +7435,7 @@ class PrismSolver:
     #: declined split leaves the plan exactly as the guidance batch made it.
     _RUNG_STATE = (
         "_strategies_tried", "_layer_streaming_declined", "_rejected", "_component_tiling", "_component_stream",
-        "_stream_declined",
+        "_component_tails", "_stream_declined",
         "_host_device_tilings", "_host_device_overflow", "_host_device_card", "_tiling_declined",
         "_tiling_declined_by_rung", "_arena_declined", "_tiling_rung_figure", "_input_config",
         "_output_elements", "_op_tiling_declined", "_op_tiling_plans", "_op_tiling_from_rung", "_op_tiling_priced",
@@ -9600,6 +9621,7 @@ def plan_record(plan: "ExecutionPlan") -> dict:
                                 for k, v in (plan.component_tiling or {}).items()},
            "tiling_exactness": {k: dict(v) for k, v in (getattr(plan, "tiling_exactness", None) or {}).items()},
            "component_stream": {k: dict(v) for k, v in (getattr(plan, "component_stream", None) or {}).items()},
+           "component_tails": {k: dict(v) for k, v in (getattr(plan, "component_tails", None) or {}).items()},
            "stream_declined": dict(getattr(plan, "stream_declined", None) or {})}
     if plan.kv_cache_plan is not None:
         kv = plan.kv_cache_plan
