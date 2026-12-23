@@ -460,7 +460,8 @@ def test_a_pinned_op_computes_and_keeps_fp32_from_the_next_run(mode, monkeypatch
     to64 = (lambda t: t.numpy().astype("float64")) if mode.startswith("triton") else (lambda t: t.double().numpy())
     import numpy as np
     np.testing.assert_allclose(to64(after), to64(before), rtol=2e-2, atol=2e-2)
-    built = lambda: (id(e._triton_seq if mode.startswith("triton") else e._compiled_seq), e._interceptors_dirty)
+    # what a mode builds and keeps (a sequence in the compiled modes, nothing in the sequential ones)
+    built = lambda: (id(getattr(e, "_triton_seq", None)), id(getattr(e, "_compiled_seq", None)), e._interceptors_dirty)
     before = built()
     e.pin_fp32_ops({FIRST})                                      # the same pins: nothing is built again
     assert built() == before

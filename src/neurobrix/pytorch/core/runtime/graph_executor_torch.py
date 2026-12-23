@@ -113,11 +113,6 @@ def placement_torch_dtype(self):
     return _dtype_engine.compute_dtype_for_placement(getattr(self, "device", ""), compute_dtype)
 
 
-def accumulation_dtype(self, dtype):
-    """`GraphExecutor.accumulation_dtype` on this branch."""
-    return self._dtype_engine.accumulation_dtype(dtype)
-
-
 def stored_dtypes(self, shape_of, seams) -> Dict[str, torch.dtype]:
     """`GraphExecutor.stored_dtypes` on this branch: of the DtypeEngine this executor runs with."""
     if "_unpinned" not in self.__dict__:       # before the plan pins an op

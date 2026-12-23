@@ -2797,7 +2797,8 @@ class GraphExecutor:
         `DtypeEngine` in compiled and sequential, the `TritonDtypeEngine` in the Triton modes,
         torch-free there - R33). Asked by a stretch run in slices of a token axis
         (`pytorch/strategies/chunked_piece`) where it joins the slices of a contraction."""
-        return self._engine_side().accumulation_dtype(self, dtype)
+        return (self._triton_side().accumulation_dtype(self, dtype) if self.mode in _branch_door.TRITON_MODES
+                else self._dtype_engine.accumulation_dtype(dtype))
 
     def stored_dtypes(self, shape_of, seams):
         """{tensor id: the dtype the next run would store it in without the plan's pins}, answered before that run by the
