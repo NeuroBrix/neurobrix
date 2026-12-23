@@ -24,6 +24,7 @@ import pytest
 
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.audio import mel_dsp as M
+from tests.unit.sound_facts import loading
 
 torch = pytest.importorskip("torch")
 librosa = pytest.importorskip("librosa")
@@ -32,7 +33,8 @@ librosa = pytest.importorskip("librosa")
 _V200 = {"type": "nemo_mel", "sample_rate": 16000, "n_fft": 512, "window_size": 0.025, "window_stride": 0.01,
          "n_mels": 80, "dither": 0.0, "preemphasis": 0.97, "normalize": "per_feature", "mel_norm": "slaney",
          "log_zero_guard_type": "add", "log_zero_guard_value": 2 ** -24, "window_type": "hann",
-         "window_periodic": False, "pad_mode": "reflect", "mask_last_frame": False}
+         "window_periodic": False, "pad_mode": "reflect", "mask_last_frame": False,
+         "sound_loading": loading(channels="one")}
 _V250 = {**_V200, "n_mels": 128, "pad_mode": "constant", "mask_last_frame": True}
 
 

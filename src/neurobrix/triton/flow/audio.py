@@ -15,6 +15,7 @@ import numpy as np
 from typing import Any, Dict, List
 
 from nbxtensor import Tensor
+from neurobrix.core.flow.shared_steps import stage_execution
 from neurobrix.triton.core.flow.shared_steps import AudioSteps   # the steps both branches share
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import neurobrix.triton.kernels.torch_interop as _torch_interop
@@ -39,8 +40,6 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
 
     def execute(self) -> Dict[str, Any]:
         """Execute the audio pipeline from topology.json flow.audio."""
-        from neurobrix.core.flow.audio_utils import refuse_reference_audio_on_preset_only
-        refuse_reference_audio_on_preset_only(self.ctx.variable_resolver.resolved, "audio TTS (triton)")
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio")
         if audio_config is None:
@@ -68,7 +67,7 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
         # -- Step 2: Execute stages in order --
         for stage in stages:
             comp_name = stage["component"]
-            execution = stage.get("execution", "forward")
+            execution = stage_execution(stage)
 
             if comp_name not in self.ctx.executors:
                 raise RuntimeError(
@@ -127,11 +126,11 @@ class TritonAudioEngine(AudioSteps, ComponentFlowHandler):
             )
 
         tts_template = self.ctx.pkg.defaults.get("tts_prompt_template")
-        from neurobrix.core.flow.audio_utils import apply_tts_template, has_shipped_voicepack, request_voice_from_resolved
+        from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
         prompt = apply_tts_template(
             prompt, tts_template,
             voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
-            defaults=self.ctx.pkg.defaults, has_voicepack=has_shipped_voicepack(self.ctx.nbx_path_str),
+            defaults=self.ctx.pkg.defaults,
         )
 
         tokenizer = self.ctx.modules.get("tokenizer")

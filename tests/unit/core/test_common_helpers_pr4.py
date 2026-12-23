@@ -70,7 +70,7 @@ def test_numel_math_prod_matches_library_in_layer_partition_and_work():
     assert op_flops("aten::scaled_dot_product_attention", [[2, 4, 8, 16], [2, 4, 8, 16], [2, 4, 8, 16]], [[2, 4, 8, 16]], {}) == 4 * (2 * 4) * 8 * 8 * 16
 
 
-def test_accelerator_index_matches_nbxtensor_across_edge_cases():
+def test_accelerator_index_matches_nbxtensor_across_edge_cases(monkeypatch):
     from nbxtensor.backend.device_names import accelerator_index as lib_idx
     from neurobrix.core.device_utils import accelerator_index as eng_idx
     from neurobrix.pytorch.strategies import value_parking as pt_vp
@@ -86,16 +86,6 @@ def test_accelerator_index_matches_nbxtensor_across_edge_cases():
     assert pt_vp.to_device({"x": 1}, "cuda:0") == {"x": 1}
     assert tr_vp.to_device({"x": 1}, "cpu") == {"x": 1}
 
-    class _TorchTensorDouble:
-        def __init__(self):
-            self.device = "cpu"
-            self.is_cuda = False
-            self.moved = []
-
-        def to(self, target):
-            self.moved.append(target)
-            return ("pt_moved", target)
-
     from types import SimpleNamespace
 
     class _TritonTensorDouble:
@@ -107,10 +97,12 @@ def test_accelerator_index_matches_nbxtensor_across_edge_cases():
             self.moved.append(target)
             return ("tr_moved", target)
 
-    pt_tensor = _TorchTensorDouble()
-    assert pt_vp.to_device(pt_tensor, "cpu") is pt_tensor and pt_tensor.moved == []
+    torch = pytest.importorskip("torch")
+    from neurobrix.pytorch.core.runtime import card_handoff
+    monkeypatch.setattr(card_handoff, "to_card", lambda _tensor, target, *_: ("pt_moved", target))
+    pt_tensor = torch.zeros(1)
+    assert pt_vp.to_device(pt_tensor, "cpu") is pt_tensor
     assert pt_vp.to_device(pt_tensor, "cuda:2") == ("pt_moved", "cuda:2")
-    assert pt_tensor.moved == ["cuda:2"]
 
     tr_tensor = _TritonTensorDouble()
     assert tr_vp.to_device(tr_tensor, "cpu") is tr_tensor and tr_tensor.moved == []

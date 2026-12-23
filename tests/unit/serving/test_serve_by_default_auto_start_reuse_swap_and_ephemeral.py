@@ -298,8 +298,7 @@ def test_run_uses_serve_by_default_and_ephemeral_bypasses_daemon(monkeypatch):
     st = _FakeDaemonState(initial_model=None).install(monkeypatch)
     warm_calls = []
     monkeypatch.setattr("neurobrix.cli.utils.resolve_model_arg", lambda m: m)
-    monkeypatch.setattr(run_mod, "refuse_unread_flags", lambda a: None)
-    monkeypatch.setattr(run_mod, "load_turns", lambda a: None)
+    monkeypatch.setattr(run_mod, "_settle_before_any_work", lambda a: None)
     monkeypatch.setattr(run_mod, "_try_warm_path", lambda a: (warm_calls.append(a.model), True)[1])
 
     with pytest.raises(SystemExit) as exc_info:

@@ -49,6 +49,23 @@ def first_input_dims(dag: Mapping[str, Any]) -> Tuple[Optional[int], ...]:
     return declared_dims(dag["tensors"][dag["input_tensor_ids"][0]])
 
 
+def model_config_path(nbx_path: str) -> Path:
+    """The container's folder of the front end's configuration: `modules/processor`, else `modules/tokenizer`."""
+    for folder in ("modules/processor", "modules/tokenizer"):
+        if (Path(nbx_path) / folder).exists():
+            return Path(nbx_path) / folder
+    raise RuntimeError(f"ZERO FALLBACK: {nbx_path} holds neither modules/processor/ nor modules/tokenizer/, where the "
+                       f"configuration of an audio front end is.")
+
+
+def bind_waveform(resolved: Dict[str, Any], component: str) -> None:
+    """The sound a request answers with: the primary output of the component that ends its flow."""
+    wave = resolved.get(f"{component}.output_0")
+    if wave is None:
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} ends the flow and gave no sound.")
+    resolved["global.output_audio"] = wave
+
+
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the requested `--voice`/`--speaker` value from resolved inputs, or None."""
     if not isinstance(resolved, dict):
@@ -97,19 +114,10 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
 
 def apply_tts_template(prompt: str, tts_template: Optional[str], *,
                        voice: Optional[str] = None,
-                       defaults: Optional[Dict[str, Any]] = None,
-                       has_voicepack: bool = False) -> str:
+                       defaults: Optional[Dict[str, Any]] = None) -> str:
     """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
-    validating `voice` against `defaults.voices` when declared and refusing an explicit
-    `--voice`/`--speaker` when the container declares neither `voices`, `{voice}`, nor voicepacks."""
+    validating `voice` against `defaults.voices` when declared."""
     needs_voice = bool(tts_template and "{voice}" in tts_template)
-    d = defaults or {}
-    if voice is not None and str(voice).strip() and not needs_voice and not d.get("voices") and not has_voicepack:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --voice/--speaker {str(voice).strip()!r} was requested, but this container "
-            "declares no 'voices' list in runtime/defaults.json, no '{voice}' slot in tts_prompt_template, "
-            "and no modules/voices/ voicepacks. Omit --voice or rebuild the container with voice declarations."
-        )
     resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
     if not tts_template:
         return prompt
@@ -465,31 +473,18 @@ def refuse_without_reference_clip(defaults, resolved: Optional[Dict[str, Any]] =
         )
 
 
-def refuse_reference_audio_on_preset_only(resolved: Optional[Dict[str, Any]], flow_name: str) -> None:
-    """Honesty gate for preset-only TTS containers that declare no reference-audio encoder."""
-    ref = reference_audio_path(resolved)
-    if ref is not None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --reference-audio ({ref!r}) is not supported by this {flow_name} container "
-            f"(no reference-audio encoder component declared in topology.json); choose a preset voice with --voice / --speaker."
-        )
-
-
 def check_reference_audio_component(resolved: Optional[Dict[str, Any]], available_components,
                                     *, required_components: Tuple[str, ...],
                                     flow_name: str,
                                     topology: Optional[Dict[str, Any]] = None) -> None:
-    """Refuse `--reference-audio` by name on flows without a wired runtime reference encoder."""
+    """Refuse `--reference-audio` by name on a flow that packs a reference encoder and does not run it."""
     ref = reference_audio_path(resolved)
     if ref is None:
         return
     avail = set(available_components or ())
     found = next((c for c in required_components if c in avail), None)
     if found is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --reference-audio ({ref!r}) is not supported by this {flow_name} container "
-            f"(none of {chr(44).join(required_components)} is packed in components/)."
-        )
+        return
     raise RuntimeError(
         f"ZERO FALLBACK: --reference-audio ({ref!r}) is not wired in {flow_name} runtime yet "
         f"(component {found!r} is packed, but this flow does not execute a runtime reference-audio encoder)."
@@ -600,42 +595,9 @@ def _encode_no_special(tokenizer, text: str) -> List[int]:
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
 
-def validate_audio_speech_request_flags(
-    family: Optional[str],
-    *,
-    language: Optional[str] = None,
-    task: Optional[str] = None,
-    reference_audio: Optional[str] = None,
-    mode: Optional[str] = None,
-) -> None:
-    """Refuse audio/speech request flags (`--language`, `--task`, `--reference-audio`)
-    on families or modes that never read them (ZERO FALLBACK, shared by cold CLI,
-    warm CLI, and InferenceEngine)."""
-    fam = str(family or "").lower()
-    if language is not None and fam not in ("stt", "audio_llm"):
-        raise RuntimeError(f"ZERO FALLBACK: --language {language!r} is not read by family {fam!r}.")
-    if task is not None and fam != "stt":
-        raise RuntimeError(f"ZERO FALLBACK: --task {task!r} is not read by family {fam!r}.")
-    if reference_audio is not None:
-        if fam == "multimodal":
-            m = str(mode or "").strip().lower()
-            if m not in ("speech", "omni", "audio", "tts"):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by "
-                    f"multimodal mode {(m or 'text')!r} (only speech-output modes read it)."
-                )
-        elif fam not in ("tts", "audio"):
-            raise RuntimeError(f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by family {fam!r}.")
-
-
 def _render_audio_prompt_template(
     tpl: str, tokenizer, user_prompt: str, default_prompt: str, system_prompt: str, language: str,
 ) -> Tuple[List[int], List[int]]:
-    if language and "{language}" not in tpl:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
-            "(audio_prompt_template declares no {language} slot)."
-        )
     rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
     pre_txt, post_txt = rendered.split("{audio}", 1)
     return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
@@ -664,19 +626,12 @@ def resolve_audio_llm_prompt_ids(
     """Return `(prefix_ids, suffix_ids)` for an `audio_llm` run (shared by both branches).
 
     Preserves the container's `stt_prefix_ids`/`stt_suffix_ids` when no custom prompt, language,
-    or system prompt is requested. Refuses `--task` and refuses `--language` unless
-    `audio_prompt_template` declares `{language}`."""
+    or system prompt is requested; a language goes to the `{language}` place of `audio_prompt_template`."""
     from neurobrix.core.config.container_contract import read_fact
     default_prefix = [int(x) for x in read_fact(defaults, "stt_prefix_ids", where="audio_llm runtime/defaults.json",
                                                 kind=list)]
     default_suffix = [int(x) for x in read_fact(defaults, "stt_suffix_ids", where="audio_llm runtime/defaults.json",
                                                 kind=list)]
-    task = str(resolved.get("global.task") or resolved.get("task") or "").strip().lower()
-    if task:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --task {task!r} is not supported by audio_llm containers "
-            "(use --prompt to give a natural-language instruction instead)."
-        )
     user_prompt = str(resolved.get("global.prompt") or resolved.get("prompt") or "").strip()
     system_prompt = str(resolved.get("global.system") or resolved.get("system") or "").strip()
     language = str(resolved.get("global.language") or resolved.get("language") or "").strip()
@@ -691,11 +646,6 @@ def resolve_audio_llm_prompt_ids(
     tpl = defaults.get("audio_prompt_template")
     if isinstance(tpl, str) and "{audio}" in tpl:
         return _render_audio_prompt_template(tpl, tokenizer, user_prompt, default_prompt, system_prompt, language)
-    if language and language.lower() != "auto":
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
-            "(no audio_prompt_template with {language} declared in runtime/defaults.json)."
-        )
     placeholder = defaults.get("audio_placeholder")
     if isinstance(placeholder, str) and placeholder:
         chat_res = _render_audio_chat_template(placeholder, tokenizer, user_prompt, system_prompt)

@@ -4292,12 +4292,15 @@ class PrismSolver:
 
     def _effective_prompt_margin(self, container, defaults: Dict[str, Any]) -> int:
         """Single authority for prompt margin: the container's default, plus the places of an image of a model that
-        answers about images (`visual_facts.image_places`)."""
+        answers about images (`visual_facts.image_places`), and never less than the text a model carries from one
+        window of a recording to the next (`stt_longform.prompt_margin`)."""
         from neurobrix.core.state.price import DEFAULT_PROMPT_MARGIN
         prompt_margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
         if container is not None and ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
             from neurobrix.core.module.vision.visual_facts import image_places
             prompt_margin += image_places(container.cache_path)
+        from neurobrix.core.module.audio.stt_longform import prompt_margin as before_a_window
+        prompt_margin = max(prompt_margin, before_a_window(defaults))
         return prompt_margin
 
     def _kv_dtype(self, declared) -> str:

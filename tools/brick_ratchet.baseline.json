@@ -1060,7 +1060,6 @@
    "src/neurobrix/triton/core/components/__init__.py": "src/neurobrix/pytorch/core/components/__init__.py",
    "src/neurobrix/triton/core/components/handlers/__init__.py": "src/neurobrix/pytorch/core/components/handlers/__init__.py",
    "src/neurobrix/triton/core/components/handlers/text_encoder_handler.py": "src/neurobrix/pytorch/core/components/handlers/text_encoder_handler.py",
-   "src/neurobrix/triton/core/components/handlers/vae_handler.py": "src/neurobrix/pytorch/core/components/handlers/vae_handler.py",
    "src/neurobrix/triton/core/flow/__init__.py": "src/neurobrix/pytorch/core/flow/__init__.py",
    "src/neurobrix/triton/core/flow/audio_utils.py": "src/neurobrix/pytorch/core/flow/audio_utils.py",
    "src/neurobrix/triton/core/flow/shared_steps.py": "src/neurobrix/pytorch/core/flow/shared_steps.py",

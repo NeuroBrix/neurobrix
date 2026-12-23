@@ -275,6 +275,9 @@ def _parse_chat_template_kwargs(body: Dict[str, Any], template_text: Optional[st
     except TemplateNotAnalysable as exc:
         raise errors.ApiError(500, f"this model's chat template cannot be analysed, so `chat_template_kwargs` cannot "
                                    f"be checked against it ({exc})", param="chat_template_kwargs")
+    if top_think is not None and "enable_thinking" not in allowed and "enable_thinking" not in (body.get("chat_template_kwargs") or {}):
+        _log.info("enable_thinking is not read by this model's chat template: ignored")
+        del raw["enable_thinking"]
     cleaned: Dict[str, Any] = {}
     for k, v in raw.items():
         if not isinstance(k, str) or not k:
@@ -560,20 +563,8 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer)
         raise errors.unsupported("chat_template_kwargs", f"a {served.family} model does not apply a chat template")
     enable_thinking = body.get("enable_thinking")
     if enable_thinking is not None:
-        if served.family not in ("llm", "vlm"):
-            raise errors.unsupported("enable_thinking", f"a {served.family} model does not execute enable_thinking")
         if not isinstance(enable_thinking, bool):
             raise errors.ApiError(400, "`enable_thinking` must be a boolean", param="enable_thinking")
-        from neurobrix.core.module.tokenizer.chat_template import validate_thinking_toggle
-        daemon = getattr(door, "daemon", None)
-        engine = getattr(daemon, "_engine", None)
-        tpl = engine.chat_template_text() if callable(getattr(engine, "chat_template_text", None)) else None
-        pkg = getattr(engine, "package", None)
-        defaults = getattr(pkg, "defaults", None) if pkg is not None else None
-        try:
-            validate_thinking_toggle(enable_thinking, tpl, defaults=defaults)
-        except RuntimeError as exc:
-            raise errors.ApiError(400, str(exc), param="enable_thinking") from exc
     messages = body.get("messages")
     if not isinstance(messages, list) or len(messages) != 1 or (messages[0] or {}).get("role") != "user":
         raise errors.unsupported("messages", f"a {served.family} model reads ONE user message (its text and "
@@ -976,39 +967,40 @@ def _parse_size(body: Dict[str, Any], params: Dict[str, Any]) -> None:
         params["width"], params["height"] = w, h
 
 
-def _apply_negative_prompt(door, served: Served, mode: str, body: Dict[str, Any], caps: Dict[str, Any], params: Dict[str, Any]) -> None:
+def _negative_prompt(body: Dict[str, Any], params: Dict[str, Any]) -> None:
     neg = body.get("negative_prompt")
     if neg is None:
         return
     if not isinstance(neg, str):
         raise errors.ApiError(400, "`negative_prompt` must be a string", param="negative_prompt")
-    eng = getattr(getattr(door, "daemon", None), "_engine", None)
-    if getattr(eng, "package", None) is not None and not caps.get("controls", {}).get("negative_prompt"):
-        raise errors.unsupported("negative_prompt", "this container does not support negative prompting")
-    if not neg:
-        return
-    from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-    topo = getattr(getattr(eng, "_pkg", None), "topology", None)
-    try:
-        validate_negative_prompt(neg, family=served.family, mode=mode, topology=topo, guidance_scale=params.get("cfg"))
-    except RuntimeError as exc:
-        raise errors.ApiError(400, str(exc), param="negative_prompt") from exc
     params["negative_prompt"] = neg
 
 
-def _resolve_image_mode(served: Served, model: str, body: Dict[str, Any], caps: Dict[str, Any]) -> str:
-    has_img = body.get("input_image") is not None
-    if served.family == "upscaler":
-        if not has_img:
-            raise errors.ApiError(400, "`input_image` is required for an upscaler model", param="input_image")
-        if not served.supported:
-            raise errors.not_served("/v1/images/generations", model, served.family, "container declares no upscaler mode")
-        return served.supported[0]
-    if has_img:
-        if "img2img" not in (caps.get("modes", {}).get("supported") or []):
-            raise errors.unsupported("input_image", "this container does not support img2img (no vae_encoder packed)")
-        return "img2img"
-    mode = served.mode_with(".png", prompt_only=True)
+def _what_the_model_reads(door, params: Dict[str, Any]) -> Optional[str]:
+    """The mode the request runs as on the served model, `params` left with what that model reads
+    (`core/runtime/request_options`, the command line's own reader: the rest is ignored, said in one line of the
+    daemon's log). An image the model cannot do without is the client's error."""
+    from neurobrix.core.runtime.request_options import MissingInput, model_of, refuse_a_missing_image, settle
+    from neurobrix.serving.openai_api.media_params import served_package
+    pkg = served_package(door)
+    model = model_of(pkg.cache_path, pkg.manifest, pkg.topology, pkg.defaults)
+    settled = settle(model, params, mode_required=False)
+    for name in settled.unread:
+        del params[name]
+    if settled.said:
+        _log.info(settled.said)
+    try:
+        refuse_a_missing_image(model, params)
+    except MissingInput as exc:
+        raise errors.ApiError(400, f"`input_image` is required: {exc}", param="input_image") from exc
+    return settled.mode
+
+
+def _image_mode(served: Served, model: str, params: Dict[str, Any], settled: Optional[str]) -> str:
+    """The mode an image request runs as, once what the model does not read is off it."""
+    if served.family == "upscaler" and "image_path" not in params:
+        raise errors.ApiError(400, "`input_image` is required for an upscaler model", param="input_image")
+    mode = settled if "image_path" in params else served.mode_with(".png", prompt_only=True)
     if mode is None or served.refusal(mode):
         raise errors.not_served("/v1/images/generations", model, served.family,
                                 served.refusal(mode) or "its family has no prompt-only mode that writes an image")
@@ -1016,12 +1008,10 @@ def _resolve_image_mode(served: Served, model: str, body: Dict[str, Any], caps: 
 
 
 def images_generations(door, handler, body) -> Dict[str, Any]:
-    from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url, validate_strength
+    from neurobrix.serving.openai_api.media_params import check_strength, spool_data_url
     _check_keys(body, _IMAGE_KEYS, "/v1/images/generations")
     model = _model(door, body)
     served = Served(door.daemon._engine)
-    caps = served_capabilities(door)
-    mode = _resolve_image_mode(served, model, body, caps)
     if served.family != "upscaler" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     if body.get("response_format") not in (None, "b64_json"):
@@ -1031,13 +1021,11 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     if body.get("quality") not in (None, "auto", "standard"):
         raise errors.unsupported("quality", "only auto or standard: the engine has no quality tiers; "
                                             "`steps` and `guidance_scale` set the render")
-    strength = validate_strength(body, caps)
     n = _number(body, "n", int, 1) or 1
-    params: Dict[str, Any] = {**served.mode_arg(mode)}
-    if body.get("prompt"):
-        params["prompt"] = body["prompt"]
-    if strength is not None:
-        params["strength"] = strength
+    params: Dict[str, Any] = {**served.mode_arg(served.mode_with(".png", prompt_only=False))}
+    for key, name in (("prompt", "prompt"), ("strength", "strength"), ("input_image", "image_path")):
+        if body.get(key) not in (None, ""):
+            params[name] = body[key]
     _parse_size(body, params)
     steps = _number(body, "steps", int, 1)
     if steps is not None:
@@ -1045,9 +1033,11 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     cfg = _number(body, "guidance_scale", float, 0)
     if cfg is not None:
         params["cfg"] = cfg
-    _apply_negative_prompt(door, served, mode, body, caps, params)
+    _negative_prompt(body, params)
+    mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
+    check_strength(params)
     seed = _number(body, "seed", int)
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if "image_path" in params else None
     try:
         if spool is not None:
             params["image_path"] = str(spool_data_url(body["input_image"], spool, kind="image", param="input_image", default_ext=".png"))
@@ -1066,24 +1056,16 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
 
 def videos_generations(door, handler, body) -> Any:
     """`POST /v1/videos/generations`: t2v, i2v (`input_image`), and v2v (`input_video` + `strength`)."""
-    from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url, validate_strength
+    from neurobrix.serving.openai_api.media_params import check_strength, served_capabilities, spool_data_url
     _check_keys(body, _VIDEO_KEYS, "/v1/videos/generations")
     model = _model(door, body)
     served = Served(getattr(door.daemon, "_engine", None))
     if served.family != "video":
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
-    caps = served_capabilities(door)
-    supported_modes = caps.get("modes", {}).get("supported") or []
     if body.get("input_video") is not None:
-        raise errors.unsupported("input_video", "video-to-video input_video is not wired on HTTP serving yet")
-    elif body.get("input_image") is not None:
-        if "i2v" not in supported_modes:
-            raise errors.unsupported("input_image", "this container does not support i2v")
-        mode = "i2v"
-    else:
-        if "t2v" not in supported_modes:
-            raise errors.not_served("/v1/videos/generations", model, served.family, "this container does not support t2v")
-        mode = "t2v"
+        if "v2v" in (served_capabilities(door).get("modes", {}).get("supported") or []):
+            raise errors.unsupported("input_video", "video-to-video input_video is not wired on HTTP serving yet")
+        _log.info(f"input_video is not read by {model}: ignored")
     if not isinstance(body.get("prompt"), str) or not body["prompt"]:
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
@@ -1091,10 +1073,10 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.unsupported("response_format", "only b64_json or mp4")
     if body.get("output_format") not in (None, "mp4"):
         raise errors.unsupported("output_format", "only mp4: the engine writes MP4 videos")
-    strength = validate_strength(body, caps)
-    params: Dict[str, Any] = {"prompt": body["prompt"], "mode": mode}
-    if strength is not None:
-        params["strength"] = strength
+    params: Dict[str, Any] = {"prompt": body["prompt"]}
+    for key, name in (("strength", "strength"), ("input_image", "image_path")):
+        if body.get(key) is not None:
+            params[name] = body[key]
     _parse_size(body, params)
     for k, dst, typ, lo in (
         ("num_frames", "num_frames", int, 1), ("fps", "fps", int, 1),
@@ -1103,10 +1085,12 @@ def videos_generations(door, handler, body) -> Any:
         v = _number(body, k, typ, lo)
         if v is not None:
             params[dst] = v
-    _apply_negative_prompt(door, served, mode, body, caps, params)
-    spool = _spool(door, f"{int(time.time() * 1e6)}") if body.get("input_image") is not None else None
+    _negative_prompt(body, params)
+    mode = params["mode"] = _what_the_model_reads(door, params)
+    check_strength(params)
+    spool = _spool(door, f"{int(time.time() * 1e6)}") if "image_path" in params else None
     try:
-        if spool is not None and body.get("input_image") is not None:
+        if spool is not None:
             params["image_path"] = str(spool_data_url(body["input_image"], spool, kind="image", param="input_image", default_ext=".png"))
         mp4 = _binary(door, handler, "/v1/videos/generations", mode, params, ".mp4")
     finally:
@@ -1158,10 +1142,12 @@ def audio_speech(door, handler, body) -> bytes:
             params[dst] = v
     spool = None
     if body.get("reference_audio") is not None:
+        params["reference_audio"] = body["reference_audio"]
+    _what_the_model_reads(door, params)
+    if "reference_audio" in params:
         from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url
-        caps = served_capabilities(door)
-        if not caps.get("controls", {}).get("voices", {}).get("cloning"):
-            raise errors.unsupported("reference_audio", "this container declares no reference-audio voice cloning encoder")
+        if not served_capabilities(door).get("controls", {}).get("voices", {}).get("cloning"):
+            raise errors.unsupported("reference_audio", "the engine does not run this model's reference encoder")
         spool = _spool(door, f"{int(time.time() * 1e6)}")
     try:
         if spool is not None:
@@ -1185,9 +1171,12 @@ def audio_transcriptions(door, handler, form: Dict[str, Any], *,
                                 "its family does not answer an audio input with text")
     language = str(form["language"]) if form.get("language") else None
     task = default_task or (str(form["task"]) if form.get("task") else None)
-    if task and served.family == "audio_llm":
-        raise errors.unsupported("task", "audio_llm containers do not accept --task or /v1/audio/translations")
-    if language or task:
+    spoken = {name: value for name, value in (("language", language), ("task", task)) if value}
+    _what_the_model_reads(door, spoken)
+    if default_task and "task" not in spoken:
+        raise errors.unsupported("task", f"{model} has no {default_task} task, which {endpoint} asks for")
+    language, task = spoken.get("language"), spoken.get("task")
+    if spoken and served.family == "stt":
         validate_stt_params(language, task, served_capabilities(door))
     upload = form.get("file")
     if not isinstance(upload, tuple):

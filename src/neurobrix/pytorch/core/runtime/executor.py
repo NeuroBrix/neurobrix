@@ -32,7 +32,7 @@ from neurobrix.core.runtime.resolution.input_resolver import InputResolver
 from neurobrix.core.runtime.resolution.input_synthesizer import InputSynthesizer
 from neurobrix.core.runtime.resolution.output_extractor import OutputExtractor
 from neurobrix.pytorch.core.module.tiling_engine import TilingEngine
-from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor, is_torch_tensor
+from neurobrix.core.runtime.tensor_compat import is_tensor as _is_tensor
 from neurobrix import branch_door as _branch_door      # Prism's names are asked at the call: the branch is chosen later
 from neurobrix.core.runtime.phase_trace import load_span
 from neurobrix.core.runtime.executor import DESCENT_NEEDS_CONSENT, logger  # this file's pure names: one object, shared state
@@ -369,10 +369,8 @@ class RuntimeExecutor:
     def _request_units(self, scope, inputs: Dict[str, Any], kv_session: Any, constraint: Any):
         """The request's setup and its flow's units, one generator (`execute_steps` runs it a unit per turn)."""
         # 2. Variable Resolution Phase
-        # The input boundary: arrays from the media processors (image,
-        # audio, tokens) enter the engine's container here - torch on the
-        # ATen branch, NBXTensor on the Triton branch (R33) - before the
-        # resolver binds them.
+        # The input boundary: arrays from the media processors (image, audio, tokens) become torch tensors here,
+        # before the resolver binds them.
         from neurobrix.core.runtime.resolution.variable_resolver import to_engine_container
         inputs = to_engine_container(inputs, self.mode)
         from neurobrix.core.dtype import calibration as _cal
@@ -1152,8 +1150,7 @@ class RuntimeExecutor:
                             fed: int, per_pass: int) -> Any:
         """`comp_name` run over its `fed` items `per_pass` at a time: every tensor input whose leading extent is
         `fed` is cut into item groups (the others are handed whole to each pass), each group runs the component's own
-        cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order - in the run's
-        tensor kind (torch or NBXTensor), as the temporal stream runner joins its chunks. An output no pass batches
+        cascade, and the outputs of leading extent `per_pass` are joined on the batch axis in order, as the temporal stream runner joins its chunks. An output no pass batches
         (a scalar, a table) is the first pass's; a later pass that returns another is refused by name."""
         from neurobrix.core.module.temporal_stream_runner import empty_like_shape
         if fed <= 0 or per_pass <= 0 or fed % per_pass:
@@ -1354,9 +1351,7 @@ class RuntimeExecutor:
         """Find the first spatial tensor in component inputs for tiling.
 
         Accepts 4D images [B, C, H, W] and 5D video [B, C, T, H, W] - the
-        TilingEngine tiles the trailing (H, W) pair for both. Returns either
-        torch.Tensor or NBXTensor; both expose .dim() and are usable
-        downstream by the tiling engine.
+        TilingEngine tiles the trailing (H, W) pair for both.
         """
         for value in comp_inputs.values():
             if _is_tensor(value) and value.dim() in (4, 5):
@@ -1846,16 +1841,6 @@ class RuntimeExecutor:
         Returns:
             Final tensor output, or None if not found
         """
-        def _is_tensor(v):
-            return is_torch_tensor(v) or hasattr(v, 'data_ptr')
-
-        def _to_torch(v):
-            # The engine's own container comes back - torch on the ATen
-            # branch, NBXTensor on the Triton branch; the output boundary
-            # (output_dispatch) reads either as an array (R33: no NBX→torch
-            # round trip on the Triton branch).
-            return v
-
         # Try known output keys (order: AR image → diffusion → generic)
         for key in [
             "output_image",               # Autoregressive image (Janus, LlamaGen)
@@ -1865,7 +1850,7 @@ class RuntimeExecutor:
             "final_output",                # Generic fallback
         ]:
             if key in outputs and _is_tensor(outputs[key]):
-                return _to_torch(outputs[key])
+                return outputs[key]
 
         # Get post_loop component from topology
         flow = self.pkg.topology.get("flow", {})
@@ -1874,7 +1859,7 @@ class RuntimeExecutor:
             final_comp = post_loop[-1]
             for key in [f"{final_comp}.last_output", f"{final_comp}.output_0"]:
                 if key in outputs and _is_tensor(outputs[key]):
-                    return _to_torch(outputs[key])
+                    return outputs[key]
 
         # forward_pass flow (no loop): the final output is produced by
         # the LAST component in `flow.order`. Without this branch the
@@ -1890,11 +1875,11 @@ class RuntimeExecutor:
                 for key in (f"{final_comp}.last_output",
                             f"{final_comp}.output_0"):
                     if key in outputs and _is_tensor(outputs[key]):
-                        return _to_torch(outputs[key])
+                        return outputs[key]
 
         # Fallback: find first tensor in outputs
         for key, value in outputs.items():
             if _is_tensor(value) and (value.dim() if hasattr(value, 'dim') else value.ndim) >= 3:
-                return _to_torch(value)
+                return value
 
         return None

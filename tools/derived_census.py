@@ -1717,9 +1717,9 @@ def extent_sites(model: str, topo: dict, defaults: dict, plan: dict, prompt: str
     if flow.get("type") == "vlm" and image_path and prompt:
         sites.extend(_vlm_sites(model, topo, defaults, plan, image_path, prompt, max_tokens_req, has_native_bf16, sdpa))
         sites.extend(_text_head_sites(model, topo))
-    # encoder_decoder (triton/flow/encoder_decoder.py `_decode_one_window`): the decoder runs ONE
-    # token per step on the encoder's frames - its self-attentions through the KV cache (step 1 a
-    # prefill of one token, then the cache's 2 .. max_tokens - 1), its cross-attentions native
+    # encoder_decoder (core/flow/encoder_decoder.py): on the encoder's frames of one window, the decoder is fed the
+    # text before the window and its start tokens (one token alone when the language is listened for), then ONE token
+    # per step - its self-attentions through the KV cache, its cross-attentions native
     # (`decoder_self_attention_plan`, the flow's own split).
     if flow.get("type") == "encoder_decoder":
         sites.extend(_encoder_decoder_sites(model, topo, defaults, plan))
@@ -1738,13 +1738,8 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime_values import require_max_tokens
     from neurobrix.core.flow.audio_utils import speech_start_positions
-    from neurobrix.triton.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
-    flow = topo.get("flow") or {}
-    stages = (flow.get("audio") or flow).get("stages") or []
-    _ve, lm_stage = tts_llm_stages(stages)
-    if lm_stage is None:
-        raise SystemExit(f"{model}: tts_llm flow with no speech-LM stage")
-    lm = lm_stage["component"]
+    from neurobrix.core.flow.tts_llm import COND_ENCODER, tts_llm_stages, tts_llm_text_ids
+    lm = tts_llm_stages(topo)[1]["component"]
     mt = int(decode_bound(max_tokens_req if max_tokens_req is not None else require_max_tokens(defaults)))
     # the conditioning encoder's output length: its graph's output, which must not be symbolic
     gc = raw_graph(model, COND_ENCODER)
@@ -1754,7 +1749,7 @@ def _tts_llm_sites(model, topo, defaults, plan, prompt, max_tokens_req):
         raise SystemExit(f"{model}: {COND_ENCODER}'s output length is symbolic ({ss['dims'][1]!r}) - "
                          f"the census cannot read the speech LM's context start from its graph")
     cond_len = int(out["shape"][1])
-    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults))
+    text_len = len(tts_llm_text_ids(container_tokenizer(model), prompt, defaults, CACHE / model))
     L0 = cond_len + text_len + len(speech_start_positions(defaults, f"{model} runtime/defaults.json"))
     gl = raw_graph(model, lm)
     dim = gl["tensors"]["input::inputs_embeds"]["shape"][-1]
@@ -1786,6 +1781,7 @@ def _text_head_sites(model, topo):
 
 def _encoder_decoder_sites(model, topo, defaults, plan):
     from neurobrix.core.flow.decoder_kv import decoder_self_attention_plan
+    from neurobrix.core.module.audio.stt_longform import prompt_margin
     from neurobrix.core.runtime.decode_bound import decode_bound
     from neurobrix.core.runtime.lm_facts import lm_component
     stages = (topo.get("flow") or {}).get("stages") or []
@@ -1802,14 +1798,18 @@ def _encoder_decoder_sites(model, topo, defaults, plan):
     ids_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and "ids" in k)
     enc_in = next(k[len("input::"):] for k in gd if k.startswith("input::") and k != f"input::{ids_in}")
     dtype = {c["name"]: c["dtype"] for c in plan["components"]}[dec]
-    mt = decode_bound(defaults.get("max_tokens"))
+    before = prompt_margin(defaults)
+    reach = min(_cache_reach(model, dec, plan, 1), before + int(decode_bound(defaults.get("max_tokens"))))
     self_uids = set(kvp["self_attn_uids"])
 
+    def prefill(n):
+        return [(dec, {ids_in: [1, n], enc_in: list(frames), "__kv__": {"prefill": True, "uids": self_uids}})]
+
     def step(n):
-        kv = ({"prefill": True, "uids": self_uids} if n == 1 else
-              {"len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids})
-        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": kv})]
-    return [(f"{dec} self-attention KV length", 1, int(mt) - 1, step), *_text_head_sites(model, topo)]
+        return [(dec, {ids_in: [1, 1], enc_in: list(frames), "__kv__": {
+            "len": n, "dtype": dtype, "heads": kvp["num_heads"], "uids": self_uids}})]
+    return [(f"{dec} prefill (the text before a window)", 1, min(before, reach), prefill),
+            (f"{dec} self-attention KV length", 2, reach, step), *_text_head_sites(model, topo)]
 
 
 def vlm_contract(model: str, topo: dict):

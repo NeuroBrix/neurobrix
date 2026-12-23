@@ -199,6 +199,21 @@ def sole_input_name(executor: Any, component: str) -> str:
     return names[0]
 
 
+def sole_output(outputs: Any, component: str) -> Any:
+    """The one tensor the component's graph gives; several are refused by name, none too."""
+    found = list(outputs.values()) if isinstance(outputs, dict) else [outputs]
+    if len(found) != 1 or not hasattr(found[0], "shape"):
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} is read for one tensor and its graph gives "
+                           f"{sorted(outputs) if isinstance(outputs, dict) else type(outputs).__name__}.")
+    return found[0]
+
+
+def stage_execution(stage: Dict[str, Any]) -> str:
+    """How the topology says a stage of the flow runs."""
+    from neurobrix.core.config.container_contract import read_fact
+    return read_fact(stage, "execution", where=f"topology.json flow.stages[{stage.get('component')!r}]", kind=str)
+
+
 def _require_default(defaults: Dict[str, Any], key: str) -> Any:
     """ZERO FALLBACK read of a semantic key from the .nbx defaults.json (both next_token_diffusion handlers).
 

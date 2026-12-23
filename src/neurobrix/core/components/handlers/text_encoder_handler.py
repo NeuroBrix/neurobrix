@@ -1,22 +1,9 @@
-"""
-Text Encoder Component Handler
-
-Handles T5, CLIP, Gemma, and other text encoder variants.
-
-Responsibilities:
-- Provide max sequence length from config
-- Prepare a diffusion prompt and finalize its embeddings under the tokenizer's prompt facts
-  (modules/<tok>/tokenizer_config.json, container contract 2.3)
-- Support pooled output extraction (for CLIP)
-
-ZERO HARDCODE: All values from config, none hardcoded.
-"""
+"""The text a diffusion model's encoder reads and the embedding its denoiser is handed, under the prompt facts of its
+tokenizer (`modules/<tok>/tokenizer_config.json`, contract 2.3), for both branches."""
 from __future__ import annotations
 
 from typing import Dict, Any, Optional
 
-from ..base import ComponentHandler
-from ..registry import register_handler
 from neurobrix import branch_door
 from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.text.normalization import normalize_prompt
@@ -36,85 +23,8 @@ def finalized_text_length(prompt: DiffusionPromptFacts, encoded: int) -> int:
     return encoded
 
 
-@register_handler("text_encoder")
-class TextEncoderComponentHandler(ComponentHandler):
-    """
-    Handles all text encoder variants: T5, CLIP, Gemma, etc.
-
-    DATA-DRIVEN:
-    - max_position_embeddings from profile.json
-    - hidden_size from profile.json
-    - vocab_size from profile.json
-    - pooler_output extraction for CLIP-style encoders
-    """
-
-    # Supported text encoder class names
-    SUPPORTED_CLASSES = {
-        "T5EncoderModel",
-        "T5Model",
-        "CLIPTextModel",
-        "CLIPTextModelWithProjection",
-        "GemmaModel",
-        "Gemma2Model",
-        "LlamaModel",
-        "Qwen2Model",
-    }
-
-    # Classes that produce pooled output (for conditioning)
-    POOLED_OUTPUT_CLASSES = {
-        "CLIPTextModel",
-        "CLIPTextModelWithProjection",
-    }
-
-    @classmethod
-    def can_handle(cls, class_name: str, component_type: str) -> bool:
-        """Check if this handler supports the component."""
-        if component_type == "text_encoder":
-            return True
-        if class_name in cls.SUPPORTED_CLASSES:
-            return True
-        # Handle class name variations
-        class_lower = class_name.lower()
-        return (
-            "t5" in class_lower or
-            "clip" in class_lower or
-            "gemma" in class_lower or
-            "llama" in class_lower or
-            "encoder" in class_lower
-        )
-
-    def get_max_sequence_length(self) -> int:
-        """
-        Get maximum sequence length from config.
-
-        Uses max_position_embeddings from profile.json.
-        Falls back to common values based on class if not set.
-
-        Returns:
-            Maximum sequence length
-        """
-        # Try config first (DATA-DRIVEN)
-        if self.config.max_position_embeddings is not None:
-            return self.config.max_position_embeddings
-
-        # Try raw profile config
-        max_len = self.config.get("max_position_embeddings")
-        if max_len is not None:
-            return max_len
-
-        # Try n_positions for older model configs
-        max_len = self.config.get("n_positions")
-        if max_len is not None:
-            return max_len
-
-        # ZERO FALLBACK: Crash explicitly if we cannot determine max sequence length
-        # Do NOT guess based on class name - that breaks universality
-        raise RuntimeError(
-            f"ZERO FALLBACK: Cannot determine max_sequence_length for {self.config.class_name}. "
-            "Missing 'max_position_embeddings' and 'n_positions' in profile.json. "
-            "Model data incomplete. Re-import: neurobrix remove <model> && neurobrix import <org>/<model>"
-        )
-
+class TextEncoderComponentHandler:
+    """The two steps around a text encoder's run: its prompt before, its embedding after."""
 
     @staticmethod
     def preprocess_prompt(prompt: str, facts: DiffusionPromptFacts) -> str:
@@ -126,8 +36,8 @@ class TextEncoderComponentHandler(ComponentHandler):
             return "\n".join(facts.complex_human_instruction) + text
         return text
 
+    @staticmethod
     def finalize_embeddings(
-        self,
         hidden_state: Any,
         attention_mask: Optional[Any],
         prompt: DiffusionPromptFacts,

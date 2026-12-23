@@ -153,16 +153,16 @@ def vlm_thinking_template_kwargs(ctx, tokenizer) -> dict[str, bool]:
     )
 
 
-def validate_container_thinking_upfront(cache_path, thinking: bool | None, defaults: dict | None = None) -> None:
-    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights), against the
-    chat template the tokenizer declares: `modules/tokenizer/tokenizer_config.json` `chat_template` (contract 2.3, its
-    one place; null for a model that is no chat model). A tokenizer file that is absent is refused by name."""
-    if thinking is None:
-        return
+def declares_thinking(cache_path, defaults: dict | None = None) -> bool:
+    """Whether the model's conversation reads `enable_thinking`: its chat template declares it
+    (`modules/tokenizer/tokenizer_config.json` `chat_template`, contract 2.3, null for a model that is no chat model)
+    or its `runtime/defaults.json` `chat_template_options` gives it. A tokenizer file that is absent is refused."""
     from pathlib import Path as _Path
     from neurobrix.core.config.container_contract import read_fact
     from neurobrix.core.module.tokenizer.contract import read_tokenizer_config
+    if "enable_thinking" in ((defaults or {}).get("chat_template_options") or {}):
+        return True
     tok_dir = _Path(cache_path) / "modules" / "tokenizer"
-    tpl = read_fact(read_tokenizer_config(tok_dir), "chat_template", kind=str, nullable=True,
-                    where=f"{tok_dir / 'tokenizer_config.json'}")
-    validate_thinking_toggle(thinking, tpl, defaults=defaults)
+    template = read_fact(read_tokenizer_config(tok_dir), "chat_template", kind=str, nullable=True,
+                         where=f"{tok_dir / 'tokenizer_config.json'}")
+    return "enable_thinking" in declared_kwargs(template, strict=True)

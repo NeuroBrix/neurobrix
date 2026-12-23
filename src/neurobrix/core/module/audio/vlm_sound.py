@@ -13,12 +13,13 @@ Three front ends, by the block's `type`:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Sequence
+from typing import List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.audio import mel_dsp
+from neurobrix.core.module.audio.sound_loading import SoundLoading, read_sound as sound_file, sound_loading
 
 WHERE = "modules/processor/preprocessor_config.json audio"
 _COUNTS = {
@@ -37,13 +38,23 @@ class Sound(NamedTuple):
     real: Optional[np.ndarray]
 
 
+def _block(cache_path) -> dict:
+    member = read_member(Path(cache_path) / "modules" / "processor" / "preprocessor_config.json")
+    return read_fact(member, "audio", where="modules/processor/preprocessor_config.json", kind=dict)
+
+
+def loading_of(cache_path) -> Tuple[SoundLoading, int]:
+    """(how the container's creator opens a sound, the rate its model reads it at)."""
+    block = _block(cache_path)
+    return sound_loading(block, WHERE), read_fact(block, "sample_rate", where=WHERE, kind=int)
+
+
 def sound_facts(cache_path, types: Sequence[str]) -> dict:
     """The `audio` block's `type`, one of `types`, and what that type reads, each refused by name when missing or
     mistyped. A null block is a creator that takes no sound."""
-    member = read_member(Path(cache_path) / "modules" / "processor" / "preprocessor_config.json")
-    block = read_fact(member, "audio", where="modules/processor/preprocessor_config.json", kind=dict)
+    block = _block(cache_path)
     kind = read_fact(block, "type", where=WHERE, kind=str, allowed=tuple(types))
-    facts = {"type": kind}
+    facts = {"type": kind, "sound_loading": sound_loading(block, WHERE)}
     counts = _COUNTS[kind]
     if kind == "whisper_mel":
         facts["windowing"] = read_fact(block, "windowing", where=WHERE, kind=str, allowed=("whole", "split"))
@@ -62,10 +73,7 @@ def sound_facts(cache_path, types: Sequence[str]) -> dict:
 
 
 def _samples(audio_path: str, facts: dict) -> np.ndarray:
-    audio = mel_dsp.load_audio(str(audio_path), facts["sample_rate"])
-    if not len(audio):
-        raise RuntimeError(f"ZERO FALLBACK: {audio_path} holds no sample.")
-    return audio
+    return sound_file(str(audio_path), facts["sound_loading"], facts["sample_rate"])
 
 
 def read_sound(audio_path: str, facts: dict) -> Sound:

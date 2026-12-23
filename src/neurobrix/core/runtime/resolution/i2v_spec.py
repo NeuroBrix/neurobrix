@@ -28,6 +28,32 @@ def conditioning_spec(ctx: Any, loop_comp: str) -> Optional[dict]:
     return dict(spec)
 
 
+def _declared(cache_path: Any, topology: Any, model: str) -> list:
+    """(image conditioning, its place) of each denoiser of the loop that declares one (contract 2.2)."""
+    from neurobrix.core.config.container_contract import component_config, read_fact
+    found = []
+    for denoiser in (((topology or {}).get("flow") or {}).get("loop") or {}).get("components") or ():
+        config, where = component_config(cache_path, denoiser, model)
+        if "i2v_latent_conditioning" in config:
+            found.append((read_fact(config, "i2v_latent_conditioning", where=where, kind=dict),
+                          f"{where}.i2v_latent_conditioning"))
+    return found
+
+
+def image_required(cache_path: Any, topology: Any, model: str) -> bool:
+    """Whether the model makes no video without an image (contract 2.2 `config.i2v_latent_conditioning.image_required`,
+    written wherever the block is)."""
+    from neurobrix.core.config.container_contract import read_fact
+    return any([read_fact(block, "image_required", where=where, kind=bool)
+                for block, where in _declared(cache_path, topology, model)])
+
+
+def takes_an_image(cache_path: Any, topology: Any, model: str) -> bool:
+    """Whether a denoiser of the loop is conditioned by an image: by its latents, or by a control (`vace_spec`)."""
+    from neurobrix.core.runtime.resolution.vace_spec import declaration
+    return bool(_declared(cache_path, topology, model)) or declaration(cache_path, topology, model) is not None
+
+
 def condition_channel_dim(ctx: Any, loop_comp: str) -> int:
     """The channel axis the condition is concatenated on, the declared spec's (`channel_dim`); asked only where a
     condition exists, so a denoiser without the spec is refused by name, never given an axis."""

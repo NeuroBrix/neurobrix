@@ -17,6 +17,11 @@ inputs:
     - flag: "--speaker"
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
+    - flag: "--top-k"
+    - flag: "--top-p"
+    - flag: "--repetition-penalty"
+    - flag: "--max-tokens"
+    - flag: "--cfg"
 
 modes:
   supported: ["audio"]

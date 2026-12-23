@@ -137,7 +137,7 @@ def _add_run_input_args(p):
 
 def _add_audio_speech_flags(p):
     p.add_argument('--reference-audio', default=None, dest='reference_audio',
-                   help='Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer)')
+                   help='Reference audio WAV path of a voice to imitate (a model with no component for it ignores it)')
     p.add_argument('--speaker', '--voice', default=None, dest='speaker',
                    help='Voice or speaker preset id (tts, speech)')
     p.add_argument('--language', default=None, dest='language',
@@ -211,7 +211,7 @@ def _add_run_arguments(p):
     p.add_argument('--mask-image', default=None, dest='mask_image',
                             help='Inpainting mask image path (image inpainting mode)')
     p.add_argument('--reference-image', default=None, dest='reference_image',
-                            help='Style reference image (not wired in this version: refused by name)')
+                            help='Style reference image (no model of this version reads one: ignored)')
     _add_audio_speech_flags(p)
     p.add_argument('--video', default=None, dest='video',
                             help='Input video path (video v2v)')

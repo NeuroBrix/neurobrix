@@ -255,9 +255,9 @@ def test_the_compiled_speech_model_s_context_is_made_at_the_speech_model_s_dtype
     side = Side("pytorch", monkeypatch)
     plan, asked = only_wide(wide, ["speech_lm", "cond_enc"]), []
     flow = object.__new__(module.TTSLLMEngine)
-    flow.ctx = side.context(tmp_path, plan, {"flow": {"audio": {"stages": []}}}, {}, {"global.seed": 0}, {})
+    flow.ctx = side.context(tmp_path, plan, {"flow": {"stages": [
+        {"component": "cond_enc", "role": "speaker_embedding"}, {"component": "speech_lm", "role": "speech_lm"}]}}, {}, {"global.seed": 0}, {})
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
-    flow._resolve_tts_stages = lambda stages: ({"component": "cond_enc"}, {"component": "speech_lm"})
     flow._tokenize_tts_prompt = lambda defaults, device: side.tensor(np.array([[5]]))
     flow._run_voice_encoder = lambda stage: None
 

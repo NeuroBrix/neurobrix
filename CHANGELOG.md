@@ -13,6 +13,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the prompt pulls at each step; the engine pulled the same at every step. The words a creator adds around a prompt
   (Open-Sora's frame rate and motion score, SANA-Video's motion score) are now added, Mochi's empty negative prompt is
   masked whole as its creator does, and a model with two text encoders reads the prompt through both of their tokenizers.
+- **The image encoder of an image-to-video model reads the whole photo.** The view it is handed is resized to the
+  size its creator declares, whatever the photo's proportions, instead of being cropped to the centre. Every setting
+  of that view comes from the model file; a missing one is an error that names it.
+- **A video or image decoder is handed its latent in the space its creator trained it on, once.** Whether the scale is
+  the engine's step or already in the decoder is read from the model file; a model whose decoder scales by itself was
+  scaled a second time.
+- **Components are fed and read by the names their own graph gives.** An input or an output is no longer looked for
+  under a list of usual names, and a missing setting is an error that names it.
+- **A recording is transcribed by Whisper as its creator does it, on both engines.** Every recording, short ones
+  included, is decoded with timestamps. A window that comes out repetitive or unlikely is decoded again at the higher
+  temperatures the model declares, one where nobody speaks is passed over, and the text already written is given to the
+  next window. When no language is named it is recognised once, on the first 30 seconds, and kept for the whole recording.
+  `--prompt` gives a text the recording continues. A model file that lacks one of these rules is refused by name.
+- **An option a model does not read is ignored, and one line says so.** `--steps` given to a language model, a
+  `negative_prompt` sent to a model with no guidance pass, or `--language` on a model that is told none, used to stop the
+  run; the run now goes on and names the option and the model, on the command line, through the daemon and over HTTP
+  alike. An option with an impossible value stays an error, and so does a component the container holds that the engine
+  cannot run. A model that makes its video from an image and is given none answers `pass --input-image <file>` before
+  anything loads (400 naming `input_image` over HTTP), and `/v1/capabilities` no longer announces text-to-video for it.
+  `--steps` now reaches the image a multimodal model draws, which always ran its own count.
+- **A voice to imitate is heard as its creator hears it, on both engines.** The windows, the filterbank, the speaker vector and the codes made from the recording follow the model file and equal the creator's. Text is prepared by the rules the model states, a text longer than the model's table of positions is refused instead of repeating its last position, and the creator's watermark is put on the whole sound. A value the model file does not state is refused by name.
+- **A sound is opened, brought to the model's rate and turned into its filterbank as its creator does it, on both engines.** Which library opens the file, which channel is kept, and which resampler runs with which settings are read from the model file; each result equals the creator's own function. The engine used one resampler of its own for every model. A sound of any length is read whole. A web address, a video given as a sound, and a rate change whose library publishes no build for the platform are refused by name. `soxr` and `resampy` install with the engine, and `neurobrix setup --branch pytorch` installs `torchaudio` beside torch.
+- Media files are read and written with the FFmpeg program that installs with the engine, and no other. When it was missing the engine asked to install it, or used whatever FFmpeg the system had; it is now refused by name.
+- The PyTorch engine no longer carries checks for a tensor of the other engine, which it never receives.
 - **A recording is transcribed whole by a transducer model.** It was cut into windows whose texts were joined again, which
   the model's creator does not do; words at the joins could be lost or said twice. Its decoder and its joint network now run
   from the container like every other part.

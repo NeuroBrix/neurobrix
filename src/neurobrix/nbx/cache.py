@@ -202,7 +202,7 @@ class NBXCache:
         # a directory extracted misnamed before this door existed - the shared cache held four
         # - would otherwise be served here to every `.nbx`-path caller, the door a census
         # instead of a door (the guardian, 2026-09-26).
-        refuse_misnamed(cache_path, _manifest_of_archive(nbx_path))
+        refuse_misnamed(cache_path, manifest_of(nbx_path))
         if self.is_cached(nbx_path) and not force:
             with open(cache_path / "manifest.json", encoding="utf-8") as f:
                 refuse_misnamed(cache_path, json.load(f))
@@ -400,9 +400,11 @@ def _on_disk_name(path: Path) -> str:
     return path.name
 
 
-def _manifest_of_archive(nbx_path: Path) -> dict:
-    """The manifest inside a `.nbx`, read without unpacking anything - a zip member."""
+def manifest_of(nbx_path) -> dict:
+    """The manifest of a container, an installed directory's or the one inside a `.nbx`, read without unpacking it."""
     import zipfile
+    if Path(nbx_path).is_dir():
+        return json.loads((Path(nbx_path) / "manifest.json").read_text(encoding="utf-8"))
     try:
         with zipfile.ZipFile(nbx_path) as zf:
             return json.loads(zf.read("manifest.json"))

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from neurobrix.triton.flow import encoder_decoder as enc_dec_mod
 from neurobrix.triton.flow import tts_llm as tts_llm_mod
 from tests.unit.decoder_facts import Executor
 
@@ -102,6 +101,7 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     monkeypatch.setattr(tts_llm_mod._triton_census, "pace", lambda n: 0)
     monkeypatch.setattr(tts_llm_mod.decode_stop, "requested", lambda n: False)
     monkeypatch.setattr(tts_llm_mod, "draw_from_masked_logits", lambda *a, **k: 2)
+    monkeypatch.setattr(tts_llm_mod, "tts_llm_text_ids", lambda *a: [1, 2])      # the text rules: not this cell's subject
     # an unguided speech LM (its guidance decision is the cascade's, not this cell's subject)
     monkeypatch.setattr("neurobrix.core.guidance_cascade.guidance_cascade", lambda *a, **k: (None, False))
 
@@ -119,7 +119,8 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     eng.ctx = SimpleNamespace(
         pkg=SimpleNamespace(
             manifest={}, cache_path=None,
-            topology={"flow": {"audio": {"stages": [{"component": "lm", "execution": "autoregressive", "auxiliary_weights": {"text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}]},
+            topology={"flow": {"stages": [{"role": "speaker_embedding", "component": "ve"},
+                                          {"role": "speech_lm", "component": "lm", "execution": "autoregressive", "auxiliary_weights": {"text_emb": "te", "speech_emb": "se", "speech_head": "sh"}}],
                                "speech": {"components": {}}}},
             defaults={"max_tokens": 4, "temperature": 0.0, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "speech_stop_token_id": 99, "speech_start_token_id": 0, "speech_start_positions": [0]},
         ),
@@ -152,40 +153,6 @@ def test_tts_llm_on_device_speech_head_and_kv_no_concat(monkeypatch) -> None:
     assert len([c for c in concat_calls if c[0] == 1]) == 1
     assert seen_feeds[0] == ((1, 5, 4), [[0, 1, 2, 3, 4]])
     assert seen_feeds[1:] == [((1, 1, 4), [[5]]), ((1, 1, 4), [[6]]), ((1, 1, 4), [[7]])]
-
-
-def test_encoder_decoder_greedy_argmax_fast_path_and_no_detach(monkeypatch) -> None:
-    """encoder_decoder uses nbxtensor.argmax on device for temp=0 greedy decode and drops .detach duck-typing."""
-    monkeypatch.setattr(enc_dec_mod, "Tensor", _MockTensor)
-
-    argmax_calls = []
-
-    def _fake_argmax(t, dim=None, keepdim=False):
-        argmax_calls.append((t.shape, dim))
-        return _MockTensor(np.argmax(t.numpy(), axis=dim))
-
-    monkeypatch.setattr(enc_dec_mod.nbxtensor, "argmax", _fake_argmax)
-
-    to_numpy_calls = []
-    orig_to_numpy = enc_dec_mod._to_numpy
-    monkeypatch.setattr(enc_dec_mod, "_to_numpy", lambda t: to_numpy_calls.append(t) or orig_to_numpy(t))
-
-    logits = _MockTensor(np.array([[[0.1, 0.2, 5.0, 0.3], [1.0, 9.0, 2.0, 0.5]]], dtype=np.float32))
-    tok = enc_dec_mod._sample_token_nbx(logits, temperature=0.0)
-    assert tok == 1
-    assert argmax_calls == [((1, 4), -1)]
-    assert to_numpy_calls == []
-
-    tok_pen = enc_dec_mod._sample_token_nbx(logits, temperature=0.0, generated_ids=[1], repetition_penalty=2.0)
-    assert tok_pen == 1
-    assert len(to_numpy_calls) == 1
-
-    class _DetachObj:
-        def detach(self):
-            raise AssertionError(".detach() must not be called in zero-torch triton flow")
-
-    out = enc_dec_mod._to_numpy(_DetachObj())
-    assert isinstance(out, np.ndarray) and out.dtype == object
 
 
 def test_brick_ratchet_passes() -> None:

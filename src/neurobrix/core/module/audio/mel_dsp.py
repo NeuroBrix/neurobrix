@@ -14,42 +14,18 @@ whisper_mel (Whisper/Voxtral), nemo_mel (Canary/Parakeet), conformer_mel
 (Granite), raw_waveform, as the container's preprocessor_config `type` names them.
 """
 import json
-import math  # noqa: F401  (kept available for downstream callers / parity tooling)
 from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
 
+from neurobrix import branch_door
+from neurobrix.core.module.audio.sound_loading import read_sound, sound_loading
+
 
 # ---------------------------------------------------------------------------
-# audio IO + STFT (numpy)
+# STFT and mel filters (numpy)
 # ---------------------------------------------------------------------------
-def load_audio(audio_path: str, target_sr: int) -> np.ndarray:
-    try:
-        import soundfile as sf
-        audio, sr = sf.read(str(audio_path), dtype="float32")
-    except ImportError:
-        import wave
-        with wave.open(str(audio_path), "rb") as wf:
-            sr, ch, sw = wf.getframerate(), wf.getnchannels(), wf.getsampwidth()
-            raw = wf.readframes(wf.getnframes())
-        if sw == 2:
-            audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-        elif sw == 4:
-            audio = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
-        else:
-            raise RuntimeError(f"ZERO FALLBACK: unsupported PCM sample width {sw} without soundfile.")
-        if ch > 1:
-            audio = audio.reshape(-1, ch)
-    if audio.ndim > 1:
-        audio = audio.mean(axis=1)
-    if sr != target_sr:
-        n = int(len(audio) / sr * target_sr)
-        audio = np.interp(np.linspace(0, len(audio) - 1, n),
-                          np.arange(len(audio)), audio).astype(np.float32)
-    return audio
-
-
 def hann_window(n: int, *, periodic: bool) -> np.ndarray:
     """Hann window of n samples: periodic (torch.hann_window's default, librosa's fftbins) or
     symmetric (torch.hann_window(periodic=False), NeMo's)."""
@@ -68,11 +44,14 @@ def _stft_power(audio: np.ndarray, n_fft: int, hop_length: int, *, window: np.nd
     if pad_mode not in ("reflect", "constant"):
         raise RuntimeError(f"ZERO FALLBACK: STFT pad_mode {pad_mode!r} is not one of 'reflect', 'constant'.")
     a = np.pad(audio.astype(np.float64), (n_fft // 2, n_fft // 2), mode=pad_mode)
-    nframes = 1 + (len(a) - n_fft) // hop_length
+    return _power(a, n_fft, hop_length, win)
+
+
+def _power(samples: np.ndarray, n_fft: int, hop_length: int, window: np.ndarray) -> np.ndarray:
+    """[n_freqs, frames]: the power of each whole frame of `n_fft` samples, one every `hop_length`."""
+    nframes = 1 + (len(samples) - n_fft) // hop_length
     idx = np.arange(n_fft)[None, :] + hop_length * np.arange(nframes)[:, None]
-    frames = a[idx] * win
-    spec = np.fft.rfft(frames, n=n_fft, axis=1)        # [frames, n_freqs]
-    return (np.abs(spec) ** 2).T                        # [n_freqs, frames]
+    return (np.abs(np.fft.rfft(samples[idx] * window, n=n_fft, axis=1)) ** 2).T
 
 
 def _hz_to_mel(freqs: np.ndarray, *, htk: bool) -> np.ndarray:
@@ -181,13 +160,18 @@ def audio_front_end(model_path: Path) -> dict:
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} 'n_samples' = {p['n_samples']} is not "
                               f"chunk_length x sample_rate ({p['chunk_length']} x {p['sample_rate']}), "
                               f"the window the contract defines it as.")
-    return {"type": kind, **p}
+    return {"type": kind, "sound_loading": sound_loading(cfg, where), **p}
+
+
+def _heard(audio_path: str, p: dict) -> np.ndarray:
+    """The clip as the front end `p` of the container reads a sound file."""
+    return read_sound(audio_path, p["sound_loading"], p["sample_rate"])
 
 
 def _whisper_mel(audio_path: str, p: dict) -> np.ndarray:
     """Whisper log-mel of one window (WhisperFeatureExtractor called with the creator's `max_length` padding):
     the clip cut or zero-padded to the container's `n_samples`. [1, n_mels, frames]."""
-    audio = load_audio(audio_path, p["sample_rate"])
+    audio = _heard(audio_path, p)
     nsamp = p["n_samples"]
     audio = audio[:nsamp] if len(audio) >= nsamp else np.pad(audio, (0, nsamp - len(audio)))
     return whisper_log_mel(audio, p["sample_rate"], p["n_fft"], p["hop_length"], p["n_mels"])[None]
@@ -212,7 +196,7 @@ def _conformer_mel(audio_path: str, p: dict) -> np.ndarray:
     """Granite conformer: log10 mel + amax norm + frame-stacking, from the container's facts."""
     sr, n_fft, win, hop = p["sample_rate"], p["n_fft"], p["win_length"], p["hop_length"]
     n_mels, fs = p["n_mels"], p["frame_stack"]
-    audio = load_audio(audio_path, sr)
+    audio = _heard(audio_path, p)
     power = _stft_power(audio, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
     mf = mel_filters(sr, n_fft, n_mels, htk=True, norm=None)
     log = np.log10(np.clip((mf @ power).T, 1e-10, None))    # [frames, n_mels]
@@ -250,6 +234,7 @@ def nemo_mel_params(model_path: Path) -> dict:
     p = {k: read_fact(cfg, k, where=where, kind=t, allowed=a) for k, (t, a) in _NEMO_MEL_FACTS.items()}
     p["win"] = int(p["window_size"] * p["sample_rate"])     # NeMo audio_preprocessing.py: int(size * rate)
     p["hop"] = int(p["window_stride"] * p["sample_rate"])
+    p["sound_loading"] = sound_loading(cfg, where)
     return p
 
 
@@ -327,7 +312,7 @@ def frozen_dim_padding(feat_shape, input_shape, preprocessing: str) -> "Optional
 
 def _raw_waveform(audio_path: str, p: dict, input_shape) -> np.ndarray:
     """Raw waveform at the container's sample rate, shaped to the graph input."""
-    audio = load_audio(audio_path, p["sample_rate"])[None]       # [1, samples]
+    audio = _heard(audio_path, p)[None]       # [1, samples]
     if input_shape and len(input_shape) == 3:
         channels = input_shape[1]
         wf = audio[:, None, :]                              # [1, 1, samples]
@@ -345,7 +330,7 @@ def extract_features_np(front: dict, audio_path: str,
     counts (`nemo_mel_valid_frames`: a masked last frame is in the features and not in the length)."""
     kind = front["type"]
     if kind == "nemo_mel":
-        return nemo_mel_np(load_audio(audio_path, front["sample_rate"]), front)
+        return nemo_mel_np(_heard(audio_path, front), front)
     if kind == "whisper_mel":
         feats = _whisper_mel(audio_path, front)
     elif kind == "conformer_mel":
@@ -368,29 +353,14 @@ def time_extent(feats_shape, front_end: str) -> int:
     return int(feats_shape[_TIME_DIM[front_end]])
 
 
-def whisper_seek_context(audio_path: str, p: dict) -> "Optional[dict]":
-    """Long-form whisper by TIMESTAMP SEEK (the vendor's own algorithm,
-    rules in `stt_longform`): the flow decodes a window with timestamps,
-    seeks to the end of the last complete segment and decodes again from
-    there - no word is cut at a fixed window boundary. `p` is the whisper
-    front end (`audio_front_end`). Returns the audio and the window
-    parameters; each window's mel goes through the window mel code
-    (`whisper_window_mel`)."""
-    sr, hop, nsamp = p["sample_rate"], p["hop_length"], p["n_samples"]
-    audio = load_audio(audio_path, sr)
-    if len(audio) <= nsamp:
-        return None   # one window: the classic path, nothing computed twice
-    # The vendor computes the log-mel over the WHOLE audio (dynamic-range
-    # floor = whole-audio max) padded by one window of silence, keeps the
-    # CONTENT frames, and zero-pads each window's slice in feature space
-    # (openai `log_mel_spectrogram(audio, padding=N_SAMPLES)` then
-    # `pad_or_trim`; transformers pads the feature slice the same way).
-    padded = np.pad(audio, (0, nsamp))
-    mel_full = whisper_log_mel(padded, sr, p["n_fft"], hop, p["n_mels"])
-    content = len(audio) // hop
-    return {"audio": audio, "sr": sr, "nsamp": nsamp, "hop": hop,
-            "chunk_s": float(p["chunk_length"]), "frames": nsamp // hop,
-            "mel_full": np.ascontiguousarray(mel_full[:, :content])}
+def whisper_sound(audio_path: str, p: dict) -> dict:
+    """A recording as the creator of Whisper reads it (`log_mel_spectrogram(audio, padding=N_SAMPLES)`): the log-mel of
+    the whole of it and one window of silence after it. `mel` [n_mels, frames of both], `content` the recording's own
+    frames, `frames` one window's. `p` is the whisper front end (`audio_front_end`)."""
+    hop, window = p["hop_length"], p["n_samples"]
+    mel = whisper_log_mel(np.pad(_heard(audio_path, p), (0, window)), p["sample_rate"], p["n_fft"], hop, p["n_mels"])
+    frames = window // hop
+    return {"mel": mel, "content": mel.shape[1] - frames, "frames": frames}
 
 
 def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
@@ -408,7 +378,7 @@ def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
     frames], or None when the audio fits one window (the classic path,
     nothing computed twice)."""
     sr, hop, nsamp, n_mels = p["sample_rate"], p["hop_length"], p["n_samples"], p["n_mels"]
-    audio = load_audio(audio_path, sr)
+    audio = _heard(audio_path, p)
     if len(audio) <= nsamp:
         return None
     n_win = -(-len(audio) // nsamp)               # ceil: next multiple of one window
@@ -420,139 +390,76 @@ def fixed_window_mels(audio_path: str, p: dict) -> "Optional[np.ndarray]":
         mel_full.reshape(n_mels, n_win, frames).transpose(1, 0, 2))
 
 
-def whisper_window_mel(seek_ctx: dict, seek: int) -> np.ndarray:
-    """Mel window starting at sample `seek`: a slice of the whole-audio
-    log-mel at the seek frame (`seek` is a whole number of hops by
-    construction of the advance); past the content the window is
-    zero-padded in feature space, as the vendor does. [1, n_mels, frames]."""
-    hop = seek_ctx["hop"]
-    if seek % hop:
-        raise RuntimeError(f"seek {seek} samples is not a whole number of hops ({hop}).")
-    f0 = seek // hop
-    n = seek_ctx["frames"]
-    win = seek_ctx["mel_full"][:, f0:f0 + n]
-    if win.shape[1] < n:
-        win = np.pad(win, ((0, 0), (0, n - win.shape[1])))
-    return np.ascontiguousarray(win)[None]
-
-
-stft_power = _stft_power
+def whisper_window(sound: dict, seek: int) -> Tuple[np.ndarray, int]:
+    """(the window starting at the mel frame `seek` [n_mels, frames], zeros past the recording's end, and how many of
+    its frames are the recording's)."""
+    size = min(sound["frames"], sound["content"] - seek)
+    return np.pad(sound["mel"][:, seek:seek + size], ((0, 0), (0, sound["frames"] - size))), size
 
 
 # ---------------------------------------------------------------------------
-# Multi-encoder reference-audio DSP extractors (pure numpy, R34, zero Torch/librosa)
+# the mels of a reference voice
 # ---------------------------------------------------------------------------
-def _req_dsp_int(cfg: dict, *keys: str, ctx: str) -> int:
-    for k in keys:
-        if cfg.get(k) is not None:
-            return int(cfg[k])
-    raise RuntimeError(f"ZERO FALLBACK: {ctx} DSP config missing required key {keys[0]!r}.")
+# What the function each creator calls holds of its own, beside the values the container states: librosa.effects.trim's
+# frame, hop and least amplitude; the reference mel's two floors (matcha's `mel_spectrogram`).
+_TRIM_FRAME, _TRIM_HOP, _TRIM_AMIN = 2048, 512, 1e-5
+_MAGNITUDE_FLOOR, _LOG_FLOOR = 1e-9, 1e-5
 
 
-def _trim_silence_np(pcm: np.ndarray, top_db: float, frame_length: int = 2048, hop_length: int = 512) -> np.ndarray:
-    """Pure-numpy mirror of `librosa.effects.trim(wav, top_db=top_db)`."""
-    if len(pcm) == 0 or top_db <= 0:
-        return pcm
-    pad = frame_length // 2
-    padded = np.pad(pcm.astype(np.float64), (pad, pad), mode="reflect")
-    n_frames = 1 + max(0, (len(padded) - frame_length) // hop_length)
-    if n_frames <= 0:
-        return pcm
-    idx = np.arange(frame_length)[None, :] + hop_length * np.arange(n_frames)[:, None]
-    rms = np.sqrt(np.mean(padded[idx] ** 2, axis=1))
-    ref = float(np.max(rms))
-    if ref <= 1e-10:
-        return pcm
-    db = 20.0 * np.log10(np.maximum(rms, 1e-10) / ref)
-    non_silent = np.flatnonzero(db > -float(top_db))
-    if len(non_silent) == 0:
-        return pcm
-    start = int(non_silent[0] * hop_length)
-    end = min(len(pcm), int(non_silent[-1] * hop_length))
-    return pcm[start:end] if end > start else pcm
+def _trimmed(wave: np.ndarray, top_db: float) -> np.ndarray:
+    """`librosa.effects.trim(wave, top_db=top_db)[0]`: the sound without its silent ends, silent being `top_db` under
+    the loudest frame."""
+    padded = np.pad(wave.astype(np.float64), _TRIM_FRAME // 2)
+    starts = np.arange(0, len(padded) - _TRIM_FRAME + 1, _TRIM_HOP)
+    loudness = np.array([np.mean(padded[at:at + _TRIM_FRAME] ** 2) for at in starts])
+    level = 10.0 * np.log10(np.maximum(loudness, _TRIM_AMIN ** 2) / max(loudness.max(), _TRIM_AMIN ** 2))
+    heard = np.flatnonzero(level > -top_db)
+    return wave[heard[0] * _TRIM_HOP:min(len(wave), (heard[-1] + 1) * _TRIM_HOP)]
 
 
-def ve_linear_mel_partials_np(wav_path: str, cfg: dict) -> np.ndarray:
-    """Unnormalized linear-power mel partials `[N_partials, partial_frames, mel_bins]` for VoiceEncoder.
-
-    Conforms to chatterbox-tts 0.1.6 `VoiceEncConfig` (`mel_power=2.0`, `mel_type=amp`,
-    `normalized_mels=False`) and `VoiceEncoder.embeds_from_wavs(..., trim_top_db=20)`:
-    zero `log10` and zero `[0, 1]` clipping. All DSP parameters read strictly from `cfg` (ZERO FALLBACK).
-    """
-    sr = _req_dsp_int(cfg, "sample_rate", ctx="ve_linear_mel")
-    mel_bins = _req_dsp_int(cfg, "mel_bins", "n_mels", ctx="ve_linear_mel")
-    n_fft = _req_dsp_int(cfg, "n_fft", ctx="ve_linear_mel")
-    hop = _req_dsp_int(cfg, "hop_length", ctx="ve_linear_mel")
-    win = int(cfg["win_length"]) if cfg.get("win_length") is not None else n_fft
-    partial_frames = _req_dsp_int(cfg, "partial_frames", ctx="ve_linear_mel")
-    partial_hop = _req_dsp_int(cfg, "partial_hop_frames", ctx="ve_linear_mel")
-    fmin = float(cfg["fmin"]) if cfg.get("fmin") is not None else 0.0
-    fmax = float(cfg["fmax"]) if cfg.get("fmax") is not None else float(sr / 2.0)
-
-    pcm = load_audio(wav_path, sr).astype(np.float32)
-    if cfg.get("trim_top_db") is not None:
-        pcm = _trim_silence_np(pcm, float(cfg["trim_top_db"]))
-    power = _stft_power(pcm, n_fft, hop, window=hann_window(win, periodic=True), pad_mode="reflect")
-    fb = mel_filters(sr, n_fft, mel_bins, htk=False, norm="slaney", fmin=fmin, fmax=fmax)
-    mel = (fb @ power).T.astype(np.float32)  # [T, mel_bins], unnormalized linear power mel
-
-    t_frames = mel.shape[0]
-    if t_frames < partial_frames:
-        pad = np.zeros((partial_frames - t_frames, mel_bins), dtype=np.float32)
-        return np.ascontiguousarray(np.concatenate([mel, pad], axis=0)[None])
-    step = max(1, partial_hop)
-    starts = list(range(0, t_frames - partial_frames + 1, step))
-    min_cov = float(cfg.get("min_coverage", 0.8))
-    tail_start = starts[-1] + step if starts else 0
-    if tail_start < t_frames and (t_frames - tail_start) >= int(round(partial_frames * min_cov)):
-        tail = mel[tail_start:]
-        pad = np.zeros((partial_frames - tail.shape[0], mel_bins), dtype=np.float32)
-        chunks = [mel[s:s + partial_frames] for s in starts] + [np.concatenate([tail, pad], axis=0)]
-    else:
-        chunks = [mel[s:s + partial_frames] for s in starts]
-    return np.ascontiguousarray(np.stack(chunks, axis=0), dtype=np.float32)
+def voice_encoder_windows(wave: np.ndarray, p: dict) -> np.ndarray:
+    """[windows, partial_frames, n_mels]: the power mel, no logarithm taken, of the sound without its silent ends, in
+    windows of `partial_frames` frames every `partial_hop_frames`; the last one is kept when the sound covers at least
+    `min_coverage` of it, zeros after the sound."""
+    window = hann_window(p["win_length"], periodic=True)
+    power = _stft_power(_trimmed(wave, p["trim_top_db"]), p["n_fft"], p["hop_length"], window=window, pad_mode="reflect")
+    filters = mel_filters(p["sample_rate"], p["n_fft"], p["n_mels"], htk=False, norm="slaney", fmin=p["fmin"],
+                          fmax=p["fmax"])
+    mel = (filters @ power).T
+    size, step = p["partial_frames"], p["partial_hop_frames"]
+    count, rest = divmod(max(len(mel) - size + step, 0), step)
+    if count == 0 or (rest + size - step) / size >= p["min_coverage"]:
+        count += 1
+    mel = np.pad(mel, ((0, max(0, size + step * (count - 1) - len(mel))), (0, 0)))
+    return np.stack([mel[i * step:i * step + size] for i in range(count)]).astype(np.float32)
 
 
-def kaldi_fbank_np(wav_path: str, cfg: dict) -> np.ndarray:
-    """Per-bin mean-centered Kaldi log-fbank `[1, T, mel_bins]` conforming to CAMPPlus `extract_feature`."""
-    sr = _req_dsp_int(cfg, "sample_rate", ctx="kaldi_fbank")
-    mel_bins = _req_dsp_int(cfg, "mel_bins", "n_mels", ctx="kaldi_fbank")
-    win_len = int(cfg["win_length"]) if cfg.get("win_length") is not None else int(round(sr * float(cfg.get("frame_length", 25.0)) / 1000.0))
-    hop_len = int(cfg["hop_length"]) if cfg.get("hop_length") is not None else int(round(sr * float(cfg.get("frame_shift", 10.0)) / 1000.0))
-    n_fft = int(cfg["n_fft"]) if cfg.get("n_fft") is not None else (1 << (win_len - 1).bit_length())
-    preemph = float(cfg.get("preemphasis", 0.97))
-    fmin = float(cfg.get("fmin", 20.0))
-    fmax = float(cfg["fmax"]) if cfg.get("fmax") is not None else float(sr / 2.0)
-
-    pcm = load_audio(wav_path, sr).astype(np.float64)
-    if len(pcm) < win_len:
-        pcm = np.pad(pcm, (0, win_len - len(pcm)))
-    n_frames = 1 + (len(pcm) - win_len) // hop_len
-    idx = np.arange(win_len)[None, :] + hop_len * np.arange(n_frames)[:, None]
-    frames = pcm[idx]
-    frames = frames - frames.mean(axis=1, keepdims=True)
-    if preemph > 0.0:
-        frames = np.concatenate([frames[:, :1] * (1.0 - preemph), frames[:, 1:] - preemph * frames[:, :-1]], axis=1)
-    povey = np.power(0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(win_len) / max(win_len - 1, 1)), 0.85)
-    frames = frames * povey[None, :]
-    spec = np.fft.rfft(frames, n=n_fft, axis=1)
-    power = (np.abs(spec) ** 2).T
-    fb = mel_filters(sr, n_fft, mel_bins, htk=True, norm=None, fmin=fmin, fmax=fmax)
-    log_fbank = np.log(np.maximum(fb @ power, 1e-10)).T
-    if cfg.get("center_per_bin", True):
-        log_fbank = log_fbank - log_fbank.mean(axis=0, keepdims=True)
-    return np.ascontiguousarray(log_fbank[None], dtype=np.float32)
+def speaker_fbank(wave: np.ndarray, p: dict) -> np.ndarray:
+    """[frames, n_mels]: Kaldi's log filterbank by the branch's own tool, each band less its mean when
+    `center_per_bin`."""
+    frame = int(p["sample_rate"] * p["frame_length"] * 0.001)
+    if p["n_fft"] != 1 << (frame - 1).bit_length():
+        raise RuntimeError(f"ZERO FALLBACK (red line 23): the speaker encoder's 'n_fft' = {p['n_fft']}, and Kaldi pads "
+                           f"a frame of {frame} samples to the next power of two.")
+    if len(wave) < frame:
+        raise RuntimeError(f"ZERO FALLBACK: the reference voice holds {len(wave)} samples, less than a frame of {frame}.")
+    kaldi_fbank, = branch_door.names("sound_tools", "", "kaldi_fbank")
+    bands = kaldi_fbank(wave, sample_rate=p["sample_rate"], mel_bins=p["n_mels"], frame_length_ms=p["frame_length"],
+                        frame_shift_ms=p["frame_shift"], low_freq=p["fmin"], high_freq=p["fmax"],
+                        preemphasis=p["preemphasis"], window=p["window"], snip_edges=p["snip_edges"],
+                        remove_dc_offset=p["remove_dc_offset"])
+    return bands - bands.mean(axis=0, keepdims=True) if p["center_per_bin"] else bands
 
 
-def whisper_log_mel_ref_np(wav_path: str, cfg: dict) -> Tuple[np.ndarray, int]:
-    """Whisper log-mel `[1, mel_bins, T]` + frame count `T` for speech_tokenizer reference audio."""
-    sr = _req_dsp_int(cfg, "sample_rate", ctx="whisper_log_mel")
-    mel_bins = _req_dsp_int(cfg, "mel_bins", "n_mels", ctx="whisper_log_mel")
-    n_fft = _req_dsp_int(cfg, "n_fft", ctx="whisper_log_mel")
-    hop = _req_dsp_int(cfg, "hop_length", ctx="whisper_log_mel")
-    pcm = load_audio(wav_path, sr).astype(np.float32)
-    max_sec = cfg.get("max_seconds")
-    if max_sec is not None and float(max_sec) > 0:
-        pcm = pcm[: int(round(float(max_sec) * sr))]
-    mel = whisper_log_mel(pcm, sr, n_fft, hop, mel_bins)
-    return np.ascontiguousarray(mel[None], dtype=np.float32), int(mel.shape[1])
+def sound_engine_mel(wave: np.ndarray, p: dict) -> np.ndarray:
+    """[mel_bins, frames]: the natural logarithm of the magnitude mel a flow decoder and its vocoder are trained on; the
+    sound is reflected by half of what a frame has over its hop, and no frame is centred past that."""
+    n_fft, hop, win = p["ref_n_fft"], p["ref_hop_length"], p["ref_win_length"]
+    reach, left = (n_fft - hop) // 2, (n_fft - win) // 2
+    if len(wave) <= reach:
+        raise RuntimeError(f"ZERO FALLBACK: the reference voice holds {len(wave)} samples; its mel needs more than {reach}.")
+    window = np.pad(hann_window(win, periodic=True), (left, n_fft - win - left))
+    power = _power(np.pad(wave.astype(np.float64), reach, mode="reflect"), n_fft, hop, window)
+    filters = mel_filters(p["ref_sample_rate"], n_fft, p["mel_bins"], htk=False, norm="slaney", fmin=p["ref_fmin"],
+                          fmax=p["ref_fmax"])
+    return np.log(np.maximum(filters @ np.sqrt(power + _MAGNITUDE_FLOOR), _LOG_FLOOR)).astype(np.float32)

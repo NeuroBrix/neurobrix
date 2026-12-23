@@ -99,8 +99,8 @@ neurobrix run [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
@@ -632,8 +632,8 @@ neurobrix calibrate [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
@@ -786,8 +786,8 @@ neurobrix drift [options]
 | `--input-image` `INPUT_IMAGE` | - | Input image path (vlm, img2img, inpainting, upscaler, multimodal) |
 | `--input-video` `INPUT_VIDEO` | - | Input video path for understanding (vlm/multimodal) |
 | `--mask-image` `MASK_IMAGE` | - | Inpainting mask image path (image inpainting mode) |
-| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (not wired in this version: refused by name) |
-| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path (refused unless container declares speaker_encoder + speech_tokenizer) |
+| `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
+| `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
 | `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |

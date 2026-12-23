@@ -25,9 +25,9 @@ def _torch(monkeypatch, version):
     monkeypatch.setattr(torch, "__version__", version)
 
 
-def test_the_extra_pins_exactly_the_constant_and_nothing_else():
+def test_the_extra_pins_exactly_the_two_constants_and_nothing_else():
     extra = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]["pytorch"]
-    assert extra == [f"torch=={_tv().VALIDATED_TORCH}"], extra
+    assert extra == [f"torch=={_tv().VALIDATED_TORCH}", _tv().TORCHAUDIO_REQUIREMENT], extra
 
 
 @pytest.mark.parametrize("version", ["2.12.0", "2.13.1", "2.15.0", "2.14.1", "2.1.0+cu126"])

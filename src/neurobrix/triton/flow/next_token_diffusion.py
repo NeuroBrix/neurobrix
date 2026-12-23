@@ -46,7 +46,7 @@ from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_
 from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
+    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -345,31 +345,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
     def _head_forward(self, noisy_images, timesteps, condition) -> Tensor:
         out = self.ctx.executors[self.HEAD].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition})
-        return self._require(out, self.HEAD)
+        return sole_output(out, self.HEAD)
 
     def _connector(self, comp_name, x_np) -> Tensor:
         """[B,T,D] -> [B,T,H], the creator's connectors' own form."""
         executor = self.ctx.executors[comp_name]
         out = executor.run({sole_input_name(executor, comp_name): Tensor.from_numpy(x_np.astype(np.float32))})
-        return self._require(out, comp_name)
-
-    # ─── helpers ───────────────────────────────────────────────────────────────
-    def _require(self, out, comp_name: str) -> Tensor:
-        t = self._primary(out)
-        if t is None:
-            raise RuntimeError(f"ZERO FALLBACK: {comp_name} produced no tensor output.")
-        return t
-
-    @staticmethod
-    def _primary(out):
-        if isinstance(out, Tensor):
-            return out
-        if isinstance(out, dict):
-            for k in ("last_hidden_state", "output", "output_0"):
-                if k in out and isinstance(out[k], Tensor):
-                    return out[k]
-            for v in out.values():
-                if isinstance(v, Tensor):
-                    return v
-            return None
-        return out
+        return sole_output(out, comp_name)

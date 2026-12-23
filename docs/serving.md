@@ -445,7 +445,7 @@ name. An endpoint the loaded family does not serve answers 409 `model_does_not_s
 | `POST /v1/completions` | `llm` | the raw prompt, no chat template |
 | `POST /v1/images/generations` | a family with a prompt-only mode that writes an image (`image`, a multimodal family's `image` mode) | `data[].b64_json` (PNG); `size` = `WIDTHxHEIGHT`; `n` images, `seed`, `seed+1`, ...; extensions `steps`, `guidance_scale` |
 | `POST /v1/audio/speech` | a family with a prompt-only mode that writes audio (`tts`) | `input` spoken with `voice` as the speaker; the body is WAV |
-| `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart); `audio_llm` needs `prompt`, its instruction; `response_format` `json` or `text` |
+| `POST /v1/audio/transcriptions` | a family that answers an audio input with text (`stt`, `audio_llm`) | the uploaded `file` (multipart), a sound file: the sound track of a video is not read; `audio_llm` needs `prompt`, its instruction, and a Whisper model takes it as a text the recording continues; `response_format` `json` or `text` |
 | `POST /v1/embeddings` | a family declaring an `embedding` output - none today | refused by name |
 
 Every request names the loaded model in `model`; another name answers 404 `model_not_found`. The response header
@@ -453,6 +453,11 @@ Every request names the loaded model in `model`; another name answers 404 `model
 socket's `cancel` stops it, and a client that disconnects stops it at the next token (`orphaned`).
 
 ### What is read, what is refused
+
+An option of the engine that the loaded model, or the mode the request runs in, does not read (`negative_prompt`,
+`strength`, `input_image`, `reference_audio`, `language`, `enable_thinking`, ...) is ignored, and the daemon's log says
+so in one line that names the option and the model. An input the model cannot run without is refused (400, `param` names
+it): `input_image` for a model that makes its video from an image.
 
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),

@@ -17,7 +17,6 @@ core/flow/audio_utils.preprocess_audio_input (torch boundary wrap); the triton
 flows call preprocess_audio_input_np here (numpy → NBXTensor). Both now share the
 same DSP core (mel_dsp.py).
 """
-from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
@@ -31,11 +30,9 @@ from neurobrix.core.module.audio.mel_dsp import (
     fixed_window_mels,
     frozen_dim_padding,
     time_extent,
-    whisper_seek_context,
-    whisper_window_mel,
 )
 from neurobrix.triton.core.flow.audio_utils import postprocess_text_output as postprocess_text_output_np
-from neurobrix.core.flow.audio_utils import get_component_input_shape, requested_voice, shipped_voices
+from neurobrix.core.flow.audio_utils import get_component_input_shape, model_config_path, requested_voice, shipped_voices
 from neurobrix.core.module.audio.voice_index import index_of
 from nbxtensor.io import read_stored_constants
 import logging
@@ -50,17 +47,6 @@ _log = logging.getLogger(__name__)
 # torch-free helpers (core/flow/audio_utils imports no torch either: the readers
 # identical there - input shape, text decode - are imported from it above)
 # ---------------------------------------------------------------------------
-
-
-def _model_config_path(ctx) -> Path:
-    nbx_path = Path(ctx.nbx_path_str)
-    for subdir in ["modules/processor", "modules/tokenizer"]:
-        cand = nbx_path / subdir
-        if cand.exists():
-            return cand
-    raise RuntimeError(
-        "Cannot find model config path. Expected modules/processor/ or "
-        "modules/tokenizer/ inside the .nbx.")
 
 
 # g2p is NeuroBrix-internal (ZO-3): text→IPA via the espeak-distilled lexicon
@@ -195,8 +181,6 @@ def fit_features(feats: np.ndarray, input_shape, preprocessing: str) -> np.ndarr
 
 def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> None:
     """Load audio + extract features in numpy, bind as NBXTensor (no torch)."""
-    find_model_config_path = _model_config_path
-
     input_config = audio_config.get("input", {})
     audio_path = ctx.variable_resolver.resolved.get("global.audio_path")
     if audio_path is None:
@@ -206,7 +190,7 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
 
     first_comp = stages[0]["component"] if stages else None
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = audio_front_end(Path(find_model_config_path(ctx)))
+    front = audio_front_end(model_config_path(ctx.nbx_path_str))
     preprocessing = front["type"]
 
     _log.debug(f"   [Audio·np] Loading: {audio_path}")
@@ -214,33 +198,14 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
     def _fit(feats):
         return fit_features(feats, input_shape, preprocessing)
 
-    # Long-form (D-STT-LONGFORM-CHUNKING, R30 mirror of the torch
-    # path): audio longer than the whisper-class window runs the
-    # vendor's timestamp-seek algorithm (rules in
-    # core/module/audio/stt_longform.py); the flow builds each window's
-    # mel on demand from this context. One window == the exact
-    # pre-change path. NBX_DISABLE_STT_CHUNKING=1 = truncating path.
     import os as _os_sw
-    ctx._stt_seek = None
     feats = valid = None
-    # Only the encoder_decoder flow consumes the seek context (the
-    # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
     _flow_type = ctx.pkg.topology.get("flow", {}).get("type")
-    if (preprocessing == "whisper_mel" and _flow_type == "encoder_decoder"
-            and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
-        _seek = whisper_seek_context(str(audio_path), front)
-        if _seek is not None:
-            def _build(mel_np):
-                _set_device_for(ctx)   # the encoder's device, explicitly, every window
-                return Tensor.from_numpy(_fit(mel_np))
-            _seek["build"] = _build
-            ctx._stt_seek = _seek
-            feats = _fit(whisper_window_mel(_seek, 0))
     # Audio-LLM long-form (D-AUDIOLLM-LONGFORM) - R33 mirror of the compiled
     # `preprocess_audio_input`: the recording's fixed 30 s windows (numpy)
     # go on ctx._audio_windows as NBXTensors; window 0 is the classic input.
     ctx._audio_windows = None
-    if (feats is None and preprocessing == "whisper_mel"
+    if (preprocessing == "whisper_mel"
             and _flow_type == "audio_llm"
             and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"):
         _wins = fixed_window_mels(str(audio_path), front)
@@ -252,7 +217,6 @@ def preprocess_audio_input_np(ctx, audio_config: Dict, stages: List[Dict]) -> No
         feats, valid = extract_features_np(front, str(audio_path), input_shape)
         feats = _fit(feats)
     _log.debug("%s", f"   [Audio·np] Features: {tuple(feats.shape)} ({preprocessing})"
-                     + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
 
     # Place the feature tensor on the encoder's device (Tensor.from_numpy uses

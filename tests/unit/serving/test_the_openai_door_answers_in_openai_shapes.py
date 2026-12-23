@@ -56,6 +56,12 @@ class PieceTokenizer:
     opening = ""
 
 
+def _package(family, cache_path, defaults):
+    """The loaded container's members a request's options are read on."""
+    return SimpleNamespace(cache_path=cache_path, defaults=defaults, topology={"flow": {}},
+                           manifest={"model_name": "fake-model", "family": family})
+
+
 class FakeEngine:
     model_name = "fake-model"
 
@@ -74,11 +80,11 @@ class FakeEngine:
     _session = None
     hardware_id = "none"
     mode = "compiled"
-    package = SimpleNamespace(cache_path="/nonexistent-container", defaults={})   # no voicepacks: no voice to choose
 
     def __init__(self, family="llm", pieces=("Hello", " world", "."), special=(), template="", answer=None,
                  opening="", step_s=STEP_S):
         self.family = family
+        self.package = _package(family, "/nonexistent-container", {"voice": "af_heart", "voices": ["af_heart"]})
         self.tokenizer = PieceTokenizer(pieces, special)
         self.tokenizer.opening = opening
         self.template = template
@@ -603,7 +609,7 @@ def test_speech_without_a_voice_the_model_needs_is_a_400_naming_voice(make, tmp_
     for name in ("af_heart", "bm_lewis"):
         (tmp_path / "modules" / "voices" / f"{name}.pt").write_bytes(b"")
     engine = FakeEngine(family="tts")
-    engine.package = SimpleNamespace(cache_path=str(tmp_path), defaults={})
+    engine.package = _package("tts", str(tmp_path), {})
     _, base = make(engine)
     _assert_error(*_post(base + "/v1/audio/speech", {"model": "fake-model", "input": "hello"})[:2], 400,
                   param="voice")

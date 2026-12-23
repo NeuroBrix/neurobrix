@@ -129,14 +129,6 @@ def test_the_loop_reads_the_convention_from_the_denoiser_s_profile(tmp_path):
     assert (value, dtype, list_spec, conv) == (pytest.approx(0.25), "float32", None, FLUX)
 
 
-def test_the_vae_decodes_the_latents_scaled_and_shifted_as_declared():
-    """The unified image leg hands the VAE `latents / scaling_factor + shift_factor`, the shift only when declared."""
-    from neurobrix.core.flow.image_gen import decoded_latents
-    z = np.array([0.5, -1.0])
-    np.testing.assert_allclose(decoded_latents(z, {"scaling_factor": 0.5, "shift_factor": 0.25}), [1.25, -1.75])
-    np.testing.assert_allclose(decoded_latents(z, {"scaling_factor": 0.5, "shift_factor": None}), [1.0, -2.0])
-
-
 def test_no_engine_file_guesses_a_step_convention():
     from pathlib import Path
     src = Path(DS.__file__).resolve().parents[3]

@@ -73,18 +73,10 @@ def test_a_conditioning_photo_is_turned_before_it_is_fitted_and_measured(lying, 
     assert asked == [(6, 4) if turned else (4, 6)]
 
 
-@pytest.mark.parametrize("turned", [True, False])
-def test_the_view_of_an_image_encoder_is_turned(lying, turned):
-    clip = {"size": 4, "crop_size": 4, "image_mean": [0, 0, 0], "image_std": [1, 1, 1], "exif_transpose": turned}
-    view = image_dsp.clip_centercrop_np(str(lying), clip)[0]
-    assert (view[:, 0].mean() < view[:, -1].mean() - 0.5) == turned
-
-
 def test_a_container_that_does_not_say_is_refused_by_name(lying, tmp_path):
     root = _container(tmp_path / "c", dict(UPSCALER))
     for read in (lambda: input_processor.load_upscale_image(str(lying), root),
-                 lambda: input_processor.input_photo_size(root, str(lying)),
-                 lambda: image_dsp.clip_centercrop_np(str(lying), {"size": 4})):
+                 lambda: input_processor.input_photo_size(root, str(lying))):
         with pytest.raises(ContractRefusal, match="exif_transpose"):
             read()
     with pytest.raises(RuntimeError, match="exif_transpose"):

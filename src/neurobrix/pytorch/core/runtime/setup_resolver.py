@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
-from neurobrix.pytorch.torch_version import VALIDATED_TORCH
+from neurobrix.pytorch.torch_version import TORCHAUDIO_REQUIREMENT, VALIDATED_TORCH
 from neurobrix.core.runtime.setup_resolver import DetectedDevice, HardwareProbe, INTEL_MAC_REFUSAL_REASON, OTHER_BRANCH, SetupPlan, TRITON_NEEDS_A_DEVICE, TRITON_NEEDS_A_DEVICE_REMEDY, desired_backend_for, parse_ver, prerelease_python_refusal, select_primary_device, accelerators, cuda_arch_runnable, is_intel_mac, load_runtime_matrix, provision_remedy, python_not_used_line  # this file's pure names: one object, shared state
 
 
@@ -160,7 +160,7 @@ def resolve_runtime_plan(probe: HardwareProbe, matrix: Optional[Dict[str, Any]] 
     return SetupPlan(
         default_branch=default_branch, target_branch="pytorch", action="install_pytorch",
         hardware_summary=hw_summary, summary_line=summary, torch_version=rel, build_tag=tag,
-        backend=desired_backend, index_url=idx_url, pip_spec=pip_spec,
+        backend=desired_backend, index_url=idx_url, pip_spec=pip_spec, pypi_spec=TORCHAUDIO_REQUIREMENT,
         install_command=(sys.executable, "-I", "-m", "pip", "install", pip_spec, "--index-url", idx_url),
         expected_arch=primary.arch,
     )

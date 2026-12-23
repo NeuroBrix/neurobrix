@@ -42,7 +42,6 @@ wrapper	src/neurobrix/cli/commands/registry.py	_strip_build_stamp	a named rule (
 wrapper	src/neurobrix/cli/commands/registry.py	download_resumable(chunk_size)	a test seam: the download tests pass small chunks to exercise resumption without megabytes
 wrapper	src/neurobrix/cli/commands/run.py	_rt	the one door for every runtime dimension (request -> container defaults -> family config -> refusal), 8 callers
 wrapper	src/neurobrix/cli/json_out.py	close	the writer's close of the JSON-lines protocol its callers hold
-wrapper	src/neurobrix/core/components/handlers/transformer_handler.py	get_latent_scale	the override of the handler interface (core/components/base.py) the executor calls
 wrapper	src/neurobrix/core/config/system.py	get_prism_defaults	a defensive copy of the defaults (3 callers): a caller editing it never edits the table
 wrapper	src/neurobrix/core/module/scheduler/config.py	SchedulerConfigError	a named refusal: its type says what was refused, to the reader and to a caller that catches it
 wrapper	src/neurobrix/core/module/tokenizer/factory.py	decode	the tokenizer protocol's decode, called by name on whichever tokenizer the container names

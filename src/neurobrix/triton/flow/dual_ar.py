@@ -8,7 +8,7 @@ No torch imports in hot path.
 """
 
 from neurobrix.core.runtime.run_seed import seed_of
-from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
+from neurobrix.core.flow.audio_utils import (bind_waveform, dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
                                               dual_ar_sampling, creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
@@ -250,8 +250,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._decode_codes(codes_np, comp_name, stages, max_tokens)
 
         # -- Step 5: Output waveform --
-        from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
-        postprocess_audio_output(self.ctx)
+        bind_waveform(self.ctx.variable_resolver.resolved, stages[-1]["component"])
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
@@ -283,10 +282,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # -- Step 4: Codec decoder (forward stages) --
             for stage in stages[1:]:
                 codec_name = stage["component"]
-                if codec_name not in self.ctx.executors:
-                    _log.debug(f"   [{codec_name}] Skipped (not in executors)")
-                    continue
-
                 _log.debug(f"   [{codec_name}] Running forward pass...")
                 codec_start = time.perf_counter()
                 self._ensure_weights_loaded(codec_name)

@@ -87,6 +87,12 @@ dependencies = [
     "opencv-python-headless>=4.5.0",
     "soundfile>=0.12.0",
     "imageio-ffmpeg>=0.4.0",
+    # The rate change of a sound with the library the model's creator calls (container contract `sound_loading`
+    # `resampler`), both branches: soxr, and resampy (minicpmo-utils 1.0.6 pins librosa 0.9.0, whose default it is).
+    # Each only where its wheels are published (resampy: where numba's are), recorded and checked by
+    # tests/unit/packaging; elsewhere a sound at the model's own rate is read, and another rate is refused by name.
+    "soxr>=1.2.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'darwin' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+    "resampy>=0.4.3; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'win32' and platform_machine == 'ARM64' and python_version >= '3.12' and python_version < '3.15')",
     # Registry + CLI
     "requests>=2.28.0",
     "tqdm>=4.65.0",
@@ -101,7 +107,11 @@ dependencies = [
 # but pip cannot select that build from PyPI: run `pip install neurobrix` then `neurobrix setup --branch pytorch`
 # so setup selects and installs the matching torch==2.14.0 build for the machine.
 # The macOS wheel of 2.14.0 comes from PyPI (Apple silicon, macOS 14 or newer).
-pytorch = ["torch==2.14.0"]
+# torchaudio: the rate change and the filterbank of the creators who call it; its wheels hold for every later torch.
+pytorch = [
+    "torch==2.14.0",
+    "torchaudio>=2.11.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
+]
 # psutil: the gate harness (tools/regression_matrix.py) reads a cell's process tree with it, and its tests
 # need it; the runtime engine does not import it (the host is read by core/host_memory.memory_state).
 # imageio: the harness's judge reads a video's size and frames with it (tools/judge_artefact.video_degeneracy);

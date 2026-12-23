@@ -46,7 +46,7 @@ class InputResolver:
             connections_index: Pre-indexed connections {comp: {input: [sources]}}
             topology: Full topology dict for loop definitions
             loop_id: Current loop identifier for timestep resolution
-            executors: Component executors (for graph-input fallback resolution)
+            executors: Component executors (the graph of a component no connection names)
         """
         self._variable_resolver = variable_resolver
         self._connections_index = connections_index
@@ -65,9 +65,6 @@ class InputResolver:
         Connections are enriched at import time from graph inputs, so runtime
         uses the same resolve_source_chain() for all models.
 
-        FALLBACK RESOLUTION: If no connections declared but component interface
-        specifies inputs, try to resolve from variable_resolver.resolved.
-
         Args:
             comp_name: Name of component to resolve inputs for
 
@@ -80,48 +77,17 @@ class InputResolver:
         if self._connections_index.get(comp_name):
             return self._resolve_declared_connections(comp_name)
 
-        # FALLBACK: If no connections, try to resolve from variable_resolver.resolved
-        # This handles cases where tokenization stores input_ids/attention_mask,
-        # or flow handlers set inputs directly (tts_llm, audio_llm, etc.)
-        comp_info = self._topology.get("components", {}).get(comp_name, {})
-        interface_inputs = comp_info.get("interface", {}).get("inputs", [])
-
-        if interface_inputs:
-            resolved = {}
-            for input_name in interface_inputs:
-                # Try multiple resolution paths
-                for key in [input_name, f"global.{input_name}"]:
-                    if key in self._variable_resolver.resolved:
-                        resolved[input_name] = self._variable_resolver.resolved[key]
-                        break
-            if resolved:
-                return resolved
-
-        # FALLBACK 2: Check graph inputs against variable resolver.
-        # Flow handlers (tts_llm, audio_llm) set inputs directly in the resolver.
-        # Look up the component's graph input names and resolve them.
-        if hasattr(self, '_executors'):
-            executor = self._executors.get(comp_name)
-        else:
-            executor = None
-        if executor is not None:
-            dag = getattr(executor, '_dag', None)
-            if dag:
-                resolved = {}
-                for _tid, spec in dag.get("tensors", {}).items():
-                    input_name = spec.get("input_name")
-                    if input_name:
-                        for key in [input_name, f"global.{input_name}",
-                                    f"{comp_name}.{input_name}"]:
-                            if key in self._variable_resolver.resolved:
-                                resolved[input_name] = self._variable_resolver.resolved[key]
-                                break
-                if resolved:
-                    return resolved
-
-        # Component has no declared inputs - may use global defaults
-        return {}
-
+        # A component the topology connects to nothing is run by its flow, which binds each input under the name the
+        # component's graph gives it.
+        dag = getattr(self._executors.get(comp_name), "_dag", None) or {}
+        bound = {}
+        for spec in dag.get("tensors", {}).values():
+            name = spec.get("input_name")
+            for key in (f"{comp_name}.{name}", f"global.{name}") if name else ():
+                if key in self._variable_resolver.resolved:
+                    bound[name] = self._variable_resolver.resolved[key]
+                    break
+        return bound
 
     def _resolve_declared_connections(self, comp_name: str) -> Dict[str, Any]:
         resolved = {
