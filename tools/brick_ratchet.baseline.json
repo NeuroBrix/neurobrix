@@ -808,7 +808,7 @@
    ]
   },
   "modules": {
-   "src/neurobrix/core/runtime/graph_executor.py": 1513,
+   "src/neurobrix/core/runtime/graph_executor.py": 1511,
    "src/neurobrix/pytorch/core/runtime/graph/compiled_sequence.py": 2121,
    "src/neurobrix/pytorch/prism/autodetect.py": 1736,
    "src/neurobrix/pytorch/prism/solver.py": 5141,
@@ -846,7 +846,7 @@
    "src/neurobrix/triton/strategies/pipeline_parallel.py <- neurobrix.triton.strategies.block_scatter._nbx_device_str",
    "src/neurobrix/triton/vace_control_conditioning.py <- neurobrix.triton.i2v_conditioning._to_channels_first"
   ],
-  "reach": 304,
+  "reach": 303,
   "sep_c_copy": {
    "functions": {}
   },

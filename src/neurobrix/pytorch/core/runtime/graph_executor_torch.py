@@ -14,6 +14,7 @@ after it, `execute_moe_fused` for a fused MoE op, `dump_tids` on request) -> `_g
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -110,6 +111,18 @@ def placement_torch_dtype(self):
     component never meets operands of two dtypes."""
     compute_dtype = _dtype_config.get_torch_dtype(self.dtype)
     return _dtype_engine.compute_dtype_for_placement(getattr(self, "device", ""), compute_dtype)
+
+
+def accumulation_dtype(self, dtype):
+    """`GraphExecutor.accumulation_dtype` on this branch."""
+    return self._dtype_engine.accumulation_dtype(dtype)
+
+
+def stored_dtypes(self, shape_of, seams) -> Dict[str, torch.dtype]:
+    """`GraphExecutor.stored_dtypes` on this branch: of the DtypeEngine this executor runs with."""
+    if "_unpinned" not in self.__dict__:       # before the plan pins an op
+        self._unpinned = (copy.deepcopy(self._dag), self._dtype_engine.precision_contract())
+    return self._dtype_engine.stored_dtypes(*self._unpinned, self.mode, shape_of, seams)
 
 
 def array_to_engine(self, t):

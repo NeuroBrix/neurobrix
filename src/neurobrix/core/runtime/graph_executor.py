@@ -36,7 +36,6 @@ from neurobrix.core.runtime.host_held import decoded_constants_of
 from neurobrix.core.runtime.input_extents import refuse_other_extents
 from neurobrix.core.runtime.stored_constants import StoredConstants, place_constants, refuse_unplaceable, spec_float32_array
 from neurobrix.core.module.temporal_stream_runner import ParkedTensor
-import copy
 import json
 import time
 
@@ -218,8 +217,6 @@ class GraphExecutor:
     #: Ops a plan pins at the accumulator width (`pin_fp32_ops`): computed in fp32 with an fp32
     #: output in every mode, merged into the contract `precision_contract` hands every engine.
     _plan_fp32_pins: frozenset = frozenset()
-    #: (graph, precision contract) as they were before the plan's first pin and the first compile (`stored_dtypes`)
-    _unpinned: Optional[tuple] = None
     #: The executor whose COMPONENT state this one loads under: the runtime resolution the
     #: runtime sets per request (`set_runtime_resolution`, on the component's executor only) and
     #: the component handler the factory attaches to it. A `layer_streaming` piece is built by the
@@ -714,8 +711,7 @@ class GraphExecutor:
                 self._weights[weight_name] = self._maybe_to_nbx(tensor)
                 computed_count += 1
             elif method == "traced_buffer":
-                side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
-                arr = spec_float32_array(side, spec, weight_name, stored)
+                arr = spec_float32_array(self._engine_side(), spec, weight_name, stored)
                 if arr is None:
                     raise RuntimeError(
                         f"ZERO FALLBACK: traced_buffer spec for '{weight_name}' "
@@ -861,13 +857,12 @@ class GraphExecutor:
         runtime_seq = runtime_grid_h * runtime_grid_w
 
         import numpy as np
-        side = self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
         eff_spec = spec if spec is not None else ({"traced_data": built_data} if built_data is not None else None)
         same_grid = (built_grid_h == runtime_grid_h and built_grid_w == runtime_grid_w)
         if same_grid and weight_name in self._weights:
             return self._weights[weight_name]
         built_np = spec_float32_array(
-            side, eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
+            self._engine_side(), eff_spec, weight_name, stored, executor=self, fallback_shape=(1, built_seq, embed_dim)
         )
         if built_np is not None:
             built_np = built_np.reshape(1, built_seq, embed_dim)
@@ -1299,6 +1294,10 @@ class GraphExecutor:
                                f"Triton branch's (modes {sorted(_branch_door.TRITON_MODES)}); mode {self.mode!r} "
                                "runs the PyTorch branch")
         return _branch_door.module("core", "runtime.graph_executor_triton", mode=self.mode)
+
+    def _engine_side(self):
+        """The executor module of the branch this executor's mode runs."""
+        return self._triton_side() if self.mode in _branch_door.TRITON_MODES else self._torch_side()
 
     def _should_enable_amp(self) -> bool:
         """Determine whether AMP should be enabled for this component.
@@ -2798,8 +2797,7 @@ class GraphExecutor:
         `DtypeEngine` in compiled and sequential, the `TritonDtypeEngine` in the Triton modes,
         torch-free there - R33). Asked by a stretch run in slices of a token axis
         (`pytorch/strategies/chunked_piece`) where it joins the slices of a contraction."""
-        return (self._triton_side().accumulation_dtype(self, dtype) if self.mode in _branch_door.TRITON_MODES
-                else self._dtype_engine.accumulation_dtype(dtype))
+        return self._engine_side().accumulation_dtype(self, dtype)
 
     def stored_dtypes(self, shape_of, seams):
         """{tensor id: the dtype the next run would store it in without the plan's pins}, answered before that run by the
@@ -2807,13 +2805,7 @@ class GraphExecutor:
         (`runtime_widths.runtime_dtypes`). `shape_of(tid)` gives a tensor's shape at that run, `seams` {input tid: dtype
         name} what a seam input arrives in. Asked by a stretch run in slices, which pins its contractions before it
         launches one: of the graph and the contract as they were at the first asking, which a pin and a compile change."""
-        triton = self.mode in _branch_door.TRITON_MODES
-        if self._unpinned is None:
-            self._unpinned = (copy.deepcopy(self._dag), (self._triton_side().unpinned_contract(self) if triton
-                                                         else self._dtype_engine.precision_contract()))
-        dag, contract = self._unpinned
-        return (self._triton_side().stored_dtypes(self, dag, contract, shape_of, seams) if triton
-                else self._dtype_engine.stored_dtypes(dag, contract, self.mode, shape_of, seams))
+        return self._engine_side().stored_dtypes(self, shape_of, seams)
 
     def pin_fp32_ops(self, uids) -> None:
         """From the next run on, the ops `uids`, and no other a plan pinned, compute in fp32 and keep an fp32 output, in every

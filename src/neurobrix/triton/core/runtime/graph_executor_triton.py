@@ -4,6 +4,7 @@ through the branch door (`self._triton_side()`). Zero `torch` import (Red Line A
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -116,17 +117,14 @@ def accumulation_dtype(self, dtype):
     return eng.accumulation_dtype(dtype)
 
 
-def unpinned_contract(self) -> tuple:
-    """The component's precision contract, asked before the plan pins an op and before the sequence is compiled."""
-    return self.precision_contract(parse_dtype(self.dtype).name)
-
-
-def stored_dtypes(self, dag, contract: tuple, shape_of, seams) -> Dict[str, DType]:
-    """`GraphExecutor.stored_dtypes` on this branch: of an engine built as both Triton modes build theirs, under
-    `contract` (`unpinned_contract`)."""
+def stored_dtypes(self, shape_of, seams) -> Dict[str, DType]:
+    """`GraphExecutor.stored_dtypes` on this branch: of an engine built as both Triton modes build theirs."""
     from neurobrix.core.config.loader import get_vendor_config
     from neurobrix.triton.dtype import TritonDtypeEngine
     compute = parse_dtype(self.dtype)
+    if "_unpinned" not in self.__dict__:       # before the plan pins an op and before the sequence is compiled
+        self._unpinned = (copy.deepcopy(self._dag), self.precision_contract(compute.name))
+    dag, contract = self._unpinned
     eng = TritonDtypeEngine(compute, has_native_bf16=has_native_bf16(), graph_dtype=dag.get("torch_dtype"),
                             stores_fp64=self._triton_stores_fp64())
     eng.set_precision_contract(*contract)
