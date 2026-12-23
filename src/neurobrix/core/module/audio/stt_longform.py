@@ -84,32 +84,6 @@ def _resolve_stt_control_token(name: str, table, tokenizer, *, kind: str) -> int
     )
 
 
-def _container_declares_multilingual(defaults: dict, tokenizer) -> bool:
-    if isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]:
-        return True
-    if _lookup_special_token_id("<|en|>", tokenizer) is not None:
-        return True
-    if any(int(pos) == 1 and tid is not None for pos, tid in (defaults.get("forced_decoder_ids") or [])):
-        return True
-    return False
-
-
-def refuse_unsupported_stt_language_task(resolved: dict, defaults: dict, flow_name: str) -> None:
-    """Honesty gate for monolingual STT flows (CTC/RNNT/TDT) that declare no language/task tokens."""
-    lang = (resolved.get("global.language") or resolved.get("language") or "").strip()
-    task = (resolved.get("global.task") or resolved.get("task") or "").strip().lower()
-    if lang and not (isinstance(defaults.get("language_tokens"), dict) and defaults["language_tokens"]):
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {lang!r} is not supported by this {flow_name} container "
-            f"(no language_tokens declared in runtime/defaults.json)."
-        )
-    if task == "translate" and not (isinstance(defaults.get("task_tokens"), dict) and "translate" in defaults["task_tokens"]):
-        raise RuntimeError(
-            f"ZERO FALLBACK: --task translate is not supported by this {flow_name} container "
-            f"(no translate task_tokens declared in runtime/defaults.json)."
-        )
-
-
 def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
                        *, timestamps: bool, language: Optional[str] = None,
                        task: Optional[str] = None, tokenizer=None) -> Dict[int, int]:
@@ -131,11 +105,6 @@ def whisper_forced_map(defaults: dict, ts_ids: Optional[Tuple[int, int]],
     if language is not None and str(language).strip():
         lang_norm = str(language).strip().lower()
         if lang_norm == "auto":
-            if not _container_declares_multilingual(defaults, tokenizer):
-                raise RuntimeError(
-                    "ZERO FALLBACK: --language auto requires a multilingual container "
-                    "(no language tokens declared in tokenizer or runtime/defaults.json)."
-                )
             forced.pop(1, None)
         else:
             forced[1] = _resolve_stt_control_token(

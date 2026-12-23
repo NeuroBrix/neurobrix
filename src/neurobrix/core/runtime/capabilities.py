@@ -181,13 +181,16 @@ def _read_tokenizer_special_tokens(root: Path, tokenizer) -> List[str]:
 
 
 def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[str, Any],
-                      has_vae_enc: bool) -> Dict[str, Any]:
+                      has_vae_enc: bool, root: Path) -> Dict[str, Any]:
     modes_cfg = family_cfg.get("modes") or {}
     raw_supported = list(modes_cfg.get("supported") or [])
     img2img_ok = _supports_img2img(family, topology, has_vae_enc)
     v2v_ok = _supports_v2v(family, topology, has_vae_enc)
+    refused = _video_modes_refused(root, topology) if family == "video" else ()
     supported: List[str] = []
     for mode in raw_supported:
+        if mode in refused:
+            continue
         if build_refuses_mode(topology, mode):
             continue
         if mode in ("img2img", "inpainting") and not img2img_ok:
@@ -196,11 +199,22 @@ def _modes_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[st
             continue
         supported.append(mode)
     declared_default = modes_cfg.get("default")
-    default_mode = declared_default if declared_default in supported else None
+    default_mode = declared_default if declared_default in supported else (
+        "i2v" if declared_default in refused and "i2v" in supported else None)
     return {"supported": supported, "default": default_mode}
 
 
-def _extract_flags(raw: Any) -> List[str]:
+def _video_modes_refused(root: Path, topology: Dict[str, Any]) -> Sequence[str]:
+    """Of a video model's modes, the one its denoiser's image conditioning leaves out: from the prompt alone when an
+    image is required, from an image when it takes none."""
+    from neurobrix.core.runtime.resolution.i2v_spec import image_required, takes_an_image
+    if image_required(root, topology, str(root)):
+        return ("t2v",)
+    return () if takes_an_image(root, topology, str(root)) else ("i2v",)
+
+
+def declared_flags(raw: Any) -> List[str]:
+    """The flags of a family file's `inputs` entries: a flag, a list of alternatives, or a {"flag": ...} block."""
     out: List[str] = []
     if isinstance(raw, str):
         out.append(raw)
@@ -210,17 +224,17 @@ def _extract_flags(raw: Any) -> List[str]:
             out.append(f)
     elif isinstance(raw, (list, tuple)):
         for item in raw:
-            out.extend(_extract_flags(item))
+            out.extend(declared_flags(item))
     return out
 
 
 def _required_inputs_for_mode(family_cfg: Dict[str, Any], default_mode: Optional[str]) -> List[str]:
     inp_cfg = family_cfg.get("inputs") or {}
-    req_flags = _extract_flags(inp_cfg.get("required"))
+    req_flags = declared_flags(inp_cfg.get("required"))
     if default_mode and isinstance(inp_cfg.get("by_mode"), dict):
         mode_req = (inp_cfg["by_mode"].get(default_mode) or {}).get("required")
         if mode_req is not None:
-            req_flags = _extract_flags(mode_req)
+            req_flags = declared_flags(mode_req)
     req: List[str] = []
     for f in req_flags:
         mod = _FLAG_TO_MODALITY.get(f)
@@ -234,10 +248,10 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
                        has_ref_audio: bool, default_mode: Optional[str],
                        supported_modes: Sequence[str]) -> Dict[str, Any]:
     inp_cfg = family_cfg.get("inputs") or {}
-    all_flags = set(_extract_flags(inp_cfg.get("required"))) | set(_extract_flags(inp_cfg.get("optional")))
+    all_flags = set(declared_flags(inp_cfg.get("required"))) | set(declared_flags(inp_cfg.get("optional")))
     for m_cfg in (inp_cfg.get("by_mode") or {}).values():
         if isinstance(m_cfg, dict):
-            all_flags |= set(_extract_flags(m_cfg.get("required"))) | set(_extract_flags(m_cfg.get("optional")))
+            all_flags |= set(declared_flags(m_cfg.get("required"))) | set(declared_flags(m_cfg.get("optional")))
     flow = topology.get("flow") or {}
     comp_low = {c.lower() for c in components}
     has_vision = any(k in comp_low for k in ("vision_encoder", "vpm", "visual", "vision_tower")) or bool(flow.get("vlm"))
@@ -254,7 +268,8 @@ def _inputs_descriptor(family: str, family_cfg: Dict[str, Any], topology: Dict[s
         "video": bool(video_ok),
         "audio": bool(audio_ok),
         "reference_audio": bool(has_ref_audio),
-        "required": _required_inputs_for_mode(family_cfg, default_mode),
+        "required": _required_inputs_for_mode(family_cfg, default_mode) + (
+            ["image"] if family == "video" and "t2v" not in supported_modes else []),
     }
 
 
@@ -278,7 +293,7 @@ def _voices_capabilities(root: Path, defaults: Dict[str, Any], has_ref_audio: bo
     }
 
 
-def _stt_capabilities(family: str, root: Path, defaults: Dict[str, Any], tokenizer) -> Dict[str, Any]:
+def stt_capabilities(family: str, root: Path, defaults: Dict[str, Any], tokenizer) -> Dict[str, Any]:
     if family not in ("stt", "audio_llm"):
         return {"supported": False, "languages": [], "supports_auto_language": False, "tasks": []}
 
@@ -357,7 +372,7 @@ def _controls_descriptor(
             "default": bool(thinking_default) if isinstance(thinking_default, bool) else None,
         },
         "voices": _voices_capabilities(root, defs, has_ref_audio),
-        "stt": _stt_capabilities(family, root, defs, tokenizer),
+        "stt": stt_capabilities(family, root, defs, tokenizer),
         "resolution": {
             "supported": bool(res_supported),
             "default_width": int(defs["width"]) if (res_supported and defs.get("width") is not None) else None,
@@ -433,7 +448,7 @@ def describe_container_capabilities(
     has_vae_enc = _has_vae_encoder(topo, components)
     has_ref_audio = _has_reference_audio_cloning(topo, components)
 
-    modes = _modes_descriptor(family, family_cfg, topo, has_vae_enc)
+    modes = _modes_descriptor(family, family_cfg, topo, has_vae_enc, root)
     inputs = _inputs_descriptor(
         family, family_cfg, topo, components, has_vae_enc, has_ref_audio,
         modes["default"], modes["supported"],

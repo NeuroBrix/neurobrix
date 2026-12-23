@@ -74,7 +74,7 @@ def image_gen_facts(ctx, resolved) -> dict:
         "connector": require(comps, "connector", "image_gen components"),
         "denoiser": denoiser,
         "vae": vae,
-        "steps": _request_or_default(ctx, resolved, "steps", "num_inference_steps", int),
+        "steps": _request_or_default(ctx, resolved, "num_inference_steps", "num_inference_steps", int),
         "guidance_scale": _request_or_default(ctx, resolved, "guidance_scale", "guidance_scale", float),
         "height": _request_or_default(ctx, resolved, "height", "height", int),
         "width": _request_or_default(ctx, resolved, "width", "width", int),

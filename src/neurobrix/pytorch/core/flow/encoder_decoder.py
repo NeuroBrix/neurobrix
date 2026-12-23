@@ -149,7 +149,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
     def _prepare_decoder_params(self, defaults, seek_ctx, ts_ids):
         """Validate decoder sampling config and return forced token map and bounds."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-        from neurobrix.core.module.sampling_contract import enforce_sampling_support
+        from neurobrix.core.module.sampling_contract import FLOW_SAMPLING, enforce_sampling_support
         from neurobrix.core.module.audio.stt_longform import whisper_begin_index, whisper_forced_map
         max_tokens = decode_bound(defaults.get("max_tokens"))
         if max_tokens is None:
@@ -168,7 +168,7 @@ class EncoderDecoderEngine(TorchComponentFlowHandler):
         # would be silently dropped, so refuse instead. See
         # core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("encoder_decoder (compiled)", ("temperature", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
+        enforce_sampling_support("encoder_decoder (compiled)", FLOW_SAMPLING["encoder_decoder"], samp_cfg, explicit=samp_explicit)
         # Forced decoder positions (language/task tokens) and the prompt
         # length - in long-form the vendor drops a forced
         # <|notimestamps|> (stt_longform.whisper_forced_map).

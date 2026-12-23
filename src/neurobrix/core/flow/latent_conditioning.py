@@ -66,44 +66,6 @@ def has_vace_control(
     return declaration(cache_path, topology, model_name or "the container") is not None
 
 
-def is_cfg_iterative_diffusion(family: str, mode: Optional[str], topology: Optional[Mapping[str, Any]]) -> bool:
-    """Return True when this request runs an iterative CFG diffusion flow."""
-    if isinstance(topology, Mapping):
-        flow = topology.get("flow")
-        if isinstance(flow, Mapping):
-            ftype = str(flow.get("type") or "")
-            if ftype == "iterative_process":
-                return True
-            if ftype:
-                return False
-    return family in ("image", "video")
-
-
-def validate_negative_prompt(
-    negative_prompt: Optional[str],
-    *,
-    family: str,
-    mode: Optional[str],
-    topology: Optional[Mapping[str, Any]] = None,
-    guidance_scale: Optional[float] = None,
-) -> None:
-    """Honesty gate (ZERO FALLBACK): refuse non-empty `--negative-prompt` when the request does not run a CFG
-    iterative diffusion flow or when effective `guidance_scale <= 1.0`."""
-    if negative_prompt is None or str(negative_prompt) == "":
-        return
-    if not is_cfg_iterative_diffusion(family, mode, topology):
-        raise RuntimeError(
-            f"ZERO FALLBACK: --negative-prompt requires an iterative CFG diffusion flow; family '{family}' "
-            f"(mode={mode!r}) does not run CFG diffusion. Remove --negative-prompt."
-        )
-    if guidance_scale is not None and float(guidance_scale) <= 1.0:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --negative-prompt has no effect when guidance_scale <= 1.0 (effective cfg="
-            f"{float(guidance_scale):g}, so the CFG negative branch does not run). Pass --cfg > 1.0 or remove "
-            f"--negative-prompt."
-        )
-
-
 def validate_strength(strength: Optional[float], defaults: Optional[Mapping[str, Any]] = None) -> float:
     """Resolve and validate denoising strength in `(0.0, 1.0]` (container `defaults.strength`, else `0.75`)."""
     val = strength
@@ -119,41 +81,21 @@ def validate_strength(strength: Optional[float], defaults: Optional[Mapping[str,
     return fval
 
 
-def validate_diffusion_conditioning_gates(
-    family: str,
-    mode: Optional[str],
-    args: Any,
-    topology: Optional[Mapping[str, Any]] = None,
-    *,
-    model_name: Optional[str] = None,
-    cache_path: Optional[Path] = None,
-) -> None:
-    """Honesty gates (ZERO FALLBACK) checked upfront before loading weights."""
-    mask_image = getattr(args, "mask_image", None)
-    if (mask_image or mode == "inpainting") and not has_inpaint_mask_input(topology):
+def refuse_an_unserved_mode(mode: Optional[str], topology: Optional[Mapping[str, Any]], strength: Optional[float]) -> None:
+    """Before any weight loads: a mode this container has no component for is refused by name, as is a strength outside
+    its bounds."""
+    if mode == "inpainting" and not has_inpaint_mask_input(topology):
         raise RuntimeError(
-            "ZERO FALLBACK: inpainting (--mask-image / --mode inpainting) is not supported by this container "
+            "ZERO FALLBACK: --mode inpainting is not supported by this container "
             "(its topology declares no inpaint_mask denoiser input)."
         )
-    strength = getattr(args, "strength", None)
-    if mode in ("img2img", "v2v"):
-        if has_vae_encoder(topology) is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: mode '{mode}' requires a vae_encoder component in the container topology, "
-                f"but this container declares none."
-            )
-        if strength is not None and has_vace_control(cache_path, topology, model_name):
-            raise RuntimeError(
-                "ZERO FALLBACK: --strength (SDEdit partial-noise conditioning) is not supported on VACE control "
-                "containers, which condition via full-trajectory VACE context frames; omit --strength for VACE v2v."
-            )
-        if strength is not None:
-            validate_strength(strength)
-    elif strength is not None:
+    if mode in ("img2img", "v2v") and has_vae_encoder(topology) is None:
         raise RuntimeError(
-            f"ZERO FALLBACK: --strength only applies to img2img/v2v latent conditioning modes "
-            f"(resolved mode={mode!r}, family={family!r})."
+            f"ZERO FALLBACK: mode '{mode}' requires a vae_encoder component in the container topology, "
+            f"but this container declares none."
         )
+    if strength is not None:
+        validate_strength(strength)
 
 
 def _read_component_cfg(cache_path: Optional[Path], topology: Optional[Mapping[str, Any]], name: str) -> dict:
@@ -220,49 +162,6 @@ def strength_start_step(total_steps: int, strength: float) -> Tuple[int, int]:
     fval = validate_strength(strength)
     active = max(1, min(total_steps, int(round(total_steps * fval))))
     return total_steps - active, active
-
-
-def validate_plan_diffusion_gates(
-    cache_path: Path,
-    family: str,
-    mode: Optional[str],
-    args: Any,
-    model_name: Optional[str] = None,
-) -> None:
-    """Plan-time wrapper checking `--negative-prompt`, `--strength`, `--mask-image`, and `vae_encoder` upfront."""
-    topo_f = cache_path / "topology.json"
-    topo_obj = json.loads(topo_f.read_text(encoding="utf-8")) if topo_f.is_file() else None
-    eff_cfg = _resolve_effective_cfg(cache_path, args)
-    validate_negative_prompt(
-        getattr(args, "negative_prompt", None),
-        family=family,
-        mode=mode,
-        topology=topo_obj,
-        guidance_scale=eff_cfg,
-    )
-    validate_diffusion_conditioning_gates(
-        family, mode, args, topology=topo_obj, model_name=model_name, cache_path=cache_path,
-    )
-
-
-def _resolve_effective_cfg(cache_path: Path, args: Any) -> Optional[float]:
-    eff_cfg = getattr(args, "cfg", None)
-    if eff_cfg is None:
-        for item in (getattr(args, "set_var", None) or []):
-            if "=" not in item:
-                continue
-            k, v = item.split("=", 1)
-            if k.strip() in ("global.guidance_scale", "guidance_scale"):
-                try:
-                    eff_cfg = float(v.strip())
-                except ValueError as exc:
-                    raise ValueError(f"ZERO FALLBACK: invalid --set {k.strip()}={v!r}; expected float") from exc
-    if eff_cfg is None:
-        def_f = cache_path / "runtime" / "defaults.json"
-        if def_f.is_file():
-            d = json.loads(def_f.read_text(encoding="utf-8"))
-            eff_cfg = d.get("guidance_scale")
-    return float(eff_cfg) if eff_cfg is not None else None
 
 
 def resolve_vae_encoder_latent(topology: Optional[Mapping[str, Any]], resolved: Mapping[str, Any]) -> Tuple[Optional[str], Any]:

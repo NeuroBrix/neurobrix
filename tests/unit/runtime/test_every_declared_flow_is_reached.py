@@ -37,6 +37,7 @@ LABELS_ONLY = {
     "autoregressive_generation": {"autoregressive", "forward"},
     "dual_ar": {"dual_ar", "forward"},
     "rnnt": {"rnnt_greedy", "rnnt_joint", "forward"},
+    "tts_llm": {"autoregressive", "forward"},
     "next_token_diffusion": {"diffusion", "native_acoustic_decoder", "forward"},
 }
 

@@ -33,9 +33,14 @@ inputs:
     - flag: "--negative-prompt"
     - flag: "--thinking"
     - flag: "--no-thinking"
-    - flag: "--system"
     - flag: "--chat"
     - flag: "--no-chat"
+    - flag: "--temperature"
+    - flag: "--top-k"
+    - flag: "--top-p"
+    - flag: "--repetition-penalty"
+    - flag: "--max-tokens"
+    - flag: "--fps"
 
 modes:
   supported: ["text", "image", "audio"]

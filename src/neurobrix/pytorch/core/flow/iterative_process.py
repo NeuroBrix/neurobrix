@@ -158,16 +158,6 @@ class IterativeProcessHandler(IterativeSteps, FlowHandler):
         # CFG settings from engine (already resolved in from_topology)
         do_cfg = self._cfg_engine.is_enabled if self._cfg_engine else False
         guidance_scale = self._cfg_engine.guidance_scale if self._cfg_engine else 1.0
-        _neg_prompt = self.ctx.variable_resolver.get("global.negative_prompt", default=None)
-        if _neg_prompt:
-            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-            validate_negative_prompt(
-                _neg_prompt,
-                family=(getattr(self.ctx.pkg, "manifest", None) or {}).get("family") or getattr(self.ctx.pkg, "family", None) or "",
-                mode=self.ctx.variable_resolver.get("global.mode", default=None),
-                topology=self.ctx.pkg.topology,
-                guidance_scale=(guidance_scale if do_cfg else 1.0),
-            )
 
         # 1. Pre-loop execution
         pre_loop = flow.get("pre_loop", [])

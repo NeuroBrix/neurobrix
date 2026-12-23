@@ -43,8 +43,6 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
 
     def execute(self) -> Dict[str, Any]:
         """Execute the audio pipeline from topology.json flow.audio."""
-        from neurobrix.core.flow.audio_utils import refuse_reference_audio_on_preset_only
-        refuse_reference_audio_on_preset_only(self.ctx.variable_resolver.resolved, "audio TTS (compiled)")
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio")
         if audio_config is None:
@@ -124,11 +122,11 @@ class AudioEngine(AudioSteps, TorchComponentFlowHandler):
 
         # Apply TTS prompt template if configured (DATA-DRIVEN from defaults.json)
         tts_template = self.ctx.pkg.defaults.get("tts_prompt_template")
-        from neurobrix.core.flow.audio_utils import apply_tts_template, has_shipped_voicepack, request_voice_from_resolved
+        from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
         prompt = apply_tts_template(
             prompt, tts_template,
             voice=request_voice_from_resolved(self.ctx.variable_resolver.resolved),
-            defaults=self.ctx.pkg.defaults, has_voicepack=has_shipped_voicepack(self.ctx.nbx_path_str),
+            defaults=self.ctx.pkg.defaults,
         )
 
         tokenizer = self.ctx.modules.get("tokenizer")

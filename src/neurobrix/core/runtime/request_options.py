@@ -1,0 +1,251 @@
+"""Which options of a request its model reads, for every door of the engine (the command line's run in its own process
+and through the daemon, the served requests) and for both branches. Pure Python, no tensor.
+
+What a model reads comes from the options its family declares (config/families/<family>.yml `inputs`), from the mode
+the request resolves to (`output_dispatch.resolve_mode`) and from the container's own facts. An option the model does
+not read is dropped, and the door says so in one line; a value no model could take, and an input the model cannot run
+without, stay errors.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
+
+from neurobrix.core.config import get_family_config
+from neurobrix.core.config.container_contract import read_fact, read_member
+from neurobrix.core.runtime.capabilities import declared_flags, stt_capabilities
+
+
+class Model(NamedTuple):
+    """The container facts an option's reading is decided on."""
+    name: str
+    family: str
+    cache_path: Path
+    topology: Mapping[str, Any]
+    defaults: Mapping[str, Any]
+
+    flow = property(lambda self: self.topology.get("flow") or {})
+    vlm = property(lambda self: self.flow.get("vlm"))
+
+
+class Settled(NamedTuple):
+    """`mode`, what the request runs as; `unread`, the names (as the request carries them) of what the model does not
+    read; `said`, the line that tells it, None when everything is read."""
+    mode: Optional[str]
+    unread: Tuple[str, ...]
+    said: Optional[str]
+
+
+class MissingInput(RuntimeError):
+    """An input the model cannot run without is absent; `flag` is the command line's name for it."""
+
+    def __init__(self, flag: str, message: str) -> None:
+        super().__init__(message)
+        self.flag = flag
+
+
+#: The options judged here: the command line's destination and its flag. What any run reads (the seed, the output, the
+#: engine, the placement) is not among them.
+FLAGS = {"prompt": "--prompt", "turns": "--turns", "system": "--system", "chat_mode": "--chat/--no-chat",
+         "thinking": "--thinking/--no-thinking", "temperature": "--temperature", "top_k": "--top-k", "top_p": "--top-p",
+         "repetition_penalty": "--repetition-penalty", "max_tokens": "--max-tokens", "audio": "--audio",
+         "input_image": "--input-image", "input_video": "--input-video", "mask_image": "--mask-image",
+         "reference_image": "--reference-image", "video": "--video", "reference_audio": "--reference-audio",
+         "speaker": "--speaker", "language": "--language", "task": "--task", "steps": "--steps", "cfg": "--cfg",
+         "height": "--height", "width": "--width", "num_frames": "--num-frames", "fps": "--fps",
+         "negative_prompt": "--negative-prompt", "strength": "--strength"}
+#: The names the served requests carry for the same options.
+SERVED = {"image_path": "input_image", "audio_path": "audio", "enable_thinking": "thinking"}
+#: What a model that answers in several media reads in one of its modes alone.
+MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
+                "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",),
+                **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
+#: The components a sound to imitate is read by, beside those of `flow.speech.components`.
+REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
+
+
+def model_of(cache_path: Any, manifest: Mapping[str, Any], topology: Mapping[str, Any],
+             defaults: Optional[Mapping[str, Any]]) -> Model:
+    """The facts of a container, from its members as a door already holds them."""
+    return Model(str(manifest.get("model_name") or cache_path), read_fact(manifest, "family", where="manifest.json", kind=str),
+                 Path(cache_path), topology, defaults or {})
+
+
+def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
+    """`model_of` for a container whose members are still files."""
+    defaults = Path(cache_path) / "runtime" / "defaults.json"
+    return model_of(cache_path, manifest, read_member(Path(cache_path) / "topology.json"),
+                    read_member(defaults) if defaults.is_file() else None)
+
+
+def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family == "upscaler":
+        return True
+    if m.vlm:
+        return read_fact(m.vlm, "vision_component", where="topology.json flow.vlm", kind=str, nullable=True) is not None
+    if m.family == "video":
+        from neurobrix.core.runtime.resolution.i2v_spec import takes_an_image
+        return takes_an_image(m.cache_path, m.topology, m.name)
+    return _has_vae_encoder(m, given)
+
+
+def _has_vae_encoder(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.flow.latent_conditioning import has_vae_encoder
+    return has_vae_encoder(m.topology) is not None
+
+
+def _takes_a_mask(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.flow.latent_conditioning import has_inpaint_mask_input
+    return has_inpaint_mask_input(m.topology)
+
+
+def _answers_about_a_video(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.module.vision.visual_facts import MEMBER
+    return bool(m.vlm) and read_fact(read_member(m.cache_path / MEMBER), "video", where=MEMBER, kind=dict,
+                                     nullable=True) is not None
+
+
+def _hears(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family in ("stt", "audio_llm"):
+        return True
+    return bool(m.vlm) and read_fact(m.vlm, "audio_component", where="topology.json flow.vlm", kind=str,
+                                     nullable=True) is not None
+
+
+def _speaks_in_named_voices(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.flow.audio_utils import has_shipped_voicepack
+    speech = m.flow.get("speech") or {}
+    return bool(m.defaults.get("voices") or "{voice}" in (m.defaults.get("tts_prompt_template") or "")
+                or "{voice}" in (m.defaults.get("speaker_tag_template") or "")
+                or speech.get("speakers") or speech.get("speaker_constants") or has_shipped_voicepack(m.cache_path))
+
+
+def _imitates_a_voice(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.flow.audio_utils import has_reference_audio_cloning
+    components = m.topology.get("components") or {}
+    return has_reference_audio_cloning(m.topology, components) or any(c in components for c in REFERENCE_ENCODERS)
+
+
+def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family == "audio_llm":
+        return "{language}" in (m.defaults.get("audio_prompt_template") or "")
+    stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
+    return m.flow.get("type") == "encoder_decoder" and (bool(stt["languages"]) or stt["supports_auto_language"])
+
+
+def _is_told_the_task(m: Model, given: Mapping[str, Any]) -> bool:
+    return (m.flow.get("type") == "encoder_decoder"
+            and "translate" in stt_capabilities(m.family, m.cache_path, m.defaults, None)["tasks"])
+
+
+def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
+    from neurobrix.core.module.tokenizer.chat_template import declares_thinking
+    return given.get("chat_mode") is not False and declares_thinking(m.cache_path, m.defaults)
+
+
+def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.family == "audio_llm" or "turns" in given
+
+
+def _samples_with(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:
+    from neurobrix.core.module.sampling_contract import FLOW_SAMPLING
+    return lambda m, given: option in FLOW_SAMPLING.get(m.flow.get("type"), ())
+
+
+def _bounds_its_decode(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") in ("autoregressive_generation", "vlm", "audio_llm", "dual_ar", "tts_llm",
+                                  "next_token_diffusion")
+
+
+def _denoises(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.flow.get("type") in ("iterative_process", "next_token_diffusion") or bool(m.flow.get("image_gen"))
+
+
+def _is_guided(m: Model, given: Mapping[str, Any]) -> bool:
+    return _denoises(m, given) or (m.flow.get("generation") or {}).get("type") == "autoregressive_image"
+
+
+def _counts_steps(m: Model, given: Mapping[str, Any]) -> bool:
+    return _denoises(m, given) or "n_timesteps" in ((m.flow.get("speech") or {}).get("vocoder") or {})
+
+
+def _asks_frames_by_rate(m: Model, given: Mapping[str, Any]) -> bool:
+    return m.family == "video" or "input_video" in given
+
+
+def _guides_away(m: Model, given: Mapping[str, Any]) -> bool:
+    """A negative prompt has a pass of its own only where the denoisers guide by two passes at a scale above one."""
+    from neurobrix.core.cfg_steps import DIFFUSION_FLOW, guidance_mode_of
+    if m.flow.get("type") != DIFFUSION_FLOW or guidance_mode_of(m.cache_path, m.topology) != "cfg":
+        return False
+    scale = given.get("cfg", _set_value(given, "global.guidance_scale"))
+    scale = m.defaults.get("guidance_scale") if scale is None else scale
+    return scale is None or float(scale) > 1.0
+
+
+def _set_value(given: Mapping[str, Any], name: str) -> Optional[str]:
+    """What `--set name=value` gives `name`, the last one said; None when none does."""
+    said = [item.split("=", 1)[1].strip() for item in given.get("set") or () if item.split("=", 1)[0].strip() == name]
+    return said[-1] if said else None
+
+
+#: What the container decides beyond its family's list.
+CONTAINER: Dict[str, Callable[[Model, Mapping[str, Any]], bool]] = {
+    "input_image": _takes_an_image, "mask_image": _takes_a_mask, "video": _has_vae_encoder,
+    "input_video": _answers_about_a_video, "audio": _hears, "speaker": _speaks_in_named_voices,
+    "reference_audio": _imitates_a_voice, "language": _is_told_the_language, "task": _is_told_the_task,
+    "system": _is_given_a_system_text, "max_tokens": _bounds_its_decode, "steps": _counts_steps, "cfg": _is_guided,
+    **{option: _samples_with(option) for option in ("temperature", "top_k", "top_p", "repetition_penalty")},
+    "thinking": _thinks_on_demand, "fps": _asks_frames_by_rate, "negative_prompt": _guides_away}
+
+
+def _starts_from_noised_latents(m: Model, mode: Optional[str]) -> bool:
+    """A strength is how far the latents of an image or a video are noised: a model told by a control reads none."""
+    from neurobrix.core.flow.latent_conditioning import has_vace_control
+    return mode in ("img2img", "v2v") and not has_vace_control(m.cache_path, m.topology, m.name)
+
+
+def settle(model: Model, request: Mapping[str, Any], *, mode_required: bool = True) -> Settled:
+    """What `request` (name to value, the command line's names or the served ones) runs as on `model`, and what of it
+    the model does not read. `mode_required`: a family that answers in several media is refused without a mode."""
+    from neurobrix.core.runtime.output_dispatch import resolve_mode
+    names = {SERVED.get(name, name): name for name in request}
+    given = {option: request[name] for option, name in names.items() if request[name] not in (None, "", [], ())}
+    inputs = get_family_config(model.family).get("inputs") or {}
+    declared = {FLAG_OPTIONS[f] for f in declared_flags([inputs.get("required"), inputs.get("optional")])}
+    asked = [option for option in given if option in FLAGS]
+    unread = [o for o in asked if o not in declared or (o in CONTAINER and not CONTAINER[o](model, given))]
+    kept = {option: value for option, value in given.items() if option not in unread}
+    several = bool((get_family_config(model.family).get("modes") or {}).get("multimodal_strict"))
+    mode = kept.get("mode") if several and not mode_required else resolve_mode(model.family, SimpleNamespace(**kept))
+    if several and mode is not None:
+        unread += [o for o in kept if mode not in MODE_OPTIONS.get(o, (mode,))]
+    if "strength" in kept and not _starts_from_noised_latents(model, mode):
+        unread.append("strength")
+    unread.sort(key=asked.index)
+    said = None
+    if unread:
+        one = len(unread) == 1
+        said = (f"{', '.join(FLAGS[o] for o in unread)} {'is' if one else 'are'} not read by {model.name}"
+                f"{f' in mode {mode}' if mode else ''}: ignored")
+    return Settled(mode, tuple(names[o] for o in unread), said)
+
+
+def refuse_a_missing_image(model: Model, given: Mapping[str, Any]) -> None:
+    """A model that makes its video from an image is refused without one, naming the option that gives it."""
+    if model.family != "video" or any(given.get(name) for name in ("input_image", "image_path", "video")):
+        return
+    from neurobrix.core.runtime.resolution.i2v_spec import image_required
+    if image_required(model.cache_path, model.topology, model.name):
+        raise MissingInput("--input-image", f"{model.name} makes a video from an image and none was given: pass "
+                                            f"--input-image <file>.")
+
+
+def _option_of() -> Dict[str, str]:
+    out = {flag: option for option, flags in FLAGS.items() for flag in flags.split("/")}
+    return {**out, "--voice": "speaker"}
+
+
+#: The option a flag of the family files gives.
+FLAG_OPTIONS = _option_of()

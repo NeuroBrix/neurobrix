@@ -64,7 +64,8 @@ def test_an_image_run_with_no_seed_is_refused(tmp_path):
 
 def test_the_request_wins_over_the_container_s_defaults(tmp_path):
     asked = {"steps": 9, "guidance_scale": 0.0, "height": 64, "width": 48, "seed": 0}
-    facts = _facts(_leg_ctx(tmp_path, resolved={f"global.{k}": v for k, v in asked.items()}))
+    named = {"steps": "num_inference_steps"}                       # the input `--steps` is bound to
+    facts = _facts(_leg_ctx(tmp_path, resolved={f"global.{named.get(k, k)}": v for k, v in asked.items()}))
     assert {k: facts[k] for k in asked} == asked
 
 

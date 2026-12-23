@@ -20,6 +20,10 @@ hub. Run `neurobrix run --help` for the full flag list, or read the
 | `--compiled` / `--sequential` / `--triton` / `--triton-sequential` | Execution mode. No flag: `--compiled` where PyTorch is installed, `--triton` where it is not; the launch line says which |
 | `--explain-plan` | Print the placement plan - strategy, why it won and what it beat, every component with its device and memory - and exit without loading anything |
 
+A flag the model, or the mode it runs in, does not read is ignored, and one line says so
+(`--steps is not read by TinyLlama-1.1B-Chat-v1.0 in mode text: ignored`). An input the model cannot run
+without is an error that names the flag to pass, before anything loads.
+
 ## Execution modes - two branches, four modes
 
 Every family runs through two independent compute branches, each in a
@@ -48,9 +52,8 @@ Examples on the hub: TinyLlama, DeepSeek-MoE, Granite (IBM), Qwen3 (Alibaba).
 neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
     --prompt "What is 2+2?" --max-tokens 30
 
-# Chat with system prompt
+# Chat
 neurobrix run --model Qwen/Qwen3-30B-A3B-Thinking-2507 \
-    --system "You are a careful math tutor." \
     --prompt "Explain 7×8 to a child" \
     --max-tokens 200 --chat
 
@@ -62,7 +65,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` or `--turns` | one of them | Input text, or a JSON file of user messages played as one chat session |
-| `--system` | no | System message (chat mode) |
+| `--system` | no | System message of a chat session (`--turns`) |
 | `--chat` / `--no-chat` | no | Force chat template on/off |
 | `--temperature`, `--top-k`, `--top-p`, `--repetition-penalty`, `--max-tokens` | no | Sampling params (order and defaults: [Sampling](#sampling)) |
 
@@ -82,9 +85,9 @@ neurobrix run --model zai-org/GLM-4.1V-9B-Thinking \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` | yes | Question / instruction |
-| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone. An image or a video, not both; a model that takes no video, or no sound, refuses one by name. Each is a file of this machine, not a web address. The sound track of a video is not read: give the sound as `--audio` |
-| `--fps` | no | Frames a second read from `--input-video`, instead of the rate the model's creator reads; refused for a model whose creator does not choose frames by rate |
-| `--system`, `--chat` | no | Chat-style framing |
+| `--input-image`, `--input-video`, `--audio` | no | Media for the model to read; with none, the language model answers the prompt alone. An image or a video, not both; a model that takes no video, or no sound, ignores it and says so. Each is a file of this machine, not a web address. The sound track of a video is not read: give the sound as `--audio` |
+| `--fps` | no | Frames a second read from `--input-video`, instead of the rate the model's creator reads; refused for a model whose creator does not choose frames by rate, ignored without a video |
+| `--chat` / `--no-chat` | no | Force chat template on/off |
 
 Output: `.txt`.
 
@@ -141,8 +144,7 @@ neurobrix run --model hexgrad/Kokoro-82M \
 | `--prompt` | yes | Text to speak |
 | `--speaker` | no | Speaker preset id (model-specific) |
 
-`--reference-audio` (cloning a voice from a recording) is not wired in
-this version: it is refused by name.
+`--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording.
 
 Output: `.wav` (24 kHz mono unless model overrides).
 
@@ -159,7 +161,7 @@ neurobrix run --model openai/whisper-large-v3-turbo \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--audio` | yes | A sound file of this machine, in a format the model's creator opens; a web address and a video are refused by name |
-| `--prompt` | no | Optional context hint |
+| `--language`, `--task` | no | The language spoken (`auto` to detect it), and `translate` for an English translation; read by the models that declare them |
 
 Output: `.txt`.
 
@@ -201,8 +203,7 @@ neurobrix run --model PixArt-alpha/PixArt-XL-2-1024-MS \
 | `--mask-image` | no | Requires `--input-image`, triggers `inpainting` |
 | `--steps`, `--cfg`, `--height`, `--width` | no | Diffusion params |
 
-`--reference-image` (a style reference) is not wired in this version:
-it is refused by name.
+`--reference-image` (a style reference) is read by no model of this version: it is ignored.
 
 Output: `.png`.
 
@@ -260,7 +261,7 @@ neurobrix run --model Wan-AI/Wan2.2-I2V-A14B-Diffusers \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` | yes | Text prompt |
-| `--input-image` | no | Triggers `i2v` mode |
+| `--input-image` | for a model that makes its video from an image | Triggers `i2v` mode; without it such a model answers `pass --input-image <file>`, and a text-to-video model ignores it |
 | `--video` | no | Triggers `v2v` mode |
 | `--num-frames`, `--fps` | no | Length / playback rate |
 | `--steps`, `--cfg`, `--height`, `--width` | no | Diffusion params |

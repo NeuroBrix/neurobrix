@@ -43,12 +43,12 @@ def _of(branch, module):
     return importlib.import_module(f"neurobrix.{branch}.{module}")
 
 
-def test_the_build_is_offered_for_text_and_for_images():
+def test_the_build_is_offered_for_text_and_for_images(tmp_path):
     family = {"modes": {"supported": ["text", "chat", "image"], "default": "image"}}
-    both = _modes_descriptor("multimodal", family, TOPOLOGY, has_vae_enc=False)
+    both = _modes_descriptor("multimodal", family, TOPOLOGY, has_vae_enc=False, root=tmp_path)
     assert both["supported"] == ["text", "chat", "image"] and both["default"] == "image"
     draws = {"flow": {"type": "autoregressive_generation", "generation": IMAGE_KIND}}
-    alone = _modes_descriptor("multimodal", family, draws, has_vae_enc=False)["supported"]
+    alone = _modes_descriptor("multimodal", family, draws, has_vae_enc=False, root=tmp_path)["supported"]
     assert "text" not in alone and "image" in alone
     assert build_refuses_mode(draws, "text") is not None
 

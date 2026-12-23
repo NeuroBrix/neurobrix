@@ -424,44 +424,26 @@ class InferenceEngine:
                         "num_frames": "global.num_frames", "fps": "global.fps", "negative_prompt": "global.negative_prompt",
                         "enable_thinking": "global.enable_thinking"}
 
-    def _validate_serving_brick_inputs(self, kwargs) -> None:
-        neg = kwargs.get("negative_prompt")
-        if neg is not None and str(neg) != "":
-            from neurobrix.core.flow.latent_conditioning import validate_negative_prompt
-            pkg = getattr(self, "_pkg", None)
-            eff_cfg = kwargs.get("cfg")
-            if eff_cfg is None and pkg is not None:
-                d = getattr(pkg, "defaults", None) or {}
-                eff_cfg = d.get("guidance_scale")
-            validate_negative_prompt(
-                neg,
-                family=getattr(self, "_family", None) or "",
-                mode=kwargs.get("mode"),
-                topology=getattr(pkg, "topology", None) if pkg is not None else None,
-                guidance_scale=eff_cfg,
-            )
-        if kwargs.get("enable_thinking") is not None:
-            from neurobrix.core.module.tokenizer.chat_template import (
-                tokenizer_chat_template_text,
-                validate_container_thinking_upfront,
-                validate_thinking_toggle,
-            )
-            pkg = getattr(self, "_pkg", None)
-            defaults = getattr(pkg, "defaults", None) if pkg is not None else None
-            container = getattr(self, "_container", None)
-            cache_path = getattr(container, "_cache_path", None) if container is not None else None
-            if cache_path is not None:
-                validate_container_thinking_upfront(cache_path, bool(kwargs["enable_thinking"]), defaults=defaults)
-            else:
-                ex = getattr(self, "_executor", None)
-                tok = (getattr(ex, "modules", None) or {}).get("tokenizer") if ex is not None else None
-                validate_thinking_toggle(bool(kwargs["enable_thinking"]), tokenizer_chat_template_text(tok), defaults=defaults)
+    def _settle(self, prompt: str, kwargs) -> Optional[str]:
+        """Take what the served model does not read off the request, said in one line, and refuse the image it cannot do
+        without; returns the mode it runs as (`core/runtime/request_options`, the command line's own reader)."""
+        from neurobrix.core.runtime.request_options import model_of, refuse_a_missing_image, settle
+        pkg = self._pkg
+        model = model_of(self._container._cache_path, pkg.manifest, pkg.topology, pkg.defaults)
+        settled = settle(model, {**kwargs, "prompt": prompt}, mode_required=False)
+        for name in settled.unread:
+            kwargs.pop(name, None)
+        if settled.said:
+            _log.info(settled.said)
+        refuse_a_missing_image(model, kwargs)
+        return settled.mode
 
     def _request_inputs(self, prompt: str, kwargs):
         """The executor inputs of a `generate` request (the same structure `cmd_run` builds) and the upscaler's original
-        size, when its image rides; every key of the request is read here, and one nobody read is refused before the model
-        runs (to_mac 2026-10-11 21:12, ZERO FALLBACK)."""
-        inputs = {}
+        size, when its image rides. An option the model does not read is dropped (`_settle`); a key that is no option of the
+        engine is refused before the model runs."""
+        mode = self._settle(prompt, kwargs)
+        inputs = {} if mode is None else {"global.mode": mode}
         if prompt:
             inputs["global.prompt"] = prompt
         if "audio_path" in kwargs and kwargs["audio_path"]:
@@ -479,21 +461,9 @@ class InferenceEngine:
             # Upscaler metadata, not a runtime input: rides on the result so save_output can crop to exactly orig x scale
             # (D-UPSCALE-SERVING-CROP).
             _upscale_orig_hw = inputs.pop("_upscale_orig_hw", None)
-        from neurobrix.core.flow.audio_utils import validate_audio_speech_request_flags
-        validate_audio_speech_request_flags(
-            getattr(self, "_family", None),
-            language=kwargs["language"] if "language" in kwargs else None,
-            task=kwargs["task"] if "task" in kwargs else None,
-            reference_audio=kwargs["reference_audio"] if "reference_audio" in kwargs else None,
-            mode=kwargs["mode"] if "mode" in kwargs else None,
-        )
-        self._validate_serving_brick_inputs(kwargs)
-        if "strength" in kwargs and kwargs["strength"] is not None:
-            if kwargs.get("mode") not in ("img2img", "v2v"):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: strength only applies to img2img/v2v modes (got mode={kwargs.get('mode')!r})"
-                )
-            inputs["global.strength"] = float(kwargs["strength"])
+        if kwargs.get("strength") is not None:
+            from neurobrix.core.flow.latent_conditioning import validate_strength
+            inputs["global.strength"] = validate_strength(kwargs["strength"])
         for key, name in self._GENERATE_INPUTS.items():
             if key in kwargs and kwargs[key] is not None:
                 inputs[name] = kwargs[key]

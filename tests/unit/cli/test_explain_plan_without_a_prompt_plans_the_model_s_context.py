@@ -30,6 +30,7 @@ from neurobrix.cli import create_parser
 from tests.unit.decoder_facts import decoding
 
 WINDOW = 8192
+MANIFEST = {"family": "llm", "model_name": "stand-in", "dtype": "float16", "modules": {}}
 
 
 class _Container:
@@ -39,7 +40,7 @@ class _Container:
         self._cache_path = self.cache_path = root
 
     def get_manifest(self):
-        return {"family": "llm", "model_name": "stand-in", "dtype": "float16", "modules": {}}
+        return MANIFEST
 
     def get_neural_components(self):
         return [SimpleNamespace(name="model"), SimpleNamespace(name="lm_head")]
@@ -52,7 +53,10 @@ def _plan():
 
 @pytest.fixture
 def stand_in(tmp_path, monkeypatch):
+    tmp_path = tmp_path / MANIFEST["model_name"]
+    tmp_path.mkdir()
     (tmp_path / "runtime").mkdir()
+    (tmp_path / "manifest.json").write_text(json.dumps(MANIFEST))
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps({
         "type": "autoregressive_text", "max_tokens": 512, "lm_config": {"max_position_embeddings": WINDOW}}))
     (tmp_path / "topology.json").write_text(json.dumps(

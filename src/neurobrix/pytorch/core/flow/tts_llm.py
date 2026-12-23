@@ -188,7 +188,7 @@ class TTSLLMEngine(ComponentFlowHandler):
     def _resolve_t3_sampling_and_cfg(self, lm_name: str, defaults: Dict[str, Any]):
         """Validate T3 sampling parameters, bounds, and CFGEngine settings."""
         from neurobrix.core.runtime.decode_bound import decode_bound  # NBX_DECODE_BOUND harness
-        from neurobrix.core.module.sampling_contract import enforce_sampling_support
+        from neurobrix.core.module.sampling_contract import FLOW_SAMPLING, enforce_sampling_support
         from neurobrix.pytorch.core.cfg.engine import CFGEngine
         ov = self.ctx.variable_resolver.resolved
         max_tokens = decode_bound(max_tokens_of(ov, defaults))
@@ -203,7 +203,7 @@ class TTSLLMEngine(ComponentFlowHandler):
         # was asked for explicitly and report when it was inherited.
         # See core/module/sampling_contract.py.
         samp_cfg, samp_explicit = _effective_sampling(self.ctx, defaults)
-        enforce_sampling_support("tts_llm (compiled)", ("temperature", "top_p", "min_p", "repetition_penalty"), samp_cfg, explicit=samp_explicit)
+        enforce_sampling_support("tts_llm (compiled)", FLOW_SAMPLING["tts_llm"], samp_cfg, explicit=samp_explicit)
         # contract 2.7.5 (amendment 4): the T3 speech vocabulary's own start and stop ids, facts of the T3 model and
         # not of its text tokenizer; each refused by name when absent
         from neurobrix.core.config.container_contract import read_fact

@@ -39,7 +39,9 @@ def _engine() -> InferenceEngine:
     from types import SimpleNamespace
     e.mode, e.model_name, e._hw_profile, e._input_config, e._growth = "triton", "org/m", None, None, None
     e.max_context = None       # no --max-context: the session holds the plan's whole reach
-    e._container = SimpleNamespace(_cache_path=None)
+    e._container = SimpleNamespace(_cache_path="/nonexistent-container")
+    e._pkg = SimpleNamespace(manifest={"model_name": "org/m", "family": "image"}, defaults={},
+                             topology={"flow": {"type": "iterative_process"}})
     e._plan = e._executor.plan = SimpleNamespace(strategy="single_gpu", primary_device="cpu", loading_mode="eager")
     return e
 
@@ -56,11 +58,12 @@ def test_an_unread_key_is_refused_before_the_model_runs(key):
 def test_every_key_the_engine_reads_is_served():
     read = {"steps": 4, "height": 64, "width": 64, "cfg": 3.0, "temperature": 0.5,
             "repetition_penalty": 1.1, "max_tokens": 8, "chat_mode": False, "mode": "t2i",
-            "speaker": "a", "num_frames": 1}
+            "speaker": "a", "num_frames": 1}              # an option another family reads is dropped, never a refusal
     with pytest.raises(_Reached) as reached:
         _engine().generate(prompt="a red apple", **read)
     inputs = reached.value.args[0]
     assert inputs["global.num_inference_steps"] == 4 and inputs["global.guidance_scale"] == 3.0
+    assert "global.speaker" not in inputs and "global.temperature" not in inputs
 
 
 # chat and complete: the same rule (the Dell, to_mac 2026-10-11 21:16), checked

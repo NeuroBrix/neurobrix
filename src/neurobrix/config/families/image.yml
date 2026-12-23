@@ -17,7 +17,6 @@ inputs:
     - flag: "--mask-image"
       requires: "--input-image"
       triggers_mode: "inpainting"
-    - flag: "--reference-image"
     - flag: "--steps"
     - flag: "--cfg"
     - flag: "--height"

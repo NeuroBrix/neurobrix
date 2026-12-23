@@ -454,6 +454,11 @@ socket's `cancel` stops it, and a client that disconnects stops it at the next t
 
 ### What is read, what is refused
 
+An option of the engine that the loaded model, or the mode the request runs in, does not read (`negative_prompt`,
+`strength`, `input_image`, `reference_audio`, `language`, `enable_thinking`, ...) is ignored, and the daemon's log says
+so in one line that names the option and the model. An input the model cannot run without is refused (400, `param` names
+it): `input_image` for a model that makes its video from an image.
+
 Chat and completions read `max_tokens` / `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stream`,
 `stream_options.include_usage`, `tools`, `tool_choice` (`auto`, `none`, `required`, a named function),
 `parallel_tool_calls: false` (with a forced call only; refused by name otherwise), `response_format` `json_schema`,

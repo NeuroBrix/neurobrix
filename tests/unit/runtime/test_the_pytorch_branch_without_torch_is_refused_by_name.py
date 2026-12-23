@@ -48,6 +48,7 @@ engine_choice.triton_backend_refusal = lambda: None
 terminal.configure(*terminal.resolve(0), roots=LOGGERS)     # the terminal the entry point installs
 import neurobrix.nbx as N
 R.find_model = lambda name: "/nonexistent/" + name
+R._settle_before_any_work = lambda args: None
 class _Loaded(Exception):
     pass
 def _load(*a, **k):

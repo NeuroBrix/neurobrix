@@ -200,11 +200,11 @@ class TritonEncoderDecoderEngine(ComponentFlowHandler):
         # would be silently dropped, so refuse instead. See
         # core/module/sampling_contract.py.
         from neurobrix.core.module.sampling_contract import (
-            enforce_sampling_support)
+            FLOW_SAMPLING, enforce_sampling_support)
         _samp_cfg, _samp_explicit = _effective_sampling(
             self.ctx, defaults)
         enforce_sampling_support(
-            "encoder_decoder (triton)", ("temperature", "repetition_penalty"),
+            "encoder_decoder (triton)", FLOW_SAMPLING["encoder_decoder"],
             _samp_cfg, explicit=_samp_explicit)
 
         # Forced decoder positions and the prompt length (mirror of the
