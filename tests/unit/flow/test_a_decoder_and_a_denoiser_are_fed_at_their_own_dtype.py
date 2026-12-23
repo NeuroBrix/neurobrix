@@ -258,7 +258,7 @@ def test_the_compiled_speech_model_s_context_is_made_at_the_speech_model_s_dtype
     flow.ctx = side.context(tmp_path, plan, {"flow": {"stages": [
         {"component": "cond_enc", "role": "speaker_embedding"}, {"component": "speech_lm", "role": "speech_lm"}]}}, {}, {"global.seed": 0}, {})
     monkeypatch.setattr(module, "speech_contract", lambda ctx: None)
-    flow._tokenize_tts_prompt = lambda defaults, device: side.tensor(np.array([[5]]))
+    flow._tokenize_tts_prompt = lambda *_: side.tensor(np.array([[5]]))
     flow._run_voice_encoder = lambda stage: None
 
     def decode(*args):

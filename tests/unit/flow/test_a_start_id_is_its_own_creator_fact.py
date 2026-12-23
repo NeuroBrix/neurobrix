@@ -55,7 +55,7 @@ def test_a_t3_without_its_speech_ids_is_refused_by_name(missing, monkeypatch):
     engine = flow.TTSLLMEngine.__new__(flow.TTSLLMEngine)
     engine.ctx = SimpleNamespace(variable_resolver=SimpleNamespace(resolved={}))
     with pytest.raises(ContractRefusal, match=missing):
-        engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)
+        engine._resolve_t3_sampling_and_cfg("t3_cfg", {}, defaults)
 
 
 def test_both_t3_twins_read_the_speech_ids_by_the_contract():

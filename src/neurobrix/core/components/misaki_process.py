@@ -8,10 +8,15 @@ line is one text; on its output one answer a line. It cuts nothing and chooses n
     -> {"ready": {"misaki": <version>, "espeak_ng": <version>}}
     <- {"text": <str>, "language": "en-us" | "en-gb" | "cmn" | "ja" | <an eSpeak language>}
                                               Japanese also gives "dictionary", the folder of its own
+                                              English may give "whole_words": true
     -> {"rows": [n][attributes][4]}           English alone: the words the container's network names, once a text
     <- {"labels": [n]}
+    -> {"words": [[text, blank after, made of blanks], ...]}  in the place of "rows" where the words are asked whole
+    <- {"labels": [name, ...]}
     -> {"tokens": [[text, phonemes, whitespace], ...]}   English
     -> {"phonemes": <str>}                               another language
+    <- {"split": <expression>, "text": <str>}
+    -> {"parts": [<str>, ...]}                the text cut by it, whole for an empty one
     -> {"refused": <sentence>}                in the place of any answer
 
 It ends with its input, and writes in the temporary folder its caller gives it. It imports nothing of neurobrix."""
@@ -55,6 +60,8 @@ class Tagger:
     """The splitter of spaCy's English and, in the place of the network `en_core_web_sm` carries, the container's: its
     input rows are made here, by spaCy's own strings and thinc's own hash, and its answers come back as labels."""
 
+    whole_words = False                              # asked with each text
+
     def __init__(self, words, ask):
         from spacy.lang.en import English
         from spacy.lookups import Lookups
@@ -69,7 +76,11 @@ class Tagger:
     def __call__(self, text):
         import numpy as np
         doc = self.split(text)
-        if len(doc):
+        if len(doc) and self.whole_words:
+            words = [[token.text, token.whitespace_, token.is_space] for token in doc]
+            for token, name in zip(doc, self.ask({"words": words})["labels"], strict=True):
+                token.tag_ = name
+        elif len(doc):
             facts = doc.to_array(self.attributes).astype("uint64").reshape(len(doc), -1)
             keys = [self.hash(np.ascontiguousarray(facts[:, i]), seed) % rows
                     for i, (seed, rows) in enumerate(zip(self.seeds, self.rows))]
@@ -89,13 +100,17 @@ def _japanese(dictionary):
 
 
 def _speaker(language, words, ask, dictionary):
-    """The creator's converter for one language, a function of a text that gives the caller's answer."""
+    """The creator's converter for one language, a function of a question that gives the caller's answer."""
     from misaki import espeak
     if language in ENGLISH:
         from misaki import en
-        british = ENGLISH[language]
-        convert = en.G2P(british=british, fallback=espeak.EspeakFallback(british=british), unk="", nlp=Tagger(words, ask))
-        return lambda text: {"tokens": [[t.text, t.phonemes, t.whitespace] for t in convert(text)[1]]}
+        british, tagger = ENGLISH[language], Tagger(words, ask)
+        convert = en.G2P(british=british, fallback=espeak.EspeakFallback(british=british), unk="", nlp=tagger)
+
+        def tokens(asked):
+            tagger.whole_words = asked.get("whole_words", False)
+            return {"tokens": [[t.text, t.phonemes, t.whitespace] for t in convert(asked["text"])[1]]}
+        return tokens
     if language == MANDARIN:
         from misaki import zh
         convert = zh.ZHG2P(version=None)
@@ -103,7 +118,13 @@ def _speaker(language, words, ask, dictionary):
         convert = _japanese(dictionary)
     else:
         convert = espeak.EspeakG2P(language=language)
-    return lambda text: {"phonemes": convert(text)[0]}
+    return lambda asked: {"phonemes": convert(asked["text"])[0]}
+
+
+def _split(pattern, text):
+    """The creator's cut: an empty expression leaves the text as it is, blanks at its ends included."""
+    import re
+    return re.split(pattern, text.strip()) if pattern else [text]
 
 
 def _versions():
@@ -137,10 +158,13 @@ def main():
     for line in iter(questions.readline, ""):
         asked = json.loads(line)
         try:
+            if "split" in asked:
+                say({"parts": _split(asked["split"], asked["text"])})
+                continue
             language = asked["language"]
             if language not in speakers:
                 speakers[language] = _speaker(language, words, ask, asked.get("dictionary"))
-            say(speakers[language](asked["text"]))
+            say(speakers[language](asked))
         except Exception as exc:
             say({"refused": f"{type(exc).__name__}: {exc}"})
 

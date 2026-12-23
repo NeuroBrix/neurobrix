@@ -46,6 +46,7 @@ from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.lm_facts import NextTokenParts, head_component, lm_component, next_token_parts, token_table
 from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 import logging
+from neurobrix import decode_progress
 from neurobrix.core.flow.audio_utils import most_spoken_steps, speech_diffusion_ids
 from neurobrix.core.flow.speaker_voices import SpokenScript, spoken_script, voice_draws
 _log = logging.getLogger(__name__)
@@ -247,7 +248,7 @@ class NextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
                 scaled = (speech_latent / scaling - bias).unsqueeze(-1)                         # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: scaled.to(
                     device=device, dtype=self.ctx.compute_dtype(self._parts.acoustic_tokenizer))})           # [1,1,samples]
-                audio_chunks.append(chunk)
+                audio_chunks.append(decode_progress.emit_sound(chunk, lambda sound: sound.detach().float().cpu().numpy()))
                 acoustic_embed = self._connector(self._parts.acoustic_connector, speech_latent.unsqueeze(1), device)  # [1,1,H]
                 # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
                 features = semantic.step({semantic.input_name: chunk.to(

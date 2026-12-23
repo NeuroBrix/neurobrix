@@ -227,3 +227,31 @@ def test_an_epoch_reprove_owes_nothing_and_any_other_pass_has_a_cover_with_the_n
     assert isinstance(cover, G.GeneratorCover)
     assert cover.pythons == ["/py/a", "/py/b"] and cover.one_generator is True
     assert G.cover_for(_args(tmp_path)).pythons == []
+
+
+#: what the child's command does with each option of `certify`: repeated from the first pass, or said here why not
+_REPEATED = {"profile", "vendor", "out", "working_set_mb", "allow_uncheckpointed", "allow_off_protocol_clock", "reprove_only"}
+_ALWAYS = {"keys", "only_missing", "recertify_shipped", "reprove_generator", "one_generator"}   # the child's own
+_NEVER = {"kernels": "chooses keys", "models": "chooses keys", "limit": "chooses keys", "skip_keys": "chooses keys",
+          "skip_proven_since": "chooses keys, and the first pass's own proof would skip them all",
+          "reprove_unclocked": "chooses keys", "generator_python": "the child proves under its own generator alone",
+          "census": "refused by every pass", "reprove_epoch_from": "such a pass has no child"}
+
+
+def test_each_option_of_the_command_is_repeated_to_the_child_or_said_not_to_be(tmp_path):
+    """The child's real command, read by the command's own parser. An option added to `certify` is red until it is placed."""
+    import argparse
+    from neurobrix.cli import create_parser
+    action = lambda parser, name: next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices[name]  # noqa: E731
+    options = {a.dest: a for a in action(action(create_parser(), "autotune"), "certify")._actions if a.dest != "help"}
+    assert set(options) == _REPEATED | _ALWAYS | set(_NEVER)
+    given = {d: True if a.nargs == 0 else 7 if a.type is int else f"the {d}" for d, a in options.items()}
+    given["generator_python"] = ["/py/a"]
+    run = _Run({})
+    cover = G.GeneratorCover(run=run)
+    cover.interpreters, cover.owed = {_B: "/py/other"}, {_B: ["matmul::(1, 2)"]}
+    cover.reprove_owed(G.child_argv(types.SimpleNamespace(**given)), tmp_path / "owed", say=lambda *_: None)
+    child = vars(create_parser().parse_args(run.calls[0][3:]))
+    assert {d: child[d] for d in _REPEATED} == {d: given[d] for d in _REPEATED}
+    assert all(child[d] for d in _ALWAYS) and child["keys"] != given["keys"]
+    assert not any(child[d] for d in _NEVER)

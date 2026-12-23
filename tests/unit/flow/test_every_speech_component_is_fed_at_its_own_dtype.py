@@ -234,7 +234,7 @@ def test_the_prompt_s_speech_rows_reach_the_conditioning_encoder_at_its_dtype(wi
     flow._ensure_weights_loaded = lambda component: None
     flow._default_conditioning_cache = {"t3.cond_prompt_speech_tokens": torch.tensor([[1, 2, 3]]),
                                         "t3.speaker_emb": torch.zeros(1, 4), "t3.emotion_adv": torch.zeros(1, 1, 1)}
-    flow._build_conditioning(None, torch.zeros(8, 4), torch.zeros(8, 4), "cpu")
+    flow._build_conditioning("cond_enc", None, torch.zeros(8, 4), torch.zeros(8, 4), "cpu")
     assert {n: side.dtype_of(v) for n, v in handed.items()} == {"cond_prompt_speech_emb": plan["cond_enc"]}
 
 

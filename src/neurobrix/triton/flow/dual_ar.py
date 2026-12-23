@@ -84,12 +84,12 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             ctx.append(sampled)
         return ctx
 
-    def _reference_codes(self, component: str, inputs) -> np.ndarray:
-        """The codes [1, codebooks, frames] of a reference sound, by the container's own encoder."""
+    def _reference_codes(self, component: str, sounds) -> List[np.ndarray]:
+        """The codes [1, codebooks, frames] of each reference sound, by the container's own encoder, loaded once."""
         self._ensure_weights_loaded(component)
-        out = self.ctx.executors[component].run(
-            {name: Tensor.from_numpy(a).to(getattr(DType, dt)) for name, a, dt in inputs})
-        codes = sole_output(out, component).numpy()
+        codes = [sole_output(self.ctx.executors[component].run(
+            {name: Tensor.from_numpy(a).to(getattr(DType, dt)) for name, a, dt in inputs}), component).numpy()
+            for inputs in sounds]
         if not self.ctx.persistent_mode:
             self._unload_component_weights(component)
             release_flow_memory(self.ctx.primary_device)

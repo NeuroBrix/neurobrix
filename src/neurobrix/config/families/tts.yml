@@ -11,17 +11,27 @@ output_processing:
   output_format: "wav"
 
 inputs:
-  required: ["--prompt"]
+  required: [["--prompt", "--audio"]]    # a text, or a sound said again in another voice
   optional:
     - flag: "--reference-audio"
     - flag: "--reference-text"    # the words that recording says
     - flag: "--speaker"
     - flag: "--no-voice"    # a model that takes a voice for each speaker finds them alone
+    - flag: "--exaggeration"    # how strongly the voice acts its text
     - flag: "--language"
+    - flag: "--tts-model"    # of a voice that holds several speech models, the one that speaks
+    - flag: "--speed"    # a number, or a table of them by the length of what is said at once
+    - flag: "--split-pattern"
+    - flag: "--tagger"
+    - flag: "--phonemes"
+    - flag: "--phonemes-only"
+    - flag: "--word-timestamps"
+    - flag: "--stream"    # the sound given as it is made
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
     - flag: "--top-k"
     - flag: "--top-p"
+    - flag: "--min-p"
     - flag: "--repetition-penalty"
     - flag: "--max-tokens"
     - flag: "--cfg"

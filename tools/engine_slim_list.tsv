@@ -3,7 +3,7 @@
 # the findings count, and the scatter count of scatter_list.tsv, only go down; engine_lines is a measure:
 # the test prints the current count against it and never fails on it.
 # nbxtensor: 269becbbd453d40f8491014bffcb6976f5a3edb3
-# engine_lines: 129824
+# engine_lines: 131368
 # findings: 121
 kind	path	symbol	why it stays
 dead	src/neurobrix/cli/commands/registry.py	installing_path	a test seam: read by tests/unit/cli/test_import_speaks_ndjson.py, nothing else

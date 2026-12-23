@@ -355,6 +355,10 @@ class AutoregressiveGenerator:
             device=self._state.device
         )
 
+    def generated_since(self, count: int) -> List[int]:
+        """The tokens generated after the first `count`."""
+        return self._state.generated_tokens[count:]
+
     @property
     def is_done(self) -> bool:
         """Check if generation is complete."""

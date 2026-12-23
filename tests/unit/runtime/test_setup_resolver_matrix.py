@@ -274,7 +274,8 @@ def test_b3_cuda_arch_runnable_same_major_minor_ge_and_ptx():
 def test_m3_setup_uses_isolated_python_and_clean_pip_env(monkeypatch):
     """M3: pip and verify subprocesses must pass -I and strip PIP_EXTRA_INDEX_URL."""
     from neurobrix.cli.commands import setup as setup_cmd
-    monkeypatch.setattr(setup_cmd.shutil, "which", lambda _name: None)
+    from neurobrix.core.runtime import package_installer
+    monkeypatch.setattr(package_installer.shutil, "which", lambda _name: None)
     plan = SetupPlan(
         default_branch="triton", target_branch="pytorch", action="install_pytorch",
         hardware_summary="V100", summary_line="V100", torch_version="2.14.0",
@@ -284,7 +285,7 @@ def test_m3_setup_uses_isolated_python_and_clean_pip_env(monkeypatch):
     cmd = setup_cmd._build_installer_cmd(plan)
     assert "-I" in cmd[:3], f"Expected python -I in installer cmd: {cmd}"
     monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://evil.example/simple")
-    env = setup_cmd._installer_env()
+    env = package_installer.installer_env()
     assert "PIP_EXTRA_INDEX_URL" not in env
 
 
@@ -292,12 +293,13 @@ def test_setup_installs_the_sound_library_of_the_branch_after_its_torch(monkeypa
     """torchaudio comes from PyPI, where its wheel serves every torch: the torch index holds none for each build."""
     from types import SimpleNamespace
     from neurobrix.cli.commands import setup as setup_cmd
+    from neurobrix.core.runtime import package_installer
     from neurobrix.pytorch.torch_version import TORCHAUDIO_REQUIREMENT
     probe = HardwareProbe(os_name="linux", machine="x86_64", python_version="3.12",
                           devices=(DetectedDevice(vendor="nvidia", name="V100", arch="sm_70", driver_version="535.104",
                                                   memory_mb=32768),))
     ran = []
-    monkeypatch.setattr(setup_cmd.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(package_installer.shutil, "which", lambda _name: None)
     monkeypatch.setattr(setup_cmd, "detect_hardware_fast", lambda force=False: probe)
     monkeypatch.setattr(setup_cmd.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or SimpleNamespace(returncode=0))
     monkeypatch.setattr(setup_cmd, "_verify_with_vc_runtime", lambda *a: None)

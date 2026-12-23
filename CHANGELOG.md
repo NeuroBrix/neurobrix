@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- NVIDIA V100: 6 051 kernel settings of the Triton branch are chosen again on the time of the card alone, 2 523 of them for sizes that had none.
 - VACE video conditioning: float64 timestamp arithmetic in `spread_to_last_indices`, unified video/mask geometry resolution, strict `fit` filter validation (`antialias`, `align_corners`, unknown `resample`), and preserved `.mkv` extension for `video/x-matroska` data URLs.
 - YaRN long context: `yarn_inv_freq` requires explicit `beta_fast` and `beta_slow` parameters (no silent defaults), and unit tests skip cleanly without Torch.
 - Torch-free Triton unit test infrastructure: pure-NumPy `HostTensor` (exact IEEE-754 `bfloat16` ties-to-even) enabling Triton stream/CFG/PAG tests without Torch or GPU.
@@ -26,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A video told by its first image, its last one, or a clip to continue** (`--video`, `--video-at`, `--video-frames`),
   where the model's creator offers it; and **a video whose first image is drawn by the image model its creator names**
   (`--picture-first`), both models planned together and never held at once, with `--aspect-ratio` for its size.
+- **A voice that reads phonemes takes all its creator offers**, on the command line and over HTTP: `--speed`, a number or a
+  table by length; several voices mixed, or one in a file; `--split-pattern`; `--tagger transformer`; a text given in
+  phonemes, or its phonemes alone; and when each word is said (`--word-timestamps`). Without `--language`, the text is read
+  in the language of its voice. Its plan holds the longest sound the speed asked can give.
+- **A sound given while it is made**: `--stream` writes its file, and `stream: true` sends it over HTTP, piece by piece, for
+  the voices whose creators give theirs so: a segment, a window of audio tokens or a token at a time. The samples are the
+  whole sound's own.
+- **A voice drawn code by code takes all its creator offers**, on the command line and over HTTP: a text in any of the
+  languages its model holds (`--language`), each read as its creator reads it, and which of its speech models speaks
+  (`--tts-model`); how strongly it acts the text (`--exaggeration`); `--min-p` beside the other draws; a sound said again in
+  another voice (`--audio`, `input_audio`); several recordings of the voice to copy, each with its words, given in one
+  load of the encoder; and a text in no voice (`--speaker none`). `neurobrix import` and `neurobrix setup` install the
+  programs a language is read with, each checked file by file, in a folder no other program sees.
 - **Japanese in Kokoro**, read by its creator's own programs, with a dictionary installed beside the model that asks for
   it (`neurobrix setup --dictionary` installs it later).
 - **An image model starts from the picture of its request** at the `--strength` asked, from 0 to 1.
@@ -54,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A certificate without it is still served.
 - Certifying a short kernel on a card whose clock is held times every setting briefly, then the close ones at length;
   the certificate says how many were timed at length (`proof.benched_at_length`).
+- A shape certified again is proven again under every Triton version the engine pins, also where the shipped tables already hold
+  an older proof of it (`neurobrix autotune certify --generator-python`): the second version skipped it.
 - A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - **The frames of a video of variable rate are read once each**, as the models' creators read them: a phone's clip had some
   repeated, so a part asked at its end was not its end.
@@ -65,7 +81,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   said; so is the voice of a speaker that was given none.
 - `neurobrix setup --plan-only` names the dictionaries it would install and installs none, and `--json` lists them; one
   model that cannot be read no longer stops the setup of the others.
-- Japanese asks for Python 3.14 or older, on x86-64 where the system is Windows: elsewhere the request is refused by name.
 - **A request that changes how an image model is guided is planned at the passes it makes**: a negative prompt given
   to a model that then runs two passes, and a skipped-attention guidance the model applies by default, are counted
   before the run, not only when their option is written.
