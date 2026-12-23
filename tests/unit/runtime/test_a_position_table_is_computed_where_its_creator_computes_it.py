@@ -154,3 +154,39 @@ def test_an_executor_on_a_chip_without_float64_runs_it(monkeypatch, tmp_path, mo
         want = _wanted(n) if n == 6 else _wanted(n, np.float32)
         assert got.dtype == torch.float32 and np.allclose(got.numpy(), want, rtol=0, atol=0 if n == 6 else 1e-6)
     assert "aten.sin::sin" not in ex._dag["ops"]
+
+
+def _metal() -> bool:
+    try:
+        from nbxtensor.backend import runtime
+        return runtime.gpu_backend() == "metal"
+    except Exception:                    # no device on this host
+        return False
+
+
+@pytest.mark.skipif(not _metal(), reason="the chips without float64 the engine runs on are Apple's")
+@pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
+@pytest.mark.parametrize("mode", ["triton", "triton_sequential", "compiled", "sequential"])
+def test_every_mode_runs_it_on_a_chip_without_float64(request, tmp_path, mode, dtype):
+    """The same values in the four modes, on the chip itself: the processor's float64 table at the size the model was
+    built for, the float32 one elsewhere, and a request at another size between two at the same one."""
+    if mode.startswith("triton"):
+        request.getfixturevalue("declared_profile")
+    import json
+    from neurobrix.core.runtime.graph_executor import GraphExecutor
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": CONFIG}))
+    ex = GraphExecutor(family="image", vendor="apple", arch="apple_silicon", device="mps:0", dtype=dtype, mode=mode)
+    ex._cache_path = str(tmp_path)
+    ex.load_graph_from_dict(_graph())
+    ex._weights = {}
+    for n in (6, 9, 6):
+        zeros = np.zeros((2, 4, n, n), np.float32)
+        if mode.startswith("triton"):
+            from nbxtensor import Tensor
+            got = next(iter(ex.run({"x": Tensor.from_numpy(zeros)}).values())).numpy()
+        else:
+            torch = pytest.importorskip("torch")
+            got = next(iter(ex.run({"x": torch.from_numpy(zeros).to("mps")}).values())).cpu().numpy()
+        want = _wanted(n) if n == 6 else _wanted(n, np.float32)
+        assert got.dtype == np.float32 and np.allclose(got, want, rtol=0, atol=0 if n == 6 else 1e-6)
