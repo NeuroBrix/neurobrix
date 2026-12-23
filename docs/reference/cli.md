@@ -108,7 +108,7 @@ neurobrix run [options]
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
-| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -596,7 +596,7 @@ neurobrix calibrate [options]
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
-| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |
@@ -753,7 +753,7 @@ neurobrix drift [options]
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
 | `--fps` `FPS` | - | Output frame rate (video) |
-| `--system` `SYSTEM` | - | System prompt for chat-style models (llm, vlm, audio_llm) |
+| `--system` `SYSTEM` | - | System text the model reads before the prompt, where its chat template has a place for one (llm, vlm, multimodal, audio_llm) |
 | `--mode` `{auto,text,chat,image,audio,video,t2i,img2img,inpainting,t2v,i2v,v2v}` | - | Execution mode. Required for multimodal (text\|image). Auto-deduced for other families from inputs provided. |
 | `--chat` | - | Force chat template formatting |
 | `--no-chat` | off | Force raw text completion |

@@ -214,9 +214,6 @@ def test_a_model_of_several_media_reads_an_option_in_its_own_mode(tmp_path):
 
 
 def test_what_goes_with_another_input_is_read_with_it_alone(tmp_path):
-    talks = _container(tmp_path / "a", "llm", LLM)
-    assert settle(talks, {"prompt": "hi", "system": "be brief"}).unread == ("system",)
-    assert settle(talks, {"turns": "t.json", "system": "be brief"}).unread == ()
     sees = _container(tmp_path / "b", "vlm", {"type": "vlm", "vlm": {"vision_component": "vision"}}, processor={"video": {}})
     assert settle(sees, {"prompt": "hi", "fps": 2.0}).unread == ("fps",)
     assert settle(sees, {"prompt": "hi", "input_video": "a.mp4", "fps": 2.0}).unread == ()

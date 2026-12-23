@@ -62,6 +62,7 @@ SERVED = {"image_path": "input_image", "last_image_path": "last_image", "audio_p
 #: What a model that answers in several media reads in one of its modes alone.
 MODE_OPTIONS = {"height": ("image",), "width": ("image",), "cfg": ("image",), "negative_prompt": ("image",),
                 "steps": ("image", "audio"), "speaker": ("audio",), "reference_audio": ("audio",), "reference_text": ("audio",),
+                "system": ("text", "chat", "audio"),
                 **{media: ("text", "audio") for media in ("input_image", "input_video", "audio")}}
 #: The components a sound to imitate is read by, beside those of `flow.speech.components`.
 REFERENCE_ENCODERS = ("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder")
@@ -174,7 +175,22 @@ def _thinks_on_demand(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _is_given_a_system_text(m: Model, given: Mapping[str, Any]) -> bool:
-    return m.family == "audio_llm" or "turns" in given
+    """A system text is a turn of its creator's chat template: read where the prompt goes through the template, and the
+    template writes it. A model given a sound places it in a prompt of its own."""
+    from neurobrix.core.module.tokenizer.chat_template import writes_a_system_text
+    if m.family == "audio_llm":
+        return True
+    if "turns" not in given and not _through_its_chat_template(m, given):
+        return False
+    return writes_a_system_text(m.cache_path)
+
+
+def _through_its_chat_template(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.vlm:
+        return not (_set_value(given, "global.prompt_template")
+                    or read_fact(m.defaults, "prompt_template", where="runtime/defaults.json", kind=str, nullable=True))
+    from neurobrix.core.runtime.prompt_length import declared_chat_mode
+    return declared_chat_mode(m.defaults, given.get("chat_mode"))
 
 
 def _samples_with(option: str) -> Callable[[Model, Mapping[str, Any]], bool]:

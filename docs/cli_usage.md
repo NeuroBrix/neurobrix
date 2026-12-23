@@ -65,7 +65,7 @@ neurobrix run --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
 | Flag | Required | Notes |
 |------|----------|-------|
 | `--prompt` or `--turns` | one of them | Input text, or a JSON file of user messages played as one chat session |
-| `--system` | no | System message of a chat session (`--turns`) |
+| `--system` | no | System text, read before the prompt or at the head of a chat session (`--turns`); ignored, with one line, by a model whose chat template has no place for it, and with `--no-chat` |
 | `--chat` / `--no-chat` | no | Force chat template on/off |
 | `--temperature`, `--top-k`, `--top-p`, `--repetition-penalty`, `--max-tokens` | no | Sampling params (order and defaults: [Sampling](#sampling)) |
 

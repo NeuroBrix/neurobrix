@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tup
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_fact, read_member
 from neurobrix.core.module.audio.vlm_sound import FRAMES, read_sound, sound_facts
-from neurobrix.core.module.tokenizer.chat_template import vlm_thinking_template_kwargs
+from neurobrix.core.module.tokenizer.chat_template import (
+    refuse_an_unplaced_system, request_turns, vlm_thinking_template_kwargs,
+)
 from neurobrix.core.module.tokenizer.contract import facts_of, image_prompt_texts, read_tokenizer_config
 from neurobrix.core.module.vision.visual import Visual
 from neurobrix.core.module.vision.visual_facts import MEMBER, front_end
@@ -252,7 +254,9 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -
     """(the turn as text, the mark that stands in it for each of `senses`)."""
     tokenizer, template = ctx.modules.get("tokenizer"), _template_of(ctx)
     own = [_own_mark(sense, i) for i, sense in enumerate(senses)]
+    system = ctx.variable_resolver.resolved.get("global.system")
     if template is not None:
+        refuse_an_unplaced_system(system, "its prompt is written in the container's own template")
         return _filled(template, prompt, senses, own), own
     content: Any = prompt
     marks = own
@@ -266,7 +270,7 @@ def _rendered(ctx, vlm: Mapping[str, Any], prompt: str, senses: Sequence[str]) -
         else:
             tokens = _Tokens(ctx, tokenizer)
             content, marks = parts, [tokens.text(sense) for sense in senses]
-    return tokenizer.apply_chat_template([{"role": "user", "content": content}], tokenize=False,
+    return tokenizer.apply_chat_template(request_turns(content, system), tokenize=False,
                                          add_generation_prompt=True, **vlm_thinking_template_kwargs(ctx, tokenizer)), marks
 
 

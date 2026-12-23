@@ -108,7 +108,6 @@ def _should_use_ephemeral(args, *, turns=None) -> bool:
         or getattr(args, "video", None) is not None
         or getattr(args, "fps", None) is not None
         or getattr(args, "num_frames", None) is not None
-        or getattr(args, "system", None) is not None
         or bool(getattr(args, "set", None))
         or bool(getattr(args, "no_resolution_binning", False))
         or _os_dbg.environ.get("NBX_CENSUS") == "1"
@@ -179,7 +178,7 @@ def _bind_audio_speech_inputs(args, inputs: dict) -> None:
 
 def _attach_optional_warm_kwargs(args, kwargs: dict) -> None:
     for attr, key in (('speaker', 'speaker'), ('language', 'language'), ('task', 'task'),
-                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
+                      ('reference_audio', 'reference_audio'), ('reference_text', 'reference_text'), ('system', 'system'), ('seed', 'seed'), ('negative_prompt', 'negative_prompt'), ('strength', 'strength'), ('thinking', 'enable_thinking')):
         val = getattr(args, attr, None)
         if val is not None:
             kwargs[key] = val
@@ -625,7 +624,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
           and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None))
+        seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None),
+                                    system=getattr(args, "system", None))
 
     # The flow's per-component bindings (CFG batch, a diffusion encoder's length, the denoiser's
     # text axis, a FLUX denoiser's packed inputs) - `pytorch.prism.flow_bindings`, one for the plan
