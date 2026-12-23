@@ -74,9 +74,11 @@ class _Values(_Shape):
 
 def bind_from_shapes(dag: Dict[str, Any], inputs: Dict[str, Any]) -> Dict[str, int]:
     """{symbol: value} of a graph fed `inputs` {input name: shape, or an array whose values bind symbols}
-    - the runtime's own binder."""
-    from neurobrix.core.runtime.symbols import SymbolResolver
-    res = SymbolResolver(dag.get("symbolic_context") or {})
+    - the runtime's own binder. A symbol read on an input that is not among them is another part of the plan's to state."""
+    from neurobrix.core.runtime.symbols import InputSource, SymbolResolver, source_of, symbol_table
+    given = {sid: info for sid, info in symbol_table(dag).items()
+             if isinstance(source := source_of(info), InputSource) and source.tensor_id[len("input::"):] in inputs}
+    res = SymbolResolver({"symbols": given})
     feed = {f"input::{k}": (v if isinstance(v, _Shape) else
                             _Values(v) if hasattr(v, "dtype") else _Shape(v)) for k, v in inputs.items()}
     res.bind_from_inputs(feed)
@@ -140,8 +142,8 @@ class FlowBindings:
         """The rows the language model of a model that sees or hears reads in its prompt pass at the request, `asked` its
         text variables (`core/runtime/prompt_rows`); None for any other model."""
         from neurobrix.core.runtime.prompt_rows import prompt_rows
-        return None if self.cache_path is None else prompt_rows(
-            self.topology, self.cache_path, self.graph, {**self.voice, **asked}, self.request_visual(), self.sound_path)
+        return prompt_rows(self.topology, self.cache_path, self.graph, {**self.voice, **asked}, self.request_visual(),
+                           self.sound_path)
 
     def head_rows(self, comp: str, input_config=None) -> Optional[int]:
         """The rows the flow feeds its generation HEAD in one pass: 1 - both engines project the last position only
@@ -434,16 +436,15 @@ class FlowBindings:
         out.update(bind_from_shapes(dag, self.sound_inputs(comp)))
         out.update(bind_from_shapes(dag, self.vision_inputs(comp) or {}))
         out.update(self.single_images(comp, dag, input_config))
-        if self.cache_path is not None:
-            from neurobrix.core.runtime.prompt_rows import spliced_vectors
-            from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
-            out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
-                                                             self.request_visual(), self.sound_path, self.voice)))
-            out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
-                                                           getattr(input_config, "decode_tokens", None),
-                                                           getattr(input_config, "seq_len", None))))
-            out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))
-            out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
+        from neurobrix.core.runtime.prompt_rows import spliced_vectors
+        from neurobrix.core.runtime.spoken_lengths import next_token_shapes, spoken_shapes, token_codec_shapes
+        out.update(bind_from_shapes(dag, spliced_vectors(self.topology, self.cache_path, comp, self.graph,
+                                                         self.request_visual(), self.sound_path, self.voice)))
+        out.update(bind_from_shapes(dag, spoken_shapes(self.topology, self.cache_path, comp, self.graph, self.voice,
+                                                       getattr(input_config, "decode_tokens", None),
+                                                       self.prompt_prefill_length(decode_lm_component(self.topology), input_config))))
+        out.update(bind_from_shapes(dag, next_token_shapes(self.topology, self.cache_path, comp, self.graph, self.voice)))
+        out.update(bind_from_shapes(dag, token_codec_shapes(self.topology, self.cache_path, comp)))
         return out
 
     def single_images(self, comp: str, dag: Dict[str, Any], input_config) -> Dict[str, int]:
@@ -456,7 +457,7 @@ class FlowBindings:
         told = getattr(input_config, "told_frames", None)
         if not (told or "image" in (getattr(input_config, "inputs", None) or ())) or not getattr(input_config, "num_frames", None):
             return {}
-        table = (dag.get("symbolic_context") or {}).get("symbols") or {}
+        table = dag["symbolic_context"]["symbols"]
         feeds, out = index_connections(self.topology), {}
         images = ("global.image", "global.last_image")
         for name, ports in feeds.get(comp, {}).items():
@@ -491,7 +492,7 @@ class FlowBindings:
         out = {} if prefill is None else {
             sid: prefill for sid in axes if not is_encoder_memory(table[sid].get("source"))}
         rows = self.encoder_lengths().get(comp, head)
-        return out if rows is None else {**out, **dict.fromkeys(axes, rows)}
+        return out if rows is None else dict.fromkeys(axes, rows)
 
     def overrides(self, dag: Dict[str, Any], input_config) -> Dict[str, int]:
         """{symbol id: value} this component's flow imposes on top of the name-driven map."""

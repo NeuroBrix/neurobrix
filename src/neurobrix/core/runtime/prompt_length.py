@@ -216,7 +216,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
     and its decode bound (the request's, else the container's: the flow's rule) past the model's window are refused by
     name here, before anything is planned or loaded - by the check the serving doors answer 400 with."""
     topology = json.loads((Path(root) / "topology.json").read_text(encoding="utf-8"))
-    flow = (topology.get("flow") or {}).get("type")
+    flow = topology["flow"].get("type")
     if flow == "next_token_diffusion":
         from neurobrix.core.flow.speaker_voices import spoken_script
         return len(spoken_script(container_tokenizer(root), topology, root, defaults, {**(voice or {}), "global.prompt": prompt}).ids)
@@ -227,7 +227,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
     if not gen.startswith("autoregressive"):
         return None
     from neurobrix.core.flow.audio_utils import words_to_say
-    seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system)
+    seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice), defaults, enable_thinking, system)
     if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults, open_bound=lambda: window_bound(defaults, seq_len))),

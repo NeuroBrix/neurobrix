@@ -38,7 +38,7 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
                          default=ENGINE_BATCH_SIZE)
-    flow = topology.get("flow") or {}
+    flow = topology["flow"]
     scale = asked_scale(request)
     scale = cached_defaults.get("guidance_scale") if scale is None else scale
     passes = 1                                  # [uncond, cond]: the branches the CFG engines join on the batch axis

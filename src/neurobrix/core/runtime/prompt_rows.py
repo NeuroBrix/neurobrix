@@ -19,7 +19,7 @@ def prompt_rows(topology: Mapping[str, Any], cache_path, graph: Graphs, asked: M
     """The rows of the prompt pass of a request whose variables are `asked` (`global.prompt`, `global.system`, the mode,
     the voice), with its `visual` (`visual.Visual`, an image or a video) and the sound to listen to `heard`; None for a
     flow whose prompt holds neither, or a request that states nothing to read."""
-    flow = topology.get("flow") or {}
+    flow = topology["flow"]
     if flow.get("type") == "audio_llm":
         return _listened_rows(topology, cache_path, graph, {**asked, "global.audio_path": heard}, heard)
     if not flow.get("vlm") or not asked.get("global.prompt"):
@@ -48,7 +48,7 @@ def _placed_rows(topology, cache_path, graph: Graphs, asked, visual, heard) -> i
     sounds = tower_vectors(topology, cache_path, graph, heard, asked)
     turn = placed_prompt(_context(topology, cache_path, asked), flow["vlm"], str(asked["global.prompt"]),
                          () if visual is None else (visual,), sounds, voice)
-    speaks, _ends = tts_template(flow.get("speech") or {}, asked.get("global.mode"), "audio" if sounds else None)
+    speaks, _ends = tts_template(flow.get("speech"), asked.get("global.mode"), "audio" if sounds else None)
     return len(turn.ids) + len(speaks)
 
 
@@ -59,7 +59,7 @@ def spliced_vectors(topology: Mapping[str, Any], cache_path, comp: str, graph: G
     Empty for any other component."""
     from neurobrix.core.runtime.heard_sounds import tower_vectors
     from neurobrix.core.runtime.lm_facts import decode_lm_component
-    if not (topology.get("flow") or {}).get("vlm") or decode_lm_component(topology) != comp:
+    if not topology["flow"].get("vlm") or decode_lm_component(topology) != comp:
         return {}
     widths = {t["input_name"]: t["shape"][-1] for t in graph(comp)["tensors"].values() if t.get("input_name")}
     handed = {}

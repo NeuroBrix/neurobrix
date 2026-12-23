@@ -92,14 +92,9 @@ class TextProcessor:
 
         has_template = hasattr(self._tokenizer, 'has_chat_template') and self._tokenizer.has_chat_template()
         enable_thinking = self._resolver.get("global.enable_thinking", default=None)
-        thinking_kwargs = {}
-        if enable_thinking is not None:
-            from neurobrix.core.module.tokenizer.chat_template import (
-                tokenizer_chat_template_text,
-                validate_thinking_toggle,
-            )
-            tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
-            thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
+        from neurobrix.core.module.tokenizer.chat_template import tokenizer_chat_template_text, validate_thinking_toggle
+        tpl_text = tokenizer_chat_template_text(self._tokenizer) if (chat_mode and has_template) else None
+        thinking_kwargs = validate_thinking_toggle(enable_thinking, tpl_text, defaults=self._defaults)
         system = self._resolver.get("global.system", default=None)
         from neurobrix.core.module.tokenizer.chat_template import refuse_an_unplaced_system, request_turns
         if not (chat_mode and has_template):

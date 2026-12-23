@@ -600,5 +600,4 @@ def backbone_extent(seq_len: int, use_buckets: bool, max_pos: Optional[int]) -> 
 
 def backbone_rows(dag, seq_len: int) -> int:
     """`backbone_extent` of the decoder whose graph is `dag`."""
-    causal = is_causal_backbone_dag(dag)
-    return backbone_extent(seq_len, causal, causal_backbone_max_positions(dag) if causal else None)
+    return backbone_extent(seq_len, is_causal_backbone_dag(dag), causal_backbone_max_positions(dag))

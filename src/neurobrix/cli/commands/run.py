@@ -414,7 +414,7 @@ def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, promp
     drawn after them: --max-tokens, else the container's `max_tokens`; a next-token diffusion's creator may bound them by
     the prompt itself (`most_spoken_steps`), and a model that creates an image draws that image's tokens. None when nothing
     bounds what is drawn (the solver's floor then holds the prompt alone), or when the flow caches no prompt of its own."""
-    asked, defaults = getattr(args, 'max_tokens', None), cached_defaults or {}
+    asked, defaults = getattr(args, 'max_tokens', None), cached_defaults
     runs, read = getattr(flow, 'flow', None) or {}, prompt_positions or 0
     if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion'):
         return None
@@ -593,7 +593,7 @@ def planned_size(args, cached_defaults, cache_path) -> tuple:
 def _rows_seen_or_heard(args, flow) -> Optional[int]:
     """The prompt rows of a request to a model that sees or hears: its text, and one per vector of the image, the video or
     the sound beside it (`FlowBindings.prompt_rows`); None for any other model."""
-    if flow is None or not (flow.flow.get("vlm") or flow.flow.get("type") == "audio_llm"):
+    if flow is None:
         return None
     asked = {f"global.{name}": getattr(args, option, None) for name, option in (
         ("prompt", "prompt"), ("system", "system"), ("language", "language"), ("enable_thinking", "thinking"))}
@@ -637,8 +637,8 @@ def request_input_config(args, manifest: dict, family, cache_path):
     from neurobrix.core.runtime.output_dispatch import resolve_mode
     seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
-    _voice = {f"global.{name}": given for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")
-              if (given := getattr(args, name, None)) is not None}
+    _voice = {f"global.{name}": getattr(args, name, None)
+              for name in ("prompt", "reference_audio", "reference_text", "speaker", "no_voice")}
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
     # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens

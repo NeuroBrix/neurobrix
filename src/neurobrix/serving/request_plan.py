@@ -70,12 +70,16 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
     """`planned` with the voice and the prompt of a request to speak, None when the plan in force already holds them."""
     from neurobrix.core.flow.speech_cfm import causal_ar_bucket
     from neurobrix.core.runtime.prompt_length import run_prompt_tokens
-    one_pass = (topology.get("flow") or {}).get("type") in ONE_PASS and params.get("prompt")
-    if not (one_pass or params.get("reference_audio")):
+    from neurobrix.core.flow.base import requests_speech
+    kind = topology["flow"].get("type")
+    one_pass = kind in ONE_PASS and params.get("prompt")
+    # an answer said aloud is as long as its tokens and the voice named make it
+    if not (one_pass or params.get("reference_audio") or kind == "tts_llm" or requests_speech(params.get("mode"))):
         return None
     voice = {f"global.{name}": params[name] for name in VOICE if params.get(name)}
     flow = _branch_door.names("prism", "flow_bindings", "FlowBindings")[0](
         topology, cache_path, getattr(planned.flow, "container_name", None), voice=voice)
+    flow.graph = planned.flow.graph                                      # read once a load, not once a request
     asked = dataclasses.replace(planned, flow=flow, decode_tokens=params.get("max_tokens") or planned.decode_tokens)
     if one_pass:
         rows = run_prompt_tokens(cache_path, params["prompt"], defaults, params.get("max_tokens"), voice=voice)
@@ -88,7 +92,7 @@ def _spoken_config(params, planned, defaults, topology, cache_path) -> Optional[
 def _outgrows(asked: Any, planned: Any, topology: Mapping[str, Any]) -> bool:
     """Whether a component is handed more of an axis by the request `asked` than the plan solved for `planned` priced."""
     profiler = _branch_door.names("prism", "profiler", "ActivationProfiler")[0]
-    for comp in topology.get("components") or {}:
+    for comp in topology["components"]:
         held = profiler(planned.flow.graph(comp)).build_symbol_map(planned, placement_floor=True)
         now = profiler(asked.flow.graph(comp)).build_symbol_map(asked, placement_floor=True)
         if any(extent > held[symbol] for symbol, extent in now.items()):

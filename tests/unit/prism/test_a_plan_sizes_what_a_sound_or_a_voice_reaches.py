@@ -170,3 +170,18 @@ def test_a_length_handed_as_a_value_binds_the_symbol_that_reads_it(branch, tmp_p
                            "s1": {"source": "input::mel_len::val_0", "trace_value": 8}}}
     bound = bindings.bind_from_shapes({"symbolic_context": context}, sized)
     assert {bound[s] for s in ("s0", "s1")} == {1000}
+
+
+@BRANCHES
+def test_what_an_input_not_given_binds_is_left_to_whoever_gives_it(branch, caplog):
+    """A plan states a graph's lengths part by part. Before: each part said, one line a symbol, that the others' inputs
+    were not among its own, thousands of lines before the plan of a video."""
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+    bindings = importlib.import_module(f"neurobrix.{branch}.prism.flow_bindings")
+    dag = {"symbolic_context": {"symbols": {"s0": {"source": "input::mel::dim_2"}, "s1": {"source": "input::mel_len::val_0"},
+                                            "s2": {"source": "op::aten.nonzero::0::out_0::dim_0"}}}}
+    with caplog.at_level("WARNING"):
+        assert bindings.bind_from_shapes(dag, {}) == {} and bindings.bind_from_shapes({}, {"mel": [1, 80, 9]}) == {}
+        assert bindings.bind_from_shapes(dag, {"mel": [1, 80, 9]}) == {"s0": 9}
+    assert not caplog.records

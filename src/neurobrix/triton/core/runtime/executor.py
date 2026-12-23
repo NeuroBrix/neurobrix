@@ -215,8 +215,7 @@ class RuntimeExecutor:
             # input's presence. A language model fed rows of a table at
             # every layer (gemma-4-E4B) stays on the vlm flow, the one
             # that feeds them.
-            if self.variable_resolver is not None and answers_in_words(
-                    self.pkg.topology, self.variable_resolver.resolved.get("global.mode")):
+            if answers_in_words(self.pkg.topology, self.variable_resolver.resolved.get("global.mode")):
                 return "vlm"
             if flow_type == "vlm" and self.variable_resolver is not None:
                 _gen_lm = lm_component(self.pkg.topology)

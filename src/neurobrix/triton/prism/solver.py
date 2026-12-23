@@ -787,10 +787,10 @@ def order_candidates(candidates, estimates):
     of its rank. A time compares with nothing when there is none: where a candidate that computes every component on the
     accelerator has no time, the place decides before the time, and the candidates that compute a component on the host
     follow every one that does not."""
-    rank = lambda c: STRATEGY_RANK.get(c[1], 9)
+    rank = lambda c: STRATEGY_RANK[c[1]]
     by_score = sorted(candidates, key=lambda c: -float(c[0]))
     return [c for r in sorted({rank(c) for c in by_score})
-            for c in TE.in_time_order([c for c in by_score if rank(c) == r], estimates or {})]
+            for c in TE.in_time_order([c for c in by_score if rank(c) == r], estimates)]
 
 
 def untiled_reason(blocking, components) -> str:
@@ -4992,7 +4992,7 @@ class PrismSolver:
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
-        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
+        size = kv_cache_size(*common, self._serve_mode, floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, prompt_rows=self._request_prompt_rows(), **room)
         # what a serving session would hold in the same room - the same reserve kept: a reach past what a served cache
         # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
         # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:

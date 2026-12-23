@@ -29,8 +29,8 @@ SPEECH = {"components": PARTS, "num_code_groups": GROUPS, "talker_sampling": {"m
 @pytest.fixture
 def planned(tmp_path):
     def shapes(branch, tokens=SAID, question=QUESTION, mode="audio", **speech):
-        held = _bindings(branch, tmp_path, GRAPHS, {"components": dict.fromkeys(GRAPHS, {}), "flow": {
-            "type": "vlm", "speech": {**SPEECH, **speech}}}, {"global.mode": mode})
+        held = _bindings(branch, tmp_path, GRAPHS, {"components": dict.fromkeys([*GRAPHS, "lm"], {}), "flow": {
+            "type": "vlm", "generation": {"lm_component": "lm", "head_component": None}, "speech": {**SPEECH, **speech}}}, {"global.mode": mode})
         asked = SimpleNamespace(decode_tokens=tokens, seq_len=question)
 
         def shape(comp):

@@ -17,6 +17,7 @@ from neurobrix.core.runtime import prompt_length, prompt_rows
 from neurobrix.core.runtime.lm_facts import answers_in_words, defaults_of_the_request
 from neurobrix.core.runtime.loader import RuntimePackage
 from tests.unit.decoder_facts import decoding
+from tests.unit.voice_facts import DEFAULTS, speaking
 
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 
@@ -34,14 +35,14 @@ def count(tmp_path, monkeypatch):
     monkeypatch.setattr(prompt_length, "container_tokenizer", lambda root: _Letters())
     monkeypatch.setattr(prompt_length, "prompt_tokens", lambda root, prompt, *_a: len(prompt))
 
-    def rows(flow, defaults, voice=None, **generation):
-        (tmp_path / "topology.json").write_text(json.dumps(decoding(flow, "lm", generation=generation)))
+    def rows(kind, defaults, voice=None, flow=None, **generation):
+        (tmp_path / "topology.json").write_text(json.dumps(decoding(kind, "lm", generation=generation, **(flow or {}))))
         return prompt_length.run_prompt_tokens(tmp_path, "hi you", defaults, 4, voice=voice)
     return rows
 
 
 def test_a_speaking_language_model_is_counted_with_its_template_and_its_voice(count):
-    asked = {"flow": "autoregressive_generation", "type": "autoregressive_audio"}
+    asked = {"kind": "autoregressive_generation", "type": "autoregressive_audio"}
     spoken = {"tts_prompt_template": "<{voice}: {text}>", "voices": ["tara", "leo"], "voice": "tara"}
     assert count(**asked, defaults={}) == len("hi you")
     assert count(**asked, defaults=spoken) == len("<tara: hi you>")
@@ -51,14 +52,17 @@ def test_a_speaking_language_model_is_counted_with_its_template_and_its_voice(co
         count(**asked, defaults={"voices": ["tara", "leo"]}, voice={"global.speaker": "zoe"})
 
 
-SAYS = {"tts_system_prompt": "sys", "tts_text_header": "head", "tts_speaker_line": "S{speaker}: {text}\n",
-        "tts_speech_header": "say", "speech_start_id": 7, "speech_end_id": 8, "speech_diffusion_id": 9,
+SAYS = {**DEFAULTS, "tts_system_prompt": "sys", "tts_text_header": "head", "tts_speaker_line": "S{speaker}: {text}\n",
+        "tts_speech_header": "say", "tts_voice_header": "voices", "tts_voice_line": "V{speaker}:{voice}\n",
         "max_tokens": None, "max_length_times": 2, "lm_config": {"max_position_embeddings": 4096}}
 
 
-def test_a_next_token_diffusion_is_counted_at_its_speaker_s_prompt_and_its_cache_at_its_creator_s_bound(count):
-    rows = count("next_token_diffusion", SAYS)
+def test_a_next_token_diffusion_is_counted_at_its_speaker_s_prompt_and_its_cache_at_its_creator_s_bound(count, tmp_path):
+    speaking(tmp_path)
+    parts = {"next_token_diffusion": {"voice_constants": "voices"}}
+    rows = count("next_token_diffusion", SAYS, voice={"global.no_voice": True}, flow=parts)
     assert rows == 1 + len("sys" "head" "S0: hi you\n" "say") + 1, "the tokenizer's own token, the texts, the start of speech"
+    assert count("next_token_diffusion", SAYS, flow=parts) == rows + len("voices" "V0:" "\n") + 1 + 3 + 1, "ten samples: three rows"
     flow = SimpleNamespace(flow={"type": "next_token_diffusion", "generation": {"type": "autoregressive_text"}})
     assert request_decode_bound(SimpleNamespace(max_tokens=None), SAYS, flow, None, rows) == 3 * rows
     assert request_decode_bound(SimpleNamespace(max_tokens=5), SAYS, flow, None, rows) == rows + 5

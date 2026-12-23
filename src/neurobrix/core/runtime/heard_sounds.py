@@ -26,7 +26,7 @@ def sound_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Call
                                 first_input_dims(graph(comp)))
         return {edge["to"].partition(".")[2]: shape for edge in topology["connections"]
                 if edge["from"] == listened["variable"] and edge["to"].partition(".")[0] == comp}
-    if heard and flow.get("type") == "audio_llm" and comp in [stage["component"] for stage in audio["stages"][1:]]:
+    if heard and flow.get("type") == "audio_llm":
         from neurobrix.core.runtime.prompt_rows import listened_stages
         return listened_stages(topology, cache_path, graph, heard)[0].get(comp, {})      # the language model: none
     if comp in (vlm.get("audio_component"), vlm.get("audio_projection_component")):

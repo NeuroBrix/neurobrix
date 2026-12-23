@@ -153,7 +153,7 @@ def _reads_images(topology: dict) -> Optional[dict]:
 def is_upscaler(cache_path: Path) -> bool:
     """Whether the container is an upscaler (manifest family=upscaler): its one input is the photo it enlarges."""
     manifest_file = Path(cache_path) / "manifest.json"
-    return manifest_file.exists() and (json.loads(manifest_file.read_text(encoding="utf-8")) or {}).get("family") == "upscaler"
+    return manifest_file.exists() and json.loads(manifest_file.read_text(encoding="utf-8")).get("family") == "upscaler"
 
 
 def is_conditioning_image(topology: dict, cache_path: Path) -> bool:

@@ -44,7 +44,7 @@ def pooled_frames_shape(src_shape, target_feat: int) -> Optional[List[int]]:
     if len(src_shape) != 3:
         return None
     B, T, D = src_shape
-    if target_feat == D or not (target_feat > D and target_feat % D == 0):
+    if target_feat <= D or target_feat % D:
         return None
     return [B, T // (target_feat // D), target_feat]
 
@@ -120,8 +120,6 @@ def apply_tts_template(prompt: str, tts_template: Optional[str], *,
 def words_to_say(prompt: str, defaults: Dict[str, Any], asked: Mapping[str, Any]) -> str:
     """The text a language model that speaks is given for `prompt`: its container's template around it, in the voice the
     request (`asked`, its variables) names; the prompt itself where the container has neither template nor voices."""
-    if not (defaults.get("tts_prompt_template") or defaults.get("voices")):
-        return prompt
     return apply_tts_template(prompt, defaults.get("tts_prompt_template"), voice=request_voice_from_resolved(asked),
                               defaults=defaults)
 
