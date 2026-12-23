@@ -45,6 +45,22 @@ def test_two_plans_on_the_card_are_ordered_as_before(branch):
 
 
 @BRANCHES
+def test_a_plan_on_the_host_without_a_time_leaves_the_others_to_theirs(branch):
+    ranks = importlib.import_module(f"neurobrix.{branch}.prism.solver").STRATEGY_RANK
+    card, host, untimed = [n for n, r in ranks.items() if r == ranks["layer_streaming"]][:3]
+    asked = [(500.0, card, CARD), (400.0, host, HOST), (300.0, untimed, HOST)]
+    assert _names(branch, asked, {card: 300.0, host: 206.0, untimed: WHY}) == [host, card, untimed]
+
+
+@BRANCHES
+@pytest.mark.parametrize("seconds,line", [(3.0, "estimated       3 s  (layer_streaming=?  zero3=3s)"),
+                                          (None, "estimated       not estimated  (layer_streaming=?  zero3=3s)")])
+def test_the_plan_says_its_own_time_and_each_candidate_s(branch, seconds, line):
+    said_of_the_times = importlib.import_module(f"neurobrix.{branch}.prism.time_estimate").said_of_the_times
+    assert said_of_the_times(seconds, {"layer_streaming": WHY, "zero3": 3.0})[0] == line
+
+
+@BRANCHES
 def test_the_plan_says_which_fact_a_candidate_s_time_misses(branch):
     solver = importlib.import_module(f"neurobrix.{branch}.prism.solver")
     plan = solver.ExecutionPlan({}, "float16", 0.0, "zero3", {}, estimated_s=3.0, time_estimates={

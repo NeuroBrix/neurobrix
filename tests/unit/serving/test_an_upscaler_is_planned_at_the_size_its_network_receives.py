@@ -8,6 +8,8 @@ daemon was refused at its load, no size being known.
 No card: the preparation and the plan's sizes are the real ones, on a container directory; the planner, the profile and
 the executor are stand-ins that record what they are asked."""
 import json
+import logging
+import re
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -70,6 +72,21 @@ def test_a_run_plans_the_photo_as_its_creator_prepares_it_whatever_size_is_named
     assert planned_size(None, {}, _container(tmp_path, PATCHES)) == (240, 240), "the patch is known without a photo"
 
 
+@pytest.mark.parametrize("asked,planned", [({}, (448, 640)), ({"height": 99}, (99, None)), ({"width": 99}, (None, 99))])
+def test_an_image_asked_about_is_planned_at_its_own_size_unless_the_request_names_one(tmp_path, asked, planned):
+    from neurobrix.cli.commands.run import planned_size
+    root = _container(tmp_path, WINDOWS, family="vlm")
+    (root / "topology.json").write_text(json.dumps({"flow": {"type": "vlm", "vlm": {"image_variable": "global.image"}}}))
+    assert planned_size(NS(input_image=_photo(tmp_path, 448, 640), **asked), {}, root) == planned
+
+
+def test_a_photo_is_padded_on_the_side_that_needs_it_and_handed_with_the_place_it_takes(tmp_path):
+    root = _container(tmp_path, ALIGNED)
+    handed = input_processor.prepare_image_inputs(TOPOLOGY, "m", _photo(tmp_path, 48, 50), root)
+    assert handed["global.pixel_values"].shape == (1, 3, 48, 64), "sixteens on each side, the columns alone short of one"
+    assert tuple(handed["_upscale_orig_hw"]) == (48, 50, 0), "its size and its border: what the enlarged one is cut to"
+
+
 @pytest.mark.parametrize("branch", ["pytorch", "triton"])
 def test_an_image_view_of_an_unknown_kind_is_refused_by_its_name(tmp_path, branch):
     from importlib import import_module
@@ -102,7 +119,7 @@ def daemon(request, tmp_path, monkeypatch):
     if mode == "triton":
         monkeypatch.setattr(branch_door.module("dtype"), "declare_hardware_profile", lambda hw: None)
     e = ENGINE.InferenceEngine("m", "a card", mode)
-    e.log, e.slow, e.refused, e.root = [], False, None, root
+    e.log, e.slow, e.cold, e.refused, e.root = [], False, False, None, root
 
     class Executor:
         executors, _persistent_mode, plan = {}, False, None
@@ -124,7 +141,7 @@ def daemon(request, tmp_path, monkeypatch):
         if e.refused:
             raise RuntimeError(e.refused)
         return NS(strategy="single_gpu", loading_mode="eager", primary_device="cuda:0", kv_cache_plan=None, slow=e.slow,
-                  execution_door=None, components={}, size=(config.height, config.width)), config
+                  residency_plan=NS(residency_tier="disk_stream") if e.cold else None, execution_door=None, components={}, size=(config.height, config.width)), config
     e._solve_served = solve
 
     def built(kind):
@@ -161,6 +178,67 @@ def test_a_daemon_of_patches_is_planned_at_its_load_and_once(daemon, tmp_path):
     daemon.generate(image_path=_photo(tmp_path, 41, 50))
     daemon.generate(image_path=_photo(tmp_path, 300, 50))
     assert [entry[0] for entry in daemon.log[2:]] == ["step", "step"]
+
+
+@pytest.mark.parametrize("block,cold,read", [(WINDOWS, False, None), (PATCHES, False, "2 GB read"), (PATCHES, True, None)],
+                         ids=["no plan yet", "kept on the card", "read again at each request"])
+def test_a_load_says_what_it_is_ready_for(daemon, block, cold, read, caplog, monkeypatch):
+    said, lines = [], branch_door.names("prism", "", "launch_lines")[0]
+    monkeypatch.setattr(lines, "say", lambda phase, what="": said.append((phase, what)))
+    monkeypatch.setattr("neurobrix.core.workspace.weight_reader_said", lambda: read)
+    daemon.cold = cold
+    _container(daemon.root, block)
+    with caplog.at_level(logging.DEBUG, logger="neurobrix.serving.engine"):
+        daemon.load()
+    assert said == ([] if read is None else [("loaded", read)])
+    waits = block is WINDOWS
+    assert ("the plan is made at the size of the first image" in caplog.text) is waits
+    assert bool(re.search(r"single_gpu \| Ready in \d{1,2}\.\d\ds", caplog.text)) is not waits
+    assert ("Cold serving" in caplog.text) is cold
+
+
+def test_the_first_photo_s_plan_is_said_with_its_size(daemon, tmp_path, caplog):
+    _container(daemon.root, WINDOWS)
+    daemon.load()
+    with caplog.at_level(logging.INFO, logger="neurobrix.serving.engine"):
+        daemon.generate(image_path=_photo(tmp_path, 41, 50))
+    assert "planned for this request: height 48, width 56, batch 1" in caplog.text
+
+
+def test_a_request_is_planned_with_the_text_it_gives(daemon, tmp_path, monkeypatch):
+    _container(daemon.root, WINDOWS)
+    daemon.load()
+    asked = []
+    monkeypatch.setattr(daemon, "_plan_for", lambda params: asked.append(params) or type(daemon)._plan_for(daemon, params))
+    photo = _photo(tmp_path, 41, 50)
+    daemon.generate("sharper", image_path=photo)
+    assert asked == [{"prompt": "sharper", "image_path": photo}]
+
+
+def test_a_later_photo_no_plan_holds_is_refused_beside_the_size_in_force(daemon, tmp_path):
+    _container(daemon.root, WINDOWS)
+    daemon.load()
+    daemon.generate(image_path=_photo(tmp_path, 41, 50))
+    daemon.refused = "no strategy holds it"
+    with pytest.raises(RuntimeError, match=r"this request \(height 456, width 648, batch 1\) is not the size the daemon planned "
+                                           r"\(height 48, width 56, batch 1\), and planned again no plan holds it"):
+        daemon.generate(image_path=_photo(tmp_path, 448, 640))
+
+
+def test_a_slow_plan_that_could_not_be_put_in_place_leaves_the_daemon_its_own(daemon, tmp_path):
+    from neurobrix.core.slow_consent import request_consent
+    _container(daemon.root, WINDOWS)
+    daemon.load()
+    daemon.generate(image_path=_photo(tmp_path, 41, 50))
+    daemon.slow = True
+
+    def broken(solve, persistent):
+        solve()
+        raise MemoryError("the host is full")
+    daemon._executor.replan_between_requests = broken
+    with request_consent(True), pytest.raises(MemoryError):
+        daemon.generate(image_path=_photo(tmp_path, 448, 640))
+    assert daemon._plan.size == (48, 56) and daemon.slow_plan_label() is None
 
 
 def test_a_first_photo_no_plan_holds_is_refused_and_the_next_one_is_served(daemon, tmp_path):

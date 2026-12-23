@@ -407,44 +407,22 @@ def play_turns(args, turns, executor, pkg, execution_plan, inputs, drain) -> int
 
 def request_decode_bound(args, cached_defaults=None, flow=None, mode=None, prompt_positions=None):
     """The positions a RUN's cache floor is priced for beyond the package's prompt margin (Prism `InputConfig.max_tokens`):
-    the request's --max-tokens plus its prompt's and system prompt's UTF-8 bytes, a bound on its text tokens (a token is at least one byte;
-    the template's special tokens sit in the margin), plus the positions its --input-image takes in the language model's
-    context, or its --input-video (`request_visual_positions` of the plan's `flow`). None - the package's declared
-    max_tokens - when the request names no --max-tokens, decodes something other than text (`flow.generation.type`), or
-    carries a sound, whose positions are no request fact here. Apple silicon, 2026-10-19: the bound at --max-tokens alone let Ming plan a 273-position cache for a
-    275-position request; a 9B VLM planned 640 positions (512 declared + the margin) for a 256-token answer after
-    424 context positions, 294 of them its image's. A dual-AR model's cache holds the `prompt_positions` its plan counted,
-    a voice's turn with them, before what it draws; so does a next-token diffusion's, whose creator may bound what it draws
-    by that prompt (`most_spoken_steps`)."""
-    asked = getattr(args, 'max_tokens', None)
-    runs = (getattr(flow, 'flow', None) or {}).get('type')
-    if runs == 'next_token_diffusion' and prompt_positions:
+    the `prompt_positions` the plan counted, the image, the video, the sound and the voice among them, and the most tokens
+    drawn after them: --max-tokens, else the container's `max_tokens`; a next-token diffusion's creator may bound them by
+    the prompt itself (`most_spoken_steps`), and a model that creates an image draws that image's tokens. None when nothing
+    bounds what is drawn (the solver's floor then holds the prompt alone), or when the flow caches no prompt of its own."""
+    asked, defaults = getattr(args, 'max_tokens', None), cached_defaults or {}
+    runs, read = getattr(flow, 'flow', None) or {}, prompt_positions or 0
+    if runs.get('type') not in ('autoregressive_generation', 'vlm', 'audio_llm', 'dual_ar', 'next_token_diffusion'):
+        return None
+    if runs['type'] == 'next_token_diffusion':
         from neurobrix.core.flow.audio_utils import most_spoken_steps
-        return prompt_positions + most_spoken_steps({"global.max_tokens": asked}, cached_defaults, prompt_positions)
-    if runs == 'dual_ar' and prompt_positions:
-        most = asked or (cached_defaults or {}).get('max_tokens')
-        return most and int(most) + prompt_positions
-    # only a flow that decodes TEXT spends --max-tokens positions: an image flow decodes its declared image tokens
-    # (Janus: 576), whatever --max-tokens says
-    _mode = mode if mode is not None else getattr(args, 'mode', None)
-    writes = getattr(flow, 'flow', None) or {}
-    if not (writes.get('type') in ('autoregressive_generation', 'vlm') and _generates(flow) == 'autoregressive_text'
-            or answers_in_words({"flow": writes}, _mode)):
-        return None
-    if not asked or any(getattr(args, a, None) for a in ('audio', 'reference_audio')):
-        return None
-    from neurobrix.core.flow.base import hears_its_voice
-    if hears_its_voice((getattr(flow, 'flow', None) or {}).get('speech'), _mode):      # the voice is a sound too
-        return None
-    return (int(asked) + request_visual_positions(flow)
-            + sum(len((getattr(args, a, None) or '').encode('utf-8')) for a in ('prompt', 'system')))
-
-
-def request_visual_positions(flow) -> int:
-    """The language model positions the request's image or video takes at most (`visual.Visual.positions`), as the plan's
-    own read of it gives them (`FlowBindings.request_visual`); 0 for a request with neither."""
-    visual = flow.request_visual() if flow is not None else None
-    return 0 if visual is None else visual.positions
+        return read + most_spoken_steps({"global.max_tokens": asked}, defaults, read)
+    if _generates(flow) == 'autoregressive_image' and not answers_in_words({"flow": runs}, mode):
+        from neurobrix.core.flow.autoregressive import image_token_count
+        return read + image_token_count(defaults)
+    most = asked or defaults.get('max_tokens')
+    return most and read + int(most)
 
 
 def binning_asked(args) -> Optional[bool]:

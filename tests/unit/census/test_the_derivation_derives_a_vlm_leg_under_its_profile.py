@@ -118,7 +118,7 @@ def test_the_decoder_is_derived_over_the_prompt_the_flow_writes(creator, tmp_pat
     lm, first, inputs = census.decoder
     written = len(census.tokenizer.encode("".join(["say"]), padding=False, add_special_tokens=False))
     assert lm == LM
-    assert census.visual.count + written < first <= census.visual.positions + written + 16
+    assert census.visual.count + written < first
     assert set(inputs) == set(GRAPHS[creator][LM])
     assert inputs["inputs_embeds"] == [1, first, H] and inputs["position_ids"][-1] == first
     for name in {"position_ids", "visual_pos_masks"} & set(inputs):

@@ -73,7 +73,8 @@ OWN = {"temperature": 1.0, "guidance_scale": 5.0, "max_tokens": 576, "understand
 
 
 @pytest.mark.parametrize("topology,mode,said", [(BOTH, "text", True), (BOTH, "chat", True), (BOTH, "image", False), (BOTH, None, False),
-                                                (decoding("vlm", "lm", generation={"type": "autoregressive_text"}, vlm={}), "text", False)])
+                                                (decoding("vlm", "lm", generation={"type": "autoregressive_text"}, vlm={"vision_component": None}), "text", False),
+                                                (decoding("autoregressive_generation", "lm", generation={"type": "autoregressive_image"}), "text", False)])
 def test_the_values_of_an_answer_stand_over_those_of_an_image(topology, mode, said):
     assert answers_in_words(topology, mode) is said
     got = defaults_of_the_request(OWN, topology, mode)

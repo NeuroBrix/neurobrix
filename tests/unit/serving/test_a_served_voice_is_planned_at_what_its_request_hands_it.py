@@ -31,9 +31,10 @@ def asked(request, tmp_path, monkeypatch):
     if request.param == "compiled":
         pytest.importorskip("torch")
     branch_door.choose(request.param)
-    for comp, name, axis in (("lm", "inputs_embeds", "seq_len"), ("ear", "wave", "frames")):
+    for comp, name, axis, built in (("lm", "inputs_embeds", "seq_len", CLIP), ("ear", "wave", "frames", CLIP),
+                                    ("words", "ids", "seq_len", 2 * PLANNED)):
         (tmp_path / "components" / comp).mkdir(parents=True)
-        (tmp_path / "components" / comp / "graph.json").write_text(json.dumps(_graph(comp, name, axis, CLIP)))
+        (tmp_path / "components" / comp / "graph.json").write_text(json.dumps(_graph(comp, name, axis, built)))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(DEFAULTS))
     bindings = branch_door.names("prism", "flow_bindings", "FlowBindings")[0]
@@ -42,10 +43,10 @@ def asked(request, tmp_path, monkeypatch):
     monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda _root, prompt, *_a, **_k: len(prompt))
     monkeypatch.setattr(branch_door.module("prism", "request_config"), "request_batch", lambda *_a: (1, None))
 
-    def config(params, flow="dual_ar"):
-        topology = {**decoding(flow, "lm", components=("ear",)), "connections": []}
+    def config(params, flow="dual_ar", rows=PLANNED):
+        topology = {**decoding(flow, "lm", components=("ear", "words")), "connections": []}
         planned = branch_door.names("prism", "", "InputConfig")[0](
-            batch_size=1, seq_len=PLANNED, flow=bindings(topology, tmp_path, "org/m"))
+            batch_size=1, seq_len=rows, decode_tokens=7, flow=bindings(topology, tmp_path, "org/m"))
         return request_plan.input_config_of(params, planned, DEFAULTS, topology, tmp_path, True)
     return config
 
@@ -60,6 +61,11 @@ def test_a_longer_prompt_is_planned_at_the_power_of_two_that_holds_it_within_the
     assert asked({"prompt": "a" * 5}) is None, "never at fewer rows than the plan in force"
 
 
+def test_a_load_that_counted_no_prompt_holds_the_margin_of_its_container(asked):
+    assert asked({"prompt": "a" * 128}, rows=None) is None
+    assert asked({"prompt": "a" * 129}, rows=None).seq_len == WINDOW
+
+
 def test_a_model_whose_prompt_is_cut_in_chunks_is_not_planned_again_for_its_length(asked):
     assert asked({"prompt": "a" * (PLANNED + 1)}, flow="autoregressive_generation") is None
 
@@ -67,6 +73,9 @@ def test_a_model_whose_prompt_is_cut_in_chunks_is_not_planned_again_for_its_leng
 def test_a_longer_recording_to_copy_is_planned_and_a_shorter_one_is_not(asked):
     assert asked({"prompt": "a", "reference_audio": "a" * CLIP, "reference_text": "w"}) is None
     longer = asked({"prompt": "a", "reference_audio": "a" * (CLIP + 1), "reference_text": "w", "speaker": "ana"})
-    assert longer.seq_len == PLANNED and longer.flow.container_name == "org/m"
+    assert longer.seq_len == PLANNED and longer.flow.container_name == "org/m" and longer.decode_tokens == 7
     assert longer.flow.voice == {"global.reference_audio": "a" * (CLIP + 1), "global.reference_text": "w", "global.speaker": "ana"}
-    assert asked({"prompt": "a", "reference_audio": "a" * (CLIP + 1)}, flow="vlm") is not None
+    long = {"reference_audio": "a" * (CLIP + 1)}
+    assert asked({"prompt": "a" * (PLANNED + 1), "max_tokens": 5, **long}, flow="vlm").seq_len == PLANNED, "its prompt is cut in chunks"
+    assert asked({"prompt": "a", "max_tokens": 5, **long}).decode_tokens == 5
+    assert asked(long).seq_len == PLANNED, "a voice alone, with no text to count"

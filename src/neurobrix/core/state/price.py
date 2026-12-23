@@ -65,11 +65,11 @@ def prompt_margin_of(container: Any, defaults: Mapping[str, Any]) -> int:
     return max(margin, before_a_window(defaults))
 
 
-def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool) -> int:
+def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool, prompt_rows: int = 0) -> int:
     """The fewest cached positions a plan is accepted with: one turn (max_tokens + margin), two when serving;
-    64 when the container declares no max_tokens."""
+    64 when the container declares no max_tokens, and never fewer than the `prompt_rows` a run reads and one token more."""
     if not max_tokens:
-        return 64
+        return max(64, int(prompt_rows) + 1)
     return int(max_tokens) * (2 if serve else 1) + int(prompt_margin)
 
 
@@ -92,9 +92,9 @@ def effective_kv_window(declared_window: int, max_context: Optional[int]) -> int
 
 
 def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin: int,
-                       max_context: Optional[int] = None) -> int:
+                       max_context: Optional[int] = None, prompt_rows: int = 0) -> int:
     """The positions a strategy is priced for before the cache is sized: max_tokens + margin when max_tokens is
-    set, else the admission floor (`kv_min_tokens(0, ...)` = 64) so `kv_cache_size` sizes `max_cache_len`
+    set, else the admission floor (`kv_min_tokens(0, ...)`) so `kv_cache_size` sizes `max_cache_len`
     dynamically to the remaining device memory instead of refusing GPU strategies up front for an uncapped
     64K/128K window, clamped by the declared window and explicit --max-context when set."""
     cap = validate_max_context(max_context)
@@ -104,14 +104,15 @@ def kv_estimate_tokens(entry: Mapping[str, Any], max_tokens: int, prompt_margin:
         window = entry.get("window")
         if not window and cap is None:
             raise StateUndeclared("ZERO FALLBACK: no max_tokens and the KV state declares no window - nothing bounds it")
-        est = kv_min_tokens(0, prompt_margin, False)
+        est = kv_min_tokens(0, prompt_margin, False, prompt_rows)
     eff = effective_kv_window(int(entry.get("window") or 0), cap)
     return min(est, eff) if eff else est
 
 
 def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, prompt_margin: int, serve: bool,
                   remaining_bytes: int, floor_max_tokens: Optional[int] = None,
-                  growth_reserve_bytes: int = 0, max_context: Optional[int] = None) -> Dict[str, int]:
+                  growth_reserve_bytes: int = 0, max_context: Optional[int] = None,
+                  prompt_rows: int = 0) -> Dict[str, int]:
     """{max_cache_len, initial_cache_len, memory_bytes}: as many positions as the remaining bytes afford, bounded by the
     request (run: the larger of the package's max_tokens and the request's own `floor_max_tokens`, + margin) or the
     effective window (serve: min(declared window, --max-context)), never beyond the window. Refused by name below the
@@ -132,7 +133,7 @@ def kv_cache_size(entry: Mapping[str, Any], token_bytes: int, max_tokens: int, p
     above = max(int(remaining_bytes) - int(growth_reserve_bytes), 0)
     grown = above // int(token_bytes) if token_bytes > 0 else 0
     # the floor is the request's when it names fewer tokens than the package (a run's --max-tokens)
-    floor = min(kv_min_tokens(floor_max_tokens if floor_max_tokens else max_tokens, prompt_margin, serve), upper)
+    floor = min(kv_min_tokens(floor_max_tokens if floor_max_tokens else max_tokens, prompt_margin, serve, prompt_rows), upper)
     if grown < floor:
         hint = (
             " Pass --max-context <N> (e.g. --max-context 4096) to cap the serving KV cache context window."

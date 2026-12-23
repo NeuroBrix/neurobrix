@@ -157,12 +157,3 @@ def test_the_plan_of_speech_holds_the_tower_that_hears_the_voice():
             "generation": {"lm_component": "lm", "head_component": None}}
     assert _vlm_unloaded(flow, "audio", False, frozenset()) == {"eyes"}
     assert _vlm_unloaded(flow, "text", False, frozenset()) == {"eyes", "ears"}
-
-
-def test_the_cache_of_speech_is_not_bounded_by_the_words_of_the_request():
-    from neurobrix.cli.commands.run import request_decode_bound
-    args = SimpleNamespace(max_tokens=8, prompt="hi", system=None, input_image=None, input_video=None, audio=None,
-                           reference_audio=None)
-    flow = SimpleNamespace(flow={"type": "vlm", "generation": {"type": "autoregressive_text"}, "speech": SPEECH}, request_visual=lambda: None)
-    assert request_decode_bound(args, {}, flow, "audio") is None
-    assert request_decode_bound(args, {}, flow, "text") == 10

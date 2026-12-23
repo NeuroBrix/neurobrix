@@ -176,9 +176,12 @@ def _drive_execute(speculative, flow_type):
     """Run the executor's `execute` up to the flow handler on a stand-in, returning the FlowContext the handler got."""
     from unittest.mock import MagicMock
     import neurobrix.triton.core.runtime.executor as ex
+    from neurobrix.core.runtime.loader import RuntimePackage
     seen = {}
     import types
     me = MagicMock()
+    me.pkg = RuntimePackage(None, None, manifest={}, topology={}, variables={}, defaults={})
+    me._request_defaults.return_value = {}
     me.mode, me.speculative, me._binned_request = "triton", speculative, None
     me._detect_flow_type.return_value = flow_type
     me._create_flow_handler.side_effect = lambda ft, ctx: (seen.update(ctx=ctx), types.SimpleNamespace(execute=lambda: {}))[1]

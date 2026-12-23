@@ -5,7 +5,9 @@ What this would catch: a key read with a default again (a missing `pad_token_id`
 `padding_side` padding right), a runner chosen by which files happen to be in the folder instead of the declared
 `tokenizer_class`, a special token whose text and id disagree reconciled silently, the framing dropping the creator's
 EOS on truncation, an image's prompt built without its image-start id."""
+import importlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +15,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.tokenizer.contract import tokenizer_facts
 from neurobrix.core.module.tokenizer.sp_tokenizer import HFTokenizer, frame_ids, load_tokenizer_from_path
 from neurobrix.core.runtime.prompt_length import image_creation_ids
+from tests.unit.decoder_facts import decoding
 from tests.unit.tokenizer_facts import BASE, config, facts
 
 #: null at the contract: the keys the base writes null, and the length of a tokenizer its creator sets none
@@ -175,6 +178,31 @@ def test_an_image_s_prompt_is_the_container_s_turn_closed_by_its_start_id_and_it
     assert image_creation_ids(tok, "a fox", CREATES, is_unconditional=True) == [100000, *[100015] * len(turn), 100016]
     no_bos = _Turn(facts(bos_token="<s>", bos_token_id=100000, pad_token_id=100015, add_bos_token=False))
     assert image_creation_ids(no_bos, "a fox", CREATES) == [*turn, 100016], "a creator that writes no BOS"
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("scale", [1.0, 5.0], ids=["one pass", "guided"])
+def test_the_flow_that_creates_an_image_prefills_its_turn_and_when_guided_the_one_without_its_prompt(branch, scale, tmp_path, monkeypatch):
+    (tmp_path / "components" / "gen_head").mkdir(parents=True)
+    (tmp_path / "components" / "gen_head" / "profile.json").write_text(json.dumps(
+        {"config": {"guidance_mode": "cfg", "cfg_formula": "uncond_plus_scale_diff"}}))
+    asked = {"global.prompt": "a fox", "global.guidance_scale": scale, "global.system": "Be brief."}
+    if branch == "pytorch":
+        pytest.importorskip("torch")
+        from neurobrix.pytorch.core.flow.autoregressive import AutoregressiveHandler as engine
+    else:
+        module = importlib.import_module("neurobrix.triton.flow.autoregressive")
+        engine = module.TritonAutoregressiveHandler
+        monkeypatch.setattr(module._nbx_device, "select", lambda device: None)
+        monkeypatch.setattr(module, "Tensor", SimpleNamespace(from_numpy=lambda ids: ids))
+    flow = object.__new__(engine)
+    flow.ctx = SimpleNamespace(
+        modules={"tokenizer": _Turn(JANUS)}, variable_resolver=SimpleNamespace(resolved=asked, get=lambda key, default=None: asked.get(key, default)),
+        pkg=SimpleNamespace(defaults={**CREATES, "chat_mode": False}, cache_path=tmp_path, topology=decoding(
+            "autoregressive_generation", "lm", generation={"type": "autoregressive_image", "head_component": "gen_head"})))
+    turn = [ord(c) for c in "Be brief.\n\nU: a fox\n\nA:"]
+    rows = [[100000, *turn, 100016], [100000, *[100015] * len(turn), 100016]]
+    assert flow._tokenize({"type": "autoregressive_image"}, "cpu" if branch == "pytorch" else 0).tolist() == rows[:1 + (scale != 1.0)]
 
 
 def test_an_image_s_prompt_opens_with_the_system_text_the_request_gives_or_its_container_s():

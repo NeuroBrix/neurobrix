@@ -191,7 +191,8 @@ def test_the_flow_context_carries_the_executor_s_door(opened):
     executor, _log = opened
     run = executor()
     run.pkg = RuntimePackage(None, None, manifest={}, topology={}, variables={}, defaults={})
-    for name in ("plan", "variable_resolver", "modules", "strategy", "_connections_index", "_loop_id",
+    run.variable_resolver = SimpleNamespace(resolved={})
+    for name in ("plan", "modules", "strategy", "_connections_index", "_loop_id",
                  "_persistent_mode", "_binned_request", "kv_tier"):
         setattr(run, name, None)
     run.kv_quant, run.chunked_prefill_tokens, run.speculative = "none", 0, "none"

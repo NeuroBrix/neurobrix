@@ -30,7 +30,7 @@ from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
 # the guidance scale and decision: one cascade for both engines and Prism (core/guidance_cascade.py)
 from neurobrix.core.guidance_cascade import guidance_cascade
-from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component
+from neurobrix.core.flow.autoregressive import claim_the_executor, image_ar_component, image_token_count
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 # the prompt as the flow tokenizes it: one rule for the flow, the plan and the derived census (pure Python)
 from neurobrix.core.runtime.prompt_length import (
@@ -91,12 +91,6 @@ def _phase_mem_note() -> str:
                         for sz, n in sorted(hist.items(), key=lambda kv: -kv[0] * kv[1])[:6])
         note += f" | {len(blocks)} live blocks: {top}"
     return note
-
-
-def image_token_count(defaults: Dict) -> int:
-    """The VQ image's token count - the image-AR generator's fixed length: (image / patch)^2."""
-    num_patches = defaults["image_size"] // defaults["patch_size"]
-    return num_patches * num_patches
 
 
 def session_kv_params(kv_plan, window: int, decode_budget: int) -> Dict[str, Any]:

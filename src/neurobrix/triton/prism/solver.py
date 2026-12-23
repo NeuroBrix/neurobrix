@@ -4889,18 +4889,19 @@ class PrismSolver:
             return 0
         defaults = self._read_defaults(container) or {}
         prompt_margin = prompt_margin_of(container, defaults)
-        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context())
+        tokens = kv_estimate_tokens(declared[1], self._request_max_tokens(defaults), prompt_margin, max_context=self._max_context(),
+                                    prompt_rows=self._request_prompt_rows())
         return tokens * self._kv_token_bytes(container, self._kv_dtype(declared))
 
     def _kv_min_tokens(self, container) -> int:
         """The fewest cache positions a plan is accepted with (core/state/price.kv_min_tokens): one turn, two when
-        serving, 64 without max_tokens, bounded by --max-context when set. One authority: `_try_layer_streaming`
+        serving, the prompt a run reads without max_tokens (64 at least), bounded by --max-context when set. One authority: `_try_layer_streaming`
         reserves at least this beside its segments, or the plan it cuts is refused."""
         from neurobrix.core.state.price import effective_kv_window, kv_min_tokens, prompt_margin_of
         defaults = self._read_defaults(container) or {}
         prompt_margin = prompt_margin_of(container, defaults)
         serving = bool(getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False))
-        tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving)
+        tokens = kv_min_tokens(self._request_max_tokens(defaults), prompt_margin, serving, self._request_prompt_rows())
         declared = self._kv_declared(container)
         window = int((declared[1] or {}).get("window") or 0) if declared is not None else 0
         eff = effective_kv_window(window, self._max_context())
@@ -4917,6 +4918,12 @@ class PrismSolver:
         if asked and not bool(getattr(self, "_serve_requested", False)):
             return int(asked)
         return int(defaults.get("max_tokens") or 0)
+
+    def _request_prompt_rows(self) -> int:
+        """The rows of the prompt a run reads, as its plan counted them; 0 for a served plan, made before its requests."""
+        if getattr(self, "_serve_mode", False) or getattr(self, "_serve_requested", False):
+            return 0
+        return int(getattr(getattr(self, "_input_config", None), "seq_len", None) or 0)
 
     def _kv_min_bytes(self, container) -> int:
         """`_kv_min_tokens` in bytes, at the per-position cost `_compute_kv_cache_plan` uses."""
@@ -4989,7 +4996,8 @@ class PrismSolver:
         common = (entry, per_token_bytes, defaults.get("max_tokens") or 0, prompt_margin)
         room = {"remaining_bytes": remaining_vram_bytes, "growth_reserve_bytes": growth_reserve_bytes}
         cap = self._max_context()
-        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap, **room)
+        size = kv_cache_size(*common, bool(getattr(self, "_serve_mode", False)), floor_max_tokens=self._request_max_tokens(defaults), max_context=cap,
+                             prompt_rows=self._request_prompt_rows(), **room)
         # what a serving session would hold in the same room - the same reserve kept: a reach past what a served cache
         # is granted would promise positions it cannot hold - bounded by the effective window: the context a request can
         # reach on this class (the derived census keys a prompt up to it). No window, or no session floor in the room:

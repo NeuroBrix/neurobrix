@@ -111,8 +111,8 @@ def test_a_run_is_bounded_by_the_tokens_of_its_leg(branch, tmp_path):
     assert flow.vision_inputs("language_model") is None
 
     asked = SimpleNamespace(max_tokens=256, mode=None, prompt="hello", system="", input_image=str(picture))
-    assert request_decode_bound(asked, {}, flow, "text") == 256 + 576 + 2 + len("hello")
-    assert request_decode_bound(asked, {}, flow, "image") is None, "it decodes its declared image tokens"
+    assert request_decode_bound(asked, {}, flow, "text", 630) == 630 + 256
+    assert request_decode_bound(asked, {"image_size": 384, "patch_size": 16}, flow, "image", 18) == 18 + 576, "its image's tokens"
     assert _request_decode_tokens(asked, flow, "text") == 256
     assert _request_decode_tokens(asked, flow, "image") is None
 

@@ -11,8 +11,8 @@ from neurobrix.core.config.container_contract import ContractRefusal
 BRANCHES = pytest.mark.parametrize("branch", ["pytorch", "triton"])
 
 
-def _sym(symbol, trace):
-    return {"type": "symbol", "id": symbol, "trace": trace}
+def _sym(symbol, built):
+    return {"type": "symbol", "id": symbol, "trace": built}
 
 
 def _built(dim):
@@ -50,10 +50,10 @@ def _asked(branch, **request):
 @pytest.mark.parametrize("fixed", [True, False], ids=["the encoder fixes it", "the graph names no length"])
 def test_a_decoder_s_memory_is_its_encoder_s_not_its_prompt_s(branch, fixed, tmp_path):
     graphs = {
-        "encoder": _graph({"input_features": [_sym("s0", 1), 80, 3000]}, {None: [_sym("s0", 1), 1500 if fixed else _sym("s9", 7), 8]},
+        "encoder": _graph({"input_features": [_sym("s0", 1), 80, 3000]}, {None: [1, 1500 if fixed else _sym("s9", 7), 8]},
                           {"s0": ("batch", "input::input_features::dim_0", 1)}),
-        "decoder": _graph({"input_ids": [1, _sym("s1", 4)], "encoder_hidden_states": [1, _sym("s2", 1500), 8]}, {},
-                          {"s1": ("seq_len", "input::input_ids::dim_1", 4),
+        "decoder": _graph({"input_ids": [1, _sym("s1", 4)], "encoder_hidden_states": [_sym("s3", 5), _sym("s2", 1500), 8]}, {},
+                          {"s1": ("seq_len", "input::input_ids::dim_1", 4), "s3": ("rows", "input::encoder_hidden_states::dim_0", 5),
                            "s2": ("seq_len", "input::encoder_hidden_states::dim_1", 1500)})}
     held = _bindings(branch, tmp_path, {
         "connections": [{"from": "encoder.output_0", "to": "decoder.encoder_hidden_states"}],
@@ -61,6 +61,7 @@ def test_a_decoder_s_memory_is_its_encoder_s_not_its_prompt_s(branch, fixed, tmp
     bound = held.overrides(held.graph("decoder"), _asked(branch))
     assert bound["s1"] == 128, "the prompt's rows"
     assert bound.get("s2") == (1500 if fixed else None), "no prompt's length on the memory's axis"
+    assert "s3" not in bound, "how many sequences read it is no length of the encoder's"
 
 
 @BRANCHES
@@ -69,32 +70,60 @@ def test_a_caption_is_told_by_its_rank_whatever_its_graph_names_it(branch, name,
     dims = [_sym("s0", 1), _sym("s1", 77), 8] if rank == 3 else [_sym("s0", 1), 8]
     graphs = {"text_encoder": _graph({"input_ids": [_sym("s0", 1), _sym("s1", 77)]}, {name: dims},
                                      {"s0": ("batch", "input::input_ids::dim_0", 1), "s1": ("seq_len", "input::input_ids::dim_1", 77)}),
-              "transformer": _graph({"cap": [_sym("c0", 1), _sym("c1", 1), _sym("c2", 77), 8], "x": [_sym("c0", 1), _sym("c3", 6)]}, {},
-                                    {"c0": ("batch", "input::cap::dim_0", 1), "c1": ("frames", "input::cap::dim_1", 1),
-                                     "c2": ("seq_len", "input::cap::dim_2", 77), "c3": ("seq_len", "input::x::dim_1", 6)})}
+              "transformer": _graph(
+                  {"cap": [_sym("c0", 5), 1, _sym("c2", 77), _sym("c4", 8)], "x": [_sym("c0", 5), _sym("c3", 6)],
+                   "mask": [_sym("c5", 5), _sym("c6", 77)]}, {},
+                  {"c0": ("rows", "input::cap::dim_0", 5), "c2": ("seq_len", "input::cap::dim_2", 77), "c3": ("seq_len", "input::x::dim_1", 6),
+                   "c4": ("width", "input::cap::dim_3", 8), "c5": ("rows", "input::mask::dim_0", 5), "c6": ("words", "input::mask::dim_1", 77)}),
+              "refiner": _graph({"cap": [1, _sym("r1", 77), 8]}, {}, {"r1": ("seq_len", "input::cap::dim_1", 77)})}
     (tmp_path / "components" / "transformer").mkdir(parents=True)
     (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
     held = _bindings(branch, tmp_path, {
-        "connections": [{"from": f"text_encoder.{name}", "to": "transformer.cap"}],
+        "connections": [{"from": f"text_encoder.{name}", "to": "transformer.cap"}, {"from": "global.latents", "to": "transformer.x"},
+                        {"from": f"text_encoder.{name}", "to": "refiner.cap"}],
         "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}}}, graphs)
     monkeypatch.setattr(type(held), "encoder_lengths", lambda self: {"text_encoder": 300})
     monkeypatch.setattr(type(held), "prompt_facts", lambda self, encoder: None)
     assert held.text_axes(None) == ({("transformer", "cap"): 300} if read else {})
     bound = held.overrides(held.graph("transformer"), _asked(branch))
-    assert bound.get("c2") == read and "c3" not in bound, "the caption's length, on the caption's axis alone"
+    assert (bound.get("c2"), bound.get("c6")) == (read, read), "the caption's length, on its own axis and on its mask's"
+    assert not {"c0", "c3", "c4", "c5"} & set(bound), "and on no other axis"
 
 
-def _video(pad, source="global.image", chained=False):
-    """A video model: `encoder` reads the image (and `mixer` what it makes of it: one row in two, plus one, of its frames)."""
-    t, name = _sym("s0", 49), {"s0": ("time", "input::pixels::dim_2", 49), "s1": ("height", "input::pixels::dim_3", 64)}
-    made = {"type": "add", "left": {"type": "floordiv", "left": {"type": "add", "left": t, "right": -1, "trace": 48}, "right": 4, "trace": 12},
-            "right": 1, "trace": 13}
-    graphs = {"encoder": _graph({"pixels": [1, 3, t, _sym("s1", 64)]}, {None: [1, 16, made, 8]}, name),
-              "mixer": _graph({"z": [1, 16, _sym("m0", 13), 8]}, {}, {"m0": ("time", "input::z::dim_2", 13)}),
-              "decoder": _graph({"z": [1, 16, _sym("d0", 13), 8]}, {}, {"d0": ("time", "input::z::dim_2", 13)})}
+@BRANCHES
+def test_a_caption_s_second_axis_is_its_length_whatever_its_symbol_is_named(branch, tmp_path, monkeypatch):
+    graphs = {"text_encoder": _graph({"input_ids": [1, _sym("s1", 77)]}, {"caption": [1, _sym("s1", 77), 8]},
+                                     {"s1": ("seq_len", "input::input_ids::dim_1", 77)}),
+              "transformer": _graph({"cap": [1, _sym("c1", 77), 8]}, {}, {"c1": ("words", "input::cap::dim_1", 77)})}
+    (tmp_path / "components" / "transformer").mkdir(parents=True)
+    (tmp_path / "components" / "transformer" / "profile.json").write_text(json.dumps({"config": {}}))
+    held = _bindings(branch, tmp_path, {
+        "connections": [{"from": "text_encoder.caption", "to": "transformer.cap"}],
+        "flow": {"type": "iterative_process", "pre_loop": ["text_encoder"], "loop": {"components": ["transformer"]}}}, graphs)
+    monkeypatch.setattr(type(held), "encoder_lengths", lambda self: {"text_encoder": 300})
+    monkeypatch.setattr(type(held), "prompt_facts", lambda self, encoder: None)
+    assert held.overrides(held.graph("transformer"), _asked(branch)) == {"c1": 300}
+
+
+def _video(pad, source="global.image"):
+    """A video model: `encoder` reads the image beside a `control` clip, and makes one row in four of its frames plus one
+    (`keeper` as many rows as frames, plus one); `mixer` and `joiner` read what they make; `decoder` reads the latents and
+    `smoother` what it makes of them; `viewer` looks at the image, which has no frames there."""
+    t, name = _sym("s0", 49), {"s0": ("time", "input::pixels::dim_2", 49), "s1": ("height", "input::pixels::dim_3", 64),
+                               "s2": ("time", "input::control::dim_2", 49)}
+    fourth = {"type": "add", "left": {"type": "floordiv", "left": {"type": "add", "left": t, "right": -1, "trace": 48}, "right": 4, "trace": 12},
+              "right": 1, "trace": 13}
+    given = {"control": [1, 3, _sym("s2", 49), 64], "pixels": [1, 3, t, _sym("s1", 64)]}
+    z = lambda sid, built=13: _graph({"z": [1, 16, _sym(sid, built), 8]}, {None: [1, 16, _sym(sid, built), 8]},   # noqa: E731
+                                     {sid: ("time", "input::z::dim_2", built)})
+    graphs = {"encoder": _graph(given, {None: [1, 16, fourth, 8]}, name), "mixer": z("m0"),
+              "keeper": _graph(given, {None: [1, 16, {"type": "add", "left": t, "right": 1, "trace": 50}, 8]}, name), "joiner": z("j0", 50),
+              "decoder": z("d0"), "smoother": z("e0"),
+              "viewer": _graph({"pixels": [1, 3, _sym("v0", 64)]}, {}, {"v0": ("height", "input::pixels::dim_2", 64)})}
     flow = {"type": "iterative_process", **({} if pad is None else {"pad_image_to_num_frames": pad})}
-    return {"flow": flow, "connections": [{"from": source, "to": "encoder.pixels"}, {"from": "encoder.output_0", "to": "mixer.z"},
-                                          {"from": "global.latents", "to": "decoder.z"}]}, graphs
+    ports = [(source, "encoder.pixels"), ("global.clip", "encoder.control"), ("encoder.output_0", "mixer.z"), (source, "keeper.pixels"),
+             ("keeper.output_0", "joiner.z"), ("global.latents", "decoder.z"), ("decoder.output_0", "smoother.z"), (source, "viewer.pixels")]
+    return {"flow": flow, "connections": [{"from": a, "to": b} for a, b in ports]}, graphs
 
 
 @BRANCHES
@@ -103,8 +132,9 @@ def test_an_image_alone_is_one_frame_for_its_encoder_and_what_reads_it_next(bran
     topology, graphs = _video(False, source)
     held, asked = _bindings(branch, tmp_path, topology, graphs), _asked(branch, num_frames=129, inputs=frozenset({"image"}))
     bound = {name: held.overrides(held.graph(name), asked) for name in graphs}
-    assert (bound["encoder"].get("s0"), bound["mixer"].get("m0")) == (1, 1)
-    assert "s1" not in bound["encoder"] and "d0" not in bound["decoder"], "the frames alone, of the image alone"
+    assert (bound["encoder"].get("s0"), bound["mixer"].get("m0"), bound["joiner"].get("j0")) == (1, 1, 2)
+    assert not {"s1", "s2"} & set(bound["encoder"]), "the frames alone, of the image alone"
+    assert "d0" not in bound["decoder"] and "e0" not in bound["smoother"], "a component the image does not reach"
 
 
 @BRANCHES
@@ -123,3 +153,5 @@ def test_a_container_that_does_not_say_what_its_encoder_receives_is_refused_by_t
         held.overrides(held.graph("encoder"), _asked(branch, num_frames=129, inputs=frozenset({"image"})))
     for request in ({"num_frames": 129}, {"num_frames": 129, "inputs": frozenset({"audio"})}, {"inputs": frozenset({"image"})}):
         assert held.single_images("encoder", held.graph("encoder"), _asked(branch, **request)) == {}, "no image, or no video"
+    image = _asked(branch, num_frames=129, inputs=frozenset({"image"}))
+    assert held.single_images("viewer", held.graph("viewer"), image) == {}, "a view of the image has no frame to state"

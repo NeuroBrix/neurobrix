@@ -19,7 +19,7 @@ import pytest
 from neurobrix.core.runtime import heard_sounds, prompt_length, prompt_rows
 from tests.unit.flow import test_a_model_hears_the_voice_it_speaks_in as voiced
 from tests.unit.flow._component_dtypes import SIDES, Side
-from tests.unit.flow._vlm_walk import AUDIO, HEARD_COUNTS, KEPT, LM, Walk
+from tests.unit.flow._vlm_walk import APROJ, AUDIO, HEARD_COUNTS, KEPT, LM, Walk
 from tests.unit.flow.test_every_tower_is_fed_at_its_own_dtype import REQUESTS, _called
 from tests.unit.vlm_container import MarkTokenizer
 
@@ -34,11 +34,12 @@ def _bindings(side, walk, monkeypatch, voice=None):
     held = importlib.import_module(f"neurobrix.{side}.prism.flow_bindings").FlowBindings(
         ctx.pkg.topology, ctx.pkg.cache_path, "m", sound_path=walk.resolved.get("global.audio_path"), voice=voice)
     held._visual = walk.visuals[0] if walk.visuals else None
-    if walk.creator.startswith("gemma"):                      # its tower's graph tells the vectors of the clip
-        made = [1, HEARD_COUNTS[walk.creator], 4]
-        held.graph(AUDIO).update(output_tensor_ids=["made"], symbolic_context={"symbols": {}})
-        held.graph(AUDIO)["tensors"]["made"] = {"shape": made, "symbolic_shape": {"dims": made}}
-        held.flow["vlm"]["audio_projection_component"] = None
+    if walk.creator.startswith("gemma"):                      # the last graph after the clip tells its vectors
+        parts, count = [AUDIO, *([APROJ] if APROJ in walk.graphs else [])], HEARD_COUNTS[walk.creator]
+        for name, rows in zip(parts, (count + 4 * (len(parts) - 1), count)):
+            made = [1, rows, 4]
+            held.graph(name).update(output_tensor_ids=["made"], symbolic_context={"symbols": {}})
+            held.graph(name)["tensors"]["made"] = {"shape": made, "symbolic_shape": {"dims": made}}
     return held
 
 
@@ -77,19 +78,20 @@ SYMBOL = {"type": "symbol", "id": "s0", "trace": 8}
 HALF = {"type": "floordiv", "left": SYMBOL, "right": 2, "trace": 4}
 
 
-def _graph(name, shape, axis, out, given=None):
-    """A component of one input `name`, its axis `axis` a symbol, and of one output `out`."""
-    inputs = {name: shape, **(given or {})}
+def _graph(name, shape, axis, out, before=None, after=None):
+    """A component that reads `before`, `name`, whose axis `axis` is a symbol, then `after`, and makes one output `out`."""
+    inputs = {**(before or {}), name: shape, **(after or {})}
     return {"tensors": {**{f"input::{n}": {"input_name": n, "is_input": True, "shape": s} for n, s in inputs.items()},
                         "made": {"shape": [d if isinstance(d, int) else d["trace"] for d in out], "symbolic_shape": {"dims": out}}},
             "input_tensor_ids": [f"input::{n}" for n in inputs], "output_tensor_ids": ["made"],
             "symbolic_context": {"symbols": {"s0": {"name": "seq_len", "source": f"input::{name}::dim_{axis}", "trace_value": 8}}}}
 
 
-GRAPHS = {"ear": _graph("features", [1, 8, 80], 1, [1, HALF, 4], given={"length": [1]}),
-          "bridge": _graph("x", [1, 8, 8], 1, [1, SYMBOL, 16])}
+GRAPHS = {"ear": _graph("features", [1, 8, 80], 1, [1, HALF, 3], after={"length": [1]}),
+          "bridge": _graph("x", [1, 8, 6], 1, [1, SYMBOL, 16], before={"mask": [1, 9]})}
 LISTENING = {"components": {"ear": {}, "bridge": {}, LM: {}},
              "connections": [{"from": "global.sound", "to": "ear.features"}, {"from": "global.sound_length", "to": "ear.length"},
+                             {"from": "global.sound_mask", "to": "bridge.mask"},
                              {"from": "ear.output_0", "to": "bridge.x"}, {"from": "bridge.output_0", "to": f"{LM}.inputs_embeds"}],
              "flow": {"type": "audio_llm", "generation": {"lm_component": LM, "head_component": None},
                       "audio": {"input": {"modality": "audio", "variable": "global.sound"},
@@ -100,22 +102,25 @@ LISTENING = {"components": {"ear": {}, "bridge": {}, LM: {}},
 
 @pytest.fixture(params=["pytorch", "triton"])
 def listening(request, tmp_path, monkeypatch):
-    """The bindings of a flow that listens: 40 frames of 80, 20 vectors of 4, paired into 10 of 8 for the bridge."""
+    """The bindings of a flow that listens: 40 frames of 80, 20 vectors of 3, paired into 10 of 6 for the bridge (or, with
+    `own` of its graphs, what they make). `windows`: the front end, and the windows it cuts the sound into."""
     from neurobrix.core.module.audio import mel_dsp
     defaults = {"stt_prefix_ids": [5, 6, 7], "stt_suffix_ids": [8, 9], "default_prompt": "Transcribe."}
-    for name, graph in GRAPHS.items():
-        (tmp_path / "components" / name).mkdir(parents=True)
-        (tmp_path / "components" / name / "graph.json").write_text(json.dumps(graph))
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "defaults.json").write_text(json.dumps(defaults))
-    windows = SimpleNamespace(made=None)
+    windows = SimpleNamespace(made=None, front="whisper_mel")
     monkeypatch.setattr("neurobrix.core.flow.audio_utils.model_config_path", lambda root: root)
-    monkeypatch.setattr(mel_dsp, "audio_front_end", lambda place: {"type": "whisper_mel"})
-    monkeypatch.setattr(mel_dsp, "features_extent", lambda front, clip, dims: (1, 40, 80))
+    monkeypatch.setattr(mel_dsp, "audio_front_end", lambda place: {"type": windows.front})
+    monkeypatch.setattr(mel_dsp, "features_extent", lambda front, clip, dims: (1, 40, dims[-1]))
     monkeypatch.setattr(mel_dsp, "fixed_window_mels", lambda clip, front: windows.made)
     monkeypatch.setattr(prompt_length, "container_tokenizer", lambda root: MarkTokenizer({}))
     made = importlib.import_module(f"neurobrix.{request.param}.prism.flow_bindings").FlowBindings
-    return lambda sound="a.wav": made(LISTENING, tmp_path, "m", sound_path=sound), windows
+
+    def bindings(sound="a.wav", **own):
+        held = made(LISTENING, tmp_path, "m", sound_path=sound)
+        held._graphs.update({**GRAPHS, **own})
+        return held
+    return bindings, windows
 
 
 def test_a_listening_model_is_planned_at_its_turn_and_every_vector_of_the_sound(listening):
@@ -124,6 +129,8 @@ def test_a_listening_model_is_planned_at_its_turn_and_every_vector_of_the_sound(
     assert bindings().prompt_rows({"global.prompt": "Transcribe."}) == 3 + 10 + 2
     windows.made = np.zeros((3, 80, 40))
     assert bindings().prompt_rows({}) == 3 + 3 * 10 + 2, "the vectors of every window follow one another in the prompt"
+    windows.front = "a front end that reads the sound whole"
+    assert bindings().prompt_rows({}) == 3 + 10 + 2
     assert bindings(None).prompt_rows({"global.prompt": "say"}) is None
 
 
@@ -131,8 +138,30 @@ def test_each_stage_after_the_first_is_sized_at_what_the_one_before_makes(listen
     bindings, _ = listening
     held = bindings()
     assert held.sound_inputs("ear") == {"features": (1, 40, 80)}
-    assert held.sound_inputs("bridge") == {"x": [1, 10, 8]}
+    assert held.sound_inputs("bridge") == {"x": [1, 10, 6]}
     assert held.sound_inputs(LM) == {}, "the language model reads its prompt, counted whole"
+    assert bindings(None).sound_inputs("bridge") == {}, "a request that gives no sound"
+    whole = bindings(ear=_graph("features", [1, 8, 80], 1, [1, HALF, 6], after={"length": [1]}))
+    assert whole.sound_inputs("bridge") == {"x": [1, 20, 6]}, "vectors of the width the bridge reads are not paired"
+
+
+@SIDES
+def test_the_run_pairs_the_vectors_the_plan_counted(side, monkeypatch):
+    """21 vectors of 3 become the 10 of 6 the bridge reads, the odd one left out; vectors of its width go as they are."""
+    if side == "pytorch":
+        make = pytest.importorskip("torch").from_numpy
+        from neurobrix.pytorch.core.flow.audio_llm import AudioLLMEngine as engine
+    else:
+        import neurobrix.triton.flow.audio_llm as module
+        engine, make = module.TritonAudioLLMEngine, np.asarray
+        monkeypatch.setattr(module, "Tensor", np.ndarray)                # the library slices a tensor on a card
+    flow, made = object.__new__(engine), np.arange(63, dtype=np.float32).reshape(1, 21, 3)
+    for vectors, handed in ((made, made[:, :20].reshape(1, 10, 6)), (made.reshape(3, 21)[:, :18].reshape(3, 3, 6),) * 2):
+        resolved = {"ear.output_0": make(vectors.copy())}
+        flow.ctx = SimpleNamespace(pkg=SimpleNamespace(topology=LISTENING), variable_resolver=SimpleNamespace(resolved=resolved),
+                                   executors={"bridge": SimpleNamespace(_dag=GRAPHS["bridge"])})
+        flow._reshape_output_for_connections("ear")
+        assert np.array_equal(np.asarray(resolved["ear.output_0"]), handed)
 
 
 def test_a_model_that_neither_sees_nor_hears_counts_nothing_here(tmp_path):

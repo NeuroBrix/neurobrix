@@ -186,10 +186,6 @@
     76,
     3
    ],
-   "src/neurobrix/pytorch/core/flow/next_token_diffusion.py::NextTokenDiffusionEngine.execute": [
-    65,
-    2
-   ],
    "src/neurobrix/pytorch/core/flow/vlm.py::VLMEngine._execute_mrope_masked_splice": [
     204,
     3

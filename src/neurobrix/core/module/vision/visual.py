@@ -49,17 +49,6 @@ class Visual(NamedTuple):
         """The places it takes in the prompt."""
         return sum(sum(group.runs) for group in self.groups)
 
-    @property
-    def positions(self) -> int:
-        """The positions it takes in the prompt at most: its places, the tokens that close a row or bound a run of them
-        (a slice is parted from the next by one more), and a token a byte of what its creator writes around its groups:
-        their layout, and the rank of an image between its two tokens."""
-        around = {"longest_edge_patch_grid": 1, "minicpm_adaptive_slice": 3}.get(self.facts["type"], 2)
-        written = sum(len((self.facts.get(key) or "").encode()) for key in ("frame_layout", "frame_separator"))
-        written += 2 + len(str(len(self.groups))) if self.facts.get("use_image_id") else 0
-        runs = sum(len(group.runs) for group in self.groups)
-        return self.count + around * runs + written * len(self.groups) + len(self.facts.get("text_after", "").encode())
-
 
 def read_visual(cache_path, sense: str, path: str, fps: Optional[float] = None) -> Visual:
     """The image or the video at `path`, prepared as this container's creator prepares it. `fps`: the rate the request

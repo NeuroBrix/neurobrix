@@ -74,7 +74,9 @@ def _machine(monkeypatch, tmp_path, *, lspci="", windows=None, level_zero=None, 
     Level Zero states them to the Triton side and torch.xpu to the PyTorch side. Every vendor tool is absent."""
     import torch
     from nbxtensor.backend import level_zero as ze
-    from neurobrix.core.runtime import pci
+    from neurobrix.core.runtime import engines, pci
+    # what this machine shows is read for this test alone: the process reads its own cards once
+    monkeypatch.setattr(engines, "gpu_in_sight", functools.lru_cache(maxsize=1)(engines.gpu_in_sight.__wrapped__))
     root = tmp_path / "sys_bus_pci_devices"
     for bus, cls, vendor, device in _lspci_rows(lspci) if lspci else []:
         d = root / bus
