@@ -6,6 +6,7 @@ import json
 import re
 from copy import deepcopy
 
+from tests.unit.sound_facts import SOXR, loading
 from tests.unit.tokenizer_facts import facts
 
 _TO_ONE = {"do_resize": True, "resample": 3, "do_rescale": True, "rescale_factor": 1 / 255}
@@ -42,9 +43,10 @@ def _gemma(most, merged, audio):
 
 SEMICAUSAL = {"type": "semicausal_log_mel", "sample_rate": 16000, "n_fft": 512, "win_length": 320, "hop_length": 160,
               "n_mels": 128, "dither": 0.0, "preemphasis": 0.0, "mel_floor": 0.001, "fmin": 0.0, "fmax": 8000.0,
-              "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128}
+              "padding_side": "right", "max_samples": 480000, "pad_to_multiple_of": 128,
+              "sound_loading": loading(SOXR, other_formats="ffmpeg")}
 _WHISPER = {"type": "whisper_mel", "sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 128,
-            "windowing": "whole"}
+            "windowing": "whole", "sound_loading": loading(SOXR, other_formats="ffmpeg")}
 
 #: creator -> its `preprocessor_config.json`
 FRONT_ENDS = {
@@ -65,7 +67,8 @@ FRONT_ENDS = {
                       frame_sampling="fps_interval_middle", fps=2.0, min_frames=4, max_frames=128, frame_layout=None,
                       placeholder="image", text_after="\n")),
     "gemma": _gemma(280, False, SEMICAUSAL),
-    "gemma_12b": _gemma(280, True, {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640}),
+    "gemma_12b": _gemma(280, True, {"type": "waveform_frames", "sample_rate": 16000, "samples_per_token": 640,
+                                "sound_loading": loading(SOXR, other_formats="ffmpeg")}),
     "devstral": {"type": "longest_edge_patch_grid", "patch_size": 14, "merge_size": 2, "size": {"longest_edge": 1540},
                  "longest_edge_rounding": "nearest_even", "background_color": [255] * 3, "exif_transpose": False, **_CLIP,
                  "resample": "opencv_cubic", "video": None, "audio": None},
@@ -134,7 +137,7 @@ def graph_of(inputs) -> dict:
 
 class MarkTokenizer:
     """A tokenizer whose vocabulary is `marks` {text: id} and one id a character (its code + 1000). Its chat template
-    writes the user's turn between `<user>` and `<bot>`, each part of the turn as `parts` says."""
+    writes a system text between brackets, then the user's turn between `<user>` and `<bot>`, each part of the turn as `parts` says."""
     chat_template_text = ""
 
     def __init__(self, marks, parts=None, **config):
@@ -153,7 +156,8 @@ class MarkTokenizer:
 
     def apply_chat_template(self, messages, *, tokenize, add_generation_prompt):
         assert not tokenize and add_generation_prompt
-        ((content,),) = [[message["content"] for message in messages]]
+        *system, (role, content) = [(message["role"], message["content"]) for message in messages]
+        assert role == "user" and [role for role, _ in system] in ([], ["system"])
         self.turns.append(content)
         parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
-        return "<user>" + "".join(p["text"] if p["type"] == "text" else self.parts[p["type"]] for p in parts) + "<bot>"
+        return "".join(f"[{text}]" for _, text in system) + "<user>" + "".join(p["text"] if p["type"] == "text" else self.parts[p["type"]] for p in parts) + "<bot>"

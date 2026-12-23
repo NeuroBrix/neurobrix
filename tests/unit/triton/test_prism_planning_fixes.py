@@ -221,3 +221,11 @@ def test_build_estimate_works_and_estimate_times_arity():
     est = solver._estimate_times(ranked, container, SimpleNamespace(steps=None, decode_tokens=None, max_tokens=None), profile)
     assert isinstance(est, dict)
     assert "single_gpu" in est
+
+
+def test_the_execution_order_names_each_allocated_component_once():
+    from neurobrix.pytorch.prism import time_estimate as compiled
+    from neurobrix.triton.prism import time_estimate as triton
+    flow = {"order": ["enc", "enc", "gone", "lm"], "generation": {"lm_component": "lm", "head_component": "head"}}
+    for branch in (compiled, triton):
+        assert branch.execution_order_for(dict.fromkeys(("other", "head", "lm", "enc")), flow=flow) == ["enc", "lm", "head", "other"]

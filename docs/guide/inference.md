@@ -57,6 +57,8 @@ neurobrix run \
 |------|---------|-------------|
 | `--prompt` | required | Text prompt |
 | `--input-image` | - | First frame (switches to image-to-video) |
+| `--last-image` | - | Last frame, alone or with `--input-image`, for a model its creator trained to take one (Open-Sora 2.0) |
+| `--image-cfg` | the container's value | How strongly the images given pull the video, for a model guided by its images |
 | `--video` | - | Input video (switches to video-to-video) |
 | `--num-frames` | the container's value | Number of frames to generate |
 | `--fps` | the container's value | Output frame rate |
@@ -87,7 +89,7 @@ neurobrix run \
 | `--temperature` | model default | Sampling temperature (0 = greedy) |
 | `--top-k` / `--top-p` | model default | Top-k and nucleus sampling |
 | `--repetition-penalty` | model default | Repetition penalty (1.0 = none) |
-| `--system` | - | System prompt for chat-style models |
+| `--system` | - | System text, read before the prompt by a model whose chat template has a place for one |
 | `--chat` / `--no-chat` | - | Force the chat template, or raw text completion |
 | `--turns FILE` | - | A JSON list of user messages played as one chat session |
 

@@ -25,6 +25,12 @@ VALIDATED_TORCH = "2.14.0"
 #: the triton requirement that torch release declares, verbatim from its CUDA wheels' metadata
 VALIDATED_TORCH_TRITON = 'triton~=3.8.0; platform_system == "Linux" and python_version < "3.15"'
 
+#: the sound library beside it (`pytorch/sound_tools.py`), as the `pytorch` extra names it: published on PyPI for the
+#: platforms of its marker, for every torch from 2.11 on
+TORCHAUDIO_REQUIREMENT = (
+    "torchaudio>=2.11.0; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) "
+    "or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'win32' and platform_machine == 'AMD64')")
+
 
 def release_of(version: str) -> str:
     """`2.14.0+cu126` -> `2.14.0`: the release part, local label dropped."""

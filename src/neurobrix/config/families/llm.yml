@@ -21,6 +21,8 @@ inputs:
     - flag: "--temperature"
     - flag: "--repetition-penalty"
     - flag: "--max-tokens"
+    - flag: "--top-k"
+    - flag: "--top-p"
 
 # The end of a kept conversation: before a turn passes the session's ceiling, its oldest turns are
 # replaced by the model's own summary, announced in the reply, never cut in silence (serving/session.py, the one brick

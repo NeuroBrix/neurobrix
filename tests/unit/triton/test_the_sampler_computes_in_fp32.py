@@ -43,5 +43,6 @@ def test_the_flow_samplers_draw_in_fp32(dt, helper):
         draws = [S.sample_next_id(sampler, logits, []) for _ in range(4)]
     else:
         mod = importlib.import_module(f"neurobrix.triton.flow.{helper}")
-        draws = [mod._sample_token_nbx(logits, 1e-3) for _ in range(4)]
+        flow = object.__new__(mod.TritonEncoderDecoderEngine)
+        draws = [flow.draw(flow._row(logits.unsqueeze(0)), 1e-3) for _ in range(4)]
     assert draws == [7, 7, 7, 7]

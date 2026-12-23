@@ -70,3 +70,44 @@ def test_a_fit_the_engine_does_not_reproduce_is_refused(tmp_path, bad):
     path, _ = _png(tmp_path, 40, 40, seed=4)
     with pytest.raises(RuntimeError, match="ZERO FALLBACK: condition_image_fit"):
         image_dsp.i2v_vae_condition_np(str(path), height=20, width=60, fit=bad)
+
+
+def _creators_fill(pil_image, image_size):
+    """hpcaitech/Open-Sora@7ad6a96a `opensora/datasets/utils.py:275-291`, line for line."""
+    from PIL import Image
+    w, h = pil_image.size  # PIL is (W, H)
+    th, tw = image_size
+    rh, rw = th / h, tw / w
+    if rh > rw:
+        sh, sw = th, round(w * rh)
+        image = pil_image.resize((sw, sh), Image.BICUBIC)
+        i = 0
+        j = int(round((sw - tw) / 2.0))
+    else:
+        sh, sw = round(h * rw), tw
+        image = pil_image.resize((sw, sh), Image.BICUBIC)
+        i = int(round((sh - th) / 2.0))
+        j = 0
+    arr = np.array(image)
+    assert i + th <= arr.shape[0] and j + tw <= arr.shape[1]
+    return arr[i: i + th, j: j + tw]
+
+
+FILL = {"exif_transpose": False, "resample": "bicubic", "crop": "fill_center"}
+
+
+@pytest.mark.parametrize("src,dst", [((448, 448), (192, 336)), ((300, 500), (336, 192)), ((192, 336), (192, 336)),
+                                     ((333, 211), (64, 48)), ((37, 91), (40, 24)), ((91, 37), (24, 40)), ((50, 61), (31, 40))])
+def test_an_image_fills_the_frame_then_is_cut_as_its_creator_does(tmp_path, src, dst):
+    from PIL import Image
+    path, a = _png(tmp_path, *src, seed=src[0])
+    want = _creators_fill(Image.fromarray(a), dst).astype(np.float32) / 127.5 - 1.0
+    for fit in (FILL, dict(reversed(list(FILL.items())))):
+        got = image_dsp.i2v_vae_condition_np(str(path), height=dst[0], width=dst[1], fit=fit)
+        np.testing.assert_allclose(got[0, :, 0], want.transpose(2, 0, 1), rtol=0, atol=2e-7)
+
+
+def test_a_fill_is_never_a_linear_resample(tmp_path):
+    path, _ = _png(tmp_path, 40, 40, seed=4)
+    with pytest.raises(RuntimeError, match="'fill_center' resamples by a PIL filter"):
+        image_dsp.i2v_vae_condition_np(str(path), height=20, width=60, fit={**FIT, "crop": "fill_center"})

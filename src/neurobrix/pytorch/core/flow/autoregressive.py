@@ -1091,16 +1091,7 @@ class AutoregressiveHandler(FlowHandler):
             getattr(getattr(self.ctx.plan, "kv_cache_plan", None), "prefill_chunk", None)
             if kv_session is not None else None
         )
-        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
-        _kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
-        if kv_session is not None:
-            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
-                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
-            start = reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
-        elif stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and _kv_cache is not None and _kv_cache.paged and self._can_restore_prefix(_kv_cache):
-            start = self.ctx.kv_tier.restore_into(_kv_cache, prompt_ids, session.recurrent_state)
-        else:
-            start = 0
+        start = self._restore_prefix(kv_session, session, prompt_ids, batch_size, gen_type)
         with reset_recurrent_on_error(session):
             yield from self._request_steps(session, strategy, generator, input_ids, batch_size, start, chunk, _dev_sync, _mem_note)
         _dev_sync()
@@ -1195,6 +1186,21 @@ class AutoregressiveHandler(FlowHandler):
                     layer_devs = ld
                     break
         cache.place(torch.device(device), layer_devs)
+
+    def _restore_prefix(self, kv_session, session, prompt_ids, batch_size: int, gen_type: Optional[str]) -> int:
+        """Restore any reusable prefix for a session or single-sequence stateless text request before prefill: the
+        positions its cache holds."""
+        from neurobrix.core.state.kv_tier import stateless_text_prefix_allowed
+        kv_cache = getattr(getattr(session, "kv_wrapper", None), "cache", None)
+        if kv_session is not None:
+            if self.ctx.kv_tier is not None and hasattr(kv_session.cache, "tier_resume"):
+                self.ctx.kv_tier.prepare(kv_session, kv_session.cache, prompt_ids, session.recurrent_state)   # a parked continuation restored
+            return reusable_prefix(kv_session.match(prompt_ids), session.recurrent_state)
+        if stateless_text_prefix_allowed(gen_type, batch_size) and self.ctx.kv_tier is not None and kv_cache is not None and kv_cache.paged:
+            if not self._can_restore_prefix(kv_cache):
+                return 0
+            return self.ctx.kv_tier.restore_into(kv_cache, prompt_ids, session.recurrent_state)
+        return 0
 
     def _can_restore_prefix(self, kv_cache) -> bool:
         """Return True when `kv_cache` has known device placement for every layer; skip with one log line on a

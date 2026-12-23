@@ -20,7 +20,7 @@ from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
-from neurobrix.core.flow.shared_steps import AudioLLMSteps   # the steps both branches share
+from neurobrix.core.flow.shared_steps import AudioLLMSteps, stage_execution   # the steps both branches share
 from neurobrix.core.flow.audio_llm import log  # this file's pure names: one object, shared state
 
 
@@ -184,7 +184,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         flow = self.ctx.pkg.topology.get("flow", {})
         audio_config = flow.get("audio", {})
         stages, defaults = audio_config.get("stages", []), self.ctx.pkg.defaults
-        forward_stages = [s for s in stages if s.get("execution", "forward") != "autoregressive"]
+        forward_stages = [s for s in stages if stage_execution(s) == "forward"]
         # ── Step 1: Preprocess audio input ──
         from neurobrix.pytorch.core.flow.audio_utils import preprocess_audio_input, postprocess_text_output
         preprocess_audio_input(self.ctx, audio_config, stages)

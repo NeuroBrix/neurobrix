@@ -19,6 +19,8 @@ def _run_hetero_solve(
     cuda0_free_mb: float,
     cuda2_free_mb: float,
     window_mb: float = 29000.0,
+    held=None,
+    sliced=(),
 ):
     if branch == "triton":
         import neurobrix.triton.prism.solver as mod
@@ -34,7 +36,7 @@ def _run_hetero_solve(
         from neurobrix.pytorch.prism.structure import (
             DeviceBrand, DeviceSpec, PrismProfile,
         )
-        from neurobrix.pytorch.prism import owed_facts as of_mod
+        from neurobrix.pytorch.prism import layer_partition, owed_facts as of_mod
         mode = "compiled"
 
     spec0 = DeviceSpec(
@@ -109,6 +111,7 @@ def _run_hetero_solve(
         solver._layer_stream_tilings = {}
         solver._layer_stream_cost = {"dit": int(window_mb * 1024 * 1024)}
         solver._lm_component_name = None
+        solver.__dict__.update(held or {})                    # what the solve holds of the components' cuts
         # Both cards are in `devices`, while only cuda:2 holds the component.
         return {"dit": ("cuda:2", None)}, list(devices)
 
@@ -142,6 +145,13 @@ def _run_hetero_solve(
         monkeypatch.setattr(solver, "_assign_drain_cliffs", lambda *a, **kw: None)
     monkeypatch.setattr(solver, "_assign_attention_budgets", lambda *a, **kw: None)
 
+    recorder, name = (mod, "attach_disk_stream_to_plan") if branch == "triton" else (layer_partition, "record_partitions")
+    record = getattr(recorder, name)
+
+    def _record(plan, *given):
+        record(plan, *given)
+        plan.layer_stream_chunks = {name: [] for name in sliced}
+    monkeypatch.setattr(recorder, name, _record)
     return solver.solve(_FakeContainer(), profile, mod.InputConfig(batch_size=1), mode=mode)
 
 
@@ -170,3 +180,18 @@ def test_execution_door_still_refuses_when_assigned_card_has_less_than_device_wi
     assert plan.components["dit"].devices == ["cuda:2"]
     assert plan.execution_door is not None
     assert plan.execution_door.startswith("cuda:2:"), plan.execution_door
+
+
+@pytest.mark.parametrize("branch", ["triton", "pytorch"])
+@pytest.mark.parametrize("sliced", [False, True])
+def test_a_plan_carries_the_cuts_of_its_own_components(branch, sliced, monkeypatch):
+    """What the solve holds of a component the plan does not place stays out of the plan; a component run in slices of
+    its whole graph carries no temporal stream."""
+    stream, tail, exact = {"schedule": [3, 2]}, {"component": "tail", "bytes": 5}, {"exact": True}
+    held = {name: {"dit": of, "elsewhere": of} for name, of in (
+        ("_component_stream", stream), ("_component_tails", tail), ("_tiling_exactness", exact), ("_stream_declined", "short"))}
+    plan = _run_hetero_solve(branch, monkeypatch, cuda0_free_mb=15500.0, cuda2_free_mb=31500.0, held=held,
+                             sliced=("dit",) if sliced else ())
+    assert (plan.component_tails, plan.tiling_exactness) == ({"dit": tail}, {"dit": exact})
+    assert plan.component_stream == ({} if sliced else {"dit": stream})
+    assert plan.stream_declined == ({"dit": "short"} if sliced else {})

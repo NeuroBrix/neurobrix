@@ -27,6 +27,23 @@ def get_component_input_shape(ctx, comp_name: Optional[str]) -> Optional[Tuple[O
     return None if dag is None else first_input_dims(dag)
 
 
+def model_config_path(nbx_path: str) -> Path:
+    """The container's folder of the front end's configuration: `modules/processor`, else `modules/tokenizer`."""
+    for folder in ("modules/processor", "modules/tokenizer"):
+        if (Path(nbx_path) / folder).exists():
+            return Path(nbx_path) / folder
+    raise RuntimeError(f"ZERO FALLBACK: {nbx_path} holds neither modules/processor/ nor modules/tokenizer/, where the "
+                       f"configuration of an audio front end is.")
+
+
+def bind_waveform(resolved: Dict[str, Any], component: str) -> None:
+    """The sound a request answers with: the primary output of the component that ends its flow."""
+    wave = resolved.get(f"{component}.output_0")
+    if wave is None:
+        raise RuntimeError(f"ZERO FALLBACK: {component!r} ends the flow and gave no sound.")
+    resolved["global.output_audio"] = wave
+
+
 def request_voice_from_resolved(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the requested `--voice`/`--speaker` value from resolved inputs, or None."""
     if not isinstance(resolved, dict):
@@ -75,19 +92,10 @@ def validate_declared_voice(voice: Optional[str], defaults: Optional[Dict[str, A
 
 def apply_tts_template(prompt: str, tts_template: Optional[str], *,
                        voice: Optional[str] = None,
-                       defaults: Optional[Dict[str, Any]] = None,
-                       has_voicepack: bool = False) -> str:
+                       defaults: Optional[Dict[str, Any]] = None) -> str:
     """Format the container's `tts_prompt_template` with `{text}` and optional `{voice}`,
-    validating `voice` against `defaults.voices` when declared and refusing an explicit
-    `--voice`/`--speaker` when the container declares neither `voices`, `{voice}`, nor voicepacks."""
+    validating `voice` against `defaults.voices` when declared."""
     needs_voice = bool(tts_template and "{voice}" in tts_template)
-    d = defaults or {}
-    if voice is not None and str(voice).strip() and not needs_voice and not d.get("voices") and not has_voicepack:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --voice/--speaker {str(voice).strip()!r} was requested, but this container "
-            "declares no 'voices' list in runtime/defaults.json, no '{voice}' slot in tts_prompt_template, "
-            "and no modules/voices/ voicepacks. Omit --voice or rebuild the container with voice declarations."
-        )
     resolved_voice = validate_declared_voice(voice, defaults, required=needs_voice)
     if not tts_template:
         return prompt
@@ -101,7 +109,7 @@ def apply_tts_template(prompt: str, tts_template: Optional[str], *,
 def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     """The token ids of a TTS prompt on the LLM tokenization path: a templated text carries its own
     special tokens, so the tokenizer adds none; a bare prompt takes the tokenizer's own. The
-    Triton audio flow and the derived census call it."""
+    derived census calls it."""
     try:
         ids = tokenizer.encode(text, add_special_tokens=not templated)
     except TypeError:
@@ -118,29 +126,25 @@ def dual_ar_prompt_ids(input_ids: List[int], bos_id, modality_id: int, tokenizer
     (contract 2.7.5: required, a literal when the creator varies no speaker - amendment 7, s1-mini `<|speaker:0|>`;
     a `{voice}` in it takes `--voice`/`--speaker` or the container's voice, refused by name when neither names
     one). Both dual-AR flows and the derived census call it."""
-    from neurobrix.core.config.container_contract import read_fact
     ids = [int(x) for x in input_ids]
     if bos_id is not None and ids and ids[0] == bos_id:
         ids = ids[1:]
+    return [int(modality_id)] + speaker_tag_ids(tokenizer, voice, defaults) + ids
+
+
+def speaker_tag_ids(tokenizer, voice: Optional[str], defaults: Optional[Dict[str, Any]]) -> List[int]:
+    """The ids of the container's `speaker_tag_template`, which opens each turn of a dual-AR prompt."""
+    from neurobrix.core.config.container_contract import read_fact
     d = defaults or {}
-    tag_tpl = read_fact(d, "speaker_tag_template", where="dual_ar runtime/defaults.json", kind=str)
-    if "{voice}" in tag_tpl:
-        resolved_voice = validate_declared_voice(voice, d, required=False)
-        if resolved_voice is None:
+    tag = read_fact(d, "speaker_tag_template", where="dual_ar runtime/defaults.json", kind=str)
+    if "{voice}" in tag:
+        named = validate_declared_voice(voice, d, required=False)
+        if named is None:
             raise RuntimeError(
-                f"ZERO FALLBACK (red line 23): the speaker tag {tag_tpl!r} names a voice and neither the request "
+                f"ZERO FALLBACK (red line 23): the speaker tag {tag!r} names a voice and neither the request "
                 f"nor the container names one; the engine does not choose a speaker.")
-        tag = tag_tpl.replace("{voice}", str(resolved_voice))
-    else:
-        tag = tag_tpl
-    speaker = []
-    if tokenizer is not None:
-        try:
-            s = tokenizer.encode(tag, add_special_tokens=False)
-        except TypeError:
-            s = tokenizer.encode(tag)
-        speaker = [int(x) for x in (s.tolist() if hasattr(s, "tolist") else s)]
-    return [int(modality_id)] + speaker + ids
+        tag = tag.replace("{voice}", str(named))
+    return [] if tokenizer is None else encode_no_special(tokenizer, tag)
 
 
 def dual_ar_ids(topology: Optional[Dict[str, Any]], defaults: Optional[Dict[str, Any]],
@@ -343,49 +347,10 @@ def audio_code_windows(token_ids, codec: AudioTokenCodec) -> List[Dict[str, List
 
 # ─── Shared helpers ──────────────────────────────────────────────────────────
 
-def crop_waveform_to_content_ratio(waveform, ratio):
-    """Crop a synthesised waveform to the spoken-content fraction.
-
-    A stage that fed a fixed-window decoder a partially-filled input (e.g. the
-    Kokoro predictor, whose asr/F0/N tail is zero) sets the per-request float
-    `global.audio_content_ratio`; this crops the synthesised silent tail to
-    `ratio` of the sample length. No-op when `ratio` is absent or >= 1.0.
-
-    Shared by the compiled (`AudioEngine`) and triton output paths so the crop
-    is symmetric across modes (R30). Works for both `torch.Tensor` and
-    `NBXTensor` - only `.shape` and a trailing-axis slice are used.
-    """
-    if not isinstance(ratio, (int, float)) or not (0.0 < ratio < 1.0):
-        return waveform
-    crop_len = max(1, int(waveform.shape[-1] * ratio))
-    if crop_len >= waveform.shape[-1]:
-        return waveform
-    log.debug(f"   [Output] Cropped to spoken content: {crop_len} samples "
-               f"(ratio={ratio:.3f})")
-    return waveform[..., :crop_len]
-
-
-def shipped_voices(nbx_path) -> Tuple[Path, List[str]]:
-    """The container's voices folder and its voices, sorted: the ones its voice index lists
-    (`core/module/audio/voice_index`), else one per `<voice>.pt` file (the older layout); refused by name when the
-    folder is absent (returning used to let the decoder and predictor run with no style bound at all)."""
-    from neurobrix.core.module.audio.voice_index import index_of
-    vdir = Path(nbx_path) / "modules" / "voices"
-    if not vdir.exists():
-        raise RuntimeError(f"ZERO FALLBACK: this model's flow binds a voice style, but '{vdir}' does not exist.")
-    index = index_of(nbx_path)
-    return vdir, index.names if index is not None else sorted(p.stem for p in vdir.glob("*.pt"))
-
-
 def has_shipped_voicepack(nbx_path) -> bool:
-    """True when the container ships a non-empty `modules/voices` voicepack directory.
-
-    Unlike `shipped_voices`, returns False rather than raising when `modules/voices` is
-    absent, so prompt-templated TTS flows (speaker-tag / dual_ar models) can query
-    voicepack presence without crashing while voice-style frontends keep strict checks.
-    """
-    vdir = Path(nbx_path) / "modules" / "voices"
-    return vdir.is_dir() and bool(shipped_voices(nbx_path)[1])
+    """True when the container holds voices: a voice index lists them."""
+    from neurobrix.core.module.audio.voice_index import index_of
+    return index_of(nbx_path) is not None
 
 
 def declared_voice(defaults):
@@ -417,7 +382,7 @@ def reference_audio_path(resolved: Optional[Dict[str, Any]]) -> Optional[str]:
 
 def refuses_a_cloned_voice_without_its_clip(execute):
     """A flow's `execute`, preceded by `refuse_without_reference_clip` on its container's defaults (one line at each
-    audio flow that can meet such a container: the dual-AR pair and the next-token diffusion)."""
+    audio flow that can meet such a container: the next-token diffusion)."""
     import functools
 
     @functools.wraps(execute)
@@ -426,7 +391,7 @@ def refuses_a_cloned_voice_without_its_clip(execute):
         refuse_without_reference_clip(self.ctx.pkg.defaults, resolved=resolved)
         check_reference_audio_component(
             resolved, getattr(self.ctx, "executors", None),
-            required_components=("codec.encoder", "reference_encoder", "acoustic_tokenizer", "voice_encoder"),
+            required_components=("reference_encoder", "acoustic_tokenizer", "voice_encoder"),
             flow_name=type(self).__name__, topology=self.ctx.pkg.topology,
         )
         return execute(self, *a, **k)
@@ -442,88 +407,62 @@ def refuse_without_reference_clip(defaults, resolved: Optional[Dict[str, Any]] =
         )
 
 
-def refuse_reference_audio_on_preset_only(resolved: Optional[Dict[str, Any]], flow_name: str) -> None:
-    """Honesty gate for preset-only TTS containers that declare no reference-audio encoder."""
-    ref = reference_audio_path(resolved)
-    if ref is not None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --reference-audio ({ref!r}) is not supported by this {flow_name} container "
-            f"(no reference-audio encoder component declared in topology.json); choose a preset voice with --voice / --speaker."
-        )
-
-
 def check_reference_audio_component(resolved: Optional[Dict[str, Any]], available_components,
                                     *, required_components: Tuple[str, ...],
                                     flow_name: str,
                                     topology: Optional[Dict[str, Any]] = None) -> None:
-    """Refuse `--reference-audio` by name on flows without a wired runtime reference encoder."""
+    """Refuse `--reference-audio` by name on a flow that packs a reference encoder and does not run it."""
     ref = reference_audio_path(resolved)
     if ref is None:
         return
     avail = set(available_components or ())
     found = next((c for c in required_components if c in avail), None)
     if found is None:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --reference-audio ({ref!r}) is not supported by this {flow_name} container "
-            f"(none of {chr(44).join(required_components)} is packed in components/)."
-        )
+        return
     raise RuntimeError(
         f"ZERO FALLBACK: --reference-audio ({ref!r}) is not wired in {flow_name} runtime yet "
         f"(component {found!r} is packed, but this flow does not execute a runtime reference-audio encoder)."
     )
 
 
+def _declared_names(defaults) -> List[str]:
+    """The voices a container without a voice index names in its `runtime/defaults.json` (its prompt carries them)."""
+    named = (defaults or {}).get("voices")
+    return [str(v) for v in named] if isinstance(named, (list, tuple)) else []
+
+
 def voices_to_choose(cache_path, defaults) -> List[str]:
-    """The voices a request must choose from - the container ships them and declares no default - else []: what
+    """The voices a request must choose from - the container holds them and declares no default - else []: what
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
     from neurobrix.core.module.audio.voice_index import index_of
-    vdir = Path(cache_path) / "modules" / "voices"
     if declared_voice(defaults)[0] == "name":
         return []
-    if not vdir.is_dir():
-        d_voices = (defaults or {}).get("voices")
-        if isinstance(d_voices, (list, tuple)) and d_voices:
-            return [str(v) for v in d_voices]
-        return []
     index = index_of(cache_path)
-    return [] if index is not None and index.default else shipped_voices(cache_path)[1]
+    if index is None:
+        return _declared_names(defaults)
+    return [] if index.default else index.names
 
 
 def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     """The voices a container offers, as a client is shown them (`neurobrix inspect --json`, `GET /v1/audio/voices`):
-    `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}` - each read from its voice
-    index (`core/module/audio/voice_index`), only the ids for the older one-file-per-voice layout; the default is the
-    container's `runtime/defaults.json` voice, else its index's. None for a container that ships no voices (no voices
-    folder, or one holding neither an index nor a voice file). A `runtime/defaults.json` voice the index does not list
-    is refused by name: it is never advertised, nor replaced by the index's default."""
+    `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}`, read from its voice index
+    (`core/module/audio/voice_index`), only the ids where its prompt carries the voices; the default is the container's
+    `runtime/defaults.json` voice, else its index's. None for a container that has no voices. A
+    `runtime/defaults.json` voice that is not listed is refused by name: it is never advertised, nor replaced."""
     from neurobrix.core.module.audio.voice_index import index_of
-    if not (Path(nbx_path) / "modules" / "voices").is_dir():
-        d_voices = (defaults or {}).get("voices")
-        if isinstance(d_voices, (list, tuple)) and d_voices:
-            kind, declared = declared_voice(defaults or {})
-            names = [str(v) for v in d_voices]
-            if kind == "name" and declared not in names:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, "
-                    f"and defaults.voices lists no such voice ({', '.join(names)})"
-                )
-            return {"default": declared if kind == "name" else None,
-                    "voices": [{"id": v} for v in names]}
-        return None
     kind, declared = declared_voice(defaults or {})
     index = index_of(nbx_path)
-    if index is None:
-        voices = shipped_voices(nbx_path)[1]
-        if not voices:
-            return None
-        return {"default": declared if kind == "name" else None, "voices": [{"id": v} for v in voices]}
-    if kind == "name" and declared not in index.entries:
-        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and the "
-                           f"voice index lists no such voice ({', '.join(index.names)}): the container is malformed "
-                           f"(rebuild it)")
-    return {"default": declared if kind == "name" else index.default,
-            "voices": [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
-                       for e in (index.entries[n] for n in index.names)]}
+    names = _declared_names(defaults) if index is None else index.names
+    if not names:
+        return None
+    if kind == "name" and declared not in names:
+        where = "defaults.voices" if index is None else "the voice index"
+        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and {where} "
+                           f"lists no such voice ({', '.join(names)}): the container is malformed (rebuild it)")
+    return {"default": declared if kind == "name" else index.default if index is not None else None,
+            "voices": [{"id": v} for v in names] if index is None else
+                      [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
+                       for e in (index.entries[n] for n in names)]}
 
 
 def requested_voice(engine, available) -> str:
@@ -558,7 +497,7 @@ def requested_voice(engine, available) -> str:
         f"with --speaker: {', '.join(available)}.")
 
 
-def _encode_no_special(tokenizer, text: str) -> List[int]:
+def encode_no_special(tokenizer, text: str) -> List[int]:
     ids = None
     for kwargs in (
         {"add_special_tokens": False, "padding": False},
@@ -577,45 +516,12 @@ def _encode_no_special(tokenizer, text: str) -> List[int]:
     return [int(x) for x in (ids.tolist() if hasattr(ids, "tolist") else list(ids))]
 
 
-def validate_audio_speech_request_flags(
-    family: Optional[str],
-    *,
-    language: Optional[str] = None,
-    task: Optional[str] = None,
-    reference_audio: Optional[str] = None,
-    mode: Optional[str] = None,
-) -> None:
-    """Refuse audio/speech request flags (`--language`, `--task`, `--reference-audio`)
-    on families or modes that never read them (ZERO FALLBACK, shared by cold CLI,
-    warm CLI, and InferenceEngine)."""
-    fam = str(family or "").lower()
-    if language is not None and fam not in ("stt", "audio_llm"):
-        raise RuntimeError(f"ZERO FALLBACK: --language {language!r} is not read by family {fam!r}.")
-    if task is not None and fam != "stt":
-        raise RuntimeError(f"ZERO FALLBACK: --task {task!r} is not read by family {fam!r}.")
-    if reference_audio is not None:
-        if fam == "multimodal":
-            m = str(mode or "").strip().lower()
-            if m not in ("speech", "omni", "audio", "tts"):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by "
-                    f"multimodal mode {(m or 'text')!r} (only speech-output modes read it)."
-                )
-        elif fam not in ("tts", "audio"):
-            raise RuntimeError(f"ZERO FALLBACK: --reference-audio {reference_audio!r} is not read by family {fam!r}.")
-
-
 def _render_audio_prompt_template(
     tpl: str, tokenizer, user_prompt: str, default_prompt: str, system_prompt: str, language: str,
 ) -> Tuple[List[int], List[int]]:
-    if language and "{language}" not in tpl:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
-            "(audio_prompt_template declares no {language} slot)."
-        )
     rendered = tpl.format(audio="{audio}", prompt=user_prompt or default_prompt, system=system_prompt, language=language)
     pre_txt, post_txt = rendered.split("{audio}", 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def _render_audio_chat_template(
@@ -625,14 +531,13 @@ def _render_audio_chat_template(
     has_ct = bool(has_ct_fn()) if callable(has_ct_fn) else bool(getattr(tokenizer, "chat_template_text", None))
     if not (callable(getattr(tokenizer, "apply_chat_template", None)) and has_ct):
         return None
-    messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
+    from neurobrix.core.module.tokenizer.chat_template import request_turns
     content = f"{placeholder}\n{user_prompt}" if user_prompt else placeholder
-    messages.append({"role": "user", "content": content})
-    rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    rendered = tokenizer.apply_chat_template(request_turns(content, system_prompt), tokenize=False, add_generation_prompt=True)
     if placeholder not in rendered:
         return None
     pre_txt, post_txt = rendered.split(placeholder, 1)
-    return _encode_no_special(tokenizer, pre_txt), _encode_no_special(tokenizer, post_txt)
+    return encode_no_special(tokenizer, pre_txt), encode_no_special(tokenizer, post_txt)
 
 
 def resolve_audio_llm_prompt_ids(
@@ -641,19 +546,12 @@ def resolve_audio_llm_prompt_ids(
     """Return `(prefix_ids, suffix_ids)` for an `audio_llm` run (shared by both branches).
 
     Preserves the container's `stt_prefix_ids`/`stt_suffix_ids` when no custom prompt, language,
-    or system prompt is requested. Refuses `--task` and refuses `--language` unless
-    `audio_prompt_template` declares `{language}`."""
+    or system prompt is requested; a language goes to the `{language}` place of `audio_prompt_template`."""
     from neurobrix.core.config.container_contract import read_fact
     default_prefix = [int(x) for x in read_fact(defaults, "stt_prefix_ids", where="audio_llm runtime/defaults.json",
                                                 kind=list)]
     default_suffix = [int(x) for x in read_fact(defaults, "stt_suffix_ids", where="audio_llm runtime/defaults.json",
                                                 kind=list)]
-    task = str(resolved.get("global.task") or resolved.get("task") or "").strip().lower()
-    if task:
-        raise RuntimeError(
-            f"ZERO FALLBACK: --task {task!r} is not supported by audio_llm containers "
-            "(use --prompt to give a natural-language instruction instead)."
-        )
     user_prompt = str(resolved.get("global.prompt") or resolved.get("prompt") or "").strip()
     system_prompt = str(resolved.get("global.system") or resolved.get("system") or "").strip()
     language = str(resolved.get("global.language") or resolved.get("language") or "").strip()
@@ -668,11 +566,6 @@ def resolve_audio_llm_prompt_ids(
     tpl = defaults.get("audio_prompt_template")
     if isinstance(tpl, str) and "{audio}" in tpl:
         return _render_audio_prompt_template(tpl, tokenizer, user_prompt, default_prompt, system_prompt, language)
-    if language and language.lower() != "auto":
-        raise RuntimeError(
-            f"ZERO FALLBACK: --language {language!r} is not supported by this audio_llm container "
-            "(no audio_prompt_template with {language} declared in runtime/defaults.json)."
-        )
     placeholder = defaults.get("audio_placeholder")
     if isinstance(placeholder, str) and placeholder:
         chat_res = _render_audio_chat_template(placeholder, tokenizer, user_prompt, system_prompt)
@@ -683,8 +576,8 @@ def resolve_audio_llm_prompt_ids(
             "ZERO FALLBACK: this audio_llm container declares no audio_prompt_template, "
             "no audio_placeholder chat template, and no stt_suffix_ids turn marker to frame a custom prompt."
         )
-    prefix_ids = default_prefix + (_encode_no_special(tokenizer, system_prompt) if system_prompt else [])
-    prompt_ids = _encode_no_special(tokenizer, user_prompt) if user_prompt else []
+    prefix_ids = default_prefix + (encode_no_special(tokenizer, system_prompt) if system_prompt else [])
+    prompt_ids = encode_no_special(tokenizer, user_prompt) if user_prompt else []
     tail = defaults.get("stt_suffix_tail_ids")
     turn_suffix = [int(x) for x in tail] if isinstance(tail, list) and tail else _custom_prompt_turn_suffix(tokenizer, default_suffix)
     return prefix_ids, prompt_ids + turn_suffix
@@ -706,9 +599,12 @@ def _custom_prompt_turn_suffix(tokenizer, default_suffix: List[int]) -> List[int
 
 def has_reference_audio_cloning(topology: Dict[str, Any], components) -> bool:
     """Single non-raising predicate: True only when the container declares a complete
-    reference-audio cloning path (`speaker_encoder` + `speech_tokenizer` in `topology.flow.speech.components`)."""
+    reference-audio cloning path: `speaker_encoder` + `speech_tokenizer` in `topology.flow.speech.components`, or the
+    encoder of a dual-AR prompt's reference turns (`topology.flow.dual_ar.reference.component`)."""
     comp_set = set(components or ())
     flow = (topology or {}).get("flow") or {}
+    if ((flow.get("dual_ar") or {}).get("reference") or {}).get("component") in comp_set:
+        return True
     speech = flow.get("speech") or {}
     sp_comps = speech.get("components") or {}
     has_sp = any(sp_comps.get(k) and str(sp_comps.get(k)) in comp_set for k in ("speaker_encoder", "voice_encoder", "ve"))

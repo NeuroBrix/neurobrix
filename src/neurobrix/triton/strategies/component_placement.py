@@ -2,14 +2,13 @@
 
 Behavioural duplicate of pytorch/strategies/component_placement.py, rebased on
 TritonStrategy. Whole components are distributed across GPUs; activations
-move across devices at component boundaries through NBXTensor.to_cuda
+move across devices at component boundaries through NBXTensor.to_device
 (via the TritonStrategy transfer helpers). Two-modes doctrine: same
 contract as the pytorch strategy, NBXTensor compute path.
 """
 
-from typing import Dict, Any, Optional
+from typing import Any
 
-from .base import StrategyContext
 from .base import TritonStrategy
 from .shared_steps import ComponentPlacementLazySteps, ComponentPlacementSteps   # the Triton twin of the PyTorch steps
 

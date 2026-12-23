@@ -23,6 +23,10 @@ def _topology(head, stages=({"component": "encoder", "execution": "forward"},)):
                      "generation": {"lm_component": "decoder", "head_component": head}}}
 
 
+#: a recording's flow that carries its text from window to window
+LISTENS = {"max_tokens": 448, "transcription": {"previous_text_max_tokens": 224}, "forced_decoder_ids": [[1, 5], [2, 6]]}
+
+
 @pytest.fixture
 def graphs(monkeypatch):
     from neurobrix.core.flow import decoder_kv
@@ -44,10 +48,11 @@ def test_a_decoder_whose_graph_gives_the_logits_has_no_head_site(graphs):
 
 
 def test_the_decoder_is_keyed_from_its_first_token_to_its_last_and_its_head_after_it(graphs):
-    decoder, head = D._encoder_decoder_sites("m", _topology("head"), {"max_tokens": 448},
-                                             {"components": [{"name": "decoder", "dtype": "float16"}]})
-    assert decoder[1:3] == (1, 447)                      # the last token drawn is fed to no step
-    first, later = decoder[3](1), decoder[3](9)
+    before, decoder, head = D._encoder_decoder_sites("m", _topology("head"), LISTENS,
+                                             {"components": [{"name": "decoder", "dtype": "float16"}], "kv_cache": {"max_cache_len": 900}})
+    margin = 1 + 224 + 1 + 2                   # the text before and its marker, the start token, the forced two
+    assert before[1:3] == (1, margin) and decoder[1:3] == (2, margin + 448)      # the text before a window, then its tokens
+    first, later = before[3](1), decoder[3](9)
     assert first == [("decoder", {"input_ids": [1, 1], "encoder_hidden_states": [1, 1500, 24],
                                   "__kv__": {"prefill": True, "uids": {"op::self"}}})]
     assert later[0][1]["__kv__"] == {"len": 9, "dtype": "float16", "heads": 6, "uids": {"op::self"}}

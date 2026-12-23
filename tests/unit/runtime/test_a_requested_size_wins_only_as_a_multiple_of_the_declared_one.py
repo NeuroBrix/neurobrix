@@ -31,4 +31,4 @@ def test_a_request_that_is_not_a_multiple_is_refused_naming_the_multiple(h, w, s
 
 
 def test_a_default_policy_takes_any_requested_size():
-    assert resolve_size({"size_policy": "default", "height": 480, "width": 720}, (512, 512), 250, 333) == (250, 333)
+    assert resolve_size({"size_policy": "fixed", "height": 480, "width": 720}, (512, 512), 250, 333) == (250, 333)

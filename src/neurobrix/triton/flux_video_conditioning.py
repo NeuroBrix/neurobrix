@@ -19,8 +19,8 @@ vendor import.
 
 import nbxtensor
 import numpy as np
-from typing import Any, Optional
-from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, is_flux_family  # noqa: F401
+from typing import Any, Callable, Optional
+from neurobrix.core.runtime.resolution.flux_video_spec import conditioning_shapes, image_places, is_flux_family  # noqa: F401
 
 from nbxtensor import Tensor
 
@@ -45,12 +45,14 @@ def _resolve_txt(ctx: Any) -> Optional[Tensor]:
     return None
 
 
-def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
-    """Synthesize img_ids / txt_ids / cond into the variable resolver (T2V).
+def prepare(ctx: Any, packed_state: Tensor, packing_info: dict, images: dict, pack: Callable) -> None:
+    """Synthesize img_ids / txt_ids / cond into the variable resolver.
 
     Args:
       packed_state: [B, num_tokens, C*p^2] (after the 5D pack).
       packing_info: {channels, frames, height, width, ndim:5} from the 5D pack.
+      images: {place: latents of the image told for it}, empty for a video of the text alone.
+      pack: the 5D pack of the state, which folds the cond alike.
     """
     dev_idx = packed_state.device.index
     dtype = packed_state.dtype
@@ -62,7 +64,7 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     # patch side from the packing (C*p^2 = packed_dim -> p = sqrt(packed_dim/C)) - the one shape rule
     shp = conditioning_shapes(b, num_tokens, packed_dim, c, t, int(packing_info["height"]),
                               int(packing_info["width"]), txt_seq)
-    p, lh, lw = shp["p"], shp["lh"], shp["lw"]
+    lh, lw = shp["lh"], shp["lw"]
 
     # img_ids: FLUX 3-axis grid (frame, row, col) over (t, lh, lw). Built in
     # float32 then cast to the packed dtype - bit-mirror of the compiled path.
@@ -77,10 +79,30 @@ def prepare(ctx: Any, packed_state: Tensor, packing_info: dict) -> None:
     # txt_ids: zeros [B, txt_seq, 3] - txt_seq from the T5 embedding.
     txt_ids = nbxtensor.zeros(tuple(shp["txt_ids"]), dtype=dtype, device=dev_idx)
 
-    # cond: zeros [B, num_tokens, (C+1)*p^2] - T2V mask + masked-ref both empty.
-    cond = nbxtensor.zeros(tuple(shp["cond"]), dtype=dtype, device=dev_idx)
+    # cond [B, num_tokens, (C+1)*p^2]: the mask (1 at the places told by an image) then the images' latents, zeros
+    # elsewhere (hpcaitech/Open-Sora@7ad6a96a opensora/utils/sampling.py:187-189); all zeros with no image.
+    if images:
+        h, w = int(packing_info["height"]), int(packing_info["width"])
+        told = image_places(images, c, t, h, w)
+        empty = nbxtensor.zeros((1, c + 1, 1, h, w), dtype=dtype, device=dev_idx)
+        one = nbxtensor.ones((1, 1, 1, h, w), dtype=dtype, device=dev_idx)
+        cond = pack(nbxtensor.cat([nbxtensor.cat([one, told[f].to(dtype).to(packed_state.device)], dim=1) if f in told else empty
+                                   for f in range(t)], dim=2))
+        if b > 1:
+            cond = cond.repeat(b, 1, 1)
+    else:
+        cond = nbxtensor.zeros(tuple(shp["cond"]), dtype=dtype, device=dev_idx)
 
     vr = ctx.variable_resolver
     for name, val in ((IMG_IDS_VAR, img_ids), (TXT_IDS_VAR, txt_ids), (COND_VAR, cond)):
         vr.set(name, val)
         vr.resolved[name] = val
+
+
+def restored(latents: Tensor, images: dict) -> Tensor:
+    """The denoised latents [B, C, T, H, W] with the images' own back at their places."""
+    b, c, t, h, w = latents.shape
+    told = image_places(images, c, t, h, w)
+    frames = [told[f].to(latents.dtype).to(latents.device).expand(b, c, 1, h, w).contiguous() if f in told
+              else latents.narrow(2, f, 1).contiguous() for f in range(t)]
+    return nbxtensor.cat(frames, dim=2)

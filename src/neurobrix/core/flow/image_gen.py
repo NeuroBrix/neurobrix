@@ -57,10 +57,11 @@ def image_gen_facts(ctx, resolved) -> dict:
     """Everything the image-generation leg reads, each at its contract place (amendment 14): the component roles
     (topology.flow.image_gen.components), the request or default step count, guidance scale, height and width, the
     seed, the declared scheduler, the denoiser's step convention (`denoiser_step_convention`) and the VAE's
-    `vae_scale_factor`, `latent_channels`, `scaling_factor` and `shift_factor` (null: no shift)."""
+    `vae_scale_factor` and how its latents stand to the denoiser's (`latent_scale`)."""
     from neurobrix.core.config.container_contract import component_config, read_fact
     from neurobrix.core.flow.shared_steps import declared_scheduler_config
     from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
+    from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
     from neurobrix.core.runtime.run_seed import seed_of
     ig = (ctx.pkg.topology.get("flow") or {}).get("image_gen")
     if not ig:
@@ -74,7 +75,7 @@ def image_gen_facts(ctx, resolved) -> dict:
         "connector": require(comps, "connector", "image_gen components"),
         "denoiser": denoiser,
         "vae": vae,
-        "steps": _request_or_default(ctx, resolved, "steps", "num_inference_steps", int),
+        "steps": _request_or_default(ctx, resolved, "num_inference_steps", "num_inference_steps", int),
         "guidance_scale": _request_or_default(ctx, resolved, "guidance_scale", "guidance_scale", float),
         "height": _request_or_default(ctx, resolved, "height", "height", int),
         "width": _request_or_default(ctx, resolved, "width", "width", int),
@@ -82,22 +83,15 @@ def image_gen_facts(ctx, resolved) -> dict:
         "scheduler": declared_scheduler_config(ctx.pkg.cache_path, model),
         "convention": denoiser_step_convention(ctx.pkg.cache_path, denoiser),
         "vae_scale_factor": read_fact(vae_config, "vae_scale_factor", kind=int, where=where),
-        "latent_channels": read_fact(vae_config, "latent_channels", kind=int, where=where),
-        "scaling_factor": float(read_fact(vae_config, "scaling_factor", kind=float, where=where)),
-        "shift_factor": read_fact(vae_config, "shift_factor", kind=float, where=where, nullable=True),
+        "latents": latent_scale(ctx.pkg.cache_path, vae),
     }
 
 
-def guided_prediction(uncond, cond, facts: dict):
-    """The denoiser's two passes combined by its declared `cfg_formula`, signed by its `output_sign`."""
-    from neurobrix.core.cfg_steps import CFGSteps
+def guided_prediction(uncond, cond, facts: dict, step: int, timestep: float):
+    """The denoiser's two passes combined by its declared `cfg_formula` at the scale its `guidance_schedule` gives the
+    step, signed by its `output_sign`."""
+    from neurobrix.core.cfg_steps import CFGSteps, step_guidance_scale
     from neurobrix.core.runtime.resolution.denoiser_step import signed_prediction
     conv = facts["convention"]
-    return signed_prediction(CFGSteps.apply_guidance(cond, uncond, facts["guidance_scale"], conv["cfg_formula"]), conv)
-
-
-def decoded_latents(latents, facts: dict):
-    """The latents the VAE decodes: divided by its `scaling_factor`, shifted by its `shift_factor` when it declares
-    one."""
-    z = latents / facts["scaling_factor"]
-    return z if facts["shift_factor"] is None else z + float(facts["shift_factor"])
+    scale = step_guidance_scale(conv["guidance_schedule"], facts["guidance_scale"], step, float(timestep), facts["steps"])
+    return signed_prediction(CFGSteps.apply_guidance(cond, uncond, scale, conv["cfg_formula"]), conv)

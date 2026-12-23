@@ -153,16 +153,52 @@ def vlm_thinking_template_kwargs(ctx, tokenizer) -> dict[str, bool]:
     )
 
 
-def validate_container_thinking_upfront(cache_path, thinking: bool | None, defaults: dict | None = None) -> None:
-    """Validate `--thinking` / `--no-thinking` upfront at plan time (before loading any model weights), against the
-    chat template the tokenizer declares: `modules/tokenizer/tokenizer_config.json` `chat_template` (contract 2.3, its
-    one place; null for a model that is no chat model). A tokenizer file that is absent is refused by name."""
-    if thinking is None:
-        return
+def request_turns(content, system: str | None = None) -> list:
+    """The messages of a request that is one turn: the user's `content` (a text, or its parts), after the text the
+    request gives as `system`."""
+    head = [{"role": "system", "content": str(system)}] if system else []
+    return [*head, {"role": "user", "content": content}]
+
+
+def refuse_an_unplaced_system(system: str | None, why: str) -> None:
+    """A system text that would reach no place of the prompt is refused, never left out without a word."""
+    if system:
+        raise RuntimeError(f"ZERO FALLBACK: this request gives a system text (--system) and {why}: the model would "
+                           f"never read it. Remove the option.")
+
+
+def _template_of(cache_path) -> tuple:
+    """(the container's tokenizer_config.json, its chat template or None, where it stands)."""
     from pathlib import Path as _Path
     from neurobrix.core.config.container_contract import read_fact
     from neurobrix.core.module.tokenizer.contract import read_tokenizer_config
     tok_dir = _Path(cache_path) / "modules" / "tokenizer"
-    tpl = read_fact(read_tokenizer_config(tok_dir), "chat_template", kind=str, nullable=True,
-                    where=f"{tok_dir / 'tokenizer_config.json'}")
-    validate_thinking_toggle(thinking, tpl, defaults=defaults)
+    where = f"{tok_dir / 'tokenizer_config.json'}"
+    config = read_tokenizer_config(tok_dir)
+    return config, read_fact(config, "chat_template", kind=str, nullable=True, where=where), where
+
+
+def writes_a_system_text(cache_path) -> bool:
+    """Whether the creator's chat template writes the text of a system turn in the prompt: played on one. A template that
+    refuses the turn, or that leaves its text out (Phi-4-reasoning writes a text of its own), does not."""
+    config, template, where = _template_of(cache_path)
+    if template is None:
+        return False
+    from jinja2 import exceptions
+    from neurobrix.core.module.tokenizer.contract import tokenizer_facts
+    facts, text = tokenizer_facts(config, where), "nbx-system-0f3b"
+    specials = {k: v for k, v in (("bos_token", facts.bos_token), ("eos_token", facts.eos_token)) if v is not None}
+    try:
+        return text in environment().from_string(template).render(messages=request_turns("u", text),
+                                                                  add_generation_prompt=True, **specials)
+    except exceptions.TemplateError:
+        return False
+
+
+def declares_thinking(cache_path, defaults: dict | None = None) -> bool:
+    """Whether the model's conversation reads `enable_thinking`: its chat template declares it
+    (`modules/tokenizer/tokenizer_config.json` `chat_template`, contract 2.3, null for a model that is no chat model)
+    or its `runtime/defaults.json` `chat_template_options` gives it. A tokenizer file that is absent is refused."""
+    if "enable_thinking" in ((defaults or {}).get("chat_template_options") or {}):
+        return True
+    return "enable_thinking" in declared_kwargs(_template_of(cache_path)[1], strict=True)

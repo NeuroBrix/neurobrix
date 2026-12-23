@@ -13,7 +13,7 @@ from neurobrix.core.config.container_contract import ContractRefusal
 from neurobrix.core.module.vision.video_frames import group_seconds, grouped, read_frames, sampled_frames, video_facts_of
 from neurobrix.core.module.vision.photo import read_photo
 from neurobrix.core.module.vision.visual_facts import (
-    OPENCV_CUBIC, TORCHVISION_V1, TORCHVISION_V2, visual_facts, with_request_fps,
+    OPENCV_CUBIC, TORCHVISION_V1, TORCHVISION_V2, clip_view_facts, visual_facts, with_request_fps,
 )
 
 
@@ -100,6 +100,18 @@ def _values(img, facts: Mapping[str, Any]) -> np.ndarray:
     if facts["do_normalize"]:
         a = (a - np.asarray(facts["image_mean"], np.float32)) / np.asarray(facts["image_std"], np.float32)
     return a.transpose(2, 0, 1)
+
+
+def clip_view_np(cache_path, path: str) -> np.ndarray:
+    """The view [1, 3, height, width] of the image at `path` a CLIP image encoder reads."""
+    facts = clip_view_facts(cache_path)
+    img, height, width = read_photo(path, facts["exif_transpose"]), facts["height"], facts["width"]
+    if facts["do_resize"]:
+        img = _resized(img, height, width, facts["resample"])
+    elif img.size != (width, height):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): the model's creator does not resize the image its encoder "
+                              f"reads (do_resize false); it is {width}x{height}, the request's is {img.width}x{img.height}.")
+    return np.ascontiguousarray(_values(img, facts))[np.newaxis]
 
 
 def _refuse_a_size(why: str, height: int, width: int) -> None:

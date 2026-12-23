@@ -170,11 +170,11 @@ def _diffusion_model(torch, plan, flow):
         _weights = {TABLE: embed}
 
         def hidden(self):
-            return self.embed[DIFFUSED if flow.HEAD not in fed else EOS].reshape(1, 1, EMBED).to(self.dtype)
+            return self.embed[DIFFUSED if flow._parts.diffusion_head not in fed else EOS].reshape(1, 1, EMBED).to(self.dtype)
         answer = hidden
-    shapes = {flow.HEAD: (2, LATENT), flow.ACOUSTIC_CONN: (1, 1, EMBED), flow.SEMANTIC_CONN: (1, 1, EMBED)}
-    streams = {flow.ACOUSTIC_TOK: Stream(flow.ACOUSTIC_TOK, (1, 1, 6)),
-               flow.SEMANTIC_TOK: Stream(flow.SEMANTIC_TOK, (1, 1, 5))}
+    shapes = {flow._parts.diffusion_head: (2, LATENT), flow._parts.acoustic_connector: (1, 1, EMBED), flow._parts.semantic_connector: (1, 1, EMBED)}
+    streams = {flow._parts.acoustic_tokenizer: Stream(flow._parts.acoustic_tokenizer, (1, 1, 6)),
+               flow._parts.semantic_tokenizer: Stream(flow._parts.semantic_tokenizer, (1, 1, 5))}
     flow.ctx.open_stream = lambda name, _lengths: nullcontext(streams[name])
     return fed, {flow._lm: LanguageModel(flow._lm, None), **{c: Component(c, s) for c, s in shapes.items()}}
 
@@ -194,7 +194,8 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
                 "latent_channels": LATENT, "speech_scaling_factor": 1.0, "speech_bias_factor": 0.0}}),
             ("components/model.prediction_head/profile.json", {"config": {
                 "timestep_scale": 1.0, "timestep_convention": "identity", "output_sign": 1,
-                "cfg_formula": "uncond_plus_scale_diff", "timestep_dtype": "bfloat16"}}),
+                "cfg_formula": "uncond_plus_scale_diff", "guidance_schedule": "constant",
+                "timestep_dtype": "bfloat16"}}),
             ("modules/scheduler/scheduler_config.json", config("FlowMatchEulerDiscreteScheduler"))):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(json.dumps(content))
@@ -211,8 +212,8 @@ def test_each_part_of_a_next_token_diffusion_model_is_fed_at_its_own_dtype(plan,
         _create_session=lambda: _Session(flow.ctx.executors[flow._lm])))
     flow._ensure_weights_loaded = flow._unload_component_weights = flow._execute_component = lambda *a: None
     flow.execute()
-    inputs = {flow._lm: ["inputs_embeds"], flow.HEAD: ["noisy_images", "condition"], flow.ACOUSTIC_TOK: ["chunk"],
-              flow.SEMANTIC_TOK: ["chunk"], flow.ACOUSTIC_CONN: ["features"], flow.SEMANTIC_CONN: ["features"]}
+    inputs = {flow._lm: ["inputs_embeds"], flow._parts.diffusion_head: ["noisy_images", "condition"], flow._parts.acoustic_tokenizer: ["chunk"],
+              flow._parts.semantic_tokenizer: ["chunk"], flow._parts.acoustic_connector: ["features"], flow._parts.semantic_connector: ["features"]}
     assert fed == {c: {key: {plan[c]} for key in keys} for c, keys in inputs.items()}
 
 

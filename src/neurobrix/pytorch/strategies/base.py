@@ -316,9 +316,7 @@ class ExecutionStrategy(ABC):
         """
         Transfer tensor to target device.
 
-        torch.Tensor → card to card (`card_handoff.to_card`); an NBXTensor
-        is refused by name (the Triton branch's strategies are
-        neurobrix.triton.strategies); any other value unchanged.
+        torch.Tensor → card to card (`card_handoff.to_card`); any other value unchanged.
 
         Args:
             tensor: Tensor to transfer (torch.Tensor)
@@ -328,19 +326,12 @@ class ExecutionStrategy(ABC):
         Returns:
             Tensor on target device (same type as input).
         """
-        # Duck-type detection: NBXTensor exposes to_cuda/to_cpu and has _device attr.
-        if hasattr(tensor, 'to_cuda') and hasattr(tensor, '_device'):
-            raise RuntimeError(
-                f"ZERO FALLBACK: transfer_tensor got an NBXTensor ({type(tensor).__name__}): the Triton "
-                f"branch's strategies are neurobrix.triton.strategies")
-
         if is_torch_tensor(tensor):
             if str(tensor.device) == target_device:
                 return tensor
             from neurobrix.pytorch.core.runtime.card_handoff import to_card      # card to card: never torch's own copy
             return to_card(tensor, target_device, bool(async_transfer))
 
-        # Unknown tensor type - return unchanged.
         return tensor
 
     def transfer_dict(
@@ -362,10 +353,7 @@ class ExecutionStrategy(ABC):
         """
         result = {}
         for key, value in tensors.items():
-            # torch.Tensor, and an NBXTensor (duck-typed: exposes to_cuda + _device), which
-            # transfer_tensor refuses by name rather than pass it through unmoved.
-            if is_torch_tensor(value) or (
-                    hasattr(value, 'to_cuda') and hasattr(value, '_device')):
+            if is_torch_tensor(value):
                 result[key] = self.transfer_tensor(value, target_device, async_transfer)
             elif isinstance(value, dict):
                 result[key] = self.transfer_dict(value, target_device, async_transfer)

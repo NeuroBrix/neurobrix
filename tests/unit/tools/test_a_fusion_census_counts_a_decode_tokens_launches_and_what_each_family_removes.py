@@ -212,6 +212,15 @@ def test_a_value_read_twice_ends_its_group(tmp_path):
     assert all(group.last.name == "rms_norm" for group in wide)
 
 
+def test_the_head_is_the_generating_decoder_s_alone():
+    """A flow's other cached decoder (a depth decoder beside the one that writes the tokens) has none."""
+    from types import SimpleNamespace
+    topology = {**decoding("dual_ar", "slow", head="head", components=("fast",)),
+                "state": {"slow": [{"kind": "kv", "layers": 2}], "fast": [{"kind": "kv", "layers": 1}]}}
+    found = census.decoders_of(SimpleNamespace(json=lambda name: topology, path="c"))
+    assert {one["component"]: one["head"] for one in found} == {"slow": "head", "fast": None}
+
+
 def test_a_container_without_a_cached_decoder_is_refused_by_name(tmp_path):
     with pytest.raises(census.Refused, match="no key/value cache state"):
         census.census_of(_container(tmp_path / "stateless.nbx", state=False))

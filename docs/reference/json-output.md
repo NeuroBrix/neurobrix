@@ -83,7 +83,7 @@ listed.
 | `store` | null when the store was not asked; else `dir` (absolute), `archives` (`*.nbx`), `partials` (`*.nbx.part`, an unfinished download), `unverified` (`*.nbx.unverified`, an archive whose sha256 was not the hub's), `bytes` (their total) |
 | `cache` | null when the cache was not asked; else `dir` (absolute), `models` (installed models, the entries `list` shows), `leftovers` (models an earlier clean renamed aside and could not finish removing), `bytes` (their total) |
 | `freed_bytes` | the bytes removed; 0 in a dry run |
-| `kept` | `[{path, why}]`: what is left on purpose, each with its reason - an install's own staging tree, lock or tree renamed aside; the processors' folder (`cache/processors`, not a model); a symbolic link (never followed: neither the link nor its target is removed or counted); an entry that is not a model; an entry that changed or appeared after the survey a person confirmed; a lock with no owner older than 60 s (nothing holds it; its reason names the `rm -r` that removes it) |
+| `kept` | `[{path, why}]`: what is left on purpose, each with its reason - an install's own staging tree, lock or tree renamed aside; a symbolic link (never followed: neither the link nor its target is removed or counted); an entry that is not a model; an entry that changed or appeared after the survey a person confirmed; a lock with no owner older than 60 s (nothing holds it; its reason names the `rm -r` that removes it) |
 | `failed` | `[{path, error}]`: what could not be removed (empty when all went) |
 | `error` | present when anything failed: the run exits 1 and the record still states exactly what was removed |
 

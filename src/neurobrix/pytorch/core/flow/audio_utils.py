@@ -6,14 +6,10 @@ Used by encoder_decoder, audio_llm, dual_ar, and audio flows.
 ZERO SEMANTIC: No model knowledge. All config from topology/defaults.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING
-from neurobrix.core.runtime.tensor_compat import is_torch_tensor
-if TYPE_CHECKING:  # R33: the ATen branch imports it; the Triton flows share two functions of this module
-    pass
 from pathlib import Path
 from typing import Dict, List
 from neurobrix.core.flow.base import FlowContext
-from neurobrix.core.flow.audio_utils import log, crop_waveform_to_content_ratio, get_component_input_shape  # this file's pure names: one object, shared state
+from neurobrix.core.flow.audio_utils import log, get_component_input_shape, model_config_path  # this file's pure names: one object, shared state
 from neurobrix.core.module.audio import mel_dsp
 
 
@@ -41,26 +37,16 @@ def _extract_audio_features(ctx: FlowContext, audio_path, front: dict, input_sha
     def _to_device(feats_np):
         return torch.from_numpy(_np_sw.ascontiguousarray(feats_np)).to(device=device, dtype=dtype)
 
-    ctx._stt_seek = None
     ctx._audio_windows = None
     features = valid = None
     flow_type = ctx.pkg.topology.get("flow", {}).get("type")
-    chunking_on = preprocessing == "whisper_mel" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1"
-    # Only the encoder_decoder flow consumes the seek context (the
-    # audio/audio_llm flows still truncate: D-AUDIOLLM-LONGFORM).
-    if chunking_on and flow_type == "encoder_decoder":
-        seek = mel_dsp.whisper_seek_context(str(audio_path), front)
-        if seek is not None:
-            seek["build"] = lambda mel_np: fit_features_to_build(_to_device(mel_np), input_shape, preprocessing)
-            ctx._stt_seek = seek
-            features = _to_device(mel_dsp.whisper_window_mel(seek, 0))
     # Audio-LLM long-form (D-AUDIOLLM-LONGFORM): the whisper-class encoder
     # of an audio_llm flow sees every fixed 30 s window of the recording;
     # the flow runs encoder + projector per window and concatenates the
     # embeddings in order (the vendor contract, one BEGIN_AUDIO). The
     # windows live on `ctx._audio_windows`; window 0 is bound below as
     # the classic single-window input.
-    elif chunking_on and flow_type == "audio_llm":
+    if preprocessing == "whisper_mel" and flow_type == "audio_llm" and _os_sw.environ.get("NBX_DISABLE_STT_CHUNKING") != "1":
         wins = mel_dsp.fixed_window_mels(str(audio_path), front)
         if wins is not None:
             ctx._audio_windows = [fit_features_to_build(_to_device(w[None]), input_shape, preprocessing) for w in wins]
@@ -94,24 +80,16 @@ def preprocess_audio_input(
     first_comp = stages[0]["component"] if stages else None
     dtype = ctx.compute_dtype(first_comp)   # the features are the first stage's input
     input_shape = get_component_input_shape(ctx, first_comp)
-    front = mel_dsp.audio_front_end(find_model_config_path(ctx))
+    front = mel_dsp.audio_front_end(model_config_path(ctx.nbx_path_str))
     preprocessing = front["type"]
 
     log.debug(f"   [Audio] Loading: {audio_path}")
     if input_shape:
         log.debug(f"   [Audio] Expected input shape: {input_shape}")
 
-    # Long-form (D-STT-LONGFORM-CHUNKING, 2026-09-02): audio longer than
-    # the whisper-class window runs the vendor's timestamp-seek
-    # algorithm (rules in core/module/audio/stt_longform.py, shared with
-    # the triton mirror); the flow builds each window's mel on demand
-    # from this context. One window == the exact pre-change path
-    # (byte-identical short clips). NBX_DISABLE_STT_CHUNKING=1 restores
-    # the truncating path for diagnosis.
     features, valid_extent = _extract_audio_features(ctx, audio_path, front, input_shape, device, dtype)
 
     log.debug("%s", f"   [Audio] Features: {features.shape} ({preprocessing})"
-                     + (" (long-form: timestamp seek)" if ctx._stt_seek else "")
                      + (f" (long-form: {len(ctx._audio_windows)} fixed windows)" if getattr(ctx, "_audio_windows", None) else ""))
 
     # Bind to variable resolver
@@ -136,11 +114,11 @@ def preprocess_text_input(ctx: FlowContext) -> None:
 
     # Apply TTS prompt template if configured
     tts_template = ctx.pkg.defaults.get("tts_prompt_template")
-    from neurobrix.core.flow.audio_utils import apply_tts_template, has_shipped_voicepack, request_voice_from_resolved
+    from neurobrix.core.flow.audio_utils import apply_tts_template, request_voice_from_resolved
     prompt = apply_tts_template(
         prompt, tts_template,
         voice=request_voice_from_resolved(ctx.variable_resolver.resolved),
-        defaults=ctx.pkg.defaults, has_voicepack=has_shipped_voicepack(ctx.nbx_path_str),
+        defaults=ctx.pkg.defaults,
     )
 
     tokenizer = ctx.modules.get("tokenizer")
@@ -162,7 +140,6 @@ def preprocess_text_input(ctx: FlowContext) -> None:
     if ids and isinstance(ids[0], list):
         ids = ids[0]
 
-    # The engine's container, on the primary device: torch's, this branch's one
     def _place(arr):
         return to_engine_container(np.ascontiguousarray(arr), ctx.mode).to(device)
     ids_arr = np.asarray([ids], dtype=np.int64)
@@ -189,72 +166,3 @@ def postprocess_text_output(ctx: FlowContext) -> None:
 
     ctx.variable_resolver.resolved["global.transcription"] = text
     log.debug(f"   [Output] Transcription: {text[:100]}{'...' if len(text) > 100 else ''}")
-
-
-def postprocess_audio_output(ctx: FlowContext) -> None:
-    """Process TTS output: store the raw waveform the flow's decoder gave."""
-    # Read-and-clear the per-request content fraction so a stale ratio cannot
-    # crop a later warm-mode request routed through a different model (R30:
-    # the kokoro stage sets this in both modes; both must consume it).
-    content_ratio = ctx.variable_resolver.resolved.pop("global.audio_content_ratio", None)
-
-    # Raw waveform output: the decoder's torch tensor, kept as it is (the output
-    # boundary reads it). Shape is read first, so only the matching waveform is
-    # taken; non-waveform outputs are left untouched.
-    def _wave_shape(val):
-        return tuple(getattr(val, "shape", ()) or ())
-
-    def _to_torch_wave(val):
-        # The engine's own waveform stays what it is: a torch tensor on the
-        # ATen branch, an NBXTensor on the Triton branch (the output boundary
-        # reads either - R33: no NBX→torch round trip here any more).
-        if is_torch_tensor(val) or hasattr(val, "nbx_dtype"):
-            return val
-        return None
-
-    waveform = None
-    resolved = ctx.variable_resolver.resolved
-    for key in ["codec.decoder.output_0", "decoder.output_0", "global.output_audio"]:
-        val = resolved.get(key)
-        sh = _wave_shape(val)
-        if len(sh) >= 2 and sh[-1] > 1000:
-            waveform = _to_torch_wave(val)
-            if waveform is not None:
-                break
-
-    if waveform is None:
-        for val in resolved.values():
-            sh = _wave_shape(val)
-            if len(sh) == 3 and sh[1] == 1 and sh[2] > 1000:
-                waveform = _to_torch_wave(val)
-                if waveform is not None:
-                    break
-
-    if waveform is not None:
-        waveform = crop_waveform_to_content_ratio(waveform, content_ratio)
-        # the command line saves the file; a flow leaves its waveform in the resolver
-        ctx.variable_resolver.resolved["global.output_audio"] = waveform
-
-
-def find_model_config_path(ctx: FlowContext) -> Path:
-    """Find model config path from NBX container.
-
-    Prioritizes modules/processor (has preprocessor_config.json for audio models)
-    over modules/tokenizer.
-    """
-    nbx_path = Path(ctx.nbx_path_str)
-    # Processor first (has preprocessor_config.json for mel extraction)
-    for subdir in ["modules/processor", "modules/tokenizer"]:
-        candidate = nbx_path / subdir
-        if candidate.exists():
-            return candidate
-    # Removed: legacy absolute-path fallback to `topology.components.path`.
-    # That field held the build-host absolute snapshot location and is no
-    # longer present in correctly-built containers. Audio models without
-    # an embedded `modules/processor` directory must be re-imported with
-    # the current builder which embeds `preprocessor_config.json`.
-    raise RuntimeError(
-        "Cannot find model config path. Expected `modules/processor/` "
-        "or `modules/tokenizer/` inside the .nbx. Re-import the model "
-        "with the current builder which embeds these directories."
-    )

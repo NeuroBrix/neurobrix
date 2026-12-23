@@ -222,12 +222,15 @@ def test_a_length_written_as_the_build_s_number_is_refused_by_name(synthetic):
     assert any("aten.repeat_interleave::0 (aten::repeat_interleave) makes a length" in w for w in D.unplaced(u)), u
 
 
-@pytest.mark.parametrize("told", ["output_size", "an int repeat", "stored durations", "no kernel after it"])
+@pytest.mark.parametrize("told", ["output_size", "a symbol output_size", "an int repeat", "stored durations", "no kernel after it",
+                                  "no kernel reads it"])
 def test_an_extent_no_value_decides_is_not_one(synthetic, told):
     g = _written_as_the_build_s_number()
     repeat = g["ops"]["aten.repeat_interleave::0"]
     if told == "output_size":
         repeat["attributes"]["kwargs"]["output_size"] = S_(34)
+    elif told == "a symbol output_size":
+        repeat["attributes"]["kwargs"]["output_size"] = S1
     elif told == "an int repeat":
         repeat["attributes"]["args"] += [S_(2)]
     elif told == "stored durations":
@@ -235,21 +238,55 @@ def test_an_extent_no_value_decides_is_not_one(synthetic, told):
         for meta in g["tensors"].values():
             meta.pop("symbolic_shape", None)
     else:
-        cut = g["execution_order"].index("aten.unsqueeze::0")
+        cut = g["execution_order"].index("aten.unsqueeze::0") + (told == "no kernel reads it")
         for uid in g["execution_order"][cut:]:
             g["ops"].pop(uid)
         g["execution_order"], g["output_tensor_ids"] = g["execution_order"][:cut], []
+        if told == "no kernel reads it":                       # a kernel runs after it, on the encoding alone
+            g["tensors"]["other"] = _t([1, 640, 640])
+            g["ops"]["aten.bmm::9"] = _op("aten.bmm::9", "aten::bmm", ["input::enc", "input::enc"], ["other"],
+                                          [T_("input::enc"), T_("input::enc")])
+            g["execution_order"].append("aten.bmm::9")
     synthetic(g)
     assert D.born_lengths(MODEL, COMP, "float32", "triton") == []
+
+
+def test_an_argument_of_another_value_sized_op_tells_no_size():
+    """`unique(x, sorted)`: its one number is no repeat, and its length is made of values like any other."""
+    g = _written_as_the_build_s_number()
+    g["ops"]["aten.repeat_interleave::0"].update(op_type="aten::unique")
+    g["ops"]["aten.repeat_interleave::0"]["attributes"]["args"] += [S_(True)]
+    assert D._unnamed_length(g, "aten.repeat_interleave::0", set())
+
+
+def test_lengths_an_op_reads_together_are_walked_together_and_the_others_apart(synthetic):
+    """Three lengths, the last two read by one op: two groups, the pair whole."""
+    t = {"input::d": _t([1, 4], "int64", sym=[1, S1])}
+    ops, symbols = {}, {"s1": {"name": "seq_len", "trace_value": 4, "source": "input::d::dim_1"}}
+    for i in range(3):
+        sid, uid, out = f"s{i + 2}", f"aten.repeat_interleave::{i}", f"aten.repeat_interleave::{i}::out_0"
+        dim = {"type": "symbol", "id": sid, "trace": 9}
+        t[out] = _t([9], "int64", sym=[dim])
+        ops[uid] = _op(uid, "aten::repeat_interleave", ["input::d"], [out], [T_("input::d")])
+        symbols[sid] = {"name": "n", "trace_value": 9, "source": f"{uid}::out_0::dim_0", "constraints": {"min": 0, "max": 9}}
+    read = ["aten.repeat_interleave::1::out_0", "aten.repeat_interleave::2::out_0"]
+    t["both"] = _t([9], "int64")
+    ops["aten.add::0"] = _op("aten.add::0", "aten::add", read, ["both"], [T_(x) for x in read])
+    synthetic({"tensors": t, "ops": ops, "execution_order": list(ops), "input_tensor_ids": ["input::d"],
+               "output_tensor_ids": ["both"], "symbolic_context": {"symbols": symbols}})
+    groups = D.born_lengths(MODEL, COMP, "float32", "triton")
+    assert [sorted(one.sid for one in group) for group in groups] == [["s2"], ["s3", "s4"]]
 
 
 def test_what_a_run_hands_on_at_a_length_it_makes_is_named(synthetic, monkeypatch):
     """A stage fed from an output that carries the length reads the greatest shape, and is told so (`Outputs.made`)."""
     g = synthetic(graph())
+    g["output_tensor_ids"].append("aten.sigmoid::0::out_0")         # an output of the request's own length beside it
     monkeypatch.setitem(D._RAW_GRAPHS, (MODEL, COMP), g)
     _launches, outs = D.run_at_inputs(MODEL, COMP, "float32", "triton", {"dur": [1, 2, 50], "enc": [1, 640, 2], "idx": [2, 1]},
                                       False, (0, 1, 1), collections.Counter())
-    assert outs["output_0"] == [1, 256, 2 * 50 * 2] and outs.made == {"output_0"}
+    assert outs["output_0"] == [1, 256, 2 * 50 * 2] and outs["output_1"] == [1, 2, 50]
+    assert outs.made == {"output_0"}
 
 
 @pytest.mark.parametrize("low", [2, 7])
@@ -264,9 +301,10 @@ def test_a_length_the_algebra_does_not_admit_launches_nothing(low):
         D.walked_lengths({"s9": low - 1}, derive, "m/c")
 
 
-def test_two_lengths_are_walked_in_every_pair():
+def test_two_lengths_are_walked_in_every_pair(capsys):
     met = D.walked_lengths({"a": 3, "b": 2}, lambda at: {("op", "kernel", (at["a"], at["b"]))}, "m/c")
     assert met == {("op", "kernel", (a, b)) for a in (1, 2, 3) for b in (1, 2)}
+    assert capsys.readouterr().out.count("[derived] length m/c a 1..3") == 1       # one line, not one a value of `a`
 
 
 def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthetic):
@@ -283,3 +321,18 @@ def test_a_length_handed_to_another_component_is_walked_in_what_it_reads(synthet
                                 {"s0": 1, "s4": 99, "s5": 99}, derive, "reader")
     assert keys == {("op", "conv1d", (2 * n,)) for n in range(1, 6)}
     assert sorted(seen, key=lambda one: one["s4"]) == [{"s0": 1, "s4": 2 * n, "s5": n + 3} for n in range(1, 6)]
+
+
+def test_a_length_is_followed_from_the_component_that_makes_it_and_no_other(synthetic):
+    """Two producers name their length alike, and one of them makes a second one nothing reads."""
+    g = synthetic(graph())
+    two = {**g, "symbolic_context": {"symbols": {**g["symbolic_context"]["symbols"], "s8": {
+        "name": "n", "trace_value": 2, "source": "aten.eq::0::out_0::dim_0", "constraints": {"min": 0, "max": 2}}}}}
+    seen = []
+
+    def derive(symbols):
+        seen.append((symbols["s4"], symbols["s5"]))
+        return {("op", "kernel", seen[-1])}                  # every length its own class: none is skipped
+    D.walked_fed_lengths({"s4": ("first", S9), "s5": ("second", S9)}, {"first": {"s9": 2, "s8": 7}, "second": {"s9": 3}},
+                         {"first": two, "second": g}.__getitem__, {"s4": 9, "s5": 9}, derive, "reader")
+    assert sorted(seen) == [(a, b) for a in (1, 2) for b in (1, 2, 3)]

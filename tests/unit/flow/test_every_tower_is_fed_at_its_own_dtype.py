@@ -268,3 +268,37 @@ def test_an_input_the_preparation_makes_nothing_for_is_refused(side, tmp_path, m
 def test_the_stand_ins_number_the_senses_apart():
     """The harness itself: two vectors of a request never carry one number."""
     assert SEEN + 100 * 2 <= HEARD
+
+
+@SIDES
+@pytest.mark.parametrize("first,second,read", [
+    (4, (4, H), 500), (16, (4, H), 700), (16, (1, 4, H), 700), (16, (3, H), 500), (16, (4,), 500), (16, (1, 1, 4, H), 500), (16, None, 500)])
+def test_the_merged_vectors_are_the_second_output_when_the_first_is_another_number(first, second, read, side, monkeypatch):
+    side = Side(side, monkeypatch)
+    run = side.tensor(np.full((1, first, H), 500, F32)), None if second is None else side.tensor(np.full(second, 700, F32))
+    out = _senses(side)._merged(run, 4)
+    assert tuple(out.shape) == (1, 4 if read == 700 else first, H) and float(np.asarray(out.numpy()).max()) == read
+
+
+@SIDES
+def test_a_tower_run_several_times_is_read_at_its_first_output(side, monkeypatch):
+    """No pass says alone how many of the vectors are its own."""
+    side = Side(side, monkeypatch)
+    out = _senses(side)._merged((side.tensor(np.zeros((1, 2, H), F32)), side.tensor(np.ones((3, H), F32))), None)
+    assert tuple(out.shape) == (1, 2, H)
+
+
+@SIDES
+def test_the_projection_is_handed_the_places_of_the_pass_it_projects(side, tmp_path, monkeypatch):
+    side = Side(side, monkeypatch)
+    walk, bricks = Walk(side, tmp_path, monkeypatch, "minicpm", FRAMES), _senses(side)
+    film, handed = walk.visuals[0], []
+    film = film._replace(passes=tuple(one._replace(places=np.array([[1 + k, 5 - k]])) for k, one in enumerate(film.passes)))
+    run = walk.flow._execute_component
+
+    def seen(name, *more):
+        handed.append((name, np.asarray(walk.resolved[f"{name}.tgt_sizes"].numpy()).tolist()))
+        run(name, *more)
+    walk.flow._execute_component = seen
+    bricks.visual_vectors(walk.flow, walk.flow.ctx.pkg.topology["flow"]["vlm"], [film])
+    assert handed == [(name, [place]) for name in (VISION, PROJ) for place in ([1, 5], [2, 4])]

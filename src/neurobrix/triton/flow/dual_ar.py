@@ -8,14 +8,14 @@ No torch imports in hot path.
 """
 
 from neurobrix.core.runtime.run_seed import seed_of
-from neurobrix.core.flow.audio_utils import (dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
+from neurobrix.core.flow.audio_utils import (bind_waveform, dual_ar_ids, dual_ar_prompt_ids, ends_turn, request_voice_from_resolved,
                                               dual_ar_sampling, creator_penalty_window)
 from neurobrix.core.module.tokenizer.contract import facts_of
 import time
 import numpy as np
 from typing import Any, Dict, List
 
-from nbxtensor import Tensor
+from nbxtensor import DType, Tensor
 from nbxtensor.memory import parse_device_idx, release_flow_memory
 from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a census shadow replaces it
 
@@ -23,9 +23,10 @@ from nbxtensor.random import draw_from_probabilities as _sample_token_np   # a c
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
+from neurobrix.core.flow.shared_steps import sole_output
 from neurobrix.triton.core.flow.shared_steps import float32_host   # this branch's host read of a tensor
 import logging
-from neurobrix.core.flow.audio_utils import refuses_a_cloned_voice_without_its_clip
+from neurobrix.core.flow.dual_ar import prompt_columns, reference_turns
 from nbxtensor import device as _nbx_device
 from neurobrix.triton import census as _triton_census   # the shadow's pace and extent walk (the Triton branch's census)
 _log = logging.getLogger(__name__)
@@ -83,7 +84,17 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             ctx.append(sampled)
         return ctx
 
-    @refuses_a_cloned_voice_without_its_clip
+    def _reference_codes(self, component: str, inputs) -> np.ndarray:
+        """The codes [1, codebooks, frames] of a reference sound, by the container's own encoder."""
+        self._ensure_weights_loaded(component)
+        out = self.ctx.executors[component].run(
+            {name: Tensor.from_numpy(a).to(getattr(DType, dt)) for name, a, dt in inputs})
+        codes = sole_output(out, component).numpy()
+        if not self.ctx.persistent_mode:
+            self._unload_component_weights(component)
+            release_flow_memory(self.ctx.primary_device)
+        return codes
+
     def execute(self) -> Dict[str, Any]:
         """Execute DualAR pipeline."""
         flow = self.ctx.pkg.topology.get("flow", {})
@@ -117,6 +128,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # reproducible 4/4 under sampling (greedy --temperature 0 is the floor).
         sampler_rng = np.random.RandomState(seed_of(_ov))
 
+        turns = reference_turns(self.ctx, self._reference_codes)   # before the slow model takes its memory
         start = time.perf_counter()
 
         self._ensure_weights_loaded(comp_name)
@@ -151,8 +163,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # mirror of core/flow/dual_ar.py (replaces the slow-AR-only + numpy
         # embedding shortcut). Coordination in numpy, COMPUTE via executor.run on
         # Tensors (R33 - the flow handler may use numpy, never torch).
-        n_rows = n_codebooks                 # grid rows: 1 semantic + N acoustic
-        num_codebooks = n_rows - 1           # acoustic codebooks (codec quantizer)
+        num_codebooks = n_codebooks - 1      # the acoustic codebooks: the grid's rows hold one semantic row before them
 
         # The control ids: creator facts the container declares (contract 2.6 and 2.7.3, amendment 15).
         semantic_begin_id, modality_id, stop_ids = dual_ar_ids(self.ctx.pkg.topology, defaults, "dual_ar (triton)")
@@ -163,6 +174,8 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._ensure_weights_loaded("model.fast")
 
         prompt_ids = dual_ar_prompt_ids(np.asarray(input_ids_np).reshape(-1).tolist(), facts_of(self.ctx.modules.get("tokenizer"), "dual_ar (triton)").bos_token_id, modality_id, self.ctx.modules.get("tokenizer"), voice=request_voice_from_resolved(_ov), defaults=defaults)
+        grid_cols = prompt_columns(self.ctx, prompt_ids, turns, num_codebooks, semantic_begin_id)
+        prompt_ids = [col[0] for col in grid_cols]
         _log.debug(f"   [{comp_name}] prompt tokens ({len(prompt_ids)}): {prompt_ids[:16]}")
         # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
@@ -173,7 +186,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # the slow head emits only the semantic codebook_size ids or a stop id (contract 2.7.5)
         sem_lo, sem_hi = semantic_begin_id, semantic_begin_id + sampling["codebook_size"]
 
-        grid_cols = [[pid] + [0] * num_codebooks for pid in prompt_ids]
         acoustic_codes: List[List[int]] = []
         slow_history: List[int] = []
         residual_history: List[List[int]] = [[] for _ in range(num_codebooks)]   # index 0 unused: codebook 0 is derived
@@ -185,7 +197,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         _steps = DecodeSteps(open_decoder_cache(self.ctx, comp_name, max_tokens))
         for _ in range(max_tokens):
             clen = len(grid_cols)
-            inp = np.zeros((1, n_rows, clen), dtype=np.int64)
+            inp = np.zeros((1, n_codebooks, clen), dtype=np.int64)
             for ci, col in enumerate(grid_cols):
                 for ri, val in enumerate(col):
                     inp[0, ri, ci] = val
@@ -216,15 +228,15 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             grid_cols.append([slow_token] + ctx)
             # A census shadow walks the grid by bucket classes, not by columns (the
             # positions up to the bucket's top produce this step's keys): triton/census.py.
-            _skip = min(_triton_census.pace(len(grid_cols)), max(0, max_tokens - len(grid_cols)))
+            _skip = min(_triton_census.pace(len(grid_cols)), max_tokens - len(acoustic_codes))
             if _skip:
                 grid_cols.extend([[slow_token] + list(ctx)] * _skip)
                 slow_history.extend([slow_token] * _skip)
                 for k in range(1, num_codebooks):
                     residual_history[k].extend([ctx[k]] * _skip)
                 acoustic_codes.extend([list(ctx)] * _skip)
-                if len(grid_cols) >= max_tokens:
-                    break
+            if len(acoustic_codes) >= max_tokens:
+                break
 
         elapsed = (time.perf_counter() - start) * 1000
         _log.debug(f"   [{comp_name}] Generated {len(acoustic_codes)} positions in {elapsed:.0f}ms")
@@ -250,8 +262,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         self._decode_codes(codes_np, comp_name, stages, max_tokens)
 
         # -- Step 5: Output waveform --
-        from neurobrix.triton.core.flow.audio_utils import postprocess_audio_output
-        postprocess_audio_output(self.ctx)
+        bind_waveform(self.ctx.variable_resolver.resolved, stages[-1]["component"])
 
         return self._resolved_with_the_prefilled_ids(prompt_ids)
 
@@ -283,10 +294,6 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
             # -- Step 4: Codec decoder (forward stages) --
             for stage in stages[1:]:
                 codec_name = stage["component"]
-                if codec_name not in self.ctx.executors:
-                    _log.debug(f"   [{codec_name}] Skipped (not in executors)")
-                    continue
-
                 _log.debug(f"   [{codec_name}] Running forward pass...")
                 codec_start = time.perf_counter()
                 self._ensure_weights_loaded(codec_name)

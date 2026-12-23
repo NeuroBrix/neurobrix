@@ -75,13 +75,13 @@ def test_finalize_embeddings_chi_prefix_true_vs_false_nbxtensor(monkeypatch):
     cfg = prompt_facts(complex_human_instruction=["an instruction"], prefix_inclusive_sequence_length=6,
                        max_sequence_length=4)
     pos = TextEncoderComponentHandler.finalize_embeddings(
-        None, hidden, mask, cfg, has_chi_prefix=True
+        hidden, mask, cfg, has_chi_prefix=True
     )
     assert pos["hidden_state"].numpy()[:, :, 0].astype(np.int64).tolist()[0] == [0, 6, 8, 10]
     assert pos["attention_mask"].numpy().astype(np.int64).tolist()[0] == [1, 0, 1, 1]
 
     neg = TextEncoderComponentHandler.finalize_embeddings(
-        None, hidden, mask, cfg, has_chi_prefix=False
+        hidden, mask, cfg, has_chi_prefix=False
     )
     assert neg["hidden_state"].numpy()[:, :, 0].astype(np.int64).tolist()[0] == [0, 2, 4, 6]
     assert neg["attention_mask"].numpy().astype(np.int64).tolist()[0] == [1, 1, 1, 0]

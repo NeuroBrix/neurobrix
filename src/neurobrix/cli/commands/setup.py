@@ -32,6 +32,10 @@ _STRIP_PIP_ENV = (
 from neurobrix.core.runtime.command_line import printable
 
 
+#: where `SetupPlan.pypi_spec` is installed from, named so that no machine's configuration answers instead
+PYPI = "https://pypi.org/simple"
+
+
 def _installer_env() -> Dict[str, str]:
     env = dict(os.environ)
     for key in _STRIP_PIP_ENV:
@@ -49,6 +53,15 @@ def _build_installer_cmd(plan: SetupPlan) -> List[str]:
             return [uv, "pip", "install", "--python", sys.executable, plan.pip_spec, "--index-url", plan.index_url]
         return [sys.executable, "-I", "-m", "pip", "install", plan.pip_spec, "--index-url", plan.index_url]
     return list(plan.install_command)
+
+
+def _build_pypi_cmd(plan: SetupPlan) -> List[str]:
+    """The install of the plan's `pypi_spec` once its torch is there, from PyPI by name; [] when the plan has none."""
+    if not plan.pypi_spec:
+        return []
+    uv = shutil.which("uv")
+    pip = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-I", "-m", "pip", "install"]
+    return pip + [plan.pypi_spec, "--index-url", PYPI]
 
 
 def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
@@ -183,12 +196,12 @@ def cmd_setup(args) -> int:
                       f"{plan.pip_spec or 'the runtime'} was not installed and nothing was verified", args):
         return 1
 
-    cmd = _build_installer_cmd(plan)
-    print(f"Running: {printable(cmd)}")
-    proc = subprocess.run(cmd, env=_installer_env())
-    if proc.returncode != 0:
-        print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
-        return proc.returncode
+    for cmd in filter(None, (_build_installer_cmd(plan), _build_pypi_cmd(plan))):
+        print(f"Running: {printable(cmd)}")
+        proc = subprocess.run(cmd, env=_installer_env())
+        if proc.returncode != 0:
+            print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
+            return proc.returncode
 
     failed = _verify_with_vc_runtime(plan, matrix, probe)
     if failed is not None:

@@ -153,7 +153,7 @@ def test_a_file_that_is_no_video_is_refused(tmp_path):
 def test_a_file_with_no_frame_or_no_rate_is_refused(count, fps, monkeypatch):
     def frames(_path):
         yield {"size": (4, 4), "fps": fps, "duration": 1.0}
-    monkeypatch.setattr(brick, "ensure_python_dep", lambda *_a: SimpleNamespace(
+    monkeypatch.setattr(brick, "ffmpeg_library", lambda: SimpleNamespace(
         count_frames_and_secs=lambda _path: (count, 1.0), read_frames=frames))
     with pytest.raises(RuntimeError, match=f"holds {count} frames at {fps or 0.0} per second"):
         brick.video_facts_of("film.mkv")

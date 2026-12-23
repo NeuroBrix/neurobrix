@@ -40,7 +40,7 @@ def test_route_generic_input_unique_family_declarations():
     assert ns_allm.audio == "speech.wav"
 
 
-def test_route_generic_input_disambiguated_by_mode_and_refusals():
+def test_route_generic_input_is_disambiguated_by_mode():
     # Video declares --input-image (i2v) and --video (v2v) -> mode disambiguates, bare refuses
     ns_i2v = _ns(input="frame.png", mode="i2v")
     assert route_generic_input("video", ns_i2v) == "input_image"
@@ -49,13 +49,11 @@ def test_route_generic_input_disambiguated_by_mode_and_refusals():
     with pytest.raises(RuntimeError, match="ambiguous"):
         route_generic_input("video", _ns(input="clip.mp4"))
 
-    # TTS declares only unwired --reference-audio -> must refuse loudly, never silently bind
-    with pytest.raises(RuntimeError, match="reference-audio"):
-        route_generic_input("tts", _ns(input="ref.wav"))
-
-    # LLM has no file input -> refuse
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        route_generic_input("llm", _ns(input="doc.txt"))
+    # A family with no file to generate from: the file stands for no option, never bound to another in silence
+    for family in ("tts", "llm"):
+        ns_none = _ns(input="ref.wav")
+        assert route_generic_input(family, ns_none) is None
+        assert ns_none == _ns()
 
     # Conflict with explicit flag -> refuse
     with pytest.raises(RuntimeError, match="conflicts"):

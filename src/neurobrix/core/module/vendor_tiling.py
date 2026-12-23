@@ -21,7 +21,8 @@ line) - never from a model name:
 
 Two facts say what stands around the cut. `tiles_when`: the vendor tiles every request ("always"), or only one whose
 latent height or width is above a tile's ("latent_extent_above_tile"), and decodes any other as it does without tiles.
-`tail_component`: the component the vendor runs once on the joined tiles, None when it runs nothing after them.
+`tail_component`: the component the vendor runs once on the joined tiles, or on the whole output of a request it does
+not tile; None when it runs nothing after them.
 
 Mode-polymorphic (torch or NBXTensor, the run's own kind); R33: no torch at import. The weights are computed as the
 vendor computes them: a ramp entry is float32(i) / float32(n) (`torch.arange(n).float() / n`), a blend weight the
@@ -29,11 +30,13 @@ Python float (1 - y / blend).
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Mapping, Sequence
 
 import numpy as np
 
-from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+from neurobrix.core.config.container_contract import read_fact
+from neurobrix.core.runtime import symexpr
 
 ALWAYS = "always"
 LATENT_ABOVE_TILE = "latent_extent_above_tile"
@@ -41,15 +44,13 @@ LATENT_ABOVE_TILE = "latent_extent_above_tile"
 
 def read_facts_around_the_cut(decl: Mapping[str, Any], where: str) -> None:
     """Refuse by name a declaration that does not say when its vendor tiles and what it runs after the tiles."""
-    when = read_fact(decl, "tiles_when", where=where, kind=str, allowed=(ALWAYS, LATENT_ABOVE_TILE))
-    tail = read_fact(decl, "tail_component", where=where, kind=str, nullable=True)
-    if tail is not None and when != ALWAYS:
-        raise ContractRefusal(f"ZERO FALLBACK (red line 23): {where} runs {tail!r} on its joined tiles and tiles only some "
-                              f"requests ('tiles_when' = {when!r}); the contract does not say what runs it on the others.")
+    read_fact(decl, "tiles_when", where=where, kind=str, allowed=(ALWAYS, LATENT_ABOVE_TILE))
+    read_fact(decl, "tail_component", where=where, kind=str, nullable=True)
 
 
 def tiles(decl: Mapping[str, Any], extents: Sequence[int]) -> bool:
-    """Whether the vendor tiles an input of `extents` on its tiled axes (`in_axes`, height and width the last two)."""
+    """Whether the vendor tiles an input of `extents` on its tiled axes (`in_axes`, height and width the last two): the
+    latent of a decoder, the picture of an encoder."""
     if decl["tiles_when"] == ALWAYS:
         return True
     tile = decl["tile"] if decl["method"] == "ramp_crop" else decl["tile_in"]
@@ -99,6 +100,17 @@ def fed_symbols(clip: Mapping[str, Any], component: str, shape: Sequence[int]) -
         if (sid := _symbol(dim)) is not None:
             bound[table[sid]["name"]] = int(n)
     return bound
+
+
+def ends_of(clip: Mapping[str, Any], symbols: Mapping[str, int], width: int) -> tuple:
+    """(the shape of the output of the graph `clip` at the extents `symbols`, its bytes, the bytes of its inputs), an
+    element taking `width` bytes."""
+    def shape_of(tid):
+        return [int(symexpr.evaluate(d, lambda sid, _name: symbols[sid], symexpr.SHAPE))
+                for d in clip["tensors"][tid]["symbolic_shape"]["dims"]]
+    out = shape_of(clip["output_tensor_ids"][0])
+    fed = [t for t in clip["input_tensor_ids"] if not clip["tensors"][t].get("is_parameter")]
+    return out, math.prod(out) * width, sum(math.prod(shape_of(t)) * width for t in fed)
 
 
 def at(rank: int, axis: int, index) -> tuple:

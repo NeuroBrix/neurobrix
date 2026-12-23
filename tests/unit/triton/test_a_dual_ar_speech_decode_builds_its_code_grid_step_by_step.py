@@ -13,7 +13,7 @@ ROWS, STOP, BEGIN = 4, 3, 10
 DEFAULTS = {"temperature": 0.0, "top_p": 1.0, "repetition_penalty": 1.0, "repetition_window": 4, "codebook_size": 4,
             "residual_codebook_size": 6, "stop_token_ids": [STOP], "speaker_tag_template": "<s>"}
 TOPOLOGY = {"flow": {"audio": {"stages": [{"component": "model"}]},
-                     "dual_ar": {"semantic_begin_id": BEGIN, "modality_id": 2}}}
+                     "dual_ar": {"semantic_begin_id": BEGIN, "modality_id": 2, "max_prompt_tokens": 90}}}
 PROMPT = [2, 7, 5, 6]                       # the modality id, the speaker tag, the text
 
 
@@ -68,7 +68,6 @@ def _speak(monkeypatch, tokens, max_tokens, pace=0, without=()):
     from neurobrix.triton.flow import decode_topk, decoder_cache
     seen = SimpleNamespace(histories=[], residuals=[], codes=None, ranked=[])
     monkeypatch.setattr(audio_utils, "preprocess_text_input", lambda ctx: None)
-    monkeypatch.setattr(audio_utils, "postprocess_audio_output", lambda ctx: None)
     monkeypatch.setattr(decoder_cache, "open_decoder_cache", lambda *a: None)
     monkeypatch.setattr(decoder_cache, "DecodeSteps", _Steps)
     monkeypatch.setattr(decode_topk, "log_topk", lambda row, step, tag=None: tag or seen.ranked.append(step))
@@ -97,8 +96,9 @@ def _speak(monkeypatch, tokens, max_tokens, pace=0, without=()):
         executors={"model": slow, "model.fast": _Fast(), "codec.quantizer": None},
         modules={"tokenizer": SimpleNamespace(facts=facts(), encode=lambda text, **k: [7])},
         variable_resolver=SimpleNamespace(resolved={"global.input_ids": np.array([[5, 6]]), "global.seed": 0,
-                                                    "global.max_tokens": max_tokens}))
-    seen.prompt, seen.fed = D.TritonDualAREngine.execute.__wrapped__(engine), slow.fed
+                                                    "global.max_tokens": max_tokens, "model.output_0": "the sound"}))
+    seen.prompt, seen.fed = D.TritonDualAREngine.execute(engine), slow.fed
+    assert engine.ctx.variable_resolver.resolved["global.output_audio"] == "the sound"
     return seen
 
 
@@ -130,8 +130,12 @@ def test_a_census_walk_repeats_the_column_up_to_the_next_size_class(monkeypatch)
 
 
 def test_a_census_walk_never_goes_past_the_bound(monkeypatch):
+    """The bound counts what the model writes, as a run does: the prompt is not part of it."""
     seen = _speak(monkeypatch, [11], 10, pace=50)
-    assert seen_width(seen) == 6 and len(seen.fed) == 1          # 4 of the prompt, 1 drawn, 5 repeated: 10
+    assert seen_width(seen) == 10 and len(seen.fed) == 1         # 1 drawn, 9 repeated
+    seen = _speak(monkeypatch, [11, 13], 5, pace=2)
+    assert [g.shape[2] for g in seen.fed] == [4, 7] and seen_width(seen) == 5
+    assert seen.histories == [[], [11] * 3] and seen.residuals == [[[], [], []], [[], [1] * 3, [2] * 3]]
 
 
 @pytest.mark.parametrize("missing", ["logits", "hidden_states"])

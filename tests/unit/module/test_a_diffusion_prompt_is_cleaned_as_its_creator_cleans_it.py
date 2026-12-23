@@ -92,7 +92,8 @@ def test_the_policy_is_read_from_the_contract_or_refused():
         text_normalization({}, where)
     with pytest.raises(ContractRefusal, match="text_normalization"):
         text_normalization({"text_normalization": "lower"}, where)
-    assert set(TEXT_NORMALIZATIONS) == {"none", "strip_lower", "deepfloyd_clean_caption", "wan_whitespace_clean"}
+    assert set(TEXT_NORMALIZATIONS) == {"none", "strip_lower", "deepfloyd_clean_caption", "wan_whitespace_clean",
+                                        "empty_masked"}
 
 
 @pytest.mark.parametrize("policy,library", [("deepfloyd_clean_caption", "ftfy"), ("deepfloyd_clean_caption", "bs4"),

@@ -33,7 +33,7 @@ def test_a_metaspace_byte_fallback_token_is_its_text_or_its_byte_and_keeps_its_s
 
 def test_tiktoken_and_tekken_tokens_are_their_ranks_bytes():
     ranks = {b"a": 0, b'{"': 1, b"\xe2\x80": 2}
-    tt = PyTiktoken(ranks, special_tokens={"<|endoftext|>": 3})
+    tt = PyTiktoken(ranks, {"<|endoftext|>": 3}, r"\S+")
     assert tt.token_bytes(1) == b'{"' and tt.token_bytes(2) == b"\xe2\x80" and tt.token_bytes(3) is None
     tk = PyTekken(ranks, [(0, "<unk>"), (1, "<s>"), (2, "</s>")], r"\S+", num_special_tokens=3, vocab_size=6)
     assert tk.token_bytes(0) is None and tk.token_bytes(2) is None   # the special ids come first

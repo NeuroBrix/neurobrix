@@ -321,7 +321,7 @@ def test_non_causal_tril_and_triu_spellings_are_never_touched(bad_case):
 
 
 def test_audio_llm_encode_no_special_disables_default_padding():
-    from neurobrix.core.flow.audio_utils import _encode_no_special
+    from neurobrix.core.flow.audio_utils import encode_no_special
 
     class _PadByDefaultTok:
         def encode(self, text: str, max_length=None, padding: bool = True, add_special_tokens: bool = True):
@@ -332,4 +332,4 @@ def test_audio_llm_encode_no_special_disables_default_padding():
                 return base + [0] * (131072 - len(base))
             return base
 
-    assert _encode_no_special(_PadByDefaultTok(), "Transcribe the speech.") == [10, 20, 30]
+    assert encode_no_special(_PadByDefaultTok(), "Transcribe the speech.") == [10, 20, 30]

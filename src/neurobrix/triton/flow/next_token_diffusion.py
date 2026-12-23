@@ -28,6 +28,7 @@ via `uncond + scale*(cond - uncond)`. The head formula's neutral scale disables 
 """
 
 import time
+from functools import cached_property
 import numpy as np
 from typing import Any, Dict, List
 
@@ -42,11 +43,11 @@ from neurobrix.triton.cfg.engine import TritonCFGEngine
 # The rule and its history live in core.runtime_values.
 from neurobrix.core.runtime_values import max_tokens_of, window_bound
 from neurobrix.core.config.container_contract import read_fact
-from neurobrix.core.runtime.lm_facts import head_component, lm_component, token_table
+from neurobrix.core.runtime.lm_facts import NextTokenParts, head_component, lm_component, next_token_parts, token_table
 from neurobrix.triton.flow.logits_head import LogitsHead
 from neurobrix.triton.flow.table_gather import TokenRows
 from neurobrix.core.flow.shared_steps import (   # both branches
-    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, speech_latent_facts)
+    _require_default, declared_scheduler_config, encode_nopad, sole_input_name, sole_output, speech_latent_facts)
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
@@ -94,11 +95,10 @@ def speaker_prompt_ids(tok, prompt: str, defaults) -> List[int]:
 class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler):
     """Triton-mode VibeVoice next-token-diffusion TTS (Tensor end-to-end)."""
 
-    HEAD = "model.prediction_head"
-    ACOUSTIC_TOK = "model.acoustic_tokenizer"
-    SEMANTIC_TOK = "model.semantic_tokenizer"
-    ACOUSTIC_CONN = "model.acoustic_connector"
-    SEMANTIC_CONN = "model.semantic_connector"
+    @cached_property
+    def _parts(self) -> NextTokenParts:
+        """The components a request runs beside its decoder, as the container names them (`next_token_parts`)."""
+        return next_token_parts(self.ctx.pkg.topology)
 
     @property
     def _lm(self) -> str:
@@ -107,8 +107,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
 
     def _components(self) -> List[str]:
         """What a request runs: the decoder and its text head, the diffusion head, the tokenizers, the connectors."""
-        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), self.HEAD, self.ACOUSTIC_TOK,
-                            self.SEMANTIC_TOK, self.ACOUSTIC_CONN, self.SEMANTIC_CONN) if c is not None]
+        return [c for c in (self._lm, head_component(self.ctx.pkg.topology), *self._parts) if c is not None]
 
     def _logits_head(self) -> LogitsHead:
         return LogitsHead(self.ctx, self._ensure_weights_loaded, head_component(self.ctx.pkg.topology))
@@ -118,7 +117,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         timestep scale and convention, prediction sign and guidance combination (`denoiser_step_convention`)."""
         if getattr(self, "_head_convention", None) is None:
             from neurobrix.core.runtime.resolution.denoiser_step import denoiser_step_convention
-            self._head_convention = denoiser_step_convention(self.ctx.pkg.cache_path, self.HEAD)
+            self._head_convention = denoiser_step_convention(self.ctx.pkg.cache_path, self._parts.diffusion_head)
         return self._head_convention
 
     def _guidance_formula(self) -> str:
@@ -156,7 +155,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         cfg_scale = (float(_cfg_override) if _cfg_override is not None
                      else float(_require_default(defaults, "guidance_scale")))
         vae_dim, scaling, bias = speech_latent_facts(
-            self.ctx.pkg.cache_path, self.ACOUSTIC_TOK, self.ctx.pkg.manifest.get("model_name") or "")
+            self.ctx.pkg.cache_path, self._parts.acoustic_tokenizer, self.ctx.pkg.manifest.get("model_name") or "")
 
         prompt = _ov.get("global.prompt")
         if prompt is None or prompt == "":
@@ -173,8 +172,8 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         for comp in self._components():
             self._ensure_weights_loaded(comp)
 
-        with self.ctx.open_stream(self.ACOUSTIC_TOK, (1, 1)) as acoustic, self.ctx.open_stream(
-                self.SEMANTIC_TOK, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
+        with self.ctx.open_stream(self._parts.acoustic_tokenizer, (1, 1)) as acoustic, self.ctx.open_stream(
+                self._parts.semantic_tokenizer, (acoustic.width("first", 1), acoustic.width("next", 1))) as semantic:
             emitted_tokens, audio_chunks, n_diffusion, step, start = self._generate_kv(
                 prompt_ids, speech_start_id, speech_end_id, speech_diffusion_id, eos_token_id,
                 valid_arr, max_steps, ddpm_steps, cfg_scale, vae_dim, scaling, bias, acoustic, semantic)
@@ -272,10 +271,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 scaled_np = (latent_np / scaling - bias)[:, :, np.newaxis]                    # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: Tensor.from_numpy(scaled_np.astype(np.float32))})
                 audio_chunks.append(chunk)                                                    # [1,1,samples]
-                acoustic_embed = self._connector(self.ACOUSTIC_CONN, latent_np[:, np.newaxis, :])      # [1,1,H]
+                acoustic_embed = self._connector(self._parts.acoustic_connector, latent_np[:, np.newaxis, :])      # [1,1,H]
                 # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
                 features = semantic.step({semantic.input_name: chunk.clone()})                # [1,1,sem]
-                semantic_embed = self._connector(self.SEMANTIC_CONN, _to_numpy(features))      # [1,1,H]
+                semantic_embed = self._connector(self._parts.semantic_connector, _to_numpy(features))      # [1,1,H]
                 next_embed = nbxtensor.add(acoustic_embed, semantic_embed)                    # [1,1,H]
             if next_token == speech_end_id:                       # the segment is closed: the next one opens its own
                 acoustic.restart()
@@ -321,9 +320,10 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
         speech = run_stream.normal((2, vae_dim), getattr(DType, sched.noise_dtype), cond_nbx.device).to(
             getattr(DType, sched.latents_dtype))                             # [2,vae]
 
+        from neurobrix.core.cfg_steps import step_guidance_scale
         from neurobrix.core.runtime.resolution.denoiser_step import model_timestep, signed_prediction
         conv = self._step_convention()
-        for t in sched.timesteps:
+        for step, t in enumerate(sched.timesteps):
             half = speech[:1]                                                # [1,vae]
             combined = nbxtensor.cat([half, half], 0)                        # [2,vae]
             value, t_dtype = model_timestep(t, conv)
@@ -332,40 +332,22 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
             cond_eps = eps[:1]
             uncond_eps = eps[1:2]
             half_eps = signed_prediction(
-                TritonCFGEngine.apply_guidance(cond_eps, uncond_eps, cfg_scale, conv["cfg_formula"]), conv)
+                TritonCFGEngine.apply_guidance(
+                    cond_eps, uncond_eps,
+                    step_guidance_scale(conv["guidance_schedule"], cfg_scale, step, float(t), ddpm_steps),
+                    conv["cfg_formula"]), conv)
             eps_full = nbxtensor.cat([half_eps, half_eps], 0)                # [2,vae]
             speech = sched.step(eps_full, speech)
         return speech[:1]                                                    # [1,vae]
 
     # ─── component invocations (executor.run, Tensor in/out) ────────────────
     def _head_forward(self, noisy_images, timesteps, condition) -> Tensor:
-        out = self.ctx.executors[self.HEAD].run(
+        out = self.ctx.executors[self._parts.diffusion_head].run(
             {"noisy_images": noisy_images, "timesteps": timesteps, "condition": condition})
-        return self._require(out, self.HEAD)
+        return sole_output(out, self._parts.diffusion_head)
 
     def _connector(self, comp_name, x_np) -> Tensor:
         """[B,T,D] -> [B,T,H], the creator's connectors' own form."""
         executor = self.ctx.executors[comp_name]
         out = executor.run({sole_input_name(executor, comp_name): Tensor.from_numpy(x_np.astype(np.float32))})
-        return self._require(out, comp_name)
-
-    # ─── helpers ───────────────────────────────────────────────────────────────
-    def _require(self, out, comp_name: str) -> Tensor:
-        t = self._primary(out)
-        if t is None:
-            raise RuntimeError(f"ZERO FALLBACK: {comp_name} produced no tensor output.")
-        return t
-
-    @staticmethod
-    def _primary(out):
-        if isinstance(out, Tensor):
-            return out
-        if isinstance(out, dict):
-            for k in ("last_hidden_state", "output", "output_0"):
-                if k in out and isinstance(out[k], Tensor):
-                    return out[k]
-            for v in out.values():
-                if isinstance(v, Tensor):
-                    return v
-            return None
-        return out
+        return sole_output(out, comp_name)

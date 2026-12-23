@@ -1250,8 +1250,9 @@ class RuntimeExecutor:
         # VENDOR TILING: the cut the component's vendor's own reference makes (declared with its source), each
         # tile run whole or in its temporal stream.
         vendor_tiling = (getattr(self.plan, "component_tiling", None) or {}).get(comp_name)
-        decl = self._vendor_cut_of_run(comp_name, executor, comp_inputs, bool(vendor_tiling and vendor_tiling.get("vendor")))
-        if decl is not None:
+        decl, cut = self._vendor_cut_of_run(comp_name, executor, comp_inputs,
+                                            bool(vendor_tiling and vendor_tiling.get("vendor")))
+        if cut:
             output = self._run_vendor_tiling(comp_name, phase, executor, comp_inputs, vendor_tiling, decl)
 
         # TEMPORAL STREAM: the plan runs this component in exact time chunks (Prism Strategy 3.4, or the
@@ -1290,6 +1291,10 @@ class RuntimeExecutor:
         if output is None:
             output = self._execute_component_inputs(comp_name, phase, executor, comp_inputs)
 
+        # What the vendor runs once after the component, whether it tiled it or not.
+        if decl is not None and decl["tail_component"] is not None:
+            whole = output[self._sole_output_key(comp_name)] if isinstance(output, dict) else output
+            return self._run_the_tail(decl["tail_component"], phase, whole)
         return output
 
     def _execute_component_inputs(
@@ -1492,8 +1497,8 @@ class RuntimeExecutor:
                 p.unload_weights()
 
     def _vendor_cut_of_run(self, comp_name: str, executor, comp_inputs: Dict[str, Any], planned: bool):
-        """The component's vendor tiling declaration when its vendor tiles this run's input, else None. A plan that says
-        otherwise (`planned`) was made for another input: refused by name."""
+        """(the component's vendor tiling declaration or None, whether its vendor tiles this run's input). A plan that
+        says otherwise (`planned`) was made for another input: refused by name."""
         memo = self.__dict__.setdefault("_vendor_cuts", {})
         if comp_name not in memo:
             _ts = _branch_door.names("prism", "", "temporal_stream")[0]
@@ -1510,13 +1515,13 @@ class RuntimeExecutor:
             raise RuntimeError(f"ZERO FALLBACK: the plan runs '{comp_name}' {'in' if planned else 'without'} its vendor's "
                                f"tiles and its vendor {'tiles' if cut else 'does not tile'} an input of {extents} on its "
                                f"tiled axes")
-        return decl if cut else None
+        return decl, cut
 
     def _run_vendor_tiling(self, comp_name: str, phase: str, executor, comp_inputs: Dict[str, Any],
                            spec: Dict[str, Any], decl: Dict[str, Any]):
         """The component's output through its vendor's own tiling (`core/module/vendor_tiling.py`): each tile run
         by the component's executor, or in the plan's temporal stream for that tile (CogVideoX's tiles in its
-        frame batches); then what the vendor runs once on the joined tiles (`tail_component`)."""
+        frame batches)."""
         from neurobrix.triton.core.module.vendor_tiling import run_vendor_tiling
         input_name, out_key = sole_input_name(executor, comp_name), self._sole_output_key(comp_name)
         if spec.get("tile_stream"):
@@ -1527,9 +1532,7 @@ class RuntimeExecutor:
         else:
             def run_tile(tile):
                 return executor.run({input_name: tile})[out_key]
-        joined = run_vendor_tiling(comp_inputs[input_name], decl, run_tile)
-        tail = decl["tail_component"]
-        return joined if tail is None else self._run_on_the_joined_tiles(tail, phase, joined)
+        return run_vendor_tiling(comp_inputs[input_name], decl, run_tile)
 
     def _sole_output_key(self, comp_name: str) -> str:
         """The key under which `comp_name`'s executor answers its one output; a graph of several is refused by name."""
@@ -1540,14 +1543,15 @@ class RuntimeExecutor:
         tid = dag["output_tensor_ids"][0]
         return dag["tensors"][tid].get("output_name") or tid
 
-    def _run_on_the_joined_tiles(self, tail: str, phase: str, joined):
-        """The output of the component the vendor runs once on its joined tiles: the tiled component's own output."""
+    def _run_the_tail(self, tail: str, phase: str, whole):
+        """The output of the component the vendor runs once on the whole output of another, its tiles joined when it is
+        tiled: that component's own output."""
         if tail not in self.executors:
-            raise RuntimeError(f"ZERO FALLBACK: a vendor's tiling runs '{tail}' on its joined tiles and the run holds no such "
+            raise RuntimeError(f"ZERO FALLBACK: a vendor runs '{tail}' on the whole output of a component and the run holds no such "
                                f"component (it holds {sorted(self.executors)})")
         self._ensure_weights_loaded(tail)
         executor = self.executors[tail]
-        output = self._execute_component_inputs(tail, phase, executor, {sole_input_name(executor, tail): joined})
+        output = self._execute_component_inputs(tail, phase, executor, {sole_input_name(executor, tail): whole})
         self._unload_component_weights(tail)
         return output[self._sole_output_key(tail)] if isinstance(output, dict) else output
 

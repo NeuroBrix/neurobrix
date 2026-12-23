@@ -75,7 +75,7 @@ def daemon(request, tmp_path, monkeypatch):
     e._accept_slow, e._slow_consent_granted, e._slow_plan_assessment = False, False, None
     e._session, e._agent_kv, e._agent_folds, e.asked, e.log = None, None, [], [], log
     e._container = types.SimpleNamespace(_cache_path=tmp_path)
-    e._pkg = types.SimpleNamespace(topology=TOPOLOGY, defaults=DEFAULTS, manifest={})
+    e._pkg = types.SimpleNamespace(topology=TOPOLOGY, defaults=DEFAULTS, manifest={"family": "video"})
     e._input_config = InputConfig(height=480, width=720, num_frames=49, batch_size=2, guidance_passes=2, vae_scale=8,
                                   temporal_compression=4)
     e._plan = ex.plan = _plan(e._input_config)

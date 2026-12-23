@@ -53,6 +53,18 @@ def kv_token_bytes(entry: Mapping[str, Any], dtype: str, sequences: int, itemsiz
 DEFAULT_PROMPT_MARGIN = 128
 
 
+def prompt_margin_of(container: Any, defaults: Mapping[str, Any]) -> int:
+    """The prompt positions a cache is priced with: the container's default, plus the places of an image of a model that
+    answers about images (`visual_facts.image_places`), and never less than the text a model carries from one window of a
+    recording to the next (`stt_longform.prompt_margin`)."""
+    from neurobrix.core.module.audio.stt_longform import prompt_margin as before_a_window
+    margin = int(defaults.get("prompt_margin", DEFAULT_PROMPT_MARGIN))
+    if ((getattr(container, "topology", None) or {}).get("flow") or {}).get("vlm"):
+        from neurobrix.core.module.vision.visual_facts import image_places
+        margin += image_places(container.cache_path)
+    return max(margin, before_a_window(defaults))
+
+
 def kv_min_tokens(max_tokens: int, prompt_margin: int, serve: bool) -> int:
     """The fewest cached positions a plan is accepted with: one turn (max_tokens + margin), two when serving;
     64 when the container declares no max_tokens."""

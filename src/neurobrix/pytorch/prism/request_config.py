@@ -20,7 +20,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Tuple
 
-from neurobrix.core.cfg_steps import DIFFUSION_FLOW, component_guides, guidance_mode_of, guided_decode_component
+from neurobrix.core.cfg_steps import (
+    DIFFUSION_FLOW, component_guides, guidance_mode_of, guidance_passes_of, guided_decode_component)
 from neurobrix.core.runtime_values import resolve
 
 #: the batch a request that states none is planned with (contract 2.8, an engine setting: one item)
@@ -31,7 +32,8 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
                   topology: Mapping[str, Any], cache_path: Any) -> Tuple[int, Optional[int]]:
     """(batch_size, guidance_passes): the batch from the request (its explicit batch, then its single item,
     then the engine's setting); the guidance passes from the diffusion denoisers' `guidance_mode` (`cfg`: 2), or from
-    an image-AR head's guidance decision on the request's then the container's `guidance_scale`."""
+    an image-AR head's guidance decision on the request's then the container's `guidance_scale`. An image
+    given to a denoiser guided by it adds a pass (`cfg_steps.guidance_passes_of`)."""
     # contract 2.8 (amendment 6): the batch is an engine setting, not a model fact - the request's, else the request's
     # single input item, else ENGINE_BATCH_SIZE; never read from the container or a family file
     batch_size = resolve("batch_size", request, extra=[("the request's single input item", single)],
@@ -48,14 +50,17 @@ def request_batch(request: Any, cached_defaults: Mapping[str, Any], single: Opti
         guided = False
     guidance_passes = None
     if guided:
-        # [uncond, cond]: the two branches the CFG engines concatenate on the batch axis.
+        # [uncond, cond]: the branches the CFG engines concatenate on the batch axis.
         guidance_passes = 2
+        if flow.get("type") == DIFFUSION_FLOW:
+            image = any(getattr(request, name, None) for name in ("input_image", "last_image"))
+            guidance_passes = guidance_passes_of(cache_path, topology, image)
         batch_size *= guidance_passes
     return batch_size, guidance_passes
 
 
 def served_plan_fields(cached_defaults: Mapping[str, Any], topology: Mapping[str, Any], cache_path: Any) -> dict:
     """The same two, as `InputConfig` fields, for a serving session: no request states them and a served request
-    carries one item."""
+    carries one item. A request that gives an image is planned again with it (`serving/request_plan`)."""
     batch_size, guidance_passes = request_batch(None, cached_defaults, 1, topology, cache_path)
     return {"batch_size": batch_size, "guidance_passes": guidance_passes}

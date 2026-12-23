@@ -85,3 +85,20 @@ def test_a_length_another_component_makes_is_read_where_its_graph_writes_it():
     assert lengths_fed(_topology(), "vae", of) == {}
     with pytest.raises(ContractRefusal, match="'model.nothing'"):
         lengths_fed(_topology(("model.nothing", "vae.z")), "vae", of)
+
+
+def test_the_state_goes_first_at_its_own_input_and_nowhere_else():
+    loop = {"state_variable": "global.latents", "state_input": "z"}
+    index = index_connections(_topology(("global.latents", "vae.size"), ("model.output_0", "vae.size"),
+                                        ("global.image", "vae.z"), ("model.output_0", "vae.z"), loop=loop))
+    assert index["vae"]["size"] == ["model.output_0", "global.latents"], "another input the state feeds"
+    assert index["vae"]["z"] == ["model.output_0", "global.image"], "the state's input, which something else feeds"
+
+
+def test_a_length_read_from_a_value_of_an_input_is_the_request_s():
+    """`grid` is made by another component whose graph makes a length: its VALUES are not that length."""
+    n = {"type": "symbol", "id": "n", "trace": 7}
+    made = _graph({"x": [1]}, [(None, [n])], {"n": "op::9::out_0::dim_0"})
+    for source, fed in (("input::grid::dim_0", {"s": ("model", n)}), ("input::grid::val_0", {})):
+        graphs = {"model": made, "vae": _graph({"grid": [n]}, [], {"s": source})}
+        assert lengths_fed(_topology(("model.output_0", "vae.grid")), "vae", graphs.__getitem__) == fed

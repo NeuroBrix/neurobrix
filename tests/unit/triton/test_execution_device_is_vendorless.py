@@ -11,7 +11,7 @@ lazy_sequential was therefore unreachable on the Triton branch off NVIDIA.
 
 `transfer_tensor` had the same shape: it matched only the literal `cuda:` and
 let every other accelerator fall through to `return tensor`, a silent no-op
-that is indistinguishable from a successful transfer. `to_cuda` is the
+that is indistinguishable from a successful transfer. `to_device` is the
 GENERIC accelerator move in this layer - a Tensor reports `_device ==
 'cuda'` on Metal too - so routing the other prefixes into it is the fix, not
 a special case.

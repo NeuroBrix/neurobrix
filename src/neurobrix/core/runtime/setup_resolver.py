@@ -79,6 +79,8 @@ class SetupPlan:
     index_url: Optional[str] = None
     pip_spec: Optional[str] = None
     install_command: Tuple[str, ...] = field(default_factory=tuple)
+    #: a requirement installed after `pip_spec`, from PyPI (its wheels are not on `index_url`)
+    pypi_spec: Optional[str] = None
     expected_arch: Optional[str] = None
     refusal_reason: Optional[str] = None
     remedy: Optional[str] = None

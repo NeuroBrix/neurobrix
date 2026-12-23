@@ -64,6 +64,8 @@ WRITTEN = [
     ("janus", "image", [VisualGroup((4,))], "U: <i>[I][I][I][I]</i>\nsay\nA:"),
     ("minicpm", "image", [VisualGroup((2,))], "<user><n>0</n><i>[I][I]</i>\nsay<bot>"),
     ("minicpm", "image", [SLICED], "<user><n>0</n><i>[I][I]</i><s>[I][I]</s><s>[I][I]</s>\n<s>[I][I]</s><s>[I][I]</s>\nsay<bot>"),
+    ("minicpm", "image", [VisualGroup((1, 1, 1, 1), None, None, (3, 1))], "<user><n>0</n><i>[I]</i><s>[I]</s><s>[I]</s><s>[I]</s>\nsay<bot>"),
+    ("minicpm", "image", [VisualGroup((1, 1, 1), None, None, (1, 2))], "<user><n>0</n><i>[I]</i><s>[I]</s>\n<s>[I]</s>\nsay<bot>"),
     ("minicpm", "video", [VisualGroup((2,)), VisualGroup((2,))], "<user><i>[I][I]</i>\n<i>[I][I]</i>\nsay<bot>"),
     ("ming", "image", [SQUARE], "U<i>[I][I][I][I]</i>\nsayA"),
     ("ming", "video", FILM, "U<v>[I][I][I][I][I][I][I][I]</v>\nsayA"),
@@ -186,6 +188,27 @@ def test_an_id_the_tokenizer_does_not_hold_is_refused(tmp_path):
         held.turn(held.seen("image", SQUARE))
 
 
+def test_an_id_whose_text_reads_back_as_other_ids_is_refused(tmp_path):
+    held = Container(tmp_path, "glm")
+    held.tokenizer.texts[NAMES["image"]] = "II"
+    with pytest.raises(ContractRefusal, match="'image_token_id' = 9 is no token"):
+        held.turn(held.seen("image", SQUARE))
+
+
+@pytest.mark.parametrize("template,text", [
+    ("<i>{modality}</i>{text}", "<i>[I][I]</i>say"), ("<i>{modality}{text}", "<i><i>[I][I]</i>say"),
+    ("{modality}</i>{text}", "<i>[I][I]</i></i>say")], ids=["both", "opening", "closing"])
+def test_the_tokens_around_an_image_are_the_template_s_when_it_writes_both(template, text, tmp_path):
+    held = Container(tmp_path, "janus", template=template)
+    assert held.text(held.turn(held.seen("image", VisualGroup((2,))))) == text
+
+
+def test_a_run_at_an_end_of_the_prompt_or_beside_another_leaves_no_empty_text():
+    turn = brick.PlacedPrompt([9, 9, 8, 7, 9], (brick.PlacedRun("image", 0, 2, 0, None), brick.PlacedRun("audio", 2, 3, 0, None),
+                                                brick.PlacedRun("image", 4, 5, 2, None)))
+    assert turn.pieces() == [("image", 0, 2), ("audio", 0, 1), ("text", 3, 4), ("image", 2, 3)]
+
+
 @pytest.mark.parametrize("key", ["boi_token", "eoi_token"])
 def test_an_image_text_the_creator_does_not_write_is_refused(key, tmp_path):
     held = Container(tmp_path, "gemma", texts={key: None})
@@ -204,7 +227,8 @@ def test_a_mark_the_template_does_not_write_once_is_refused(written, count, tmp_
 @pytest.mark.parametrize("creator,prompt", [("gemma", "what is [A]?"), ("janus", "what is [I]?"), ("minicpm", "is [I] a mark?")])
 def test_a_prompt_that_writes_a_place_itself_is_refused(creator, prompt, tmp_path):
     held = Container(tmp_path, creator)
-    with pytest.raises(RuntimeError, match="cannot be told from the prompt's own text"):
+    why = "wrote 2 mark" if creator == "gemma" else r"2 run\(s\) of places, 3 in all, for 1 written, 2 in all"
+    with pytest.raises(RuntimeError, match=why):
         held.turn(sounds=[2], prompt=prompt) if creator == "gemma" else held.turn(held.seen("image", VisualGroup((2,))), prompt=prompt)
 
 
@@ -267,6 +291,18 @@ def test_a_request_is_read_from_the_variables_the_container_names(tmp_path):
     assert _asked(tmp_path, prompt="say")[1] == ("say", (), None)
 
 
+@pytest.mark.parametrize("carried", ["pixel_values", "audio_path", None])
+def test_an_image_is_made_from_the_text_alone(carried, tmp_path):
+    given = {"prompt": "say", **({} if carried is None else
+                                 {carried: "a.wav" if carried == "audio_path" else Container(tmp_path, "ming").seen("image", SQUARE)})}
+    assert _asked(tmp_path, mode="text", **given)[1].prompt == "say"
+    if carried is None:
+        assert _asked(tmp_path, mode="image", **given)[1] == ("say", (), None)
+    else:
+        with pytest.raises(RuntimeError, match="--mode image makes an image from the text alone"):
+            _asked(tmp_path, mode="image", **given)
+
+
 @pytest.mark.parametrize("missing", sorted(VLM))
 def test_a_variable_the_container_does_not_name_is_refused(missing, tmp_path):
     with pytest.raises(ContractRefusal, match=missing):
@@ -279,13 +315,17 @@ def test_a_request_this_flow_cannot_place_is_refused(tmp_path):
         _asked(tmp_path, prompt="")
     with pytest.raises(RuntimeError, match="not ndarray"):
         _asked(tmp_path, prompt="say", pixel_values=np.zeros((1, 3, 4, 4)))
+    with pytest.raises(RuntimeError, match="not int"):
+        _asked(tmp_path, prompt="say", pixel_values=4)
+    with pytest.raises(RuntimeError, match="not list"):
+        _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), np.zeros((1, 3, 4, 4))])
     with pytest.raises(RuntimeError, match="one visual modality per request"):
         _asked(tmp_path, prompt="say", pixel_values=[held.seen("image", SQUARE), held.seen("video", *FRAMES)])
 
 
 @pytest.mark.parametrize("creator,sense,config,scale", [
     ("qwen3_omni", "image", {"position_id_per_seconds": 13}, 13.0), ("qwen3_omni", "video", {"position_id_per_seconds": 13}, 26.0),
-    ("qwen3_vl", "video", {}, 1.0), ("qwen3_omni", None, {"position_id_per_seconds": 13}, 1.0)])
+    ("glm", "video", {"position_id_per_seconds": 13}, 13.0), ("qwen3_vl", "video", {}, 1.0), ("qwen3_omni", None, {"position_id_per_seconds": 13}, 1.0)])
 def test_the_steps_in_time_are_the_creators(creator, sense, config, scale, tmp_path):
     """Qwen3-Omni counts 13 positions a second, and two seconds between two groups of a video's frames."""
     held = Container(tmp_path, creator)
