@@ -217,6 +217,8 @@ def test_a_product_of_pytorch_takes_the_stride_of_a_cut_and_copies_a_stretched_o
     read = _reader("pytorch", {"h": [3, 2, 8], "p": [3, 2, 4], "e": [3, 2, 8], "o": [3, 1, 8], "t": [3, 8, 2], "s": [3, 2, 4]},
                    ("chunk", "h", "p", (2, 2)), ("expand", "o", "e", ()), ("transpose", "h", "t", (1, 2)), ("slice", "h", "s", (2, 0, 8, 2)))
     assert [read("bmm", t) for t in "hpets"] == [0, 0, 96, 0, 48]
+    one_column = _reader("pytorch", {"c": [3, 8, 1], "w": [3, 8, 2]}, ("expand", "c", "w", ()))
+    assert one_column("bmm", "w") == 96                              # its rows one by one, its columns all the same
     assert [read("native_group_norm", t) for t in "hpet"] == [0, 48, 96, 96]
     assert [read("gelu", t) for t in "hpets"] == [0] * 5
 

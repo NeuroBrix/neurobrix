@@ -52,7 +52,6 @@ class OperandLayouts:
     def made(self, uid: str, op: Mapping[str, Any], out: Any, shape_of: Any) -> None:
         """`op` made `out`: remembered when it does not lie row-major."""
         reads = [t for t in op.get("input_tensor_ids") or () if t is not None]
-        self._laid.pop(out, None)
         if reads and (op.get("op_type") in STORAGE_SHARERS or any(t in self._laid for t in reads)):
             laid = self._rules.result(uid, op, [self._of(t, shape_of) for t in reads], tuple(int(n) for n in shape_of(out)))
             if laid is not None:
