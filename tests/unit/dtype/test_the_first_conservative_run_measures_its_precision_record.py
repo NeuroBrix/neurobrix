@@ -135,7 +135,7 @@ def _start_request(cache, inputs=REQUEST):
 def test_a_stimulus_names_the_files_and_the_texts_of_its_request():
     assert cal.stimulus_of({"audio": "/a/b.wav", "reference_audio": ["/a/c.wav", "d.wav"], "prompt": None}) == {
         "audio": "b.wav", "reference_audio": ["c.wav", "d.wav"]}
-    assert cal.stimulus_of_inputs({"prompt": "no", "global.prompt": ["a", 1], "global.speaker": ["Ana", "Bob"], "global.seed": 3,
+    assert cal.stimulus_of_inputs({"prompt": "no", "speech.prompt": "no", "global.prompt": ["a", 1], "global.speaker": ["Ana", "Bob"], "global.seed": 3,
                                    "global.width": object()}) == {"speaker": ["Ana", "Bob"], "seed": 3}
 
 

@@ -118,6 +118,8 @@ def test_a_video_asked_for_holds_the_part_it_is_told(tmp_path):
             _told(*held, None, frames, least - 1)
     with pytest.raises(RuntimeError, match="fill 3 latent frames and a video of 5 frames has 2: ask for"):
         _told(*held, None, 9, 5)
+    with pytest.raises(RuntimeError, match="and a video of 8 frames has 2: ask for"):
+        _told(*held, None, 9, 8)
     root, topology = held
     (root / "components/vae/profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")
     (root / "components/vae_encoder/profile.json").write_text(json.dumps({"config": {}}), encoding="utf-8")

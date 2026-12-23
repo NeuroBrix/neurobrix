@@ -636,7 +636,7 @@ def test_a_model_that_hears_is_given_a_sound_or_a_text(tmp_path):
     model = _hearing(tmp_path / "a")
     for given in ({"audio": "a.wav"}, {"audio_path": "a.wav"}, {"prompt": "why?"}, {"audio": "a.wav", "prompt": "why?"}):
         refuse_a_missing_input(model, given, None)
-    with pytest.raises(MissingInput, match="pass --audio, a sound, or --prompt, a text") as missing:
+    with pytest.raises(MissingInput, match="was given no sound and no text: pass --audio, a sound, or --prompt, a text") as missing:
         refuse_a_missing_input(model, {"language": "fr"}, None)
     assert missing.value.flag == "--audio"
     without_a_template = _hearing(tmp_path / "b", template=None)
