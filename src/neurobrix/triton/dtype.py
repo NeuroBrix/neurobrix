@@ -491,8 +491,7 @@ class TritonDtypeEngine:
             # Wider than the graph's OWN parameters (core/dtype/entry_width): a model built float32
             # throughout is at its width, not wider (orpheus-3b, 2026-10-18).
             from neurobrix.core.dtype.entry_width import enters_at_built_width
-            if not enters_at_built_width(_itemsize.itemsize(graph_dt), _itemsize.itemsize(self.compute_dtype),
-                                          graph_tensors, _itemsize.itemsize, meta):
+            if not enters_at_built_width(meta, _itemsize.itemsize(self.compute_dtype), graph_tensors, _itemsize.itemsize):
                 return self.compute_dtype
             return self.storage_dtype(graph_dt)
         return graph_dt

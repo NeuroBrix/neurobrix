@@ -425,8 +425,7 @@ def runtime_dtypes(dag: Dict[str, Any], compute_dtype: str, engine: str, *,
                 out[tid] = (seams or {}).get(tid, name)
             else:
                 out[tid] = (_dtypes().storage_dtype(name, stores_fp64)
-                            if enters_at_built_width(_dtypes().itemsize(name), _dtypes().itemsize(c), tensors, _dtypes().itemsize,
-                                                     meta) else c)
+                            if enters_at_built_width(meta, _dtypes().itemsize(c), tensors, _dtypes().itemsize) else c)
         else:
             out[tid] = rule.weight_dtype(tid, name)
 

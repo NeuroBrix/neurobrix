@@ -58,7 +58,7 @@ def test_wider_means_wider_than_the_graph_s_own_parameters(built, params, comput
     from neurobrix.pytorch.torch_dtypes import itemsize as torch_itemsize
     for reader in (itemsize, torch_itemsize):      # each branch hands in its own width reader: one answer
         assert built_parameter_width(meta, reader) == reader(params)
-        assert enters_at_built_width(reader(built), reader(compute), meta, reader, meta["input::t"]) is wide
+        assert enters_at_built_width(meta["input::t"], reader(compute), meta, reader) is wide
     # the compiled resolver hands the built dtype (the executor stores it through the DtypeEngine); the Triton
     # engine hands the dtype as its branch stores it (no fp64 here)
     from neurobrix.core.runtime.graph.execution_context import ExecutionContext

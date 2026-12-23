@@ -36,14 +36,10 @@ def built_parameter_width(graph_tensors: Mapping[str, Any], itemsize: Callable[[
     return widest
 
 
-def enters_at_built_width(input_itemsize: int, compute_itemsize: int, graph_tensors: Mapping[str, Any],
-                          itemsize: Callable[[str], int], meta: Mapping[str, Any]) -> bool:
-    """True when a floating input of `input_itemsize` bytes (`meta`: its entry in the graph) enters at its built
-    width: one number per row, wider than the compute dtype; any other wider than the graph's parameters, or - a graph
-    without a floating parameter - wider than the compute dtype. `itemsize` is the calling branch's width reader."""
-    if one_number_a_row(meta):
-        return int(input_itemsize) > int(compute_itemsize)
-    reference = built_parameter_width(graph_tensors, itemsize)
-    if reference is None:
-        reference = compute_itemsize
-    return int(input_itemsize) > int(reference)
+def enters_at_built_width(meta: Mapping[str, Any], compute_itemsize: int, graph_tensors: Mapping[str, Any],
+                          itemsize: Callable[[str], int]) -> bool:
+    """True when a floating input (`meta`: its entry in the graph) enters at its built width: one number per row, wider
+    than the compute dtype; any other wider than the graph's parameters, or - a graph without a floating parameter -
+    wider than the compute dtype. `itemsize` is the calling branch's width reader."""
+    reference = None if one_number_a_row(meta) else built_parameter_width(graph_tensors, itemsize)
+    return itemsize(str(meta["dtype"]).replace("torch.", "")) > (compute_itemsize if reference is None else reference)
