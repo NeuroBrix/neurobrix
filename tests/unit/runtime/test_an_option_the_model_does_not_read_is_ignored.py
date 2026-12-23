@@ -314,6 +314,26 @@ def test_the_speech_route_ignores_a_sound_to_imitate_no_component_reads(monkeypa
         routes.audio_speech(door, None, body)
 
 
+FRONT_END = {"brick": "misaki", "versions": {"misaki": "0.9.4", "espeak_ng": "1.52.0"}, "languages": ["a", "f"],
+             "split_pattern": "\\n+", "max_phonemes": 510, "cut_marks": ["."], "cut_closers": [")"], "chunk_chars": 400,
+             "tagger": "text_tagger"}
+
+
+def test_the_speech_route_reads_a_language_the_model_speaks(monkeypatch, tmp_path):
+    from neurobrix.serving.openai_api import errors, routes
+    body = {"model": "m", "input": "salut", "language": "fr-fr"}
+    speaks = _container(tmp_path / "a", "tts", {"type": "audio", "text_front_end": FRONT_END}, defaults={"phoneme_lang": "a"})
+    door, seen = _http(monkeypatch, tmp_path / "a", speaks)
+    routes.audio_speech(door, None, body)
+    assert seen == [("audio", {"prompt": "salut", "language": "fr-fr"})]
+    with pytest.raises(errors.ApiError, match=r"fr-fr \(f\)") as refused:
+        routes.audio_speech(door, None, {**body, "language": "it"})
+    assert (refused.value.status, refused.value.param, len(seen)) == (400, "language", 1)
+    door, seen = _http(monkeypatch, tmp_path / "b", _container(tmp_path / "b", "tts", {"type": "tts_llm"}))
+    routes.audio_speech(door, None, body)                            # a model of one language: ignored
+    assert seen == [("audio", {"prompt": "salut"})]
+
+
 def test_a_translation_is_refused_by_a_model_that_only_transcribes(monkeypatch, tmp_path):
     from neurobrix.serving.openai_api import errors, routes
     door, _ = _http(monkeypatch, tmp_path, _container(tmp_path, "stt", {"type": "rnnt"}))

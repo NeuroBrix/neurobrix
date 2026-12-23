@@ -1,4 +1,4 @@
-"""The rate-change libraries of the creators (container contract `sound_loading`) are dependencies on EXACTLY the
+"""The sound and speech libraries of the creators (container contract `sound_loading`, `text_front_end`) are dependencies on EXACTLY the
 platforms their wheels are published for: a marker too wide makes the whole install of neurobrix fail or build from
 source, one too narrow leaves a sound at another rate refused where it could be read. The wheels are recorded as
 published on PyPI: raising a floor means reading them again."""
@@ -24,6 +24,8 @@ PUBLISHED = {
     "soxr": (">=1.2.0", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN})),
     # resampy is pure Python over numba 0.68.1, whose wheels these are
     "resampy": (">=0.4.3", _on(LINUX | {ARM_MAC, WIN}) | _on({WIN_ARM}, ("3.12", "3.13", "3.14"))),
+    # spaCy 3.8.21's wheels, and espeakng_loader 0.2.4's: the version of misaki is the one the voice models name
+    "misaki-ng": ("==0.9.4.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}) | _on({WIN_ARM}, PYTHONS[1:])),
     "torchaudio": (">=2.11.0", _on(LINUX | {ARM_MAC, WIN})),
 }
 

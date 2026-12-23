@@ -135,6 +135,8 @@ def _is_told_what_it_says(m: Model, given: Mapping[str, Any]) -> bool:
 def _is_told_the_language(m: Model, given: Mapping[str, Any]) -> bool:
     if m.family == "audio_llm":
         return "{language}" in (m.defaults.get("audio_prompt_template") or "")
+    if m.flow.get("text_front_end") is not None:
+        return True
     stt = stt_capabilities(m.family, m.cache_path, m.defaults, None)
     return m.flow.get("type") == "encoder_decoder" and (bool(stt["languages"]) or stt["supports_auto_language"])
 

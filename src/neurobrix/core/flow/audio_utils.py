@@ -131,7 +131,7 @@ def apply_tts_template(prompt: str, tts_template: Optional[str], *,
 def tts_llm_token_ids(tokenizer, text: str, templated: bool) -> List[int]:
     """The token ids of a TTS prompt on the LLM tokenization path: a templated text carries its own
     special tokens, so the tokenizer adds none; a bare prompt takes the tokenizer's own. The
-    Triton audio flow and the derived census call it."""
+    derived census calls it."""
     try:
         ids = tokenizer.encode(text, add_special_tokens=not templated)
     except TypeError:
@@ -374,49 +374,10 @@ def audio_code_windows(token_ids, codec: AudioTokenCodec) -> List[Dict[str, List
 
 # ─── Shared helpers ──────────────────────────────────────────────────────────
 
-def crop_waveform_to_content_ratio(waveform, ratio):
-    """Crop a synthesised waveform to the spoken-content fraction.
-
-    A stage that fed a fixed-window decoder a partially-filled input (e.g. the
-    Kokoro predictor, whose asr/F0/N tail is zero) sets the per-request float
-    `global.audio_content_ratio`; this crops the synthesised silent tail to
-    `ratio` of the sample length. No-op when `ratio` is absent or >= 1.0.
-
-    Shared by the compiled (`AudioEngine`) and triton output paths so the crop
-    is symmetric across modes (R30). Works for both `torch.Tensor` and
-    `NBXTensor` - only `.shape` and a trailing-axis slice are used.
-    """
-    if not isinstance(ratio, (int, float)) or not (0.0 < ratio < 1.0):
-        return waveform
-    crop_len = max(1, int(waveform.shape[-1] * ratio))
-    if crop_len >= waveform.shape[-1]:
-        return waveform
-    log.debug(f"   [Output] Cropped to spoken content: {crop_len} samples "
-               f"(ratio={ratio:.3f})")
-    return waveform[..., :crop_len]
-
-
-def shipped_voices(nbx_path) -> Tuple[Path, List[str]]:
-    """The container's voices folder and its voices, sorted: the ones its voice index lists
-    (`core/module/audio/voice_index`), else one per `<voice>.pt` file (the older layout); refused by name when the
-    folder is absent (returning used to let the decoder and predictor run with no style bound at all)."""
-    from neurobrix.core.module.audio.voice_index import index_of
-    vdir = Path(nbx_path) / "modules" / "voices"
-    if not vdir.exists():
-        raise RuntimeError(f"ZERO FALLBACK: this model's flow binds a voice style, but '{vdir}' does not exist.")
-    index = index_of(nbx_path)
-    return vdir, index.names if index is not None else sorted(p.stem for p in vdir.glob("*.pt"))
-
-
 def has_shipped_voicepack(nbx_path) -> bool:
-    """True when the container ships a non-empty `modules/voices` voicepack directory.
-
-    Unlike `shipped_voices`, returns False rather than raising when `modules/voices` is
-    absent, so prompt-templated TTS flows (speaker-tag / dual_ar models) can query
-    voicepack presence without crashing while voice-style frontends keep strict checks.
-    """
-    vdir = Path(nbx_path) / "modules" / "voices"
-    return vdir.is_dir() and bool(shipped_voices(nbx_path)[1])
+    """True when the container holds voices: a voice index lists them."""
+    from neurobrix.core.module.audio.voice_index import index_of
+    return index_of(nbx_path) is not None
 
 
 def declared_voice(defaults):
@@ -491,57 +452,44 @@ def check_reference_audio_component(resolved: Optional[Dict[str, Any]], availabl
     )
 
 
+def _declared_names(defaults) -> List[str]:
+    """The voices a container without a voice index names in its `runtime/defaults.json` (its prompt carries them)."""
+    named = (defaults or {}).get("voices")
+    return [str(v) for v in named] if isinstance(named, (list, tuple)) else []
+
+
 def voices_to_choose(cache_path, defaults) -> List[str]:
-    """The voices a request must choose from - the container ships them and declares no default - else []: what
+    """The voices a request must choose from - the container holds them and declares no default - else []: what
     `requested_voice` would refuse inside the run, known before it (a served request missing `voice` is a 400)."""
     from neurobrix.core.module.audio.voice_index import index_of
-    vdir = Path(cache_path) / "modules" / "voices"
     if declared_voice(defaults)[0] == "name":
         return []
-    if not vdir.is_dir():
-        d_voices = (defaults or {}).get("voices")
-        if isinstance(d_voices, (list, tuple)) and d_voices:
-            return [str(v) for v in d_voices]
-        return []
     index = index_of(cache_path)
-    return [] if index is not None and index.default else shipped_voices(cache_path)[1]
+    if index is None:
+        return _declared_names(defaults)
+    return [] if index.default else index.names
 
 
 def voice_listing(nbx_path, defaults) -> Optional[Dict[str, Any]]:
     """The voices a container offers, as a client is shown them (`neurobrix inspect --json`, `GET /v1/audio/voices`):
-    `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}` - each read from its voice
-    index (`core/module/audio/voice_index`), only the ids for the older one-file-per-voice layout; the default is the
-    container's `runtime/defaults.json` voice, else its index's. None for a container that ships no voices (no voices
-    folder, or one holding neither an index nor a voice file). A `runtime/defaults.json` voice the index does not list
-    is refused by name: it is never advertised, nor replaced by the index's default."""
+    `{"default": <voice or None>, "voices": [{"id", "language", "espeak", "gender"}, ...]}`, read from its voice index
+    (`core/module/audio/voice_index`), only the ids where its prompt carries the voices; the default is the container's
+    `runtime/defaults.json` voice, else its index's. None for a container that has no voices. A
+    `runtime/defaults.json` voice that is not listed is refused by name: it is never advertised, nor replaced."""
     from neurobrix.core.module.audio.voice_index import index_of
-    if not (Path(nbx_path) / "modules" / "voices").is_dir():
-        d_voices = (defaults or {}).get("voices")
-        if isinstance(d_voices, (list, tuple)) and d_voices:
-            kind, declared = declared_voice(defaults or {})
-            names = [str(v) for v in d_voices]
-            if kind == "name" and declared not in names:
-                raise RuntimeError(
-                    f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, "
-                    f"and defaults.voices lists no such voice ({', '.join(names)})"
-                )
-            return {"default": declared if kind == "name" else None,
-                    "voices": [{"id": v} for v in names]}
-        return None
     kind, declared = declared_voice(defaults or {})
     index = index_of(nbx_path)
-    if index is None:
-        voices = shipped_voices(nbx_path)[1]
-        if not voices:
-            return None
-        return {"default": declared if kind == "name" else None, "voices": [{"id": v} for v in voices]}
-    if kind == "name" and declared not in index.entries:
-        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and the "
-                           f"voice index lists no such voice ({', '.join(index.names)}): the container is malformed "
-                           f"(rebuild it)")
-    return {"default": declared if kind == "name" else index.default,
-            "voices": [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
-                       for e in (index.entries[n] for n in index.names)]}
+    names = _declared_names(defaults) if index is None else index.names
+    if not names:
+        return None
+    if kind == "name" and declared not in names:
+        where = "defaults.voices" if index is None else "the voice index"
+        raise RuntimeError(f"ZERO FALLBACK: runtime/defaults.json declares voice {declared!r} as the default, and {where} "
+                           f"lists no such voice ({', '.join(names)}): the container is malformed (rebuild it)")
+    return {"default": declared if kind == "name" else index.default if index is not None else None,
+            "voices": [{"id": v} for v in names] if index is None else
+                      [{"id": e.id, "language": e.language, "espeak": e.espeak, "gender": e.gender}
+                       for e in (index.entries[n] for n in names)]}
 
 
 def requested_voice(engine, available) -> str:

@@ -168,17 +168,6 @@ def _dispatch_served_or_guard_ephemeral(args, turns) -> None:
         sys.exit(1)
 
 
-def _phoneme_prompt_len(args, prompt: str, cached_defaults: dict, cache_path, vocab) -> int:
-    from neurobrix.core.module.audio.g2p import phoneme_ids, phoneme_lang_of, request_voice
-    from neurobrix.core.flow.audio_utils import apply_tts_template
-    text = apply_tts_template(
-        prompt, cached_defaults.get("tts_prompt_template"),
-        voice=getattr(args, "speaker", None), defaults=cached_defaults,
-    )
-    voice = request_voice({"speaker": getattr(args, "speaker", None)}, cached_defaults)
-    return len(phoneme_ids(text, str(cache_path), vocab, phoneme_lang_of(cached_defaults), voice)[1])
-
-
 def _bind_audio_speech_inputs(args, inputs: dict) -> None:
     for name in ("speaker", "language", "task", "reference_audio"):
         value = getattr(args, name, None)
@@ -617,22 +606,15 @@ def request_input_config(args, manifest: dict, family, cache_path):
     request_batch = _branch_door.names("prism", "request_config", "request_batch")[0]
     batch_size, guidance_passes = request_batch(args, cached_defaults, _single, _topology, cache_path)
 
-    # The text's length where the flow's own preprocessing makes it without a tokenizer:
-    # a phonemizer container (the audio flow's condition - `phoneme_vocab` declared, no
-    # tokenizer module) runs its text components at len(phoneme ids), computed by the SAME
-    # function the flow calls (`g2p.phoneme_ids`). Without it every `seq_len` symbol bound to
-    # its build extent: Kokoro planned 23 phonemes and ran 94 (census 2026-09-28).
-    seq_len = None
-    _vocab = cached_defaults.get("phoneme_vocab")
+    from neurobrix.core.components.text_to_phonemes import longest_segment
+    seq_len = longest_segment(_topology, cached_defaults, cache_path)
     _prompt = getattr(args, 'prompt', None)
-    if _vocab and _prompt is not None and "tokenizer" not in (manifest.get("modules") or {}):
-        seq_len = _phoneme_prompt_len(args, _prompt, cached_defaults, cache_path, _vocab)
     # The prompt's token count where the flow tokenizes it and prefills it alone: an autoregressive TEXT request (no
     # input image or audio, whose own tokens the flow adds beside the prompt's). The decoder's sequence symbol is bound
     # to it - without it the symbol took the build's extent and a 400-token prompt was priced as the build's few tokens
     # (TinyLlama ~0.01 GiB planned, 652 MB held by the Triton arena, 2026-11-08). The same rule the derived census reads
     # (`core/runtime/prompt_length.prompt_tokens`); `run_prompt_tokens` refuses by name a prompt past the window.
-    elif (_prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
+    if (seq_len is None and _prompt is not None and "tokenizer" in (manifest.get("modules") or {}) and _topo_path.exists()
           and not any(getattr(args, a, None) for a in ("input_image", "input_video", "audio"))):
         from neurobrix.core.runtime.prompt_length import run_prompt_tokens
         seq_len = run_prompt_tokens(cache_path, _prompt, cached_defaults, getattr(args, "max_tokens", None), enable_thinking=getattr(args, "thinking", None))
@@ -968,7 +950,6 @@ def plan_container(
     hw_profile=None,
     validate_inputs: bool = True,
     replan: bool = False,
-    open_processors: bool = True,
     check_execution_door: bool = False,
     context_without_prompt: bool = False,
 ) -> dict:
@@ -979,7 +960,6 @@ def plan_container(
     from neurobrix.core.flow.latent_conditioning import refuse_an_unserved_mode
     from neurobrix.core.runtime.request_options import installed_model
     from neurobrix.nbx import NBXContainer
-    from neurobrix.processors import open_declared
 
     container = container_or_path if isinstance(container_or_path, NBXContainer) else NBXContainer.load(str(container_or_path))
     manifest = whole_manifest(container)        # a partial install is refused by name before any plan
@@ -1003,8 +983,6 @@ def plan_container(
     _check_build_mode_gates(cache_path, str(label), family, mode)
 
     log.debug(f"   Components: {[c.name for c in neural_components]}")
-    if open_processors:
-        open_declared(manifest, cache_path, [c.name for c in neural_components])
 
     log.debug("[2/4] Solving hardware allocation...")
     if hw_profile is None:
@@ -1207,7 +1185,6 @@ def cmd_run(args):
             model_label=args.model,
             validate_inputs=True,
             replan=not getattr(args, "explain_plan", False),
-            open_processors=True,
             check_execution_door=not getattr(args, "explain_plan", False),
             context_without_prompt=bool(getattr(args, "explain_plan", False)),
         )

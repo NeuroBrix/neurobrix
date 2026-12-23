@@ -152,25 +152,6 @@ def test_triton_bound_linalg_norm_allows_vector_and_none_refuses_matrix():
         fn(_Arr((2, 4, 4)), 1.0, [1, 2], False)
 
 
-def test_has_shipped_voicepack_false_without_dir_while_shipped_voices_stays_strict(tmp_path):
-    """Prompt-templated TTS containers without modules/voices return False from has_shipped_voicepack,
-    while voice-style frontends calling shipped_voices still raise ZERO FALLBACK."""
-    import pytest
-    from neurobrix.core.flow.audio_utils import has_shipped_voicepack, shipped_voices
-
-    assert has_shipped_voicepack(tmp_path) is False
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
-        shipped_voices(tmp_path)
-
-    vdir = tmp_path / "modules" / "voices"
-    vdir.mkdir(parents=True)
-    assert has_shipped_voicepack(tmp_path) is False
-
-    (vdir / "af_heart.pt").write_bytes(b"")
-    assert has_shipped_voicepack(tmp_path) is True
-    assert shipped_voices(tmp_path)[1] == ["af_heart"]
-
-
 def _make_no_voicepack_ctx(tmp_path, is_triton: bool):
 
     class _DummyTokenizer:

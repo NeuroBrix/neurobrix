@@ -15,6 +15,7 @@ inputs:
   optional:
     - flag: "--reference-audio"
     - flag: "--speaker"
+    - flag: "--language"
     - flag: "--temperature"
     - flag: "--steps"    # the speech leg's CFM step count, before the container's vocoder.n_timesteps
     - flag: "--top-k"

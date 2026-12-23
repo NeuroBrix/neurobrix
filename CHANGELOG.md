@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- **Kokoro reads a text as its creator does, in eight languages**: words, numbers, names and letters are turned into
+  phonemes by the creator's own programs (misaki 0.9.4 and eSpeak NG 1.52.0), installed with neurobrix and run in a
+  process of their own; the nature of each English word is named by the network the model carries. American and
+  British English, Spanish, French, Hindi, Italian, Brazilian Portuguese and Mandarin are read with `--language`
+  (`language` on `/v1/audio/speech`); a voice of another language than the text is told in one line. A long text is
+  cut where the creator cuts it and each part is spoken in the voice's style for its own length. The commands
+  `neurobrix processor fetch`, `install` and `list` are gone: nothing is downloaded apart from the model any more.
 - **The image encoder of an image-to-video model reads the whole photo.** The view it is handed is resized to the
   size its creator declares, whatever the photo's proportions, instead of being cropped to the centre. Every setting
   of that view comes from the model file; a missing one is an error that names it.

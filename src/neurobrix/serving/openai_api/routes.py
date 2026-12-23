@@ -48,7 +48,7 @@ _IMAGE_KEYS = {"model", "prompt", "negative_prompt", "input_image", "strength", 
 _VIDEO_KEYS = {"model", "prompt", "negative_prompt", "input_image", "input_video", "strength", "size",
                "num_frames", "fps", "steps", "guidance_scale", "seed", "response_format", "output_format", "user"}
 _SPEECH_KEYS = {"model", "input", "voice", "reference_audio", "steps", "guidance_scale",
-                "response_format", "seed", "temperature"}
+                "language", "response_format", "seed", "temperature"}
 _EMBEDDING_KEYS = {"model", "input", "encoding_format", "dimensions", "user"}
 _TRANSCRIPTION_KEYS = {"model", "file", "prompt", "language", "task", "response_format", "temperature"}
 _TRANSLATION_KEYS = {"model", "file", "prompt", "response_format", "temperature"}
@@ -1133,6 +1133,8 @@ def audio_speech(door, handler, body) -> bytes:
     params: Dict[str, Any] = {"prompt": body["input"], **served.mode_arg(mode)}
     if body.get("voice") is not None:
         params["speaker"] = body["voice"]
+    if body.get("language") is not None:
+        params["language"] = str(body["language"])
     for key, dst, kind, lo in (
         ("seed", "seed", int, None), ("temperature", "temperature", float, None),
         ("steps", "steps", int, 1), ("guidance_scale", "cfg", float, 0),
@@ -1144,6 +1146,14 @@ def audio_speech(door, handler, body) -> bytes:
     if body.get("reference_audio") is not None:
         params["reference_audio"] = body["reference_audio"]
     _what_the_model_reads(door, params)
+    if "language" in params:
+        from neurobrix.core.components.text_to_phonemes import front_end_of, language_asked
+        package = served.package
+        facts = front_end_of(package.topology, package.defaults, package.cache_path)
+        try:
+            language_asked(params["language"], facts)
+        except RuntimeError as exc:
+            raise errors.ApiError(400, str(exc), param="language") from exc
     if "reference_audio" in params:
         from neurobrix.serving.openai_api.media_params import served_capabilities, spool_data_url
         if not served_capabilities(door).get("controls", {}).get("voices", {}).get("cloning"):

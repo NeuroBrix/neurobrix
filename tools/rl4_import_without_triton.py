@@ -58,13 +58,12 @@ def _is_blocked_loaded() -> list[str]:
 
 
 def discover_modules(src_root: Path) -> list[str]:
-    """Walk `neurobrix`, `neurobrix.pytorch.*`, `cli`, `serving`, `nbx`, `processors`, and non-Triton `core`."""
+    """Walk `neurobrix`, `neurobrix.pytorch.*`, `cli`, `serving`, `nbx`, and non-Triton `core`."""
     roots = [
         src_root / "neurobrix" / "pytorch",
         src_root / "neurobrix" / "cli",
         src_root / "neurobrix" / "serving",
         src_root / "neurobrix" / "nbx",
-        src_root / "neurobrix" / "processors",
         src_root / "neurobrix" / "core",
     ]
     out = ["neurobrix", "neurobrix.branch_door"]

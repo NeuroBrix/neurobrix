@@ -286,16 +286,11 @@ class InferenceEngine:
         self._container = NBXContainer.load(str(nbx_path))
         manifest = whole_manifest(self._container)        # a partial install is refused by name before any plan
         self._family = manifest.get("family")
-        neural_components = self._container.get_neural_components()
 
         # 3. Solve Prism allocation, on the profile every launch plans with (the first-launch measurements asked)
         cache_path = self._container._cache_path
         launch_profile = _branch_door.names("prism", "loader", "launch_profile")[0]
         hw_profile = launch_profile(self.hardware_id, self.mode, container_dir=cache_path)
-        # the declared sub-components, once, at load: a daemon that cannot get one never becomes ready, and a request
-        # never fetches, hashes or imports one
-        from neurobrix.processors import open_declared
-        open_declared(manifest, cache_path, [c.name for c in neural_components])
         defaults_path = cache_path / "runtime" / "defaults.json"
         cached_defaults = json.loads(defaults_path.read_text(encoding="utf-8")) if defaults_path.exists() else {}
 
@@ -315,7 +310,9 @@ class InferenceEngine:
         # the batch (one item a request; doubled where the container's guidance is in force), by the rule a run
         # plans with
         served_plan_fields = _branch_door.names("prism", "request_config", "served_plan_fields")[0]
+        from neurobrix.core.components.text_to_phonemes import longest_segment
         input_config = self._input_config = InputConfig(
+            seq_len=longest_segment(_topology, cached_defaults, cache_path),
             **served_plan_fields(cached_defaults, _topology, cache_path),
             height=height,
             width=width,

@@ -14,7 +14,6 @@ A default of `-` means the value comes from elsewhere: the model's container, th
 | [`info`](#info) | Display system information |
 | [`inspect`](#inspect) | Inspect a .nbx file or an installed model |
 | [`import`](#import) | Download model from NeuroBrix registry |
-| [`processor`](#processor) | A model's sub-components: fetch them ahead, carry them to an offline machine, list them |
 | [`list`](#list) | List installed models |
 | [`remove`](#remove) | Remove a model (cache, store, or both) |
 | [`clean`](#clean) | Wipe all downloaded models (store and/or cache) |
@@ -102,7 +101,7 @@ neurobrix run [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
-| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
@@ -187,54 +186,6 @@ Examples:
 Run `neurobrix hub` to list every model the registry serves.
 ```
 
-## processor
-
-A model's sub-components: fetch them ahead, carry them to an offline machine, list them.
-
-A model's declared sub-components (a text front end, for one) are downloaded once, at its first run, and verified by the checksum its container states. These commands do it ahead.
-
-```
-neurobrix processor [options] {fetch,install,list}
-```
-
-| argument | default | description |
-|---|---|---|
-| `-v`, `--verbose` | - | -v: the engine's developer lines; -vv: and the traceback of an error (NBX_LOG=debug: both) |
-
-### processor fetch
-
-download every sub-component a model declares.
-
-```
-neurobrix processor fetch [options] model
-```
-
-| argument | default | description |
-|---|---|---|
-| `model` | required | an installed model, as `neurobrix list` names it |
-| `--to` `FOLDER` | - | write the files to this folder (to carry them to an offline machine) instead of the cache |
-
-### processor install
-
-put a sub-component file into the cache.
-
-```
-neurobrix processor install [options] file
-```
-
-| argument | default | description |
-|---|---|---|
-| `file` | required | the file `neurobrix processor fetch --to` wrote |
-| `--for` `MODEL` | - | check it at once against this installed model |
-
-### processor list
-
-the sub-components in the cache.
-
-```
-neurobrix processor list
-```
-
 ## list
 
 List installed models.
@@ -290,7 +241,7 @@ neurobrix clean [options]
 | argument | default | description |
 |---|---|---|
 | `--store` | off | Delete the store: .nbx archives, partial downloads (.nbx.part) and unverified archives (.nbx.unverified); refused while an import downloads or checks one |
-| `--cache` | off | Delete every installed model from cache/; install artefacts, symbolic links and the processors folder are left and named; refused while neurobrix serve runs |
+| `--cache` | off | Delete every installed model from cache/; install artefacts and symbolic links are left and named; refused while neurobrix serve runs |
 | `--all` | off | Delete both store and cache |
 | `-y`, `--yes` | off | Skip confirmation prompt |
 | `--dry-run` | off | Say what would be deleted, with sizes; delete nothing |
@@ -635,7 +586,7 @@ neurobrix calibrate [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
-| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |
@@ -789,7 +740,7 @@ neurobrix drift [options]
 | `--reference-image` `REFERENCE_IMAGE` | - | Style reference image (no model of this version reads one: ignored) |
 | `--reference-audio` `REFERENCE_AUDIO` | - | Reference audio WAV path of a voice to imitate (a model with no component for it ignores it) |
 | `--speaker`, `--voice` `SPEAKER` | - | Voice or speaker preset id (tts, speech) |
-| `--language` `LANGUAGE` | - | Spoken language code or name, or auto (stt, audio_llm) |
+| `--language` `LANGUAGE` | - | Language code or name of the speech heard, or of the text spoken; auto to detect it (stt, audio_llm, tts) |
 | `--task` `{transcribe,translate}` | - | Audio task: transcribe or translate (stt) |
 | `--video` `VIDEO` | - | Input video path (video v2v) |
 | `--num-frames` `NUM_FRAMES` | - | Number of frames to generate (video) |

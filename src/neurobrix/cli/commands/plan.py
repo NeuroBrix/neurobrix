@@ -245,7 +245,6 @@ def _run_shared_plan(
     overrides: Dict[str, Any],
     hardware: Optional[str] = None,
     hw_profile: Any = None,
-    open_processors: bool = True,
     total_weights_hint: Optional[int] = None,
     live: bool = False,
 ) -> Dict[str, Any]:
@@ -260,7 +259,7 @@ def _run_shared_plan(
         planned = plan_container(
             container_or_path, req_args, execution_mode,
             hw_profile=hw_profile,
-            validate_inputs=False, replan=live, open_processors=open_processors,
+            validate_inputs=False, replan=live,
             check_execution_door=False,
         )
     except FileNotFoundError as exc:
@@ -282,7 +281,6 @@ def _plan_materialized_in_scope(
     overrides: Dict[str, Any],
     hardware: Optional[str] = None,
     hw_profile: Any = None,
-    open_processors: bool = True,
     live: bool = False,
 ) -> Dict[str, Any]:
     """Materialize the plan inputs in a temporary container and plan it (`live`: `_run_shared_plan`). The
@@ -297,7 +295,6 @@ def _plan_materialized_in_scope(
             overrides=overrides,
             hardware=hardware,
             hw_profile=hw_profile,
-            open_processors=open_processors,
             total_weights_hint=plan_inputs.get("total_weight_bytes"),
             live=live,
         )
@@ -322,7 +319,6 @@ def plan_hub_slug(
         execution_mode=execution_mode,
         overrides=overrides or {},
         hw_profile=hw_profile,
-        open_processors=False,
     )
 
 

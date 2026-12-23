@@ -1228,10 +1228,6 @@ def _remove_body(args, record):
 #: resume (`<archive>.part`, see `partial_path`), and the archives `refuse_unverified` kept aside.
 STORE_KINDS = (("archives", "*.nbx"), ("partials", "*.nbx.part"), ("unverified", "*.nbx.unverified"))
 
-#: The cache's folders that are not models, each kept by name with what it is (never by the accident of lacking a
-#: manifest).
-CACHE_KEPT = {"processors": "the processors' folder: tokenizers and processors the models share, not a model"}
-
 #: Why an entry surveyed is left: each reason a person reads, in the record's `kept` and on stderr.
 KEPT_LINK = "a symbolic link: never followed; neither the link nor its target is removed"
 KEPT_ARTEFACT = "an install artefact (a staging tree, a lock, a tree renamed aside): an install's own, never removed"
@@ -1348,8 +1344,6 @@ def _cache_kind(d: Path):
     from neurobrix.nbx.atomic_install import abandoned_removal, is_install_artifact, ownerless
     if d.is_symlink():
         return "kept", KEPT_LINK
-    if d.name in CACHE_KEPT:
-        return "kept", CACHE_KEPT[d.name]
     if ".removing." in d.name and d.is_dir() and abandoned_removal(d.name):
         return "leftover", ""
     if d.name.endswith(".lock") and ownerless(d):

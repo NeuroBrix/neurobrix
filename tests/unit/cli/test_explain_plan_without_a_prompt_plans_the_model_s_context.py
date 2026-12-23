@@ -25,7 +25,6 @@ import neurobrix.cli.commands.run as R
 import neurobrix.cli.engine_choice as engine_choice
 import neurobrix.cli.utils as cli_utils
 import neurobrix.nbx as nbx
-import neurobrix.processors as processors
 from neurobrix.cli import create_parser
 from tests.unit.decoder_facts import decoding
 
@@ -81,7 +80,6 @@ def stand_in(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "find_model", lambda m: tmp_path)
     monkeypatch.setattr(engine_choice, "choose_engine", lambda args, log: "compiled")
     monkeypatch.setattr(nbx.NBXContainer, "load", staticmethod(lambda path: _Container(tmp_path)))
-    monkeypatch.setattr(processors, "open_declared", lambda *a, **k: None)
     monkeypatch.setattr(R, "_resolve_plan_hw_profile", lambda args, mode, cache_path: SimpleNamespace(
         id="stand-in", total_vram_gb=32.0, cpu=None))
     monkeypatch.setattr(R, "request_input_config", lambda args, manifest, family, cache_path: SimpleNamespace(

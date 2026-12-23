@@ -270,7 +270,6 @@ src/neurobrix/
   triton/               Triton-branch engine (--triton)
   nbx/                  .nbx container reader
   serving/              daemon, client, OpenAI-compatible API
-  processors/           sub-components a model declares (fetched on demand)
   config/               hardware profiles, vendor files, family configs
 ```
 
