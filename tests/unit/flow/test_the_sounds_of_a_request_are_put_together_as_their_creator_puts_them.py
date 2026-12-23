@@ -117,8 +117,6 @@ def test_the_way_is_asked_of_the_container_when_there_is_more_than_one_run(creat
         _asked(tmp_path, creator, sounds, several_sounds=...)
     with pytest.raises(ContractRefusal, match="'several_sounds' = 'mixed'"):
         _asked(tmp_path, creator, sounds, several_sounds="mixed")
-    with pytest.raises(ContractRefusal, match="'several_sounds' = 'padded_sounds'"):
-        _asked(tmp_path, creator, sounds, several_sounds="padded_sounds")      # the whole mel: a way of the conformer's reader
 
 
 def test_a_sound_of_two_windows_asks_it_too(tmp_path):
@@ -167,14 +165,12 @@ def _conformer(root, **facts):
     return folder
 
 
-@SIDES
-@ORDERS
-def test_the_first_part_reads_each_sound_with_the_silence_that_completes_it(side, lengths, tmp_path, monkeypatch):
-    folder, sounds = _conformer(tmp_path, several_sounds="padded_sounds"), [_file(tmp_path, n) for n in lengths]
+def _read(side, root, monkeypatch, sounds):
+    """The reader of a sound of a request over `sounds`, its context and what it leaves the first part."""
     part = lambda sound: {"type": "audio", "path": str(sound)}   # noqa: E731
     resolved = {MESSAGES: [{"role": "user", "content": [part(sound) for sound in sounds]}]}
-    ctx = SimpleNamespace(pkg=SimpleNamespace(topology={"flow": {"type": "audio_llm"}}, cache_path=tmp_path, defaults={}),
-                          variable_resolver=SimpleNamespace(resolved=resolved), executors={}, primary_device="cpu", nbx_path_str=str(tmp_path))
+    ctx = SimpleNamespace(pkg=SimpleNamespace(topology={"flow": {"type": "audio_llm"}}, cache_path=root, defaults={}),
+                          variable_resolver=SimpleNamespace(resolved=resolved), executors={}, primary_device="cpu", nbx_path_str=str(root))
     if side == "pytorch":
         torch = pytest.importorskip("torch")
         import neurobrix.pytorch.core.flow.audio_utils as front
@@ -185,12 +181,33 @@ def test_the_first_part_reads_each_sound_with_the_silence_that_completes_it(side
         monkeypatch.setattr(front, "_nbx_device", SimpleNamespace(select=lambda d: None))
         read = front.preprocess_audio_input_np
     monkeypatch.setattr(front, "get_component_input_shape", lambda c, comp: None)
+    return lambda sound: read(ctx, {}, [{"component": "ear"}], sound), ctx, resolved
+
+
+@SIDES
+@ORDERS
+def test_the_first_part_reads_each_sound_with_the_silence_that_completes_it(side, lengths, tmp_path, monkeypatch):
+    folder, sounds = _conformer(tmp_path, several_sounds="padded_sounds"), [_file(tmp_path, n) for n in lengths]
+    read, _, resolved = _read(side, tmp_path, monkeypatch, sounds)
     facts = mel_dsp.audio_front_end(folder)
     for sound, n in zip(sounds, lengths):
-        read(ctx, {}, [{"component": "ear"}], sound)
+        read(sound)
         whole = _file(tmp_path, 32001)
         pytest.importorskip("soundfile").write(str(whole), np.pad(_wave(n), (0, 32000 - n)), 16000, subtype="FLOAT")
         assert np.array_equal(np.asarray(resolved["global.input_features"]), mel_dsp.extract_features_np(facts, str(whole))[0])
+
+
+@SIDES
+def test_a_sound_longer_than_the_window_stays_whole_beside_another(side, tmp_path, monkeypatch):
+    """Each of its windows is heard in its turn, and the sound that follows has none of them."""
+    sizes = {"type": "whisper_mel", "sample_rate": 16000, "n_fft": 400, "hop_length": 160, "n_mels": 80, "n_samples": 480000, "chunk_length": 30}
+    _conformer(tmp_path, several_sounds="apart", **sizes)
+    read, ctx, resolved = _read(side, tmp_path, monkeypatch, [_file(tmp_path, n) for n in (480800, 8080)])
+    for sound, windows in ((480800, 2), (8080, 0), (480800, 2)):
+        read(str(tmp_path / f"{sound}.wav"))
+        assert len(ctx._audio_windows or ()) == windows and tuple(resolved["global.input_features"].shape) == (1, 80, 3000)
+        if windows:
+            assert not np.array_equal(*(np.asarray(one) for one in ctx._audio_windows))
 
 
 def test_a_sound_alone_asks_nothing_of_the_others(tmp_path):

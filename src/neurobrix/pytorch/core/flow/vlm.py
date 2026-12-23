@@ -55,7 +55,7 @@ from neurobrix.core.module.sampling_contract import NoRepeatedRun
 from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a decode's bound: request, container, else the window
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
-from .vlm_placed import joined, placed_vectors, sound_vectors, visual_vectors
+from .vlm_placed import placed_vectors, sound_vectors, visual_vectors
 from neurobrix.core.flow.shared_steps import effective_sampling as _effective_sampling   # both branches read the sampling alike
 import logging
 _log = logging.getLogger(__name__)

@@ -98,10 +98,6 @@ class Mel(NamedTuple):
     real: int
 
 
-#: The ways of putting the sounds of a request together whose mel is Whisper's.
-_TOGETHER = (mel_dsp.APART, mel_dsp.PADDED_SOUNDS_OWN_FRAMES, mel_dsp.PADDED_FEATURES, mel_dsp.JOINED)
-
-
 def whisper_mels(cache_path, sounds: Sequence[Any]) -> List[List[Mel]]:
     """The runs of the tower for the `sounds` of a request (each a path, or samples at the model's rate), one list a sound:
     over its own length, or one per `n_samples` samples, as the container's `audio` block says. Runs of one request are
@@ -114,10 +110,10 @@ def whisper_mels(cache_path, sounds: Sequence[Any]) -> List[List[Mel]]:
             if len(wave) < hop:
                 raise RuntimeError(f"ZERO FALLBACK: {named(sound)} holds {len(wave)} samples, too short for a frame of {hop}.")
     runs = sum(1 if size is None else -(-len(wave) // size) for wave in waves)
-    how = mel_dsp.APART if runs < 2 else mel_dsp.several_sounds(_block(cache_path), WHERE, _TOGETHER)
+    how = mel_dsp.APART if runs < 2 else mel_dsp.several_sounds(_block(cache_path), WHERE)
     if how == mel_dsp.JOINED:
         waves = _joined_in_a_message(sounds, waves)
-    longest = max(map(len, waves)) if how == mel_dsp.PADDED_SOUNDS_OWN_FRAMES else 0
+    longest = max(map(len, waves)) if how == mel_dsp.PADDED_SOUNDS else 0
     mel = lambda samples: mel_dsp.whisper_log_mel(samples, *(facts[k] for k in _COUNTS["whisper_mel"]))
     made = []
     for wave in waves:

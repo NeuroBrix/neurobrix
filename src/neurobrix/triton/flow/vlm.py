@@ -62,7 +62,7 @@ from neurobrix.core.runtime_values import max_tokens_of, window_bound   # a deco
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, per_layer_token_table, token_table
 from .logits_head import LogitsHead
 from .table_gather import TokenRows
-from .vlm_placed import joined, placed_vectors, sound_vectors, visual_vectors
+from .vlm_placed import placed_vectors, sound_vectors, visual_vectors
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging

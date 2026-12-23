@@ -57,7 +57,7 @@ FRONT_ENDS = {
     "qwen3_vl": _grid(16, 65536, 16777216, audio=None, video=_grid(
         16, 4096, 25165824, frames=True, frame_sampling="fps_linspace", fps=2, min_frames=4, max_frames=768,
         frame_layout="<{seconds:.1f} seconds>{frame}", frame_separator="", frame_time="mean", placeholder="video")),
-    "qwen3_omni": _grid(16, 3136, 12845056, twice=_twice(3136, 12845056), background_color=[255] * 3, audio={**_WHISPER, "several_sounds": "padded_sounds_own_frames"},
+    "qwen3_omni": _grid(16, 3136, 12845056, twice=_twice(3136, 12845056), background_color=[255] * 3, audio={**_WHISPER, "several_sounds": "padded_sounds"},
                         video=_grid(16, 131072, 786432, twice=_twice(100352, 602112, total_pixels=90316800),
                                     frame_sampling="fps_floor_linspace", fps=2.0, min_frames=4, max_frames=768,
                                     frame_layout=None, placeholder="video", second_per_grid=2.0)),
