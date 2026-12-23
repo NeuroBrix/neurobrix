@@ -22,7 +22,7 @@ from neurobrix.triton.session import TritonLMSession
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
 
 # The rule and its history live in core.runtime_values.
-from neurobrix.core.runtime_values import max_tokens_of
+from neurobrix.core.runtime_values import max_tokens_of, state_the_open_bound
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 # the LM facts and the session's LM: one reader for the plan and both engines' sessions (core/runtime/lm_facts.py)
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of as session_lm_config, token_table
@@ -271,6 +271,13 @@ class TritonAutoregressiveHandler:
 
         self._private_kv = None
         self._primary_kv_cache = None
+        device_idx = parse_device_idx(self.ctx.primary_device)
+        input_ids = self._tokenize(gen_info, device_idx)
+        batch_size = input_ids.shape[0]
+        prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
+        _phase_mark("flow.tokenized", None, _mem_note)
+        if gen_info.get("type") == "autoregressive_text":        # an image is as long as its grid
+            state_the_open_bound(self.ctx, len(prompt_ids))
         session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -280,14 +287,7 @@ class TritonAutoregressiveHandler:
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
 
-        device_idx = parse_device_idx(self.ctx.primary_device)
         generator.set_generation_params(device_idx=device_idx)
-
-        input_ids = self._tokenize(gen_info, device_idx)
-        batch_size = input_ids.shape[0]
-        _phase_mark("flow.tokenized", None, _mem_note)
-
-        prompt_ids = [int(t) for t in self._read_ids_to_list(input_ids)]
         generator.set_prompt_ids(prompt_ids)
         self._refuse_oversized_reservation(len(prompt_ids))
 

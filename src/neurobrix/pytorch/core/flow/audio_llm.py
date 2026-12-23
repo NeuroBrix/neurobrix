@@ -129,7 +129,7 @@ class AudioLLMEngine(AudioLLMSteps, TorchComponentFlowHandler):
         # (core/runtime_values.max_tokens_of). A 600 s recording needs ~2,000 tokens; a fixed 448 truncated the
         # long-form transcript (2026-09-03 gate).
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
-                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
+                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
         return lm_name, dtype, device, max_tokens, sampler, eos_token_id, token_rows, context_embeds
 
     def _run_audio_ar_loop(self, audio_embeds: torch.Tensor,

@@ -140,7 +140,7 @@ class TritonAudioLLMEngine(AudioLLMSteps, ComponentFlowHandler):
         # long-form transcript (2026-09-03 gate).
         from neurobrix.core.runtime_values import max_tokens_of, window_bound
         max_tokens = decode_bound(max_tokens_of(self.ctx.variable_resolver.resolved, defaults,
-                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]))))
+                                                open_bound=lambda: window_bound(defaults, int(context_embeds.shape[1]), plan=self.ctx.plan)))
 
         _log.debug(f"   [{lm_name}] Generating tokens (max={max_tokens})...")
         start = time.perf_counter()

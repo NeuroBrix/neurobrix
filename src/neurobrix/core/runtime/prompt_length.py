@@ -229,7 +229,7 @@ def run_prompt_tokens(root: Path, prompt: str, defaults: Dict[str, Any], asked: 
     from neurobrix.core.flow.audio_utils import words_to_say
     seq_len = prompt_tokens(root, words_to_say(prompt, defaults, voice or {}), defaults, enable_thinking, system)
     if gen == "autoregressive_text" and (window := (defaults.get("lm_config") or {}).get("max_position_embeddings")):
-        from neurobrix.core.runtime_values import max_tokens_of
-        refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults)),
+        from neurobrix.core.runtime_values import max_tokens_of, window_bound
+        refuse_past_reach("this prompt needs", seq_len, int(max_tokens_of({"global.max_tokens": asked}, defaults, open_bound=lambda: window_bound(defaults, seq_len))),
                           "the model", int(window), "its context window; shorten the prompt or lower --max-tokens")
     return seq_len

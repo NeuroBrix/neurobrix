@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from neurobrix.pytorch.core.module.autoregressive.generator import AutoregressiveGenerator
 from neurobrix.core.flow.base import FlowHandler, FlowContext, register_flow
 from neurobrix.core.runtime.lm_facts import head_component, lm_component, lm_config_of, token_table
+from neurobrix.core.runtime_values import state_the_open_bound
 from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
@@ -1065,6 +1066,15 @@ class AutoregressiveHandler(FlowHandler):
             sync_plan(self.ctx.plan)
 
         _mem_note = _phase_mem_note      # module-level: the session stamps use it too
+        device = self._parse_device()
+        input_ids = self._tokenize(gen_info, device)
+        batch_size = input_ids.shape[0]
+        _phase_mark("flow.tokenized", None, _mem_note)
+        # Pass prompt token IDs to generator for repetition penalty context.
+        # HuggingFace penalizes tokens from BOTH prompt and generated text.
+        prompt_ids = [int(t) for t in input_ids[0].tolist()]
+        if gen_type == "autoregressive_text":        # an image is as long as its grid
+            state_the_open_bound(self.ctx, len(prompt_ids))
         session = self._create_session()
         self._active_session = session
         _phase_mark("flow.session.created", _dev_sync, _mem_note)
@@ -1073,14 +1083,7 @@ class AutoregressiveHandler(FlowHandler):
                                                        self.ctx.modules.get("tokenizer"))
         generator.constraint = self.ctx.constraint          # the request's decode constraint, or None
         claim_the_executor(self.ctx, session, generator)
-        device = self._parse_device()
         generator.set_generation_params(device=torch.device(device))
-        input_ids = self._tokenize(gen_info, device)
-        batch_size = input_ids.shape[0]
-        _phase_mark("flow.tokenized", None, _mem_note)
-        # Pass prompt token IDs to generator for repetition penalty context.
-        # HuggingFace penalizes tokens from BOTH prompt and generated text.
-        prompt_ids = [int(t) for t in input_ids[0].tolist()]
         generator.set_prompt_ids(prompt_ids)
         _dev_sync()
         # A serving session's cache already holds the positions its ids match (core/state/kv_session.py); only the

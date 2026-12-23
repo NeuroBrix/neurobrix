@@ -180,7 +180,7 @@ class TritonDualAREngine(StatesThePrefilledIds, ComponentFlowHandler):
         # The bound: the request's, else the container's; a null (the creator decodes to its max_seq_len) is the
         # window the prompt leaves (contract 2.7.3, amendment 7, fish-speech inference.py:264-266)
         max_tokens = decode_bound(max_tokens_of(_ov, defaults,
-                                                open_bound=lambda: window_bound(defaults, len(prompt_ids))))
+                                                open_bound=lambda: window_bound(defaults, len(prompt_ids), plan=self.ctx.plan)))
         _log.debug(f"   [{comp_name}] DualAR generation (max_tokens={max_tokens})...")
 
         # the slow head emits only the semantic codebook_size ids or a stop id (contract 2.7.5)
