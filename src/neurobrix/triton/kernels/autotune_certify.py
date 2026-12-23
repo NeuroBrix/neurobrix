@@ -1044,11 +1044,21 @@ def shipped_unit_runs(runs: list, shipped: Optional[Dict[str, Any]], what: str) 
     return same[:1]
 
 
+def _times(state: Dict[str, Any], remade: bool, chosen_with: Optional[str]) -> Dict[str, Any]:
+    """The proof's times and how they were taken. A proof without `timer` was timed with the host's submission inside: its
+    result is right and it is served; its setting is the fastest only where the kernel is long."""
+    return {"best_ms": state["best_ms"], "second_ms": state["second_ms"], "candidates": state["candidates"],
+            "accepted": state["accepted"], "benched": state["benched"], "could_not_run": len(state["unrun"]),
+            "seconds": {"oracle": state.get("t_oracle"), "runs": state.get("t_runs"), "bench": state.get("t_bench")},
+            "timer": H.timer(), **({"setting_timer": chosen_with} if remade else {})}
+
+
 def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
                 card_bytes: Optional[int] = None, unified: bool = False,
                 num_stages: Optional[Tuple[int, ...]] = None, budget_bytes: Optional[int] = None,
                 floor_bytes: int = 0, only_config: Optional[Dict[str, Any]] = None,
-                reproven_from: Optional[str] = None, keep_unit: Any = _CHOOSE_UNIT) -> Dict[str, Any]:
+                reproven_from: Optional[str] = None, keep_unit: Any = _CHOOSE_UNIT,
+                chosen_with: Optional[str] = None) -> Dict[str, Any]:
     """Run every candidate of `tuner` on this key's inputs, compare each to the
     fp64 oracle, exclude beyond `tolerance`, time the rest; the entry (config,
     proof, excluded) for the directory. Raises when nothing survives.
@@ -1062,7 +1072,8 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
     candidates are THAT one configuration: the oracle and one timing under the
     witness - a certificate made under a retired code generator is re-PROVEN, not
     re-swept (the owner, 2026-09-29 01:37, release-decisions); the proof then
-    carries `reproven_from`, the generator label it was first proven under.
+    carries `reproven_from`, the generator label it was first proven under, and `setting_timer`, the timer that chose
+    the configuration (`chosen_with`, `setting_timer` of the stored certificate): None is the one that held the host's time.
 
     With `keep_unit` (the shipped matrix-unit tile, `unit_tile`, or None for a certification naming none) the unit is
     proven as shipped (`shipped_unit_runs`): that tile alone, never a new choice by timing."""
@@ -1260,12 +1271,7 @@ def certify_key(qual: str, tuner, key: tuple, tolerance: float, rng, bench=None,
              "fp16_contract": bool(state.get("contract", False)),   # the context the key was formed under
              "launch_deviations": [float(d) for d in state.get("launch_deviations", [state.get("deviation")])],
              "deviation": state["deviation"], "tolerance": tolerance, "oracle": state.get("oracle", ORACLE), "machine": _machine(),
-             "best_ms": state["best_ms"], "second_ms": state["second_ms"], "candidates": state["candidates"],
-             "accepted": state["accepted"], "benched": state["benched"], "could_not_run": len(state["unrun"]),
-             "seconds": {"oracle": state.get("t_oracle"), "runs": state.get("t_runs"), "bench": state.get("t_bench")},
-             # how the times were taken. A proof without it was timed with the host's submission inside: its result
-             # is right and it is served; its setting is the fastest only where the kernel is long
-             "timer": H.timer(),
+             **_times(state, only_config is not None, chosen_with),
              # The stability regime this sweep was measured under: the machine's
              # clock is in `machine.clocks_mhz` (a held lock, NVIDIA), and the
              # witness is here (a proven drift, Apple). One of the two is present
@@ -1978,12 +1984,18 @@ def _stored_head(qual, ktext, entries, reprove_from, reprove_generator, certifyi
     return stored, C.reproof_source(stored, running)
 
 
+def setting_timer(cert: Dict[str, Any]) -> Optional[str]:
+    """The timer whose times chose `cert`'s configuration: its own sweep's, or, for a re-proof, the first one's."""
+    proof = cert.get("proof") or {}
+    return proof["setting_timer"] if "setting_timer" in proof else proof.get("timer")
+
+
 def _reprove_stored(qual, tuner, key, tol, rng, stored, stored_label, common, summary):
     """The re-prove of one key that never sweeps (an epoch re-prove, `--reprove-only`): the stored configuration alone, its unit tile kept; a failure, or a configuration
     or tile that is not the stored one, is raised to the loop's handlers and noted for the full recertification -
     never swept here."""
     entry = certify_key(qual, tuner, key, tol, rng, only_config=stored["config"],
-                        reproven_from=stored_label, keep_unit=unit_tile(stored), **common)
+                        reproven_from=stored_label, keep_unit=unit_tile(stored), chosen_with=setting_timer(stored), **common)
     if entry.get("config") != stored["config"]:
         raise RuntimeError(f"the re-proven configuration {entry.get('config')} is not the stored one {stored['config']}")
     if unit_tile(entry) != unit_tile(stored):
@@ -1997,7 +2009,8 @@ def _reprove_or_sweep(qual, tuner, key, tol, rng, stored, stored_label, common, 
     proven again by the oracle and one timing; swept only where it fails the oracle (a drift or a refusal by size is
     raised for the retry pass, never swept)."""
     try:
-        entry = certify_key(qual, tuner, key, tol, rng, only_config=stored["config"], reproven_from=stored_label, **common)
+        entry = certify_key(qual, tuner, key, tol, rng, only_config=stored["config"], reproven_from=stored_label,
+                            chosen_with=setting_timer(stored), **common)
         summary["reproven"] = summary.get("reproven", 0) + 1
         return entry
     except (UnreachableCensusKey, H.KeyTooLargeForClass, WitnessDrift):
@@ -2071,7 +2084,7 @@ def _prove(qual, tuner, key, tol, rng, common, summary, log, dtype, owed, stored
     if owed is not None:
         entry = certify_key(qual, tuner, key, tol, rng, only_config=owed["config"],
                             reproven_from=f"the unit measured beside the FMA configuration proven "
-                                          f"{owed.get('proof', {}).get('date', '?')}", **common)
+                                          f"{owed.get('proof', {}).get('date', '?')}", chosen_with=setting_timer(owed), **common)
         summary["unit_owed"] = summary.get("unit_owed", 0) + 1
         return entry
     if stored_only:

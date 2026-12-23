@@ -15,8 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Certifying a matrix product times what its launch can run.** Where the hardware's matrix unit takes the product, only its
   own tiles are timed: the settings of the kernel it replaces were timed too, 17 of 19 candidates for a 16-bit product on a V100.
   A product with a single tile has nothing to choose and asks for no certified setting.
-- **Far fewer settings to certify for matrix products**: their lengths are classed by a measured fraction of an octave. The
-  tables hold 5334 product keys where they held 13268 (V100) and 3541 product keys where they held 12528 (M4 Pro).
+- **Far fewer settings to certify**: each kernel family classes its lengths by the fraction of an octave it was measured to
+  need. For the matrix products, norms, softmax, reductions and paged decodes the tables hold 7549 keys where they held 19052
+  (V100 16 GB) and 5928 where they held 17392 (M4 Pro).
+- **A certificate says how its times were taken** (`proof.timer`): on the device alone, where they held the host's submission.
+  A certificate without it is still served.
+- A census that walks a decode meets every class of every ladder: it stepped to the farthest class end and missed short ones.
 - Long prompts are no longer truncated silently to `tokenizer_config.model_max_length`: every door (CLI, `/v1/completions`, `/v1/chat/completions`, `--turns`, image, sound, voice) on both engines checks the full rendered prompt against `lm_config.max_position_embeddings` and refuses excess length by name, while diffusion text encoders keep their declared truncation and warn when a prompt is cut.
 - An upscaler is planned at the size its network receives: the image with the border its creator adds, or the creator's
   patch when the network runs over patches. `serve` loads one: no image is known at that moment, and it was refused for

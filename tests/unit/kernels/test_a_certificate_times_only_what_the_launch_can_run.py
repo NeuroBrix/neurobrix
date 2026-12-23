@@ -90,11 +90,19 @@ def test_a_launch_the_rule_leaves_to_the_kernel_times_its_configurations(certify
     assert _Launch.timed == ["b", "c"] and _Launch.ran == ["a", "b", "c", "final c"]
     assert entry["config"] == "c" and entry["proof"]["best_ms"] == 4.0
     assert "unit" not in entry and "unit_measured" not in entry["proof"]
+    assert entry["proof"]["timer"] == AC.H.timer() and "setting_timer" not in entry["proof"]
+
+
+@pytest.mark.parametrize("proof, chose", [
+    ({}, None), ({"timer": "t2"}, "t2"), ({"timer": "t2", "setting_timer": None}, None), ({"timer": "t3", "setting_timer": "t2"}, "t2")])
+def test_a_proof_made_again_keeps_the_name_of_the_timer_that_chose_its_setting(proof, chose):
+    assert AC.setting_timer({"proof": proof}) == chose
 
 
 def test_a_proof_made_again_times_the_shipped_tile_alone(certify):
     entry = certify([(WIDE, lambda: 3.0), (NARROW, lambda: 2.0)], only_config="c", keep_unit=WIDE)
     assert _Launch.timed == [] and _Launch.ran == ["c", "final c"]
+    assert entry["proof"]["timer"] == AC.H.timer() and entry["proof"]["setting_timer"] is None, "its choice is the old timer's"
     assert entry["unit"]["tile"] == WIDE and len(entry["proof"]["unit_measured"]["tiles"]) == 1
 
 
