@@ -112,9 +112,6 @@ def run_vace_preparation_task(
     *,
     mode: str = "compiled",
     device: str = "cpu",
-    container_resolver: Optional[Callable[[str, Any], Path]] = None,
-    run_container_fn: Optional[Callable[..., Dict[str, Any]]] = None,
-    output_dir: Optional[Path] = None,
 ) -> Tuple[List[np.ndarray], Optional[float], bool, Path]:
     """Execute a VACE `prepared_by[control_task]` pipeline sequentially and write its control media."""
     entry = resolve_prepared_by_task(cache_path, topology, model, control_task)
@@ -129,8 +126,8 @@ def run_vace_preparation_task(
             )
         prepared_frames = compute_opencv_bgr_to_grey(frames_rgb)
     else:
-        resolver = container_resolver or resolve_companion_container
-        runner = run_container_fn or _run_one_preparer_container
+        resolver = resolve_companion_container
+        runner = _run_one_preparer_container
         boxes_per_frame: Optional[List[np.ndarray]] = None
         prepared_frames = []
         containers = entry["containers"]
@@ -160,7 +157,7 @@ def run_vace_preparation_task(
                 f"ZERO FALLBACK: prepared_by.{control_task} produced no prepared control frames."
             )
 
-    out_root = output_dir or Path(tempfile.mkdtemp(prefix="nbx_vace_prep_"))
+    out_root = Path(tempfile.mkdtemp(prefix="nbx_vace_prep_"))
     suffix = ".mp4" if is_video else ".png"
     out_path = out_root / f"prepared_{control_task}{suffix}"
     write_preparation_media(prepared_frames, out_path, fps=fps, is_video=is_video)
@@ -191,6 +188,11 @@ def apply_vace_control_task(
     if is_vid:
         return str(out_path)
     from neurobrix.core.module.vision.photo import read_photo
-    arr = np.asarray(read_photo(str(out_path), False), dtype=np.float32) / 127.5 - 1.0
+    from PIL import Image
+    pil = read_photo(str(out_path), False)
+    th, tw = int(inputs.get("global.height") or 0), int(inputs.get("global.width") or 0)
+    if th > 0 and tw > 0 and pil.size != (tw, th):
+        pil = pil.resize((tw, th), Image.BICUBIC)
+    arr = np.asarray(pil, dtype=np.float32) / 127.5 - 1.0
     inputs["global.image"] = np.ascontiguousarray(arr.transpose(2, 0, 1)[None, :, None])
     return video_path

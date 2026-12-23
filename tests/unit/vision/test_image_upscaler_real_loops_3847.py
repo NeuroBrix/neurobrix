@@ -334,13 +334,13 @@ def test_real_image_loops_sana_flex_zimage_scheduler_isolation(tmp_path):
 
 @pytest.mark.skipif(not _HAS_NBXTENSOR, reason="Triton/nbxtensor-only test")
 def test_triton_stream_and_cfg_pag_text_mask():
-    """Verifies QA Image #4 (Triton PAG [neg, pos, pos] + unguided_state), #12 (text_mask), #19 (nbxtensor run stream)."""
+    """Verifies QA Image #4 (Triton PAG [neg, pos, pos] + unguided_state), #12 (text_mask), #19 (nbxtensor run stream) on CPU via HostTensor."""
+    from tests.unit.host_tensor import HostTensor, cat as host_cat
     from neurobrix.triton.cfg.engine import TritonCFGEngine
     from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler
-
-    # #19: Triton _draw_run_stream_like uses nbxtensor.random.next_normal (exact parity with creator)
     from nbxtensor.random import set_run_seed as tr_set_run_seed
-    like_tr = nt.Tensor.from_numpy(np.zeros((1, 4, 4, 4), dtype=np.float32), device="cpu")
+
+    like_tr = HostTensor(np.zeros((1, 4, 4, 4), dtype=np.float32))
     tr_set_run_seed(42)
     a = TritonIterativeProcessHandler._draw_run_stream_like((2, 4, 4, 4), like_tr).numpy()
     tr_set_run_seed(42)
@@ -355,12 +355,12 @@ def test_triton_stream_and_cfg_pag_text_mask():
         assert np.allclose(a, pt_a, atol=1e-6)
 
     # #4: PAG batching is [neg, pos, pos] and unguided_state is [unguided, guided]
-    neg = nt.Tensor.from_numpy(np.zeros((1, 2, 4), dtype=np.float32), device="cpu")
-    pos = nt.Tensor.from_numpy(np.ones((1, 2, 4), dtype=np.float32), device="cpu")
-    cur = nt.Tensor.from_numpy(np.full((1, 4, 2, 2), 2.0, dtype=np.float32), device="cpu")
-    ung = nt.Tensor.from_numpy(np.full((1, 4, 2, 2), 9.0, dtype=np.float32), device="cpu")
-    bh, bs = TritonCFGEngine._batch_guidance_tensors(neg, pos, cur, None, 3, 2.0, nt.cat)
+    neg = HostTensor(np.zeros((1, 2, 4), dtype=np.float32))
+    pos = HostTensor(np.ones((1, 2, 4), dtype=np.float32))
+    cur = HostTensor(np.full((1, 4, 2, 2), 2.0, dtype=np.float32))
+    ung = HostTensor(np.full((1, 4, 2, 2), 9.0, dtype=np.float32))
+    bh, bs = TritonCFGEngine._batch_guidance_tensors(neg, pos, cur, None, 3, 2.0, host_cat)
     bh_np = bh.numpy()
     assert bh_np.shape[0] == 3 and np.allclose(bh_np[0], 0.0) and np.allclose(bh_np[1], 1.0) and np.allclose(bh_np[2], 1.0)
-    _, bs_ref = TritonCFGEngine._batch_guidance_tensors(neg, pos, cur, ung, 2, None, nt.cat)
+    _, bs_ref = TritonCFGEngine._batch_guidance_tensors(neg, pos, cur, ung, 2, None, host_cat)
     assert np.allclose(bs_ref.numpy()[0], 9.0) and np.allclose(bs_ref.numpy()[1], 2.0)

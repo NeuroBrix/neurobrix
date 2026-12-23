@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from nbxtensor import DType, Tensor
-from nbxtensor.random import next_normal, next_uniform
+from nbxtensor.random import next_normal, next_uniform, set_run_seed
 
 
 def normal(shape: Sequence[int], dtype: DType, device: Any = None) -> Tensor:

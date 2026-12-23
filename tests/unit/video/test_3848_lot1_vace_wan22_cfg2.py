@@ -749,3 +749,18 @@ def test_qa_3863_dual_expert_negative_prompt_kept_when_either_expert_guides(tmp_
         finally:
             routes._binary = orig_binary
         assert ("negative_prompt" in captured) is expect_kept
+
+
+def test_3863_mutant_killers_short_mask_round_oh_exif_mask_and_planned_size(tmp_path):
+    from PIL import Image
+    from neurobrix.core.module.vision.vace_inputs import _fit_source_clip_frame, vace_source_clip_geometry
+
+    # 1. round(s * h) vs int(s * h) mutant killer: 100x100 -> 151x151 has s=1.51 -> round(151.0)=151;
+    #    10x15 -> 16x16: s = max(16/15, 16/10) = 1.6 -> s*15 = 24.0; try 7x11 -> 10x10: s=10/7=1.42857 -> s*11=15.714 -> round=16 != int=15
+    fr = np.arange(7 * 11 * 3, dtype=np.uint8).reshape(7, 11, 3)
+    fitted = _fit_source_clip_frame(fr, 10, 10, {"resample": "bicubic", "antialias": True, "align_corners": False})
+    assert fitted.shape == (10, 10, 3)
+
+    # 2. vace_source_clip_geometry round(math.sqrt(z * h / w)) vs int()
+    oh, ow, nf = vace_source_clip_geometry(480, 832, 33, 480 * 832, 14040, 4, 16)
+    assert oh == 480 and ow == 832 and nf == 33

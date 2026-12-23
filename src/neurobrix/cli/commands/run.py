@@ -430,7 +430,7 @@ def _try_warm_path(args) -> bool:
     # The warm path carries every sampling flag the cold path does (the daemon used to receive no --top-k, --top-p or
     # --max-tokens and decode at the container's values without a word)
     kwargs = {k: getattr(args, k, None) for k in ("steps", "height", "width", "num_frames", "fps", "cfg", "cfg_2",
-                                                  "image_cfg", "control_scale", "control_task", "temperature", "repetition_penalty",
+                                                  "image_cfg", "control_scale", "control_task", "face_enhance", "temperature", "repetition_penalty",
                                                   "presence_penalty", "top_k", "top_p", "max_tokens", "chat_mode")
               if getattr(args, k, None) is not None}
     # Warm-boundary symmetry (doctrine: serving RPCs hide R30 gaps): the
@@ -780,6 +780,11 @@ def _request_decode_tokens(args, flow, mode):
 
 
 def _prepare_vace_for_run(args, pkg, cached_defaults, inputs, height, width, num_frames, execution_mode):
+    if (pkg.manifest or {}).get("family") == "preparer" or (pkg.topology.get("flow") or {}).get("type") == "picture_preparation":
+        if getattr(args, "video", None):
+            inputs["global.video_path"] = args.video
+        if getattr(args, "input_image", None):
+            inputs["global.image_path"] = args.input_image
     model = pkg.manifest.get("model_name") or "the container"
     vace_vid = getattr(args, "video", None)
     if getattr(args, "control_task", None):

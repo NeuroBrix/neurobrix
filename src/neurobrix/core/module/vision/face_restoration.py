@@ -15,7 +15,7 @@ def _cv2():
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal
-from neurobrix.core.module.vision.picture_preparation import cv2_interp, nms_boxes, round_to_u8
+from neurobrix.core.module.vision.picture_preparation import cv2_interp, nms_boxes, require_keys, round_to_u8
 
 _log = logging.getLogger(__name__)
 
@@ -37,12 +37,6 @@ _STEP_REQUIRED: Dict[str, Tuple[str, ...]] = {
 }
 
 
-def _require_keys(obj: Mapping[str, Any], keys: Sequence[str], *, where: str) -> None:
-    for k in keys:
-        if k not in obj:
-            raise ContractRefusal(f"ZERO FALLBACK (red line 23): missing required key '{k}' in {where}.")
-
-
 def parse_face_restoration_spec(topology: Mapping[str, Any], model: str = "the container") -> Dict[str, Any]:
     """Validate and return `topology.flow.face_restoration` per Amendment 69 (contract f1cd0a09)."""
     flow = topology.get("flow") if isinstance(topology, Mapping) else None
@@ -53,23 +47,22 @@ def parse_face_restoration_spec(topology: Mapping[str, Any], model: str = "the c
     for step, req in _STEP_REQUIRED.items():
         if not isinstance(spec.get(step), Mapping):
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): missing required block '{step}' in {where}.")
-        _require_keys(spec[step], req, where=f"{where}.{step}")
+        require_keys(spec[step], req, where=f"{where}.{step}")
     return spec
 
 
 def parse_face_enhancement_spec(
     topology: Mapping[str, Any],
-    model: str = "the container",
 ) -> Optional[Dict[str, Any]]:
     """Return `topology.flow.face_enhancement` (`{container, default}`), or None when undeclared."""
     flow = topology.get("flow") if isinstance(topology, Mapping) else None
     if not isinstance(flow, Mapping) or flow.get("face_enhancement") is None:
         return None
     fe = flow["face_enhancement"]
-    where = f"{model} topology.flow.face_enhancement"
+    where = "topology.flow.face_enhancement"
     if not isinstance(fe, Mapping):
         raise ContractRefusal(f"ZERO FALLBACK: {where} must be a mapping.")
-    _require_keys(fe, ("container", "default"), where=where)
+    require_keys(fe, ("container", "default"), where=where)
     if not isinstance(fe["container"], str) or not fe["container"]:
         raise ContractRefusal(f"ZERO FALLBACK: {where}.container must be a non-empty string.")
     if not isinstance(fe["default"], bool):
@@ -350,12 +343,11 @@ def run_face_enhancement_companion(
     mode: str = "compiled",
     device: str = "cpu",
     seed: Optional[int] = None,
-    model: str = "the container",
     container_resolver: Optional[Callable[[str, Any], Any]] = None,
     run_container_fn: Optional[Callable[..., np.ndarray]] = None,
 ) -> np.ndarray:
     """Apply `flow.face_enhancement` when requested (strictly opt-in; zero load when off; OOM propagates)."""
-    fe = parse_face_enhancement_spec(upscaler_topology, model=model)
+    fe = parse_face_enhancement_spec(upscaler_topology)
     if fe is None:
         return bg_im
     active = fe["default"] if requested is None else bool(requested)

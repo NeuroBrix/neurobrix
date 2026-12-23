@@ -1,27 +1,23 @@
 """PyTorch Flow Handler for `flow.type: face_restoration` (Amendment 69)."""
 from __future__ import annotations
 
+from typing import Callable, List, Optional
+
 import numpy as np
 
 from neurobrix.core.flow.base import ComponentFlowHandler, register_flow
 from neurobrix.core.flow.face_restoration_steps import FaceRestorationSteps
-from neurobrix.core.memory.manager import release_flow_memory
+from neurobrix.core.module.vision.face_restoration import FACE_NOISE_SIZES
+from neurobrix.pytorch.core.flow.picture_preparation import PyTorchVisionFlowIO
 
 
 @register_flow("face_restoration")
-class FaceRestorationHandler(FaceRestorationSteps, ComponentFlowHandler):
+class FaceRestorationHandler(PyTorchVisionFlowIO, FaceRestorationSteps, ComponentFlowHandler):
     """PyTorch-branch face restoration flow handler."""
 
-    def _to_device_tensor(self, arr: np.ndarray, comp_name: str):
+    def _make_noise_drawer(self, seed: Optional[int]) -> Callable[[], List[np.ndarray]]:
         import torch
-        dt = self.ctx.compute_dtype(comp_name)
-        t = torch.from_numpy(np.ascontiguousarray(arr, dtype=np.float32))
-        return t.to(device=self.ctx.primary_device, dtype=dt)
-
-    def _to_host_numpy(self, tensor) -> np.ndarray:
-        if isinstance(tensor, np.ndarray):
-            return np.asarray(tensor, dtype=np.float32)
-        return tensor.detach().float().cpu().numpy()
-
-    def _release_memory(self) -> None:
-        release_flow_memory(self.ctx.primary_device)
+        from neurobrix.pytorch import run_stream
+        if seed is not None:
+            run_stream.set_run_seed(int(seed))
+        return lambda: [run_stream.next_normal((1, 1, s, s), torch.float32).numpy() for s in FACE_NOISE_SIZES]

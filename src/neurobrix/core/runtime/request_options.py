@@ -109,6 +109,8 @@ def installed_model(cache_path: Any, manifest: Mapping[str, Any]) -> Model:
 
 
 def _takes_an_image(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family in ("preparer", "restorer"):
+        return True
     if _folds_a_clip(m) and bool(given.get("video")):
         return False
     if m.family == "upscaler":
@@ -135,6 +137,8 @@ def _is_pulled_by_its_images(m: Model, given: Mapping[str, Any]) -> bool:
 
 
 def _starts_from_a_video(m: Model, given: Mapping[str, Any]) -> bool:
+    if m.family == "preparer" or m.flow.get("type") == "picture_preparation":
+        return True
     from neurobrix.core.runtime.resolution.i2v_spec import told_apart_from_the_noise
     return _has_vae_encoder(m, given) and not (m.family == "video" and told_apart_from_the_noise(m.cache_path, m.topology, m.name))
 

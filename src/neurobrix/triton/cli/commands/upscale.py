@@ -100,6 +100,7 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
     from pathlib import Path as _Path
     from neurobrix.core.module.vision.upscale_pipeline import VIDEO_EXTENSIONS, extract_tile_overrides, extract_upscale_options, run_upscale_path
     _up_opts = extract_upscale_options(args)
+    _up_opts["mode"] = execution_mode
     _in_p = _Path(args.input)
     from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io as _needs_adv_io
     from neurobrix.core.module.vision.upscale_patches import tiling_of as _tiling_of
@@ -107,6 +108,7 @@ def cmd_upscale(args, execution_mode: str, cli_ops):
         _in_p.is_dir() or _in_p.suffix.lower() in VIDEO_EXTENSIONS
         or bool((_tiling_of(pkg.cache_path) or {}).get("pre_pad"))
         or any(_up_opts.get(k) is not None for k in ("outscale", "alpha_upsampler", "ext", "fps", "input_video", "pre_pad", "pad_size"))
+        or bool(_up_opts.get("face_enhance"))
         or (_in_p.is_file() and _needs_adv_io(_in_p))
     )
     log.debug(f"[4/4] Running upscale ({execution_mode})...")

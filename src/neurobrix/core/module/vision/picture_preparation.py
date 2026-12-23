@@ -68,7 +68,7 @@ def round_to_u8(arr: np.ndarray, rounding: Any, *, where: str = "flow.preparatio
     )
 
 
-def _require_keys(obj: Mapping[str, Any], keys: Sequence[str], *, where: str) -> None:
+def require_keys(obj: Mapping[str, Any], keys: Sequence[str], *, where: str) -> None:
     for k in keys:
         if k not in obj:
             raise ContractRefusal(f"ZERO FALLBACK (red line 23): missing required key '{k}' in {where}.")
@@ -81,7 +81,7 @@ def parse_preparation_spec(topology: Mapping[str, Any], model: str = "the contai
         raise ContractRefusal(f"ZERO FALLBACK (red line 23): {model} topology.flow.preparation is required.")
     prep = dict(flow["preparation"])
     where = f"{model} topology.flow.preparation"
-    _require_keys(prep, ("pictures", "channel_order", "fit", "divide", "mean", "std", "gives"), where=where)
+    require_keys(prep, ("pictures", "channel_order", "fit", "divide", "mean", "std", "gives"), where=where)
     if prep["pictures"] not in (1, 2):
         raise ContractRefusal(f"ZERO FALLBACK: {where}.pictures must be 1 or 2, got {prep['pictures']!r}.")
     if prep["channel_order"] not in ("rgb", "bgr"):
@@ -96,7 +96,7 @@ def parse_preparation_spec(topology: Mapping[str, Any], model: str = "the contai
             raise ContractRefusal(
                 f"ZERO FALLBACK: unknown {where}.fit[{idx}].method {method!r}; expected one of {sorted(_FIT_REQUIRED)}."
             )
-        _require_keys(step, _FIT_REQUIRED[method], where=f"{where}.fit[{idx}] ({method})")
+        require_keys(step, _FIT_REQUIRED[method], where=f"{where}.fit[{idx}] ({method})")
     gives = prep["gives"]
     if not isinstance(gives, Mapping) or "method" not in gives:
         raise ContractRefusal(f"ZERO FALLBACK: {where}.gives must be a mapping with 'method'.")
@@ -105,7 +105,7 @@ def parse_preparation_spec(topology: Mapping[str, Any], model: str = "the contai
         raise ContractRefusal(
             f"ZERO FALLBACK: unknown {where}.gives.method {gmethod!r}; expected one of {sorted(_GIVES_REQUIRED)}."
         )
-    _require_keys(gives, _GIVES_REQUIRED[gmethod], where=f"{where}.gives ({gmethod})")
+    require_keys(gives, _GIVES_REQUIRED[gmethod], where=f"{where}.gives ({gmethod})")
     return prep
 
 
@@ -121,7 +121,7 @@ def parse_prepared_by(spec: Mapping[str, Any], model: str = "the container") -> 
         if not isinstance(entry, Mapping):
             raise ContractRefusal(f"ZERO FALLBACK: {model} prepared_by.{task} must be a mapping.")
         where = f"{model} prepared_by.{task}"
-        _require_keys(entry, ("containers", "draws", "computes"), where=where)
+        require_keys(entry, ("containers", "draws", "computes"), where=where)
         has_containers = bool(entry["containers"])
         has_computes = entry["computes"] is not None
         if has_containers == has_computes:

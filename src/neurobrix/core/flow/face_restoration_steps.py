@@ -1,11 +1,11 @@
 """Shared torch-free execution steps for `flow.type: face_restoration` (Amendment 69).
 
 Subclassed by `pytorch/core/flow/face_restoration.py` and `triton/flow/face_restoration.py`,
-which supply only `_to_device_tensor`, `_to_host_numpy`, and `_release_memory`.
+which supply `_to_device_tensor`, `_to_host_numpy`, `_arm_face_stream`, `_draw_face_noises`, and `_release_memory`.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -24,13 +24,35 @@ class FaceRestorationSteps:
     def _to_host_numpy(self, tensor: Any) -> np.ndarray:
         raise NotImplementedError
 
+    def _make_noise_drawer(self, seed: Optional[int]):
+        raise NotImplementedError
+
     def _release_memory(self) -> None:
         raise NotImplementedError
+
+    def _read_single_output(self, comp_name: str) -> np.ndarray:
+        resolved = self.ctx.variable_resolver.resolved
+        comp_cfg = (self.ctx.pkg.topology.get("components") or {}).get(comp_name) or {}
+        iface = comp_cfg.get("interface") or {}
+        out_names = [n for n in (comp_cfg.get("outputs") or iface.get("outputs") or []) if n]
+        for n in out_names:
+            val = resolved.get(f"{comp_name}.{n}")
+            if val is not None:
+                return self._to_host_numpy(val)
+        out = self._get_component_output(comp_name)
+        if out is None:
+            raise RuntimeError(f"ZERO FALLBACK: face_restoration component {comp_name!r} produced no output.")
+        if isinstance(out, dict):
+            out = next(iter(out.values()))
+        elif isinstance(out, (tuple, list)):
+            out = out[0]
+        return self._to_host_numpy(out)
 
     def _read_detector_outputs(self, comp_name: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         resolved = self.ctx.variable_resolver.resolved
         comp_cfg = (self.ctx.pkg.topology.get("components") or {}).get(comp_name) or {}
-        out_names = [n for n in (comp_cfg.get("outputs") or []) if n]
+        iface = comp_cfg.get("interface") or {}
+        out_names = [n for n in (comp_cfg.get("outputs") or iface.get("outputs") or []) if n]
         if len(out_names) >= 3:
             vals = [resolved.get(f"{comp_name}.{n}") for n in out_names[:3]]
             if all(v is not None for v in vals):
@@ -66,10 +88,7 @@ class FaceRestorationSteps:
             resolved[f"{rest_comp}.noise.{idx}"] = nt
             resolved[f"global.face_noise.{idx}"] = nt
         self._execute_component(rest_comp, "forward", None)
-        out = self._get_component_output(rest_comp)
-        if out is None:
-            raise RuntimeError(f"ZERO FALLBACK: face restorer {rest_comp!r} produced no output.")
-        return self._to_host_numpy(out[0] if isinstance(out, (tuple, list)) else out)
+        return self._read_single_output(rest_comp)
 
     def _run_parser(self, parse_comp: str, face_in: np.ndarray) -> np.ndarray:
         resolved = self.ctx.variable_resolver.resolved
@@ -78,10 +97,7 @@ class FaceRestorationSteps:
         resolved[f"{parse_comp}.image"] = t
         resolved["global.restored_face"] = t
         self._execute_component(parse_comp, "forward", None)
-        out = self._get_component_output(parse_comp)
-        if out is None:
-            raise RuntimeError(f"ZERO FALLBACK: face parser {parse_comp!r} produced no output.")
-        return self._to_host_numpy(out[0] if isinstance(out, (tuple, list)) else out)
+        return self._read_single_output(parse_comp)
 
     def execute(self) -> Dict[str, Any]:
         topology = self.ctx.pkg.topology
@@ -96,6 +112,7 @@ class FaceRestorationSteps:
             if c not in self.ctx.executors:
                 raise RuntimeError(f"ZERO FALLBACK: face_restoration component {c!r} has no executor.")
         seed = resolved.get("global.seed")
+        drawer = resolved.get("global.face_noise_drawer") or self._make_noise_drawer(int(seed) if seed is not None else None)
         try:
             result = run_face_restoration_pipeline(
                 orig_im, bg_im, float(outscale), spec,
@@ -103,7 +120,7 @@ class FaceRestorationSteps:
                 run_restorer=lambda x, ns: self._run_restorer(rest_comp, x, ns),
                 run_parser=lambda x: self._run_parser(parse_comp, x),
                 seed=int(seed) if seed is not None else None,
-                noise_drawer=resolved.get("global.face_noise_drawer"),
+                noise_drawer=drawer,
             )
         finally:
             if not self.ctx.persistent_mode:

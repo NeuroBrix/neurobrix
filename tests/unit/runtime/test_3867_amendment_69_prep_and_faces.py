@@ -270,7 +270,7 @@ def test_face_restoration_v3_fixes_noises_default_false_and_oom(caplog):
         )
 
 
-def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp_path):
+def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp_path, monkeypatch):
     pytest.importorskip("cv2")
     # Create a tiny VACE topology with prepared_by: pose -> [det, pose]
     cdir = tmp_path / "vace_model"
@@ -308,12 +308,10 @@ def test_sequential_prepared_by_chaining_releases_each_container_before_next(tmp
         events.append(("release", cpath.name))
         return out
 
-    frames, fps, is_vid, out_path = run_vace_preparation_task(
-        cdir, topo, "vace_test", "pose", img_path,
-        container_resolver=lambda cid, _: tmp_path / cid,
-        run_container_fn=_fake_runner,
-        output_dir=tmp_path / "out",
-    )
+    import neurobrix.core.module.vision.vace_prepare_chain as _vpc
+    monkeypatch.setattr(_vpc, "resolve_companion_container", lambda cid, _: tmp_path / cid)
+    monkeypatch.setattr(_vpc, "_run_one_preparer_container", _fake_runner)
+    frames, fps, is_vid, out_path = run_vace_preparation_task(cdir, topo, "vace_test", "pose", img_path)
     assert events == [("load", "det_c"), ("release", "det_c"), ("load", "pose_c"), ("release", "pose_c")]
     assert not is_vid and out_path.exists() and frames[0][0, 0, 0] == 77
 
@@ -429,9 +427,9 @@ def test_real_face_restoration_handlers_pytorch_and_triton_parity_and_alpha(outs
     pytest.importorskip("cv2")
     torch = pytest.importorskip("torch")
     from nbxtensor import DType
-    import neurobrix.triton.flow.face_restoration as tr_face_mod
-    monkeypatch.setattr(tr_face_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
-    monkeypatch.setattr(tr_face_mod, 'release_flow_memory', lambda dev: None)
+    import neurobrix.triton.flow.picture_preparation as tr_prep_mod
+    monkeypatch.setattr(tr_prep_mod, 'from_numpy', lambda a, device=None: _HostNBX(a, DType.float32))
+    monkeypatch.setattr(tr_prep_mod, 'release_flow_memory', lambda dev: None)
     from neurobrix.pytorch.core.flow.face_restoration import FaceRestorationHandler
     from neurobrix.triton.flow.face_restoration import TritonFaceRestorationHandler
 
@@ -540,3 +538,116 @@ def test_request_options_settle_control_task_and_face_enhance(tmp_path):
     m_vace = Model(name="vace_c", family="video", topology=topo, defaults={}, cache_path=cdir)
     _mode4, dropped4, notes4 = settle(m_vace, {"prompt": "hi", "control_task": "depth"})
     assert "control_task" not in dropped4 and "--control-task" not in str(notes4)
+
+
+def test_upscale_pipeline_face_enhance_image_folder_video_outscale_alpha_16bit(tmp_path):
+    pytest.importorskip("cv2")
+    import json
+    from neurobrix.core.module.vision.upscale_pipeline import run_upscale_path
+
+    # Minimal upscaler cache_path with preprocessor_config + face_enhancement default: false
+    cdir = tmp_path / "upscaler_c"
+    (cdir / "modules" / "processor").mkdir(parents=True)
+    (cdir / "modules" / "processor" / "preprocessor_config.json").write_text(json.dumps({
+        "type": "upscaler_image", "exif_transpose": False, "do_rescale": True,
+        "rescale_factor": 1.0 / 255.0, "do_pad": False, "pad_size": 0, "border_pad": 0, "patches": None,
+    }))
+    (cdir / "runtime").mkdir(parents=True)
+    (cdir / "runtime" / "defaults.json").write_text(json.dumps({"output_range": [0.0, 1.0], "output_processing": {"clamp_before_normalize": True, "clamp_range": [0.0, 1.0], "normalize": True, "gamma_correction": 1.0, "rounding": "nearest_even"}}))
+    topo = {
+        "flow": {
+            "type": "forward_pass",
+            "order": ["model"],
+            "face_enhancement": {"container": "GFPGANv1.3", "default": False},
+        }
+    }
+
+    def _fake_up(arr_nchw, tile_ov):
+        # 2x nearest upsample in float32 [0, 1]
+        return np.repeat(np.repeat(arr_nchw, 2, axis=2), 2, axis=3)
+
+    calls = []
+
+    def _fake_face_runner(cpath, inputs, *, mode, device):
+        calls.append((cpath.name, inputs["global.outscale"], inputs["global.background_image"].shape, inputs["global.background_image"].dtype))
+        bg = inputs["global.background_image"].copy()
+        # Mark top-left pixel so we can verify face_restoration output was written (RGB/BGR round-trip!)
+        if bg.dtype == np.uint16:
+            bg[0, 0, :3] = [1000, 2000, 3000]  # BGR -> RGB [3000, 2000, 1000]
+        else:
+            bg[0, 0, :3] = [10, 20, 30]  # BGR -> RGB [30, 20, 10]
+        return bg
+
+    base_opts = {
+        "_face_container_resolver": lambda cid, _: tmp_path / cid,
+        "_face_run_container_fn": _fake_face_runner,
+    }
+
+    # 1. Single image, face_enhance=False -> 0 companion calls
+    in_rgb = tmp_path / "pic.png"
+    cv2.imwrite(str(in_rgb), np.full((16, 16, 3), 80, dtype=np.uint8))
+    run_upscale_path(in_rgb, tmp_path / "out_off.png", cdir, 2, _fake_up, {**base_opts, "face_enhance": False}, topology=topo)
+    assert calls == []
+
+    # 2. Single image with alpha + outscale=3.5, face_enhance=True
+    in_rgba = tmp_path / "alpha.png"
+    rgba = np.full((16, 16, 4), 90, dtype=np.uint8)
+    rgba[:, :, 3] = 200
+    cv2.imwrite(str(in_rgba), rgba)
+    out_a = run_upscale_path(in_rgba, tmp_path / "out_a.png", cdir, 2, _fake_up, {**base_opts, "face_enhance": True, "outscale": 3.5}, topology=topo)[0]
+    rd_a = cv2.imread(str(out_a), cv2.IMREAD_UNCHANGED)
+    assert rd_a.shape == (56, 56, 4) and int(rd_a[0, 0, 3]) == 200 and rd_a[0, 0, :3].tolist() == [10, 20, 30]
+
+    # 3. 16-bit PNG, face_enhance=True
+    in_16 = tmp_path / "img16.png"
+    cv2.imwrite(str(in_16), np.full((16, 16, 3), 12000, dtype=np.uint16))
+    out_16 = run_upscale_path(in_16, tmp_path / "out_16.png", cdir, 2, _fake_up, {**base_opts, "face_enhance": True}, topology=topo)[0]
+    rd_16 = cv2.imread(str(out_16), cv2.IMREAD_UNCHANGED)
+    assert rd_16.dtype == np.uint16 and rd_16[0, 0, :3].tolist() == [1000, 2000, 3000]
+
+    # 4. Folder batch, face_enhance=True (2 images)
+    fdir = tmp_path / "folder"
+    fdir.mkdir()
+    cv2.imwrite(str(fdir / "a.png"), np.full((16, 16, 3), 50, dtype=np.uint8))
+    cv2.imwrite(str(fdir / "b.png"), np.full((16, 16, 3), 60, dtype=np.uint8))
+    before = len(calls)
+    outs_f = run_upscale_path(fdir, tmp_path / "folder_out", cdir, 2, _fake_up, {**base_opts, "face_enhance": True}, topology=topo)
+    assert len(outs_f) == 2 and len(calls) - before == 2
+
+    # 5. Video file, face_enhance=True (3 frames)
+    vid_in = tmp_path / "clip.mp4"
+    write_preparation_media([np.full((16, 16, 3), 70, dtype=np.uint8)] * 3, vid_in, fps=10.0, is_video=True)
+    before_v = len(calls)
+    outs_v = run_upscale_path(vid_in, tmp_path / "clip_out.mp4", cdir, 2, _fake_up, {**base_opts, "face_enhance": True}, topology=topo)
+    assert outs_v[0].exists() and len(calls) - before_v == 3
+
+
+def test_carbon_preaudit_run_stream_creator_exact_and_standalone_preparer_doors(tmp_path):
+    torch = pytest.importorskip("torch")
+    from nbxtensor import DType
+    from neurobrix.core.runtime.output_dispatch import get_output_format
+    from neurobrix.core.runtime.request_options import Model, settle
+    from neurobrix.pytorch import run_stream as pt_rs
+    from neurobrix.triton import run_stream as tr_rs
+
+    # Point 1: PyTorch run_stream == Triton run_stream == creator torch.Generator('cpu').manual_seed(9) bit-exact!
+    pt_rs.set_run_seed(9)
+    tr_rs.set_run_seed(9)
+    gen = torch.Generator(device="cpu").manual_seed(9)
+    for s in FACE_NOISE_SIZES:
+        a_pt = pt_rs.next_normal((1, 1, s, s), torch.float32).numpy()
+        a_tr = np.asarray(tr_rs.next_normal((1, 1, s, s), dtype=DType.float32), dtype=np.float32)
+        a_cr = torch.randn((1, 1, s, s), generator=gen, dtype=torch.float32).numpy()
+        assert np.array_equal(a_pt, a_cr)
+        assert np.allclose(a_tr, a_cr, atol=1e-6)
+
+    # Point 2: standalone preparer & restorer family formats and settle() keep --input-image and --video
+    assert get_output_format("preparer") == "mode_dependent"
+    assert get_output_format("restorer") == "png"
+    m_prep = Model(name="prep", family="preparer", topology={"flow": {"type": "picture_preparation"}}, defaults={}, cache_path=None)
+    _, drop_i, _ = settle(m_prep, {"input_image": "a.png"})
+    _, drop_v, _ = settle(m_prep, {"video": "a.mp4"})
+    assert "input_image" not in drop_i and "video" not in drop_v
+    m_rest = Model(name="rest", family="restorer", topology={"flow": {"type": "face_restoration"}}, defaults={}, cache_path=None)
+    _, drop_r, _ = settle(m_rest, {"input_image": "a.png"})
+    assert "input_image" not in drop_r

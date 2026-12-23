@@ -1099,7 +1099,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
     _check_keys({k: v for k, v in body.items() if k != "n"}, _IMAGE_KEYS, "/v1/images/generations")
     model = _model(door, body)
     served = Served(door.daemon._engine)
-    if served.family != "upscaler" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
+    if served.family not in ("upscaler", "preparer", "restorer") and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     if body.get("response_format") not in (None, "b64_json"):
         raise errors.unsupported("response_format", "only b64_json: the server hosts no files to link to")
@@ -1177,7 +1177,7 @@ def videos_generations(door, handler, body) -> Any:
         raise errors.not_served("/v1/videos/generations", model, served.family, "its family does not generate video")
     if body.get("input_video") is not None and body.get("video") is not None:
         raise errors.ApiError(400, "pass either `input_video` or `video`, not both", param="video")
-    if not isinstance(body.get("prompt"), str) or not body["prompt"]:
+    if served.family != "preparer" and (not isinstance(body.get("prompt"), str) or not body["prompt"]):
         raise errors.ApiError(400, "`prompt` is required", param="prompt")
     fmt = body.get("response_format")
     if fmt not in (None, "b64_json", "mp4"):

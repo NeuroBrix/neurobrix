@@ -1,6 +1,9 @@
 # Family-level constants for picture preparation containers (Amendment 69, contract f1cd0a09).
 # Every model-specific value lives in the container's topology.flow.preparation block.
 
+output_processing:
+  output_format: "mode_dependent"
+
 execution:
   flow_type: "picture_preparation"
 

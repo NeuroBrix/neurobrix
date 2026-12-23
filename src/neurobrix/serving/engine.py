@@ -521,6 +521,13 @@ class InferenceEngine:
         _h = inputs.get("global.height", _defaults.get("height"))
         _w = inputs.get("global.width", _defaults.get("width"))
         _nf = inputs.get("global.num_frames", _defaults.get("num_frames"))
+        if getattr(self, "_family", None) == "preparer" or (self._pkg.topology.get("flow") or {}).get("type") == "picture_preparation":
+            if _vid_path:
+                inputs["global.video_path"] = _vid_path
+            if kwargs.get("image_path"):
+                inputs["global.image_path"] = kwargs["image_path"]
+            kwargs.refuse_unread(also_read=("prompt",))
+            return inputs, _upscale_orig_hw
         if kwargs.get("control_task"):
             from neurobrix.core.module.vision.vace_prepare_chain import apply_vace_control_task
             _vid_path = apply_vace_control_task(
@@ -611,8 +618,10 @@ class InferenceEngine:
         if not src:
             return None
         opts = extract_upscale_options(asked)
+        opts["mode"] = getattr(self, "mode", "compiled")
+        opts["device"] = getattr(self, "_device", "cpu")
         adv_keys = ("outscale", "alpha_upsampler", "ext", "input_video", "fps", "pre_pad", "pad_size")
-        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
+        needs_adv = any(opts.get(k) is not None for k in adv_keys) or bool(opts.get("face_enhance")) or bool((tiling_of(self._pkg.cache_path) or {}).get("pre_pad"))
         if not needs_adv and Path(str(src)).is_file():
             from neurobrix.core.module.vision.upscale_io import image_needs_advanced_io
             needs_adv = image_needs_advanced_io(Path(str(src)))

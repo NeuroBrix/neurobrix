@@ -8,9 +8,8 @@ from neurobrix.core.flow.picture_preparation_steps import PicturePreparationStep
 from neurobrix.core.memory.manager import release_flow_memory
 
 
-@register_flow("picture_preparation")
-class PicturePreparationHandler(PicturePreparationSteps, ComponentFlowHandler):
-    """PyTorch-branch picture preparation flow handler."""
+class PyTorchVisionFlowIO:
+    """Shared PyTorch host/device tensor bridge for vision preparation and face restoration flows."""
 
     def _to_device_tensor(self, arr: np.ndarray, comp_name: str):
         import torch
@@ -25,3 +24,8 @@ class PicturePreparationHandler(PicturePreparationSteps, ComponentFlowHandler):
 
     def _release_memory(self) -> None:
         release_flow_memory(self.ctx.primary_device)
+
+
+@register_flow("picture_preparation")
+class PicturePreparationHandler(PyTorchVisionFlowIO, PicturePreparationSteps, ComponentFlowHandler):
+    """PyTorch-branch picture preparation flow handler."""

@@ -19,8 +19,17 @@ from neurobrix.core.module.vision.picture_preparation import (
 def _component_io_names(topology: Dict[str, Any], comp_name: str, comp_exec: Any) -> tuple[List[str], List[str]]:
     """Resolve input and non-null output variable names for a preparation component."""
     comp_cfg = (topology.get("components") or {}).get(comp_name) or {}
-    in_names = list(comp_cfg.get("inputs") or [])
-    out_names = [n for n in (comp_cfg.get("outputs") or []) if n]
+    iface = comp_cfg.get("interface") or {}
+    in_names = list(comp_cfg.get("inputs") or iface.get("inputs") or [])
+    out_names = [n for n in (comp_cfg.get("outputs") or iface.get("outputs") or []) if n]
+    if not in_names:
+        prefix = f"{comp_name}."
+        for conn in topology.get("connections") or ():
+            tgt = conn.get("to") if isinstance(conn, dict) else None
+            if isinstance(tgt, str) and tgt.startswith(prefix):
+                name = tgt[len(prefix):]
+                if name not in in_names:
+                    in_names.append(name)
     if not in_names and comp_exec is not None:
         graph = getattr(comp_exec, "graph", None)
         if graph is not None and getattr(graph, "inputs", None):
@@ -73,6 +82,8 @@ class PicturePreparationSteps:
             out = self._get_component_output(comp_name)
         if out is None:
             raise RuntimeError(f"ZERO FALLBACK: picture_preparation component {comp_name!r} produced no output.")
+        if isinstance(out, dict):
+            out = list(out.values())[-1]
         return self._to_host_numpy(out[-1] if isinstance(out, (tuple, list)) else out)
 
     def execute(self) -> Dict[str, Any]:
