@@ -126,6 +126,9 @@ STORES: Tuple[Store, ...] = (
           "a render's resume point, kept by the branch that rendered it; one left at the old root place is moved once "
           "into it when the same render (same fingerprint, the engine included) starts again",
           ("neurobrix.core.runtime.render_checkpoint",), paths=(".cache/{branch}/checkpoints", "checkpoints/{name}")),
+    Store("first pictures", BRANCH_DIR,
+          "the picture another model draws for a video that starts from one, for the time of its request",
+          ("neurobrix.serving.first_picture",), paths=(".cache/{branch}/first_pictures",)),
     Store("kernel replay cache", ONE_BRANCH,
           "the Triton branch's launch sizes and the library's swept kernel settings beside them (the engine gives the "
           "library this directory)",

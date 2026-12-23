@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from neurobrix.core.flow.latent_conditioning import strength_start_step
 from neurobrix.core.runtime.resolution.latent_statistics import LatentScale
 from tests.unit.flow.denoising_loop import BRANCHES, FLOW, numbers, put_under_the_triton_flows, stepper, tensor
 from tests.unit.run_draws import Stream, unarmed  # noqa: F401
@@ -31,7 +32,8 @@ def _condition(branch, clean, noise, scheduler, strength, spec):
     else:
         from neurobrix.pytorch.core.flow.latent_conditioning import condition_latents_from_vae_encoder as condition
     return condition(tensor(branch, np.asarray(clean, dtype=np.float32)),
-                     tensor(branch, np.asarray(noise, dtype=np.float32)), scheduler, strength, spec)
+                     tensor(branch, np.asarray(noise, dtype=np.float32)), scheduler,
+                     strength_start_step(len(scheduler.timesteps), strength)[0], spec)
 
 
 def _scheduler(branch, facts=FLOW, steps=10):

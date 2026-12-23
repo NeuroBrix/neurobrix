@@ -14,6 +14,7 @@ from neurobrix.core.config.container_contract import ContractRefusal, read_fact,
 from neurobrix.core.module.vision import image_dsp
 from neurobrix.core.module.vision.photo import photo_size, read_photo
 from neurobrix.core.module.vision.visual import clip_view_np, read_visual
+from neurobrix.core.flow.picture_start import picture_start
 from neurobrix.core.runtime.resolution.i2v_spec import GIVEN_PLACES, PLACES, clip_conditioning, told_clip
 
 
@@ -180,6 +181,9 @@ def conditioning_image_size(cache_path: Path, image_path: str, height: Optional[
         image_hw = video_size(image_path, turned=clip is None or clip["fit"]["exif_transpose"])
     else:
         image_hw = photo_size(image_path, turned)
+    start = picture_start(cache_path, topology, str(cache_path))
+    if start is not None:
+        height, width = start.size(image_hw, height, width)
     return resolve_size(defaults, image_hw, height, width, where=str(p))
 
 
@@ -231,6 +235,7 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
                          image_path: Optional[str], cache_path: Path, *,
                          height: Optional[int] = None,
                          width: Optional[int] = None,
+                         size_asked: Optional[bool] = None,
                          num_frames: Optional[int] = None,
                          last_image_path: Optional[str] = None,
                          video_path: Optional[str] = None,
@@ -261,6 +266,10 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
     temporal-VAE class), and ``global.pixel_values`` = the CLIP view
     of the SAME image when the topology feeds an image encoder
     ``global.pixel_values`` (``modules/processor/preprocessor_config.json``).
+    A model that starts from a picture (`picture_start`) is given it as
+    ``global.image`` [1,3,H,W]; `size_asked`: whether the REQUEST names a
+    size, for a caller that hands the size it resolved (None: the size
+    handed is the request's own).
     Every value is an array; the executor puts it in the engine's
     container and the runtime resolver owns placement.
     """
@@ -293,8 +302,11 @@ def prepare_image_inputs(topology: dict, model_name: Optional[str],
         # image's own: handed only the request's, a 512 image met 480x720 noise (CogVideoX-5b-I2V 'Expected size
         # 60 but got size 64', Wan2.1-VACE 'cannot broadcast 21504 against 32760', Allegro-TI2V). The resolved
         # size rides with the inputs, so the executor generates at the size the image was fitted to.
+        size_asked = bool(height or width) if size_asked is None else size_asked
         height, width = conditioning_image_size(cache_path, image_path or last_image_path or video_path, height, width)
         inputs["global.height"], inputs["global.width"] = height, width
+        if not video_path and picture_start(cache_path, topology, model_name or str(cache_path)) is not None:
+            return {**inputs, PLACES[0]: image_dsp.picture_np(image_path, height, width, fit, keep_size=not size_asked)}
         if video_path:
             inputs.update(_told_video(topology, model_name, cache_path, video_path, video_at, video_frames, height, width,
                                       num_frames, fit))

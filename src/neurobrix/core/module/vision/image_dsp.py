@@ -57,7 +57,8 @@ def _linear_weights(n_in: int, n_out: int, align_corners: bool) -> np.ndarray:
 
 #: what a `condition_image_fit` declaration may say (the vae_encoder's container flag): whether the photo is turned
 #: upright, the crop and the resample always, the two linear options with the linear resample only
-_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear"), "antialias": (True,),
+_FIT_KEYS = {"exif_transpose": (True, False), "crop": ("none", "center", "fill_center"), "resample": ("lanczos", "bicubic", "linear", "nearest"),
+             "antialias": (True,),
              "align_corners": (True, False)}
 _LINEAR_OPTIONS = ("antialias", "align_corners")
 #: the resamples PIL performs (the vendor preprocessors' own kernels, VaeImageProcessor's PIL resize)
@@ -85,9 +86,31 @@ def _check_fit(fit) -> None:
     if fit["crop"] == "fill_center" and linear:
         raise RuntimeError("ZERO FALLBACK: condition_image_fit.crop = 'fill_center' resamples by a PIL filter "
                            f"({sorted(_PIL_FILTERS)}): no vendor this engine reproduces fills by the linear resample")
+    if fit["resample"] == "nearest" and fit["crop"] != "none":
+        raise RuntimeError(f"ZERO FALLBACK: condition_image_fit.crop = {fit['crop']!r} with the nearest resample: the vendor "
+                           "this engine reproduces takes the nearest pixels of the whole image")
     if fit["crop"] == "center" and [k for k in fit if k in ("crop", "resample")][0] == "resample":
         raise RuntimeError("ZERO FALLBACK: condition_image_fit resamples before its centre crop (the key order is "
                            "the order of operations): no vendor this engine reproduces does; it crops, then resamples")
+
+
+def _nearest(n_in: int, n_out: int) -> np.ndarray:
+    """The pixel each of `n_out` positions takes among `n_in`: `torch.nn.functional.interpolate` without a mode, whose
+    scale is a float32 (in whole numbers another pixel is taken at 3 % of the sizes)."""
+    scale = np.float32(n_in) / np.float32(n_out)
+    return np.minimum(np.floor(np.arange(n_out, dtype=np.float32) * scale).astype(np.int64), n_in - 1)
+
+
+def picture_np(path: str, height: int, width: int, fit: dict, keep_size: bool) -> np.ndarray:
+    """The picture an image is started from, [1, 3, H, W] float32 in [-1, 1]: with `keep_size` its own pixels, cut at its
+    top left to height x width, else the whole of it fitted as the container declares (`fit`)."""
+    _check_fit(fit)
+    img = read_photo(path, fit["exif_transpose"])
+    if keep_size:
+        fitted = np.asarray(img, dtype=np.float32)[:height, :width] / 127.5 - 1.0
+    else:
+        fitted = _fit_condition(img, int(height), int(width), fit)
+    return np.ascontiguousarray(fitted.transpose(2, 0, 1))[np.newaxis]
 
 
 def _filled(img, h: int, w: int, pil_filter: str):
@@ -119,6 +142,9 @@ def _fit_condition(img, h: int, w: int, fit: dict) -> np.ndarray:
         a = np.einsum("oh,hwc->owc", _linear_weights(a.shape[0], h, ac),
                       np.einsum("pw,hwc->hpc", _linear_weights(a.shape[1], w, ac), a))
         return (a / 127.5 - 1.0).astype(np.float32)
+    if fit["resample"] == "nearest":
+        a = np.asarray(img, dtype=np.float32)
+        return a[_nearest(a.shape[0], h)][:, _nearest(a.shape[1], w)] / 127.5 - 1.0
     from PIL import Image
     if (img.width, img.height) != (w, h):
         img = img.resize((w, h), getattr(Image, _PIL_FILTERS[fit["resample"]]))

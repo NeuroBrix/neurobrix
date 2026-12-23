@@ -39,7 +39,8 @@ def planner(monkeypatch, tmp_path, painter):  # noqa: F811
     monkeypatch.setattr("neurobrix.core.runtime.request_options.installed_model", lambda cache, manifest: Model(
         manifest["model_name"], manifest["family"], cache, _topology() if manifest["family"] == "video" else {}, DEFAULTS))
     monkeypatch.setattr(R, "settle_request", lambda args, model, **k: None)
-    monkeypatch.setattr("neurobrix.core.flow.latent_conditioning.refuse_an_unserved_mode", lambda *a: None)
+    monkeypatch.setattr("neurobrix.core.flow.latent_conditioning.refuse_an_unserved_mode", lambda *a, **k: None)
+    monkeypatch.setattr("neurobrix.core.flow.picture_start.zero_is_a_strength", lambda *a: False)
     monkeypatch.setattr(R, "_check_build_mode_gates", lambda *a: None)
 
     def settled(container, manifest, family, mode, args, execution_mode, components, context, hw_profile, replan, door):

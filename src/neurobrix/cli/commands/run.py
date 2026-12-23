@@ -1005,6 +1005,7 @@ def plan_container(
     window is planned as a serving session at that context (`model_context`, the prism's `solve_served`), never
     refused for its missing prompt; the result's "context" names it (None otherwise)."""
     from neurobrix.core.flow.latent_conditioning import refuse_an_unserved_mode
+    from neurobrix.core.flow.picture_start import zero_is_a_strength
     from neurobrix.core.runtime.request_options import installed_model
     from neurobrix.nbx import NBXContainer
 
@@ -1023,7 +1024,8 @@ def plan_container(
     try:
         model = installed_model(cache_path, manifest)
         mode = settle_request(args, model, required=validate_inputs, waived=("--prompt",) if context else ())
-        refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None))
+        refuse_an_unserved_mode(mode, model.topology, getattr(args, "strength", None),
+                                 zero=zero_is_a_strength(cache_path, model.topology, model.name))
     except (RuntimeError, ValueError) as e:
         raise _PlanGateRefusal(str(e)) from e
 
@@ -1350,7 +1352,7 @@ def cmd_run(args):
             # size policy, `input_processor.conditioning_image_size`), not the raw --height/--width: handed the
             # raw argument, an image with no size asked kept its own size and met the run's noise at another
             # (CogVideoX-5b-I2V, Wan2.1-VACE, Allegro-TI2V). The processor checks it through the same reader.
-            cache_path, height=height, width=width,
+            cache_path, height=height, width=width, size_asked=bool(args.height or args.width),
             # The frame count cmd_run already resolved, NOT a second read of
             # the raw argument: without `--frames` that re-derivation was 0, so
             # `pad_to_num_frames` was 0 and the still image stayed a ONE-frame

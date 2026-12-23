@@ -52,7 +52,7 @@ def handed(monkeypatch, tmp_path):
         monkeypatch.setattr(R, name, lambda *a: None)
     monkeypatch.setattr(R, "_record_compiled_growth", lambda *a: None)
 
-    def prepare(topology, model, image, cache_path, *, height, width, num_frames, last_image_path, video_path, video_at, video_frames):
+    def prepare(topology, model, image, cache_path, *, height, width, size_asked, num_frames, last_image_path, video_path, video_at, video_frames):
         prepared.append((image, last_image_path, video_path, video_at, video_frames, height, width, num_frames))
         return {"global.image": "prepared"}
 

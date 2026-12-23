@@ -67,18 +67,18 @@ def test_serving_engine_generate_inputs_maps_new_flags():
 # ---------------------------------------------------------------------------
 
 def test_strength_and_schedule_truncation():
-    assert strength_of(None, {"strength": 0.5}) == 0.5 and strength_of(0.3, {}) == 0.3
-    assert strength_of(None, {"strength": None}) is None
-    assert validate_strength(1.0) == 1.0
+    assert strength_of(None, {"strength": 0.5}, zero=False) == 0.5 and strength_of(0.3, {}, zero=False) == 0.3
+    assert strength_of(None, {"strength": None}, zero=False) is None
+    assert validate_strength(1.0, zero=False) == 1.0
     assert strength_start_step(20, 0.75) == (5, 15)
     assert strength_start_step(20, 1.0) == (0, 20)
     assert strength_start_step(20, 0.01) == (19, 1)
 
     for bad in (0.0, -0.2, 1.01, True, "0.5"):
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            validate_strength(bad)
+            validate_strength(bad, zero=False)
         with pytest.raises(ValueError, match="ZERO FALLBACK"):
-            strength_of(bad, {"strength": 0.5})
+            strength_of(bad, {"strength": 0.5}, zero=False)
 
 
 def test_diffusion_conditioning_honesty_gates():
@@ -93,13 +93,13 @@ def test_diffusion_conditioning_honesty_gates():
     assert has_inpaint_mask_input(topo_no_vae) is False
     assert has_inpaint_mask_input(topo_inpaint) is True
     with pytest.raises(RuntimeError, match="inpaint_mask"):
-        refuse_an_unserved_mode("inpainting", topo_with_vae, None)
-    refuse_an_unserved_mode("inpainting", topo_inpaint, None)
+        refuse_an_unserved_mode("inpainting", topo_with_vae, None, zero=False)
+    refuse_an_unserved_mode("inpainting", topo_inpaint, None, zero=False)
     with pytest.raises(RuntimeError, match="vae_encoder"):
-        refuse_an_unserved_mode("img2img", topo_no_vae, 0.7)
-    refuse_an_unserved_mode("img2img", topo_with_vae, 0.7)
+        refuse_an_unserved_mode("img2img", topo_no_vae, 0.7, zero=False)
+    refuse_an_unserved_mode("img2img", topo_with_vae, 0.7, zero=False)
     with pytest.raises(ValueError, match="strength"):
-        refuse_an_unserved_mode("img2img", topo_with_vae, 1.7)
+        refuse_an_unserved_mode("img2img", topo_with_vae, 1.7, zero=False)
 
 
 def test_validate_thinking_toggle_and_serve_enable_thinking():

@@ -329,7 +329,9 @@ def refuse_a_missing_input(model: Model, given: Mapping[str, Any], mode: Optiona
     figure; the words of the voice to imitate, or its sound, where the model reads the two together."""
     if _starts_from_noised_latents(model, mode):
         from neurobrix.core.flow.latent_conditioning import strength_of
-        if given.get("strength") is None and strength_of(None, model.defaults) is None:
+        from neurobrix.core.flow.picture_start import zero_is_a_strength
+        zero = zero_is_a_strength(model.cache_path, model.topology, model.name)
+        if given.get("strength") is None and strength_of(None, model.defaults, zero=zero) is None:
             raise MissingInput("--strength", f"{model.name} states no strength of its own: pass --strength, over 0 up to 1, "
                                              f"how far the image or the video given is made anew.")
     if model.family == "audio_llm" and not given.get("audio", given.get("audio_path")):

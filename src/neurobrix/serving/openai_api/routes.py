@@ -1045,7 +1045,7 @@ def images_generations(door, handler, body) -> Dict[str, Any]:
         params["cfg"] = cfg
     _negative_prompt(body, params)
     mode = _image_mode(served, model, params, _what_the_model_reads(door, params))
-    check_strength(params)
+    check_strength(door, params)
     seed = _number(body, "seed", int)
     spool = _spool(door, f"{int(time.time() * 1e6)}") if "image_path" in params else None
     try:
@@ -1132,7 +1132,7 @@ def videos_generations(door, handler, body) -> Any:
     _picture_first(body, params)
     mode = params["mode"] = _what_the_model_reads(door, params)
     _check_the_first_picture(door, params)
-    check_strength(params)
+    check_strength(door, params)
     files = [file for file in _VIDEO_FILES if file[1] in params]
     spool = _spool(door, f"{int(time.time() * 1e6)}") if files else None
     try:

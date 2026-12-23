@@ -395,11 +395,7 @@ class TritonIterativeProcessHandler(IterativeSteps):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
-        from neurobrix.core.flow.latent_conditioning import (
-            has_vace_control,
-            resolve_vae_encoder_latent,
-            strength_of,
-        )
+        from neurobrix.core.flow.latent_conditioning import has_vace_control, latent_start
         from neurobrix.core.runtime.resolution.latent_statistics import latent_scale
         from neurobrix.triton.flow.latent_conditioning import condition_latents_from_vae_encoder
         model_name = (getattr(self.ctx.pkg, "manifest", None) or {}).get("model_name")
@@ -407,23 +403,14 @@ class TritonIterativeProcessHandler(IterativeSteps):
             current_state = current_state * driver.init_noise_sigma
             self.ctx.variable_resolver.set(state_key, current_state)
             return current_state, num_steps
-        vae_enc, vae_latent = resolve_vae_encoder_latent(self.ctx.pkg.topology, self.ctx.variable_resolver.resolved)
-        if vae_latent is None:
-            raise RuntimeError(
-                f"ZERO FALLBACK: --mode {req_mode} requires a resolved vae_encoder latent before denoising "
-                f"(component={vae_enc!r} produced no output)"
-            )
+        vae_enc, vae_latent, first_step = latent_start(self.ctx.pkg, self.ctx.variable_resolver, req_mode,
+                                                       len(driver.timesteps))
         if current_state.dim() == 3 and vae_latent.dim() == 4:
             vae_latent = self._pack_latents(vae_latent)
         elif current_state.dim() == 3 and vae_latent.dim() == 5:
             vae_latent = self._pack_latents_5d(vae_latent)
-        strength = strength_of(self.ctx.variable_resolver.get("global.strength", default=None), self.ctx.pkg.defaults)
-        if strength is None:
-            raise RuntimeError(f"ZERO FALLBACK: --mode {req_mode} is given no strength, by the request nor by the container.")
         scale = latent_scale(self.ctx.pkg.cache_path, vae_enc)
-        current_state = condition_latents_from_vae_encoder(
-            vae_latent, current_state, driver, strength, scale,
-        )
+        current_state = condition_latents_from_vae_encoder(vae_latent, current_state, driver, first_step, scale)
         self.ctx.variable_resolver.set(state_key, current_state)
         return current_state, len(driver.timesteps)
 
@@ -720,21 +707,14 @@ class TritonIterativeProcessHandler(IterativeSteps):
         into a different render would produce an output matching neither, so
         anything that changes the result must be in it.
         """
-        from neurobrix.core.runtime.render_checkpoint import RenderCheckpoint
+        from neurobrix.core.runtime.render_checkpoint import RenderCheckpoint, asked_of
 
-        extra = {}
-        for key in ("global.seed", "global.guidance_scale", "global.height",
-                    "global.width", "global.num_frames"):
-            try:
-                v = self.ctx.variable_resolver.get(key)
-            except Exception:
-                continue
-            if isinstance(v, (int, float, str)):
-                extra[key] = v
-        extra["engine"] = "triton"
         try:
             return RenderCheckpoint.from_env(
-                model=self._progress_label(), num_steps=num_steps, extra=extra)
+                model=self._progress_label(), num_steps=num_steps, extra={
+                    **asked_of(self.ctx.variable_resolver,
+                               lambda image: image if isinstance(image, np.ndarray) else image.float().numpy()),
+                    "engine": "triton"})
         except Exception as exc:                       # noqa: BLE001
             _log.warning(f"   [checkpoint] unavailable ({exc}); render continues")
             return None
