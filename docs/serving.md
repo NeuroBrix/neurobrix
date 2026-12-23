@@ -466,6 +466,7 @@ A voice drawn code by code takes these:
 | Key | What it says |
 |---|---|
 | `language`, `tts_model` | the language of the text, and which of its speech models speaks, for a voice that holds several (Chatterbox) |
+| `text_reading` | how the text is read, where the creator wrote several programs: `capitals_kept` with `tts_model` `v3` (Chatterbox) |
 | `exaggeration` | how strongly it acts the text, 0.5 as recorded (Chatterbox) |
 | `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `max_tokens` | its draws, those its creator's program reads |
 | `input_audio` | a sound (a data URL) said again in the voice of `reference_audio`, in the place of `input` (Chatterbox) |

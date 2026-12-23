@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Fixed
+- Chatterbox reads a text as either of its creator's programs does: `--text-reading capitals_kept` with `--tts-model v3` (`text_reading` over HTTP) keeps its capitals, as his demonstration of v3 does; without it, the text is read as before.
 - The program that stresses Russian is installed with the data and the packages the engine names itself, each package and all it asks for held to its version and its digest; a container that asks for others is refused, and an archive never writes over a file already there. It leaves no file of its own in the folder the engine is called from. `neurobrix run` through a running server reads `--reference-audio`, `--audio`, `--reference-image`, `--mask-image`, `--ngram-lm-model` and each repeated `--speaker` file from the folder of the command. An empty `reference_text` or `reference_audio` list over HTTP is a 400 that names its key.
 - A voice that holds two readers of its text (Kokoro-82M) is planned for the one the request uses, on both engines; every
   request to it was refused.

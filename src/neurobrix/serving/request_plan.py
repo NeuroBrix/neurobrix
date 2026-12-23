@@ -26,12 +26,13 @@ from types import SimpleNamespace
 from typing import Any, Mapping, Optional
 
 from neurobrix import branch_door as _branch_door
+from neurobrix.core.runtime.speech_model import ASKED
 from neurobrix.core.runtime_values import resolve
 
 #: the flows that read their whole prompt in one pass, whatever the chunk a session's plan priced
 ONE_PASS = ("dual_ar", "next_token_diffusion", "tts_llm")
 #: what a request says of the text to speak and of the voices to speak it in, as the run's variables
-VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text", "language", "tts_model")
+VOICE = ("mode", "prompt", "speaker", "no_voice", "reference_audio", "reference_text", *ASKED)
 #: under this key a request carries (its flow, the rows of its prompt), once they are read
 READ = "_flow_read"
 #: the request's axes: the `InputConfig` field, and how a refusal names it

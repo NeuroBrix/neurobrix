@@ -17,7 +17,7 @@ ZERO HARDCODE: All config from NBX container + Prism hardware profile.
 import time
 import json
 from neurobrix.core.device_utils import device_empty_cache, device_sync, device_seed, device_memory_stats
-from neurobrix.core.runtime.speech_model import OPTIONS as SPEECH
+from neurobrix.core.runtime.speech_model import ASKED, OPTIONS as SPEECH
 from neurobrix.core.flow.spoken_request import OPTIONS as SPOKEN
 from neurobrix.core.state.residency_tier import WARM_RESIDENCY_TIERS
 from pathlib import Path
@@ -837,7 +837,7 @@ class InferenceEngine:
             seq_len = flow.prompt_rows(inputs)
             asked[request_plan.READ] = (flow, seq_len)          # its media are read once: the plan sizes them from here
         elif prompt:
-            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice", "language", "tts_model")
+            voice = {f"global.{name}": asked[name] for name in ("speaker", "reference_audio", "reference_text", "no_voice", *ASKED)
                      if asked.get(name) is not None}
             tok = getattr(getattr(self, "_executor", None), "modules", {}).get("tokenizer")
             seq_len = run_prompt_tokens(

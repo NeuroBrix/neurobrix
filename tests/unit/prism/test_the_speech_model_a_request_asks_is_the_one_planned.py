@@ -6,16 +6,20 @@ What would these do if the code were wrong? The cache of a language planned on t
 priced side by side, a sound said again planned at the codes of an answer nobody draws -> RED."""
 import importlib
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from neurobrix import branch_door
+from neurobrix.cli import create_parser
+from neurobrix.cli.commands import run
 from neurobrix.core.flow import speech_ref_dsp
 from neurobrix.core.flow.base import unloaded_by_request
 from neurobrix.core.runtime import prompt_length
 from neurobrix.core.runtime.heard_sounds import _said_again, codes_said_again
 from neurobrix.serving import request_plan
+from neurobrix.serving.engine import InferenceEngine
 from tests.unit.flow.test_the_speech_model_of_a_request_is_the_one_it_asks import _topology
 from tests.unit.vlm_container import graph_of
 
@@ -91,3 +95,23 @@ def test_a_daemon_plans_again_for_another_speech_model_alone(daemon):
     for asked, lm in (({"language": "fr"}, "lm_v2"), ({"tts_model": "v3"}, "lm_v3")):
         assert daemon(prompt="ab", **asked).flow.topology["flow"]["generation"]["lm_component"] == lm
     assert daemon(prompt="a" * 70).seq_len == 128, "a voice whose container declares no window is planned at its prompt's rows"
+
+
+READ = {"language": "fr", "tts_model": "v3", "text_reading": "capitals_kept"}
+
+
+def test_a_text_is_counted_and_planned_as_it_is_read(daemon, container, monkeypatch):
+    """The command and the server count the prompt with all the request says of its reading, and a daemon plans with it."""
+    counted = []
+    monkeypatch.setattr(prompt_length, "run_prompt_tokens", lambda *_a, voice, **_k: counted.append(voice) or 2)
+    said = {f"global.{name}": value for name, value in READ.items()}
+    assert daemon(prompt="ab", **READ).flow.voice.items() >= said.items()
+    counted.clear()
+    (container / "topology.json").write_text(json.dumps(TOPOLOGY))
+    args = create_parser().parse_args(["run", "--model", "m", "--prompt", "ab", "--language", "fr", "--tts-model", "v3", "--text-reading", "capitals_kept"])
+    run.request_input_config(args, {"family": "tts", "model_name": "m", "modules": {"tokenizer": {}}}, "tts", container)
+    served = SimpleNamespace(_pkg=SimpleNamespace(defaults={"lm_config": {"max_position_embeddings": 9}, "max_tokens": 5}, topology=TOPOLOGY),
+                             _container=SimpleNamespace(_cache_path=container), max_context=None, _window=lambda *_a: 9, holds_decode_session=lambda: False,
+                             _ensure_yarn_for=lambda *_a: (None, 9))
+    InferenceEngine._check_generate_context(served, "ab", READ, {})
+    assert len(counted) == 2 and all(voice.items() >= said.items() for voice in counted)

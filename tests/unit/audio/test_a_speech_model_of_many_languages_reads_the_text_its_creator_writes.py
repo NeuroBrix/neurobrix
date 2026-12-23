@@ -51,8 +51,8 @@ class Programs:
         monkeypatch.setattr(outside_programs.Program, "installed", lambda program: (Path("/source"), Path("/packages")))
 
 
-def _spoken(name, language):
-    return SpeechModel("lm", "cond", tokenizer=TOKENIZER, name=name, language=language)
+def _spoken(name, language, reading=None):
+    return SpeechModel("lm", "cond", tokenizer=TOKENIZER, name=name, language=language, reading=reading)
 
 
 def test_the_text_of_each_language_is_its_creator_s(tmp_path, monkeypatch):
@@ -63,6 +63,43 @@ def test_the_text_of_each_language_is_its_creator_s(tmp_path, monkeypatch):
         "ar", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "ru", "sv",
         "sw", "tr", "zh"}
     assert len(programs.opened) == 2 and len(kept) == 2, "each program is opened once and kept for the session's next text"
+
+
+def test_a_text_is_read_as_the_other_program_of_its_creator_reads_it(tmp_path, monkeypatch):
+    """`--text-reading capitals_kept`: his demonstration of v3, on the same texts. Its Russian and its Chinese are cut and
+    stressed with their capitals, its Japanese and its Korean go through no program."""
+    programs, root, kept = Programs(monkeypatch), _container(tmp_path), {}
+    for language, given, read in CELL["capitals_kept"]:
+        assert spoken_text(given, _spoken("v3", language, "capitals_kept"), root, kept) == read, (language, given)
+    assert {language for language, *_ in CELL["capitals_kept"]} == {language for language, *_ in CELL["texts"]}
+    assert any(read[4:5].islower() for language, given, read in CELL["capitals_kept"] if language == "fr"), "one begins in lower case"
+    assert len(programs.opened) == 2
+
+
+@pytest.mark.parametrize("reading, model, why", [
+    ("shouted", "v3", "reads its text as capitals_kept, or, without the option, in its own way"),
+    ("capitals_kept", "v2", "is of the speech model v3: name it with --tts-model"),
+    ("capitals_kept", None, "is of the speech model v3")])
+def test_a_reading_the_container_does_not_name_or_of_another_model_is_refused(reading, model, why, tmp_path):
+    with pytest.raises(RuntimeError, match=why):
+        steps.LanguageRules(_container(tmp_path), TOKENIZER).read_as(reading, model)
+
+
+@pytest.mark.parametrize("key", ["models", "capitalize_first", "lowercase", "steps", "before_unicode_form"])
+def test_a_reading_that_does_not_say_its_own_rules_is_refused_by_their_name(key, tmp_path):
+    other = {name: value for name, value in CELL["language_rules"]["alternatives"]["capitals_kept"].items() if name != key}
+    root = _container(tmp_path, alternatives={"capitals_kept": other})
+    for read in (lambda: steps.LanguageRules(root, TOKENIZER).read_as("capitals_kept", "v3"),
+                 lambda: steps.read_with({"flow": {"multilingual": {"tokenizer": TOKENIZER}}}, root)):
+        with pytest.raises(RuntimeError, match=f"alternatives.capitals_kept.*{key}"):
+            read()
+
+
+def test_what_any_reading_runs_is_installed_with_the_container(tmp_path):
+    other = {**CELL["language_rules"]["alternatives"]["capitals_kept"], "steps": {"ru": "russian_stress"}}
+    root = _container(tmp_path, steps={"ko": "jamo"}, alternatives={"stressed": other})
+    dictionaries_, programs = steps.read_with({"flow": {"multilingual": {"tokenizer": TOKENIZER}}}, root)
+    assert dictionaries_ == [] and [program.name for program in programs] == ["add-stress-to-epub-9e064c815373"]
 
 
 def test_the_stresses_are_written_before_or_after_the_unicode_form_as_the_model_was_taught():
@@ -89,7 +126,7 @@ def test_a_step_the_engine_does_not_have_is_refused_by_its_name(tmp_path):
         spoken_text("text", _spoken("v2", "he"), _container(tmp_path, steps={"he": "nikud"}), {})
 
 
-@pytest.mark.parametrize("key", sorted(set(CELL["language_rules"]) - {"tools", "versions"}))
+@pytest.mark.parametrize("key", sorted(set(CELL["language_rules"]) - {"tools", "versions", "alternatives"}))
 def test_a_rule_the_container_does_not_state_is_refused_by_its_name(key, tmp_path):
     root = _container(tmp_path)
     member = root / "modules" / TOKENIZER / "tokenizer_config.json"

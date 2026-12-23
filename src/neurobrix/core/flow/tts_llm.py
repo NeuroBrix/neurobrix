@@ -40,11 +40,14 @@ def spoken_text(prompt: str, spoken: SpeechModel, cache_path, kept: MutableMappi
     model of many languages, the rules of the language. `kept`: what a session keeps open (`LanguageRules`)."""
     where = f"modules/{spoken.tokenizer}/tokenizer_config.json"
     member = read_member(Path(cache_path) / "modules" / spoken.tokenizer / "tokenizer_config.json")
-    text = ruled_text(prompt, read_fact(member, "text_rules", where=where, kind=dict), f"{where} text_rules")
+    before = read_fact(member, "text_rules", where=where, kind=dict)
     if spoken.name is None:
-        return text
+        return ruled_text(prompt, before, f"{where} text_rules")
     from neurobrix.core.components.language_steps import LanguageRules
-    return LanguageRules(cache_path, spoken.tokenizer, kept).written(text, spoken.name, spoken.language)
+    rules = LanguageRules(cache_path, spoken.tokenizer, kept).read_as(spoken.reading, spoken.name)
+    if spoken.reading is not None:
+        before = {**before, "capitalize_first": rules.fact("capitalize_first", bool)}
+    return rules.written(ruled_text(prompt, before, f"{where} text_rules"), spoken.name, spoken.language)
 
 
 def tts_llm_text_ids(modules: MutableMapping[str, Any], prompt: Optional[str], defaults: Mapping[str, Any], cache_path,
