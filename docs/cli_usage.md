@@ -146,7 +146,8 @@ neurobrix run --model hexgrad/Kokoro-82M \
 
 `--reference-audio FILE` gives a voice to imitate to a model that clones one from a recording. A model that reads the
 recording together with the words it says (s1-mini) needs both: `--reference-text "..."` gives the words, exactly as
-spoken.
+spoken. A model that answers aloud in voices of its own (Ming-Lite-Omni 1.5, `--mode audio`) says the prompt as it is
+written when it is given a recording and its words: it does not answer it, and one line says so.
 
 Output: `.wav` (24 kHz mono unless model overrides).
 
