@@ -97,18 +97,18 @@ def test_the_t3_reads_its_formula_when_it_guides(tmp_path, monkeypatch):
                                                      cache_path=str(_profile(tmp_path, "t3_cfg", {"guidance_mode": "cfg"}))))
     engine._execute_component = None
     with pytest.raises(ContractRefusal, match="cfg_formula"):
-        engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)
+        engine._resolve_t3_sampling_and_cfg("t3_cfg", engine.ctx.pkg.topology, defaults)
     profile = tmp_path / "components" / "t3_cfg" / "profile.json"
     profile.write_text(json.dumps({"config": {"guidance_mode": "cfg", "cfg_formula": "pos_plus_scale_diff"}}),
                        encoding="utf-8")
-    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7:10] == (True, 0.5, "pos_plus_scale_diff")
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", engine.ctx.pkg.topology, defaults)[7:10] == (True, 0.5, "pos_plus_scale_diff")
     resolved["global.guidance_scale"] = 0.0        # the formula's neutral scale: one pass
-    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7:10] == (False, 0.0, None)
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", engine.ctx.pkg.topology, defaults)[7:10] == (False, 0.0, None)
     resolved["global.guidance_scale"] = 1.0        # above the neutral 0.0: guided (1.0 is no threshold here)
-    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7] is True
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", engine.ctx.pkg.topology, defaults)[7] is True
     profile.write_text(json.dumps({"config": {"guidance_mode": "none", "cfg_formula": "pos_plus_scale_diff"}}),
                        encoding="utf-8")
-    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", defaults)[7] is False
+    assert engine._resolve_t3_sampling_and_cfg("t3_cfg", engine.ctx.pkg.topology, defaults)[7] is False
 
 
 def test_a_denoiser_s_step_convention_reads_its_formula_through_the_one_reader():

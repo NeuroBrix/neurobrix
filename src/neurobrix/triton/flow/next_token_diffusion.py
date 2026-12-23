@@ -49,6 +49,7 @@ from neurobrix.core.flow.shared_steps import (   # both branches
 from neurobrix.triton.flow.prefilled_ids import StatesThePrefilledIds   # this branch's stored-ids method
 from neurobrix.core.flow.base import ComponentFlowHandler   # the executor's four component callables, both branches
 import logging
+from neurobrix import decode_progress
 from neurobrix.core.flow.audio_utils import most_spoken_steps, speech_diffusion_ids
 from neurobrix.core.flow.speaker_voices import SpokenScript, spoken_script, voice_draws
 from nbxtensor import device as _nbx_device
@@ -260,7 +261,7 @@ class TritonNextTokenDiffusionEngine(StatesThePrefilledIds, ComponentFlowHandler
                 latent_np = _to_numpy(speech_latent)                                          # [1,vae]
                 scaled_np = (latent_np / scaling - bias)[:, :, np.newaxis]                    # [1,vae,1]
                 chunk = acoustic.step({acoustic.input_name: Tensor.from_numpy(scaled_np.astype(np.float32))})
-                audio_chunks.append(chunk)                                                    # [1,1,samples]
+                audio_chunks.append(decode_progress.emit_sound(chunk, _to_numpy))             # [1,1,samples]
                 acoustic_embed = self._connector(self._parts.acoustic_connector, latent_np[:, np.newaxis, :])      # [1,1,H]
                 # the encoder's run takes its input over: it is handed a copy of the chunk kept as audio
                 features = semantic.step({semantic.input_name: chunk.clone()})                # [1,1,sem]

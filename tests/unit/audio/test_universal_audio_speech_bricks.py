@@ -73,6 +73,18 @@ def test_a_voice_the_model_has_not_is_refused_and_dual_ar_tags_its_speaker():
     assert apply_tts_template("Hello", "<|audio|>{text}<|eot_id|>", voice=None, defaults={}) == "<|audio|>Hello<|eot_id|>"
     assert apply_tts_template("Hello", None, voice="af_bella", defaults={"voice": "af_heart"}) == "Hello"
 
+
+def test_a_text_is_said_in_no_voice_as_its_creator_writes_it():
+    """canopyai/Orpheus-TTS engine_class.py `_format_prompt`: with no voice, the text alone between the same marks."""
+    template, defs = "<|audio|>{voice}: {text}<|eot_id|>", {"voices": ["tara", "leo"], "voice": "tara"}
+    for asked in ("none", " None "):
+        assert apply_tts_template("Hello", template, voice=asked, defaults=defs) == "<|audio|>Hello<|eot_id|>"
+    assert apply_tts_template("Hello", template, voice=None, defaults=defs) == "<|audio|>tara: Hello<|eot_id|>"
+    named = {"voices": ["tara", "None"], "voice": "tara"}
+    assert apply_tts_template("Hello", template, voice="none", defaults=named) == "<|audio|>None: Hello<|eot_id|>", "a voice of this name is one"
+    with pytest.raises(RuntimeError, match="writes its voice after the text"):
+        apply_tts_template("Hello", "{text} ({voice})", voice="none", defaults=defs)
+
     # Dual-AR speaker tag template
     class _FakeTok:
         def encode(self, text, add_special_tokens=False):

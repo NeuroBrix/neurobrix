@@ -18,7 +18,7 @@ import torch
 from neurobrix.core.runtime.stored_constants import StoredConstant
 from neurobrix.pytorch.torch_dtypes import from_safetensors
 
-__all__ = ["constant_itemsize", "read_stored_constants"]
+__all__ = ["constant_itemsize", "read_pickled_tensors", "read_stored_constants"]
 
 # macOS/BSD pread(2) and preadv(2) refuse a count above INT_MAX; Linux caps it silently. Each read stays below.
 _MAX_PREAD_BYTES = 0x7FFF0000
@@ -94,3 +94,14 @@ def read_stored_constants(path, keys: Optional[Iterable[str]] = None) -> Dict[st
     return {k: StoredConstant(view[header[k]["data_offsets"][0] - lo:header[k]["data_offsets"][1] - lo],
                               dtypes[k], tuple(int(d) for d in header[k]["shape"]))
             for k in wanted}
+
+
+def read_pickled_tensors(path) -> Dict[str, StoredConstant]:
+    """{name: StoredConstant} of the file `torch.save` wrote at `path`, one tensor alone under the name "": read by torch's
+    own reader of weights, which runs nothing the file says. The twin of `nbxtensor.io.read_pickled_tensors`."""
+    held = torch.load(path, map_location="cpu", weights_only=True)
+    named = {"": held} if isinstance(held, torch.Tensor) else held
+    if not isinstance(named, dict) or not all(isinstance(k, str) and isinstance(t, torch.Tensor) for k, t in named.items()):
+        raise ValueError(f"read_pickled_tensors: {path} holds something else than tensors by their names")
+    return {name: StoredConstant(memoryview(t.detach().contiguous().reshape(-1).view(torch.uint8).numpy()),
+                                 str(t.dtype).replace("torch.", ""), tuple(t.shape)) for name, t in named.items()}

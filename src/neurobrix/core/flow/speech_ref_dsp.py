@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 
 from neurobrix.core.config.container_contract import ContractRefusal, read_count, read_fact
+from neurobrix.core.runtime.speech_model import SPEAKS_CODES
 from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
 from neurobrix.core.module.audio import mel_dsp
 from neurobrix.core.module.audio.sound_loading import (
@@ -56,7 +57,7 @@ class ReferenceVoice:
     def __init__(self, path: str, topology: Mapping[str, Any], cache_path):
         flow = read_fact(topology, "flow", where="topology.json", kind=dict)
         self.speech = read_fact(flow, "speech", where="topology.json flow", kind=dict)
-        self._speech_lm = flow.get("type") == "tts_llm"       # its own reading; else the voice is the sound the model hears
+        self._speech_lm = flow.get("type") in SPEAKS_CODES    # its own reading; else the voice is the sound the model hears
         self._whole_prompt = answers_a_whole_prompt(self.speech)
         self._path, self._cache_path = path, cache_path
         self._held: Optional[Tuple[np.ndarray, int]] = None
@@ -172,6 +173,14 @@ class ReferenceVoice:
 
 def _token_mel(wave: np.ndarray, facts: Mapping[str, Any]) -> np.ndarray:
     return mel_dsp.whisper_log_mel(wave, *(facts[k] for k in ("sample_rate", "n_fft", "hop_length", "n_mels")))
+
+
+def source_token_mel(path: str, topology: Mapping[str, Any]) -> np.ndarray:
+    """The speech tokenizer's mel [1, n_mels, frames] of the sound at `path` that another voice says again: the whole
+    sound, opened at the tokenizer's own rate."""
+    speech = read_fact(topology["flow"], "speech", where="topology.json flow", kind=dict)
+    _, facts = _dsp(speech, "speech_tokenizer_dsp", "whisper_log_mel", _SPEECH_TOKENIZER)
+    return _token_mel(read_sound(path, sound_loading(speech, WHERE), facts["sample_rate"], 0), facts)[None]
 
 
 def reference_voice(ctx) -> Optional[ReferenceVoice]:

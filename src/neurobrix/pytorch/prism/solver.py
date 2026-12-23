@@ -2514,12 +2514,12 @@ class PrismSolver:
         # what each component's dtype is answered by, where it is not its creator's
         for _name, _alloc in plan.components.items():
             _alloc.dtype_reason = self._dtype_choices[_name].reason
-        _open = unbounded_lengths({_name: container.get_component(_name).graph for _name in plan.components})
+        _flow = getattr(input_config, "flow", None)
+        _open = unbounded_lengths({_n: container.get_component(_n).graph for _n in plan.components}, _flow and _flow.born_lengths)
         if _open:
             plan.selection_reason = f"{plan.selection_reason} - {_open}"
         # The components whose fed items the vendor's reference runs in separate passes: priced per pass above, run
         # per pass by the executor (the declaration is the container's, read through the request's flow bindings).
-        _flow = getattr(input_config, "flow", None)
         plan.batch_split_components = (_flow.split_batches(list(plan.components)) if _flow is not None else {})
         if self._cfg_split:
             plan.selection_reason = (
@@ -8291,15 +8291,11 @@ class PrismSolver:
         return max(_beside(s) for s in streamed)
 
     def _flow_topology(self, container) -> Dict[str, Any]:
-        """The container's topology.json (its flow), read from its cache - the NBXContainer object carries
-        only the flags from it. Empty when the container has no cache path or no topology.
-        (Brought from 38751c12, a-partition-is-cut-at-the-request, unchanged.)"""
-        base = getattr(container, "cache_path", None)
-        if base is None:
-            return {}
-        from pathlib import Path as _P
-        path = _P(base) / "topology.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        """The container's topology.json (its flow) as the request runs it, read from its cache - the NBXContainer object
+        carries only the flags from it. Empty when the container has no cache path or no topology."""
+        from neurobrix.core.runtime.speech_model import topology_as_asked
+        flow = getattr(getattr(self, "_input_config", None), "flow", None)
+        return topology_as_asked(getattr(container, "cache_path", None), getattr(flow, "asked", None))
 
     def _weight_sizes_by_component(self, container) -> Dict[str, Dict[str, int]]:
         """Per-component {weight_name: stored bytes} from the weights index.

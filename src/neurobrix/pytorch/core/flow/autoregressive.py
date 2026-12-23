@@ -25,6 +25,7 @@ from neurobrix.pytorch.core.flow.logits_head import LogitsHead
 from neurobrix.pytorch.core.flow.table_gather import TokenRows
 from neurobrix.core.memory.manager import release_flow_memory
 from neurobrix.core.state.kv_session import session_turn_steps   # a serving session's turn (pure Python)
+from neurobrix.core.flow.spoken_tokens import SpeaksItsTokens
 from neurobrix.core.flow.decoder_cache import session_dag   # both branches read the session's DAG alike
 from neurobrix.core.cfg_steps import cfg_formula_of   # contract 2.2: a guidance combination is the component's fact
 from neurobrix.core.guidance_cascade import guidance_cascade   # one reader: both engines and Prism
@@ -797,7 +798,7 @@ class ImageStrategy(GenerationStrategy):
 
 
 @register_flow("autoregressive_generation")
-class AutoregressiveHandler(FlowHandler):
+class AutoregressiveHandler(SpeaksItsTokens, FlowHandler):
     """
     Universal autoregressive generation handler.
 
@@ -922,7 +923,7 @@ class AutoregressiveHandler(FlowHandler):
             return
         steps = self.decode_steps(session, strategy, generator, hidden, batch_size)
         del hidden                     # the prefill's rows are the generator's alone: its first decode step frees them
-        yield from steps
+        yield from self._speaking(steps, generator)
 
     def _measuring_prefix(self, session, strategy, generator, input_ids: torch.Tensor, batch_size: int, chunk):
         """A request that measures precision records (core/dtype/calibration.py: a first run with no usable record) runs
@@ -1123,27 +1124,20 @@ class AutoregressiveHandler(FlowHandler):
         resolved["global.attention_mask"] = torch.ones_like(input_ids)
         return self.ctx.variable_resolver.resolve_all()
 
-    def _decode_audio_tokens(self, generated_tokens) -> None:
-        """Speak the generated audio tokens through the container's own codec, window by window as its creator does
-        (`audio_utils.audio_code_windows`), and bind the kept samples, in order, as `global.output_audio`. A container
-        that generates no audio token leaves here at once."""
-        from neurobrix.core.flow.audio_utils import audio_code_windows, audio_token_codec
-        codec = audio_token_codec(self.ctx.pkg.defaults, self.ctx.pkg.topology, self.ctx.executors,
-                                  self.ctx.pkg.manifest.get("model_name") or "")
-        if codec is None:
-            return
+    def _codec_sound(self, codec, window: Dict[str, List[int]]) -> torch.Tensor:
         rv, dev, (lo, hi) = self.ctx.variable_resolver.resolved, self._parse_device(), codec.keep_samples
-        ids = generated_tokens.tolist() if hasattr(generated_tokens, "tolist") else list(generated_tokens)
-        kept = []
-        for window in audio_code_windows(ids, codec):
-            for name, codes in window.items():
-                rv[name] = rv[f"{codec.component}.{name}"] = torch.tensor([codes], dtype=torch.long, device=dev)
-            self._execute_component(codec.component, "forward", None)
-            kept.append(rv[f"{codec.component}.output_0"][..., lo:hi].clone())   # a view would keep the whole window alive
-        if not kept:
-            raise RuntimeError(f"ZERO FALLBACK: the {len(ids)} generated tokens hold no window of "
-                               f"{codec.window_frames} audio frames the codec can decode: there is no sound to give.")
-        rv["global.output_audio"] = torch.cat(kept, dim=-1)
+        for name, codes in window.items():
+            rv[name] = rv[f"{codec.component}.{name}"] = torch.tensor([codes], dtype=torch.long, device=dev)
+        self._execute_component(codec.component, "forward", None)
+        return rv[f"{codec.component}.output_0"][..., lo:hi].clone()         # a view would keep the whole window alive
+
+    @staticmethod
+    def _host_sound(sound: torch.Tensor):
+        return sound.detach().float().cpu().numpy()
+
+    @staticmethod
+    def _joined(sounds: List[torch.Tensor]) -> torch.Tensor:
+        return torch.cat(sounds, dim=-1)
 
     # ─── SETUP HELPERS ─────────────────────────────────────────────────────────
 

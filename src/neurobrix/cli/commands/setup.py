@@ -4,11 +4,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
+from neurobrix.core.runtime.command_line import printable
+from neurobrix.core.runtime.package_installer import PYPI, installer_env, pip_install
 from neurobrix.core.runtime.setup_resolver import SetupPlan, detect_hardware_fast, is_windows_vcredist_error, load_runtime_matrix
 # the plan, by the twin of the branch it installs (a module-level name: tests patch it on this module)
 from neurobrix.core.runtime.setup_resolver import resolve_runtime_plan
@@ -20,38 +21,13 @@ from neurobrix import branch_door
 
 
 _ARCH_RE = re.compile(r"^(sm|compute)_(\d+)(\d)(?:\+ptx)?$", re.IGNORECASE)
-_STRIP_PIP_ENV = (
-    "PIP_EXTRA_INDEX_URL",
-    "PIP_INDEX_URL",
-    "PIP_FIND_LINKS",
-    "UV_EXTRA_INDEX_URL",
-    "UV_INDEX_URL",
-)
-
-
-from neurobrix.core.runtime.command_line import printable
-
-
-#: where `SetupPlan.pypi_spec` is installed from, named so that no machine's configuration answers instead
-PYPI = "https://pypi.org/simple"
-
-
-def _installer_env() -> Dict[str, str]:
-    env = dict(os.environ)
-    for key in _STRIP_PIP_ENV:
-        env.pop(key, None)
-    env["PIP_CONFIG_FILE"] = os.devnull
-    return env
 
 
 def _build_installer_cmd(plan: SetupPlan) -> List[str]:
     if plan.action == "install_triton_metal":
         return list(plan.install_command)
     if plan.action == "install_pytorch" and plan.pip_spec and plan.index_url:
-        uv = shutil.which("uv")
-        if uv:
-            return [uv, "pip", "install", "--python", sys.executable, plan.pip_spec, "--index-url", plan.index_url]
-        return [sys.executable, "-I", "-m", "pip", "install", plan.pip_spec, "--index-url", plan.index_url]
+        return pip_install() + [plan.pip_spec, "--index-url", plan.index_url]
     return list(plan.install_command)
 
 
@@ -59,9 +35,7 @@ def _build_pypi_cmd(plan: SetupPlan) -> List[str]:
     """The install of the plan's `pypi_spec` once its torch is there, from PyPI by name; [] when the plan has none."""
     if not plan.pypi_spec:
         return []
-    uv = shutil.which("uv")
-    pip = [uv, "pip", "install", "--python", sys.executable] if uv else [sys.executable, "-I", "-m", "pip", "install"]
-    return pip + [plan.pypi_spec, "--index-url", PYPI]
+    return pip_install() + [plan.pypi_spec, "--index-url", PYPI]
 
 
 def _verify_installed(plan: SetupPlan) -> Tuple[bool, str]:
@@ -163,37 +137,43 @@ def _verify_with_vc_runtime(plan: SetupPlan, matrix, probe) -> Optional[int]:
     return None
 
 
-def _dictionaries_missing() -> List[str]:
-    """The dictionaries the installed models are read with and that are not there."""
-    from neurobrix.cli.commands.registry import installed_model_dirs
-    from neurobrix.core.components import dictionaries
-    return dictionaries.missing(name for d in installed_model_dirs() for name in dictionaries.of_model(d))
-
-
-def _set_up_dictionaries(args) -> int:
-    """The dictionaries the installed models are read with, or the one asked for; `--plan-only` says those it would install."""
-    from neurobrix.cli.commands.registry import format_size, install_dictionaries
-    from neurobrix.core.components import dictionaries
+def _read_with(args) -> tuple:
+    """(the dictionaries, the programs) the installed models are read with, or the one dictionary asked for."""
+    from neurobrix.cli.commands.registry import installed_model_dirs, read_with
     one = getattr(args, "dictionary", None)
-    asked = [one] if one else _dictionaries_missing()
+    asked = [([one], [])] if one else [read_with(folder) for folder in installed_model_dirs()]
+    return [name for names, _ in asked for name in names], [program for _, programs in asked for program in programs]
+
+
+def _missing_of(names, programs) -> dict:
+    """{kind: {name: its entry of the table}} of those that are not there."""
+    from neurobrix.core.components import dictionaries
+    return {"dictionaries": {name: dictionaries.entry_of(name) for name in dictionaries.missing(names)},
+            "programs": {program.name: program.entry() for program in programs if program.missing()}}
+
+
+def _set_up_what_is_read_with(args) -> int:
+    """Install what `_read_with` names; `--plan-only` says what it would install."""
+    from neurobrix.cli.commands.registry import format_size, install_dictionaries, install_programs
+    names, programs = _read_with(args)
     if getattr(args, "plan_only", False):
-        for name in dictionaries.missing(asked):
-            entry = dictionaries.entry_of(name)
-            print(f"Dictionary to install: {name}, {format_size(entry['archive_bytes'])} to download, "
-                  f"{format_size(entry['installed_bytes'])} on the disk")
+        for kind, absent in zip(("Dictionary", "Program"), _missing_of(names, programs).values()):
+            for name, entry in absent.items():
+                print(f"{kind} to install: {name}, {format_size(entry['archive_bytes'])} to download, "
+                      f"{format_size(entry['installed_bytes'])} on the disk")
         return 0
-    refused = install_dictionaries(args, asked)
+    refused = install_dictionaries(args, names) + install_programs(args, programs)
     for refusal in refused:
         print(refusal, file=sys.stderr)
     return 1 if refused else 0
 
 
 def cmd_setup(args) -> int:
-    """The runtime this machine needs, then the dictionaries of the models installed on it."""
+    """The runtime this machine needs, then what the models installed on it are read with."""
     if getattr(args, "dictionary", None):
-        return _set_up_dictionaries(args)
+        return _set_up_what_is_read_with(args)
     failed = _set_up_the_runtime(args)
-    return failed if failed or getattr(args, "json", False) else _set_up_dictionaries(args)
+    return failed if failed or getattr(args, "json", False) else _set_up_what_is_read_with(args)
 
 
 def _set_up_the_runtime(args) -> int:
@@ -203,7 +183,7 @@ def _set_up_the_runtime(args) -> int:
     plan = resolve_runtime_plan(probe, matrix=matrix, requested_branch=requested)
 
     if getattr(args, "json", False):
-        print(json.dumps({**plan.to_dict(), "dictionaries": _dictionaries_missing()}, indent=2))
+        print(json.dumps({**plan.to_dict(), **{kind: list(absent) for kind, absent in _missing_of(*_read_with(args)).items()}}, indent=2))
         return 1 if plan.action == "refused" else 0
 
     print(f"Default branch on {probe.os_name}: {plan.default_branch}")
@@ -231,7 +211,7 @@ def _set_up_the_runtime(args) -> int:
 
     for cmd in filter(None, (_build_installer_cmd(plan), _build_pypi_cmd(plan))):
         print(f"Running: {printable(cmd)}")
-        proc = subprocess.run(cmd, env=_installer_env())
+        proc = subprocess.run(cmd, env=installer_env())
         if proc.returncode != 0:
             print(f"Installation failed (exit code {proc.returncode}).", file=sys.stderr)
             return proc.returncode

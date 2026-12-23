@@ -49,7 +49,7 @@ def test_the_plan_binds_both(branch, monkeypatch):
     for name in ("spoken_shapes", "next_token_shapes"):
         monkeypatch.setattr(spoken_lengths, name, lambda *a: {})
     nothing = lambda *a: {}      # noqa: E731
-    flow = SimpleNamespace(topology=TOPOLOGY, cache_path="root", graph=None, sound_path=None, voice={},
+    flow = SimpleNamespace(topology=TOPOLOGY, cache_path="root", graph=None, sound_path=None, voice={}, asked={},
                            lengths_made_before=nothing, sound_inputs=nothing, vision_inputs=nothing, single_images=nothing,
                            request_visual=lambda: None, prompt_prefill_length=nothing)
     dag = {"symbolic_context": {"symbols": {"s0": {"source": "input::rows::dim_0"}, "s1": {"source": "input::codes::dim_1"}}}}

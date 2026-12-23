@@ -29,6 +29,9 @@ PUBLISHED = {
     # fugashi-ng 1.5.2.post1 wheels (benkelaya/fugashi, 6 targets cp310-cp315); jaconv is pure Python beside it
     "fugashi-ng": ("==1.5.2.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
     "jaconv": (">=0.5.0", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
+    # spacy-pkuseg 1.0.2's wheels and srsly's, which it calls; pykakasi and what it calls are pure Python
+    "spacy-pkuseg": ("==1.0.2", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN}) | _on({WIN_ARM}, PYTHONS[1:])),
+    "pykakasi": ("==2.3.0", EVERY),
     "torchaudio": (">=2.11.0", _on(LINUX | {ARM_MAC, WIN})),
     "kenlm-ng": ("==0.3.0.post1", _on(LINUX | {ARM_MAC, INTEL_MAC, WIN, WIN_ARM})),
 }
@@ -42,5 +45,5 @@ def test_each_library_is_asked_for_where_its_wheels_are(name):
     floor, wheels = PUBLISHED[name]
     assert str(found[0].specifier) == floor
     held = {(p, m, v) for p, m, v in EVERY
-            if found[0].marker.evaluate({"sys_platform": p, "platform_machine": m, "python_version": v})}
+            if found[0].marker is None or found[0].marker.evaluate({"sys_platform": p, "platform_machine": m, "python_version": v})}
     assert held == wheels, (sorted(held - wheels), sorted(wheels - held))
