@@ -214,7 +214,7 @@ def host_footprint(plan, key_sizes: Mapping[str, Mapping[str, int]],
         return set(key_sizes.get(name) or {}) - skipped
     held, kept = [], []
     for name, sh in shard_sizes.items():
-        if not sh:
+        if not sh or key_sizes.get(name) == {}:      # every weight it reads is held by the component it is tied to
             continue
         if name in (streamed_loads or {}):
             passes = _streams_through(name, streamed_loads[name])

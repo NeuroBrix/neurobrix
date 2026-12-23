@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compilation, and a factor change rebuilds the component and re-prefills the conversation.
 
 ### Fixed
+- A model one of whose networks stores no weight of its own and reads those of another (Ming-Lite-Omni-1.5) is planned by the PyTorch engine, and both are
+  computed in the same precision.
 - A video file's rotation is applied only where the model's creator applies it, and a clip padded to the model's length
   keeps each image at its own place.
 - A plan counts the guidance passes the engine makes: a scale that guides nothing makes one. It no longer prints lines
