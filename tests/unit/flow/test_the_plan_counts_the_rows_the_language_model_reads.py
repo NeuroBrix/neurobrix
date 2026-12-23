@@ -67,10 +67,11 @@ def test_the_turn_that_holds_the_voice_and_the_token_that_opens_the_speech_are_c
 
 
 @SIDES
-def test_a_request_answered_in_text_after_a_sound_opens_its_speech_span_too(side, tmp_path, monkeypatch):
-    walk = voiced._walk(side, tmp_path, monkeypatch, {"global.mode": "text"}, sound=True, counts=(2,))
+@pytest.mark.parametrize("sound", [True, False], ids=["after a sound", "alone"])
+def test_a_request_answered_in_text_opens_its_speech_span_after_a_sound_only(side, sound, tmp_path, monkeypatch):
+    walk = voiced._walk(side, tmp_path, monkeypatch, {"global.mode": "text"}, sound=sound, counts=(2,))
     planned = _bindings(side, walk, monkeypatch, voice={"global.mode": "text"})
-    assert walk.read().endswith("<o>")
+    assert walk.read().endswith("<o>") is sound
     assert planned.prompt_rows({"global.prompt": "say"}) == walk.host("inputs_embeds").shape[1]
 
 
@@ -111,13 +112,13 @@ def listening(request, tmp_path, monkeypatch):
     windows = SimpleNamespace(made=None, front="whisper_mel")
     monkeypatch.setattr("neurobrix.core.flow.audio_utils.model_config_path", lambda root: root)
     monkeypatch.setattr(mel_dsp, "audio_front_end", lambda place: {"type": windows.front})
-    monkeypatch.setattr(mel_dsp, "features_extent", lambda front, clip, dims: (1, 40, dims[-1]))
+    monkeypatch.setattr(mel_dsp, "features_extent", lambda front, clip, dims: (1, dims[-1] // 2, dims[-1]))
     monkeypatch.setattr(mel_dsp, "fixed_window_mels", lambda clip, front: windows.made)
     monkeypatch.setattr(prompt_length, "container_tokenizer", lambda root: MarkTokenizer({}))
     made = importlib.import_module(f"neurobrix.{request.param}.prism.flow_bindings").FlowBindings
 
-    def bindings(sound="a.wav", **own):
-        held = made(LISTENING, tmp_path, "m", sound_path=sound)
+    def bindings(sound="a.wav", topology=LISTENING, **own):
+        held = made(topology, tmp_path, "m", sound_path=sound)
         held._graphs.update({**GRAPHS, **own})
         return held
     return bindings, windows
@@ -132,6 +133,14 @@ def test_a_listening_model_is_planned_at_its_turn_and_every_vector_of_the_sound(
     windows.front = "a front end that reads the sound whole"
     assert bindings().prompt_rows({}) == 3 + 10 + 2
     assert bindings(None).prompt_rows({"global.prompt": "say"}) is None
+
+
+def test_a_sound_read_by_one_component_alone_is_counted_at_the_vectors_that_one_makes(listening):
+    bindings, _ = listening
+    flow = LISTENING["flow"]
+    ear, _bridge, lm = flow["audio"]["stages"]
+    alone = {**LISTENING, "flow": {**flow, "audio": {**flow["audio"], "stages": [ear, lm]}}}
+    assert bindings(topology=alone).prompt_rows({}) == 3 + 20 + 2
 
 
 def test_each_stage_after_the_first_is_sized_at_what_the_one_before_makes(listening):

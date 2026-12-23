@@ -46,6 +46,9 @@ def test_a_speaking_language_model_is_counted_with_its_template_and_its_voice(co
     assert count(**asked, defaults={}) == len("hi you")
     assert count(**asked, defaults=spoken) == len("<tara: hi you>")
     assert count(**asked, defaults=spoken, voice={"global.speaker": "leo"}) == len("<leo: hi you>")
+    assert count(**asked, defaults={"tts_prompt_template": "<{text}>"}) == len("<hi you>"), "a template names no voice"
+    with pytest.raises(RuntimeError, match="unknown voice 'zoe'"):
+        count(**asked, defaults={"voices": ["tara", "leo"]}, voice={"global.speaker": "zoe"})
 
 
 SAYS = {"tts_system_prompt": "sys", "tts_text_header": "head", "tts_speaker_line": "S{speaker}: {text}\n",

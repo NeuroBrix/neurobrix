@@ -431,7 +431,7 @@ class RuntimeExecutor:
                                f"container's flow is '{flow_type}'")
         from neurobrix.triton.flow.ngram_speculative import refuse_unsupported_flow
         refuse_unsupported_flow(self.speculative, flow_type)
-        if self._binned_request is not None and flow_type != "iterative_process":
+        if self._binned_request is not None and self._binned_request.contract.restores and flow_type != "iterative_process":
             raise RuntimeError(
                 f"ZERO FALLBACK: flow.resolution_binning is active but the '{flow_type}' flow does not "
                 f"restore the requested size; only iterative_process does.")

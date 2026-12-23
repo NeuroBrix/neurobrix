@@ -106,14 +106,14 @@ def test_a_caption_s_second_axis_is_its_length_whatever_its_symbol_is_named(bran
 
 
 def _video(pad, source="global.image"):
-    """A video model: `encoder` reads the image beside a `control` clip, and makes one row in four of its frames plus one
+    """A video model: `encoder` reads the image beside a `control` a frame, and makes one row in four of its frames plus one
     (`keeper` as many rows as frames, plus one); `mixer` and `joiner` read what they make; `decoder` reads the latents and
     `smoother` what it makes of them; `viewer` looks at the image, which has no frames there."""
     t, name = _sym("s0", 49), {"s0": ("time", "input::pixels::dim_2", 49), "s1": ("height", "input::pixels::dim_3", 64),
-                               "s2": ("time", "input::control::dim_2", 49)}
+                               "s2": ("time", "input::control::dim_1", 49)}
     fourth = {"type": "add", "left": {"type": "floordiv", "left": {"type": "add", "left": t, "right": -1, "trace": 48}, "right": 4, "trace": 12},
               "right": 1, "trace": 13}
-    given = {"control": [1, 3, _sym("s2", 49), 64], "pixels": [1, 3, t, _sym("s1", 64)]}
+    given = {"control": [1, _sym("s2", 49)], "pixels": [1, 3, t, _sym("s1", 64)]}
     z = lambda sid, built=13: _graph({"z": [1, 16, _sym(sid, built), 8]}, {None: [1, 16, _sym(sid, built), 8]},   # noqa: E731
                                      {sid: ("time", "input::z::dim_2", built)})
     graphs = {"encoder": _graph(given, {None: [1, 16, fourth, 8]}, name), "mixer": z("m0"),

@@ -398,7 +398,7 @@ class RuntimeExecutor:
         if kv_session is not None and flow_type != "autoregressive_generation":
             raise RuntimeError(f"ZERO FALLBACK: a serving session's turn needs an autoregressive flow; this "
                                f"container's flow is '{flow_type}'")
-        if self._binned_request is not None and flow_type != "iterative_process":
+        if self._binned_request is not None and self._binned_request.contract.restores and flow_type != "iterative_process":
             raise RuntimeError(
                 f"ZERO FALLBACK: flow.resolution_binning is active but the '{flow_type}' flow does not "
                 f"restore the requested size; only iterative_process does.")

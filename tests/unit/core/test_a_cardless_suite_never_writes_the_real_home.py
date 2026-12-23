@@ -48,7 +48,7 @@ def _writes(home: Path) -> list:
     written.append(update_check.cache_path())
     from neurobrix.cli.commands import registry
     registry._record_license_acceptance("org", "model", "apache-2.0")                  # the license acceptances
-    written.append(registry._ACCEPTANCES_FILE)
+    written.append(registry.license_acceptances_file())
     from neurobrix.serving import protocol
     spool = Path(protocol.DAEMON_DIR) / "spool" / str(os.getpid())                     # the daemon's request spool
     spool.mkdir(parents=True, exist_ok=True)
@@ -80,6 +80,6 @@ def test_every_per_user_write_lands_in_the_tests_own_home(_isolated_home, real_h
     missing = [str(p) for p in written if not Path(p).exists()]
     assert missing == [], f"a representative write did not happen: {missing}"
     from neurobrix.cli.commands import registry
-    assert "org/model" in Path(registry._ACCEPTANCES_FILE).read_text(encoding="utf-8")
+    assert "org/model" in Path(registry.license_acceptances_file()).read_text(encoding="utf-8")
     outside = [str(p) for p in written if not Path(p).resolve().is_relative_to(Path(_isolated_home).resolve())]
     assert outside == [], f"written outside the test's home: {outside}"

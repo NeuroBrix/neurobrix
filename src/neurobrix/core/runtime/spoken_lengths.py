@@ -1,7 +1,8 @@
 """What each component of a model's voice is handed at most when it speaks its answer: what a plan sizes that component at.
 
-The voice draws its codes until it ends them, or its creator's most (contract 2.6 `flow.speech.max_new_token`; the
-request's `max_tokens` where the language model itself draws them). The text and the codes of the answer are not known
+The voice draws its codes until it ends them, or its creator's most (contract 2.6 `flow.speech.max_new_token`, or
+`talker_sampling.max_new_tokens` of a talker that draws its codes a frame at a time; the request's `max_tokens` where the
+language model itself draws them). The text and the codes of the answer are not known
 before the run: each length is the greatest the run may reach. Pure Python, for both branches."""
 from __future__ import annotations
 
@@ -21,19 +22,21 @@ class SpokenAnswer(NamedTuple):
 
 
 def spoken_shapes(topology: Mapping[str, Any], cache_path, comp: str, graph: Callable[[str], Mapping[str, Any]],
-                  voice: Mapping[str, Any], decode_tokens: Optional[int]) -> Dict[str, List[int]]:
+                  voice: Mapping[str, Any], decode_tokens: Optional[int], prompt_rows: Optional[int]) -> Dict[str, List[int]]:
     """{input name of `comp`: its shape} when `comp` is of the part of a voice that turns codes into a sound, or of the
     decoder that draws them after an answer; empty for any other component, a request that says nothing aloud, and a
-    talker of a whole question, whose pieces are sized by its text."""
+    talker of a whole question, whose pieces are sized by its text. `prompt_rows`: the rows of the question, which a talker
+    that draws a frame at a time reads again before the answer."""
     from neurobrix.core.flow.spoken_prompt import answers_a_whole_prompt
     flow = topology.get("flow") or {}
     speech = flow.get("speech") or {}
     parts, draws = speech.get("components") or {}, flow.get("type") == "tts_llm"
-    role = next((name for name, held in parts.items() if held == comp and name in _HANDED), None)
+    handed = _TALKED if "predictor" in parts else _HANDED
+    role = next((name for name, held in parts.items() if held == comp and name in handed), None)
     if role is None or answers_a_whole_prompt(speech) or not (draws or voice.get("global.mode") in (None, "audio")):
         return {}
     said = _answer(speech, cache_path, draws, decode_tokens)
-    return _HANDED[role](_Speech(topology, cache_path, speech, parts, graph, voice, said), comp)
+    return handed[role](_Speech(topology, cache_path, speech, parts, graph, voice, said, prompt_rows), comp)
 
 
 def next_token_shapes(topology: Mapping[str, Any], comp: str,
@@ -78,6 +81,7 @@ class _Speech(NamedTuple):
     graph: Callable[[str], Mapping[str, Any]]
     voice: Mapping[str, Any]
     said: SpokenAnswer
+    prompt_rows: Optional[int]
 
 
 def _answer(speech, cache_path, draws: bool, decode_tokens: Optional[int]) -> SpokenAnswer:
@@ -86,7 +90,10 @@ def _answer(speech, cache_path, draws: bool, decode_tokens: Optional[int]) -> Sp
     if draws:
         from neurobrix.core.runtime_values import require_max_tokens
         return SpokenAnswer(None, int(most or require_max_tokens(container_defaults(cache_path))))
-    codes = read_count(speech, "max_new_token", SPEECH)
+    if "predictor" in speech["components"]:
+        codes = read_count(read_fact(speech, "talker_sampling", where=SPEECH, kind=dict), "max_new_tokens", f"{SPEECH}.talker_sampling")
+    else:
+        codes = read_count(speech, "max_new_token", SPEECH)
     # an answer no one bounds: the voice, which ends at `codes`, gives each token one code at least
     return SpokenAnswer(min(int(most), codes) if most else codes, codes)
 
@@ -180,3 +187,50 @@ def _vocoder(s: _Speech, comp: str):
 
 _HANDED = {"text_embedding": _text, "hidden_projection": _projected, "backbone": _backbone, "codec_head": _drawn,
            "codec_embedding": _drawn, "flow_encoder": _encoder, "flow_decoder": _solver, "vocoder": _vocoder}
+
+
+# -- a talker that draws a frame of codes at a time: the first by its decoder, the others of the frame by its predictor
+
+def _layout(s: _Speech) -> Mapping[str, Any]:
+    return read_fact(s.speech, "assistant_layout", where=SPEECH, kind=dict)
+
+
+def _question(s: _Speech, comp: str):
+    """The rows of a turn at most: the question's, all of them the text's or the vectors of what it shows."""
+    return _at(s.graph(comp), {0: 1, 1: s.prompt_rows})
+
+
+def _turns(s: _Speech, comp: str):
+    """The longest of the turns projected one by one: the question, or the head of the answer and its tokens but the last."""
+    answer = read_count(_layout(s), "first_text_index", f"{SPEECH}.assistant_layout") + s.said.text - 1
+    return _at(s.graph(comp), {0: 1, 1: max(s.prompt_rows, answer)})
+
+
+def _frame_backbone(s: _Speech, comp: str):
+    """The whole context again at each frame: the question, the head of the answer (`assistant_layout`: the rows it keeps,
+    the pads, the row that opens the speech and the first of the text), the frames before the last one."""
+    layout, where = _layout(s), f"{SPEECH}.assistant_layout"
+    head = read_count(layout, "keep_prefix", where) + read_count(layout, "pad_count", where) + 2
+    rows, graph = s.prompt_rows + head + s.said.codes - 1, s.graph(comp)
+    return {**_at(graph, {0: 1, 1: rows}, "inputs_embeds"), **_at(graph, {1: 1, 2: rows}, "position_ids")}
+
+
+def _specials(s: _Speech, comp: str):
+    return _at(s.graph(comp), {0: 1, 1: len(read_fact(_layout(s), "codec_specials_order", where=SPEECH, kind=list))})
+
+
+def _frame(s: _Speech, comp: str):
+    """What the decoder made, its code, then each code of the frame but the last."""
+    graph, codes = s.graph(comp), read_count(s.speech, "num_code_groups", SPEECH)
+    return {**_at(graph, {0: 1}), **_at(graph, {0: 1, 1: codes}, "inputs_embeds", "position_ids")}
+
+
+def _window(s: _Speech, comp: str):
+    """The codes of one pass: a chunk and those before it."""
+    vocoder, where = read_fact(s.speech, "vocoder", where=SPEECH, kind=dict), f"{SPEECH}.vocoder"
+    most = read_count(vocoder, "chunk_size", where) + read_count(vocoder, "left_context_size", where)
+    return _at(s.graph(comp), {0: 1, 2: min(s.said.codes, most)})
+
+
+_TALKED = {"text_projection": _turns, "hidden_projection": _question, "backbone": _frame_backbone, "codec_head": _drawn,
+           "codec_embedding": _specials, "predictor": _frame, "predictor_embedding": _drawn, "vocoder": _window}

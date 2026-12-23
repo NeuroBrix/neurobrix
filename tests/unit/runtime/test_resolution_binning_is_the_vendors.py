@@ -275,6 +275,8 @@ def test_the_triton_restore_of_a_video_is_the_vendors(req):
 @pytest.mark.parametrize("over, match", [
     ({"classify": "nearest_area"}, "classify"),
     ({"restore": "letterbox"}, "restore"),
+    ({"restore": None}, "with no restore"),
+    ({"interpolate": None}, "interpolate"),
     ({"interpolate": {"mode": "bicubic", "align_corners": False}}, "interpolate"),
     ({"interpolate": {"mode": "bilinear", "align_corners": True}}, "interpolate"),
     ({"bins": {}}, "non-empty"),
@@ -314,6 +316,48 @@ def test_a_binned_request_rebinds_its_own_size_and_keeps_the_rest():
     out = rb.rebind_request_size(inputs, br)
     assert out == {"global.height": 832, "global.width": 1216, "global.prompt": "an apple"}
     assert inputs["global.height"] == 512                       # the caller's dict is not mutated
+
+
+def _both_flows():
+    from neurobrix.pytorch.core.flow.iterative_process import IterativeProcessHandler
+    from neurobrix.triton.flow.iterative_process import TritonIterativeProcessHandler as Triton
+    return [IterativeProcessHandler, Triton]
+
+
+def test_a_creator_that_hands_the_picture_out_at_its_bin_is_followed():
+    """`restore` null: the size asked chooses the bin and the picture keeps the bin's size; nothing looks for a decoder's
+    output to resize, and the launch line does not promise it."""
+    merged = {"height": 512, "width": 768}
+    br = rb.bin_request(_field(restore=None, interpolate=None), merged)
+    assert (merged["height"], merged["width"]) == br.binned == (832, 1216) and not br.contract.restores
+    assert CONTRACT.restores
+    assert "generated at 1216x832 (" in rb.binning_line(br) and "resized back" not in rb.binning_line(br)
+    for flow in _both_flows():
+        resolved = {"vae.output_0": "as decoded"}
+        flow._restore_requested_resolution(_handler(br, resolved), ["vae"])
+        assert resolved == {"vae.output_0": "as decoded"}
+
+
+@pytest.mark.parametrize("branch", ["pytorch", "triton"])
+@pytest.mark.parametrize("restores", [True, False])
+def test_only_a_size_to_give_back_needs_a_flow_that_gives_it_back(branch, restores):
+    import importlib
+    executor = importlib.import_module(f"neurobrix.{branch}.core.runtime.executor").RuntimeExecutor
+    br = rb.bin_request(_field() if restores else _field(restore=None, interpolate=None), {"height": 512, "width": 768})
+    bound, nothing = [], lambda *_a, **_k: None                                                                # noqa: E731
+
+    def reached(*_a):
+        raise RuntimeError("the flow is reached")
+    me = SimpleNamespace(
+        mode={"pytorch": "compiled", "triton": "triton"}[branch], variable_resolver=object(), strategy=object(), speculative=None,
+        _binned_request=br, _prepare_defaults=lambda _i: {}, _init_variable_resolver=lambda inputs, _d: bound.append(inputs),
+        _set_runtime_resolution_on_executors=nothing, _init_helpers=nothing, _detect_flow_type=lambda: "vlm", _flow_context=reached,
+        _end_of_request=nothing)
+    asked = {"global.height": 512, "global.width": 768}
+    units = executor._request_units(me, None, asked, None, None, *([asked] if branch == "triton" else []))
+    with pytest.raises(RuntimeError, match="restore the requested size" if restores else "the flow is reached"):
+        next(units)
+    assert bound == [{"global.height": 832, "global.width": 1216}]
 
 
 def test_binning_without_a_size_is_refused():

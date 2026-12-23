@@ -123,7 +123,7 @@ def test_the_sound_is_sized_by_the_voice_spoken_in_and_the_codes_of_the_answer(b
 @BRANCHES
 def test_a_component_is_given_the_shape_of_each_of_its_inputs_and_of_nothing_else(branch, speaking):
     held = speaking(branch, {"global.speaker": "ana"}).held
-    assert spoken_shapes(held.topology, held.cache_path, "encode", held.graph, held.voice, SAID) == {
+    assert spoken_shapes(held.topology, held.cache_path, "encode", held.graph, held.voice, SAID, None) == {
         "token": [1, 3 + MOST], "embedding": [1, 192], "prompt_feat": [1, 6, MEL]}
 
 

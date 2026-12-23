@@ -25,7 +25,7 @@ from neurobrix.core.dtype import calibration
 from neurobrix.serving import protocol
 from neurobrix.core.runtime import render_checkpoint
 from nbxtensor.ops import autotune_cache
-print(json.dumps({"acceptances": str(registry._ACCEPTANCES_FILE), "replay_sizes": replay.replay_cache_dir(),
+print(json.dumps({"acceptances": str(registry.license_acceptances_file()), "replay_sizes": replay.replay_cache_dir(),
                   "hardware": str(loader.GENERATED_DIR), "calibration": str(calibration.store_dir("m")),
                   "daemon": str(protocol.DAEMON_DIR), "checkpoints": str(render_checkpoint.default_dir()),
                   "library_replay_cache": autotune_cache._dir()}))
