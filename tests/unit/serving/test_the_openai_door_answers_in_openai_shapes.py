@@ -58,7 +58,8 @@ class PieceTokenizer:
 
 def _package(family, cache_path, defaults):
     """The loaded container's members a request's options are read on."""
-    return SimpleNamespace(cache_path=cache_path, defaults=defaults, topology={"flow": {}},
+    flow_type = "iterative_process" if family in ("image", "video") else "autoregressive_generation"
+    return SimpleNamespace(cache_path=cache_path, defaults=defaults, topology={"flow": {"type": flow_type}},
                            manifest={"model_name": "fake-model", "family": family})
 
 

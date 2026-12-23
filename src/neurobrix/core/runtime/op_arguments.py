@@ -35,6 +35,32 @@ def graph_argument(attrs: Dict[str, Any], name: str, position: Optional[int], de
     return default
 
 
+def positional_scalars(
+    attrs: Dict[str, Any], limit: Optional[int] = None, *, kinds: Tuple[str, ...] = ("scalar",)
+) -> Tuple[Any, ...]:
+    """Non-tensor wrapped positional values of `kinds` in `attrs['args'][:limit]` (symbolic dicts skipped)."""
+    args = attrs.get("args") or []
+    if limit is not None:
+        args = args[:limit]
+    return tuple(a.get("value") for a in args if isinstance(a, dict) and a.get("type") in kinds)
+
+
+def _named_scalar(attrs: Dict[str, Any], name: str) -> Any:
+    kwargs = attrs.get("kwargs") or {}
+    for raw in (kwargs.get(name), attrs.get(name)):
+        if isinstance(raw, dict):
+            raw = raw.get("value") if raw.get("type") == "scalar" else None
+        if raw is not None:
+            return raw
+    return None
+
+
+def mul_has_large_scalar(attrs: Dict[str, Any]) -> bool:
+    """True when `aten::mul` multiplies by a numeric scalar of magnitude > 1 (`args`, `kwargs['other']`, or `other`)."""
+    cands = positional_scalars(attrs, limit=2) or (_named_scalar(attrs, "other"),)
+    return any(isinstance(s, (int, float)) and not isinstance(s, bool) and abs(s) > 1.0 for s in cands)
+
+
 def adds_unscaled(op: Dict[str, Any]) -> bool:
     """False for an add or a sub that scales its second operand (`alpha` other than 1): a pass that absorbs the op, or
     writes it into that operand, computes a + b."""

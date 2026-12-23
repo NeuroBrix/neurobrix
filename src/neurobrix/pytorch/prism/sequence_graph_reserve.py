@@ -67,6 +67,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from neurobrix.core.runtime.op_arguments import graph_argument
 from neurobrix.pytorch.prism.caching_pool_replay import expandable_segments, reserved_bytes
 from neurobrix.pytorch.prism.profiler import VIEW_OP_TYPES, WEIGHT_TENSOR_PREFIXES, ZERO_ALLOC_OP_TYPES
 
@@ -152,9 +153,9 @@ def _view_args(uid: str, kind: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
     """The layout arguments of the view `kind`, read where the graph keeps the op's call: its positional `args`, then
     its `kwargs`, then the named attribute; an argument absent everywhere takes its schema default. One that is absent
     with no default, or is not a number, is refused by name: the view's layout is not settled by its attributes."""
-    args, kwargs, said = attrs.get("args") or [], attrs.get("kwargs") or {}, {}
+    said: Dict[str, Any] = {}
     for name, pos, default in VIEW_ARGS.get(kind, ()):
-        raw = args[pos] if pos < len(args) else kwargs.get(name, attrs.get(name, default))
+        raw = graph_argument(attrs, name, pos, default)
         said[name] = _number(raw)
         if said[name] is None:
             raise RuntimeError(f"ZERO FALLBACK: the captured step's view {uid} ({kind}) has the {name} {raw!r}, not a "

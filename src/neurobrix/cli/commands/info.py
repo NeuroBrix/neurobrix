@@ -122,12 +122,24 @@ def cmd_info(args):
             print(f"    [{d['index']}] {d['name']}: {d['memory_bytes'] / (1024**3):.1f} GB")
 
 
+def _required_manifest(manifest):
+    from neurobrix.core.config.container_contract import ContractRefusal, read_fact
+    if not isinstance(manifest, dict) or not manifest:
+        raise ContractRefusal("ZERO FALLBACK (red line 23): manifest.json is missing or empty.")
+    return (
+        manifest,
+        read_fact(manifest, "model_name", where="manifest.json", kind=str),
+        read_fact(manifest, "nbx_container_version", where="manifest.json", kind=str),
+        read_fact(manifest, "family", where="manifest.json", kind=str),
+    )
+
+
 def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     from neurobrix.cli.json_out import emit
     from neurobrix.core.flow.audio_utils import voice_listing
     from neurobrix.core.state.quant_cache_layout import inspect_quant_disk_cache
     container = nbx_cls.load(str(nbx_path))
-    manifest = container.get_manifest() or {}
+    manifest, model_name, container_ver, family = _required_manifest(container.get_manifest())
     comps = []
     for comp_name in container.list_components():
         comp = container.get_component(comp_name)
@@ -142,10 +154,10 @@ def _emit_inspect_json(nbx_cls, nbx_path: Path) -> None:
     root = container.cache_path or nbx_path
     defaults = _runtime_defaults(root)
     topo = getattr(container, "topology", None)
-    caps = describe_container_capabilities(root, manifest=manifest, topology=topo, defaults=defaults)
+    caps = describe_container_capabilities(root, manifest=manifest, topology=topo if topo else None, defaults=defaults)
     emit("inspect", {
-        "path": str(nbx_path), "model": manifest.get("model_name"),
-        "nbx_container_version": manifest.get("nbx_container_version"), "family": manifest.get("family"),
+        "path": str(nbx_path), "model": model_name,
+        "nbx_container_version": container_ver, "family": family,
         "components": comps, "quant_disk_cache": inspect_quant_disk_cache(str(root)),
         "voices": voice_listing(root, defaults),
         "capabilities": caps,
@@ -187,12 +199,12 @@ def cmd_inspect(args):
     print(f"NBX Inspect: {nbx_path.name}")
 
     container = NBXContainer.load(str(nbx_path))
-    manifest = container.get_manifest() or {}
+    manifest, model_name, container_ver, family = _required_manifest(container.get_manifest())
 
     print(f"\nFile: {nbx_path}")
-    print(f"Model: {manifest.get('model_name', 'Unknown')}")
-    print(f"NBX Container Version: {manifest.get('nbx_container_version', 'Unknown')}")
-    print(f"Family: {manifest.get('family', 'Unknown')}")
+    print(f"Model: {model_name}")
+    print(f"NBX Container Version: {container_ver}")
+    print(f"Family: {family}")
 
     components = container.list_components()
     print(f"\nComponents ({len(components)}):")

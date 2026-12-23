@@ -71,10 +71,17 @@ def bind_ties_across(topology: Mapping[str, Any], component: str, executors: Map
 
 def ties_of(cache_path: Optional[str], component: Optional[str]) -> Dict[str, str]:
     """The ties `component` holds within itself in the container at `cache_path`; {} for no container (a synthetic
-    graph) or no topology file."""
+    graph); refuses a missing or malformed `topology.json` when `cache_path` is provided."""
+    from neurobrix.core.config.container_contract import ContractRefusal
     if not cache_path or not component:
         return {}
     tp = Path(cache_path) / "topology.json"
     if not tp.is_file():
-        return {}
-    return ties_within(json.loads(tp.read_text(encoding="utf-8")), component)
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): required topology.json ({tp}) is missing.")
+    try:
+        topo = json.loads(tp.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): topology.json ({tp}) is not valid JSON: {exc}.") from exc
+    if not isinstance(topo, dict):
+        raise ContractRefusal(f"ZERO FALLBACK (red line 23): topology.json ({tp}) must be a JSON object.")
+    return ties_within(topo, component)

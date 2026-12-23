@@ -38,10 +38,6 @@
     166,
     4
    ],
-   "src/neurobrix/cli/commands/registry.py::cmd_list": [
-    72,
-    4
-   ],
    "src/neurobrix/cli/commands/run.py::cmd_run": [
     236,
     4

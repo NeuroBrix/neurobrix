@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Architectural clean-up (#3634): moved `custom::gated_delta_rule` FP32 decay/state precision contract into `core/dtype/calibration.py` + `core/runtime/precision_contract.py` (removing downstream Triton cast band-aid), moved unified-memory `ExpertStore` cap into vendor policy `memory.unified_expert_store_room_fraction` (`policies.yml`, `apple_m4_pro.yml`) and both `host_ram_ledger.py` twins, ported `_streamable_non_block_sizes` to Triton `disk_stream_plan.py`, and shared VLM prompt/image-token expansion in `core/flow/shared_steps.py`.
 
 ### Fixed
+- Container metadata readers (`capabilities`, `info`, `calibrate`, `tied_weights`, `flow_reads`, `spoken_text`, and
+  `text_to_phonemes`) refuse a missing or malformed `manifest.json`, `topology.json`, `topology.flow`,
+  `topology.flow.type`, family contract, or component `weights_index.json` by name instead of substituting empty
+  defaults (`neurobrix list` continues past a damaged installed manifest after reporting it on `stderr`), `"janus"`
+  is no longer accepted as an autoregressive generator class name, and every operation-attribute reader in
+  `recurrent_spec`, `moe_fusion`, `sdpa_layout`, `dead_causal_mask`, `rope_fusion`, `runtime_widths` (both branches),
+  and `sequence_graph_reserve` reads arguments through `core/runtime/op_arguments.py`.
 - Long prompts are no longer truncated silently to `tokenizer_config.model_max_length`: every door (CLI, `/v1/completions`, `/v1/chat/completions`, `--turns`, image, sound, voice) on both engines checks the full rendered prompt against `lm_config.max_position_embeddings` and refuses excess length by name, while diffusion text encoders keep their declared truncation and warn when a prompt is cut.
 - An upscaler is planned at the size its network receives: the image with the border its creator adds, or the creator's
   patch when the network runs over patches. `serve` loads one: no image is known at that moment, and it was refused for

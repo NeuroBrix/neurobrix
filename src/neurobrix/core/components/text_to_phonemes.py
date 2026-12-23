@@ -59,7 +59,8 @@ def _strings(member: Mapping[str, Any], key: str, where: str) -> Tuple[str, ...]
 def front_end_of(topology: Mapping[str, Any], defaults: Mapping[str, Any], cache_path: Any) -> FrontEnd:
     """The settings `flow.text_front_end` states, and the language of `runtime/defaults.json` `phoneme_lang`."""
     where = "topology.json flow.text_front_end"
-    block = read_fact(topology.get("flow") or {}, "text_front_end", where="topology.json flow", kind=dict)
+    flow = read_fact(topology, "flow", where="topology.json", kind=dict)
+    block = read_fact(flow, "text_front_end", where="topology.json flow", kind=dict)
     read_fact(block, "brick", where=where, kind=str, allowed=("misaki",))
     versions = read_fact(block, "versions", where=where, kind=dict)
     languages = _strings(block, "languages", where)
