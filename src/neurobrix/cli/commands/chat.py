@@ -170,7 +170,10 @@ class _KeptChat:
         """The answer to `text`, said of the files added since the last one; a turn the daemon refuses is not kept."""
         said = {"role": "user", "content": [*self._media, {"type": "text", "text": text}] if self._media else text}
         result = self._client.generate("", messages=[*self._turns, said], **self._asked)
-        self._turns += [said, {"role": "assistant", "content": result.get("text", "")}]
+        answer = {"role": "assistant", "content": result.get("content", result.get("text", ""))}
+        if result.get("reasoning_content"):
+            answer["reasoning_content"] = result["reasoning_content"]
+        self._turns += [said, answer]
         self._media = []
         return result
 

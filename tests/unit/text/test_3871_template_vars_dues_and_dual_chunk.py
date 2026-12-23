@@ -342,7 +342,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
     Du 15 (TemplateNotAnalysable), and kills the pytorch/triton TextProcessor rendering mutants."""
     from neurobrix.cli import create_parser
     from neurobrix.cli.commands.run import _bind_draws
-    from neurobrix.core.flow.placed_prompt import _rendered
+    from neurobrix.core.flow.placed_prompt import written_conversation
     from neurobrix.core.module.tokenizer.chat_template import TemplateNotAnalysable, environment, resolve_template_kwargs
     from neurobrix.core.runtime.prompt_length import ContextLengthExceeded
     from neurobrix.serving.engine import InferenceEngine
@@ -362,7 +362,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
     tok = _CharTok()
     tok.facts = facts(chat_template_kwargs=None)
 
-    # 1. audio_llm & vlm (unified placed_prompt._rendered): documents, citations, --template-arg preserve_thinking=true
+    # 1. audio_llm & vlm (unified placed_prompt.written_conversation): documents, citations, --template-arg preserve_thinking=true
     class _VarRes0:
         def __init__(self, d):
             self._d = d
@@ -375,10 +375,10 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
                                     "global.chat_template_kwargs": {"preserve_thinking": True}}),
         pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
     )
-    rendered_audio, _ = _rendered(ctx_aud, {}, [{"role": "user", "content": "transcribe"}])
+    rendered_audio, _ = written_conversation(ctx_aud, {}, [{"role": "user", "content": "transcribe"}])
     assert "DOC:D1|" in rendered_audio and "CITE|" in rendered_audio and "PRESERVE|" in rendered_audio
 
-    # 2. vlm (placed_prompt._rendered): --template-arg preserve_thinking=true
+    # 2. vlm (placed_prompt.written_conversation): --template-arg preserve_thinking=true
     class _VarRes:
         def __init__(self, d):
             self._d = d
@@ -389,7 +389,7 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
         variable_resolver=_VarRes({"global.chat_template_kwargs": {"preserve_thinking": True}, "global.documents": [{"text": "V1"}]}),
         pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
     )
-    rendered_vlm, _ = _rendered(ctx, {}, [{"role": "user", "content": "describe"}])
+    rendered_vlm, _ = written_conversation(ctx, {}, [{"role": "user", "content": "describe"}])
     assert "PRESERVE|" in rendered_vlm and "DOC:V1|" in rendered_vlm
 
     # 3. Du 8: InferenceEngine._check_generate_context counts chat_template_kwargs + documents
@@ -450,14 +450,14 @@ def test_part1_qa_block4_audio_llm_vlm_du8_du9_du15_and_both_processors(tmp_path
                                  {"temperature": 0.6, "without_thinking": wt}, "test")
     assert eff["temperature"] == 0.7
 
-    # 8. Point 3 (placed_prompt._rendered logs info note for unread template var)
+    # 8. Point 3 (placed_prompt.written_conversation logs info note for unread template var)
     with caplog.at_level(logging.INFO, logger="neurobrix.core.flow.placed_prompt"):
         ctx_note = types.SimpleNamespace(
             modules={"tokenizer": tok},
             variable_resolver=_VarRes({"global.chat_template_kwargs": {"unread_var": 42}}),
             pkg=types.SimpleNamespace(defaults={"prompt_template": None}, cache_path=tmp_path),
         )
-        _rendered(ctx_note, {}, [{"role": "user", "content": "describe"}])
+        written_conversation(ctx_note, {}, [{"role": "user", "content": "describe"}])
     assert any("unread_var" in rec.message for rec in caplog.records)
 
     # 9. Mutant 3 killer: _attach_optional_warm_kwargs forwards --template-arg

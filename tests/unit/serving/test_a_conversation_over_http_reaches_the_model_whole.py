@@ -15,6 +15,7 @@ from tests.unit.flow.test_a_conversation_keeps_each_thing_where_it_was_said impo
 from tests.unit.runtime.test_an_option_the_model_does_not_read_is_ignored import _container, _engine
 from tests.unit.serving.test_the_openai_door_answers_in_openai_shapes import (  # noqa: F401
     FakeEngine, _get, _post, _sse, make, pytestmark)
+from tests.unit.tokenizer_facts import facts
 from tests.unit.vlm_container import block_of
 
 WRITES_CALLS = "{% for m in messages %}{{ m.content }}{% endfor %}[TOOL_CALLS]["
@@ -30,7 +31,8 @@ class Reads(FakeEngine):
         self.package = SimpleNamespace(cache_path=root, defaults=model.defaults, topology=model.topology,
                                        manifest={"model_name": model.name, "family": model.family})
         self.reader, self.runs, self.held = _engine(root, model), [], threading.Event()
-        self.reader._is_loaded, self.reader._executor = True, SimpleNamespace(modules={"tokenizer": self.tokenizer})
+        self.reader._is_loaded, self.reader._executor = True, SimpleNamespace(
+            modules={"tokenizer": self.tokenizer}, pkg=SimpleNamespace(defaults={"chat_mode": True}))
         self.reader.max_context = None
         self.reader._plan_for = lambda asked: None
         self.reader._release_cold_request = lambda: None
@@ -41,18 +43,12 @@ class Reads(FakeEngine):
                  for part in turn["content"] if part["type"] != "text"]
         self.runs.append(({k: v for k, v in inputs.items() if k != "global.image"}, media, constraint))
         ids = self._decode(inputs.get("global.max_tokens"))
-        return {"global.generated_token_ids": ids}
+        return {"global.output_tokens": ids}
         yield
 
     def generate(self, prompt="", **kw):
-        out = {}
-
-        def ran(inputs, **kwargs):
-            out["ids"] = (yield from self._execute(inputs, **kwargs))["global.generated_token_ids"]
-            return {}
-        self.reader._execute_steps = ran
-        InferenceEngine.generate(self.reader, prompt, **kw)
-        return {"text": self.tokenizer.decode(out["ids"]), "token_ids": out["ids"]}
+        self.reader._execute_steps = self._execute
+        return InferenceEngine.generate(self.reader, prompt, **kw)
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +56,6 @@ def _on_the_host(monkeypatch):
     from neurobrix.core.module.vision import visual
     from neurobrix.serving import engine
     monkeypatch.setattr(engine, "device_sync", lambda device: None)
-    monkeypatch.setattr(engine.InferenceEngine, "_extract_llm_output", lambda self, outputs: {})
     monkeypatch.setattr(visual, "read_visual", lambda root, sense, path, *_: (sense, open(path, "rb").read()))
 
 
@@ -254,6 +249,63 @@ def test_a_function_is_called_from_the_voice_and_its_result_goes_back(make, tmp_
     assert turns[1]["tool_calls"] == [{"id": call["id"], "type": "function", "function": {"name": "get_weather", "arguments": {"city": "Paris"}}}]
     assert turns[2] == {"role": "tool", "content": "22", "tool_call_id": call["id"]}
     assert "tool_calls" not in body["choices"][0]["message"], "tool_choice none reads no call"
+
+
+def test_a_call_that_does_not_parse_is_decoded_once_more_forced(make, tmp_path):   # noqa: F811
+    """What the agent door does for a language model: the raw block is never the answer, streamed or not."""
+    pytest.importorskip("nbxgrammar")
+    broken = '[{"name": "get_weather", "arguments": {"city": "Par'
+    for streamed in (False, True):
+        engine = _calls(tmp_path / str(streamed))
+        engine.tokenizer.pieces.append(broken)
+        answers = [(0, 3), (0, 1, 2)]
+        engine.reader._constraint_of = lambda grammar: grammar
+        ran = engine._execute
+
+        def one_of(inputs, constraint=None, ran=ran, answers=answers, engine=engine):
+            engine.answer = answers.pop(0)
+            return (yield from ran(inputs, constraint))
+        engine._execute = one_of
+        _srv, url = make(engine)
+        asked = {"tools": WEATHER, "messages": [{"role": "user", "content": [_sound(b"x")]}]}
+        if streamed:
+            sent = [ch for e in _sse(f"{url}/v1/chat/completions", {"model": "fake-model", "stream": True, **asked}) if isinstance(e, dict)
+                    for ch in e["choices"]]
+            calls, said = [c for ch in sent for c in ch["delta"].get("tool_calls", ())], "".join(ch["delta"].get("content") or "" for ch in sent)
+            assert sent[-1]["finish_reason"] == "tool_calls"
+        else:
+            choice, = _asked(url, asked.pop("messages"), **asked)[1]["choices"]
+            calls, said = choice["message"]["tool_calls"], choice["message"]["content"] or ""
+        assert [c["function"]["name"] for c in calls] == ["get_weather"] and said == ""
+        assert [constraint is not None for _, _, constraint in engine.runs] == [False, True] and engine.runs[0][0] == engine.runs[1][0]
+
+
+def test_a_turn_its_bound_cut_inside_a_call_says_so(make, tmp_path):   # noqa: F811
+    tagged = '{% for m in messages %}{{ m.content }}{% endfor %}<tool_call>\n{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call>'
+    engine = Reads(tmp_path, _hears(tmp_path), template=tagged, special=(3,), answer=(0, 1, 2, 0, 1, 2, 3), pieces=[
+        "<tool_call>", '\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n', "</tool_call>", "</s>"])
+    _srv, url = make(engine)
+    for bound, reason, calls in ((3, "tool_calls", 1), (5, "length", 1), (9, "tool_calls", 2)):
+        status, body, _ = _asked(url, [{"role": "user", "content": [_sound(b"x")]}], tools=WEATHER, max_tokens=bound)
+        assert status == 200, body
+        choice, = body["choices"]
+        assert (choice["finish_reason"], len(choice["message"]["tool_calls"])) == (reason, calls), bound
+
+
+@pytest.mark.parametrize("opened", (False, True))
+def test_a_conversation_is_answered_with_its_reasoning_apart(tmp_path, opened):
+    """The same reply whether the template opened the reasoning or the model did, and one cut before it ends."""
+    template = "{% for m in messages %}{{ m.content }}{% endfor %}<think></think>" + ("<think>" if opened else "")
+    model = _container(tmp_path, "vlm", {"type": "vlm", "vlm": {"vision_component": "vision", "audio_component": None, "prompt_order": ["image", "text"]}},
+                       defaults={"prompt_template": None}, template=template, processor=block_of("qwen3_vl"))
+    engine = Reads(tmp_path, model, template=template, pieces=["<think>", "I think", "</think>", "yes"], answer=((1, 2, 3) if opened else (0, 1, 2, 3)), opening="<think>" if opened else "")
+    engine.tokenizer.facts = facts(chat_template=template)
+    asked = {"messages": [{"role": "user", "content": "why?"}]}
+    said = engine.generate(**asked)
+    assert (said["content"], said["reasoning_content"], said["tokens"]) == ("yes", "I think", len(engine.answer))
+    cut = engine.generate(**asked, max_tokens=len(engine.answer) - 2)
+    assert (cut["content"], cut["reasoning_content"], cut["max_tokens"]) == ("", "I think", len(engine.answer) - 2)
+    assert "content" not in engine.generate("why?"), "a prompt alone is no conversation to keep"
 
 
 def test_a_streamed_call_has_the_same_form(make, tmp_path):   # noqa: F811

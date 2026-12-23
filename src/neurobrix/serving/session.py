@@ -311,11 +311,11 @@ def play_turn(session: ConversationSession, message: str, max_tokens: Optional[i
     content, rc = result.get("text", ""), result.get("reasoning_content")
     if rc is None and result.get("token_ids") is not None:
         from neurobrix.core.runtime.reply_marks import reply_marks
-        from neurobrix.serving.openai_api.turn import read_reply
+        from neurobrix.serving.openai_api.turn import opens_in_reasoning, read_reply
         if (marks := reply_marks(session.tokenizer)) is not None:
             prompt_text = session.tokenizer.apply_chat_template(
                 session.messages, tokenize=False, add_generation_prompt=True, **session.chat_template_kwargs)
-            turn = read_reply(session.tokenizer, result["token_ids"], prompt_text, marks)
+            turn = read_reply(session.tokenizer, result["token_ids"], marks, opens_in_reasoning(prompt_text, marks))
             if turn.reasoning:
                 content, rc = turn.content, turn.reasoning
     session.add_assistant_message(content, reasoning_content=rc)

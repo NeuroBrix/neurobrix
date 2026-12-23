@@ -390,6 +390,15 @@ def extract_token_count(outputs: Dict[str, Any]) -> int:
     return int(tokens.shape[-1])
 
 
+def text_answer(outputs: Dict[str, Any], executor) -> Dict[str, Any]:
+    """The text a run answers, how many tokens it holds, and their ids where the text is what those tokens decode to."""
+    answer = {"text": extract_text(outputs, executor) or "", "tokens": extract_token_count(outputs)}
+    ids = None if outputs.get("global.transcription") else _get_tokens(outputs)
+    if ids is not None:
+        answer["token_ids"] = [int(t) for t in (ids if isinstance(ids, list) else ids.flatten().tolist())]
+    return answer
+
+
 def dump_decoded_frames(frames_uint8, output_path: str) -> None:
     """Write the decoded frames to `NBX_DUMP_DECODED_FRAMES=<dir>`, if armed.
 

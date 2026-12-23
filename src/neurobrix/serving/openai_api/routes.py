@@ -35,7 +35,7 @@ from neurobrix.serving.openai_api import constraint_policy as policy, errors
 from neurobrix.serving.worker import Work, request_prefix_key
 
 _log = logging.getLogger(__name__)
-from neurobrix.serving.openai_api.turn import TurnReader, opens_in_reasoning, reasoning_gap, typed_arguments
+from neurobrix.serving.openai_api.turn import TurnReader, marks_of_a_request, opens_in_reasoning, reasoning_gap, typed_arguments
 
 # -- what each endpoint reads -------------------------------------------------------------------------------
 #: Parameters read by each endpoint. A key outside its set is refused by name; a key of `_NEUTRAL` is accepted
@@ -669,18 +669,12 @@ def _marks_of(served, tokenizer, params) -> Tuple[Any, bool]:
     """(the marks of the replies of a model that sees or hears, None for one that reasons with none, whether the reply to
     this request starts inside its reasoning)."""
     from neurobrix.core.flow.conversation import ConversationRefused
-    from neurobrix.core.runtime.prompt_rows import prompt_text
-    marks = reply_marks(tokenizer)
-    if marks is None:
-        return None, False
     asked = {f"global.{name}": params[name] for name in ("prompt", "system", "messages", "tools", "enable_thinking",
                                                          "chat_template_kwargs", "audio_path") if params.get(name) is not None}
-    package = served.package
     try:
-        written = prompt_text(package.topology, package.cache_path, tokenizer, asked, ["image"] if params.get("image_path") else [])
+        return marks_of_a_request(served.package, tokenizer, asked, ["image"] if params.get("image_path") else [])
     except ConversationRefused as exc:
         raise errors.ApiError(400, str(exc), param="messages", code=exc.api_code) from exc
-    return marks, opens_in_reasoning(written, marks)
 
 
 def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer, template, ctk):
@@ -707,9 +701,11 @@ def _prepare_non_agent_chat(door, served, model, body, decode, tools, tokenizer,
     except Exception:
         shutil.rmtree(spool, ignore_errors=True)
         raise
-    reader = _turn_reader(tokenizer, parser, marks, opens) if tokenizer is not None else None
+    decoded_with = lambda forced_call: door.daemon._call_engine("generate", {**params, "grammar": forced_call})   # noqa: E731
+    again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens, decoded_with)
+    reader = _turn_reader(tokenizer, parser, marks, opens, hold_unparsed=again is not None) if tokenizer is not None else None
     work = lambda: door.daemon._call_engine("generate", dict(params))   # noqa: E731
-    return spool, reader, work, tools
+    return spool, reader, work, tools, again
 
 
 def _tools(body) -> Optional[list]:
@@ -780,7 +776,9 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
             prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
             opens = opens_in_reasoning(prompt, marks)
         grammar = _constrained(body, tokenizer, forced, tools, parser, named, marks.reasoning if opens else None)
-        again = _retry_of(grammar is not None, body, engine, messages, tools, parser, marks, opens, ctk, decode)
+        again = _retry_of(grammar is not None, body, tokenizer, tools, parser, marks, opens,
+                          lambda forced_call: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None,
+                                                                   grammar=forced_call, **decode))
         reader = _turn_reader(tokenizer, parser, marks, opens, hold_unparsed=again is not None)
         extra = {"grammar": grammar} if grammar is not None else {}
         from neurobrix.core.runtime.prompt_length import ContextLengthExceeded, ConversationNotKept
@@ -791,9 +789,8 @@ def chat_completions(door, handler, body) -> Optional[Dict[str, Any]]:
         work = _agent_work(door, engine, messages, tools, ctk, extra, decode)
         spool = None
     else:
-        handler.note, (spool, reader, work, tools) = "; ".join(notes) or None, _prepare_non_agent_chat(
+        handler.note, (spool, reader, work, tools, again) = "; ".join(notes) or None, _prepare_non_agent_chat(
             door, served, model, body, decode if fps is None else {**decode, "fps": fps}, tools, tokenizer, template, ctk)
-        again = None
 
     created = int(time.time())
     method = "complete" if "agent" in served.supported else "generate"
@@ -816,21 +813,18 @@ def _agent_work(door, engine, messages, tools, ctk, extra, decode) -> Work:
     return Work(lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None, **extra, **decode), steps)
 
 
-def _retry_of(constrained, body, engine, messages, tools, parser, marks, opens, ctk, decode):
+def _retry_of(constrained, body, tokenizer, tools, parser, marks, opens, decoded_with):
     """The one retry of a turn whose call block did not parse: the turn -> the reader and the work of the same request
-    decoded again with the call forced by the grammar, or None (no retry for that turn); None for a request whose turn
-    is never retried (constraint_policy.an_unparsed_call_is_retried)."""
+    decoded again with the call forced by the grammar (`decoded_with` runs it), or None (no retry for that turn); None for
+    a request whose turn is never retried (constraint_policy.an_unparsed_call_is_retried)."""
     if not policy.an_unparsed_call_is_retried(constrained, tools, parser):
         return None
-    tokenizer = engine.tokenizer
 
     def again(turn):
         forced_call = _retried(body, tokenizer, tools, parser, marks.reasoning if opens else None, turn)
         if forced_call is None:
             return None
-        return (_turn_reader(tokenizer, parser, marks, opens),
-                lambda: engine.complete_turn(messages, tools=tools, chat_template_kwargs=ctk or None,
-                                             grammar=forced_call, **decode))
+        return _turn_reader(tokenizer, parser, marks, opens), lambda: decoded_with(forced_call)
     return again
 
 
@@ -878,7 +872,7 @@ def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
         message["tool_calls"] = [_call_record(op.op_id, i, c, tools) for i, c in enumerate(calls)]
     out = {"id": f"chatcmpl-{op.op_id}", "object": "chat.completion", "created": created, "model": model,
            "choices": [{"index": 0, "message": message,
-                        "finish_reason": "stop" if hit_stop else _finish(result, calls, ids)}]}
+                        "finish_reason": "stop" if hit_stop else _finish(result, calls, ids, turn.malformed if turn else ())}]}
     usage = _usage(result, ids)
     if usage is not None:
         out["usage"] = usage
@@ -887,13 +881,14 @@ def _finalize_nonstream_chat(op, result, turn, stopper, tools, created, model):
     return out
 
 
-def _finish(result, calls, ids) -> str:
-    if calls:
+def _finish(result, calls, ids, unparsed=()) -> str:
+    """Why a turn ended; `unparsed`: the call blocks it wrote that did not parse, the last of which a bound may have cut."""
+    if calls and not unparsed:
         return "tool_calls"
     bound = result.get("max_tokens")
     if bound is not None and ids is not None and len(ids) >= int(bound):
         return "length"
-    return "stop"
+    return "tool_calls" if calls else "stop"
 
 
 def _usage(result, ids) -> Optional[Dict[str, int]]:
@@ -982,7 +977,7 @@ def _stream_chat(door, handler, method, model, created, reader, work, tools, inc
         if text:
             sse.send(chunk({"content": text}))
         calls = []
-    final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids))
+    final = chunk({}, "stop" if stopper.stopped else _finish(result, calls, ids, reader.turn.malformed if reader else ()))
     if result.get("compaction"):            # the history was compacted before the ceiling: announced on the last chunk
         final["compaction"] = result["compaction"]
     sse.send(final)

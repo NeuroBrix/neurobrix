@@ -26,8 +26,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from neurobrix.core.runtime.reply_boundary import render_one_turn
-from neurobrix.core.runtime.reply_marks import MarkerDecoder, ReplyMarks
+from neurobrix.core.runtime.reply_boundary import render_one_turn, reply_gap
+from neurobrix.core.runtime.reply_marks import MarkerDecoder, ReplyMarks, reply_marks
 
 _INCOMPLETE = "�"
 
@@ -115,8 +115,10 @@ class TurnReader:
         self._released = len(stable)
         return self._consume(final=False)
 
-    def finish(self) -> List[Delta]:
-        """Release everything left (the turn ended); returns the last deltas. `self.turn` holds the whole turn."""
+    def finish(self, rest: Sequence[int] = ()) -> List[Delta]:
+        """Release everything left (the turn ended, `rest` its ids not pushed); returns the last deltas. `self.turn` holds
+        the whole turn."""
+        self._ids += [int(token_id) for token_id in rest]
         full = self._decoder.decode(self._ids) if self._ids else ""
         if len(full) > self._released:
             self._pending += full[self._released:]
@@ -240,13 +242,20 @@ def opens_in_reasoning(prompt: str, marks: Optional[ReplyMarks]) -> bool:
     return marks is not None and prompt.rstrip().endswith(marks.reasoning[0].rstrip())
 
 
-def read_reply(tokenizer: Any, ids: Sequence[int], prompt: str, marks: Optional[ReplyMarks]) -> Turn:
-    """The whole reply `ids` of the model to `prompt`, its reasoning apart from its answer."""
-    reader = TurnReader(tokenizer, reasoning=marks and marks.reasoning, answer=marks and marks.answer,
-                        opens_in_reasoning=opens_in_reasoning(prompt, marks))
-    for token_id in ids:
-        reader.push(token_id)
-    reader.finish()
+def marks_of_a_request(package: Any, tokenizer: Any, asked: Dict[str, Any], shown: Sequence[str] = ()) -> Tuple[Optional[ReplyMarks], bool]:
+    """(the marks of the replies of a model that sees or hears, None for one that reasons with none; whether its reply to
+    the request `asked` starts inside its reasoning)."""
+    from neurobrix.core.runtime.prompt_rows import prompt_text
+    marks = reply_marks(tokenizer)
+    return marks, marks is not None and opens_in_reasoning(
+        prompt_text(package.topology, package.cache_path, tokenizer, asked, shown), marks)
+
+
+def read_reply(tokenizer: Any, ids: Sequence[int], marks: ReplyMarks, opens: bool) -> Turn:
+    """The whole reply `ids` of the model, its reasoning apart from its answer; `opens`: it starts inside its reasoning."""
+    reader = TurnReader(tokenizer, reasoning=marks.reasoning, answer=marks.answer, opens_in_reasoning=opens,
+                        gap=reply_gap(tokenizer))
+    reader.finish(ids)
     return reader.turn
 
 

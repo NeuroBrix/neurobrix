@@ -680,11 +680,27 @@ class InferenceEngine:
             result.update(extract_result(outputs, self._family or "",
                                          self._executor,
                                          mode=kwargs.get("mode")))
+        if result.get("token_ids"):
+            result.update(self._reply_of(inputs, result["token_ids"]))
         if _upscale_orig_hw is not None:
             # Metadata for save_output's exact-size crop
             # (D-UPSCALE-SERVING-CROP) - the server passes it back.
             result["_upscale_orig_hw"] = _upscale_orig_hw
         return result
+
+    def _reply_of(self, inputs: Dict[str, Any], ids: list) -> Dict[str, Any]:
+        """What a request's answer `ids` says beside its text: the bound they were decoded under, and for a conversation
+        whose model reasons, its answer (`content`) apart from its reasoning (`reasoning_content`)."""
+        bound = self._max_tokens(inputs)
+        said = {} if bound is None else {"max_tokens": int(bound)}
+        if inputs.get("global.messages"):
+            from neurobrix.serving.openai_api.turn import marks_of_a_request, read_reply
+            tokenizer = self._executor.modules.get("tokenizer")
+            marks, opens = marks_of_a_request(self._pkg, tokenizer, inputs)
+            if marks is not None:
+                turn = read_reply(tokenizer, ids, marks, opens)
+                said.update(content=turn.content, reasoning_content=turn.reasoning)
+        return said
 
     def _constraint_of(self, grammar):
         """The decode constraint of a request's grammar (core/state/constraint.constraint_for), None for none; its
